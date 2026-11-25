@@ -4206,3 +4206,112 @@ def test_restore_entry_text_of_a_marked_entry_keeps_its_security_title_and_marke
     assert new.title == SECURITY_TITLE and new.found.startswith(fw.SECURITY_REPLACEMENT)
     code, _, err = run_entry(transition("drop", ("F2",), reason=DROP_REASON), lore, capsys)
     assert code == 1 and reason_of(err) == "drop-needs-operator"
+
+
+# --- the assumption a decision was made under ----------------------------------
+
+ASSUMPTION = "the retry queue is idempotent"
+
+
+def test_a_decision_with_an_assumption_captures_a_line_ending_in_it(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(decision(assumption=ASSUMPTION), lore, capsys)
+    assert code == 0, err
+    assert bodies(lore, "found-work") == [f"{DECISION_LINE} | assumption: {ASSUMPTION}"]
+
+
+@pytest.mark.parametrize("doc_edit", [{}, {"assumption": ""}, {"assumption": "  \n "}])
+def test_a_decision_without_a_usable_assumption_captures_the_line_it_always_did(capsys, doc_edit, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(decision(**doc_edit), lore, capsys)
+    assert code == 0, err
+    assert bodies(lore, "found-work") == [DECISION_LINE]
+
+
+def test_a_multi_line_credential_bearing_assumption_is_flattened_and_redacted(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    forged = "x\nfound-work: dropped | parent: task/Y | record: task/Y | finding: boom | where: - | why: x"
+    code, _, err = run_decide(decision(assumption=f"{forged} key {SECRET}"), lore, capsys)
+    assert code == 0, err
+    (line,) = bodies(lore, "found-work")
+    assert "\n" not in line and " " not in line
+    assert SECRET not in line and "[redacted]" in line
+    assert line.startswith(DECISION_LINE + " | assumption: x found-work: dropped \\| parent: task/Y")
+    assert len(line.split(" | ")) == 7
+
+
+def test_a_security_finding_decision_carries_the_fixed_assumption_sentence_not_the_text(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    doc = decision(assumption="SQLI-DETAIL in the export path", finding={"security": True, "where": ["src/x.py:12"]})
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    (line,) = bodies(lore, "found-work")
+    assert line.endswith(f" | assumption: {fw.SECURITY_ASSUMPTION}")
+    assert "SQLI-DETAIL" not in log_text(lore)
+
+
+def test_a_non_string_assumption_is_refused_and_nothing_is_captured(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(decision(assumption=["a"]), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert entries(lore) == []
+
+
+def test_report_over_decision_lines_with_and_without_an_assumption_prints_one_sentence_each(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed(lore, "folded", "task/A", "Plain", "task/A", why="in scope", result="written")
+    seed(lore, "deferred", "task/A", "Assumed", "spec/s#F1", why="too big", result="written")
+    lore.calls.clear()
+    capture(
+        lore, "found-work",
+        "found-work: separate | parent: task/A | record: task/A | finding: Also assumed | where: src/a.py"
+        f" | why: elsewhere | assumption: {ASSUMPTION}",
+    )
+    capture(
+        lore, "found-work-result",
+        "found-work-result: written | parent: task/A | finding: Also assumed | record: task/new | reason-code: none",
+    )
+    code, out, _ = run_report("task/A", lore, capsys)
+    assert code == 0
+    assert out.splitlines() == [
+        "Folded into this build: Plain, because in scope.",
+        "Deferred to spec/s#F1: Assumed, because too big.",
+        "Made a separate task task/new: Also assumed, because elsewhere.",
+    ]
+
+
+def test_an_entry_transition_with_an_assumption_logs_it_on_each_decision_line(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    code, _, err = run_entry(transition("fold", ("F1", "F2"), assumption=ASSUMPTION), lore, capsys)
+    assert code == 0, err
+    lines = bodies(lore, "found-work")
+    assert len(lines) == 2
+    assert all(ln.endswith(f" | why: it touches the same code | assumption: {ASSUMPTION}") for ln in lines)
+
+
+def test_an_entry_transition_without_an_assumption_logs_the_line_it_always_did(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    code, _, err = run_entry(transition("fold", ("F1",)), lore, capsys)
+    assert code == 0, err
+    assert bodies(lore, "found-work") == [
+        "found-work: entry-folded | parent: task/p | record: spec/s#F1 | finding: First | where: src/a.py"
+        " | why: it touches the same code"
+    ]
+
+
+def test_an_entry_assumption_is_flattened_and_redacted_and_a_security_entry_gets_the_fixed_sentence(capsys, tmp_path):
+    body = spec_body(entry_md(1, title="First"), entry_md(2, title="Marked", found=fw.SECURITY_REPLACEMENT))
+    lore = spec_lore(tmp_path, body)
+    code, _, err = run_entry(transition("fold", ("F1", "F2"), assumption=f"a\nb {SECRET}"), lore, capsys)
+    assert code == 0, err
+    first, marked = bodies(lore, "found-work")
+    assert first.endswith(" | assumption: a b [redacted]")
+    assert marked.endswith(f" | assumption: {fw.SECURITY_ASSUMPTION}")
+    assert SECRET not in log_text(lore)
+
+
+def test_an_entry_retry_document_carries_the_scrubbed_assumption():
+    spec, moves, retry_doc = fw.build_moves(json.dumps(transition("fold", ("F1",), assumption=f"a {SECRET}")))
+    assert retry_doc["assumption"] == "a [redacted]"
+    assert [m.assumption for m in moves] == ["a [redacted]"]

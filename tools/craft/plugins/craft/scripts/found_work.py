@@ -16,7 +16,7 @@ Usage:
     {"decision": "folded"|"deferred"|"separate"|"brainstorm"|"dropped",
      "parent": "task/<id>", "spec": "spec/<id>",
      "finding": {"title", "what", "where": [paths], "found", "security": bool},
-     "reason": "<why>"}
+     "reason": "<why>", "assumption": "<optional one line>"}
 
 Pipeline, in this order, for every decision:
     validate -> scrub -> neutralize -> idempotency check -> prepare ->
@@ -42,7 +42,9 @@ every field neutralized:
         | reason-code: <code|none>
 
 (kinds `found-work` and `found-work-result`; `where` is the paths joined by
-", "; an empty `where` or `why` is `-`.)
+", "; an empty `where` or `why` is `-`.) A decision (or `entry` document) that carries an `assumption` ends its
+`found-work` line with ` | assumption: <text>`, scrubbed and neutralized like `why`; for a security finding the text
+is the fixed sentence `SECURITY_ASSUMPTION`. Without one the line is unchanged.
 
 Validation (refusals, exit 1, `reason-code:` on stderr):
     malformed-input, no-spec (missing or empty `spec`), unsafe-id (parent or spec
@@ -377,6 +379,7 @@ CONFIRMED_NOTE = " (operator confirmed)"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
 SECURITY_TITLE_PREFIX = "Security finding at"
+SECURITY_ASSUMPTION = "security finding — assumption withheld"
 REF_SECRET_NAME = "found-work-ref-secret"
 TASK_LINE_TITLE_CAP = 80
 LORE_TIMEOUT_SECONDS = 60
@@ -427,6 +430,7 @@ class Decision:
     found: str
     security: bool
     reason: str
+    assumption: str = ""
 
     @property
     def where_text(self) -> str:
@@ -796,6 +800,7 @@ def build_decision(raw: str, env=None) -> Decision:
         raise Refusal("finding.security must be a boolean", "malformed-input")
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
+    assumption = _str_field(doc.get("assumption"), "assumption").strip()
 
     if not spec:
         raise Refusal("a found-work decision needs a spec; only spec-linked builds log found work", "no-spec")
@@ -816,6 +821,8 @@ def build_decision(raw: str, env=None) -> Decision:
         title = f"{SECURITY_TITLE_PREFIX} {', '.join(where)} (ref {digest})"
         if reason:
             reason = SECURITY_REPLACEMENT
+        if assumption:
+            assumption = SECURITY_ASSUMPTION
 
     clean = _neutralize if security else _clean
     title, found = clean(title), clean(found)
@@ -834,14 +841,16 @@ def build_decision(raw: str, env=None) -> Decision:
         found=found,
         security=security,
         reason=clean(reason),
+        assumption=clean(assumption),
     )
 
 
 def decision_line(d: Decision, record: str) -> str:
-    return (
+    line = (
         f"found-work: {d.kind} | parent: {d.parent} | record: {record} | finding: {d.title}"
         f" | where: {d.where_text} | why: {d.why_text}"
     )
+    return f"{line} | assumption: {d.assumption}" if d.assumption else line
 
 
 def result_line(d: Decision, record: str, reason_code: str | None) -> str:
@@ -894,6 +903,7 @@ class Logged:
     title: str
     where: str
     why: str
+    assumption: str = ""
     result_status: str | None = None
     result_record: str | None = None
     result_code: str | None = None
@@ -901,8 +911,11 @@ class Logged:
     phase: str = "Build"
 
 
-def _fields(line: str, prefix: str, keys: list[str]) -> list[str] | None:
+def _fields(line: str, prefix: str, keys: list[str], optional: str | None = None) -> list[str] | None:
     parts = line.split(" | ")
+    if optional and len(parts) == len(keys) + 2 and parts[-1].startswith(optional + ": "):
+        values = _fields(" | ".join(parts[:-1]), prefix, keys)
+        return values and [*values, parts[-1][len(optional) + 2:]]
     if len(parts) != len(keys) + 1 or not parts[0].startswith(prefix):
         return None
     values = [parts[0][len(prefix):]]
@@ -927,10 +940,10 @@ def parse_log(body: str) -> list[Logged]:
             continue
         line = raw[2:]
         if kind == "found-work":
-            f = _fields(line, "found-work: ", ["parent", "record", "finding", "where", "why"])
+            f = _fields(line, "found-work: ", ["parent", "record", "finding", "where", "why"], "assumption")
             known = f and f[0] in KNOWN_DECISIONS + ENTRY_KINDS
             if known and _ID_RE.fullmatch(f[1]) and _RECORD_RE.fullmatch(f[2]) and f[3]:
-                entries.append(Logged(f[0], f[1], f[2], f[3], f[4], f[5], phase=phase))
+                entries.append(Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase))
         elif kind == "found-work-result":
             f = _fields(line, "found-work-result: ", ["parent", "finding", "record", "reason-code"])
             if not (f and f[0] in ("written", "failed") and _ID_RE.fullmatch(f[1])):
@@ -1252,6 +1265,7 @@ class Move:
     title: str | None = None  # restore only: the narrower title, already scrubbed and neutralized
     what: str | None = None  # restore only: the narrower what, already scrubbed and neutralized
     where: tuple[str, ...] | None = None  # restore only: the narrower paths, already validated
+    assumption: str = ""  # the document's "assumption", already scrubbed and neutralized
 
 
 def _carries_security_marker(title: str, found: str) -> bool:
@@ -1320,6 +1334,7 @@ class Planned:
             found="",
             security=False,
             reason=self.move.reason + (CONFIRMED_NOTE if self.consumed_confirmation else ""),
+            assumption=self.move.assumption,
         )
 
 
@@ -1569,6 +1584,8 @@ def _plan(
         if m.entry_id not in entries:
             raise Refusal(f"{m.entry_id} is not an entry of {spec}", "unknown-entry")
         e = entries[m.entry_id]
+        if m.assumption and _is_marked(e):
+            m = replace(m, assumption=SECURITY_ASSUMPTION)
         if m.kind == "drop" and _is_marked(e):
             m = replace(m, reason=_generic_drop_reason(m.reason))
             if m.code is not None:
@@ -1822,6 +1839,7 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
         raise Refusal("parent must be a string", "malformed-input")
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
+    assumption = _str_field(doc.get("assumption"), "assumption").strip()
     if not spec:
         raise Refusal("a transition needs a spec", "no-spec")
     if not _SPEC_RECORD_RE.fullmatch(spec):
@@ -1838,10 +1856,12 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
             "confirmed-drop-names-several-entries",
         )
     text = _restore_text(doc, kind, len(ids))
-    moves = [Move(kind, parent, i, _clean(reason), code, **text) for i in ids]
+    moves = [Move(kind, parent, i, _clean(reason), code, assumption=_clean(assumption), **text) for i in ids]
     for m in moves:
         _check_move(m)
     retry_doc = {"transition": kind, "parent": parent, "spec": spec, "entries": ids, "reason": _scrub(reason)}
+    if assumption:
+        retry_doc["assumption"] = _clean(assumption)
     for key in ("title", "what"):
         if key in doc:
             retry_doc[key] = _scrub(doc[key])
