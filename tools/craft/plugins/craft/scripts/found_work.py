@@ -1249,6 +1249,9 @@ class Move:
     entry_id: str
     reason: str
     code: str | None = None  # drop only: the document's "confirmation_code"
+    title: str | None = None  # restore only: the narrower title, already scrubbed and neutralized
+    what: str | None = None  # restore only: the narrower what, already scrubbed and neutralized
+    where: tuple[str, ...] | None = None  # restore only: the narrower paths, already validated
 
 
 def _carries_security_marker(title: str, found: str) -> bool:
@@ -1264,6 +1267,14 @@ def _restored_found(entry: followups.Entry) -> str:
     is marked so the restored entry is still recognised as a security finding."""
     note = _restored_from(entry.id)
     return f"{SECURITY_REPLACEMENT}; {note}" if _is_marked(entry) else note
+
+
+def _restored_fields(move: Move, entry: followups.Entry) -> tuple[str, str, tuple[str, ...]]:
+    """(title, what, where) of the entry a restore appends: the document's narrower text where it gave any, else the
+    dropped entry's. A marked entry keeps its own title whatever was supplied."""
+    title = entry.title if _is_marked(entry) or move.title is None else move.title
+    what = _clean(entry.what) if move.what is None else move.what
+    return title, what, entry.where if move.where is None else move.where
 
 
 def _generic_drop_reason(reason: str) -> str:
@@ -1287,6 +1298,10 @@ class Planned:
         return self.new_id or self.entry.id
 
     @property
+    def _restored(self) -> tuple[str, str, tuple[str, ...]]:
+        return _restored_fields(self.move, self.entry)
+
+    @property
     def consumed_confirmation(self) -> bool:
         return self.move.kind == "drop" and self.move.code is not None and _is_marked(self.entry)
 
@@ -1296,9 +1311,12 @@ class Planned:
             kind=TRANSITIONS[self.move.kind],
             parent=self.move.parent,
             spec="",
-            title=_clean(self.entry.title),
+            title=_clean(self._restored[0] if self.move.kind == "restore" else self.entry.title),
             what="",
-            where=tuple(_redact_where(w) for w in self.entry.where),
+            where=tuple(
+                _redact_where(w)
+                for w in (self._restored[2] if self.move.kind == "restore" else self.entry.where)
+            ),
             found="",
             security=False,
             reason=self.move.reason + (CONFIRMED_NOTE if self.consumed_confirmation else ""),
@@ -1373,8 +1391,9 @@ def _compose(body: str, planned: list[Planned]) -> str:
     for p in planned:
         if p.changes and p.move.kind == "restore":
             e = p.entry
+            title, what, where = p._restored
             try:
-                text = followups.compose_entry(p.new_id, e.title, _clean(e.what), e.where, _restored_found(e))
+                text = followups.compose_entry(p.new_id, title, what, where, _restored_found(e))
             except followups.FollowupsError as exc:
                 raise Refusal(f"{e.id} cannot be composed as a new entry", exc.reason_code)
             composed = followups.append_entry(composed, text)
@@ -1592,7 +1611,7 @@ def _landed_ok(landed: dict[str, followups.Entry], p: Planned) -> bool:
     if p.move.kind == "restore":
         new = landed.get(p.new_id)
         return bool(
-            new and (new.status_kind, new.title, new.found) == ("open", p.entry.title, _restored_found(p.entry))
+            new and (new.status_kind, new.title, new.found) == ("open", p._restored[0], _restored_found(p.entry))
         )
     got = landed.get(p.move.entry_id)
     return got is not None and (got.status_kind, got.status_detail) == _target_status(p.move)
@@ -1818,11 +1837,41 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
             "a confirmed drop names one entry: the operator confirmed one, so write one document per entry",
             "confirmed-drop-names-several-entries",
         )
-    moves = [Move(kind, parent, i, _clean(reason), code) for i in ids]
+    text = _restore_text(doc, kind, len(ids))
+    moves = [Move(kind, parent, i, _clean(reason), code, **text) for i in ids]
     for m in moves:
         _check_move(m)
     retry_doc = {"transition": kind, "parent": parent, "spec": spec, "entries": ids, "reason": _scrub(reason)}
+    for key in ("title", "what"):
+        if key in doc:
+            retry_doc[key] = _scrub(doc[key])
+    if "where" in doc:
+        retry_doc["where"] = doc["where"]
     return spec, moves, retry_doc
+
+
+def _restore_text(doc: dict, kind: str, count: int) -> dict:
+    """The `title`, `what` and `where` a restore document supplies, as Move fields: text scrubbed and neutralized,
+    paths validated. Refused when given with another transition or for several entries."""
+    keys = [k for k in ("title", "what", "where") if k in doc]
+    if not keys:
+        return {}
+    if kind != "restore" or count != 1:
+        raise Refusal("title, what and where narrow one restored entry: only a restore of one entry takes them", "malformed-input")
+    out: dict = {}
+    for key in ("title", "what"):
+        if key in doc:
+            out[key] = _clean(_str_field(doc[key], key))
+    if "title" in out and not out["title"]:
+        raise Refusal("title must not be empty", "malformed-input")
+    if "where" in doc:
+        where = doc["where"]
+        if not isinstance(where, list) or not all(isinstance(w, str) for w in where):
+            raise Refusal("where must be a list of paths", "malformed-input")
+        for path in where:
+            _check_path(path)
+        out["where"] = tuple(where)
+    return out
 
 
 def _rerun_command(args: list[str], session_id: str | None, vault: str | None, session: str) -> str:

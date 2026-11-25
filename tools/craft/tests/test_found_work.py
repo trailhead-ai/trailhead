@@ -4132,3 +4132,77 @@ def test_scrub_cap_refuses_non_utf8_input_with_a_reason_code(capsys, monkeypatch
     out = capsys.readouterr()
     assert code == 2 and out.out == ""
     assert reason_of(out.err) == "non-utf8-stdin"
+
+
+# --- entry: restore with narrower text -----------------------------------------------------------------------
+
+
+def _restored(lore, new_id):
+    import followups as fu
+    return {e.id: e for e in fu.parse_followups(spec_now(lore))}[new_id]
+
+
+def test_restore_with_a_narrower_title_what_and_where_appends_exactly_that_text_as_a_new_open_entry(capsys, tmp_path):
+    lore = restore_lore(tmp_path)
+    doc = transition("restore", ("F2",), reason="narrower", title="Only the slow query", what="the query in b.py",
+                     where=["src/b.py"])
+    code, out, err = run_entry(doc, lore, capsys)
+    assert code == 0, err
+    new = _restored(lore, "F7")
+    assert (new.status_kind, new.title, new.what, new.where, new.found) == (
+        "open", "Only the slow query", "the query in b.py", ("src/b.py",), "restored from F2")
+    assert out.splitlines() == [
+        "found-work-result: written | parent: task/p | finding: Only the slow query | record: spec/s#F7"
+        " | reason-code: none"
+    ]
+    assert _restored(lore, "F2").title == "Second"
+
+
+def test_restore_entry_text_with_none_supplied_copies_the_dropped_entry_as_before(capsys, tmp_path):
+    lore = restore_lore(tmp_path)
+    code, _, err = run_entry(transition("restore", ("F2",), reason="again"), lore, capsys)
+    assert code == 0, err
+    new = _restored(lore, "F7")
+    assert (new.title, new.what, new.where) == ("Second", "it is slow", ("src/b.py", "src/c.py"))
+
+
+def test_restore_entry_text_scrubs_and_neutralizes_a_supplied_title_and_what(capsys, tmp_path):
+    lore = restore_lore(tmp_path)
+    doc = transition("restore", ("F2",), reason="narrower", title=f"Fix {SECRET}\nnow", what=f"it leaks {SECRET} | x")
+    code, _, err = run_entry(doc, lore, capsys)
+    assert code == 0, err
+    new = _restored(lore, "F7")
+    assert SECRET not in spec_now(lore) and SECRET not in " ".join(bodies(lore, "found-work"))
+    assert "[redacted]" in new.title and "[redacted]" in new.what
+    assert "\n" not in new.title
+
+
+@pytest.mark.parametrize("bad", ["../etc/passwd", "src/../../x.py", "/etc/passwd"], ids=["leading-dotdot", "inner-dotdot", "absolute"])
+def test_restore_entry_text_refuses_a_where_outside_the_repository_and_writes_nothing(capsys, bad, tmp_path):
+    lore = restore_lore(tmp_path)
+    doc = transition("restore", ("F2",), reason="narrower", where=[bad])
+    assert_refused(run_entry(doc, lore, capsys), "path-outside-repository", lore)
+
+
+def test_restore_entry_text_refuses_a_where_that_is_not_a_list_of_strings(capsys, tmp_path):
+    lore = restore_lore(tmp_path)
+    doc = transition("restore", ("F2",), reason="narrower", where="src/b.py")
+    assert_refused(run_entry(doc, lore, capsys), "malformed-input", lore)
+
+
+def test_restore_entry_text_refuses_one_text_for_several_entries(capsys, tmp_path):
+    lore = restore_lore(tmp_path)
+    doc = transition("restore", ("F2", "F3"), reason="narrower", title="Only this")
+    assert_refused(run_entry(doc, lore, capsys), "malformed-input", lore)
+
+
+def test_restore_entry_text_of_a_marked_entry_keeps_its_security_title_and_marker(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: x")), statuses=TARGETS)
+    doc = transition("restore", ("F1",), reason="again", title="Totally ordinary title", what="narrower what",
+                     where=["src/a.py"])
+    code, _, err = run_entry(doc, lore, capsys)
+    assert code == 0, err
+    new = _restored(lore, "F2")
+    assert new.title == SECURITY_TITLE and new.found.startswith(fw.SECURITY_REPLACEMENT)
+    code, _, err = run_entry(transition("drop", ("F2",), reason=DROP_REASON), lore, capsys)
+    assert code == 1 and reason_of(err) == "drop-needs-operator"
