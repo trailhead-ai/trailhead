@@ -7,7 +7,9 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -25,9 +27,18 @@ sys.modules["found_work_under_test"] = fw
 _spec.loader.exec_module(fw)
 
 import criterion_gate  # noqa: E402
+import record_operator_reply as replies  # noqa: E402
 
 SECRET = "AKIAABCDEFGHIJKLMNOP"
 SID = "11111111-2222-3333-4444-555555555555"
+
+
+@pytest.fixture(autouse=True)
+def _fenced_craft_state(tmp_path_factory, monkeypatch):
+    """The confirmation record and issuance state sit under throwaway directories, never the live install."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("craft-state")))
+    monkeypatch.setenv("TMPDIR", str(tmp_path_factory.mktemp("craft-tmp")))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
 
 
 VAULT = "v"
@@ -2533,6 +2544,32 @@ def security_md(n, status="open"):
     )
 
 
+def issue_code(capsys, entry="F1", *, spec="spec/s", session=SID, at=1_000, extra=()):
+    """Run `confirm-code` and return the code it printed."""
+    argv = ["confirm-code", "--spec", spec, "--entry", entry, "--session-id", session, *extra]
+    rc = fw.main(argv, clock=lambda: at)
+    out = capsys.readouterr()
+    assert rc == 0, out.err
+    (found,) = replies.CODE_SHAPE.findall(out.out)
+    return found
+
+
+def type_prompt(text, *, session=SID, at=2_000):
+    """What the prompt-submit hook records when the operator submits `text`."""
+    replies.append_prompt(replies.record_dir(os.environ), session, text, lambda: at)
+
+
+def typed_code(capsys, entry="F1", **kw):
+    """A code issued for `entry` that the operator then typed."""
+    code = issue_code(capsys, entry, **kw)
+    type_prompt(f"yes, confirm {code}")
+    return code
+
+
+def confirmed_drop(code, entries=("F1",), **over):
+    return transition("drop", entries, **{"reason": DROP_REASON, "confirmation_code": code, **over})
+
+
 def drop_lore(tmp_path, prior="open", **kw):
     return spec_lore(
         tmp_path,
@@ -2727,7 +2764,7 @@ def test_a_restored_entry_of_an_unmarked_found_line_is_marked_only_when_its_titl
     if needs_operator:
         assert code == 1 and reason_of(err) == "drop-needs-operator"
         assert statuses(spec_now(lore))["F2"] == ("open", None)
-        code, _, err = run_entry(transition("drop", ("F2",), reason=DROP_REASON, operator_confirmed=True), lore, capsys)
+        code, _, err = run_entry(confirmed_drop(typed_code(capsys, "F2"), ("F2",)), lore, capsys)
     assert code == 0, err
     expected = f"{fw.SECURITY_REPLACEMENT_PREFIX} task/other" if needs_operator else DROP_REASON
     assert statuses(spec_now(lore))["F2"] == ("dropped", expected)
@@ -2735,7 +2772,7 @@ def test_a_restored_entry_of_an_unmarked_found_line_is_marked_only_when_its_titl
 
 def test_a_security_finding_is_dropped_with_operator_confirmation_and_the_decision_line_records_it(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(security_md(1)), statuses=TARGETS)
-    code, _, err = run_entry(transition("drop", reason=DROP_REASON, operator_confirmed=True), lore, capsys)
+    code, _, err = run_entry(confirmed_drop(typed_code(capsys)), lore, capsys)
     assert code == 0, err
     generic = f"{fw.SECURITY_REPLACEMENT_PREFIX} task/other"
     assert statuses(spec_now(lore))["F1"] == ("dropped", generic)
@@ -2745,9 +2782,7 @@ def test_a_security_finding_is_dropped_with_operator_confirmation_and_the_decisi
 
 def test_a_confirmed_drop_naming_several_entries_is_refused_and_writes_nothing(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(security_md(1), security_md(2)), statuses=TARGETS)
-    code, out, err = run_entry(
-        transition("drop", ("F1", "F2"), reason=DROP_REASON, operator_confirmed=True), lore, capsys
-    )
+    code, out, err = run_entry(confirmed_drop(typed_code(capsys), ("F1", "F2")), lore, capsys)
     assert code == 1
     assert reason_of(err) == "confirmed-drop-names-several-entries"
     assert out == ""
@@ -2756,7 +2791,7 @@ def test_a_confirmed_drop_naming_several_entries_is_refused_and_writes_nothing(c
 
 def test_a_confirmed_fold_of_several_entries_is_not_a_drop_and_is_written(capsys, tmp_path):
     lore = drop_lore(tmp_path)
-    code, _, err = run_entry(transition("fold", ("F1", "F2"), operator_confirmed=True), lore, capsys)
+    code, _, err = run_entry(transition("fold", ("F1", "F2"), confirmation_code="not-read"), lore, capsys)
     assert code == 0, err
 
 
@@ -2773,19 +2808,299 @@ def test_an_ordinary_entry_needs_no_operator_confirmation_to_drop_and_logs_none(
     assert "operator confirmed" not in bodies(lore, "found-work")[0]
 
 
-def test_operator_confirmed_must_be_a_boolean(capsys, tmp_path):
+@pytest.mark.parametrize("value", [True, False, "yes", 1], ids=["true", "false", "text", "number"])
+@pytest.mark.parametrize("kind", ["drop", "fold"])
+def test_a_document_carrying_operator_confirmed_is_refused_naming_the_code_channel_and_writes_nothing(
+    capsys, tmp_path, kind, value
+):
+    lore = spec_lore(tmp_path, spec_body(security_md(1)), statuses=TARGETS)
+    code, out, err = run_entry(transition(kind, reason=DROP_REASON, operator_confirmed=value), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "operator-confirmed-retired"
+    assert "confirm-code" in err and "confirmation_code" in err and "Traceback" not in err
+    assert lore.calls == [] and entries(lore) == []
+
+
+def test_a_document_without_operator_confirmed_is_not_refused_as_retired(capsys, tmp_path):
     lore = drop_lore(tmp_path)
-    code, _, err = run_entry(transition("drop", reason=DROP_REASON, operator_confirmed="yes"), lore, capsys)
-    assert code == 1
-    assert reason_of(err) == "malformed-input"
-    assert lore.calls == []
+    code, _, err = run_entry(transition("drop", reason=DROP_REASON), lore, capsys)
+    assert code == 0, err
 
 
-def test_the_retry_command_of_a_failed_confirmed_drop_keeps_the_confirmation(capsys, tmp_path):
+def test_the_retry_line_of_a_failed_confirmed_drop_carries_no_confirmation_that_would_pass_on_replay(
+    capsys, tmp_path
+):
     lore = spec_lore(tmp_path, spec_body(security_md(1)), statuses=TARGETS, update_mode="stale")
-    code, out, _ = run_entry(transition("drop", reason=DROP_REASON, operator_confirmed=True), lore, capsys)
+    confirmation = typed_code(capsys)
+    code, out, _ = run_entry(confirmed_drop(confirmation), lore, capsys)
     assert code == 3
-    assert '"operator_confirmed": true' in out
+    (retry,) = [ln for ln in out.splitlines() if ln.startswith("retry: ")]
+    assert confirmation not in retry and "operator_confirmed" not in retry and "confirmation_code" not in retry
+    replayed = json.loads(shlex.split(retry[len("retry: "):])[2])
+    lore = spec_lore(tmp_path / "again", spec_body(security_md(1)), statuses=TARGETS)
+    code, _, err = run_entry(replayed, lore, capsys)
+    assert code == 1 and reason_of(err) == "drop-needs-operator"
+    assert update_calls(lore) == []
+
+
+# --- the confirmation channel: a code the operator typed, bound to one entry and one session ---------------
+
+
+def sec_lore(tmp_path, **kw):
+    return spec_lore(tmp_path, spec_body(security_md(1), security_md(2)), statuses=TARGETS, **kw)
+
+
+def assert_refused(result, reason, lore):
+    code, out, err = result
+    assert code == 1 and out == ""
+    assert reason_of(err) == reason
+    assert "Traceback" not in err and len(err.splitlines()) == 2
+    assert update_calls(lore) == [] and entries(lore) == []
+
+
+def test_confirm_code_prints_a_fresh_code_of_at_least_64_bits_and_says_to_type_it(capsys):
+    argv = ["confirm-code", "--spec", "spec/s", "--entry", "F1", "--session-id", SID]
+    assert fw.main(argv) == 0
+    first = capsys.readouterr().out
+    assert fw.main(argv) == 0
+    second = capsys.readouterr().out
+    (a,), (b,) = replies.CODE_SHAPE.findall(first), replies.CODE_SHAPE.findall(second)
+    assert a != b
+    assert len(a.removeprefix("confirm-").replace("-", "")) * 4 >= 64
+    assert "type" in first and "spec/s#F1" in first
+
+
+def test_confirm_code_takes_the_session_from_the_environment_when_no_flag_is_given(capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", OTHER_SESSION)
+    code = issue_code_without_flag(capsys)
+    type_prompt(code, session=OTHER_SESSION)
+    lore = sec_lore(tmp_path)
+    result = run_entry(confirmed_drop(code), lore, capsys, "--session-id", OTHER_SESSION)
+    assert result[0] == 0, result[2]
+
+
+OTHER_SESSION = "99999999-8888-7777-6666-555555555555"
+
+
+def issue_code_without_flag(capsys):
+    assert fw.main(["confirm-code", "--spec", "spec/s", "--entry", "F1"], clock=lambda: 1_000) == 0
+    (found,) = replies.CODE_SHAPE.findall(capsys.readouterr().out)
+    return found
+
+
+@pytest.mark.parametrize(
+    "argv, reason",
+    [
+        (["--spec", "spec/a b", "--entry", "F1", "--session-id", SID], "unsafe-id"),
+        (["--spec", "task/x", "--entry", "F1", "--session-id", SID], "unsafe-id"),
+        (["--spec", "spec/s", "--entry", "F0", "--session-id", SID], "unsafe-id"),
+        (["--spec", "spec/s", "--entry", "x", "--session-id", SID], "unsafe-id"),
+        (["--spec", "spec/s", "--entry", "F1", "--session-id", "../x"], "malformed-input"),
+        (["--spec", "spec/s", "--entry", "F1"], "malformed-input"),
+        (["--entry", "F1", "--session-id", SID], "malformed-input"),
+    ],
+    ids=["spaced-spec", "not-a-spec", "zero-entry", "word-entry", "bad-session", "no-session", "no-spec"],
+)
+def test_confirm_code_refuses_unusable_arguments_cleanly_and_issues_nothing(argv, reason, capsys):
+    assert fw.main(["confirm-code", *argv]) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and reason_of(out.err) == reason and "Traceback" not in out.err
+
+
+def test_confirm_code_fails_cleanly_when_it_cannot_record_the_issuance(capsys, tmp_path_factory, monkeypatch):
+    blocked = tmp_path_factory.mktemp("blocked") / "file"
+    blocked.write_text("x")
+    monkeypatch.setenv("TMPDIR", str(blocked))
+    assert fw.main(["confirm-code", "--spec", "spec/s", "--entry", "F1", "--session-id", SID]) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and reason_of(out.err) == "write-failed" and "Traceback" not in out.err
+
+
+def test_a_security_drop_with_a_code_the_operator_typed_after_issue_is_written_and_noted(capsys, tmp_path):
+    lore = sec_lore(tmp_path)
+    code, _, err = run_entry(confirmed_drop(typed_code(capsys)), lore, capsys)
+    assert code == 0, err
+    assert statuses(spec_now(lore))["F1"][0] == "dropped"
+    assert bodies(lore, "found-work")[0].endswith("(operator confirmed)")
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    ["CODE", "yes: CODE.", "(CODE)", "<pasted_content id=1>\nCODE\n</pasted_content>", "go ahead CODE please"],
+    ids=["bare", "punctuated", "bracketed", "pasted", "in-words"],
+)
+def test_a_code_typed_as_a_whole_token_in_any_prompt_wording_confirms(capsys, tmp_path, prompt):
+    code = issue_code(capsys)
+    type_prompt(prompt.replace("CODE", code))
+    lore = sec_lore(tmp_path)
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 0
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "do NOT confirm PARTIAL",
+        "xCODE",
+        "CODE-extra",
+        "CODE0",
+        "I would not type CODE_WITHOUT",
+        "nothing relevant",
+    ],
+    ids=["partial", "prefixed", "suffixed", "longer-hex", "other-token", "no-code"],
+)
+def test_a_prompt_with_a_partial_code_or_the_code_inside_a_longer_token_does_not_confirm(capsys, tmp_path, prompt):
+    code = issue_code(capsys)
+    body = code.removeprefix("confirm-")
+    text = (prompt.replace("PARTIAL", "confirm-" + body[:11]).replace("CODE_WITHOUT", body)
+            .replace("CODE", code))
+    type_prompt(text)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-not-typed", lore)
+
+
+def test_a_code_the_operator_never_typed_is_refused_not_typed_when_other_prompts_are_recorded(capsys, tmp_path):
+    code = issue_code(capsys)
+    type_prompt("an ordinary prompt")
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-not-typed", lore)
+
+
+def test_a_code_typed_before_it_was_issued_is_refused_not_typed(capsys, tmp_path):
+    code = issue_code(capsys, at=5_000)
+    type_prompt(code, at=4_000)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-not-typed", lore)
+
+
+def test_a_code_typed_after_it_was_issued_confirms_where_the_same_typing_before_it_did_not(capsys, tmp_path):
+    code = issue_code(capsys, at=5_000)
+    type_prompt(code, at=5_001)
+    lore = sec_lore(tmp_path)
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 0
+
+
+def test_no_record_for_the_session_is_told_apart_from_a_record_without_the_code(capsys, tmp_path):
+    code = issue_code(capsys)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "no-operator-prompt-recorded", lore)
+    type_prompt("something else", session=OTHER_SESSION)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "no-operator-prompt-recorded", lore)
+    type_prompt("something else")
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-not-typed", lore)
+
+
+def test_a_session_id_that_cannot_name_a_file_reads_as_nothing_recorded(capsys, tmp_path):
+    lore = sec_lore(tmp_path)
+    doc = confirmed_drop(issue_code(capsys))
+    stdin = json.dumps(doc)
+    rc = fw.main(["entry", "--vault", "v", "--session", "build"], stdin=stdin, runner=lore)
+    out = capsys.readouterr()
+    assert rc == 1 and reason_of(out.err) == "no-operator-prompt-recorded"
+
+
+@pytest.mark.parametrize(
+    "issued_for, drop_entry",
+    [("F2", "F1"), ("F1", "F2"), ("F11", "F1")],
+    ids=["other-entry", "other-entry-reverse", "entry-prefix"],
+)
+def test_a_code_issued_for_another_entry_is_refused_mismatch(capsys, tmp_path, issued_for, drop_entry):
+    code = typed_code(capsys, issued_for)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code, (drop_entry,)), lore, capsys), "confirmation-code-mismatch", lore)
+
+
+def test_a_code_issued_for_another_spec_is_refused_mismatch(capsys, tmp_path):
+    code = typed_code(capsys, spec="spec/other")
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-mismatch", lore)
+
+
+def test_a_code_issued_in_another_session_is_refused_mismatch_even_when_typed_there(capsys, tmp_path):
+    code = typed_code(capsys, session=OTHER_SESSION)
+    type_prompt(code)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-mismatch", lore)
+
+
+@pytest.mark.parametrize("forged", ["confirm-00000-00000-00000-00000", "not-a-code", "../../etc/passwd", ""])
+def test_a_code_that_was_never_issued_is_refused_mismatch_even_when_typed(capsys, tmp_path, forged):
+    type_prompt(forged)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(forged), lore, capsys), "confirmation-code-mismatch", lore)
+
+
+def test_a_code_must_be_text(capsys, tmp_path):
+    lore = sec_lore(tmp_path)
+    code, out, err = run_entry(transition("drop", reason=DROP_REASON, confirmation_code=7), lore, capsys)
+    assert code == 1 and out == "" and reason_of(err) == "malformed-input"
+
+
+def test_a_code_spent_by_a_drop_whose_write_failed_cannot_be_replayed(capsys, tmp_path):
+    code = typed_code(capsys)
+    lore = sec_lore(tmp_path, update_mode="stale")
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 3
+    lore = sec_lore(tmp_path / "second")
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-spent", lore)
+
+
+def test_a_code_spent_by_a_successful_drop_is_refused_when_presented_again(capsys, tmp_path):
+    code = typed_code(capsys)
+    lore = sec_lore(tmp_path)
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 0
+    del lore.calls[:]
+    code2, out, err = run_entry(confirmed_drop(code), lore, capsys)
+    assert code2 == 1 and reason_of(err) == "confirmation-code-spent"
+    assert update_calls(lore) == []
+
+
+def test_a_code_is_spent_only_when_a_drop_is_written_so_a_refused_drop_keeps_it(capsys, tmp_path):
+    code = typed_code(capsys)
+    lore = sec_lore(tmp_path)
+    refused = run_entry(confirmed_drop(code, reason="moved to task/ghost"), lore, capsys)
+    assert refused[0] == 1 and reason_of(refused[2]) == "drop-target-missing"
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 0
+
+
+def test_a_code_typed_once_confirms_one_drop_not_a_second_entry_of_the_same_session(capsys, tmp_path):
+    code = typed_code(capsys, "F1")
+    lore = sec_lore(tmp_path)
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 0
+    code2, _, err = run_entry(confirmed_drop(code, ("F2",)), lore, capsys)
+    assert code2 == 1 and reason_of(err) == "confirmation-code-mismatch"
+    assert statuses(spec_now(lore))["F2"][0] == "open"
+
+
+def test_a_security_drop_without_any_code_is_still_refused_needs_operator(capsys, tmp_path):
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(transition("drop", reason=DROP_REASON), lore, capsys), "drop-needs-operator", lore)
+
+
+def test_an_ordinary_drop_needs_no_code_and_a_stray_code_is_not_read_or_noted(capsys, tmp_path):
+    lore = drop_lore(tmp_path)
+    code, _, err = run_entry(transition("drop", reason=DROP_REASON, confirmation_code="confirm-00000-00000-00000-00000"),
+                             lore, capsys)
+    assert code == 0, err
+    assert "operator confirmed" not in bodies(lore, "found-work")[0]
+
+
+def test_the_real_hook_script_and_the_real_script_confirm_one_drop_and_refuse_its_replay(  # inert-gate: allow wiring smoke
+    capsys, tmp_path, monkeypatch
+):
+    import subprocess
+
+    hook_script = _SCRIPTS / "record_operator_reply.py"
+    code = issue_code(capsys, at=1)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "no-operator-prompt-recorded", lore)
+    done = subprocess.run(
+        [sys.executable, str(hook_script)], input=json.dumps({"session_id": SID, "prompt": f"ok {code}"}),
+        capture_output=True, text=True, env=dict(os.environ),
+    )
+    assert done.returncode == 0 and done.stdout == ""
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 0
+    assert statuses(spec_now(lore))["F1"][0] == "dropped"
+    replay = run_entry(confirmed_drop(code), lore, capsys)
+    assert replay[0] == 1 and reason_of(replay[2]) == "confirmation-code-spent"
 
 
 def restore_lore(tmp_path, **kw):
@@ -2992,7 +3307,7 @@ def test_the_printed_retry_document_redacts_a_credential_split_by_a_zero_width_c
 
 
 def _dropped_with_flag(lore, capsys, **over):
-    code, _, err = run_entry(transition("drop", reason=DROP_REASON, operator_confirmed=True, **over), lore, capsys)
+    code, _, err = run_entry(confirmed_drop(typed_code(capsys), **over), lore, capsys)
     assert code == 0, err
     return bodies(lore, "found-work")[0]
 
@@ -3012,7 +3327,7 @@ def test_a_flag_carried_by_a_non_drop_transition_is_not_noted_as_a_confirmation(
     prior = {"restore": "dropped: nowhere: x", "done": "folded into task/p"}.get(kind, "open")
     lore = spec_lore(tmp_path, spec_body(entry_md(1, title="First", status=prior)), tasks=BUILT,
                      task_bodies=BUILT_BODIES)
-    code, _, err = run_entry(transition(kind, operator_confirmed=True), lore, capsys)
+    code, _, err = run_entry(transition(kind, confirmation_code=typed_code(capsys)), lore, capsys)
     assert code == 0, err
     assert "operator confirmed" not in bodies(lore, "found-work")[0]
 
@@ -3020,7 +3335,7 @@ def test_a_flag_carried_by_a_non_drop_transition_is_not_noted_as_a_confirmation(
 def test_an_entry_marked_only_by_its_found_line_stays_a_security_finding_through_a_restore(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(marked_md(1, title="Tidy the parser", found=fw.SECURITY_REPLACEMENT)),
                      statuses=TARGETS)
-    code, _, err = run_entry(transition("drop", reason=DROP_REASON, operator_confirmed=True), lore, capsys)
+    code, _, err = run_entry(confirmed_drop(typed_code(capsys)), lore, capsys)
     assert code == 0, err
     code, _, err = run_entry(transition("restore", ("F1",), reason="needed after all"), lore, capsys)
     assert code == 0, err
@@ -3059,20 +3374,20 @@ def test_a_confirmed_drop_of_a_marked_entry_stores_and_logs_a_generic_reason_kee
 ):
     lore = spec_lore(tmp_path, spec_body(security_md(1)), statuses=TARGETS)
     reason = f"{target} {LEAKY_REASON}" if target == "nowhere:" else f"{LEAKY_REASON} moved to {target}"
-    code, _, err = run_entry(transition("drop", reason=reason, operator_confirmed=True), lore, capsys)
+    code, _, err = run_entry(transition("drop", reason=reason, confirmation_code=typed_code(capsys)), lore, capsys)
     assert code == 0, err
     assert LEAKY_REASON not in spec_now(lore) and LEAKY_REASON not in " ".join(bodies(lore, "found-work"))
     kind, detail = statuses(spec_now(lore))["F1"]
     assert kind == "dropped" and target in detail
 
 
-def test_re_running_a_confirmed_marked_drop_is_a_no_op(capsys, tmp_path):
+def test_re_running_a_confirmed_marked_drop_without_a_code_is_a_no_op(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(security_md(1)), statuses=TARGETS)
     reason = f"{LEAKY_REASON} moved to task/other"
-    run_entry(transition("drop", reason=reason, operator_confirmed=True), lore, capsys)
+    run_entry(transition("drop", reason=reason, confirmation_code=typed_code(capsys)), lore, capsys)
     before = entries(lore)
     del lore.calls[:]
-    code, _, err = run_entry(transition("drop", reason=reason, operator_confirmed=True), lore, capsys)
+    code, _, err = run_entry(transition("drop", reason=reason), lore, capsys)
     assert code == 0, err
     assert entries(lore) == before and update_calls(lore) == []
 
