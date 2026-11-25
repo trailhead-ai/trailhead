@@ -153,19 +153,24 @@ claiming there were none.
 
 The confirmation channel. A security drop is accepted only on what the operator typed. `confirm-code --spec
 spec/<id> --entry F<n> [--session-id <id>]` (the session defaults to `$CLAUDE_CODE_SESSION_ID`) mints a code of
-80 bits and a fixed shape (`confirm-xxxxx-xxxxx-xxxxx-xxxxx`) bound to that entry and session, records the
-issuance, and prints the code with the instruction to ask the operator to type it as a message. Craft's
+80 random bits in a fixed shape (`confirm-f<n>-<spec tag>-xxxxx-xxxxx-xxxxx-xxxxx`: the entry, and eight hex
+digits of the spec id's SHA-256, are part of the text the operator types), records the issuance, and prints the code with the instruction to ask the operator to type it as a message. Craft's
 `UserPromptSubmit` hook (`record_operator_reply.py`) records the code-shaped tokens of every prompt the operator
 submits, and craft's PreToolUse guard (`guard_confirmation_record.py`) keeps the agent's own tools from writing
-that record. A drop is accepted when its `confirmation_code` was issued for exactly that entry in this session,
+that record. A drop is accepted when its `confirmation_code` names, in its own text, exactly that entry of that spec and
+was issued in this session,
 the record holds it as a whole token from a prompt submitted after the issue, and it has not been spent; the
 spend is part of the drop's write, so a retry line never carries a confirmation that would pass again. Each
 failure has its own reason-code and a one-line instruction on stderr: `no-operator-prompt-recorded` (nothing is
 recorded for the session: the hook is absent or not firing), `confirmation-code-not-typed`,
-`confirmation-code-spent`, `confirmation-code-mismatch` (never issued, or issued for another entry or session).
+`confirmation-code-spent`, `confirmation-code-mismatch` (never issued, or issued for another entry, spec or session).
 The record is protected by the guard and the sandbox, not by cryptography: issuance and spend state sits in the
-ordinary temporary directory (`$TMPDIR`, which a sandboxed command can write), and a forged issuance cannot help
-because only a code the operator typed matches. State paths and the clock are injectable (`main(env=, clock=)`).
+ordinary temporary directory (`$TMPDIR`, which a sandboxed command can write), so neither file is trusted for the
+binding. The entry and spec a code confirms are read from the code the operator typed, never from the issuance
+file; the issuance file supplies only the issue time (typed-after-issue) and tells never-issued from
+not-typed. A rewritten issue time or a deleted spent marker can therefore at most re-confirm the same entry
+of the same spec the operator typed for; it cannot move a typed code to another entry or spec, and a forged
+issuance cannot help because only a code the operator typed matches. State paths and the clock are injectable (`main(env=, clock=)`).
 
 `entry` moves a batch of one spec's follow-up entries through `fold`, `done`, `reopen`, `drop` or `restore`. It
 reads ONE JSON document on stdin:
@@ -1379,7 +1384,7 @@ def _verify_confirmation(spec: str, move: Move, confirmations: "Confirmations | 
     operator-typed record as a whole token from a prompt submitted after it was issued."""
     ref = f"{spec}#{move.entry_id}"
     issued = confirmations.issued(move.code) if confirmations else None
-    if issued is None or issued["entry"] != ref:
+    if issued is None or _code_binding(move.code) != _binding(spec, move.entry_id):
         raise Refusal(f"this confirmation code was not issued for {ref} in this session: {_confirm_hint(ref)}",
                       "confirmation-code-mismatch")
     if confirmations.is_spent(move.code):
@@ -1399,12 +1404,25 @@ def _verify_confirmation(spec: str, move: Move, confirmations: "Confirmations | 
         )
 
 
+def _spec_tag(spec: str) -> str:
+    return hashlib.sha256(spec.encode("utf-8")).hexdigest()[:8]
+
+
+def _binding(spec: str, entry_id: str) -> str:
+    return f"{entry_id.lower()}-{_spec_tag(spec)}"
+
+
+def _code_binding(code: str) -> str:
+    """The `f<n>-<spec tag>` a code carries in its own text; the issuance file is not consulted for it."""
+    return code.removeprefix("confirm-")[:-len("-xxxxx-xxxxx-xxxxx-xxxxx")]
+
+
 def issue_confirmation(spec: str, entry_id: str, confirmations: Confirmations, clock) -> str:
     """Mint a code bound to `spec#entry_id` and this session, record its issuance, and return it."""
     if confirmations.session_id is None:
         raise Refusal("a session id is needed: pass --session-id or set CLAUDE_CODE_SESSION_ID", "malformed-input")
     hexes = secrets.token_hex(10)
-    code = "confirm-" + "-".join(hexes[i:i + 5] for i in range(0, 20, 5))
+    code = f"confirm-{_binding(spec, entry_id)}-" + "-".join(hexes[i:i + 5] for i in range(0, 20, 5))
     try:
         confirmations.issue_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(confirmations._path(code, "issued"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

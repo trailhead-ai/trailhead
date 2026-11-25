@@ -3015,6 +3015,39 @@ def test_a_code_issued_for_another_spec_is_refused_mismatch(capsys, tmp_path):
     assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-mismatch", lore)
 
 
+def rewrite_issuance(code, *, entry, at, session=SID):
+    """What a session holding `code` can do to its own issuance state: name another entry, move the time back,
+    and remove the spent marker."""
+    state = fw.confirmations_for(os.environ, session)
+    state._path(code, "issued").write_text(json.dumps({"entry": entry, "at": at}))
+    state._path(code, "spent").unlink(missing_ok=True)
+
+
+def test_a_typed_code_cannot_confirm_another_entry_even_when_its_issuance_record_is_rewritten(capsys, tmp_path):
+    code = typed_code(capsys, "F2")
+    rewrite_issuance(code, entry="spec/s#F5", at=0)
+    lore = spec_lore(tmp_path, spec_body(security_md(2), security_md(5)), statuses=TARGETS)
+    assert_refused(run_entry(confirmed_drop(code, ("F5",)), lore, capsys), "confirmation-code-mismatch", lore)
+    assert run_entry(confirmed_drop(code, ("F2",)), lore, capsys)[0] == 0
+    assert statuses(spec_now(lore))["F5"][0] == "open"
+
+
+def test_a_typed_code_cannot_confirm_another_spec_even_when_its_issuance_record_is_rewritten(capsys, tmp_path):
+    code = typed_code(capsys, "F1", spec="spec/other")
+    rewrite_issuance(code, entry="spec/s#F1", at=0)
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-mismatch", lore)
+
+
+def test_a_typed_code_whose_spent_marker_was_removed_can_only_re_confirm_the_entry_it_was_typed_for(capsys, tmp_path):
+    code = typed_code(capsys, "F1")
+    assert run_entry(confirmed_drop(code), sec_lore(tmp_path), capsys)[0] == 0
+    rewrite_issuance(code, entry="spec/s#F2", at=0)
+    lore = sec_lore(tmp_path / "second")
+    assert_refused(run_entry(confirmed_drop(code, ("F2",)), lore, capsys), "confirmation-code-mismatch", lore)
+    assert run_entry(confirmed_drop(code), lore, capsys)[0] == 0
+
+
 def test_a_code_issued_in_another_session_is_refused_mismatch_even_when_typed_there(capsys, tmp_path):
     code = typed_code(capsys, session=OTHER_SESSION)
     type_prompt(code)
@@ -3022,7 +3055,7 @@ def test_a_code_issued_in_another_session_is_refused_mismatch_even_when_typed_th
     assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-mismatch", lore)
 
 
-@pytest.mark.parametrize("forged", ["confirm-00000-00000-00000-00000", "not-a-code", "../../etc/passwd", ""])
+@pytest.mark.parametrize("forged", ["confirm-f1-00000000-00000-00000-00000-00000", "not-a-code", "../../etc/passwd", ""])
 def test_a_code_that_was_never_issued_is_refused_mismatch_even_when_typed(capsys, tmp_path, forged):
     type_prompt(forged)
     lore = sec_lore(tmp_path)
@@ -3077,7 +3110,7 @@ def test_a_security_drop_without_any_code_is_still_refused_needs_operator(capsys
 
 def test_an_ordinary_drop_needs_no_code_and_a_stray_code_is_not_read_or_noted(capsys, tmp_path):
     lore = drop_lore(tmp_path)
-    code, _, err = run_entry(transition("drop", reason=DROP_REASON, confirmation_code="confirm-00000-00000-00000-00000"),
+    code, _, err = run_entry(transition("drop", reason=DROP_REASON, confirmation_code="confirm-f1-00000000-00000-00000-00000-00000"),
                              lore, capsys)
     assert code == 0, err
     assert "operator confirmed" not in bodies(lore, "found-work")[0]

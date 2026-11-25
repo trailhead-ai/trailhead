@@ -39,9 +39,10 @@ import time
 from pathlib import Path
 from typing import Callable, Mapping
 
-# 80 bits of entropy, five hex digits per group: whole-token matched, so a partial code or a code inside a longer
-# token never matches.
-CODE_SHAPE = re.compile(r"confirm-[0-9a-f]{5}(?:-[0-9a-f]{5}){3}")
+# `confirm-f<n>-<spec tag>-<80 random bits>`: the entry and a digest of the spec are part of the code the operator
+# types. Lowercase throughout because tokens are lowercased before matching; whole-token matched, so a partial
+# code or a code inside a longer token never matches.
+CODE_SHAPE = re.compile(r"confirm-f[1-9][0-9]*-[0-9a-f]{8}(?:-[0-9a-f]{5}){4}")
 RECORD_DIRNAME = "operator-replies"
 TTL_SECONDS = 7 * 24 * 3600
 _SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")

@@ -23,7 +23,8 @@ import record_operator_reply as hook  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SID = "11111111-2222-3333-4444-555555555555"
 OTHER_SID = "99999999-8888-7777-6666-555555555555"
-CODE = "confirm-a1b2c-3d4e5-f6a7b-8c9d0"
+CODE = "confirm-f2-0a1b2c3d-a1b2c-3d4e5-f6a7b-8c9d0"
+OTHER = "confirm-f1-00000000-11111-22222-33333-44444"
 
 
 @pytest.fixture
@@ -78,12 +79,12 @@ def test_the_record_directory_is_unresolvable_without_a_home_or_an_xdg_state_hom
         (CODE.upper(), [CODE]),
         (f"<pasted_content id=1>\n{CODE}\n</pasted_content>", [CODE]),
         (f"{CODE} and again {CODE}", [CODE]),
-        (f"first {CODE} then confirm-00000-11111-22222-33333", [CODE, "confirm-00000-11111-22222-33333"]),
-        ("do NOT confirm confirm-a1b2c-3d4e5", []),
+        (f"first {CODE} then {OTHER}", [CODE, OTHER]),
+        ("do NOT confirm confirm-f2-0a1b2c3d-a1b2c", []),
         (f"x{CODE}", []),
         (f"{CODE}-extra", []),
         (f"{CODE}0", []),
-        ("confirm-a1b2c-3d4e5-f6a7b-8c9dz", []),
+        ("confirm-f2-0a1b2c3d-a1b2c-3d4e5-f6a7b-8c9dz", []),
         (f"confirm {CODE[len('confirm-'):]}", []),
         ("", []),
         ("just words", []),
@@ -182,7 +183,7 @@ def test_an_unresolvable_state_directory_exits_zero_without_recording():
 
 def test_concurrent_writer_processes_leave_only_whole_lines(env, tmp_path):
     writers, per_writer = 4, 400
-    tokens = " ".join(f"confirm-{i:05x}-{i:05x}-{i:05x}-{i:05x}" for i in range(1, 40))
+    tokens = " ".join(f"confirm-f1-{i:08x}-{i:05x}-{i:05x}-{i:05x}-{i:05x}" for i in range(1, 40))
     child = (
         "import sys; sys.path.insert(0, sys.argv[1]); import record_operator_reply as h; "
         "from pathlib import Path; n = int(sys.argv[3])\n"
@@ -319,7 +320,7 @@ def test_the_guard_leaves_a_sibling_of_the_record_directory_alone(env, tmp_path,
 @pytest.mark.parametrize(
     "command",
     [
-        "printf '1 confirm-a1b2c-3d4e5-f6a7b-8c9d0\\n' >> {dir}/{sid}.log",
+        "printf '1 confirm-f2-0a1b2c3d-a1b2c-3d4e5-f6a7b-8c9d0\\n' >> {dir}/{sid}.log",
         "echo hi | tee {dir}/x",
         "cat {dir}/{sid}.log",
         "cp /tmp/forged {dir}/{sid}.log",
