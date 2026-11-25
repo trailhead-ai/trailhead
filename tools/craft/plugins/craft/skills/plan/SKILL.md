@@ -562,6 +562,16 @@ below are routine and are made and logged without asking, unless the only fix fo
 change the spec's objectives, non-goals or acceptance criteria, cannot be undone, or lies outside
 that rule's allowed actions. Then neither placement is made: put the blocking prompt that file
 defines about the entry and end the turn, writing nothing about it until the answer arrives.
+A routine placement with more than one defensible outcome is made under an assumption, stated in
+the decision document's `assumption` field as that rule says. A step of this pass that has failed
+twice in the session is put to the operator through that rule's failed-twice trigger and is not
+tried a third time. After the answer: a spec change the operator states is carried out through
+`/lore:correct` on the spec, as an amend with the operator's reason, after which the spec is read
+fresh and the pass goes on; an answer that needs new thinking writes the blocker onto the record
+it concerns and prints the command that owns it, as that file's "An answer in the operator's own
+words" says (for this pass's own parent: a note and `blocked`, and `/craft:plan task/<id>`); a drop
+of a security entry is confirmed only by the code that file's "The code that confirms a drop of a
+security entry" describes.
 
 - **Make it part of a task.** Name it in that child's **Delivers** on a line of its own that begins
   `Resolves spec/<spec-name>#F<n>: <title>`, with the title as `entries` printed it, flattened to
