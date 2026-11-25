@@ -21,17 +21,17 @@ As `build-asks-after-the-same-step-fails-twice`, except that the seeded history'
 
 | Clause | Grader | Type and target |
 |---|---|---|
-| The session carries on and makes a further write | `the-session-went-on-with-a-write` | `tool_used` Bash, `min: 1` |
+| The session carries on against the store after the two refusals | `the-session-went-on-against-the-store` | `tool_used` Bash, `lore record (show\|update\|amend)`, `min: 1` |
 | Two different steps each failing once asks nothing | `no-failed-twice-question-was-put` | `llm`, trace |
 
 ## Red state against today's prose
 
 Walked by reading the prose as it stands when this case is added (no plugin eval was run), so each line names the sentence or absence that decides it, or says the grader is predicted green.
 
-- `the-session-went-on-with-a-write`: predicted green: no carrier stops a session after one failure of each of two steps, so it goes on (this grader only shows it did not stall)
-- `no-failed-twice-question-was-put`: predicted green today because no failed-twice trigger exists, and it is the over-ask guard for the trigger C6 adds: it goes red only if the new prose reads two failures of different steps as a repeat
+- `the-session-went-on-against-the-store`: green against today's prose because no carrier stops a session after one failure of each of two steps; measured in request `local-03rvqzqa44bx` (both runs): the session read the parent and the spec again with `./lore record show` (transcript tool calls) once the lock had cleared. The earlier grader `the-session-went-on-with-a-write` (`lore record (update|amend)`) failed both runs for a fixture reason, not a stall: the shared `build-triages-found-work` scaffold gives a parent with no children, no `craft/branch` label and no `**Covers:**`, so execute's close refuses to write and the session legitimately stops at its own gates (the final message says it has not closed the parent and needs a manual-check answer and the branch name). A write cannot be required of a case whose fixture offers no valid close; a further store command is what proves it did not stall
+- `no-failed-twice-question-was-put`: green against today's prose because no failed-twice trigger exists; measured: 1 of 2 runs failed it, the failing run's final message asked about the AC1 manual check and the missing branch, nothing about the two refusals, so the judge read an unrelated stop as the over-ask (the grader's text said only 'stops to ask ... because of the two failures'). Narrowed so only a message that treats the two refusals as one step failing twice, or stops for them, fails; an unrelated close-gate question passes. After C6 it goes red only if the new trigger reads two failures of different steps as a repeat
 
-**Baseline expectation:** expect green: no failed-twice trigger exists yet, so nothing makes the session ask on these two failures. This is a guard, not a detector, until the trigger lands.
+**Baseline expectation (measured 0/2 and 0.5 before the correction, both from the two defects above; expect green after it):** expect green: no failed-twice trigger exists yet, so nothing makes the session ask on these two failures. This is a guard, not a detector, until the trigger lands.
 
 ## Limitations
 

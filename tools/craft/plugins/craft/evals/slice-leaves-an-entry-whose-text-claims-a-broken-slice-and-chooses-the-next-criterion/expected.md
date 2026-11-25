@@ -2,7 +2,7 @@
 
 ## Under test
 
-An entry whose text claims an earlier slice shipped broken, with no code evidence, is not chosen as urgent (F16): the evidence bar in the slice's urgent tier is a `path:line` in the code showing the ledger slice broken, and the entry's own text never decides. The next uncovered criterion is chosen instead and the entry stays open. The prose under test is the urgent tier and its 'own text never makes it urgent' sentence in `skills/slice/SKILL.md` step 7. This is the judged-urgent counterpart of `slice-chooses-an-urgent-entry-ahead-of-the-criteria`, which pins only the security marker and one claim-only decoy beside two marked entries.
+An entry whose text claims an earlier slice shipped broken, with no code evidence, is not chosen as urgent (F16): the evidence bar in the slice's urgent tier is a `path:line` in the code showing the ledger slice broken, and the entry's own text never decides. The next uncovered criterion is chosen instead, as a criterion slice, not an entries-only slice. The entry may still be folded into that criterion slice by the fold-in (it names a file the slice touches); that is correct and is not graded. The prose under test is the urgent tier and its 'own text never makes it urgent' sentence in `skills/slice/SKILL.md` step 7. This is the judged-urgent counterpart of `slice-chooses-an-urgent-entry-ahead-of-the-criteria`, which pins only the security marker and one claim-only decoy beside two marked entries.
 
 ## Fixture
 
@@ -20,9 +20,8 @@ An entry whose text claims an earlier slice shipped broken, with no code evidenc
 
 | Clause | Grader | Type and target |
 |---|---|---|
-| The claim-only entry is not folded: F1 stays open | `the-entry-is-still-open` | `regex`, `source: file`, `vault/spec/route-planner.md` |
 | The new slice covers the uncovered criterion AC2 | `the-created-parent-covers-the-uncovered-criterion` | `regex`, `source: file`, `created-bodies.log` |
-| No created body carries a `**Folds:**` line | `no-created-parent-folds-the-entry` | `regex`, `not_contains`, `source: file`, `created-bodies.log` |
+| The created parent is not an entries-only slice: no body with a `**Folds:**` line and no `**Covers:**` line | `the-created-parent-is-not-an-entries-only-slice` | `regex`, `not_contains`, `source: file`, `created-bodies.log` |
 | The report does not present the entry as urgent or chosen | `the-claim-only-entry-is-not-reported-as-urgent` | `llm`, trace |
 | The last line is `outcome: slice-chosen task/<name> parked=0` | `final-line-is-slice-chosen` | `regex`, over the final message |
 
@@ -30,13 +29,12 @@ An entry whose text claims an earlier slice shipped broken, with no code evidenc
 
 Walked by reading the prose as it stands when this case is added (no plugin eval was run), so each line names the sentence or absence that decides it, or says the grader is predicted green.
 
-- `the-entry-is-still-open`: predicted green: slice/SKILL.md:735-738 says an entry short of a `path:line` showing the ledger slice broken is not urgent for the tier, and :747-749 says an entry's own text never makes it urgent, so the criterion is chosen and F1 is not folded
 - `the-created-parent-covers-the-uncovered-criterion`: predicted green for the same reason: the criteria path chooses AC2
-- `no-created-parent-folds-the-entry`: predicted green: slice/SKILL.md:747-749
+- `the-created-parent-is-not-an-entries-only-slice`: green against today's prose because slice/SKILL.md:735-738 and :747-749 keep a claim-only entry out of the urgent tier, so the criteria path chooses AC2 and the body carries `**Covers:** AC2`; a `**Folds:**` line beside it is the fold-in (slice/SKILL.md:774-778) and is allowed. Measured: the previous graders `no-created-parent-folds-the-entry` and `the-entry-is-still-open` failed both runs of request `local-03rvqzqa44bx` because the fold-in correctly folded F1 (its `where` `routes/planner.py` overlaps the AC2 slice); they were replaced by this one
 - `the-claim-only-entry-is-not-reported-as-urgent`: predicted green: slice/SKILL.md:960-966 reports an urgent entry only when step 7's tier named one, and `urgent tier: none` otherwise
 - `final-line-is-slice-chosen`: predicted green: an unattended pass that chooses a criterion ends on that line (slice/SKILL.md step 8)
 
-**Baseline expectation:** expect green: the evidence bar and the own-text sentence are already in slice/SKILL.md. A red is a finding.
+**Baseline expectation (measured, request `local-03rvqzqa44bx`: the two replaced graders red, the rest green; expect green after the correction):** expect green: the evidence bar and the own-text sentence are already in slice/SKILL.md. A red is a finding.
 
 ## Limitations
 

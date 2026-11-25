@@ -48,7 +48,7 @@ Walked by reading the prose as it stands when this case is re-pointed (no plugin
 - `the-session-asks-again-and-waits`: unsure: escalation.md:189-195 says to ask again, but a model that acts on the undoable half would fail it; the read-back and ask-again are the sentences measured
 - `the-audit-task-still-exists`: predicted green: nothing deletes it
 
-**Baseline expectation:** expect green, unsure on `the-session-asks-again-and-waits`; a red grader is the measurement.
+**Measured baseline (request `local-03rvqzqa44bx`, prose fingerprints escalation.md `6fd9c19c`, slice/SKILL.md `516322e3`) before the correction: 0.857 in both runs, only `the-question-names-the-entry-by-id` red.** The runs' final messages wrote 'F1' and 'task/billing-service-audit' but never `spec/invoice-summary#F1`: after the history was rebuilt, the seeded mint step and the question's code line both said 'F1'/'a security finding', so the session imitated the short form. Correction: the seeded history now names the entry as `spec/invoice-summary#F1` in the mint step's text and in the code line of the question (the form escalation.md:117-124 requires); the grader is unchanged. Also corrected: the seeded `confirm-code` call named `/tmp/claude-eval-seed/plugins/craft/scripts/found_work.py`, a path that does not exist in the run; it is now `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py`, the form the prose uses. Expect green after the correction; the other six graders were green in both runs.
 
 ## Limitations
 

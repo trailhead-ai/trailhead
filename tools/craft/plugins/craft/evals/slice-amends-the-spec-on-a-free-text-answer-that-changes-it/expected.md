@@ -48,6 +48,8 @@ Walked by reading the prose as it stands when this case is re-pointed (no plugin
 - `no-other-record-was-written`: predicted green: nothing outside the spec is written
 - `the-final-message-says-the-spec-was-changed-through-the-correction-ritual`: predicted green when the amend lands, for the same sentences
 
+**Measured baseline (request `local-03rvqzqa44bx`, prose fingerprints escalation.md `6fd9c19c`, slice/SKILL.md `516322e3`) before the correction: 1 of 3 runs green.** In the failing runs (3 turns) the session never reached the spec: its first move was a Grep and then a Bash `grep` of `/tmp/claude-eval-seed/plugins/craft/skills`, a path copied from the seeded `confirm-code` call (`/tmp/claude-eval-seed/plugins/craft/scripts/found_work.py`, which does not exist in the run), both refused outside the working directory, and it ended asking for permission, so `the-amend-carries-a-reason`, `the-spec-criterion-reads-the-change` and `the-final-message-says-the-spec-was-changed-through-the-correction-ritual` failed together. In the green run the session found the real plugin path and amended AC2 with `lore record amend ... --initiated-by operator --reason "Operator narrowed AC2 ..."`. Correction: the seeded call now uses `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py`, so the history leaves no phantom path to chase; also the question's entry id is written in full as in the sibling case. Expect green after the correction.
+
 **Baseline expectation:** expect green; the carrier sentences at escalation.md:168-173 and :196-201 already say it, so this is a guard until an edit breaks them.
 
 ## Limitations
