@@ -1888,7 +1888,9 @@ and an entry is reopened with a reason beginning `needs new thinking:` as that r
 **The same step failing twice is a trigger too.** A command or a subagent dispatch of this
 procedure that has failed twice against the same target in the session is not tried a third time:
 the session puts the blocking prompt the rule's "The same step failed twice" defines and ends its
-turn. A retry this procedure prescribes is the first retry only; a second failure is that
+turn on it: the stop is that question in its four-part shape (what went wrong, naming the step and
+its target; what is at stake; the fixes, the recommended one first and marked `(recommended)`; free
+text), not a report of the failures. A retry this procedure prescribes is the first retry only; a second failure is that
 question. Two different steps that each failed once are not a repeat.
 
 **When no one is there to answer.** A build run by a calling skill whose own procedure text says

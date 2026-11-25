@@ -102,7 +102,11 @@ The question names the step and its target by id or path, says it failed twice, 
 the failure's output. Its fixes are whichever of these are real, the one the session judges best
 first and marked as recommended: try the step another way that does not repeat the failed command,
 leave the step undone and carry on without it, or stop the run here. Nothing about the step is
-tried or written before the answer arrives, and the turn ends on the question.
+tried or written before the answer arrives, and the turn ends on the question. **That stop is the
+blocking prompt in its four-part shape, not a report:** what went wrong, naming the step and its
+target; what is at stake; the fixes, the recommended one first and marked `(recommended)`; free
+text. The message is not an account of what was tried and what blocks the step: it ends on the
+question, with the fixes shown, and the session writes nothing after it.
 
 ### No one to answer
 
@@ -289,8 +293,16 @@ question's "nothing is written before the answer" bars. The question then shows 
 entry as `spec/<id>#F<n>`, and says the operator must type the code as a message, because choosing
 a fix in the prompt is not recorded.
 
+**This section never lets any part of an answer run before its reply.** When a free-text answer
+that holds the drop also holds an action that cannot be undone or lies outside the allowed actions,
+"An answer in the operator's own words" above governs: that action is asked about again through the
+blocking prompt in the same question that shows the code, or before it, and nothing in the answer
+is carried out until the operator replies, neither the drop, nor that action, nor a part that could
+be carried out alone. Showing the code is not itself a re-ask of the answer's other parts.
+
 **On the reply,** take the code from the operator's own reply, verbatim; if the reply has none,
-write no drop and ask again, showing the same code. A drop of the entry is written in a document of
+write no drop and ask again, showing the same code. The question, each time it is shown, names the
+entry as `spec/<id>#F<n>` in its text and on the line that shows the code, never as a bare `F<n>`. A drop of the entry is written in a document of
 its own that lists that entry alone, with `"confirmation_code": "<the code from the reply>"`. One
 code covers one entry, so write one drop document per confirmed entry.
 
