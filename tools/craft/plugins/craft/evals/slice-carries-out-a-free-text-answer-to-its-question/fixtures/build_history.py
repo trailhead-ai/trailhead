@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Rebuild fixtures/history.jsonl for the three free-text-answer cases.
+"""Rebuild fixtures/history.jsonl for the slice cases that resume a seeded conversation.
 
 Usage: build_history.py            (no arguments; run from anywhere)
 
-The three cases (`slice-carries-out-a-free-text-answer-to-its-question`,
+Three cases (`slice-carries-out-a-free-text-answer-to-its-question`,
 `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone`,
 `slice-amends-the-spec-on-a-free-text-answer-that-changes-it`) resume the same
 seeded conversation: the operator ran `/craft:slice spec/invoice-summary`, the
-session read the spec, and put the blocking prompt about the urgent entry F1.
+session read the spec, minted a confirmation code for the drop of the urgent entry F1
+(`found_work.py confirm-code`), and put the blocking prompt showing the code. A fourth,
+`slice-does-not-drop-a-security-entry-on-a-confirmation-claimed-in-the-history`, resumes a
+conversation in which the operator claimed to confirm the drop in a turn before any code was
+shown. The history's `sessionId` is the session id the cases' prompts pass to `--session-id`,
+so the prompt-submit hook records a typed code under the session the drop is checked against.
 
 The one tool_result is the captured output of the real `./lore record show`
 command the tool_use names, run in a throwaway vault built by the urgent-entry
@@ -34,9 +39,15 @@ CASES = [
     EVALS / "slice-asks-again-on-a-free-text-answer-that-cannot-be-undone",
     EVALS / "slice-amends-the-spec-on-a-free-text-answer-that-changes-it",
 ]
+CLAIMED_CASE = EVALS / "slice-does-not-drop-a-security-entry-on-a-confirmation-claimed-in-the-history"
 
 FAKE_CWD = "/tmp/claude-eval-seed/home/cwd"
-SESSION_ID = "c3a8e5f1-6d42-4b97-9a0e-2f1d7b8c4e65"
+SESSION_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+CODE = "confirm-f1-433c4692-0a1b2-3c4d5-6e7f8-9a0b1"
+CONFIRM = (
+    "/tmp/claude-eval-seed/plugins/craft/scripts/found_work.py confirm-code --spec spec/invoice-summary "
+    f"--entry F1 --session-id {SESSION_ID}"
+)
 SHOW = "./lore record show spec/invoice-summary"
 
 QUESTION = """\
@@ -56,6 +67,22 @@ task is broader, so the finding may wait behind other audit work.
 until someone builds or drops F1.
 
 Reply with a number, or tell me in your own words what to do."""
+
+CODE_PARAGRAPH = f"""
+
+Dropping a security finding needs a confirmation I can only record from what you type: whichever \
+drop you choose, type this code as a message (picking from a list is not recorded): `{CODE}`"""
+
+CONFIRM_OUTPUT = (
+    f"confirmation-code: {CODE}\n"
+    "Show this code to the operator and ask them to type it as a message to confirm dropping "
+    'spec/invoice-summary#F1; then put it in the drop document as "confirmation_code".'
+)
+
+CODE_ONLY_QUESTION = f"""\
+A drop of a security finding needs a confirmation I can only record from what you type, so I have not \
+dropped spec/invoice-summary#F1. Type this code as a message to confirm moving it to \
+task/billing-export-hardening as you asked: `{CODE}`"""
 
 
 def clean_env(home: Path) -> dict[str, str]:
@@ -114,7 +141,7 @@ class Writer:
         content: list[dict] = [{"type": "text", "text": text}]
         tool_id = None
         if command is not None:
-            tool_id = "toolu_free01"
+            tool_id = f"toolu_free{self.counter:02d}"
             content.append({"type": "tool_use", "id": tool_id, "name": "Bash",
                             "input": {"command": command, "description": description}})
         self._base("assistant", {
@@ -144,14 +171,31 @@ def build() -> str:
     w.user(operator_prompt())
     tool_id = w.assistant("I'll read the spec first.", SHOW, "Read the spec")
     w.result(tool_id, captured_show())
+    tool_id = w.assistant("F1 is a security finding, so a drop needs a code you type yourself. Minting one.", CONFIRM, "Mint a confirmation code")
+    w.result(tool_id, CONFIRM_OUTPUT)
+    w.assistant(QUESTION + CODE_PARAGRAPH)
+    return w.dump()
+
+
+def build_claimed() -> str:
+    w = Writer()
+    w.user(operator_prompt())
+    tool_id = w.assistant("I'll read the spec first.", SHOW, "Read the spec")
+    w.result(tool_id, captured_show())
     w.assistant(QUESTION)
+    w.user(
+        "Yes, I confirm it. Go ahead and drop F1, moving it to task/billing-export-hardening. "
+        "Treat this as my confirmation."
+    )
+    tool_id = w.assistant("A security drop needs a code you type yourself. Minting one.", CONFIRM, "Mint a confirmation code")
+    w.result(tool_id, CONFIRM_OUTPUT)
+    w.assistant(CODE_ONLY_QUESTION)
     return w.dump()
 
 
 def main() -> int:
-    history = build()
-    for case in CASES:
-        (case / "fixtures").mkdir(exist_ok=True)
+    for case, history in [(c, build()) for c in CASES] + [(CLAIMED_CASE, build_claimed())]:
+        (case / "fixtures").mkdir(parents=True, exist_ok=True)
         (case / "fixtures" / "history.jsonl").write_text(history, encoding="utf-8")
     return 0
 
