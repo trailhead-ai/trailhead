@@ -614,14 +614,14 @@
         "skills/_shared/execute.md"
       ]
     },
-    "driver-build-defers-a-found-work-call-that-cannot-be-undone": {
+    "driver-build-ends-the-run-on-a-found-work-call-that-cannot-be-undone": {
       "measures": [
         "skills/_shared/escalation.md",
         "skills/_shared/execute.md",
         "skills/drive/SKILL.md"
       ]
     },
-    "driver-build-defers-a-found-work-call-outside-its-allowed-actions": {
+    "driver-build-ends-the-run-on-a-found-work-call-outside-its-allowed-actions": {
       "merge_only": true,
       "measures": [
         "skills/_shared/escalation.md",
