@@ -565,8 +565,9 @@ defines about the entry and end the turn, writing nothing about it until the ans
 A routine placement with more than one defensible outcome is made under an assumption, stated in
 the decision document's `assumption` field as that rule says. A step of this pass that has failed
 twice in the session is put to the operator through that rule's failed-twice trigger and is not
-tried a third time. After the answer: a spec change the operator states is carried out through
-`/lore:correct` on the spec, as an amend with the operator's reason, after which the spec is read
+tried a third time. After the answer: a spec change the operator states is carried out as an
+amend with the operator's reason (`/lore:correct` on the spec where it is loaded, else the direct
+`lore record amend` that file gives), after which the spec is read
 fresh and the pass goes on; an answer that needs new thinking writes the blocker onto the record
 it concerns and prints the command that owns it, as that file's "An answer in the operator's own
 words" says (for this pass's own parent: a note and `blocked`, and `/craft:plan task/<id>`); a drop

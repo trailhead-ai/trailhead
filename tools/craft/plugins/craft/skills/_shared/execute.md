@@ -1876,8 +1876,8 @@ started the build asked it to carry on through later phases or to give the compl
 wait for the answer, and the question is the last thing the turn says.
 
 **After the answer,** the escalation rule's "After the answer" governs: a spec change the operator
-states is carried out through `/lore:correct` on the spec, as an amend with the operator's reason,
-after which the spec is read fresh and the build goes on; an answer that needs new thinking writes
+states is carried out as an amend with the operator's reason (`/lore:correct` on the spec where it
+is loaded, else the direct `lore record amend` that file gives), after which the spec is read fresh and the build goes on; an answer that needs new thinking writes
 the blocker onto the record it concerns and prints the command that owns it. When the answer
 concerns this build's own parent, that is the [Blocked-Path Write](#blocked-path-write) with a note
 that says what needs thinking (`lore record update task/<parent-name> --vault <elected-vault>

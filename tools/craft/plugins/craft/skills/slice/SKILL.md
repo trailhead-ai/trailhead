@@ -943,8 +943,9 @@ prompt that file defines and end the turn waiting for the answer. When the entry
 finding, run `found_work.py confirm-code` before the question and show the code in it, as that
 file's "The code that confirms a drop of a security entry" says. A reply in the operator's own
 words is read back and checked as its "An answer in the operator's own words" says before anything
-is carried out: a change to the spec that the reply states is carried out through `/lore:correct`
-on the spec, and a reply that needs new thinking is carried out by writing the blocker onto the
+is carried out: a change to the spec that the reply states is carried out as an amend with the
+operator's reason (`/lore:correct` on the spec where it is loaded, else the direct
+`lore record amend` that file gives), and a reply that needs new thinking is carried out by writing the blocker onto the
 record it concerns and printing the command that owns it (a slice pass has no parent yet, so its
 early stop is the note). On the reply, carry out the fix the
 operator chose: a drop of a security entry is written with `"confirmation_code"` set to the code

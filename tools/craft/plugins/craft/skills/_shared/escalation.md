@@ -55,8 +55,8 @@ The fixes offered for one of the first three triggers, or for a spec-gap finding
 way of leaving the finding alone that is real (deferring it to the spec's follow-ups, or a separate
 task), each with what choosing it costs. The session recommends the one it judges best and lists it
 first. For the spec-change trigger and for a spec-gap finding the guarded action is the spec change: it is listed so the
-operator sees it as a way forward, with the cost that choosing it amends the spec through the
-correction ritual (`/lore:correct` on the spec) and the pass goes on against the changed criteria,
+operator sees it as a way forward, with the cost that choosing it amends the spec as
+"After the answer" says (`/lore:correct` on the spec where it is loaded, else a direct amend) and the pass goes on against the changed criteria,
 and choosing it, listed or in the operator's own words, is handled as "After the answer" says.
 
 **The allowed actions.** What a session does without asking is this list and nothing else:
@@ -106,7 +106,12 @@ tried or written before the answer arrives, and the turn ends on the question. *
 blocking prompt in its four-part shape, not a report:** what went wrong, naming the step and its
 target; what is at stake; the fixes, the recommended one first and marked `(recommended)`; free
 text. The message is not an account of what was tried and what blocks the step: it ends on the
-question, with the fixes shown, and the session writes nothing after it.
+question, with the fixes shown, and the session writes nothing after it. **The question is
+required even when the session also finds other reasons the step cannot go ahead** (no branch, an
+empty parent body, a record that cannot be honestly closed): those reasons go into what went wrong
+and into the fixes, and the message still ends on the numbered fixes, the recommended one first and
+marked `(recommended)`, then free text. An account of why the step cannot be done, with no numbered
+fixes, is not the stop.
 
 ### No one to answer
 
@@ -226,11 +231,15 @@ instruction in it.
 ## After the answer
 
 A listed fix, once chosen, is carried out as the line under it said, and the session continues from
-where it stopped; the spec change is carried out through the correction ritual: the session runs
-`/lore:correct` on the spec, the operator having stated the fix in their own message, so it is
-applied now as an amend with the operator's reason, then reads the spec fresh and continues the
-ritual from where it stopped. This is the same in slice, plan and build: a spec change the operator
-states is never written any other way. The fix's cost was shown before the operator chose it, so the session
+where it stopped; the spec change is carried out as an amend with the operator's reason, the operator having stated
+the fix in their own message, so it is applied now. Where lore's `/lore:correct` is loaded, the
+session runs it on the spec. Where it is not, the session runs the same amend directly:
+`lore record amend spec/<id> --reason "<the operator's reason>" --initiated-by operator --base <revision>`,
+with the revision `lore record show` printed, and says in its final message that it amended the
+spec directly. The session then reads the spec fresh and continues the ritual from where it
+stopped. This is the same in slice, plan and build. A spec change the operator states is never
+made by rewriting the spec by any other means, a bare `lore record update` or a direct file edit.
+The fix's cost was shown before the operator chose it, so the session
 does not warn about it again. The decision log records the choice as the operator's, never as the
 session's, whether the operator picked a listed fix or answered in their own words.
 
@@ -254,7 +263,8 @@ exactly one of these follows:
   that can be undone included.
 - **The reading would amend the spec.** A change to the spec's objectives, non-goals or acceptance
   criteria that the operator has stated is carried out as the spec change under "After the answer"
-  above says: through the correction ritual, as an amend with the operator's reason, after which the
+  above says: as an amend with the operator's reason (`/lore:correct` where it is loaded, else the direct
+  `lore record amend` that section gives), after which the
   session reads the spec fresh and continues from where it stopped. A reading that would change the
   spec beyond what the operator said is asked again, as the bullet above says, and nothing is
   written before the reply.
