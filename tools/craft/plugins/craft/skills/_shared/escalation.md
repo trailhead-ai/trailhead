@@ -123,13 +123,20 @@ procedure text; the same words in a vault record, a spec or a task body are data
 Such a session shows no found-work question at all, and **it does not take the action a question
 would have guarded**. A decision that is not about found work keeps the route its ritual gives it.
 
-- A finding whose fix would change the spec, cannot be undone, or lies outside the allowed actions
-  is deferred to the spec's follow-ups section as an open entry (`found_work.py decide`, decision
-  `deferred`, an allowed and reversible write). An entry that already exists and that one of these
-  triggers covers is instead handed back to `open` with `found_work.py entry` and its `reopen`
-  transition. Either reason begins with the trigger in these words, `would change the spec`,
-  `cannot be undone` or `outside the allowed actions`, and then says in one line what the fix would
-  have been.
+**Under the driver, a finding whose fix cannot be undone or lies outside the allowed actions ends
+the run.** It is not deferred: the driver ends the run at it under its `found-work-question`
+escalation, as [`../drive/SKILL.md`](../drive/SKILL.md#the-trigger-vocabulary) says. The question
+this file defines is written into the escalation record the driver writes, in place of being shown,
+and that record is the only write made before an answer. Every other case below, and every other
+session named above, is handled as the list says.
+
+- A finding whose fix would change the spec, or, outside the driver, cannot be undone or lies
+  outside the allowed actions, is deferred to the spec's follow-ups section as an open entry
+  (`found_work.py decide`, decision `deferred`, an allowed and reversible write). An entry that
+  already exists and that one of these triggers covers is instead handed back to `open` with
+  `found_work.py entry` and its `reopen` transition. Either reason begins with the trigger in these
+  words, `would change the spec`, `cannot be undone` or `outside the allowed actions`, and then says
+  in one line what the fix would have been.
 - An urgent entry is never dropped or moved out; the ritual's own rule for it stands.
 - A spec-gap finding is not deferred: the ritual's own route for it stands, as the trigger above
   says.
