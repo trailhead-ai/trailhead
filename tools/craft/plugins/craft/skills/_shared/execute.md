@@ -1778,11 +1778,11 @@ microseconds rather than closing it; a crash landing in that window would leave 
 recorded boundary still names the *previous* phase's tree, and the resume precondition below would
 then revert a dirty tree to it and discard the completed phase's commits. If the write fails — vault
 lock, permission, an unforeseen reserved-key collision — the phase logs the failure and retries the
-write once more. If the write fails a second time, the phase stops and reports rather than proceeding on a stale
-boundary — proceeding would let the next resume's revert discard this phase's own commits, so a
-persistent failure here escalates immediately rather than being logged and carried forward the way
-the postmortem's own lesson-write failure is at [Phase 5](#phase-5-flow-out). A phase is never
-reported ticked while its boundary write has failed.
+write once more. If the write fails a second time, the phase stops and reports rather than
+proceeding on a stale boundary — proceeding would let the next resume's revert discard this phase's
+own commits, so a persistent failure here escalates immediately rather than being logged and carried
+forward the way the postmortem's own lesson-write failure is at [Phase 5](#phase-5-flow-out). A
+phase is never reported ticked while its boundary write has failed.
 
 **Phase 6's tick is the one exception to "a write of its own".** `done` freezes the parent body, so
 the final tick, the `craft/phase-boundary` label, the `## Run Metrics` run-total row, and the
@@ -1861,13 +1861,13 @@ logged without asking; the rule's triggers are the exceptions.
 | `brainstorm` | Too big or too open for any slice. | A task is created that needs a brainstorm before it can be built. |
 | `dropped` | Not real, or no longer relevant. | Nothing is written; the reason is required. |
 
-A finding showing that the spec itself is missing something is a trigger the escalation rule
-names, not a table decision, and its fix is the spec change. Attended, the session puts the blocking
-prompt the rule defines (the guarded action, the spec change through `/lore:correct`, listed
-beside each way of leaving the finding alone that is real) and ends its turn, writing nothing about
-it until the answer arrives. Under `--unattended` it is parked as a `Q<n>` and the run ends
-`needs-a-decision`; under the driver the run ends at it, as the driver's procedure says. Every other
-decision here is also logged in the block, as [End-phase stops](#end-phase-stops) says.
+A finding showing that the spec itself is missing something is a trigger the escalation rule names,
+not a table decision, and its fix is the spec change. Attended, the session puts the blocking prompt
+the rule defines (the guarded action, the spec change through `/lore:correct`, listed beside each
+way of leaving the finding alone that is real) and ends its turn, writing nothing about it until the
+answer arrives. Under `--unattended` it is parked as a `Q<n>` and the run ends `needs-a-decision`;
+under the driver the run ends at it, as the driver's procedure says. Every other decision here is
+also logged in the block, as [End-phase stops](#end-phase-stops) says.
 
 **When a trigger covers the finding.** A finding whose fix would change the spec's objectives,
 non-goals or acceptance criteria, cannot be undone, or lies outside the rule's allowed actions is
@@ -1879,21 +1879,22 @@ wait for the answer, and the question is the last thing the turn says.
 
 **After the answer,** the escalation rule's "After the answer" governs: a spec change the operator
 states is carried out as an amend with the operator's reason (`/lore:correct` on the spec where it
-is loaded, else the direct `lore record amend` that file gives), after which the spec is read fresh and the build goes on; an answer that needs new thinking writes
-the blocker onto the record it concerns and prints the command that owns it. When the answer
-concerns this build's own parent, that is the [Blocked-Path Write](#blocked-path-write) with a note
-that says what needs thinking (`lore record update task/<parent-name> --vault <elected-vault>
---status blocked --diff`, piping a diff that appends the note), then the message prints
-`/craft:plan task/<parent-name>`; a finding about the spec prints `/craft:brainstorm spec/<spec-name>`
-and an entry is reopened with a reason beginning `needs new thinking:` as that rule says.
+is loaded, else the direct `lore record amend` that file gives), after which the spec is read fresh
+and the build goes on; an answer that needs new thinking writes the blocker onto the record it
+concerns and prints the command that owns it. When the answer concerns this build's own parent, that
+is the [Blocked-Path Write](#blocked-path-write) with a note that says what needs thinking (`lore
+record update task/<parent-name> --vault <elected-vault> --status blocked --diff`, piping a diff
+that appends the note), then the message prints `/craft:plan task/<parent-name>`; a finding about
+the spec prints `/craft:brainstorm spec/<spec-name>` and an entry is reopened with a reason
+beginning `needs new thinking:` as that rule says.
 
-**The same step failing twice is a trigger too.** A command or a subagent dispatch of this
-procedure that has failed twice against the same target in the session is not tried a third time:
-the session puts the blocking prompt the rule's "The same step failed twice" defines and ends its
-turn on it: the stop is that question in its four-part shape (what went wrong, naming the step and
-its target; what is at stake; the fixes, the recommended one first and marked `(recommended)`; free
-text), not a report of the failures. A retry this procedure prescribes is the first retry only; a second failure is that
-question. Two different steps that each failed once are not a repeat.
+**The same step failing twice is a trigger too.** A command or a subagent dispatch of this procedure
+that has failed twice against the same target in the session is not tried a third time: the session
+puts the blocking prompt the rule's "The same step failed twice" defines and ends its turn on it:
+the stop is that question in its four-part shape (what went wrong, naming the step and its target;
+what is at stake; the fixes, the recommended one first and marked `(recommended)`; free text), not a
+report of the failures. A retry this procedure prescribes is the first retry only; a second failure
+is that question. Two different steps that each failed once are not a repeat.
 
 **When no one is there to answer.** A build run by a calling skill whose own procedure text says
 "run Phase 6 as a no-ask close" (the driver's build phase, and a slice pass's stuck close, which
@@ -1921,39 +1922,39 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py decide --session build < decision.js
 ```
 
 The document is `{"decision", "parent", "spec", "finding": {"title", "what", "where", "found",
-"security"}, "reason", "assumption"}`, where `decision` is one of the five names in the table, `parent` and `spec`
-are `task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line`
-where a line is known; a follow-up entry stores the bare path and the decision log keeps the line),
-and `reason` says why. `assumption` is optional: when the call had more than one defensible outcome,
-it is one line stating what the outcome assumes, and the decision's logged line ends
+"security"}, "reason",
+"assumption"}`, where `decision` is one of the five names in the table, `parent` and `spec` are
+`task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line` where
+a line is known; a follow-up entry stores the bare path and the decision log keeps the line), and
+`reason` says why. `assumption` is optional: when the call had more than one defensible outcome, it
+is one line stating what the outcome assumes, and the decision's logged line ends
 ` | assumption: <text>`; leave it out for a call with one defensible outcome and for a security
-finding. Set `security` to true for a security finding and give its `path:line` in
-`where`: the script then records the location only, never the finding's detail. Leave `what` and
-`found` out of that document and give a security finding a generic `title` and `reason` too (the
-script replaces them anyway), so a quoted credential or exploit string never reaches a command.
-Write the document with a file-write tool to a temporary file outside the repository, never with a
-shell heredoc or `echo`. A `folded` or `dropped` decision writes nothing beyond the log; make the
-fix only after the script exits 0. A retry after an error sends the same document again; the script
-returns an earlier `written` result instead of writing twice, and runs the write again after a
-`failed` one.
+finding. Set `security` to true for a security finding and give its `path:line` in `where`: the
+script then records the location only, never the finding's detail. Leave `what` and `found` out of
+that document and give a security finding a generic `title` and `reason` too (the script replaces
+them anyway), so a quoted credential or exploit string never reaches a command. Write the document
+with a file-write tool to a temporary file outside the repository, never with a shell heredoc or
+`echo`. A `folded` or `dropped` decision writes nothing beyond the log; make the fix only after the
+script exits 0. A retry after an error sends the same document again; the script returns an earlier
+`written` result instead of writing twice, and runs the write again after a `failed` one.
 
 Exit codes: `0` done, the result line is printed. `1` the input was refused; the `reason-code:` line
 on stderr says why (`reason-code: no-spec` when the parent has no spec link, `reason-code:
 drop-without-reason` when a drop gave none, `reason-code: credential-in-path` when a path looks like
-a credential, `reason-code: confirmed-drop-names-several-entries` when a drop confirmed by a
-typed code lists more than one entry), so correct the document and send it again. `2` the decision line could
-not be logged, nothing was written, and the script prints the scrubbed finding, which the controller
-carries into the completion report; or the document was refused and nothing, no finding, is printed,
-with `reason-code: reserved-security-prefix` (a finding with `security: false` whose `title` or
-`found` starts with the wording that marks a security finding: set `security: true` for a real
-security finding, or reword the `title` or `found` so it does not start with that wording, and send
-it again) or `reason-code: non-utf8-stdin` (the document is not valid UTF-8: rewrite the document
-file as UTF-8 and send it again); or the write ran and only its result line could not be logged, in
-which case the script prints the result line and the write may have landed, so send the same
-document again to settle it. `3` the write failed; the script has logged the failure and captured
-the finding as a task candidate, so it is not lost and flush files it, and the report lists it
-(`reason-code: stale-base` means the spec changed after it was read; send the same document again,
-and if it then writes, discard that task candidate at flush).
+a credential, `reason-code: confirmed-drop-names-several-entries` when a drop confirmed by a typed
+code lists more than one entry), so correct the document and send it again. `2` the decision line
+could not be logged, nothing was written, and the script prints the scrubbed finding, which the
+controller carries into the completion report; or the document was refused and nothing, no finding,
+is printed, with `reason-code: reserved-security-prefix` (a finding with `security: false` whose
+`title` or `found` starts with the wording that marks a security finding: set `security: true` for a
+real security finding, or reword the `title` or `found` so it does not start with that wording, and
+send it again) or `reason-code: non-utf8-stdin` (the document is not valid UTF-8: rewrite the
+document file as UTF-8 and send it again); or the write ran and only its result line could not be
+logged, in which case the script prints the result line and the write may have landed, so send the
+same document again to settle it. `3` the write failed; the script has logged the failure and
+captured the finding as a task candidate, so it is not lost and flush files it, and the report lists
+it (`reason-code: stale-base` means the spec changed after it was read; send the same document
+again, and if it then writes, discard that task candidate at flush).
 
 **The final sweep settles the entries folded into the parent.** `/craft:slice` and `/craft:plan` may
 have folded follow-up entries of the spec into this parent, to be built by its children. Before the
@@ -2039,13 +2040,12 @@ Reopen it with a status-only write,
 `lore record update task/<name> --vault <elected-vault> --diff` against the now-`blocked` record. A
 `blocked` task is not frozen, so that second write is never refused for the freeze. If the note
 write fails, retry it against the `blocked` record (re-read the body first) rather than reverting
-the status: the status-only write already landed, and the retry is the whole recovery. A note
-write that fails a second time is the same step failed twice: it is put to the operator, not tried
-again. Any other
-record takes the one-step form above. Either way the write carries the credential-pattern scrub and,
-if commits exist, is followed by the [Phase 6](#phase-6-close-and-completion-report) blocked-path
-push and its standalone `craft/branch` write; the `blocked` body-content contract and full rules
-govern this write, exactly as they govern every other status write.
+the status: the status-only write already landed, and the retry is the whole recovery. A note write
+that fails a second time is the same step failed twice: it is put to the operator, not tried again.
+Any other record takes the one-step form above. Either way the write carries the credential-pattern
+scrub and, if commits exist, is followed by the [Phase 6](#phase-6-close-and-completion-report)
+blocked-path push and its standalone `craft/branch` write; the `blocked` body-content contract and
+full rules govern this write, exactly as they govern every other status write.
 
 ## Model Selection
 

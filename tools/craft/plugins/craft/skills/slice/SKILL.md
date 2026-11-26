@@ -851,10 +851,10 @@ Each fold, reopen and drop this pass makes is a found-work decision, decided as
 there covers it. The urgent-entry trigger below is the one this ritual meets, and a call that would
 change the spec, cannot be undone or lies outside that rule's allowed actions is not made here. A
 routine call with more than one defensible outcome is made under an assumption, stated in the
-decision document's `assumption` field as that rule says. A step of this pass that has failed
-twice in the session is put to the operator through that rule's failed-twice trigger and is not
-tried a third time (under `--unattended`, or when `/craft:drive` is running this pass, the early
-stop below, naming the step by its target).
+decision document's `assumption` field as that rule says. A step of this pass that has failed twice
+in the session is put to the operator through that rule's failed-twice trigger and is not tried a
+third time (under `--unattended`, or when `/craft:drive` is running this pass, the early stop below,
+naming the step by its target).
 
 **The entries path, when step 6 sent the pass here with `candidates:` `none` and `entries-open:`
 naming entries.** No criterion is left to choose, so the slice is made of entries and of nothing
@@ -871,11 +871,11 @@ decides anything. Then, in this order:
    here names a re-run of it. Write no slice. What to do with the entry is the operator's call:
    - **Attended.** **Read `../_shared/escalation.md` now and follow it** for the question, where it
      is shown and what follows the answer: put the blocking prompt before anything is written, and
-     end the turn waiting for the answer. The question names the entry by its full id, `spec/<spec-name>#F<n>`, and the slice that did
-     not build it (`task/<id>`), and says that entry is open again and every later pass stops at it.
-     When the entry is marked as a security finding, the question carries the confirmation code, as
-     the rule's "The code that confirms a drop of a security entry" says. Its fixes, the recommended
-     one first, are:
+     end the turn waiting for the answer. The question names the entry by its full id,
+     `spec/<spec-name>#F<n>`, and the slice that did not build it (`task/<id>`), and says that entry
+     is open again and every later pass stops at it. When the entry is marked as a security finding,
+     the question carries the confirmation code, as the rule's "The code that confirms a drop of a
+     security entry" says. Its fixes, the recommended one first, are:
      - **Drop it, naming where the work went.** Recommended when `lore search` finds an existing
        task that credibly holds the work, one fix per such task that is not closed: run
        `found_work.py task-line task/<id> --vault <vault>` for each and list a task only when its
@@ -894,10 +894,10 @@ decides anything. Then, in this order:
      the slice that did not build the entry. When the entry is marked as a security finding, the
      drop carries `"confirmation_code"`, the code the operator typed in their own reply, as the
      urgent-entry paragraph below does, in a document of its own that names that one entry: the
-     script refuses a confirmed drop that names more than one. The restore's `nowhere:` drop is
-     a drop for this purpose. A restore is two writes, the drop and then the `restore`. A failed
-     drop or a failed restore ends the pass at this entry: report the script's `reason-code:` token
-     and the `retry:` command it prints, leave the entry as the failed write left it, and go on to
+     script refuses a confirmed drop that names more than one. The restore's `nowhere:` drop is a
+     drop for this purpose. A restore is two writes, the drop and then the `restore`. A failed drop
+     or a failed restore ends the pass at this entry: report the script's `reason-code:` token and
+     the `retry:` command it prints, leave the entry as the failed write left it, and go on to
      neither item 2, item 3 nor step 4's completion gate. The `retry:` command converges, so running
      it again appends nothing twice. A drop or a restore that succeeded lets the entries path go on
      to item 2 over the entries still open, and when none is open, to item 3's rule for an empty
@@ -941,22 +941,22 @@ follow its urgent-entry trigger** before any further drop of this pass is writte
 this pass would drop, or would move out with a reason that names a task, is urgent, put the blocking
 prompt that file defines and end the turn waiting for the answer. When the entry is a security
 finding, run `found_work.py confirm-code` before the question and show the code in it, as that
-file's "The code that confirms a drop of a security entry" says. A reply in the operator's own
-words is read back and checked as its "An answer in the operator's own words" says before anything
-is carried out: a change to the spec that the reply states is carried out as an amend with the
+file's "The code that confirms a drop of a security entry" says. A reply in the operator's own words
+is read back and checked as its "An answer in the operator's own words" says before anything is
+carried out: a change to the spec that the reply states is carried out as an amend with the
 operator's reason (`/lore:correct` on the spec where it is loaded, else the direct
-`lore record amend` that file gives), and a reply that needs new thinking is carried out by writing the blocker onto the
-record it concerns and printing the command that owns it (a slice pass has no parent yet, so its
-early stop is the note). On the reply, carry out the fix the
-operator chose: a drop of a security entry is written with `"confirmation_code"` set to the code
-the operator typed, in a document that names only that entry (one document per confirmed entry; a
-reply without the code writes no drop and asks again), and the pass then goes on to item 3; a drop
-of an entry that is not a security finding needs no code; `no-operator-prompt-recorded` leaves the
-entry open and takes step 6's early stop below, naming the cause (craft's prompt-submit hook is
-absent or not firing); keeping the entry open takes step 6's early stop with
-its fixed reason, naming the entry by id. **Under `--unattended`, or when `/craft:drive` is running
-this pass, never drop an urgent entry:** nobody is there to ask, so take step 6's early stop with
-its fixed reason, naming the entry by id, before any further drop of this pass is written.
+`lore record amend` that file gives), and a reply that needs new thinking is carried out by writing
+the blocker onto the record it concerns and printing the command that owns it (a slice pass has no
+parent yet, so its early stop is the note). On the reply, carry out the fix the operator chose: a
+drop of a security entry is written with `"confirmation_code"` set to the code the operator typed,
+in a document that names only that entry (one document per confirmed entry; a reply without the code
+writes no drop and asks again), and the pass then goes on to item 3; a drop of an entry that is not
+a security finding needs no code; `no-operator-prompt-recorded` leaves the entry open and takes step
+6's early stop below, naming the cause (craft's prompt-submit hook is absent or not firing); keeping
+the entry open takes step 6's early stop with its fixed reason, naming the entry by id. **Under
+`--unattended`, or when `/craft:drive` is running this pass, never drop an urgent entry:** nobody is
+there to ask, so take step 6's early stop with its fixed reason, naming the entry by id, before any
+further drop of this pass is written.
 3. **Group the rest and choose one group.** When the drops left no open entry there is nothing to
    choose: run step 4's candidate-set gate again on the fresh spec and take step 6 from its answer.
    Otherwise group the remaining open entries by overlapping `where` paths: two entries are in one
