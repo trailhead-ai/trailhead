@@ -61,6 +61,7 @@ limit is never read and so defines no job.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import pwd
 import re
@@ -340,6 +341,9 @@ def _walk_index(data: bytes) -> None:
         raise ValueError
     version, count = struct.unpack(">II", data[4:12])
     if version not in (2, 3, 4):
+        raise ValueError
+    trailer = data[end:]
+    if trailer != bytes(20) and trailer != hashlib.sha1(data[:end]).digest():
         raise ValueError
     pos, name = 12, b""
     for _ in range(count):

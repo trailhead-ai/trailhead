@@ -350,6 +350,14 @@ class TestTheIndexIsReadAsData:
         with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
             tar_of(repo, home)
 
+    def test_an_index_whose_checksum_does_not_match_is_refused(self, repo, home):
+        index = repo / ".git" / "index"
+        data = bytearray(index.read_bytes())
+        data[-1] ^= 0xFF
+        index.write_bytes(bytes(data))
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
     def test_a_repository_with_no_index_yet_uploads_its_files(self, tmp_path, hermetic_git_env, home):
         repo = tmp_path / "fresh"
         repo.mkdir()
