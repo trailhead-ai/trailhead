@@ -11,6 +11,7 @@ import hashlib
 import io
 import os
 import pwd
+import struct
 import subprocess
 import sys
 import tarfile
@@ -29,6 +30,23 @@ def git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+def _set_sha256_ctime_seconds(index: Path, seconds: int) -> None:
+    """Rewrite every entry's ctime seconds in a SHA-256 index (32-byte hashes, no checksum to redo).
+
+    A reader that assumes 20-byte hashes lands its next entry's mode on those bytes, so the
+    value decides what the misread sees: 0x4000 reads as a directory mode.
+    """
+    data = bytearray(index.read_bytes())
+    pos = 12
+    for _ in range(struct.unpack(">I", data[8:12])[0]):
+        data[pos : pos + 4] = struct.pack(">I", seconds)
+        flags = struct.unpack(">H", data[pos + 72 : pos + 74])[0]
+        name_at = pos + 74 + (2 if flags & 0x4000 else 0)
+        nul = data.index(b"\0", name_at)
+        pos += (nul - pos + 8) & ~7
+    index.write_bytes(bytes(data))
 
 
 def make_repo(root: Path, *init: str) -> Path:
@@ -358,6 +376,7 @@ class TestTheIndexIsReadAsData:
         git(repo, "add", ".")
         git(repo, "commit", "-q", "-m", "sub")
         git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", ".github")
+        _set_sha256_ctime_seconds(repo / ".git" / "index", 0x4000)
         with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
             tar_of(repo, home)
 
