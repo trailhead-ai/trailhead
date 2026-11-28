@@ -136,5 +136,13 @@ def record_sidecar(mpath: Path, wrapper: Any) -> None:
 
 
 def reap_sidecar(mpath: Path) -> None:
-    """Remove the sidecar of a workspace that no longer exists."""
-    sidecar_path(mpath).unlink(missing_ok=True)
+    """Remove the sidecar of a workspace that no longer exists.
+
+    It runs after the teardown has already succeeded, so it never raises over a
+    sidecar path it cannot unlink: a directory there is left in place (Linux
+    refuses the unlink with EISDIR, macOS with EPERM).
+    """
+    try:
+        sidecar_path(mpath).unlink(missing_ok=True)
+    except (IsADirectoryError, PermissionError):
+        pass

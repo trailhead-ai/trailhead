@@ -1393,3 +1393,18 @@ class TestRemoveSucceedsPastANonRegularMemberLock:
             assert planted.is_file()
         else:
             assert not planted.exists() and not planted.is_symlink()
+
+
+class TestRemoveSucceedsPastADirectoryAtTheTaskWrapperSidecarPath:
+    def test_the_teardown_is_reported_as_removed(self, remove_env):
+        planted = remove_env["state_dir"] / "rmgroup" / "worktrees" / "ws-slug.task-wrapper.json"
+        planted.mkdir()
+        (planted / "keep.txt").write_text("keep")
+
+        r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
+        assert "Traceback" not in r.stderr, r.stderr
+        assert "camp remove: removed worktree 'ws-slug'" in r.stderr, r.stderr
+        assert not _manifest_path(remove_env).exists()
+        assert (planted / "keep.txt").read_text() == "keep"
