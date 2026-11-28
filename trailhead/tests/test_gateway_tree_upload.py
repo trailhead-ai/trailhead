@@ -350,6 +350,29 @@ class TestTheIndexIsReadAsData:
         with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
             tar_of(repo, home)
 
+    @pytest.mark.parametrize("count", range(1, 31))
+    def test_a_sha256_repository_with_skip_hash_is_refused_as_unreadable(self, tmp_path, hermetic_git_env, home, count):
+        repo = tmp_path / "sha256"
+        repo.mkdir()
+        git(repo, "init", "-q", "--object-format=sha256")
+        git(repo, "config", "index.skipHash", "true")
+        for i in range(count):
+            (repo / f"file-{i}-{'x' * i}.txt").write_text(f"{i}\n")
+            (repo / f"d{i}").mkdir()
+            (repo / f"d{i}" / "f").write_text("y" * i * count)
+        git(repo, "add", ".")
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
+    def test_a_sha1_repository_with_skip_hash_uploads_its_files(self, tmp_path, hermetic_git_env, home):
+        repo = tmp_path / "skiphash"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        git(repo, "config", "index.skipHash", "true")
+        (repo / "a.txt").write_text("a\n")
+        git(repo, "add", ".")
+        assert set(tar_of(repo, home).getnames()) == {"a.txt"}
+
     def test_an_index_whose_checksum_does_not_match_is_refused(self, repo, home):
         index = repo / ".git" / "index"
         data = bytearray(index.read_bytes())
