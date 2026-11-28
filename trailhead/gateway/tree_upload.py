@@ -22,7 +22,8 @@ bytes, through an fd, without following a symlink, at most 64 MiB. It is checked
 before use: index versions 2 to 4 with SHA-1 names are read, and a split index (its
 entries live in another file of the session's), a sparse index, and a skip-worktree
 ``.gitignore`` (whose patterns git would read from an object the copy does not
-have) refuse the upload, as does anything that does not parse (a SHA-256
+have) refuse the upload, as does anything that does not parse, an index whose trailing checksum is neither the SHA-1 of
+the bytes before it nor twenty zero bytes (`index.skipHash`) included (a SHA-256
 repository's index among them), as does an index path over 4096 bytes, which also
 keeps the check linear in the index's size. The copy goes into a fresh private folder under
 ``<operator home>/.local/state/trailhead/gateway/uploads``, the home taken from the
@@ -61,6 +62,7 @@ limit is never read and so defines no job.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import pwd
 import re
@@ -341,6 +343,10 @@ def _walk_index(data: bytes) -> None:
     version, count = struct.unpack(">II", data[4:12])
     if version not in (2, 3, 4):
         raise ValueError
+    trailer = data[end:]
+    if trailer != bytes(20) and trailer != hashlib.sha1(memoryview(data)[:end]).digest():
+        raise ValueError
+    finding: TreeError | None = None
     pos, name = 12, b""
     for _ in range(count):
         start = pos
@@ -371,23 +377,27 @@ def _walk_index(data: bytes) -> None:
             pos = start + ((nul - start + 8) & ~7)
         if pos > end:
             raise ValueError
-        if stat.S_IFMT(mode) == stat.S_IFDIR:
-            raise TreeError("the repository uses a sparse index, which this command does not read")
-        if extended & 0x4000 and name.rsplit(b"/", 1)[-1] == b".gitignore":
-            raise TreeError(
+        if finding is None and stat.S_IFMT(mode) == stat.S_IFDIR:
+            finding = TreeError("the repository uses a sparse index, which this command does not read")
+        if finding is None and extended & 0x4000 and name.rsplit(b"/", 1)[-1] == b".gitignore":
+            finding = TreeError(
                 f"the index marks {os.fsdecode(name)} skip-worktree; "
                 "its patterns are in an object this command does not read"
             )
     while pos < end:
         signature = data[pos : pos + 4]
         size = struct.unpack(">I", data[pos + 4 : pos + 8])[0]
-        if signature == b"link":
-            raise TreeError("the repository uses a split index, which this command does not read")
-        if signature == b"sdir":
-            raise TreeError("the repository uses a sparse index, which this command does not read")
+        if finding is None and signature == b"link":
+            finding = TreeError("the repository uses a split index, which this command does not read")
+        if finding is None and signature == b"sdir":
+            finding = TreeError("the repository uses a sparse index, which this command does not read")
         pos += 8 + size
     if pos != end:
         raise ValueError
+    # A finding counts only once the whole index has parsed to its checksum: an index read
+    # with the wrong layout (a SHA-256 one) must be refused as unreadable, not as sparse.
+    if finding is not None:
+        raise finding
 
 
 def top_level(

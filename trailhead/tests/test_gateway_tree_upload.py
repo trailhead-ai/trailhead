@@ -11,6 +11,7 @@ import hashlib
 import io
 import os
 import pwd
+import struct
 import subprocess
 import sys
 import tarfile
@@ -29,6 +30,23 @@ def git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+def _set_sha256_ctime_seconds(index: Path, seconds: int) -> None:
+    """Rewrite every entry's ctime seconds in a SHA-256 index (32-byte hashes, no checksum to redo).
+
+    A reader that assumes 20-byte hashes lands its next entry's mode on those bytes, so the
+    value decides what the misread sees: 0x4000 reads as a directory mode.
+    """
+    data = bytearray(index.read_bytes())
+    pos = 12
+    for _ in range(struct.unpack(">I", data[8:12])[0]):
+        data[pos : pos + 4] = struct.pack(">I", seconds)
+        flags = struct.unpack(">H", data[pos + 72 : pos + 74])[0]
+        name_at = pos + 74 + (2 if flags & 0x4000 else 0)
+        nul = data.index(b"\0", name_at)
+        pos += (nul - pos + 8) & ~7
+    index.write_bytes(bytes(data))
 
 
 def make_repo(root: Path, *init: str) -> Path:
@@ -347,6 +365,35 @@ class TestTheIndexIsReadAsData:
 
     def test_a_sha256_repository_is_refused(self, tmp_path, hermetic_git_env, home):
         repo = make_repo(tmp_path / "sha256", "--object-format=sha256")
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
+    def test_a_sparse_sha256_repository_with_skip_hash_is_refused_as_unreadable(self, tmp_path, hermetic_git_env, home):
+        repo = make_repo(tmp_path / "sha256", "--object-format=sha256")
+        git(repo, "config", "index.skipHash", "true")
+        (repo / "sub").mkdir()
+        (repo / "sub" / "f.txt").write_text("f\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "sub")
+        git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", ".github")
+        _set_sha256_ctime_seconds(repo / ".git" / "index", 0x4000)
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
+    def test_a_sha1_repository_with_skip_hash_uploads_its_files(self, tmp_path, hermetic_git_env, home):
+        repo = tmp_path / "skiphash"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        git(repo, "config", "index.skipHash", "true")
+        (repo / "a.txt").write_text("a\n")
+        git(repo, "add", ".")
+        assert set(tar_of(repo, home).getnames()) == {"a.txt"}
+
+    def test_an_index_whose_checksum_does_not_match_is_refused(self, repo, home):
+        index = repo / ".git" / "index"
+        data = bytearray(index.read_bytes())
+        data[-1] ^= 0xFF
+        index.write_bytes(bytes(data))
         with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
             tar_of(repo, home)
 
