@@ -577,11 +577,13 @@ def _with(result: Result, notes: list[dict], expect: list[pipeline.Expectation])
 
 
 def _exempt(expect: list[pipeline.Expectation], vault: str, carried: Sequence[pipeline.Key],
-            entries: Sequence[Entry]) -> list[pipeline.Expectation]:
+            entries: Sequence[Entry], order: Sequence[pipeline.Key]) -> list[pipeline.Expectation]:
     """The operation's own ordering expectations hold of every entry it did not have to carry or keep above an
-    entry that waits on it."""
+    entry that waits on it: what a moved entry waits on and that sits above it in `order`, the result."""
+    pos = {k: i for i, k in enumerate(order)}
+
     def held(first: Sequence[pipeline.Key]) -> set[pipeline.Key]:
-        return set(carried).union(*(ranking.waits_on(entries, k) for k in first))
+        return set(carried).union(*({w for w in ranking.waits_on(entries, k) if pos[w] < pos[k]} for k in first))
 
     return [dataclasses.replace(x, precede=[([k for k in a if k not in held(a)], [k for k in b if k not in held(a)])
                                             for a, b in x.precede]) if x.vault == vault else x for x in expect]
@@ -619,7 +621,7 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
             raise VaultCycle(vault, exc.cycle, proposed) from exc
         by_key = {e.key: e for e in lst.entries}
         out[vault] = DocketList(tuple(by_key[k] for k in placement.order))
-        expect = _exempt(expect, vault, placement.carried, lst.entries)
+        expect = _exempt(expect, vault, placement.carried, lst.entries, placement.order)
         if name == "move":
             status, pinned = _move_outcome(vault, p, lst.entries, placement)
             entries.insert(0, status)

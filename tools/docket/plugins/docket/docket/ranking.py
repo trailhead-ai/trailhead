@@ -18,7 +18,8 @@ Contracts.
   carried (other than the asked one), and, for a move, `landed` when it went to the other side of its anchor than
   asked. A carried entry is one a placement raised above, or sank below, entries it was not before; an entry
   merely displaced by that is not carried.
-    * place_before: directly before the anchor, then what the moved entry waits on rises to just above it and
+    * place_before: directly before the anchor, then what the moved entry waits on and what the anchor waits on
+      (unfinished, below the anchor) rise to just above the moved entry, and
       the entries that wait on it and sit above it sink to just below the anchor. When the anchor is an
       unfinished entry it waits on, it goes directly after the anchor instead (what else it waits on rises
       above the anchor, what waits on the anchor stays between), `landed` "after" when it got there.
@@ -234,16 +235,23 @@ def _land_after(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: R
     the anchor rises to just above the anchor; what does wait on the anchor stays between the two."""
     rest = [e.key for e in entries if e.key != moved]
     at = rest.index(anchor)
-    lift = [q for q in rest[at + 1:] if q in closures[moved] and q in unfinished and anchor not in closures[q]]
+    lift = [q for q in rest[at + 1:] if q in closures[moved] and q in unfinished
+            and not (anchor in unfinished and anchor in closures[q])]
     below = [k for k in rest[at + 1:] if k not in lift]
     working = rest[:at] + lift + [anchor, moved] + below
     return _settle(entries, working, unfinished, moved, lifted=lift)
 
 
-def _land_before(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref) -> Placement:
+def _land_before(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
+                 closures: Mapping[Ref, frozenset[Ref]]) -> Placement:
     """`moved` directly before `anchor`; the entries that wait on it and sit above it sink to just below the
-    anchor, and what it waits on rises to just above it."""
-    return _settle(entries, _insert(entries, moved, anchor, False), unfinished, moved, sink_below=anchor)
+    anchor, and what it waits on, like what the anchor waits on, rises to just above it."""
+    rest = [e.key for e in entries if e.key != moved]
+    at = rest.index(anchor)
+    lift = [q for q in rest[at + 1:] if q in closures[anchor] and q in unfinished]
+    below = [k for k in rest[at + 1:] if k not in lift]
+    working = rest[:at] + lift + [moved, anchor] + below
+    return _settle(entries, working, unfinished, moved, sink_below=anchor, lifted=lift)
 
 
 def _landed(placement: Placement, moved: Ref, anchor: Ref, side: str) -> Placement:
@@ -268,7 +276,7 @@ def place_before(
     closures = _closures(_graph(entries))
     if anchor in unfinished and anchor in closures[moved]:
         return _landed(_land_after(entries, unfinished, moved, anchor, closures), moved, anchor, "after")
-    return _land_before(entries, unfinished, moved, anchor)
+    return _land_before(entries, unfinished, moved, anchor, closures)
 
 
 def place_after(
@@ -284,7 +292,7 @@ def place_after(
     _refuse_cycle(entries)
     closures = _closures(_graph(entries))
     if moved in unfinished and moved in closures[anchor]:
-        return _landed(_land_before(entries, unfinished, moved, anchor), moved, anchor, "before")
+        return _landed(_land_before(entries, unfinished, moved, anchor, closures), moved, anchor, "before")
     return _land_after(entries, unfinished, moved, anchor, closures)
 
 

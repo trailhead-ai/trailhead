@@ -349,6 +349,19 @@ class TestLostToRemote:
         code, doc, _ = env.run("depend", "--", ref(A), ref(C))
         assert (code, doc["outcome"]) == (4, "lost-to-remote")
 
+    def test_a_remote_that_left_a_finished_dependency_above_the_topped_entry_is_lost(self, env, monkeypatch):
+        Records(env, monkeypatch, status={"task/b": "done"})
+        put(env, "task/x", B, "task/y", (C, [B]))
+        env.fake.sync_hooks = {1: lambda fake: put(env, B, (C, [B]), "task/x", "task/y")}
+        code, doc, _ = env.run("top", "--", ref(C))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+
+    def test_a_remote_that_kept_an_unfinished_dependency_above_the_topped_entry_is_saved(self, env, records):
+        put(env, "task/x", B, "task/y", (C, [B]))
+        env.fake.sync_hooks = {1: lambda fake: put(env, B, (C, [B]), "task/x", "task/y")}
+        code, doc, _ = env.run("top", "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+
     def test_a_remote_that_kept_the_change_is_saved(self, env, records):
         put(env, A, B, C)
         env.fake.sync_hooks = {1: lambda fake: put(env, "task/z", C, (A, [C]), B)}
@@ -698,6 +711,34 @@ class TestMove:
         assert entry["blocking"] == ref(A)
         assert entry["reason"] == ("proj/task/c waits on proj/task/a, so it was placed directly after it, "
                                    "not before")
+
+    def test_a_move_after_a_finished_entry_lands_directly_after_it_though_what_it_waits_on_waits_on_that_entry(
+            self, env, monkeypatch):
+        Records(env, monkeypatch, status={"task/a": "done"})
+        put(env, A, "task/x", (B, [A]), (C, [B]))
+        code, doc, _ = env.run("move", "--after", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, A, C, "task/x"]
+        assert statuses(doc) == [(ref(C), "moved"), (ref(B), "moved-by-dependency")]
+
+    def test_a_move_before_an_entry_raises_what_that_entry_waits_on_above_the_moved_entry_on_a_list_read_out_of_order(
+            self, env, records):
+        put(env, "task/x", (A, ["task/z"]), C, "task/z")
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == ["task/x", "task/z", C, A]
+        assert statuses(doc) == [(ref(C), "moved"), (ref("task/z"), "moved-by-dependency")]
+
+    def test_a_move_before_an_entry_that_something_between_keeps_apart_names_that_entry_as_the_reason(
+            self, env, records):
+        put(env, C, "task/x", ("task/z", [C]), (A, ["task/z"]))
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == ["task/x", C, "task/z", A]
+        [entry] = doc["entries"]
+        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(C), "placed-near", ref("task/z"))
+        assert entry["reason"] == ("proj/task/c could not go directly before proj/task/a: proj/task/z has to stay "
+                                   "between them, so it was placed as near as the dependencies allow")
 
     def test_a_move_after_an_entry_that_waits_on_it_sinks_the_other_waiters_below_the_anchor(self, env, records):
         put(env, C, (B, [C]), "task/x", (A, [C]))

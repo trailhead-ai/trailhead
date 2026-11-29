@@ -160,6 +160,14 @@ BEFORE = [
     ("a finished anchor it waits on does not hold it", ["m>w", "a", "w"], ("w",), "w", ["a", "m", "w"], [], None),
     ("an entry that waits on it, above the new place, sinks to just below the anchor",
      ["p>m", "a", "m"], (), "a", ["m", "a", "p"], ["p"], None),
+    ("what the anchor waits on rises above the moved entry so it lands directly before the anchor",
+     ["x", "a>z", "m", "z"], (), "a", ["x", "z", "m", "a"], ["z"], None),
+    ("what the anchor waits on that is finished stays where it is",
+     ["x", "a>z", "m", "z"], ("z",), "a", ["x", "m", "a", "z"], [], None),
+    ("what the anchor waits on through a chain rises above the moved entry in its own order",
+     ["x", "a>z1", "m", "z2", "z1>z2"], (), "a", ["x", "z2", "z1", "m", "a"], ["z2", "z1"], None),
+    ("what the anchor waits on that waits on the moved entry stays between the two",
+     ["x", "m", "a>z", "z>m"], (), "a", ["x", "m", "z", "a"], ["z"], None),
 ]
 
 
@@ -191,6 +199,8 @@ AFTER = [
     ("after an entry that waits on it, the other entries waiting on it sink below the anchor",
      ["m", "s>m", "x", "a>m"], (), "a", ["x", "m", "a", "s"], ["s"], "before"),
     ("a finished moved entry is not held by what waits on it", ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], None),
+    ("what it waits on that waits on a finished anchor is still lifted above it, so it lands directly after",
+     ["a", "x", "b>a", "m>b"], ("a",), "a", ["b", "a", "m", "x"], ["b"], None),
 ]
 
 
