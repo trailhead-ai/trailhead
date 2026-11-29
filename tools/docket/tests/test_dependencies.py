@@ -346,3 +346,174 @@ class TestLostToRemote:
         code, doc, _ = env.run("undepend", "--", ref(A), ref(B))
         assert (code, doc["outcome"]) == (4, "lost-to-remote")
         assert doc["lists"]["proj"][0]["depends_on"] == [{"kind": "task", "slug": "b"}]
+
+
+def raw_lists(env, *vaults):
+    return {v: env.raw(v) for v in vaults}
+
+
+class TestAnyChangeKeepsTheRule:
+    def test_add_keeps_the_added_entry_at_the_top_and_puts_a_list_read_out_of_order_right(self, env, records):
+        put(env, (A, [B]), B)
+        code, doc, _ = env.run("add", "--top", "--", ref("task/n1"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == ["task/n1", B, A]
+        assert statuses(doc) == [(ref("task/n1"), "added"), (ref(B), "moved-by-dependency")]
+
+    def test_top_raises_what_the_moved_entry_waits_on_and_leaves_unlinked_entries_in_order(self, env, records):
+        put(env, A, "task/n1", B, (C, [B]))
+        code, doc, _ = env.run("top", "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, C, A, "task/n1"]
+        assert statuses(doc) == [(ref(C), "moved"), (ref(B), "moved-by-dependency")]
+
+    def test_top_leaves_a_finished_dependency_where_it_is(self, env, monkeypatch):
+        Records(env, monkeypatch, status={"task/b": "done"})
+        put(env, A, "task/n1", B, (C, [B]))
+        code, doc, _ = env.run("top", "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, A, "task/n1", B]
+        assert statuses(doc) == [(ref(C), "moved")]
+
+    def test_an_unrelated_attach_puts_a_list_read_out_of_order_right_and_reports_the_carried_entry(self, env, records):
+        put(env, (A, [B]), "task/n1", B)
+        code, doc, _ = env.run("attach", "--", ref("task/n1"), "trailhead/docket")
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, A, "task/n1"]
+        assert statuses(doc) == [(ref("task/n1"), "attached"), (ref(B), "moved-by-dependency")]
+
+    def test_the_attached_entry_keeps_its_place_and_what_waits_on_it_sinks_below_it(self, env, records):
+        put(env, (A, ["task/n1"]), B, "task/n1")
+        code, doc, _ = env.run("attach", "--", ref("task/n1"), "trailhead/docket")
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, "task/n1", A]
+        assert statuses(doc) == [(ref("task/n1"), "attached"), (ref(A), "moved-by-dependency")]
+
+    def test_an_unrelated_detach_puts_a_list_read_out_of_order_right(self, env, records):
+        put(env, (A, [B]), "task/n1", B)
+        code, doc, _ = env.run("detach", "--", ref("task/n1"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, A, "task/n1"]
+        assert statuses(doc) == [(ref("task/n1"), "not-attached"), (ref(B), "moved-by-dependency")]
+
+    def test_a_finished_dependency_does_not_hold_its_dependent_so_nothing_is_carried(self, env, monkeypatch):
+        Records(env, monkeypatch, status={"task/b": "done"})
+        put(env, (A, [B]), "task/n1", B)
+        before = env.raw()
+        code, doc, _ = env.run("detach", "--", ref("task/n1"))
+        assert (code, doc["outcome"]) == (0, "unchanged")
+        assert env.raw() == before
+
+    def test_an_unreadable_status_still_holds_and_the_carry_is_flagged(self, env, monkeypatch):
+        Records(env, monkeypatch, failing={"task/b"})
+        put(env, (A, [B]), "task/n1", B)
+        code, doc, _ = env.run("detach", "--", ref("task/n1"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, A, "task/n1"]
+        assert doc["status_warning"] == [ref(B)]
+
+    def test_a_record_that_does_not_resolve_still_holds_without_a_warning(self, env, monkeypatch):
+        Records(env, monkeypatch, missing={"task/b"})
+        put(env, (A, [B]), "task/n1", B)
+        code, doc, _ = env.run("detach", "--", ref("task/n1"))
+        assert stored(env)[1] == [B, A, "task/n1"]
+        assert "status_warning" not in doc
+
+    def test_a_list_without_dependencies_needs_no_lookups(self, env, records):
+        put(env, A, B, C)
+        for argv in (["top", "--", ref(C)], ["remove", "--", ref(A)], ["add", "--", ref("task/n1")]):
+            env.run(*argv)
+        assert records.shows == [ref("task/n1")]
+
+
+class TestSetOrderRefusal:
+    def test_an_order_with_an_entry_above_an_unfinished_entry_it_waits_on_is_refused_naming_the_pair(self, env, records):
+        put(env, A, B, (C, [A]))
+        before = env.raw()
+        code, doc, _ = env.run("set-order", "--", DEFAULT, "was", ref(A), ref(B), ref(C),
+                               "now", ref(C), ref(A), ref(B))
+        assert (code, doc["outcome"]) == (2, "refused")
+        assert doc["out_of_order"] == [{"ref": ref(C), "waits_on": ref(A)}]
+        assert ref(C) in doc["message"] and ref(A) in doc["message"]
+        assert env.raw() == before
+
+    def test_the_same_order_is_accepted_when_the_entry_waited_on_is_finished(self, env, monkeypatch):
+        Records(env, monkeypatch, status={"task/a": "done"})
+        put(env, A, B, (C, [A]))
+        code, doc, _ = env.run("set-order", "--", DEFAULT, "was", ref(A), ref(B), ref(C),
+                               "now", ref(C), ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, A, B]
+
+    def test_an_order_that_respects_the_dependency_is_accepted_and_reports_no_carry(self, env, records):
+        put(env, A, B, (C, [A]))
+        code, doc, _ = env.run("set-order", "--", DEFAULT, "was", ref(A), ref(B), ref(C),
+                               "now", ref(B), ref(A), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert [s for _, s in statuses(doc)] == ["moved", "moved", "in-place"]
+
+
+class TestRemoveDropsDependencies:
+    def test_removing_a_depended_on_entry_drops_every_dependency_on_it_and_reports_each_dependent(self, env, records):
+        put(env, B, (A, [B]), (C, [B]), "task/n1")
+        code, doc, _ = env.run("remove", "--", ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert statuses(doc) == [(ref(B), "removed"), (ref(A), "dependency-removed"), (ref(C), "dependency-removed")]
+        assert [e["dependency"] for e in doc["entries"][1:]] == [ref(B), ref(B)]
+        assert stored(env) == (1, [A, C, "task/n1"], {})
+
+    def test_a_dependency_on_another_entry_survives_the_removal(self, env, records):
+        put(env, B, C, (A, [B, C]))
+        code, doc, _ = env.run("remove", "--", ref(B))
+        assert statuses(doc) == [(ref(B), "removed"), (ref(A), "dependency-removed")]
+        assert stored(env) == (2, [C, A], {A: [C]})
+
+    def test_removing_an_entry_nothing_depends_on_reports_only_the_removal(self, env, records):
+        put(env, B, (A, [B]), C)
+        _, doc, _ = env.run("remove", "--", ref(C))
+        assert statuses(doc) == [(ref(C), "removed")]
+
+
+class TestDanglingDependency:
+    def test_an_unrelated_change_drops_a_dependency_on_an_entry_not_in_the_list_and_reports_it(self, env, records):
+        put(env, (A, ["task/gone"]), B)
+        code, doc, _ = env.run("top", "--", ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert statuses(doc) == [(ref(B), "moved"), (ref(A), "dependency-dropped")]
+        assert doc["entries"][1]["dependency"] == ref("task/gone")
+        assert stored(env) == (1, [B, A], {})
+        assert records.shows == []
+
+    def test_the_drop_is_saved_even_when_the_command_itself_changes_nothing(self, env, records):
+        put(env, (A, ["task/gone"]), B)
+        code, doc, _ = env.run("detach", "--", ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert statuses(doc) == [(ref(B), "not-attached"), (ref(A), "dependency-dropped")]
+        assert stored(env) == (1, [A, B], {})
+
+
+class TestCycleOnDisk:
+    CYCLE = [(A, [B]), (B, [A])]
+
+    @pytest.mark.parametrize("argv", [
+        ["add", "--top", "--", ref("task/n1")],
+        ["top", "--", ref(A)],
+        ["remove", "--", ref(A)],
+        ["attach", "--", ref(A), "trailhead/docket"],
+        ["depend", "--", ref(A), ref(B)],
+        ["set-order", "--", DEFAULT, "was", ref(A), ref(B), "now", ref(B), ref(A)],
+    ])
+    def test_every_change_but_undepend_is_refused_naming_the_cycle_and_how_to_break_it(self, env, records, argv):
+        put(env, *self.CYCLE, "task/n1")
+        before = env.raw()
+        code, doc, _ = env.run(*argv)
+        assert (code, doc["outcome"]) == (2, "refused")
+        assert doc["cycle"] == [ref(A), ref(B)]
+        assert "undepend" in doc["message"]
+        assert env.raw() == before
+
+    def test_undepend_is_allowed_and_breaks_the_cycle(self, env, records):
+        put(env, *self.CYCLE)
+        code, doc, _ = env.run("undepend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env) == (2, [A, B], {B: [A]})

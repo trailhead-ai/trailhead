@@ -12,13 +12,33 @@ Dependency commands. Every value is a separate argument after `--`; the first RE
 
 Every REF must be in one vault. `depend` refuses, changing nothing, a REF in another vault or not on the
 docket (each named in the message and given status `refused`) and a dependency that would form a cycle
-(`"cycle": ["<vault>/<kind>/<slug>", ...]` in cycle order). A depend that adds a dependency raises what the
-dependent now waits on (see `docket.ranking.place_dependency`) and reports each carried entry after the target
-entries, in their new order, as `moved-by-dependency` (a target that was raised is reported twice: added, then
-moved). Statuses of the records waited on are looked up (`docket.statuses.Resolver`) after the pre-sync and
-before the lock, only for entries some entry waits on; an unknown status counts as unfinished, and when a
-carried entry's status was unknown the result carries `"status_warning": ["<ref>", ...]`. Every result of
-these commands carries `"dependent": "<vault>/<kind>/<slug>"`.
+(`"cycle": ["<vault>/<kind>/<slug>", ...]` in cycle order). Every result of these commands carries
+`"dependent": "<vault>/<kind>/<slug>"`.
+
+The ordering rule. Every change command except undepend (which moves nothing) and vault-order runs its own
+operation and then one settle step, `_keep_the_rule`, so after any change every entry sits below every
+unfinished entry it waits on (`docket.ranking`). The entry the caller asked to place keeps its place (the added
+entry, the moved entry, the dependent, the attached or detached entry; the first of several), and the entries
+carried to keep the rule are reported after the command's own entries, in their new order, as
+`{"ref": ..., "status": "moved-by-dependency"}` (a target that was raised by depend is reported twice: added,
+then moved). A list read out of order is put right by the next change. A set-order is validated instead,
+never repaired: one that puts an entry above an unfinished entry it waits on is refused (exit 2) across every
+named vault before anything is written, naming the entries in the message and in
+`"out_of_order": [{"ref": "<entry above>", "waits_on": "<unfinished entry it waits on>"}, ...]`.
+Statuses of the records waited on are looked up (`docket.statuses.Resolver`) after the pre-sync and before the
+lock, only for entries some entry waits on and only when a change could move something; a list with no
+dependencies needs no lookup. A record that is finished holds nothing; one that does not resolve, or whose
+status could not be read, counts as unfinished, and when a carry rested on an unread status (or an entry not
+seen when the statuses were looked up) the result carries `"status_warning": ["<ref>", ...]`.
+
+Dependencies kept tidy. A stored dependency on an entry not in its list is dropped by the next change to that
+list and reported as `{"ref": "<entry that held it>", "status": "dependency-dropped", "dependency":
+"<vault>/<kind>/<slug>"}`. remove drops every dependency on a removed entry and reports each entry that
+held one as `{"ref": "<dependent>", "status": "dependency-removed", "dependency": "<removed entry>"}`. While the
+stored dependencies of a touched list form a cycle every change but undepend is refused (exit 2, nothing
+written), the message names the cycle and says to undepend one of its links, and the result carries
+`"cycle": ["<vault>/<kind>/<slug>", ...]` in cycle order (depend's refusal of a dependency that would form one
+carries the same key).
 
 Order commands. Both take every value as a separate argument after `--`.
 
@@ -60,11 +80,13 @@ Result document:
      "entries": [{"ref": "<vault>/<kind>/<slug>", "status": ...[, "workspace": "GROUP/SLUG"]}],
      "entry_count": {"<vault>": <entries in that vault's list>},
      ["sync_warning": "<why a sync failed>",]
+     ["status_warning": [...],] ["out_of_order": [...],] ["cycle": [...],]   (see above)
      ["lists": {"<vault>": [{"kind", "slug"[, "workspace": {"group", "slug"}]}]}]}    (lost-to-remote only)
 
 Entry statuses: added, already-present, removed, not-found, moved, already-at-top, attached,
-already-attached, detached, not-attached, dependency-added, already-depends, dependency-removed, not-depending,
-moved-by-dependency, refused. `entry_count` counts every entry (finished or not) in each touched
+already-attached, detached, not-attached, dependency-added, already-depends, dependency-removed (a target of
+undepend, or a dependent of a removed entry, which also carries `"dependency"`), dependency-dropped (carries
+`"dependency"`), not-depending, moved-by-dependency, refused. `entry_count` counts every entry (finished or not) in each touched
 vault's list after the change (as the list stands now, for lost-to-remote); whether an entry is live is known only to
 the bare `docket` report (`live_count`, `over_limit`).
 
@@ -97,7 +119,8 @@ PARTIAL = "partial"
 EXIT_CODES = {**pipeline.EXIT_CODES, PARTIAL: 1}
 
 Lists = dict[str, DocketList]
-Result = tuple[Lists, list[dict], list[pipeline.Expectation]]
+Looked = dict[tuple[str, pipeline.Key], Lookup]
+Result = tuple[Lists, list[dict], list[pipeline.Expectation], dict[str, Any]]
 
 
 def _entry(ref: Ref) -> Entry:
@@ -142,7 +165,7 @@ def _add(lists: Lists, p: argparse.Namespace) -> Result:
             at, ahead, behind = len(current), old_keys, new_keys
         out[vault] = DocketList(tuple(current[:at] + new + current[at:]))
         expect.append(pipeline.Expectation(vault, present=new_keys, order=new_keys, precede=[(ahead, behind)]))
-    return out, entries, expect
+    return out, entries, expect, {}
 
 
 def _remove(lists: Lists, p: argparse.Namespace) -> Result:
@@ -156,7 +179,22 @@ def _remove(lists: Lists, p: argparse.Namespace) -> Result:
             entries.append(_status(ref, "removed"))
         else:
             entries.append(_status(ref, "not-found"))
-    return out, entries, [pipeline.Expectation(v, absent=keys) for v, keys in gone.items()]
+    expect = []
+    for vault, keys in gone.items():
+        lost: dict[pipeline.Key, list[pipeline.Key]] = {}
+        kept = []
+        for e in out[vault].entries:
+            held = [d for d in e.depends_on if d in keys]
+            if held:
+                lost[e.key] = held
+                e = dataclasses.replace(e, depends_on=tuple(d for d in e.depends_on if d not in keys))
+            kept.append(e)
+        out[vault] = DocketList(tuple(kept))
+        entries += [_status(Ref(vault, *holder), "dependency-removed", dependency=f"{vault}/{k[0]}/{k[1]}")
+                    for holder, held in lost.items() for k in held]
+        expect.append(pipeline.Expectation(vault, absent=keys,
+                                           dependencies={h: ((), held) for h, held in lost.items()}))
+    return out, entries, expect, {}
 
 
 def _parse_dependency(args: argparse.Namespace) -> argparse.Namespace:
@@ -182,27 +220,7 @@ def _require_on_docket(lst: DocketList, refs: Sequence[Ref]) -> None:
                       [_status(r, "refused") for r in absent])
 
 
-def _prepare_depend(p: argparse.Namespace, runner: Runner, clock: Callable[[], float]) -> Callable[[Store], dict]:
-    """Look up, before the lock, the record status of every entry some entry waits on once the change is made:
-    the new targets first, then the existing dependency targets in list order. A list the change adds no
-    dependency to needs no lookup."""
-    def prepare(store: Store) -> dict:
-        entries = store.read_list(p.dependent.vault).entries
-        by_key = {e.key: e for e in entries}
-        dependent = by_key.get(p.dependent.key)
-        if dependent is None:
-            return {}
-        new = [t.key for t in p.targets if t.key in by_key and t.key not in dependent.depends_on]
-        if not new:
-            return {}
-        wanted = dict.fromkeys(new + [d for e in entries for d in e.depends_on if d in by_key])
-        resolver = Resolver(runner, LOOKUP_BUDGET_SECONDS, LOOKUP_CAP, clock)
-        return {key: resolver.lookup(p.dependent.vault, key) for key in wanted}
-
-    return prepare
-
-
-def _depend(lists: Lists, p: argparse.Namespace, looked: dict[pipeline.Key, Lookup]) -> Result:
+def _depend(lists: Lists, p: argparse.Namespace) -> Result:
     vault = p.dependent.vault
     _require_on_docket(lists[vault], p.refs)
     current = lists[vault].entries
@@ -218,22 +236,11 @@ def _depend(lists: Lists, p: argparse.Namespace, looked: dict[pipeline.Key, Look
             added.append(target.key)
             entries.append(_status(target, "dependency-added"))
     if not added:
-        return lists, entries, []
+        return lists, entries, [], {}
     changed = tuple(dataclasses.replace(e, depends_on=e.depends_on + tuple(added)) if e is dependent else e
                     for e in current)
-    unfinished = {e.key for e in current if not (e.key in looked and looked[e.key].finished)}
-    placement = ranking.place_dependency(changed, unfinished, dependent.key)
-    by_key = {e.key: e for e in changed}
-    out = DocketList(tuple(by_key[k] for k in placement.order))
-    entries += [{"ref": f"{vault}/{k[0]}/{k[1]}", "status": "moved-by-dependency"} for k in placement.carried]
-    extra: dict[str, Any] = {}
-    unknown = [f"{vault}/{k[0]}/{k[1]}" for k in placement.carried if k not in looked or looked[k].unknown]
-    if unknown:
-        extra["status_warning"] = unknown
-    waited = ranking.waits_on(changed, dependent.key) & unfinished
-    expect = pipeline.Expectation(vault, present=[dependent.key], precede=[(sorted(waited), [dependent.key])],
-                                  dependencies={dependent.key: (sorted(have), ())})
-    return {**lists, vault: out}, entries, [expect], extra
+    expect = pipeline.Expectation(vault, present=[dependent.key], dependencies={dependent.key: (sorted(have), ())})
+    return {**lists, vault: DocketList(changed)}, entries, [expect], {}
 
 
 def _undepend(lists: Lists, p: argparse.Namespace) -> Result:
@@ -244,11 +251,11 @@ def _undepend(lists: Lists, p: argparse.Namespace) -> Result:
     gone = [k for k in dict.fromkeys(t.key for t in p.targets) if k in dependent.depends_on]
     entries = [_status(t, "dependency-removed" if t.key in gone else "not-depending") for t in p.targets]
     if not gone:
-        return lists, entries, []
+        return lists, entries, [], {}
     kept = tuple(d for d in dependent.depends_on if d not in gone)
     out = DocketList(tuple(dataclasses.replace(e, depends_on=kept) if e is dependent else e for e in current))
     expect = pipeline.Expectation(vault, dependencies={dependent.key: ((), gone)})
-    return {**lists, vault: out}, entries, [expect]
+    return {**lists, vault: out}, entries, [expect], {}
 
 
 def _top(lists: Lists, p: argparse.Namespace) -> Result:
@@ -272,7 +279,7 @@ def _top(lists: Lists, p: argparse.Namespace) -> Result:
             entries.append(_status(ref, "not-found"))
         else:
             entries.append(_status(ref, "moved" if out[ref.vault] != lists[ref.vault] else "already-at-top"))
-    return out, entries, expect
+    return out, entries, expect, {}
 
 
 def _set_workspace(lists: Lists, ref: Ref, workspace: Workspace | None) -> tuple[Lists, bool]:
@@ -288,13 +295,13 @@ def _attach(lists: Lists, p: argparse.Namespace) -> Result:
     out, changed = _set_workspace(lists, p.ref, p.workspace)
     text = f"{p.workspace.group}/{p.workspace.slug}"
     entries = [_status(p.ref, "attached" if changed else "already-attached", workspace=text)]
-    return out, entries, [pipeline.Expectation(p.ref.vault, workspaces={p.ref.key: p.workspace})]
+    return out, entries, [pipeline.Expectation(p.ref.vault, workspaces={p.ref.key: p.workspace})], {}
 
 
 def _detach(lists: Lists, p: argparse.Namespace) -> Result:
     out, changed = _set_workspace(lists, p.ref, None)
     entries = [_status(p.ref, "detached" if changed else "not-attached")]
-    return out, entries, [pipeline.Expectation(p.ref.vault, workspaces={p.ref.key: None})]
+    return out, entries, [pipeline.Expectation(p.ref.vault, workspaces={p.ref.key: None})], {}
 
 
 class StaleOrder(Refused):
@@ -303,6 +310,23 @@ class StaleOrder(Refused):
     def __init__(self, vaults: Sequence[str]) -> None:
         super().__init__(f"{', '.join(vaults)} changed since it was read; reload the list and try again")
         self.vaults = list(vaults)
+
+
+class VaultCycle(ranking.CycleError):
+    """The stored dependencies of `vault`'s list form a cycle."""
+
+    def __init__(self, vault: str, cycle: Sequence[pipeline.Key]) -> None:
+        super().__init__(cycle)
+        self.vault = vault
+
+
+class OutOfOrder(Refused):
+    """A set-order that puts entries above unfinished entries they wait on; `pairs` holds (entry, waited-on)."""
+
+    def __init__(self, pairs: Sequence[tuple[str, str]]) -> None:
+        listed = "; ".join(f"{a} is above {b}, which it waits on" for a, b in pairs)
+        super().__init__(f"entries out of order: {listed}")
+        self.pairs = list(pairs)
 
 
 class PartialWrite(DocketError):
@@ -345,7 +369,7 @@ def _set_order(lists: Lists, p: argparse.Namespace) -> Result:
             status = "in-place" if g.was[i] == (kind, slug) else "moved"
             entries.append({"ref": f"{g.vault}/{kind}/{slug}", "status": status})
         expect.append(pipeline.Expectation(g.vault, present=g.now, order=g.now))
-    return out, entries, expect
+    return out, entries, expect, {}
 
 
 def _parse_set_order(args: argparse.Namespace) -> argparse.Namespace:
@@ -417,6 +441,154 @@ def _refs_of(p: argparse.Namespace) -> list[Ref]:
     return refs + ([anchor] if anchor else [])
 
 
+def _ref_text(vault: str, key: pipeline.Key) -> str:
+    return f"{vault}/{key[0]}/{key[1]}"
+
+
+def _finished(looked: Looked, vault: str, key: pipeline.Key) -> bool:
+    found = looked.get((vault, key))
+    return found is not None and found.finished
+
+
+def _refuse_cycles(lists: Lists) -> None:
+    for vault, lst in lists.items():
+        cycle = ranking.find_cycle(lst.entries)
+        if cycle is not None:
+            raise VaultCycle(vault, cycle)
+
+
+def _drop_dangling(lists: Lists) -> tuple[Lists, list[dict], list[pipeline.Expectation]]:
+    """Drop every stored dependency on an entry that is not in its list; report each one."""
+    out = dict(lists)
+    notes: list[dict] = []
+    expect = []
+    for vault, lst in lists.items():
+        keys = set(_keys(lst))
+        dropped: dict[pipeline.Key, list[pipeline.Key]] = {}
+        rows = []
+        for e in lst.entries:
+            gone = [d for d in e.depends_on if d not in keys]
+            if gone:
+                dropped[e.key] = gone
+                e = dataclasses.replace(e, depends_on=tuple(d for d in e.depends_on if d in keys))
+            rows.append(e)
+        if dropped:
+            out[vault] = DocketList(tuple(rows))
+            notes += [{"ref": _ref_text(vault, holder), "status": "dependency-dropped",
+                       "dependency": _ref_text(vault, d)} for holder, gone in dropped.items() for d in gone]
+            expect.append(pipeline.Expectation(vault, dependencies={h: ((), g) for h, g in dropped.items()}))
+    return out, notes, expect
+
+
+def _asked(name: str, p: argparse.Namespace, vault: str, before: DocketList) -> pipeline.Key | None:
+    """The entry the caller asked to place in `vault`: it keeps its place when the rule is kept. With several,
+    the first (an added entry in the order given, a moved one in list order)."""
+    if name == "add":
+        present = set(_keys(before))
+        fresh = [r.key for r in p.refs if r.vault == vault and r.key not in present]
+        return fresh[0] if fresh else None
+    if name == "top":
+        wanted = {r.key for r in p.refs if r.vault == vault}
+        return next((e.key for e in before.entries if e.key in wanted), None)
+    if name == "depend":
+        return p.dependent.key
+    if name in ("attach", "detach"):
+        return p.ref.key
+    return None
+
+
+def _with(result: Result, notes: list[dict], expect: list[pipeline.Expectation]) -> Result:
+    lists, entries, expected, extra = result
+    return lists, [*entries, *notes], [*expected, *expect], extra
+
+
+def _exempt(expect: list[pipeline.Expectation], vault: str, carried: Sequence[pipeline.Key]
+            ) -> list[pipeline.Expectation]:
+    """The operation's own ordering expectations hold of every entry it did not have to carry."""
+    gone = set(carried)
+    return [dataclasses.replace(x, precede=[([k for k in a if k not in gone], [k for k in b if k not in gone])
+                                            for a, b in x.precede]) if x.vault == vault else x for x in expect]
+
+
+def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Result, looked: Looked) -> Result:
+    """The one settle step every change command goes through, after its own operation. A list with an entry
+    above an unfinished entry it waits on (the operation made it so, or it was read that way) is put right by
+    raising what is waited on, the asked entry keeping its place; each entry carried is reported
+    `moved-by-dependency` after the command's own entries. A set-order is validated instead, never repaired.
+    undepend moves nothing. Unfinished is every entry whose record `looked` did not find finished."""
+    after, entries, expect, extra = result
+    if name == "undepend" or (name == "depend" and after == before):
+        return result
+    out = dict(after)
+    entries = list(entries)
+    expect = list(expect)
+    unknown: list[str] = []
+    out_of_order: list[tuple[str, str]] = []
+    for vault, lst in after.items():
+        unfinished = {e.key for e in lst.entries if not _finished(looked, vault, e.key)}
+        if name == "set-order":
+            out_of_order += [(_ref_text(vault, a), _ref_text(vault, b))
+                             for a, b in ranking.out_of_order(lst.entries, unfinished)]
+            continue
+        asked = _asked(name, p, vault, before[vault])
+        try:
+            placement = ranking.settle(lst.entries, unfinished, asked)
+        except ranking.CycleError as exc:
+            raise VaultCycle(vault, exc.cycle) from exc
+        by_key = {e.key: e for e in lst.entries}
+        out[vault] = DocketList(tuple(by_key[k] for k in placement.order))
+        expect = _exempt(expect, vault, placement.carried)
+        waited_on = set().union(*(ranking.waits_on(lst.entries, e.key) for e in lst.entries))
+        for k in placement.carried:
+            entries.append({"ref": _ref_text(vault, k), "status": "moved-by-dependency"})
+            rests_on = k if k in waited_on else asked
+            if rests_on is not None and ((vault, rests_on) not in looked or looked[(vault, rests_on)].unknown):
+                unknown.append(_ref_text(vault, k))
+        if asked is not None:
+            waited = ranking.waits_on(lst.entries, asked) & unfinished
+            if waited:
+                expect.append(pipeline.Expectation(vault, precede=[(sorted(waited), [asked])]))
+    if out_of_order:
+        raise OutOfOrder(out_of_order)
+    extra = dict(extra)
+    if unknown:
+        extra["status_warning"] = unknown
+    return out, entries, expect, extra
+
+
+def _prepare(name: str, p: argparse.Namespace, touched: Sequence[str], runner: Runner,
+             clock: Callable[[], float]) -> Callable[[Store], Looked]:
+    """Look up, after the pre-sync and before the lock, the record status of every entry some entry waits on
+    in a touched list, the target of a new dependency included. Nothing is looked up for a list that holds no
+    dependency, nor for undepend or a depend that adds nothing, nor for a change that cannot reorder (remove,
+    attach, detach) of a list already in order with every entry taken as unfinished."""
+    if name == "undepend":
+        return lambda _store: {}
+
+    def prepare(store: Store) -> Looked:
+        wanted: list[tuple[str, pipeline.Key]] = []
+        for vault in touched:
+            entries = store.read_list(vault).entries
+            keys = {e.key for e in entries}
+            targets = [d for e in entries for d in e.depends_on if d in keys]
+            reorders = name in ("add", "top", "set-order")
+            if name == "depend":
+                dependent = next((e for e in entries if e.key == p.dependent.key), None)
+                new = [t.key for t in p.targets if dependent and t.key in keys and t.key not in dependent.depends_on]
+                if not new:
+                    continue
+                targets = new + targets
+                reorders = True
+            if targets and (reorders or ranking.out_of_order(entries, keys)):
+                wanted += [(vault, k) for k in dict.fromkeys(targets)]
+        if not wanted:
+            return {}
+        resolver = Resolver(runner, LOOKUP_BUDGET_SECONDS, LOOKUP_CAP, clock)
+        return {(vault, key): resolver.lookup(vault, key) for vault, key in wanted}
+
+    return prepare
+
+
 def _entry_count(lists: Lists, touched: Sequence[str]) -> dict[str, int]:
     return {v: len(lists[v].entries) for v in touched}
 
@@ -447,11 +619,15 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
                 check_kind(runner, ref)
         store = Store(vaults.default_path, **store_kwargs)
 
-        prepare = _prepare_depend(parsed, lookup_runner, lookup_clock) if name == "depend" else None
+        prepare = _prepare(name, parsed, touched, lookup_runner, lookup_clock)
 
-        def apply(s: Store, prepared: Any = None) -> pipeline.Applied:
+        def apply(s: Store, looked: Looked) -> pipeline.Applied:
             current = {v: s.read_list(v) for v in touched}
-            after, entries, expect, *rest = op(current, parsed, *([prepared] if prepare else []))
+            if name != "undepend":
+                _refuse_cycles(current)
+            cleaned, notes, dropped = _drop_dangling(current)
+            after, entries, expect, extra = _keep_the_rule(
+                name, parsed, cleaned, _with(op(cleaned, parsed), notes, dropped), looked)
             todo = [v for v in touched if after[v] != current[v]]
             for n, vault in enumerate(todo):
                 try:
@@ -463,20 +639,22 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
                         raise
                     raise StoreError(f"cannot write {vault}: {exc.strerror or exc}") from exc
             changed = bool(todo)
-            return pipeline.Applied(changed, entries, {v: after[v] for v in touched}, expect,
-                                    rest[0] if rest else {})
+            return pipeline.Applied(changed, entries, {v: after[v] for v in touched}, expect, extra)
 
         report = pipeline.run_pipeline(runner, store, vaults.default_name, apply, prepare)
         doc.update(_result(report, report.outcome, _entry_count(report.lists, touched)))
         if report.outcome == pipeline.LOST_TO_REMOTE:
             doc["lists"] = {v: [entry_doc(e) for e in lst.entries] for v, lst in report.lists.items()}
+    except OutOfOrder as exc:
+        doc.update(_refused(exc))
+        doc["out_of_order"] = [{"ref": a, "waits_on": b} for a, b in exc.pairs]
     except Refused as exc:
         doc.update(_refused(exc))
         if isinstance(exc, StaleOrder):
             doc["stale"] = exc.vaults
-    except ranking.CycleError as exc:
+    except VaultCycle as exc:
         doc.update(_refused(exc))
-        doc["cycle"] = [f"{touched[0]}/{kind}/{slug}" for kind, slug in exc.cycle]
+        doc["cycle"] = [_ref_text(exc.vault, key) for key in exc.cycle]
     except PartialWrite as exc:
         doc.update(outcome=PARTIAL, message=str(exc), entries=[], entry_count={}, written=exc.written,
                    not_written=exc.not_written)
