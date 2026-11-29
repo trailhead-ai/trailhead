@@ -1,0 +1,348 @@
+"""`docket depend` and `docket undepend` through `docket.cli.main`.
+
+lore and git are a scripted fake behind an injected runner; the vault, its lists and the lock are real files
+under tmp_path. Record statuses reach the commands through the same runner (`lore record show`), and the
+lookup budget is driven by an injected clock the runner advances, so no test waits.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from _docket_cli import PLUGIN_ROOT, completed, install  # noqa: F401  (puts the plugin on sys.path)
+from _docket_env import DEFAULT, docket_env, hermetic_git_env, ref  # noqa: F401  (fixtures)
+
+from docket import changes
+
+A, B, C, D = "task/a", "task/b", "task/c", "task/d"
+
+
+class Records:
+    """The runner the commands see: `lore record show` answers from `status`, everything else is env.fake."""
+
+    def __init__(self, env, monkeypatch, *, status=None, failing=(), missing=(), seconds=0.0, on_show=None):
+        self.env = env
+        self.status = dict(status or {})
+        self.failing = set(failing)
+        self.missing = set(missing)
+        self.seconds = seconds
+        self.on_show = on_show
+        self.now = 0.0
+        self.shows: list[str] = []
+        install(monkeypatch, changes.make_commands(self, lock_deadline=0.2, lookup_clock=lambda: self.now))
+
+    def __call__(self, argv):
+        argv = list(argv)
+        if argv[:3] != ["lore", "record", "show"]:
+            return self.env.fake(argv)
+        vault, record = argv[5], argv[6]
+        self.env.fake.calls.append(argv)
+        self.shows.append(f"{vault}/{record}")
+        self.now += self.seconds
+        if self.on_show:
+            self.on_show(record)
+        if record in self.failing:
+            return completed(argv, 1, "", "lore: lookup failed\n")
+        if record in self.missing:
+            return completed(argv, 1, "", "lore: record not found: " + record + "\n")
+        body = {"record_id": record, "sidecar": {"title": "T", "status": self.status.get(record, "active")}}
+        return completed(argv, 0, json.dumps(body), "revision: abc123\n")
+
+
+def put(env, *rows, vault=DEFAULT):
+    """Write a list: each row is "kind/slug" or ("kind/slug", [dependency, ...]); version 2 when any has one."""
+    entries = []
+    for row in rows:
+        key, deps = (row, ()) if isinstance(row, str) else row
+        kind, slug = key.split("/")
+        entry = {"kind": kind, "slug": slug}
+        if deps:
+            entry["depends_on"] = [{"kind": d.split("/")[0], "slug": d.split("/")[1]} for d in deps]
+        entries.append(entry)
+    version = 2 if any("depends_on" in e for e in entries) else 1
+    path = env.list_path(vault)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": version, "entries": entries}))
+
+
+def stored(env, vault=DEFAULT):
+    doc = json.loads(env.list_path(vault).read_text())
+    rows = {f"{e['kind']}/{e['slug']}": [f"{d['kind']}/{d['slug']}" for d in e.get("depends_on", [])]
+            for e in doc["entries"]}
+    return doc["version"], [k for k in rows], {k: v for k, v in rows.items() if v}
+
+
+def statuses(doc):
+    return [(e["ref"], e["status"]) for e in doc["entries"]]
+
+
+@pytest.fixture(name="records")
+def records_fixture(env, monkeypatch):
+    return Records(env, monkeypatch)
+
+
+class TestDependAndUndependAnyKindPair:
+    KINDS = ("spec", "task", "blob")
+
+    @pytest.mark.parametrize("dependent_kind", KINDS)
+    @pytest.mark.parametrize("target_kind", KINDS)
+    def test_a_dependency_between_any_two_kinds_is_added_then_removed(self, env, records, dependent_kind, target_kind):
+        dependent, target = f"{dependent_kind}/x", f"{target_kind}/y"
+        put(env, dependent, target)
+        code, doc, _ = env.run("depend", "--", ref(dependent), ref(target))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert doc["dependent"] == ref(dependent)
+        assert stored(env) == (2, [target, dependent], {dependent: [target]})
+        code, doc, _ = env.run("undepend", "--", ref(dependent), ref(target))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert doc["dependent"] == ref(dependent)
+        assert statuses(doc) == [(ref(target), "dependency-removed")]
+        assert stored(env) == (1, [target, dependent], {})
+
+    def test_only_the_list_file_changes_never_a_record(self, env, records):
+        put(env, A, B)
+        env.run("depend", "--", ref(A), ref(B))
+        assert any(c[:3] == ["lore", "record", "show"] for c in env.fake.calls)
+        assert [c for c in env.fake.calls if c[:2] == ["lore", "record"] and c[2] != "show"] == []
+
+
+class TestSeveral:
+    def test_one_entry_depends_on_several_in_one_command(self, env, records):
+        put(env, A, B, C)
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[2] == {A: [B, C]}
+        assert statuses(doc)[:2] == [(ref(B), "dependency-added"), (ref(C), "dependency-added")]
+
+    def test_one_entry_depends_on_several_across_commands(self, env, records):
+        put(env, A, B, C)
+        env.run("depend", "--", ref(A), ref(B))
+        env.run("depend", "--", ref(A), ref(C))
+        assert stored(env)[2] == {A: [B, C]}
+
+    def test_several_entries_depend_on_one(self, env, records):
+        put(env, A, B, C)
+        env.run("depend", "--", ref(A), ref(C))
+        code, doc, _ = env.run("depend", "--", ref(B), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[2] == {A: [C], B: [C]}
+
+    def test_undepend_removes_several_and_keeps_the_rest(self, env, records):
+        put(env, (A, [B, C, D]), B, C, D)
+        code, doc, _ = env.run("undepend", "--", ref(A), ref(B), ref(D))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert statuses(doc) == [(ref(B), "dependency-removed"), (ref(D), "dependency-removed")]
+        assert stored(env) == (2, [A, B, C, D], {A: [C]})
+
+
+class TestRefusals:
+    def refused(self, env, argv, message_has):
+        before = env.raw()
+        code, doc, _ = env.run(*argv)
+        assert (code, doc["outcome"]) == (2, "refused")
+        for text in message_has:
+            assert text in doc["message"]
+        assert env.raw() == before
+        return doc
+
+    def test_a_dependency_on_another_vaults_entry_is_refused_even_when_the_same_key_is_here(self, env, records):
+        put(env, A, B)
+        put(env, B, vault="other")
+        doc = self.refused(env, ["depend", "--", ref(A), ref(B, "other")], ["other/task/b", "vault"])
+        assert doc["entries"] == [{"ref": "other/task/b", "status": "refused"}]
+        assert doc["dependent"] == ref(A)
+
+    def test_an_undepend_across_vaults_is_refused(self, env, records):
+        put(env, (A, [B]), B)
+        put(env, B, vault="other")
+        self.refused(env, ["undepend", "--", ref(A), ref(B, "other")], ["other/task/b"])
+
+    def test_a_dependency_on_a_record_not_on_the_docket_is_refused(self, env, records):
+        put(env, A, B)
+        doc = self.refused(env, ["depend", "--", ref(A), ref(C)], ["proj/task/c", "not on the docket"])
+        assert doc["entries"] == [{"ref": ref(C), "status": "refused"}]
+
+    def test_a_dependent_not_on_the_docket_is_refused(self, env, records):
+        put(env, A, B)
+        doc = self.refused(env, ["depend", "--", ref(C), ref(A)], ["proj/task/c", "not on the docket"])
+        assert doc["entries"] == [{"ref": ref(C), "status": "refused"}]
+
+    def test_a_direct_cycle_is_refused_naming_it(self, env, records):
+        put(env, (A, [B]), B)
+        doc = self.refused(env, ["depend", "--", ref(B), ref(A)], ["cycle", "task/a", "task/b"])
+        assert doc["cycle"] == [ref(A), ref(B)]
+
+    def test_a_cycle_through_a_chain_is_refused_naming_it_in_order(self, env, records):
+        put(env, (A, [B]), (B, [C]), C)
+        doc = self.refused(env, ["depend", "--", ref(C), ref(A)], ["cycle"])
+        assert doc["cycle"] == [ref(A), ref(B), ref(C)]
+
+    def test_a_dependency_on_itself_is_refused_as_a_cycle(self, env, records):
+        put(env, A, B)
+        doc = self.refused(env, ["depend", "--", ref(A), ref(A)], ["cycle"])
+        assert doc["cycle"] == [ref(A)]
+
+    def test_a_value_beginning_with_a_dash_is_refused(self, env, records):
+        put(env, A, B)
+        self.refused(env, ["depend", "--", ref(A), "-" + ref(B)], ["dash"])
+
+    def test_a_depend_with_no_target_is_refused(self, env, records):
+        put(env, A, B)
+        self.refused(env, ["depend", "--", ref(A)], ["REF"])
+
+
+class TestIdempotent:
+    def test_adding_an_existing_dependency_changes_nothing_and_says_so(self, env, records):
+        put(env, (A, [B]), B)
+        before = env.raw()
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "unchanged")
+        assert statuses(doc) == [(ref(B), "already-depends")]
+        assert env.raw() == before
+        assert records.shows == []
+
+    def test_removing_a_missing_dependency_changes_nothing_and_says_so(self, env, records):
+        put(env, A, B)
+        before = env.raw()
+        code, doc, _ = env.run("undepend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "unchanged")
+        assert statuses(doc) == [(ref(B), "not-depending")]
+        assert env.raw() == before
+
+    def test_a_mix_saves_and_reports_each_target(self, env, records):
+        put(env, (A, [B]), B, C)
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert statuses(doc)[:2] == [(ref(B), "already-depends"), (ref(C), "dependency-added")]
+        assert stored(env)[2] == {A: [B, C]}
+
+
+class TestOrdering:
+    def test_depend_raises_the_chain_to_just_above_the_dependent_and_reports_each_carried_entry(self, env, records):
+        put(env, A, B, D, (C, [D]))
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [D, C, A, B]
+        assert statuses(doc) == [(ref(C), "dependency-added"), (ref(D), "moved-by-dependency"),
+                                 (ref(C), "moved-by-dependency")]
+        assert "status_warning" not in doc
+
+    def test_an_entry_already_below_its_dependent_is_not_moved(self, env, records):
+        put(env, C, A, B)
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert stored(env)[1] == [C, A, B]
+        assert statuses(doc) == [(ref(C), "dependency-added")]
+
+    def test_undepend_moves_no_entry_even_in_a_list_that_is_out_of_order(self, env, records):
+        put(env, (A, [B]), (C, [D]), B, D)
+        put(env, (B, [D]), (A, [C]), C, D)
+        code, doc, _ = env.run("undepend", "--", ref(B), ref(D))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, A, C, D]
+        assert statuses(doc) == [(ref(D), "dependency-removed")]
+        assert records.shows == []
+
+    def test_a_finished_dependency_is_stored_but_raises_nothing(self, env, monkeypatch):
+        records = Records(env, monkeypatch, status={"task/c": "done"})
+        put(env, A, B, C)
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env) == (2, [A, B, C], {A: [C]})
+        assert statuses(doc) == [(ref(C), "dependency-added")]
+
+    @pytest.mark.parametrize("trouble, warned", [
+        ({"failing": ["task/c"]}, True),
+        ({"missing": ["task/c"]}, False),
+    ])
+    def test_a_dependency_whose_status_is_unknown_or_missing_still_raises(self, env, monkeypatch, trouble, warned):
+        Records(env, monkeypatch, **trouble)
+        put(env, A, B, C)
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, A, B]
+        assert statuses(doc) == [(ref(C), "dependency-added"), (ref(C), "moved-by-dependency")]
+        assert doc.get("status_warning") == ([ref(C)] if warned else None)
+
+    def test_only_the_targets_of_dependencies_are_looked_up(self, env, records):
+        put(env, A, B, C, D)
+        env.run("depend", "--", ref(A), ref(C))
+        assert records.shows == [ref(C)]
+
+    def test_existing_dependency_targets_are_looked_up_too_after_the_new_ones(self, env, records):
+        put(env, A, B, (C, [D]), D)
+        env.run("depend", "--", ref(A), ref(B))
+        assert records.shows == [ref(B), ref(D)]
+
+    def test_a_list_with_no_dependency_after_the_change_needs_no_lookup(self, env, records):
+        put(env, (A, [B]), B)
+        env.run("undepend", "--", ref(A), ref(B))
+        assert records.shows == []
+
+    def test_an_entry_that_appears_between_the_reads_counts_as_unfinished_and_is_warned(self, env, monkeypatch):
+        def another_writer(record):
+            put(env, A, (B, [C]), C)
+
+        Records(env, monkeypatch, on_show=another_writer)
+        put(env, A, B)
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, B, A]
+        assert statuses(doc) == [(ref(B), "dependency-added"), (ref(C), "moved-by-dependency"),
+                                 (ref(B), "moved-by-dependency")]
+        assert doc["status_warning"] == [ref(C)]
+
+
+class TestBudget:
+    def test_a_resolver_past_its_budget_warns_on_the_carried_entries_it_could_not_read(self, env, monkeypatch):
+        records = Records(env, monkeypatch, seconds=10.0)
+        put(env, A, B, C, D, "task/e")
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B), ref(C), ref(D), ref("task/e"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, C, D, "task/e", A]
+        assert doc["status_warning"] == [ref(D), ref("task/e")]
+        assert records.shows == [ref(B), ref(C)]
+
+    def test_lookups_slowed_to_the_whole_budget_still_end_cleanly_well_inside_outposts_bound(self, env, monkeypatch):
+        records = Records(env, monkeypatch, seconds=10.0)
+        put(env, A, B, C, D, "task/e")
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B), ref(C), ref(D), ref("task/e"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert records.now <= 30.0
+        assert records.now < 120.0
+
+
+class TestLostToRemote:
+    def test_a_remote_that_replaced_the_list_without_the_dependency_is_lost(self, env, records):
+        put(env, A, B, C)
+        original = env.list_path().read_text()
+        env.fake.sync_hooks = {1: lambda fake: env.list_path().write_text(original)}
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+        assert doc["lists"]["proj"] == [{"kind": "task", "slug": s} for s in ("a", "b", "c")]
+
+    def test_a_remote_that_kept_the_entry_but_dropped_the_dependency_is_lost(self, env, records):
+        put(env, A, B, C)
+        env.fake.sync_hooks = {1: lambda fake: put(env, C, A, B)}
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+
+    def test_a_remote_that_kept_the_dependency_but_undid_the_raise_is_lost(self, env, records):
+        put(env, A, B, C)
+        env.fake.sync_hooks = {1: lambda fake: put(env, (A, [C]), B, C)}
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+
+    def test_a_remote_that_kept_the_change_is_saved(self, env, records):
+        put(env, A, B, C)
+        env.fake.sync_hooks = {1: lambda fake: put(env, "task/z", C, (A, [C]), B)}
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+
+    def test_a_remote_that_restored_a_removed_dependency_is_lost(self, env, records):
+        put(env, (A, [B]), B)
+        original = env.list_path().read_text()
+        env.fake.sync_hooks = {1: lambda fake: env.list_path().write_text(original)}
+        code, doc, _ = env.run("undepend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+        assert doc["lists"]["proj"][0]["depends_on"] == [{"kind": "task", "slug": "b"}]
