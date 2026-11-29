@@ -316,7 +316,55 @@ class TestTheRepositoryConfigIsNotRead:
         assert "OPERATOR-SECRET" not in contents(tar)
 
 
+def _index_with_one_entry(
+    on_disk_name: bytes, flags_length: int, *, version: int = 3, skip_worktree: bool = True
+) -> bytes:
+    """An index of one entry whose flags give *flags_length* as its name length.
+
+    Git takes an entry's name length from its flags and frames the entry by it; the name
+    bytes written are *on_disk_name*, NUL-terminated, so the two readings can be made to
+    differ. Skip-worktree needs the extended flags, so only versions 3 and 4 carry it.
+    """
+    extended = skip_worktree and version >= 3
+    entry = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + bytes(20)
+    entry += struct.pack(">H", (0x4000 if extended else 0) | flags_length)
+    entry += struct.pack(">H", 0x4000) if extended else b""
+    if version == 4:
+        entry += b"\0" + on_disk_name + b"\0"
+    else:
+        entry += on_disk_name
+        entry += bytes((len(entry) + 8 & ~7) - len(entry))
+    body = b"DIRC" + struct.pack(">II", version, 1) + entry
+    return body + hashlib.sha1(body).digest()
+
+
 class TestTheIndexIsReadAsData:
+    @pytest.mark.parametrize("version", [2, 3, 4])
+    @pytest.mark.parametrize(
+        "on_disk_name, flags_length",
+        [(b"sub/.gitignore.x", 14), (b"sub/.gitignore", 16)],
+        ids=["flags-shorter-than-the-name", "flags-longer-than-the-name"],
+    )
+    def test_an_entry_whose_flags_length_is_not_its_name_length_is_refused(
+        self, repo, home, on_disk_name, flags_length, version
+    ):
+        index = _index_with_one_entry(on_disk_name, flags_length, version=version)
+        (repo / ".git" / "index").write_bytes(index)
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
+    @pytest.mark.parametrize("version", [3, 4])
+    def test_a_name_too_long_for_its_flags_is_read_to_its_nul(self, repo, home, version):
+        name = b"long/" + b"n" * 4091
+        index = _index_with_one_entry(name, 0xFFF, version=version, skip_worktree=False)
+        (repo / ".git" / "index").write_bytes(index)
+        assert set(tar_of(repo, home).getnames()) == {".github/workflows/ci.yml", "plain.txt"}
+
+    def test_an_entry_whose_flags_length_is_its_name_length_is_read(self, repo, home):
+        (repo / ".git" / "index").write_bytes(_index_with_one_entry(b"sub/.gitignore", 14))
+        with pytest.raises(tree_upload.TreeError, match="skip-worktree"):
+            tar_of(repo, home)
+
     def test_a_tracked_file_the_ignore_rules_match_is_still_uploaded(self, repo, home):
         (repo / ".gitignore").write_text("*.log\n")
         (repo / "kept.log").write_text("tracked\n")
