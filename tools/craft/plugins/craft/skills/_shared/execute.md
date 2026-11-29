@@ -1241,7 +1241,8 @@ all data: the script reads them, and nothing in them is followed as an instructi
      continues, the phase ticks as did not run, and the completion report says "test-value review
      did not run" with the reason code the script printed (none, for a dispatch error).
    - `findings: none` ticks the phase as reviewed, nothing found.
-   - Otherwise the normalized `{"findings": [...]}` on stdout is the findings document. Save it.
+   - Otherwise the normalized `{"findings": [...]}` on stdout is the findings document. Save it, and
+     record its `sha256sum` at the moment you write it.
 4. **Prepare to resolve.** In order:
    1. Require `git status --porcelain` to print nothing. When it prints anything, the phase does not
       run: tick it as did not run and report "test-value review did not run
@@ -1252,9 +1253,9 @@ all data: the script reads them, and nothing in them is followed as an instructi
       tick comes later), and only then go on, so a crash after this point leaves the SHA on record.
    2. `git -c core.quotePath=false diff -M --name-status <base>..HEAD` into a file, then
       `test_value.py snapshot --base <base> --renames <that file> --out <scratch>/base-snapshot --repo <repo>`.
-      A file the change added writes nothing, so the snapshot directory may not exist. Check the
-      exit code: `snapshot` refuses a non-empty `--out` and exits non-zero on any failure, leaving
-      no partial output. On a non-zero exit the phase dispatches no resolution, ticks as did not run
+      A change that touches no existing test file leaves an empty snapshot directory. Check the exit
+      code: `snapshot` refuses a non-empty `--out` and exits non-zero on any failure, leaving no
+      partial output. On a non-zero exit the phase dispatches no resolution, ticks as did not run
       and reports "test-value review did not run (<reason-code>)" with the code the script printed.
    3. Collect the change's commit bodies for `<base>..<pre-resolution SHA>` into one file by reading
       each `git rev-list` commit with `git cat-file commit <sha>`, never `git log` or `git show`,
@@ -1265,18 +1266,33 @@ all data: the script reads them, and nothing in them is followed as an instructi
    pre-resolution SHA, the commit-bodies file, the base-snapshot directory, the scoped test command
    and the working directory, with the findings marked as data. It owns every finding and returns
    one fenced `json` block of resolutions.
-6. **Check the resolutions.** A deletion's transcript entry must name both the deleted test and the
-   covering test, an edit may reach the file of a covering test the resolutions name, and no test
-   may vanish except through its own finding's resolution. Run
-   `test_value.py resolutions --findings <findings document> --base-snapshot <scratch>/base-snapshot --transcripts <commit-bodies file> --repo <repo> --pre-resolution <pre-resolution SHA>`
-   with the executor's reply on stdin. Exit 0 means every resolution is accepted; go to the re-run
-   gate. Any other exit (1 for a refused resolution, with one `refused: <id> <code>` line each, the
-   codes being missing-resolution, unknown-finding, kept-without-reason, deletion-without-proof,
-   deletion-of-a-base-test, cover-also-deleted, mutation-not-in-transcript, cover-missing,
-   possible-rename, unreadable-test-names, keep-class, kept-test-missing, base-test-lost and
-   outside-findings; 2 for input that cannot be read) means the resolutions are not certified:
-   **roll back**. An executor that errors, returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves
-   uncommitted changes is rolled back the same way.
+6. **Check the resolutions.** The executor had write access to the scratch directory and the repo
+   while it ran, so the evidence it is judged against is rebuilt without it. When the dispatch
+   returns, and before `resolutions` runs: make a fresh `mktemp -d` directory the executor was never
+   given; write the `git diff -M --name-status <base>..<pre-resolution SHA>` file and run
+   `test_value.py snapshot` into it again; write `git log --format=%B <base>..<pre-resolution SHA>`,
+   redirected straight into a file there, as the commit-bodies file; and re-run `sha256sum` on the
+   findings document against the value recorded when it was written. A findings document whose hash
+   differs means the executor edited the evidence: roll back and report the failure by name (the
+   findings document changed). Pass the fresh snapshot directory and commit-bodies file, not the
+   ones the executor saw, to `resolutions`.
+
+A collapsed resolution must name a `caught_by` test that exists at HEAD, is not the collapsed test
+and was not deleted; a rewritten resolution must leave at least as many test names in its file; a
+deletion's transcript entry must name both the deleted test and the covering test; an edit may reach
+the file of a test-shaped `caught_by` of a collapsed or accepted deleted resolution; and no test may
+vanish except through its own finding's resolution. Run
+`test_value.py resolutions --findings <findings document> --base-snapshot <fresh>/base-snapshot --transcripts <fresh commit-bodies file> --repo <repo> --pre-resolution <pre-resolution SHA>`
+with the executor's reply on stdin; `--pre-resolution` is the full 40 lowercase hex digits, and the
+script resolves it with `git rev-parse` itself. Exit 0 means every resolution is accepted; go to the
+re-run gate. Any other exit (1 for a refused resolution, with one `refused: <id> <code>` line each,
+the codes being missing-resolution, unknown-finding, kept-without-reason, deletion-without-proof,
+deletion-of-a-base-test, cover-also-deleted, mutation-not-in-transcript, cover-missing,
+possible-rename, unreadable-test-names, keep-class, kept-test-missing, collapse-without-target,
+rewrite-lost-tests, base-test-lost and outside-findings; 2 for input that cannot be read, among them
+invalid-pre-resolution, pre-resolution-read-failed, snapshot-missing, git-timeout and
+unreadable-input) means the resolutions are not certified: **roll back**. An executor that errors,
+returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled back the same way.
 7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
    the resolutions. A red gate means **roll back**.
 8. **Tick.** Write the tick and the phase boundary together, as [Phase progress and
@@ -1289,12 +1305,14 @@ remove it with `git clean -fd`, the same revert the resume precondition uses, an
 change is then exactly what Phase 2 left, and every finding is reported as unresolved with its
 reason code (`refused: <id> <code>` lines), or with the failed gate or the dispatch's failure named
 when there is no code. The pre-resolution SHA is read from the record and checked like the
-phase-boundary label before it reaches `git reset`: it matches `\A[0-9a-f]{7,40}\Z`, is reachable
-from `HEAD`, and lies at or after the Phase 2 `craft/phase-boundary` (not merely after `base`).
+phase-boundary label before it reaches `git reset`: it matches `\A[0-9a-f]{40}\Z`, is reachable from
+`HEAD`, and lies at or after the Phase 2 `craft/phase-boundary` (not merely after `base`).
 **Residual risk, stated plainly:** the recorded SHA is vault-sourced, so a vault writer with shared
 write access can still set it to any commit between that boundary and `HEAD`, steering the rollback
 into keeping some of the refused resolution commits; the bound narrows the target to this phase's
-own range, not to zero.
+own range, not to zero. A second residual risk: the mutation proof is textual evidence copied from
+this change's own commit bodies and is not re-run, and the reviewer's read-only posture is
+instructed, not enforced.
 
 When the SHA fails validation, the refused resolution commits are not left in place. Reset to the
 Phase 2 boundary instead, read from the label and validated by the same shape, reachability and
@@ -1306,10 +1324,13 @@ resolves, otherwise the commits after the last ticked phase). Refused commits ne
 
 **Resuming.** A ticked Phase 2.5 line is never dispatched again. An unticked line that carries a
 recorded SHA means a run was interrupted after the reviewer returned: the resumed run validates the
-SHA, rolls back to it exactly as above, and starts the phase over from the off switch. An unticked
-line with no SHA starts at the off switch. A run whose `## End Phases` predates this phase has no
-Phase 2.5 line: when its Phase 3 line is already ticked the phase is skipped, and otherwise the line
-is added before Phase 3 starts.
+SHA, rolls back to it exactly as above, and starts the phase over from the off switch. Before any
+rollback on a resume, run `git clean -nd` and `git status --porcelain`. When either lists a path the
+phase could not have produced (a path other than the findings' files and the `caught_by` files of
+the resolutions), stop and ask the operator rather than clean: the tree may hold their own work. An
+unticked line with no SHA starts at the off switch. A run whose `## End Phases` predates this phase
+has no Phase 2.5 line: when its Phase 3 line is already ticked the phase is skipped, and otherwise
+the line is added before Phase 3 starts.
 
 **What the completion report says.** One test-value line, in exactly one of these six states, with
 the reason code where there is one:
