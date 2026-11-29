@@ -267,10 +267,6 @@ def _extract_sections(text: str, heading_re: re.Pattern[str] = _HEADING_RE) -> l
     return sections
 
 
-extract_sections = _extract_sections
-"""Public name for `_extract_sections`, for callers outside this module."""
-
-
 def _sanitize(raw: str) -> str:
     collapsed = re.sub(r"\s+", " ", raw).strip()
     stripped = _CONTROL_CHAR_RE.sub("", collapsed)

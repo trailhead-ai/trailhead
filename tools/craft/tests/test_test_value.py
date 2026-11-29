@@ -464,15 +464,17 @@ class Case:
     def findings(self, *fs):
         self.findings_path.write_text(json.dumps({"findings": list(fs)}))
 
-    def go(self, capsys, *resolutions):
-        argv = [
+    def argv(self):
+        return [
             "resolutions",
             "--findings", str(self.findings_path),
             "--base-snapshot", str(self.snap),
             "--transcripts", str(self.transcripts),
             "--repo", str(self.repo),
         ]
-        return run(capsys, argv, block({"resolutions": list(resolutions)}))
+
+    def go(self, capsys, *resolutions):
+        return run(capsys, self.argv(), block({"resolutions": list(resolutions)}))
 
 
 def res(id="f1", resolution="collapsed", reason="", mutation="", caught_by=""):
@@ -685,11 +687,7 @@ RESOLUTION_REFUSALS = [
 @pytest.mark.parametrize("reply,code", RESOLUTION_REFUSALS)
 def test_resolutions_refuses_an_unreadable_reply_before_judging_any_finding(capsys, case, reply, code):
     case.findings(tfinding())
-    argv = [
-        "resolutions", "--findings", str(case.findings_path), "--base-snapshot", str(case.snap),
-        "--transcripts", str(case.transcripts), "--repo", str(case.repo),
-    ]
-    rc, out, err = run(capsys, argv, reply)
+    rc, out, err = run(capsys, case.argv(), reply)
     assert (rc, out, reason_codes(err)) == (2, "", [code])
 
 

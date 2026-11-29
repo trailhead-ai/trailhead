@@ -97,8 +97,8 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-import maturity_resolve  # noqa: E402
 from criterion_gate import scrub_credential_shaped  # noqa: E402
+from maturity_resolve import _extract_sections  # noqa: E402
 
 MAX_STDIN_BYTES = 256 * 1024
 MAX_TEXT_CHARS = 300
@@ -132,10 +132,9 @@ _MAX_SOURCE_BYTES = 2_000_000
 
 
 class _Refusal(Exception):
-    def __init__(self, code: str, message: str, exit_code: int = 2) -> None:
+    def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
-        self.exit_code = exit_code
 
 
 class _Parser(argparse.ArgumentParser):
@@ -234,8 +233,12 @@ def _reply_object(text: str, noun: str) -> dict:
     return obj
 
 
+def _normalize_ws(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _clean_text(value: str) -> str:
-    flat = _CONTROL_RE.sub("", " ".join(value.split()))
+    flat = _CONTROL_RE.sub("", _normalize_ws(value))
     return scrub_credential_shaped(flat)[:MAX_TEXT_CHARS]
 
 
@@ -316,11 +319,11 @@ def cmd_enabled(args, stdin, runner) -> int:
         text = Path(args.agent_instruction_file).read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
-    sections = maturity_resolve.extract_sections(text, _REVIEW_HEADING_RE)
+    sections = _extract_sections(text, _REVIEW_HEADING_RE)
     if not sections:
         print("test-value: on")
         return 0
-    value = " ".join(sections[0].split()).strip("`*_. ").lower() if len(sections) == 1 else ""
+    value = _normalize_ws(sections[0]).strip("`*_. ").lower() if len(sections) == 1 else ""
     if value in ("on", "off"):
         print(f"test-value: {value}")
         return 0
@@ -395,10 +398,6 @@ def _read_source(root: Path, rel: str) -> str | None:
         return path.read_bytes()[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace")
     except OSError:
         return None
-
-
-def _normalize_ws(text: str) -> str:
-    return " ".join(text.split())
 
 
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
@@ -497,7 +496,7 @@ def cmd_resolutions(args, stdin, runner) -> int:
     findings = _load_findings_file(args.findings)
     transcripts = _read_file(args.transcripts)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
-    sections = maturity_resolve.extract_sections(transcripts, _TRANSCRIPT_HEADING_RE)
+    sections = _extract_sections(transcripts, _TRANSCRIPT_HEADING_RE)
     ctx = {
         "transcript": _transcript_entries(sections),
         "repo": Path(args.repo),
@@ -555,7 +554,7 @@ def main(argv: list[str], stdin: str | None = None, runner=git_runner) -> int:
         return args.fn(args, stdin, runner)
     except _Refusal as refusal:
         _emit_refusal(refusal)
-        return refusal.exit_code
+        return 2
     except SystemExit as e:
         return int(e.code or 0)
 
