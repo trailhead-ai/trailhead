@@ -350,6 +350,117 @@ def _cmd_remove_host_cli(
     )
 
 
+def _read_process_table(workspace_processes):
+    """(table, None) when the process table was read, else (None, reason)."""
+    try:
+        return workspace_processes.read_table(), None
+    except workspace_processes.ProcessTableUnreadable as e:
+        return None, f"camp could not read the process table ({e})"
+
+
+def _parked_conversation_count(ws_dir: Path, env: dict[str, str]) -> int | None:
+    """How many parked conversations removing *ws_dir* discards, or None when
+    the transcript stores cannot be read — the count is a courtesy, so an
+    unreadable store omits it rather than stopping the removal."""
+    from ..launch import teardown_guard
+    from .session import _addressable_harnesses, _parsable_groups
+
+    groups = _parsable_groups()
+    try:
+        transcripts = teardown_guard.gather_transcripts(
+            _addressable_harnesses(groups, env=env, on_drop=lambda config, error: None),
+            env=env,
+        )
+        return len(
+            teardown_guard.parked_conversations(
+                ws_dir, transcripts=transcripts, groups=groups, env=env
+            )
+        )
+    except teardown_guard.EnumerationUnavailable:
+        return None
+
+
+def _stop_workspace_session(group_name: str, slug: str, ws_dir: Path, *, force: bool) -> None:
+    """Stop the workspace's tmux session through the engine `camp stop` uses.
+
+    NotRunning needs nothing. A stop that could not be confirmed — tmux did not
+    answer, or the session is still there — refuses the removal unless *force*.
+    """
+    from ..launch.stop_workspace import RefusedTmuxUnanswered, StillPresent, stop_workspace
+    from ..launch.tmux import Tmux
+    from ..spine import _die
+
+    outcome = stop_workspace(
+        group_name, slug, ws_dir, tmux=Tmux(), emit=lambda line: print(line, file=sys.stderr)
+    )
+    if isinstance(outcome, RefusedTmuxUnanswered):
+        reason = f"tmux did not answer for {outcome.tmux_session}, so camp cannot tell whether it stopped"
+    elif isinstance(outcome, StillPresent):
+        reason = f"tmux session {outcome.tmux_session} is still present after the stop"
+    else:
+        return
+    if not force:
+        _die(f"camp remove: {reason}; re-run with --force to remove the workspace anyway")
+    print(f"camp remove: {reason}; continuing (--force)", file=sys.stderr)
+
+
+def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes) -> None:
+    """Kill every process of this user still rooted in *ws_dir*."""
+    from ..launch.recovery import printable_path
+    from ..spine import _die
+
+    table, error = _read_process_table(workspace_processes)
+    if table is None:
+        if not force:
+            _die(f"camp remove: {error}; re-run with --force to remove the workspace anyway")
+        print(f"camp remove: {error}; processes still rooted in the workspace are not reaped (--force)", file=sys.stderr)
+        return
+    victims = workspace_processes.select_victims(
+        ws_dir, table, uid=os.getuid(), self_pid=os.getpid()
+    )
+    for proc in victims:
+        print(printable_path(f"camp remove: killing pid {proc.pid} ({proc.comm})"), file=sys.stderr)
+    for proc in workspace_processes.kill_processes(victims):
+        print(
+            printable_path(f"camp remove: could not stop pid {proc.pid} ({proc.comm}); continuing"),
+            file=sys.stderr,
+        )
+
+
+def _report_removal_plan(
+    group_name: str, slug: str, ws_dir: Path, table, *, parked, force: bool, workspace_processes
+) -> None:
+    """The dry-run report: the session it would stop, the processes it would
+    kill (pid and command name, never arguments), the parked conversations it
+    would discard, and the removal. Changes nothing."""
+    from ..launch.naming import workspace_session_name
+    from ..launch.recovery import printable_path
+    from ..launch.tmux import Tmux
+    from ..spine import _die
+
+    session = workspace_session_name(group_name, slug)
+    present = Tmux().has_session(session)
+    if present is None and not force:
+        _die(
+            f"camp remove: tmux did not answer for {session}, so camp cannot tell "
+            "whether it would stop; re-run with --force to remove the workspace anyway"
+        )
+    if present:
+        print(f"[dry-run] would stop tmux session {session}", file=sys.stderr)
+    if table is not None:
+        for proc in workspace_processes.select_victims(
+            ws_dir, table, uid=os.getuid(), self_pid=os.getpid()
+        ):
+            print(
+                printable_path(f"[dry-run] would kill pid {proc.pid} ({proc.comm})"),
+                file=sys.stderr,
+            )
+    if parked:
+        noun = "conversation" if parked == 1 else "conversations"
+        print(f"[dry-run] would discard {parked} parked {noun}", file=sys.stderr)
+    print(f"[dry-run] would remove worktree {slug!r} for group {group_name!r}", file=sys.stderr)
+
+
 def _cmd_remove_group_cli(
     args: list[str],
     group: dict,
@@ -358,10 +469,19 @@ def _cmd_remove_group_cli(
 ) -> None:
     """camp remove [--force] [--name <slug>]  (alias: rm)
 
-    No session-finalization or vault-flush call and no session-liveness
-    precondition — there is no session lock. Confinement and the dirty-tree
-    block live in reconcile_break, which also serializes concurrent same-slug
-    removals on the slug reconcile lock.
+    No session-finalization or vault-flush call and no session lock. The one
+    session precondition: without --force, removal is refused while a Claude
+    conversation runs in tmux rooted in the workspace (a parked conversation
+    never blocks; the count it discards is reported on stderr), or when the
+    process table cannot be read. Then, in order: the workspace's tmux session
+    is stopped through the engine `camp stop` uses (a stop that cannot be
+    confirmed refuses unless --force), every process of this user still rooted
+    in the workspace is killed (SIGTERM, then SIGKILL after a grace; the caller
+    and its ancestors are spared), and reconcile_break tears the worktrees
+    down. Confinement and the dirty-tree block live in reconcile_break, which
+    also serializes concurrent same-slug removals on the slug reconcile lock.
+    --dry-run reports what would block, the session it would stop and the
+    processes it would kill (pid and command name only), and changes nothing.
 
     Output contract (mirrors `camp new`): stdout carries AT MOST one line — the
     absolute repo_root of the group's FIRST member, emitted only when removal
@@ -421,57 +541,56 @@ def _cmd_remove_group_cli(
     if notice:
         print(notice, file=sys.stderr)
 
-    # Session guard: refuse BEFORE teardown (and before the dry-run early
-    # return) so a rejected removal — real or previewed — has torn down
-    # nothing. Reporting a refusal is not a mutation, so checking it ahead of
-    # the dry-run return keeps dry-run non-mutating while making a would-be
-    # refusal visible instead of silently promising a removal that would
-    # actually be blocked.
-    #
-    # A workspace that still holds a resumable session is a conversation this
-    # removal would destroy irreversibly. Nothing is stored — the answer is
-    # recomputed from the harness's own two seams each time — and an
-    # enumeration camp could not complete is a REFUSAL, never an empty answer.
+    # Session guard: refuse BEFORE anything is stopped or killed (and before
+    # the dry-run report) so a rejected removal — real or previewed — has
+    # changed nothing. Only a Claude conversation running in tmux, rooted in
+    # the workspace, blocks; the answer is read from the process table each
+    # time, and a table camp could not read is a REFUSAL, never "nothing
+    # running". --force skips the guard and kills what it would have refused.
     resolved_env = dict(env) if env is not None else dict(os.environ)
+    from ..launch import teardown_guard, workspace_processes
+
+    group_name = group["group"]["name"]
+    table, table_error = _read_process_table(workspace_processes)
     if not force:
-        from ..launch import teardown_guard
-        from .session import _addressable_harnesses, _parsable_groups
-
-        session_groups = _parsable_groups()
-
-        try:
-            transcripts, live = teardown_guard.gather_pool(
-                _addressable_harnesses(
-                    session_groups, env=resolved_env, on_drop=_refuse_on_dropped_store
-                ),
-                env=resolved_env,
-            )
-            holding = teardown_guard.blocking_sessions(
-                ws_dir,
-                transcripts=transcripts,
-                live_records=live,
-                groups=session_groups,
-                env=resolved_env,
-            )
-        except teardown_guard.EnumerationUnavailable as e:
+        if table is None:
             _die(
-                f"camp remove: {e} — removal is irreversible, so camp refuses "
-                "rather than assume the workspace is empty; re-run with --force "
-                "to remove it anyway"
+                f"camp remove: {table_error} — removal is irreversible, so camp "
+                "refuses rather than assume no conversation is running in the "
+                "workspace; re-run with --force to remove it anyway"
             )
-        if holding:
+        running = teardown_guard.running_conversations(ws_dir, table)
+        if running:
             print(
-                teardown_guard.render_block(
-                    slug, holding, group_name=group["group"]["name"]
-                ),
+                teardown_guard.render_running_block(slug, running, group_name=group_name),
                 file=sys.stderr,
             )
             sys.exit(1)
+    elif table is None:
+        print(
+            f"camp remove: {table_error}; processes still rooted in the workspace "
+            "are not reaped (--force)",
+            file=sys.stderr,
+        )
+
+    parked = _parked_conversation_count(ws_dir, resolved_env)
 
     if dry_run:
-        print(f"[dry-run] would remove worktree {slug!r} for group {group['group']['name']!r}",
-              file=sys.stderr)
+        _report_removal_plan(
+            group_name, slug, ws_dir, table, parked=parked, force=force,
+            workspace_processes=workspace_processes,
+        )
         return
+
+    _stop_workspace_session(group_name, slug, ws_dir, force=force)
+    _reap_workspace_processes(ws_dir, force=force, workspace_processes=workspace_processes)
+
+    if parked:
+        noun = "conversation" if parked == 1 else "conversations"
+        print(
+            f"camp remove: discarding {parked} parked {noun} in this workspace",
+            file=sys.stderr,
+        )
 
     try:
         # ManifestError is an Exception; the single handler covers it.

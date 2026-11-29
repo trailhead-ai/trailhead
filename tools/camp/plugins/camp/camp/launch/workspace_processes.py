@@ -1,0 +1,255 @@
+"""The process table `camp rm` reads, and the signals it sends.
+
+`read_table` answers from `/proc` on Linux and from `ps` plus `lsof` on darwin.
+A table it cannot read is :class:`ProcessTableUnreadable`, never an empty list:
+`camp rm` reads "no process found" as permission to delete, so "could not
+tell" must not look like it.
+
+`kill_processes` signals each process once with SIGTERM, waits a grace for it to
+exit, then sends SIGKILL to what remains. Every signal is preceded by a re-read
+of the process's start time; a pid whose start time no longer matches the one
+recorded belongs to a different process and is never signalled.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterable, Sequence
+
+GRACE_SECONDS = 3.0
+POLL_INTERVAL_SECONDS = 0.05
+KILL_SETTLE_SECONDS = 1.0
+
+_PS_ARGV = ["ps", "-A", "-o", "pid=,ppid=,uid=,lstart=,command="]
+_LSOF_ARGV = ["lsof", "-a", "-d", "cwd", "-Fpn"]
+_TOOL_TIMEOUT_SECONDS = 10.0
+
+
+class ProcessTableUnreadable(Exception):
+    """Camp could not read the process table."""
+
+
+@dataclass(frozen=True)
+class Proc:
+    """One process. `started` is an opaque token that identifies this
+    incarnation of the pid; `cwd` is None when it could not be read."""
+
+    pid: int
+    ppid: int
+    uid: int
+    started: str
+    comm: str
+    argv: tuple[str, ...]
+    cwd: Path | None
+
+
+def _is_darwin(platform: str | None) -> bool:
+    return (platform or sys.platform) == "darwin"
+
+
+def read_table(
+    *,
+    proc_root: Path = Path("/proc"),
+    platform: str | None = None,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[Proc]:
+    table = _read_ps(run) if _is_darwin(platform) else _read_proc(Path(proc_root))
+    if not table:
+        raise ProcessTableUnreadable("the process table listed no processes")
+    return table
+
+
+def _read_proc(root: Path) -> list[Proc]:
+    try:
+        entries = [e for e in os.listdir(root) if e.isdigit()]
+    except OSError as exc:
+        raise ProcessTableUnreadable(f"cannot list {root}: {exc}") from exc
+    table = []
+    for entry in entries:
+        proc = _read_proc_entry(root / entry, int(entry))
+        if proc is not None:
+            table.append(proc)
+    return table
+
+
+def _parse_stat(text: str) -> tuple[str, str, int, str]:
+    comm = text[text.index("(") + 1 : text.rindex(")")]
+    rest = text[text.rindex(")") + 2 :].split()
+    return comm, rest[0], int(rest[1]), rest[19]
+
+
+def _read_proc_entry(directory: Path, pid: int) -> Proc | None:
+    try:
+        comm, state, ppid, started = _parse_stat((directory / "stat").read_text(errors="replace"))
+        if state in ("Z", "X"):
+            return None
+        uid = os.stat(directory).st_uid
+        raw = (directory / "cmdline").read_bytes()
+    except (OSError, ValueError, IndexError):
+        return None
+    argv = tuple(a.decode(errors="replace") for a in raw.split(b"\0") if a)
+    try:
+        link = os.readlink(directory / "cwd")
+        cwd = Path(link.removesuffix(" (deleted)"))
+    except OSError:
+        cwd = None
+    return Proc(pid=pid, ppid=ppid, uid=uid, started=started, comm=comm, argv=argv, cwd=cwd)
+
+
+def _read_ps(run) -> list[Proc]:
+    ps = _tool(run, _PS_ARGV)
+    cwds = _read_lsof_cwds(run)
+    table = []
+    for line in ps.stdout.splitlines():
+        parts = line.split(None, 8)
+        if len(parts) < 9 or not (parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit()):
+            continue
+        argv = tuple(parts[8].split())
+        pid = int(parts[0])
+        table.append(
+            Proc(
+                pid=pid,
+                ppid=int(parts[1]),
+                uid=int(parts[2]),
+                started=" ".join(parts[3:8]),
+                comm=Path(argv[0]).name,
+                argv=argv,
+                cwd=cwds.get(pid),
+            )
+        )
+    return table
+
+
+def _read_lsof_cwds(run) -> dict[int, Path]:
+    done = _tool(run, _LSOF_ARGV, strict=False)
+    cwds: dict[int, Path] = {}
+    pid = None
+    for line in done.stdout.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None:
+            cwds[pid] = Path(line[1:])
+    if not cwds and done.returncode != 0:
+        raise ProcessTableUnreadable(f"{_LSOF_ARGV[0]} exited {done.returncode} and listed no working directories")
+    return cwds
+
+
+def _tool(run, argv: list[str], *, strict: bool = True) -> subprocess.CompletedProcess:
+    try:
+        done = run(argv, capture_output=True, text=True, timeout=_TOOL_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProcessTableUnreadable(f"cannot run {argv[0]}: {exc}") from exc
+    if strict and done.returncode != 0:
+        raise ProcessTableUnreadable(f"{argv[0]} exited {done.returncode}")
+    return done
+
+
+def path_under(path: str | Path, root: str | Path) -> bool:
+    p, r = os.path.normpath(path), os.path.normpath(root)
+    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+
+
+def rooted_in(proc: Proc, workspace: Path) -> bool:
+    """Whether *proc*'s cwd, or any argv token, is at or under *workspace*."""
+    roots = {os.path.normpath(workspace), os.path.realpath(workspace)}
+    if proc.cwd is not None and any(path_under(proc.cwd, r) for r in roots):
+        return True
+    return any(
+        os.path.isabs(token) and any(path_under(token, r) for r in roots) for token in proc.argv
+    )
+
+
+def ancestors(pid: int, table: Iterable[Proc]) -> set[int]:
+    parent = {p.pid: p.ppid for p in table}
+    found: set[int] = set()
+    current = parent.get(pid)
+    while current is not None and current not in found:
+        found.add(current)
+        current = parent.get(current)
+    return found
+
+
+def is_tmux_server(proc: Proc) -> bool:
+    names = [proc.comm, Path(proc.argv[0]).name if proc.argv else "", proc.argv[0] if proc.argv else ""]
+    return any(n == "tmux" or n.startswith("tmux:") for n in names)
+
+
+def select_victims(
+    workspace: Path, table: Sequence[Proc], *, uid: int, self_pid: int
+) -> list[Proc]:
+    """The user's processes rooted in *workspace*, minus the caller, its
+    ancestors, and tmux servers.
+
+    A tmux server hosts every workspace's session; one whose own cwd landed in
+    this workspace must not take the others down with it.
+    """
+    spared = ancestors(self_pid, table) | {self_pid}
+    return [
+        p
+        for p in table
+        if p.uid == uid and p.pid not in spared and not is_tmux_server(p) and rooted_in(p, workspace)
+    ]
+
+
+def _start_of(pid: int, *, proc_root: Path, platform: str | None, run) -> str | None:
+    """The start token of the live process at *pid*, or None when none is."""
+    if _is_darwin(platform):
+        try:
+            done = run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=_TOOL_TIMEOUT_SECONDS)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        out = done.stdout.strip()
+        return out if done.returncode == 0 and out else None
+    try:
+        _, state, _, started = _parse_stat((Path(proc_root) / str(pid) / "stat").read_text(errors="replace"))
+    except (OSError, ValueError, IndexError):
+        return None
+    return None if state in ("Z", "X") else started
+
+
+def kill_processes(
+    procs: Iterable[Proc],
+    *,
+    grace: float = GRACE_SECONDS,
+    poll_interval: float = POLL_INTERVAL_SECONDS,
+    proc_root: Path = Path("/proc"),
+    platform: str | None = None,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[Proc]:
+    """SIGTERM each of *procs*, SIGKILL what outlasts *grace*; return survivors."""
+
+    def alive(p: Proc) -> bool:
+        return _start_of(p.pid, proc_root=proc_root, platform=platform, run=run) == p.started
+
+    def signal_all(targets: list[Proc], sig: int) -> None:
+        for p in targets:
+            if not alive(p):
+                continue
+            try:
+                os.kill(p.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def wait_for_exit(targets: list[Proc], window: float) -> list[Proc]:
+        deadline = clock() + window
+        remaining = [p for p in targets if alive(p)]
+        while remaining and clock() < deadline:
+            sleep(poll_interval)
+            remaining = [p for p in remaining if alive(p)]
+        return remaining
+
+    targets = list(procs)
+    signal_all(targets, signal.SIGTERM)
+    remaining = wait_for_exit(targets, grace)
+    if not remaining:
+        return []
+    signal_all(remaining, signal.SIGKILL)
+    return wait_for_exit(remaining, KILL_SETTLE_SECONDS)

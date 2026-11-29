@@ -1,0 +1,314 @@
+"""Tests for launch/workspace_processes.py — the process table `camp rm` reads
+and the signals it sends.
+
+Test contract:
+- The table reports a real process's pid, parent, owner, command name,
+  argv and working directory, read from `/proc` on Linux and from `ps` +
+  `lsof` on darwin.
+- A process table camp cannot read raises `ProcessTableUnreadable`, never an
+  empty table.
+- A process is rooted in a workspace when its cwd, or any argv token, is at or
+  under the workspace; a process elsewhere is not.
+- Victims exclude other users' processes, the calling process, every ancestor
+  of the caller, and tmux servers (which host other workspaces' sessions).
+- `kill_processes` ends a process with SIGTERM, escalates to SIGKILL for one
+  that ignores it after the grace, and never signals a pid whose start time no
+  longer matches the one recorded (a reused pid).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_PLUGIN_DIR = _REPO_ROOT / "tools" / "camp" / "plugins" / "camp"
+if str(_PLUGIN_DIR) not in sys.path:
+    sys.path.insert(0, str(_PLUGIN_DIR))
+
+
+@pytest.fixture()
+def spawned():
+    procs: list[subprocess.Popen] = []
+
+    def spawn(argv, **kwargs):
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, **kwargs)
+        procs.append(p)
+        return p
+
+    yield spawn
+    for p in procs:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+        p.stdout.close()
+
+
+def _named_sleep(tmp_path: Path, name: str) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    target = bin_dir / name
+    if not target.exists():
+        shutil.copy2(shutil.which("sleep"), target)
+    return target
+
+
+def _entry(table, pid):
+    return next((p for p in table if p.pid == pid), None)
+
+
+def _ignores_term(spawned, cwd: Path):
+    p = spawned(
+        [
+            sys.executable,
+            "-c",
+            "import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+            "print('ready',flush=True);time.sleep(300)",
+        ],
+        cwd=cwd,
+    )
+    assert p.stdout.readline().strip() == b"ready"
+    return p
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+class TestReadTableFromProc:
+    def test_reports_a_real_process_with_its_cwd_argv_and_command_name(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import read_table
+
+        claude = _named_sleep(tmp_path, "claude")
+        child = spawned([str(claude), "300"], cwd=tmp_path)
+
+        proc = _entry(read_table(), child.pid)
+
+        assert proc is not None
+        assert proc.cwd == tmp_path
+        assert proc.argv == (str(claude), "300")
+        assert proc.comm == "claude"
+        assert proc.ppid == os.getpid()
+        assert proc.uid == os.getuid()
+
+    def test_an_unreadable_root_is_an_error_not_an_empty_table(self, tmp_path):
+        from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
+
+        with pytest.raises(ProcessTableUnreadable):
+            read_table(proc_root=tmp_path / "no-proc-here")
+
+    def test_a_root_listing_no_processes_is_an_error_not_an_empty_table(self, tmp_path):
+        from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
+
+        with pytest.raises(ProcessTableUnreadable):
+            read_table(proc_root=tmp_path)
+
+
+class TestReadTableFromPsAndLsof:
+    PS = (
+        "  100     1  1000 Sat Nov 29 15:37:20 2026 /usr/bin/tmux new -s x\n"
+        "  200   100  1000 Sat Nov 29 15:37:21 2026 claude --resume abc\n"
+        "  300   100   501 Sun Nov 30 01:02:03 2026 /bin/sleep 30\n"
+    )
+    LSOF = "p200\nn/work/ws/repo\np300\nn/elsewhere\n"
+
+    def _run(self, ps_rc=0, lsof_rc=0):
+        def run(argv, **kwargs):
+            if argv[0] == "ps":
+                return subprocess.CompletedProcess(argv, ps_rc, self.PS, "")
+            return subprocess.CompletedProcess(argv, lsof_rc, self.LSOF, "")
+
+        return run
+
+    def test_parses_pid_parent_owner_start_command_and_cwd(self):
+        from camp.launch.workspace_processes import read_table
+
+        table = read_table(platform="darwin", run=self._run())
+
+        by_pid = {p.pid: p for p in table}
+        assert by_pid[200].ppid == 100
+        assert by_pid[200].uid == 1000
+        assert by_pid[200].started == "Sat Nov 29 15:37:21 2026"
+        assert by_pid[200].argv == ("claude", "--resume", "abc")
+        assert by_pid[200].comm == "claude"
+        assert by_pid[200].cwd == Path("/work/ws/repo")
+        assert by_pid[300].uid == 501
+        assert by_pid[100].cwd is None
+
+    def test_a_failing_ps_is_an_error_not_an_empty_table(self):
+        from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
+
+        with pytest.raises(ProcessTableUnreadable):
+            read_table(platform="darwin", run=self._run(ps_rc=1))
+
+    def test_an_lsof_that_cannot_run_is_an_error_not_a_table_of_unknown_cwds(self):
+        from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
+
+        def run(argv, **kwargs):
+            if argv[0] == "lsof":
+                raise FileNotFoundError("lsof")
+            return self._run()(argv, **kwargs)
+
+        with pytest.raises(ProcessTableUnreadable):
+            read_table(platform="darwin", run=run)
+
+    def test_an_lsof_that_exits_nonzero_having_listed_cwds_is_still_read(self):
+        from camp.launch.workspace_processes import read_table
+
+        table = read_table(platform="darwin", run=self._run(lsof_rc=1))
+
+        assert {p.pid: p.cwd for p in table}[200] == Path("/work/ws/repo")
+
+
+def _p(pid, ppid=1, *, uid=1000, cwd=None, argv=("x",), comm=None):
+    from camp.launch.workspace_processes import Proc
+
+    return Proc(
+        pid=pid, ppid=ppid, uid=uid, started=str(pid), comm=comm or Path(argv[0]).name,
+        argv=tuple(argv), cwd=Path(cwd) if cwd else None,
+    )
+
+
+class TestRootedIn:
+    WS = Path("/state/g/worktrees/ws")
+
+    @pytest.mark.parametrize(
+        ("cwd", "argv", "expected"),
+        [
+            ("/state/g/worktrees/ws", ("sh",), True),
+            ("/state/g/worktrees/ws/repo_a/src", ("sh",), True),
+            ("/state/g/worktrees/ws-other", ("sh",), False),
+            ("/elsewhere", ("sh",), False),
+            ("/elsewhere", ("node", "/state/g/worktrees/ws/repo_a/server.js"), True),
+            ("/elsewhere", ("node", "/state/g/worktrees/ws-other/server.js"), False),
+            (None, ("tail", "-f", "/state/g/worktrees/ws/log"), True),
+            (None, ("sh",), False),
+        ],
+    )
+    def test_cwd_or_an_argument_at_or_under_the_workspace(self, cwd, argv, expected):
+        from camp.launch.workspace_processes import rooted_in
+
+        assert rooted_in(_p(5, cwd=cwd, argv=argv), self.WS) is expected
+
+
+class TestSelectVictims:
+    WS = Path("/ws")
+
+    def test_spares_the_caller_every_ancestor_other_users_and_tmux_servers(self):
+        from camp.launch.workspace_processes import select_victims
+
+        table = [
+            _p(1, 0, cwd="/"),
+            _p(10, 1, cwd="/ws", argv=("bash",)),
+            _p(11, 10, cwd="/ws", argv=("camp", "rm")),
+            _p(12, 11, cwd="/ws", argv=("git", "status")),
+            _p(20, 1, cwd="/ws", argv=("leaked",)),
+            _p(21, 1, cwd="/ws", uid=0, argv=("rooted-owned-by-someone-else",)),
+            _p(22, 1, cwd="/ws", argv=("tmux: server",), comm="tmux: server"),
+            _p(23, 1, cwd="/elsewhere", argv=("unrelated",)),
+        ]
+
+        victims = select_victims(self.WS, table, uid=1000, self_pid=11)
+
+        assert sorted(p.pid for p in victims) == [12, 20]
+
+
+class TestAncestorsAndTmuxServer:
+    def test_ancestors_walk_parent_links_to_the_root(self):
+        from camp.launch.workspace_processes import ancestors
+
+        table = [_p(1, 0), _p(2, 1), _p(3, 2), _p(4, 1)]
+
+        assert ancestors(3, table) == {2, 1, 0}
+
+    def test_a_parent_cycle_terminates(self):
+        from camp.launch.workspace_processes import ancestors
+
+        assert ancestors(2, [_p(2, 3), _p(3, 2)]) == {3, 2}
+
+    @pytest.mark.parametrize(
+        ("argv", "comm", "expected"),
+        [
+            (("tmux: server",), "tmux: server", True),
+            (("/usr/bin/tmux", "new"), "tmux", True),
+            (("tmux",), "tmux", True),
+            (("tmuxinator", "start"), "tmuxinator", False),
+            (("bash",), "bash", False),
+        ],
+    )
+    def test_names_a_tmux_server_by_command_name(self, argv, comm, expected):
+        from camp.launch.workspace_processes import is_tmux_server
+
+        assert is_tmux_server(_p(9, argv=argv, comm=comm)) is expected
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+class TestKillProcesses:
+    def _tracked(self, child):
+        from camp.launch.workspace_processes import read_table
+
+        return _entry(read_table(), child.pid)
+
+    def test_a_process_that_honours_sigterm_is_gone(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import kill_processes
+
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+
+        survivors = kill_processes([self._tracked(child)])
+
+        assert survivors == []
+        assert child.wait(timeout=5) == -signal.SIGTERM
+
+    def test_a_process_that_ignores_sigterm_is_killed_after_the_grace(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import kill_processes
+
+        child = _ignores_term(spawned, tmp_path)
+
+        survivors = kill_processes([self._tracked(child)], grace=0.3)
+
+        assert survivors == []
+        assert child.wait(timeout=5) == -signal.SIGKILL
+
+    def test_a_pid_whose_start_time_changed_is_never_signalled(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import kill_processes
+
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+        stale = dataclasses.replace(self._tracked(child), started="not-its-start-time")
+
+        survivors = kill_processes([stale], grace=0.2)
+
+        assert survivors == []
+        assert child.poll() is None
+
+    def test_an_already_exited_process_is_not_a_survivor(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import kill_processes
+
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+        tracked = self._tracked(child)
+        child.kill()
+        child.wait()
+
+        assert kill_processes([tracked], grace=0.2) == []
+
+    def test_the_grace_is_measured_on_the_injected_clock(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import kill_processes
+
+        child = _ignores_term(spawned, tmp_path)
+        now = [0.0]
+
+        def sleep(seconds):
+            time.sleep(0.02)
+            now[0] += seconds
+
+        survivors = kill_processes(
+            [self._tracked(child)], grace=10.0, poll_interval=1.0, clock=lambda: now[0], sleep=sleep
+        )
+
+        assert survivors == []
+        assert 10.0 <= now[0] < 12.0
+        assert child.wait(timeout=5) == -signal.SIGKILL

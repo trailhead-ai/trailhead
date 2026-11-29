@@ -2,7 +2,8 @@
 
 `_cmd_break_group_cli` → `_cmd_remove_group_cli`, dispatched by the
 canonical `remove` verb (alias `rm`). The handler makes NO `lore finish`/`lore
-flush` call and has NO session-liveness precondition (the session lock is gone).
+flush` call; its one session precondition is that no Claude conversation is
+running in tmux rooted in the workspace.
 Confinement (remove only under state_dir("camp")/<group>/<slug>)
 and the dirty-tree block (refuse unless --force) are retained. reconcile_break
 acquires the slug-scoped reconcile lock so two concurrent removals of the same
@@ -13,8 +14,11 @@ Test contract:
 1. camp remove <slug> removes only paths under state_dir/<group>/<slug>; the
    manifest is gone on success and canonical repos outside the state dir are
    untouched.
-2. No `lore` subprocess/call is made; no "refuse if session live" precondition
-   exists in the remove handler or reconcile_break.
+2. No `lore` subprocess/call is made; a parked conversation never blocks removal
+   and a running one in tmux does (see TestCampRemoveSessionGuard), after which
+   the workspace's tmux session is stopped and processes still rooted in it are
+   killed (see TestCampRemoveStopsTheWorkspaceSession,
+   TestCampRemoveReapsWhatIsStillRootedInTheWorkspace).
 3. `rm` alias dispatches to the same handler as `remove`; a dirty worktree
    blocks removal without --force.
 4. reconcile_break acquires the reconcile lock — the slug .reconcile.lock is
@@ -30,6 +34,8 @@ import importlib
 import importlib.util
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -1086,9 +1092,102 @@ _GUARD_UUID = "cccccccc-3333-4333-8333-333333333333"
 _GUARD_UUID_B = "dddddddd-4444-4444-8444-444444444444"
 
 
+@pytest.fixture()
+def reaper():
+    """Tracks every process a test spawns and kills what is left on the way out."""
+    spawned: list[subprocess.Popen] = []
+    yield spawned
+    for p in spawned:
+        for target in (lambda: os.killpg(p.pid, signal.SIGKILL), p.kill):
+            try:
+                target()
+            except OSError:
+                pass
+        p.wait()
+
+
+def _copy_of(tool: str, name: str, tmp_path: Path) -> Path:
+    """A copy of *tool* named *name*, so its argv[0] and command name are *name*."""
+    bin_dir = tmp_path / "standins"
+    bin_dir.mkdir(exist_ok=True)
+    target = bin_dir / name
+    if not target.exists():
+        shutil.copy2(shutil.which(tool), target)
+    return target
+
+
+def _spawn(reaper, argv, *, cwd, executable=None):
+    p = subprocess.Popen(
+        argv,
+        cwd=str(cwd),
+        executable=executable,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    reaper.append(p)
+    return p
+
+
+def _wait_for(predicate, what: str, timeout: float = 10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        found = predicate()
+        if found:
+            return found
+        time.sleep(0.02)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+def _child_pid(parent_pid: int, comm: str) -> int:
+    from camp.launch.workspace_processes import read_table
+
+    return _wait_for(
+        lambda: next(
+            (p.pid for p in read_table() if p.ppid == parent_pid and p.comm == comm), None
+        ),
+        f"a {comm!r} child of {parent_pid}",
+    )
+
+
+def _alive(pid: int) -> bool:
+    from camp.launch.workspace_processes import read_table
+
+    return any(p.pid == pid for p in read_table())
+
+
+def _is_gone(pid: int, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _alive(pid):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _conversation(remove_env, reaper, *, cwd: Path | None = None, in_tmux: bool = True) -> int:
+    """A running conversation stand-in: a copy of sleep named `claude`, started
+    under a copy of sh presenting itself as the tmux server when *in_tmux*.
+    Returns the claude pid."""
+    tmp_path = remove_env["tmp_path"]
+    cwd = cwd or remove_env["ws_dir"]
+    claude = _copy_of("sleep", "claude", tmp_path)
+    if not in_tmux:
+        return _spawn(reaper, [str(claude), "300"], cwd=cwd).pid
+    fake_tmux = _copy_of("sh", "tmux", tmp_path)
+    server = _spawn(
+        reaper,
+        ["tmux: server", "-c", f'"{claude}" 300 & wait'],
+        cwd=cwd,
+        executable=str(fake_tmux),
+    )
+    return _child_pid(server.pid, "claude")
+
+
 class TestCampRemoveSessionGuard:
-    """`camp rm` refuses to destroy a workspace that still holds a resumable
-    session — derived each time from the harness's own two seams, never stored."""
+    """`camp rm` refuses only when a Claude conversation is running in tmux
+    rooted in the workspace; a parked transcript never blocks. Derived from the
+    process table each time, never stored."""
 
     def _seed_transcript(self, remove_env, session_id, cwd: Path):
         projects = Path(remove_env["env"]["TRAILHEAD_CLAUDE_DIR"]) / "projects"
@@ -1098,70 +1197,111 @@ class TestCampRemoveSessionGuard:
         path.write_text(json.dumps({"type": "user", "cwd": str(cwd)}) + "\n", encoding="utf-8")
         return path
 
-    def _seed_live(self, remove_env, session_id, cwd: Path):
-        remove_env["agents_file"].write_text(
-            json.dumps(
-                [{"sessionId": session_id, "cwd": str(cwd), "kind": "agent", "name": ""}]
-            ),
-            encoding="utf-8",
-        )
-
-    def test_a_live_session_rooted_in_the_workspace_is_refused(self, remove_env):
-        self._seed_live(remove_env, _GUARD_UUID, remove_env["ws_dir"])
+    def test_a_parked_session_alone_does_not_block_and_removal_says_it_discards_it(
+        self, remove_env
+    ):
+        self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
-        assert r.returncode != 0, f"a live session must block removal: {r.stderr}"
-        assert f"camp-ws-slug-{_GUARD_UUID[:8]}" in r.stderr, r.stderr
+        assert r.returncode == 0, f"a parked session must not block removal: {r.stderr}"
+        assert "1 parked conversation" in r.stderr, r.stderr
+        assert not _manifest_path(remove_env).exists()
+        assert not remove_env["ws_dir"].exists()
+
+    def test_the_parked_count_covers_every_parked_conversation(self, remove_env):
+        self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
+        self._seed_transcript(remove_env, _GUARD_UUID_B, remove_env["ws_dir"] / "repo_a")
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+        assert r.returncode == 0, r.stderr
+        assert "2 parked conversations" in r.stderr, r.stderr
+
+    def test_a_parked_session_elsewhere_is_not_counted(self, remove_env, tmp_path):
+        self._seed_transcript(remove_env, _GUARD_UUID, tmp_path / "elsewhere")
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+        assert r.returncode == 0, r.stderr
+        assert "parked" not in r.stderr, r.stderr
+
+    def test_a_harness_listing_camp_cannot_read_no_longer_blocks_removal(self, remove_env):
+        remove_env["agents_file"].write_text("not json at all", encoding="utf-8")
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+        assert r.returncode == 0, r.stderr
+        assert not _manifest_path(remove_env).exists()
+
+    def test_a_running_conversation_in_tmux_rooted_in_the_workspace_is_refused(
+        self, remove_env, reaper
+    ):
+        claude_pid = _conversation(remove_env, reaper)
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode != 0, f"a running conversation must block removal: {r.stderr}"
+        assert f"pid {claude_pid}" in r.stderr, r.stderr
+        assert "claude" in r.stderr, r.stderr
         assert str(remove_env["ws_dir"]) in r.stderr, r.stderr
-        assert "running" in r.stderr, r.stderr
         assert "--force" in r.stderr, r.stderr
         assert r.stdout == "", "a refused removal must print no return path"
 
-    def test_a_parked_session_rooted_in_the_workspace_is_refused(self, remove_env):
-        """Not live, still recoverable — exactly the case this guard exists for."""
-        self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
-        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
-        assert r.returncode != 0, f"a parked session must block removal: {r.stderr}"
-        assert f"camp-ws-slug-{_GUARD_UUID[:8]}" in r.stderr, r.stderr
-        assert "parked" in r.stderr, r.stderr
+    def test_a_refused_removal_tears_down_nothing_and_kills_nothing(self, remove_env, reaper):
+        claude_pid = _conversation(remove_env, reaper)
+        leaked = _spawn(
+            reaper, [str(_copy_of("sleep", "leaky", remove_env["tmp_path"])), "300"],
+            cwd=remove_env["ws_dir"],
+        )
 
-    def test_a_refused_removal_tears_down_nothing(self, remove_env):
-        self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
         _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
         assert _manifest_path(remove_env).is_file(), "the guard must fire before teardown"
         assert remove_env["ws_dir"].is_dir()
+        assert _alive(claude_pid)
+        assert leaked.poll() is None, "a refused removal must not kill the leaked process"
 
-    def test_a_refused_dry_run_promises_nothing(self, remove_env):
+    def test_a_refused_dry_run_promises_nothing(self, remove_env, reaper):
         """A dry run that would be refused must say so, not promise a removal
         that would actually be blocked."""
-        self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
+        claude_pid = _conversation(remove_env, reaper)
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup", "--dry-run")
         assert r.returncode != 0, r.stderr
         assert "would remove" not in r.stderr, r.stderr
-        assert f"camp-ws-slug-{_GUARD_UUID[:8]}" in r.stderr, r.stderr
+        assert f"pid {claude_pid}" in r.stderr, r.stderr
         assert _manifest_path(remove_env).is_file()
 
-    def test_force_skips_the_guard(self, remove_env):
+    def test_a_conversation_rooted_in_another_workspace_does_not_block(
+        self, remove_env, reaper
+    ):
+        other = remove_env["tmp_path"] / "somewhere-else"
+        other.mkdir()
+        claude_pid = _conversation(remove_env, reaper, cwd=other)
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
+        assert _alive(claude_pid), "a conversation outside the workspace must be left alone"
+
+    def test_a_claude_process_outside_tmux_does_not_block(self, remove_env, reaper):
+        claude_pid = _conversation(remove_env, reaper, in_tmux=False)
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, f"only a conversation in tmux blocks: {r.stderr}"
+        assert not remove_env["ws_dir"].exists()
+        assert _is_gone(claude_pid), "a claude process rooted in the removed workspace is reaped"
+
+    def test_force_kills_a_running_conversation_and_removes_the_workspace(
+        self, remove_env, reaper
+    ):
         self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
-        self._seed_live(remove_env, _GUARD_UUID_B, remove_env["ws_dir"])
+        claude_pid = _conversation(remove_env, reaper)
+
         r = _camp(remove_env, "rm", "--force", "ws-slug", "--group", "rmgroup")
+
         assert r.returncode == 0, f"--force must skip the session guard: {r.stderr}"
         assert not _manifest_path(remove_env).exists()
+        assert not remove_env["ws_dir"].exists()
+        assert _is_gone(claude_pid), "--force kills the running conversation"
 
-    def test_an_unenumerable_harness_fails_closed(self, remove_env):
-        """Removal is destructive and irreversible: "camp cannot tell" is a
-        refusal, never a permissive default."""
-        remove_env["agents_file"].write_text("not json at all", encoding="utf-8")
-        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
-        assert r.returncode != 0, (
-            f"an unanswerable enumeration must refuse removal: {r.stderr}"
-        )
-        assert "--force" in r.stderr, r.stderr
-        assert _manifest_path(remove_env).is_file(), "nothing may be torn down"
-
-    def test_the_guard_writes_nothing(self, remove_env):
+    def test_the_guard_writes_nothing(self, remove_env, reaper):
         """`camp rm` is not among the flows the statelessness guard enumerates,
         and this guard must not make it need to be."""
-        self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
+        _conversation(remove_env, reaper)
         first = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
         assert first.returncode != 0
         before = _state_tree(remove_env["state_dir"])
@@ -1170,10 +1310,285 @@ class TestCampRemoveSessionGuard:
         assert _state_tree(remove_env["state_dir"]) == before, (
             "a derived guard accumulates nothing across refusals"
         )
-        assert not any(
-            _GUARD_UUID in path or _GUARD_UUID.encode() in body
-            for path, body in before.items()
-        ), "the guard must not record the sessions it derived"
+
+
+class TestCampRemoveFailsClosedOnAnUnreadableProcessTable:
+    @pytest.fixture()
+    def unreadable(self, monkeypatch):
+        import camp.launch.workspace_processes as wp
+
+        def refuse(**kwargs):
+            raise wp.ProcessTableUnreadable("no /proc here")
+
+        monkeypatch.setattr(wp, "read_table", refuse)
+
+    def test_removal_is_refused_naming_force(self, inproc_group, unreadable, capsys):
+        cli = _load_cli_module()
+        g = inproc_group
+
+        with pytest.raises(SystemExit) as exc:
+            cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=False)
+
+        assert exc.value.code != 0
+        err = capsys.readouterr().err
+        assert "--force" in err
+        assert "no /proc here" in err
+
+    def test_a_dry_run_reports_the_refusal(self, inproc_group, unreadable, capsys):
+        cli = _load_cli_module()
+        g = inproc_group
+
+        with pytest.raises(SystemExit) as exc:
+            cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=True)
+
+        assert exc.value.code != 0
+        assert "--force" in capsys.readouterr().err
+
+    def test_force_proceeds_and_says_it_could_not_look_for_leaked_processes(
+        self, inproc_group, unreadable, monkeypatch, capsys
+    ):
+        import camp.provision.reconcile as reconcile
+
+        monkeypatch.setattr(
+            reconcile,
+            "reconcile_break",
+            lambda group, slug, *, env=None, force=False: {
+                "status": "ok", "slug": slug, "removed": ["repo_a"], "errors": [],
+            },
+        )
+        cli = _load_cli_module()
+        g = inproc_group
+
+        cli._cmd_remove_group_cli(["--force", "feat-x"], g["group"], g["env"], dry_run=False)
+
+        err = capsys.readouterr().err
+        assert "removed worktree 'feat-x'" in err
+        assert "no /proc here" in err
+
+
+class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
+    def _leaker(self, remove_env, reaper, name="leaky", cwd=None):
+        return _spawn(
+            reaper,
+            [str(_copy_of("sleep", name, remove_env["tmp_path"])), "300"],
+            cwd=cwd or remove_env["ws_dir"],
+        )
+
+    def test_a_leaked_process_with_its_cwd_in_the_workspace_is_gone_after_removal(
+        self, remove_env, reaper
+    ):
+        leaked = self._leaker(remove_env, reaper, cwd=remove_env["ws_dir"] / "repo_a")
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
+        assert leaked.wait(timeout=10) == -signal.SIGTERM
+        assert not remove_env["ws_dir"].exists()
+
+    def test_a_process_with_an_argument_in_the_workspace_is_gone_after_removal(
+        self, remove_env, reaper
+    ):
+        leaked = _spawn(
+            reaper,
+            [sys.executable, "-c", "import time; time.sleep(300)", str(remove_env["ws_dir"] / "x.log")],
+            cwd=remove_env["tmp_path"],
+        )
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
+        assert leaked.wait(timeout=10) == -signal.SIGTERM
+
+    def test_a_process_that_ignores_sigterm_is_killed(self, remove_env, reaper):
+        leaked = _spawn(
+            reaper,
+            [
+                sys.executable, "-c",
+                "import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+                "open('ready','w').close();time.sleep(300)",
+            ],
+            cwd=remove_env["ws_dir"],
+        )
+        _wait_for((remove_env["ws_dir"] / "ready").exists, "the process to ignore SIGTERM")
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
+        assert leaked.wait(timeout=10) == -signal.SIGKILL
+
+    def test_a_process_of_another_workspace_is_left_alone(self, remove_env, reaper):
+        bystander = self._leaker(remove_env, reaper, cwd=remove_env["tmp_path"])
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
+        assert bystander.poll() is None
+
+    def test_the_callers_own_shell_inside_the_workspace_survives(self, remove_env, reaper):
+        marker = remove_env["tmp_path"] / "shell-finished"
+        script = (
+            f'"{sys.executable}" "{_CLI_CAMP}" rm ws-slug --group rmgroup >/dev/null 2>&1; '
+            f'echo "$?" > "{marker}"'
+        )
+        shell = subprocess.Popen(
+            ["sh", "-c", script],
+            cwd=str(remove_env["ws_dir"]),
+            env=remove_env["env"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        reaper.append(shell)
+
+        shell.wait(timeout=60)
+
+        assert marker.read_text().strip() == "0", "camp rm must exit cleanly inside its own shell"
+        assert shell.returncode == 0, "the invoking shell must not have been signalled"
+        assert not remove_env["ws_dir"].exists()
+
+    def test_a_dry_run_kills_nothing_and_names_what_it_would_kill(self, remove_env, reaper):
+        leaked = self._leaker(remove_env, reaper)
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup", "--dry-run")
+
+        assert r.returncode == 0, r.stderr
+        assert f"would kill pid {leaked.pid} (leaky)" in r.stderr, r.stderr
+        assert "300" not in r.stderr.split("would kill", 1)[1].splitlines()[0], (
+            "a dry run names the command, never its arguments"
+        )
+        assert leaked.poll() is None, "a dry run kills nothing"
+        assert _manifest_path(remove_env).is_file()
+        assert remove_env["ws_dir"].is_dir()
+
+
+class _FakeTmux:
+    """A tmux holding (or not) the workspace's session, answering from a script."""
+
+    def __init__(self, ws_dir: Path, *, initial=True, after_kill=False):
+        self._ws_dir = ws_dir
+        self._initial = initial
+        self._after_kill = after_kill
+        self.killed: list[str] = []
+        self.workspace_present_at_kill: list[bool] = []
+
+    def has_session(self, name):
+        return self._after_kill if self.killed else self._initial
+
+    def list_windows(self, name):
+        from camp.launch.tmux import WindowListing
+
+        return WindowListing(windows=())
+
+    def kill_session(self, name):
+        self.killed.append(name)
+        self.workspace_present_at_kill.append(self._ws_dir.is_dir())
+
+
+class TestCampRemoveStopsTheWorkspaceSession:
+    @pytest.fixture()
+    def provisioned(self, inproc_group):
+        from camp.group.manifest import workspace_dir
+
+        g = inproc_group
+        _provision_inproc(g, "feat-stop")
+        g["ws_dir"] = workspace_dir("removegroup", "feat-stop", env=g["env"])
+        return g
+
+    def _tmux(self, monkeypatch, g, **kwargs):
+        import camp.launch.stop_workspace as stop_engine
+        import camp.launch.tmux as tmux_mod
+
+        fake = _FakeTmux(g["ws_dir"], **kwargs)
+        monkeypatch.setattr(tmux_mod, "Tmux", lambda *a, **kw: fake)
+        real = stop_engine.stop_workspace
+        monkeypatch.setattr(
+            stop_engine,
+            "stop_workspace",
+            lambda *a, **kw: real(*a, **{**kw, "poll_timeout": 0.2, "poll_interval": 0.01}),
+        )
+        return fake
+
+    def test_the_session_is_stopped_before_the_worktrees_are_deleted(
+        self, provisioned, monkeypatch, capsys
+    ):
+        from camp.launch.naming import workspace_session_name
+
+        g = provisioned
+        tmux = self._tmux(monkeypatch, g, after_kill=False)
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-stop"], g["group"], g["env"], dry_run=False)
+
+        assert tmux.killed == [workspace_session_name("removegroup", "feat-stop")]
+        assert tmux.workspace_present_at_kill == [True]
+        assert not g["ws_dir"].exists()
+        assert "removed worktree 'feat-stop'" in capsys.readouterr().err
+
+    def test_no_session_means_nothing_to_stop_and_the_removal_proceeds(
+        self, provisioned, monkeypatch
+    ):
+        g = provisioned
+        tmux = self._tmux(monkeypatch, g, initial=False)
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-stop"], g["group"], g["env"], dry_run=False)
+
+        assert tmux.killed == []
+        assert not g["ws_dir"].exists()
+
+    @pytest.mark.parametrize(
+        ("scenario", "words"),
+        [
+            ({"initial": None}, "did not answer"),
+            ({"after_kill": True}, "still present"),
+        ],
+        ids=["tmux-unanswered", "session-still-present"],
+    )
+    def test_a_stop_that_did_not_succeed_refuses_the_removal_naming_force(
+        self, provisioned, monkeypatch, capsys, scenario, words
+    ):
+        g = provisioned
+        self._tmux(monkeypatch, g, **scenario)
+
+        with pytest.raises(SystemExit) as exc:
+            _load_cli_module()._cmd_remove_group_cli(
+                ["feat-stop"], g["group"], g["env"], dry_run=False
+            )
+
+        assert exc.value.code != 0
+        err = capsys.readouterr().err
+        assert words in err and "--force" in err
+        assert g["ws_dir"].is_dir(), "a refused removal deletes nothing"
+
+    @pytest.mark.parametrize(
+        "scenario",
+        [{"initial": None}, {"after_kill": True}],
+        ids=["tmux-unanswered", "session-still-present"],
+    )
+    def test_force_carries_on_past_a_stop_that_did_not_succeed(
+        self, provisioned, monkeypatch, scenario
+    ):
+        g = provisioned
+        self._tmux(monkeypatch, g, **scenario)
+
+        _load_cli_module()._cmd_remove_group_cli(
+            ["--force", "feat-stop"], g["group"], g["env"], dry_run=False
+        )
+
+        assert not g["ws_dir"].exists()
+
+    def test_a_dry_run_names_the_session_it_would_stop_and_stops_nothing(
+        self, provisioned, monkeypatch, capsys
+    ):
+        from camp.launch.naming import workspace_session_name
+
+        g = provisioned
+        tmux = self._tmux(monkeypatch, g)
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-stop"], g["group"], g["env"], dry_run=True)
+
+        err = capsys.readouterr().err
+        session = workspace_session_name("removegroup", "feat-stop")
+        assert f"would stop tmux session {session}" in err
+        assert tmux.killed == []
+        assert g["ws_dir"].is_dir()
 
 
 def _state_tree(root: Path) -> dict[str, bytes]:
