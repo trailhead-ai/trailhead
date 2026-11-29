@@ -1,0 +1,720 @@
+"""Tests for test_value.py, the helper behind the execute loop's test-value review.
+
+Subcommands run in-process through `main(argv, stdin)`; one seam smoke runs the real
+CLI. Anything touching git builds a real repository under tmp_path.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from trailhead.tests._git_support import hermetic_git_env  # noqa: F401  (fixture)
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts" / "test_value.py"
+if str(_SCRIPT.parent) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT.parent))
+
+import test_value as tv  # noqa: E402
+
+
+def run(capsys, argv, stdin="", **kw):
+    code = tv.main(argv, stdin, **kw)
+    cap = capsys.readouterr()
+    return code, cap.out, cap.err
+
+
+def reason_codes(err):
+    return re.findall(r"^reason-code: (\S+)$", err, re.MULTILINE)
+
+
+def block(obj):
+    return "Some prose.\n\n```json\n" + json.dumps(obj) + "\n```\n\nMore prose.\n"
+
+
+def finding(**over):
+    f = {
+        "id": "f1",
+        "test": "tests/test_a.py::test_x",
+        "category": "incidental",
+        "verdict": "rewrite",
+        "confidence": "high",
+    }
+    f.update(over)
+    return f
+
+
+def changed_file(tmp_path, *paths):
+    p = tmp_path / "changed.txt"
+    p.write_text("\n".join(paths) + "\n")
+    return str(p)
+
+
+def findings_run(capsys, tmp_path, reply, changed=("tests/test_a.py",)):
+    return run(capsys, ["findings", "--changed", changed_file(tmp_path, *changed)], reply)
+
+
+# --- changed-tests ---------------------------------------------------------------
+
+TEST_PATHS = [
+    "tests/helper.py",
+    "pkg/tests/deep/helper.py",
+    "src/test/Thing.java",
+    "web/__tests__/util.js",
+    "pkg/test_mod.py",
+    "pkg/mod_test.py",
+    "pkg/mod_test.go",
+    "ui/widget.test.ts",
+    "ui/widget.spec.tsx",
+]
+LOOKALIKES = ["testing_utils.py", "contest.py", "src/latest/mod.py", "docs/testament.md", "pkg/protest.py"]
+
+
+@pytest.mark.parametrize("path", TEST_PATHS)
+def test_changed_tests_picks_each_test_path_rule(capsys, path):
+    code, out, _ = run(capsys, ["changed-tests"], path + "\n")
+    assert (code, out) == (0, path + "\n")
+
+
+@pytest.mark.parametrize("path", LOOKALIKES)
+def test_changed_tests_leaves_a_lookalike_out(capsys, path):
+    code, out, _ = run(capsys, ["changed-tests"], path + "\n")
+    assert (code, out) == (0, "none\n")
+
+
+def test_changed_tests_prints_many_in_order_and_drops_the_rest(capsys):
+    stdin = "\n".join([TEST_PATHS[4], LOOKALIKES[0], TEST_PATHS[0], "README.md", TEST_PATHS[7]]) + "\n"
+    code, out, _ = run(capsys, ["changed-tests"], stdin)
+    assert (code, out) == (0, "\n".join([TEST_PATHS[4], TEST_PATHS[0], TEST_PATHS[7]]) + "\n")
+
+
+@pytest.mark.parametrize("stdin", ["", "\n\n  \n"])
+def test_changed_tests_prints_none_for_empty_input(capsys, stdin):
+    assert run(capsys, ["changed-tests"], stdin)[:2] == (0, "none\n")
+
+
+# --- findings ---------------------------------------------------------------------
+
+
+def test_findings_round_trips_a_valid_reply_normalized(capsys, tmp_path):
+    reply = block(
+        {
+            "findings": [
+                finding(
+                    id="f1",
+                    category="redundant",
+                    verdict="delete",
+                    confidence="medium",
+                    covering_test={"test": "tests/test_other.py::test_y", "verified": False},
+                    reason="same path, same assertion",
+                    surplus="dropped",
+                ),
+                finding(id="f2", verdict="rewrite", keep_class=3),
+            ]
+        }
+    )
+    code, out, _ = findings_run(capsys, tmp_path, reply)
+    assert code == 0
+    assert json.loads(out) == {
+        "findings": [
+            {
+                "id": "f1",
+                "test": "tests/test_a.py::test_x",
+                "category": "redundant",
+                "verdict": "delete",
+                "confidence": "medium",
+                "covering_test": {"test": "tests/test_other.py::test_y", "verified": False},
+                "reason": "same path, same assertion",
+            },
+            {
+                "id": "f2",
+                "test": "tests/test_a.py::test_x",
+                "category": "incidental",
+                "verdict": "rewrite",
+                "confidence": "high",
+                "keep_class": 3,
+            },
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "covering",
+    [
+        {"test": "tests/test_other.py::test_y", "verified": True},
+        {"test": "tests/test_other.py::test_y"},
+        "tests/test_other.py::test_y",
+    ],
+)
+def test_findings_marks_every_covering_test_unverified(capsys, tmp_path, covering):
+    reply = block({"findings": [finding(category="redundant", verdict="collapse", covering_test=covering)]})
+    code, out, _ = findings_run(capsys, tmp_path, reply)
+    assert code == 0
+    assert json.loads(out)["findings"][0]["covering_test"] == {
+        "test": "tests/test_other.py::test_y",
+        "verified": False,
+    }
+
+
+def test_findings_empty_result_prints_findings_none(capsys, tmp_path):
+    assert findings_run(capsys, tmp_path, block({"findings": []}))[:2] == (0, "findings: none\n")
+
+
+def test_findings_counts_only_a_json_fence_outside_other_fences(capsys, tmp_path):
+    fenced = "```text\n```json\n{\"findings\": [1]}\n```\n"
+    other = "```python\nprint(1)\n```\n"
+    reply = fenced + other + block({"findings": []})
+    assert findings_run(capsys, tmp_path, reply)[:2] == (0, "findings: none\n")
+
+
+BAD_VALUES = [
+    ("category", "cosmetic"),
+    ("verdict", "remove"),
+    ("confidence", "certain"),
+]
+REQUIRED = ["id", "test", "category", "verdict", "confidence"]
+OVERSIZE = "x" * (tv.MAX_STDIN_BYTES + 1)
+
+
+def _missing(field):
+    f = finding()
+    del f[field]
+    return block({"findings": [f]})
+
+
+REFUSALS = [
+    pytest.param("", "empty-review", id="empty"),
+    pytest.param("  \n\n", "empty-review", id="whitespace"),
+    pytest.param("no block here, just prose", "no-findings-block", id="no-block"),
+    pytest.param("```python\n{}\n```\n", "no-findings-block", id="non-json-fence"),
+    pytest.param(block({"findings": []}) + block({"findings": []}), "multiple-findings-blocks", id="two-blocks"),
+    pytest.param("```json\n{not json\n```\n", "invalid-json", id="bad-json"),
+    pytest.param(block({"findings": "nope"}), "invalid-finding", id="findings-not-a-list"),
+    pytest.param(block({"findings": ["str"]}), "invalid-finding", id="finding-not-an-object"),
+    *[pytest.param(_missing(f), "invalid-finding", id=f"missing-{f}") for f in REQUIRED],
+    *[
+        pytest.param(block({"findings": [finding(**{k: v})]}), "invalid-finding", id=f"bad-{k}")
+        for k, v in BAD_VALUES
+    ],
+    pytest.param(block({"findings": [finding(test="tests/test_a.py")]}), "invalid-finding", id="test-without-name"),
+    pytest.param(
+        block({"findings": [finding(category="redundant")]}), "invalid-finding", id="redundant-without-covering-test"
+    ),
+    pytest.param(block({"findings": [finding(), finding()]}), "invalid-finding", id="duplicate-id"),
+    pytest.param(block({"findings": [finding(verdict="delete", keep_class=2)]}), "invalid-finding", id="delete-with-keep-class"),
+    *[
+        pytest.param(block({"findings": [finding(keep_class=v)]}), "invalid-finding", id=f"keep-class-{v!r}")
+        for v in (0, 7, "2", True)
+    ],
+    pytest.param(OVERSIZE, "review-too-large", id="oversize"),
+]
+
+
+@pytest.mark.parametrize("reply,code", REFUSALS)
+def test_findings_refuses_each_malformed_reply_with_its_own_code(capsys, tmp_path, reply, code):
+    rc, out, err = findings_run(capsys, tmp_path, reply)
+    assert (rc, out, reason_codes(err)) == (2, "", [code])
+
+
+UNSAFE = [
+    "/etc/passwd::t",
+    "../tests/test_a.py::t",
+    "tests/../tests/test_a.py::t",
+    "-rf_test.py::t",
+    "tests\\test_a.py::t",
+    "tests/test_other.py::t",
+]
+
+
+@pytest.mark.parametrize("test", UNSAFE)
+def test_findings_refuses_a_path_outside_the_change_or_unsafe(capsys, tmp_path, test):
+    reply = block({"findings": [finding(test=test)]})
+    changed = ("tests/test_a.py", "-rf_test.py", "tests/../tests/test_a.py", "/etc/passwd")
+    rc, out, err = findings_run(capsys, tmp_path, reply, changed=changed)
+    assert (rc, out, reason_codes(err)) == (2, "", ["unsafe-path"])
+
+
+def test_findings_refuses_everything_when_the_change_touched_no_test(capsys, tmp_path):
+    rc, _, err = findings_run(capsys, tmp_path, block({"findings": [finding()]}), changed=("none",))
+    assert (rc, reason_codes(err)) == (2, ["unsafe-path"])
+
+
+def test_findings_refuses_an_unsafe_covering_test_path(capsys, tmp_path):
+    cov = {"test": "../elsewhere.py::t"}
+    reply = block({"findings": [finding(category="redundant", covering_test=cov)]})
+    rc, _, err = findings_run(capsys, tmp_path, reply)
+    assert (rc, reason_codes(err)) == (2, ["unsafe-path"])
+
+
+def test_findings_caps_a_long_reason_and_scrubs_credentials(capsys, tmp_path):
+    secret = "ghp_" + "a" * 36
+    long_reason = f"token leaked {secret} " + "word " * 200
+    rc, out, _ = findings_run(capsys, tmp_path, block({"findings": [finding(reason=long_reason)]}))
+    reason = json.loads(out)["findings"][0]["reason"]
+    assert rc == 0
+    assert len(reason) <= tv.MAX_TEXT_CHARS
+    assert secret not in reason
+
+
+def test_findings_refuses_an_over_long_test_name_instead_of_truncating_identity(capsys, tmp_path):
+    reply = block({"findings": [finding(test="tests/test_a.py::" + "n" * 400)]})
+    rc, _, err = findings_run(capsys, tmp_path, reply)
+    assert (rc, reason_codes(err)) == (2, ["invalid-finding"])
+
+
+def test_findings_refuses_a_missing_changed_list(capsys, tmp_path):
+    rc, _, err = run(capsys, ["findings", "--changed", str(tmp_path / "absent.txt")], block({"findings": []}))
+    assert (rc, reason_codes(err)) == (2, ["unreadable-input"])
+
+
+# --- enabled ----------------------------------------------------------------------
+
+
+def _enabled(capsys, tmp_path, text):
+    f = tmp_path / "AGENTS.md"
+    f.write_text(text)
+    return run(capsys, ["enabled", "--agent-instruction-file", str(f)])
+
+
+FENCE = "```"
+ENABLED_CASES = [
+    pytest.param("# Repo\n\n## Other\n\nbody\n", "on", [], id="absent-section"),
+    pytest.param("## Test-Value Review\n\non\n", "on", [], id="on"),
+    pytest.param("## Test-Value Review\n\noff\n", "off", [], id="off"),
+    pytest.param("## test-value review\n\nOFF\n\n## Other\non\n", "off", [], id="case-insensitive-heading-and-value"),
+    pytest.param("## Test-Value Review\n\noff\n\n## Next\nunrelated\n", "off", [], id="stops-at-next-heading"),
+    pytest.param(f"{FENCE}\n## Test-Value Review\n\noff\n{FENCE}\n", "on", [], id="fenced-off-does-not-count"),
+    pytest.param(
+        "## Test-Value Review\n\noff\n\n## Other\n\n## Test-Value Review\n\non\n",
+        "off",
+        ["ambiguous-declaration"],
+        id="repeated-heading",
+    ),
+    pytest.param("## Test-Value Review\n\nmaybe later\n", "off", ["ambiguous-declaration"], id="unknown-value"),
+    pytest.param("## Test-Value Review\n\n", "off", ["ambiguous-declaration"], id="empty-section"),
+]
+
+
+@pytest.mark.parametrize("text,reading,codes", ENABLED_CASES)
+def test_enabled_reads_the_section(capsys, tmp_path, text, reading, codes):
+    rc, out, err = _enabled(capsys, tmp_path, text)
+    assert (rc, out, reason_codes(err)) == (0, f"test-value: {reading}\n", codes)
+
+
+def test_enabled_reads_on_when_the_file_does_not_exist(capsys, tmp_path):
+    rc, out, _ = run(capsys, ["enabled", "--agent-instruction-file", str(tmp_path / "none.md")])
+    assert (rc, out) == (0, "test-value: on\n")
+
+
+# --- git helpers ------------------------------------------------------------------
+
+
+def git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def commit_all(repo, msg):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", msg)
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+def make_repo(tmp_path, files):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write_files(repo, files)
+    return repo, commit_all(repo, "base")
+
+
+def write_files(root, files):
+    for rel, text in files.items():
+        p = Path(root) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+
+def tree(root):
+    root = Path(root)
+    return {str(p.relative_to(root)): p.read_text() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+OLD_BODY = "".join(f"def test_old_{i}():\n    assert {i} == {i}\n\n" for i in range(12))
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_snapshot_writes_the_base_version_of_each_judged_file(capsys, tmp_path):
+    base_files = {
+        "tests/test_mod.py": "def test_one():\n    assert 1\n",
+        "tests/test_old.py": OLD_BODY,
+        "tests/-odd_test.py": "def test_odd():\n    assert 1\n",
+        "src/lib.py": "x = 1\n",
+    }
+    repo, base = make_repo(tmp_path, base_files)
+    git(repo, "mv", "tests/test_old.py", "tests/test_new.py")
+    write_files(
+        repo,
+        {
+            "tests/test_mod.py": "def test_one():\n    assert 1\n\ndef test_two():\n    assert 2\n",
+            "tests/test_new.py": OLD_BODY + "def test_extra():\n    assert 1\n",
+            "tests/-odd_test.py": "def test_odd():\n    assert 2\n",
+            "tests/test_fresh.py": "def test_fresh():\n    assert 1\n",
+            "src/lib.py": "x = 2\n",
+        },
+    )
+    commit_all(repo, "change")
+    renames = tmp_path / "renames.txt"
+    renames.write_text(git(repo, "diff", "-M", "--name-status", f"{base}..HEAD"))
+    out = tmp_path / "snap"
+
+    seen = []
+
+    def runner(argv, cwd):
+        seen.append(argv)
+        return tv.git_runner(argv, cwd)
+
+    rc, _, _ = run(
+        capsys,
+        ["snapshot", "--base", base, "--renames", str(renames), "--out", str(out), "--repo", str(repo)],
+        runner=runner,
+    )
+
+    assert rc == 0
+    assert tree(out) == {
+        "tests/test_mod.py": base_files["tests/test_mod.py"],
+        "tests/test_new.py": OLD_BODY,
+        "tests/-odd_test.py": base_files["tests/-odd_test.py"],
+    }
+    assert seen and all(argv[-1] == "--" for argv in seen)
+    assert not any(a.startswith("-") and a not in ("-C", "--") for argv in seen for a in argv[1:] if a != str(repo))
+
+
+def test_snapshot_refuses_a_base_that_would_be_read_as_an_option(capsys, tmp_path):
+    renames = tmp_path / "r.txt"
+    renames.write_text("M\ttests/test_a.py\n")
+    rc, _, err = run(
+        capsys, ["snapshot", "--base=--output=x", "--renames", str(renames), "--out", str(tmp_path / "o")]
+    )
+    assert (rc, reason_codes(err)) == (2, ["invalid-base"])
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_snapshot_fails_with_a_code_when_the_base_cannot_be_read(capsys, tmp_path):
+    repo, base = make_repo(tmp_path, {"tests/test_a.py": "def test_a():\n    pass\n"})
+    renames = tmp_path / "r.txt"
+    renames.write_text("M\ttests/test_missing.py\n")
+    rc, _, err = run(
+        capsys,
+        ["snapshot", "--base", base, "--renames", str(renames), "--out", str(tmp_path / "o"), "--repo", str(repo)],
+    )
+    assert (rc, reason_codes(err)) == (2, ["base-read-failed"])
+
+
+@pytest.mark.parametrize("line", ["M\t../escape_test.py", "M\t/abs/test_a.py"])
+def test_snapshot_refuses_an_unsafe_path_in_the_change_list(capsys, tmp_path, line):
+    renames = tmp_path / "r.txt"
+    renames.write_text(line + "\n")
+    rc, _, err = run(
+        capsys, ["snapshot", "--base", "abc", "--renames", str(renames), "--out", str(tmp_path / "o")]
+    )
+    assert (rc, reason_codes(err), (tmp_path / "escape_test.py").exists()) == (2, ["unsafe-path"], False)
+
+
+# --- resolutions ------------------------------------------------------------------
+
+TRANSCRIPT = """\
+feat: build the thing
+
+## What I built
+tweaked parser; delete the guard line in parse()
+
+## Mutation transcript
+item 1: kind revert; edit: replace the early return in parse() with pass; failed: test_parse_rejects_empty
+
+second commit
+
+## Mutation transcript
+item 2: kind boundary; edit: change  >=  to  >  in limit(); failed: test_limit_edge
+"""
+GOOD_MUTATION = "replace the early return in parse() with pass"
+COVER = "tests/test_cover.py::test_parse_rejects_empty"
+COVER_FILE = "def test_parse_rejects_empty():\n    assert True\n"
+
+
+class Case:
+    def __init__(self, tmp_path):
+        self.root = tmp_path
+        self.repo = tmp_path / "repo"
+        self.snap = tmp_path / "snap"
+        self.repo.mkdir()
+        self.snap.mkdir()
+        self.transcripts = tmp_path / "transcripts.txt"
+        self.transcripts.write_text(TRANSCRIPT)
+        self.findings_path = tmp_path / "findings.json"
+        write_files(self.repo, {"tests/test_cover.py": COVER_FILE})
+
+    def findings(self, *fs):
+        self.findings_path.write_text(json.dumps({"findings": list(fs)}))
+
+    def go(self, capsys, *resolutions):
+        argv = [
+            "resolutions",
+            "--findings", str(self.findings_path),
+            "--base-snapshot", str(self.snap),
+            "--transcripts", str(self.transcripts),
+            "--repo", str(self.repo),
+        ]
+        return run(capsys, argv, block({"resolutions": list(resolutions)}))
+
+
+def res(id="f1", resolution="collapsed", reason="", mutation="", caught_by=""):
+    return {"id": id, "resolution": resolution, "reason": reason, "mutation": mutation, "caught_by": caught_by}
+
+
+def delete_res(id="f1", **over):
+    return res(id, "deleted-with-proof", mutation=GOOD_MUTATION, caught_by=COVER, **over)
+
+
+def tfinding(id="f1", name="test_gone", path="tests/test_new.py", **over):
+    return finding(id=id, test=f"{path}::{name}", **over)
+
+
+@pytest.fixture
+def case(tmp_path):
+    return Case(tmp_path)
+
+
+def test_resolutions_accepts_each_well_formed_resolution_kind(capsys, case):
+    case.findings(*[tfinding(id=f"f{i}", name=f"test_{i}") for i in range(1, 5)])
+    rc, out, err = case.go(
+        capsys,
+        res("f1", "collapsed"),
+        res("f2", "rewritten"),
+        res("f3", "kept", reason="pins the retry behaviour"),
+        delete_res("f4"),
+    )
+    assert (rc, out.splitlines(), reason_codes(err)) == (
+        0,
+        ["accepted: f1", "accepted: f2", "accepted: f3", "accepted: f4"],
+        [],
+    )
+
+
+@pytest.mark.parametrize("reason", ["", "   ", "first line\nsecond line", None])
+def test_resolutions_refuses_a_kept_resolution_without_a_one_line_reason(capsys, case, reason):
+    case.findings(tfinding())
+    rc, out, err = case.go(capsys, {"id": "f1", "resolution": "kept", "reason": reason})
+    assert (rc, out, reason_codes(err)) == (1, "refused: f1 kept-without-reason\n", ["kept-without-reason"])
+
+
+@pytest.mark.parametrize(
+    "mutation,caught_by",
+    [("", COVER), (GOOD_MUTATION, ""), ("   ", COVER)],
+)
+def test_resolutions_refuses_a_deletion_without_mutation_or_catching_test(capsys, case, mutation, caught_by):
+    case.findings(tfinding())
+    rc, _, err = case.go(capsys, res("f1", "deleted-with-proof", mutation=mutation, caught_by=caught_by))
+    assert (rc, reason_codes(err)) == (1, ["deletion-without-proof"])
+
+
+def test_resolutions_refuses_a_missing_resolution_and_an_unknown_finding(capsys, case):
+    case.findings(tfinding("f1"), tfinding("f2", name="test_other"))
+    rc, out, err = case.go(capsys, res("f1"), res("f9"))
+    assert rc == 1
+    assert sorted(out.splitlines()) == ["accepted: f1", "refused: f2 missing-resolution", "refused: f9 unknown-finding"]
+    assert sorted(reason_codes(err)) == ["missing-resolution", "unknown-finding"]
+
+
+def test_resolutions_refuses_a_deleted_test_that_exists_in_its_base_snapshot(capsys, case):
+    case.findings(tfinding(name="test_gone"))
+    write_files(case.snap, {"tests/test_new.py": "def test_gone():\n    assert 1\n"})
+    rc, _, err = case.go(capsys, delete_res())
+    assert (rc, reason_codes(err)) == (1, ["deletion-of-a-base-test"])
+
+
+def test_resolutions_accepts_a_new_test_in_a_file_the_snapshot_has_and_the_change_kept_whole(capsys, case):
+    case.findings(tfinding(name="test_added"))
+    write_files(case.snap, {"tests/test_new.py": "def test_kept():\n    assert 1\n"})
+    write_files(case.repo, {"tests/test_new.py": "def test_kept():\n    assert 1\n"})
+    rc, out, _ = case.go(capsys, delete_res())
+    assert (rc, out) == (0, "accepted: f1\n")
+
+
+def test_resolutions_accepts_a_deletion_in_a_file_absent_from_the_snapshot(capsys, case):
+    case.findings(tfinding(name="test_born_here"))
+    rc, out, _ = case.go(capsys, delete_res())
+    assert (rc, out) == (0, "accepted: f1\n")
+
+
+def test_resolutions_refuses_a_new_name_when_the_change_removed_a_base_name(capsys, case):
+    case.findings(tfinding(name="test_renamed"))
+    write_files(case.snap, {"tests/test_new.py": "def test_before():\n    assert 1\n"})
+    write_files(case.repo, {"tests/test_new.py": "def test_renamed():\n    assert 1\n"})
+    rc, _, err = case.go(capsys, delete_res())
+    assert (rc, reason_codes(err)) == (1, ["possible-rename"])
+
+
+@pytest.mark.parametrize(
+    "path,base,name",
+    [
+        ("pkg/mod_test.go", "func TestGone(t *testing.T) {\n}\n", "TestGone"),
+        ("ui/w.test.ts", "describe('w', () => {\n  it('does a thing', () => {});\n});\n", "does a thing"),
+        ("ui/w.test.ts", "describe('w', () => {\n  it('does a thing', () => {});\n});\n", "Suite::does a thing"),
+        ("tests/test_c.py", "class TestC:\n    def test_m(self):\n        pass\n", "TestC::test_m"),
+    ],
+)
+def test_resolutions_reads_test_names_in_each_language_of_the_test_path_rule(capsys, case, path, base, name):
+    case.findings(tfinding(path=path, name=name))
+    write_files(case.snap, {path: base})
+    rc, _, err = case.go(capsys, delete_res())
+    assert (rc, reason_codes(err)) == (1, ["deletion-of-a-base-test"])
+
+
+def test_resolutions_refuses_a_mutation_that_is_in_no_transcript(capsys, case):
+    case.findings(tfinding())
+    rc, _, err = case.go(capsys, res("f1", "deleted-with-proof", mutation="invented edit never run", caught_by=COVER))
+    assert (rc, reason_codes(err)) == (1, ["mutation-not-in-transcript"])
+
+
+def test_resolutions_refuses_a_mutation_found_only_outside_a_transcript_section(capsys, case):
+    case.findings(tfinding())
+    rc, _, err = case.go(
+        capsys, res("f1", "deleted-with-proof", mutation="delete the guard line in parse()", caught_by=COVER)
+    )
+    assert (rc, reason_codes(err)) == (1, ["mutation-not-in-transcript"])
+
+
+def test_resolutions_matches_a_mutation_in_a_later_commits_transcript_ignoring_whitespace(capsys, case):
+    case.findings(tfinding())
+    rc, out, _ = case.go(
+        capsys, res("f1", "deleted-with-proof", mutation="change >=\n  to > in limit()", caught_by=COVER)
+    )
+    assert (rc, out) == (0, "accepted: f1\n")
+
+
+@pytest.mark.parametrize(
+    "caught_by",
+    [
+        "tests/test_cover.py::test_not_defined",
+        "tests/test_absent.py::test_parse_rejects_empty",
+        "../outside.py::test_parse_rejects_empty",
+    ],
+)
+def test_resolutions_refuses_a_catching_test_that_is_not_defined_after_resolution(capsys, case, caught_by):
+    case.findings(tfinding())
+    rc, _, err = case.go(capsys, res("f1", "deleted-with-proof", mutation=GOOD_MUTATION, caught_by=caught_by))
+    assert (rc, reason_codes(err)) == (1, ["cover-missing"])
+
+
+def test_resolutions_refuses_a_catching_test_that_is_itself_deleted(capsys, case):
+    case.findings(tfinding("f1", name="test_a"), tfinding("f2", name="test_b"))
+    cover_f1 = "tests/test_new.py::test_b"
+    rc, out, err = case.go(
+        capsys,
+        res("f1", "deleted-with-proof", mutation=GOOD_MUTATION, caught_by=cover_f1),
+        delete_res("f2"),
+    )
+    assert rc == 1
+    assert out.splitlines() == ["refused: f1 cover-also-deleted", "accepted: f2"]
+    assert reason_codes(err) == ["cover-also-deleted"]
+
+
+def test_resolutions_refuses_a_deletion_whose_finding_carries_a_keep_class(capsys, case):
+    case.findings(tfinding(verdict="rewrite", keep_class=4))
+    rc, _, err = case.go(capsys, delete_res())
+    assert (rc, reason_codes(err)) == (1, ["keep-class"])
+
+
+def test_resolutions_prints_one_reason_code_per_refused_finding(capsys, case):
+    case.findings(tfinding("f1", name="test_a"), tfinding("f2", name="test_b"), tfinding("f3", name="test_c"))
+    rc, _, err = case.go(
+        capsys,
+        res("f1", "kept", reason=""),
+        res("f2", "deleted-with-proof", mutation="never ran", caught_by=COVER),
+        res("f3", "rewritten"),
+    )
+    assert (rc, reason_codes(err)) == (1, ["kept-without-reason", "mutation-not-in-transcript"])
+
+
+RESOLUTION_REFUSALS = [
+    pytest.param("", "empty-review", id="empty"),
+    pytest.param("prose", "no-resolutions-block", id="no-block"),
+    pytest.param(block({"resolutions": []}) + block({"resolutions": []}), "multiple-resolutions-blocks", id="two"),
+    pytest.param("```json\n[\n```\n", "invalid-json", id="bad-json"),
+    pytest.param(block({"resolutions": [res("f1", "vanished")]}), "invalid-resolution", id="unknown-kind"),
+    pytest.param(block({"resolutions": [res("f1"), res("f1", "rewritten")]}), "invalid-resolution", id="two-for-one"),
+    pytest.param(block({"resolutions": "x"}), "invalid-resolution", id="not-a-list"),
+    pytest.param(OVERSIZE, "review-too-large", id="oversize"),
+]
+
+
+@pytest.mark.parametrize("reply,code", RESOLUTION_REFUSALS)
+def test_resolutions_refuses_an_unreadable_reply_before_judging_any_finding(capsys, case, reply, code):
+    case.findings(tfinding())
+    argv = [
+        "resolutions", "--findings", str(case.findings_path), "--base-snapshot", str(case.snap),
+        "--transcripts", str(case.transcripts), "--repo", str(case.repo),
+    ]
+    rc, out, err = run(capsys, argv, reply)
+    assert (rc, out, reason_codes(err)) == (2, "", [code])
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_test_in_a_file_the_change_moved_is_judged_against_the_moved_files_base(capsys, tmp_path):
+    repo, base = make_repo(tmp_path, {"tests/test_old.py": OLD_BODY})
+    git(repo, "mv", "tests/test_old.py", "tests/test_moved.py")
+    write_files(repo, {"tests/test_moved.py": OLD_BODY + "def test_added():\n    assert 1\n"})
+    commit_all(repo, "move and add")
+    renames = tmp_path / "renames.txt"
+    renames.write_text(git(repo, "diff", "-M", "--name-status", f"{base}..HEAD"))
+    snap = tmp_path / "snap"
+    assert run(
+        capsys,
+        ["snapshot", "--base", base, "--renames", str(renames), "--out", str(snap), "--repo", str(repo)],
+    )[0] == 0
+    transcripts = tmp_path / "t.txt"
+    transcripts.write_text(TRANSCRIPT)
+    findings_path = tmp_path / "f.json"
+    findings_path.write_text(
+        json.dumps(
+            {
+                "findings": [
+                    tfinding("f1", name="test_old_3", path="tests/test_moved.py"),
+                    tfinding("f2", name="test_added", path="tests/test_moved.py"),
+                ]
+            }
+        )
+    )
+    write_files(repo, {"tests/test_cover.py": COVER_FILE})
+    argv = [
+        "resolutions", "--findings", str(findings_path), "--base-snapshot", str(snap),
+        "--transcripts", str(transcripts), "--repo", str(repo),
+    ]
+    rc, out, err = run(capsys, argv, block({"resolutions": [delete_res("f1"), delete_res("f2")]}))
+    assert (rc, out.splitlines(), reason_codes(err)) == (
+        1,
+        ["refused: f1 deletion-of-a-base-test", "accepted: f2"],
+        ["deletion-of-a-base-test"],
+    )
+
+
+# --- seam smoke -------------------------------------------------------------------
+
+
+def test_the_real_cli_reads_a_reply_and_prints_normalized_findings(tmp_path):  # inert-gate: allow seam smoke of the process entry point
+    changed = changed_file(tmp_path, "tests/test_a.py")
+    proc = subprocess.run(
+        [sys.executable, str(_SCRIPT), "findings", "--changed", changed],
+        input=block({"findings": [finding(category="redundant", covering_test="tests/test_b.py::test_y")]}),
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0
+    assert json.loads(proc.stdout)["findings"][0]["covering_test"]["verified"] is False
