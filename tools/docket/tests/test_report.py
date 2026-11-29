@@ -18,7 +18,7 @@ import pytest
 
 from _docket_cli import PLUGIN_ROOT, completed, run_cli, vault_ls
 
-from docket import cli, report
+from docket import cli, report, statuses
 from docket.clean import clean
 from docket.store import DocketList, Entry, Store, Workspace
 
@@ -94,6 +94,14 @@ class Env:
 
     def run(self, *argv):
         return run_cli(self._capsys, argv)
+
+    def deps(self, vault, order, depends=None):
+        """Write the list `order` (task slugs) with `depends` (slug -> slugs it depends on); every record is active."""
+        depends = depends or {}
+        entries = tuple(Entry("task", s, None, tuple(("task", d) for d in depends.get(s, ()))) for s in order)
+        self.store.write_list(vault, DocketList(entries))
+        for s in order:
+            self.fake.know(f"{vault}/task/{s}")
 
 
 @pytest.fixture
@@ -623,3 +631,153 @@ class TestCleanFences:
     ])
     def test_clean_neutralises_fence_delimiters(self, raw, expected):
         assert clean(raw) == expected
+
+
+def entry_of(doc, ref, vault="proj"):
+    return next(e for v in doc["vaults"] if v["name"] == vault for e in v["entries"] if e["ref"] == ref)
+
+
+def dep(ref, finished=False, missing=False, status_unknown=False):
+    return {"ref": ref, "finished": finished, "missing": missing, "status_unknown": status_unknown}
+
+
+class TestDependencies:
+    def test_an_entry_without_dependencies_reports_none_waiting_and_in_order(self, env):
+        env.deps("proj", ["a", "b"])
+        _, doc, _ = env.run()
+        a = entry_of(doc, "proj/task/a")
+        assert (a.get("depends_on"), a.get("waiting_on"), a.get("out_of_order")) == ([], [], False)
+
+    def test_a_dependency_is_reported_with_its_ref_and_its_status_flags(self, env):
+        env.deps("proj", ["b", "a"], {"a": ["b"]})
+        _, doc, _ = env.run()
+        a = entry_of(doc, "proj/task/a")
+        assert a.get("depends_on") == [dep("proj/task/b")]
+        assert a.get("waiting_on") == ["proj/task/b"]
+
+    def test_a_dependency_reported_done_is_finished_and_not_waited_on(self, env):
+        env.deps("proj", ["b", "a"], {"a": ["b"]})
+        env.fake.know("proj/task/b", status="done")
+        _, doc, _ = env.run()
+        a = entry_of(doc, "proj/task/a")
+        assert a.get("depends_on") == [dep("proj/task/b", finished=True)]
+        assert a.get("waiting_on") == []
+
+    def test_a_dependency_whose_record_is_missing_is_waited_on(self, env):
+        env.deps("proj", ["b", "a"], {"a": ["b"]})
+        del env.fake.records["proj/task/b"]
+        _, doc, _ = env.run()
+        a = entry_of(doc, "proj/task/a")
+        assert a.get("depends_on") == [dep("proj/task/b", missing=True)]
+        assert a.get("waiting_on") == ["proj/task/b"]
+
+    def test_a_dependency_whose_lookup_fails_is_waited_on(self, env):
+        env.deps("proj", ["b", "a"], {"a": ["b"]})
+        env.fake.records["proj/task/b"] = "crash"
+        _, doc, _ = env.run()
+        a = entry_of(doc, "proj/task/a")
+        assert a.get("depends_on") == [dep("proj/task/b", status_unknown=True)]
+        assert a.get("waiting_on") == ["proj/task/b"]
+
+    def test_a_chain_through_a_finished_entry_still_waits_on_the_unfinished_end(self, env):
+        env.deps("proj", ["c", "b", "a"], {"a": ["b"], "b": ["c"]})
+        env.fake.know("proj/task/b", status="done")
+        _, doc, _ = env.run()
+        a = entry_of(doc, "proj/task/a")
+        assert a.get("depends_on") == [dep("proj/task/b", finished=True)]
+        assert a.get("waiting_on") == ["proj/task/c"]
+
+    def test_waiting_on_lists_every_unfinished_entry_in_the_chain_in_list_order(self, env):
+        env.deps("proj", ["c", "b", "a"], {"a": ["b"], "b": ["c"]})
+        _, doc, _ = env.run()
+        assert entry_of(doc, "proj/task/a").get("waiting_on") == ["proj/task/c", "proj/task/b"]
+
+    def test_an_entry_above_an_unfinished_dependency_is_out_of_order(self, env):
+        env.deps("proj", ["a", "b"], {"a": ["b"]})
+        _, doc, _ = env.run()
+        assert [entry_of(doc, f"proj/task/{s}").get("out_of_order") for s in "ab"] == [True, False]
+
+    def test_an_entry_below_its_dependency_is_in_order(self, env):
+        env.deps("proj", ["b", "a"], {"a": ["b"]})
+        _, doc, _ = env.run()
+        assert [entry_of(doc, f"proj/task/{s}").get("out_of_order") for s in "ab"] == [False, False]
+
+    def test_an_entry_above_a_finished_dependency_is_in_order(self, env):
+        env.deps("proj", ["a", "b"], {"a": ["b"]})
+        env.fake.know("proj/task/b", status="done")
+        _, doc, _ = env.run()
+        assert entry_of(doc, "proj/task/a").get("out_of_order") is False
+
+    def test_a_dependency_naming_an_entry_not_in_the_list_is_left_out(self, env):
+        env.deps("proj", ["a"], {"a": ["gone"]})
+        _, doc, _ = env.run()
+        a = entry_of(doc, "proj/task/a")
+        assert (a.get("depends_on"), a.get("waiting_on"), a.get("out_of_order")) == ([], [], False)
+
+    def test_a_cycle_is_named_in_order_and_the_entries_are_still_listed(self, env):
+        env.deps("proj", ["x", "a", "b"], {"a": ["b"], "b": ["a"]})
+        code, doc, _ = env.run()
+        vault = next(v for v in doc["vaults"] if v["name"] == "proj")
+        assert code == 0
+        assert vault.get("cycle") == ["proj/task/a", "proj/task/b"]
+        assert refs(vault["entries"]) == ["proj/task/x", "proj/task/a", "proj/task/b"]
+
+    def test_entries_in_a_cycle_still_report_what_they_wait_on(self, env):
+        env.deps("proj", ["a", "b"], {"a": ["b"], "b": ["a"]})
+        _, doc, _ = env.run()
+        a, b = (entry_of(doc, f"proj/task/{s}") for s in "ab")
+        assert (a.get("waiting_on"), b.get("waiting_on")) == (["proj/task/b"], ["proj/task/a"])
+        assert (a.get("out_of_order"), b.get("out_of_order")) == (True, False)
+
+    def test_a_vault_without_a_cycle_has_no_cycle_key(self, env):
+        env.deps("proj", ["b", "a"], {"a": ["b"]})
+        env.lst("other", "c1")
+        _, doc, _ = env.run()
+        assert sorted(v["name"] for v in doc["vaults"]) == ["other", "proj"]
+        assert [("cycle" in v) for v in doc["vaults"]] == [False, False]
+
+    def test_a_cycle_in_one_vault_does_not_mark_another(self, env):
+        env.deps("proj", ["a", "b"], {"a": ["b"], "b": ["a"]})
+        env.deps("other", ["c", "d"], {"c": ["d"]})
+        _, doc, _ = env.run()
+        by_name = {v["name"]: v for v in doc["vaults"]}
+        assert "cycle" in by_name["proj"] and "cycle" not in by_name["other"]
+        assert entry_of(doc, "other/task/c", "other").get("out_of_order") is True
+
+    def test_dependencies_add_no_lookups_beyond_one_per_entry(self, env):
+        env.deps("proj", ["c", "b", "a"], {"a": ["b"], "b": ["c"]})
+        env.run()
+        assert len(env.fake.shows()) == 3
+
+
+class TestSharedResolver:
+    def runner_for(self, env):
+        return statuses.Resolver(env.fake, 100.0, 50, lambda: 0.0)
+
+    def test_it_resolves_arbitrary_refs_for_one_vault_into_finished_missing_and_unknown(self, env):
+        env.deps("proj", ["a"])
+        env.fake.know("proj/task/done", status="done")
+        env.fake.records["proj/task/bad"] = "crash"
+        resolver = self.runner_for(env)
+        done, live, gone, bad = (resolver.lookup("proj", ("task", s)) for s in ("done", "a", "nope", "bad"))
+        assert [(x.finished, x.missing, x.unknown) for x in (done, live, gone, bad)] == [
+            (True, False, False), (False, False, False), (False, True, False), (False, False, True)]
+
+    @pytest.mark.parametrize("status", ["done", "dropped", "superseded", "complete", "DONE"])
+    def test_every_finished_status_counts_whatever_its_case(self, env, status):
+        env.fake.know("proj/task/x", status=status)
+        assert self.runner_for(env).lookup("proj", ("task", "x")).finished is True
+
+    def test_past_the_cap_a_ref_is_unknown_without_a_lookup(self, env):
+        env.fake.know("proj/task/x")
+        resolver = statuses.Resolver(env.fake, 100.0, 1, lambda: 0.0)
+        results = [resolver.lookup("proj", ("task", "x")).unknown for _ in range(2)]
+        assert results == [False, True]
+        assert len(env.fake.shows()) == 1
+
+    def test_past_the_budget_a_ref_is_unknown_without_a_lookup(self, env):
+        env.fake.know("proj/task/x")
+        resolver = statuses.Resolver(env.fake, 10, 50, lambda: env.fake.ticks)
+        results = [resolver.lookup("proj", ("task", "x")).unknown for _ in range(12)]
+        assert results == [False] * 10 + [True] * 2
+        assert len(env.fake.shows()) == 10
