@@ -517,3 +517,228 @@ class TestCycleOnDisk:
         code, doc, _ = env.run("undepend", "--", ref(A), ref(B))
         assert (code, doc["outcome"]) == (0, "saved")
         assert stored(env) == (2, [A, B], {B: [A]})
+
+
+class TestDependThatAddsNothingWritesNothing:
+    def test_a_depend_whose_every_target_is_already_a_dependency_leaves_a_dangling_dependency_alone(self, env, records):
+        put(env, (A, [B, "task/z"]), B)
+        before = env.raw()
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "unchanged")
+        assert statuses(doc) == [(ref(B), "already-depends")]
+        assert env.raw() == before
+
+    def test_an_undepend_that_removes_nothing_leaves_a_dangling_dependency_alone(self, env, records):
+        put(env, (A, ["task/z"]), B)
+        before = env.raw()
+        code, doc, _ = env.run("undepend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "unchanged")
+        assert statuses(doc) == [(ref(B), "not-depending")]
+        assert env.raw() == before
+
+    def test_a_depend_that_adds_something_still_drops_the_dangling_dependency(self, env, records):
+        put(env, (A, ["task/z"]), B)
+        code, doc, _ = env.run("depend", "--", ref(A), ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert statuses(doc) == [(ref(B), "dependency-added"), (ref(A), "dependency-dropped"),
+                                 (ref(B), "moved-by-dependency")]
+        assert stored(env) == (2, [B, A], {A: [B]})
+
+
+def moved(ref_text):
+    return {"ref": ref(ref_text), "status": "moved"}
+
+
+class TestMove:
+    def test_before_with_no_dependencies_is_a_plain_move_with_no_lookup(self, env, records):
+        put(env, A, B, C, D)
+        code, doc, _ = env.run("move", "--before", ref(B), "--", ref(D))
+        assert (code, doc["outcome"], doc["command"]) == (0, "saved", "move")
+        assert stored(env)[1] == [A, D, B, C]
+        assert doc["entries"] == [moved(D)]
+        assert records.shows == []
+
+    def test_after_with_no_dependencies_is_a_plain_move(self, env, records):
+        put(env, A, B, C, D)
+        code, doc, _ = env.run("move", "--after", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [A, C, B, D]
+        assert doc["entries"] == [moved(C)]
+
+    def test_before_raises_what_the_moved_entry_waits_on_to_just_above_it_in_order(self, env, records):
+        put(env, A, B, (C, [D, "task/e"]), D, "task/e")
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [D, "task/e", C, A, B]
+        assert statuses(doc) == [(ref(C), "moved"), (ref(D), "moved-by-dependency"),
+                                 (ref("task/e"), "moved-by-dependency")]
+        assert "status_warning" not in doc
+
+    def test_after_sinks_the_entries_that_wait_on_the_moved_entry_to_just_below_it_in_order(self, env, records):
+        put(env, (A, [C]), (B, [C]), C, D)
+        code, doc, _ = env.run("move", "--after", ref(D), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [D, C, A, B]
+        assert statuses(doc) == [(ref(C), "moved"), (ref(A), "moved-by-dependency"), (ref(B), "moved-by-dependency")]
+
+    def test_a_finished_dependency_is_not_raised(self, env, monkeypatch):
+        Records(env, monkeypatch, status={"task/d": "done"})
+        put(env, A, B, (C, [D]), D)
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, A, B, D]
+        assert doc["entries"] == [moved(C)]
+
+    def test_a_finished_dependency_is_looked_up_even_when_the_list_was_in_order(self, env, monkeypatch):
+        records = Records(env, monkeypatch, status={"task/d": "done"})
+        put(env, A, B, D, (C, [D]))
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, A, B, D]
+        assert doc["entries"] == [moved(C)]
+        assert records.shows == [ref(D)]
+
+    def test_entries_not_linked_to_the_moved_entry_keep_their_relative_order(self, env, records):
+        put(env, A, B, "task/e", (C, [D]), "task/f", D)
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        order = stored(env)[1]
+        assert order == [D, C, A, B, "task/e", "task/f"]
+        assert [k for k in order if k in (A, B, "task/e", "task/f")] == [A, B, "task/e", "task/f"]
+
+    def test_a_move_before_an_entry_the_moved_entry_waits_on_lands_directly_after_it(self, env, records):
+        put(env, A, B, (C, [A]))
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [A, C, B]
+        [entry] = doc["entries"]
+        assert entry["ref"] == ref(C) and entry["status"] == "placed-near"
+        assert entry["blocking"] == ref(A)
+        assert isinstance(entry["reason"], str) and A in entry["reason"]
+        assert set(entry) == {"ref", "status", "reason", "blocking"}
+
+    def test_a_move_after_an_entry_that_waits_on_the_moved_entry_lands_directly_before_it(self, env, records):
+        put(env, A, B, (C, [A]))
+        code, doc, _ = env.run("move", "--after", ref(C), "--", ref(A))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, A, C]
+        [entry] = doc["entries"]
+        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(A), "placed-near", ref(C))
+        assert C in entry["reason"]
+
+    def test_a_move_before_an_entry_that_waits_on_it_through_a_chain_is_placed_near_and_names_what_sits_between(
+            self, env, records):
+        put(env, A, D, (B, [A]), (C, [B]))
+        code, doc, _ = env.run("move", "--before", ref(C), "--", ref(A))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [D, A, B, C]
+        [entry] = doc["entries"]
+        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(A), "placed-near", ref(B))
+        assert entry["reason"]
+
+    def test_a_move_after_an_entry_the_moved_entry_waits_on_through_a_chain_is_placed_near_and_names_what_sits_between(
+            self, env, records):
+        put(env, A, (B, [A]), C, (D, [B]))
+        code, doc, _ = env.run("move", "--after", ref(A), "--", ref(D))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [A, B, D, C]
+        [entry] = doc["entries"]
+        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(D), "placed-near", ref(B))
+        assert entry["reason"]
+
+    @pytest.mark.parametrize("where, anchor", [("--before", B), ("--after", A)])
+    def test_an_entry_already_where_asked_with_nothing_to_carry_is_in_place_and_nothing_is_written(
+            self, env, records, where, anchor):
+        put(env, A, B, C)
+        before = env.raw()
+        code, doc, _ = env.run("move", where, ref(anchor), "--", ref(A if where == "--before" else B))
+        assert (code, doc["outcome"]) == (0, "unchanged")
+        assert [e["status"] for e in doc["entries"]] == ["in-place"]
+        assert env.raw() == before
+
+    def test_a_dangling_dependency_is_dropped_with_the_move_and_reported_after_it(self, env, records):
+        put(env, (A, ["task/z"]), B, C)
+        code, doc, _ = env.run("move", "--after", ref(C), "--", ref(A))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert statuses(doc) == [(ref(A), "moved"), (ref(A), "dependency-dropped")]
+        assert stored(env) == (1, [B, C, A], {})
+
+    def test_a_move_across_a_cycle_on_disk_is_refused_naming_it(self, env, records):
+        put(env, (A, [B]), (B, [A]), C)
+        before = env.raw()
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (2, "refused")
+        assert doc["cycle"] == [ref(A), ref(B)]
+        assert env.raw() == before
+
+    def test_a_remote_that_replaced_the_list_loses_the_move(self, env, records):
+        put(env, A, B, C)
+        original = env.list_path().read_text()
+        env.fake.sync_hooks = {1: lambda fake: env.list_path().write_text(original)}
+        code, doc, _ = env.run("move", "--after", ref(C), "--", ref(A))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+        assert doc["lists"]["proj"] == [{"kind": "task", "slug": s} for s in ("a", "b", "c")]
+
+    def test_a_remote_that_kept_the_move_is_saved(self, env, records):
+        put(env, A, B, C)
+        env.fake.sync_hooks = {1: lambda fake: put(env, "task/z", B, C, A)}
+        code, doc, _ = env.run("move", "--after", ref(C), "--", ref(A))
+        assert (code, doc["outcome"]) == (0, "saved")
+
+    def test_a_remote_that_kept_the_move_but_put_the_moved_entry_on_the_wrong_side_is_lost(self, env, records):
+        put(env, A, B, C)
+        env.fake.sync_hooks = {1: lambda fake: put(env, B, A, C)}
+        code, doc, _ = env.run("move", "--after", ref(C), "--", ref(A))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+
+    def test_a_remote_that_kept_a_placed_near_landing_is_saved(self, env, records):
+        put(env, A, B, (C, [A]))
+        env.fake.sync_hooks = {1: lambda fake: put(env, A, C, B)}
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+
+
+class TestMoveRefusals:
+    def refused(self, env, argv, message_has, entries):
+        before = {v: env.raw(v) for v in (DEFAULT, "other")}
+        code, doc, _ = env.run(*argv)
+        assert (code, doc["outcome"]) == (2, "refused")
+        for text in message_has:
+            assert text in doc["message"]
+        assert doc["entries"] == [{"ref": r, "status": "refused"} for r in entries]
+        assert {v: env.raw(v) for v in (DEFAULT, "other")} == before
+
+    def test_an_anchor_in_another_vault_is_refused_even_when_the_same_key_is_here(self, env, records):
+        put(env, A, B)
+        put(env, B, vault="other")
+        self.refused(env, ["move", "--before", ref(B, "other"), "--", ref(A)], ["other/task/b", "vault"],
+                     [ref(B, "other")])
+
+    def test_an_anchor_not_on_the_docket_is_refused(self, env, records):
+        put(env, A, B)
+        self.refused(env, ["move", "--before", ref(C), "--", ref(A)], ["proj/task/c", "not on the docket"], [ref(C)])
+
+    def test_a_moved_entry_not_on_the_docket_is_refused(self, env, records):
+        put(env, A, B)
+        self.refused(env, ["move", "--after", ref(A), "--", ref(C)], ["proj/task/c", "not on the docket"], [ref(C)])
+
+    def test_an_entry_moved_relative_to_itself_is_refused(self, env, records):
+        put(env, A, B)
+        self.refused(env, ["move", "--before", ref(A), "--", ref(A)], ["proj/task/a", "itself"], [ref(A)])
+
+    def test_an_anchor_beginning_with_a_dash_is_refused(self, env, records):
+        put(env, A, B)
+        before = env.raw()
+        code, doc, _ = env.run("move", "--before=-" + ref(B), "--", ref(A))
+        assert (code, doc["outcome"]) == (2, "refused")
+        assert "dash" in doc["message"]
+        assert env.raw() == before
+
+    @pytest.mark.parametrize("flags", [[], ["--before", ref(B), "--after", ref(B)]])
+    def test_exactly_one_of_before_and_after_is_required(self, env, records, flags):
+        put(env, A, B)
+        before = env.raw()
+        with pytest.raises(SystemExit) as stopped:
+            env.run("move", *flags, "--", ref(A))
+        assert stopped.value.code == 2
+        assert env.raw() == before

@@ -1,4 +1,4 @@
-"""The docket change commands: add, remove, top, attach, detach, depend, undepend, set-order, vault-order.
+"""The docket change commands: add, remove, top, move, attach, detach, depend, undepend, set-order, vault-order.
 
 Each takes its values as separate argv (after `--`), runs the change pipeline in `docket.sync`, and
 prints one JSON result document on stdout. Exit codes: 0 saved or unchanged, 2 refused (nothing
@@ -39,6 +39,24 @@ stored dependencies of a touched list form a cycle every change but undepend is 
 written), the message names the cycle and says to undepend one of its links, and the result carries
 `"cycle": ["<vault>/<kind>/<slug>", ...]` in cycle order (depend's refusal of a dependency that would form one
 carries the same key).
+
+Move command.
+
+    docket move --before REF -- <REF>      place the entry directly before REF
+    docket move --after REF -- <REF>       place the entry directly after REF
+
+Exactly one of --before / --after; the anchor goes through the same validation as a value after `--`. The moved
+entry and its anchor must both be on the docket, in one vault, and be different entries; otherwise the move is
+refused (exit 2, nothing written) and the offending ref is given status `refused`. Before raises the unfinished
+entries the moved entry waits on that sit below its new place to just above it; after sinks the entries that wait
+on it and sit above its new place to just below it (`docket.ranking.place_before`, `place_after`), both keeping
+the relative order of what they carry, reported `moved-by-dependency`. The moved entry is reported first:
+`{"ref": ..., "status": "moved"}` when it landed directly before (after) the anchor,
+`{"ref": ..., "status": "in-place"}` when it already stood there with nothing to carry (outcome `unchanged`),
+and `{"ref": ..., "status": "placed-near", "reason": "<where it landed and why>", "blocking": "<vault>/<kind>/<slug>"}`
+whenever it could not: `blocking` is the unfinished entry that kept it from the asked place (the anchor itself
+when one waits on the other, else the entry that has to sit between them). The move's expectation pins the side
+of the anchor it landed on, so a remote that put it on the other side is `lost-to-remote`.
 
 Order commands. Both take every value as a separate argument after `--`.
 
@@ -83,7 +101,7 @@ Result document:
      ["status_warning": [...],] ["out_of_order": [...],] ["cycle": [...],]   (see above)
      ["lists": {"<vault>": [{"kind", "slug"[, "workspace": {"group", "slug"}]}]}]}    (lost-to-remote only)
 
-Entry statuses: added, already-present, removed, not-found, moved, already-at-top, attached,
+Entry statuses: added, already-present, removed, not-found, moved, already-at-top, in-place, placed-near, attached,
 already-attached, detached, not-attached, dependency-added, already-depends, dependency-removed (a target of
 undepend, or a dependent of a removed entry, which also carries `"dependency"`), dependency-dropped (carries
 `"dependency"`), not-depending, moved-by-dependency, refused. `entry_count` counts every entry (finished or not) in each touched
@@ -256,6 +274,44 @@ def _undepend(lists: Lists, p: argparse.Namespace) -> Result:
     out = DocketList(tuple(dataclasses.replace(e, depends_on=kept) if e is dependent else e for e in current))
     expect = pipeline.Expectation(vault, dependencies={dependent.key: ((), gone)})
     return {**lists, vault: out}, entries, [expect], {}
+
+
+def _parse_move(args: argparse.Namespace) -> argparse.Namespace:
+    return argparse.Namespace(ref=parse_ref(args.ref), anchor=parse_ref(args.before or args.after),
+                              where="before" if args.before else "after")
+
+
+def _move(lists: Lists, p: argparse.Namespace) -> Result:
+    """Validates the move; the placement itself is made by `_keep_the_rule`, which knows what is unfinished."""
+    if p.anchor.vault != p.ref.vault:
+        raise Refused(f"{p.anchor.text} is in another vault than {p.ref.text}; an entry moves within its own "
+                      "vault's list", [_status(p.anchor, "refused")])
+    if p.anchor == p.ref:
+        raise Refused(f"{p.ref.text} cannot be moved relative to itself", [_status(p.ref, "refused")])
+    _require_on_docket(lists[p.ref.vault], [p.ref, p.anchor])
+    return lists, [], [], {}
+
+
+def _move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], placement: ranking.Placement
+                  ) -> tuple[dict, pipeline.Expectation]:
+    """How the moved entry landed: the entry status, and the expectation that pins the side of the anchor it
+    ended on. It landed where asked when it sits directly before (or after) the anchor; otherwise the entry
+    directly above the lower of the two is what kept them apart."""
+    order = list(placement.order)
+    at, anchor_at = order.index(p.ref.key), order.index(p.anchor.key)
+    expect = pipeline.Expectation(vault, present=[p.ref.key],
+                                  precede=[([p.ref.key], [p.anchor.key]) if at < anchor_at
+                                           else ([p.anchor.key], [p.ref.key])])
+    if at + 1 == anchor_at if p.where == "before" else anchor_at + 1 == at:
+        unchanged = order == _keys(DocketList(tuple(entries)))
+        return _status(p.ref, "in-place" if unchanged else "moved"), expect
+    if placement.reason is not None:
+        blocking, reason = p.anchor.key, placement.reason
+    else:
+        blocking = order[max(at, anchor_at) - 1]
+        reason = (f"{p.ref.text} could not go directly {p.where} {p.anchor.text}: {_ref_text(vault, blocking)} "
+                  f"has to stay between them, so it was placed as near as the dependencies allow")
+    return _status(p.ref, "placed-near", reason=reason, blocking=_ref_text(vault, blocking)), expect
 
 
 def _top(lists: Lists, p: argparse.Namespace) -> Result:
@@ -492,7 +548,7 @@ def _asked(name: str, p: argparse.Namespace, vault: str, before: DocketList) -> 
         return next((e.key for e in before.entries if e.key in wanted), None)
     if name == "depend":
         return p.dependent.key
-    if name in ("attach", "detach"):
+    if name in ("attach", "detach", "move"):
         return p.ref.key
     return None
 
@@ -517,7 +573,7 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
     `moved-by-dependency` after the command's own entries. A set-order is validated instead, never repaired.
     undepend moves nothing. Unfinished is every entry whose record `looked` did not find finished."""
     after, entries, expect, extra = result
-    if name == "undepend" or (name == "depend" and after == before):
+    if name == "undepend":
         return result
     out = dict(after)
     entries = list(entries)
@@ -532,12 +588,20 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
             continue
         asked = _asked(name, p, vault, before[vault])
         try:
-            placement = ranking.settle(lst.entries, unfinished, asked)
+            if name == "move":
+                place = ranking.place_before if p.where == "before" else ranking.place_after
+                placement = place(lst.entries, unfinished, p.ref.key, p.anchor.key)
+            else:
+                placement = ranking.settle(lst.entries, unfinished, asked)
         except ranking.CycleError as exc:
             raise VaultCycle(vault, exc.cycle) from exc
         by_key = {e.key: e for e in lst.entries}
         out[vault] = DocketList(tuple(by_key[k] for k in placement.order))
         expect = _exempt(expect, vault, placement.carried)
+        if name == "move":
+            status, pinned = _move_outcome(vault, p, lst.entries, placement)
+            entries.insert(0, status)
+            expect.append(pinned)
         waited_on = set().union(*(ranking.waits_on(lst.entries, e.key) for e in lst.entries))
         for k in placement.carried:
             entries.append({"ref": _ref_text(vault, k), "status": "moved-by-dependency"})
@@ -571,7 +635,7 @@ def _prepare(name: str, p: argparse.Namespace, touched: Sequence[str], runner: R
             entries = store.read_list(vault).entries
             keys = {e.key for e in entries}
             targets = [d for e in entries for d in e.depends_on if d in keys]
-            reorders = name in ("add", "top", "set-order")
+            reorders = name in ("add", "top", "set-order", "move")
             if name == "depend":
                 dependent = next((e for e in entries if e.key == p.dependent.key), None)
                 new = [t.key for t in p.targets if dependent and t.key in keys and t.key not in dependent.depends_on]
@@ -626,8 +690,12 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
             if name != "undepend":
                 _refuse_cycles(current)
             cleaned, notes, dropped = _drop_dangling(current)
-            after, entries, expect, extra = _keep_the_rule(
-                name, parsed, cleaned, _with(op(cleaned, parsed), notes, dropped), looked)
+            result = op(cleaned, parsed)
+            if name in _DEPENDENCY_COMMANDS and result[0] == cleaned:
+                after, entries, expect, extra = current, result[1], [], result[3]
+            else:
+                after, entries, expect, extra = _keep_the_rule(
+                    name, parsed, cleaned, _with(result, notes, dropped), looked)
             todo = [v for v in touched if after[v] != current[v]]
             for n, vault in enumerate(todo):
                 try:
@@ -746,6 +814,13 @@ def _attach_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("workspace", metavar="GROUP/SLUG")
 
 
+def _move_arguments(parser: argparse.ArgumentParser) -> None:
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--before", metavar="REF", help="place the entry directly before this entry")
+    where.add_argument("--after", metavar="REF", help="place the entry directly after this entry")
+    parser.add_argument("ref", metavar="REF", help="the entry to move, after --")
+
+
 def _detach_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("ref", metavar="REF")
 
@@ -759,6 +834,7 @@ _OPS: dict[str, tuple[Callable[[argparse.Namespace], argparse.Namespace], Callab
     "attach": (_parse_attach, _attach),
     "detach": (_parse_detach, _detach),
     "set-order": (_parse_set_order, _set_order),
+    "move": (_parse_move, _move),
 }
 
 _HELP = {
@@ -770,6 +846,7 @@ _HELP = {
     "attach": "Attach a camp workspace GROUP/SLUG to an entry; prints a JSON result.",
     "detach": "Detach an entry's workspace; prints a JSON result.",
     "set-order": "Reorder whole lists, refused if any moved since read; prints a JSON result.",
+    "move": "Move an entry directly before or after another entry of its vault's list; prints a JSON result.",
     "vault-order": "Store the order of the vaults; prints a JSON result.",
 }
 
@@ -782,6 +859,7 @@ _ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "attach": _attach_arguments,
     "detach": _detach_arguments,
     "set-order": _words,
+    "move": _move_arguments,
     "vault-order": _vault_order_arguments,
 }
 
