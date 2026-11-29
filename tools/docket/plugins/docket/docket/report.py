@@ -70,7 +70,8 @@ def _timed_runner(seconds: int) -> Runner:
     return run
 
 
-def _ref(vault: str, key: tuple[str, str]) -> str:
+def ref_text(vault: str, key: tuple[str, str]) -> str:
+    """An entry's ref as the commands print it: `<vault>/<kind>/<slug>`."""
     return f"{vault}/{key[0]}/{key[1]}"
 
 
@@ -83,10 +84,10 @@ def _dependency_docs(vault: str, entries: list[Entry], found: list[Lookup]) -> l
     for entry in entries:
         waits = ranking.waits_on(entries, entry.key)
         docs.append({
-            "depends_on": [{"ref": _ref(vault, d), "finished": looked[d].finished, "missing": looked[d].missing,
+            "depends_on": [{"ref": ref_text(vault, d), "finished": looked[d].finished, "missing": looked[d].missing,
                             "status_unknown": looked[d].unknown}
                            for d in entry.depends_on if d in looked],
-            "waiting_on": [_ref(vault, e.key) for e in entries if e.key in waits and e.key in unfinished],
+            "waiting_on": [ref_text(vault, e.key) for e in entries if e.key in waits and e.key in unfinished],
             "out_of_order": entry.key in late,
         })
     return docs
@@ -100,7 +101,7 @@ def _entry_doc(vault: str, entry: Entry, found: Lookup, state: camp.CampState) -
         workspace = {"group": entry.workspace.group, "slug": entry.workspace.slug}
         hosts = camp.running_on(state, entry.workspace.group, entry.workspace.slug)
         data["running_on"] = None if hosts is None else [clean(h) for h in hosts]
-    return {"ref": f"{vault}/{entry.kind}/{entry.slug}", "kind": entry.kind, "missing": found.missing,
+    return {"ref": ref_text(vault, entry.key), "kind": entry.kind, "missing": found.missing,
             "finished": found.finished,
             "status_unknown": found.unknown, "workspace": workspace, "data": data}
 
@@ -160,7 +161,7 @@ def build_report(runner: Runner, camp_runner: Runner, *, budget: float = LOOKUP_
                        for i, (e, extra) in enumerate(zip(listed, _dependency_docs(vault, listed, looked)))]
             cycle = ranking.find_cycle(listed)
             if cycle is not None:
-                doc["cycle"] = [_ref(vault, k) for k in cycle]
+                doc["cycle"] = [ref_text(vault, k) for k in cycle]
         else:
             doc.update(entries=[], live_count=0, over_limit=False,
                        error=f"cannot read {store.vault_root}/sites/docket/lists/{vault}.json")
