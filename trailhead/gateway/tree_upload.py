@@ -49,8 +49,8 @@ found by a walk that follows no symlink and skips ``.git``, may add up to at mos
 track and does not ignore, as they are on disk now. The listing is read and archived
 a name at a time, so the ceilings below bound memory as well as the upload, and a
 conflicted path's index stages, which git lists one after another, are archived once. A listed path that is not a
-plain relative path (absolute, empty, ``.`` or ``..`` segments) refuses the whole
-upload. A path gone from disk is skipped, as is anything that is not a regular file
+plain relative path (absolute, empty, ``.`` or ``..`` segments, or a ``.git`` segment in
+any case) refuses the whole upload. A path gone from disk is skipped, as is anything that is not a regular file
 or a symlink and any entry below a folder that is a symlink: no path is followed
 through a symlink. A symlink is archived as a link with its target text and no
 content. A regular file with more than one hard link refuses the upload, since a
@@ -106,6 +106,8 @@ _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _UNREADABLE_INDEX = "the repository's index is not one this command can read"
 _LONG_PATH = f"the repository's index holds a path longer than {MAX_PATH_BYTES} bytes"
+# index.threads = 1: a threaded load frames entries by the index's own IEOT offsets, which
+# the index check never reads, so git must read the copy front to back as the check did.
 _SCRATCH_CONFIG = f"""[core]
 \trepositoryformatversion = 0
 \tbare = false
@@ -117,6 +119,7 @@ _SCRATCH_CONFIG = f"""[core]
 \texcludesFile = {os.devnull}
 [index]
 \tsparse = false
+\tthreads = 1
 """
 
 
@@ -618,9 +621,10 @@ def _write_new_path(path: Path, data: bytes) -> None:
 
 
 def _is_plain(rel: str) -> bool:
-    """A relative path with no empty, ``.`` or ``..`` segment; the one trailing slash
-    git puts on an untracked nested repository is allowed."""
-    return all(name not in ("", ".", "..") for name in rel.removesuffix("/").split("/"))
+    """A relative path with no empty, ``.`` or ``..`` segment and no ``.git`` segment in any
+    case (a git folder's files are the session's repository, never its tree); the one
+    trailing slash git puts on an untracked nested repository is allowed."""
+    return all(name not in ("", ".", "..") and name.casefold() != ".git" for name in rel.removesuffix("/").split("/"))
 
 
 def listed_paths(tree: Tree) -> Iterator[str]:
