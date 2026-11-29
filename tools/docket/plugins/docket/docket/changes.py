@@ -38,7 +38,8 @@ held one as `{"ref": "<dependent>", "status": "dependency-removed", "dependency"
 stored dependencies of a touched list form a cycle every change but undepend is refused (exit 2, nothing
 written), the message names the cycle and says to undepend one of its links, and the result carries
 `"cycle": ["<vault>/<kind>/<slug>", ...]` in cycle order (depend's refusal of a dependency that would form one
-carries the same key; its message says the dependency was not added and offers `undepend` only for the cycle's stored links).
+carries the same key; its message says the dependency was not added and offers `undepend` only for the cycle's
+stored links).
 
 Move command.
 
@@ -50,9 +51,10 @@ entry and its anchor must both be on the docket, in one vault, and be different 
 refused (exit 2, nothing written) and the offending ref is given status `refused`. Before raises the unfinished
 entries the moved entry waits on that sit below its new place to just above it; after sinks the entries that wait
 on it and sit above its new place to just below it (`docket.ranking.place_before`, `place_after`), both keeping
-the relative order of what they carry, reported `moved-by-dependency`. When the moved entry waits on the anchor of a before
-(or the anchor waits on it in an after) it lands directly on the other side of the anchor instead, and what else it waits
-on that sits below the anchor is raised above the anchor so it still lands directly beside it. The moved entry is reported first:
+the relative order of what they carry, reported `moved-by-dependency`. When the moved entry waits on the anchor of a
+before (or the anchor waits on it in an after) it lands directly on the other side of the anchor instead, and what
+else it waits on that sits below the anchor is raised above the anchor so it still lands directly beside it. The
+moved entry is reported first:
 `{"ref": ..., "status": "moved"}` when it landed directly before (after) the anchor,
 `{"ref": ..., "status": "in-place"}` when it already stood there with nothing to carry (outcome `unchanged`),
 and `{"ref": ..., "status": "placed-near", "reason": "<where it landed and why>", "blocking": "<vault>/<kind>/<slug>"}`
@@ -106,9 +108,9 @@ Result document:
 Entry statuses: added, already-present, removed, not-found, moved, already-at-top, in-place, placed-near, attached,
 already-attached, detached, not-attached, dependency-added, already-depends, dependency-removed (a target of
 undepend, or a dependent of a removed entry, which also carries `"dependency"`), dependency-dropped (carries
-`"dependency"`), not-depending, moved-by-dependency, refused. `entry_count` counts every entry (finished or not) in each touched
-vault's list after the change (as the list stands now, for lost-to-remote); whether an entry is live is known only to
-the bare `docket` report (`live_count`, `over_limit`).
+`"dependency"`), not-depending, moved-by-dependency, refused. `entry_count` counts every entry (finished or not) in each
+touched vault's list after the change (as the list stands now, for lost-to-remote); whether an entry is live is
+known only to the bare `docket` report (`live_count`, `over_limit`).
 
 Commands are built by `make_commands(runner)`; the runner is how lore and git are reached, so tests
 hand in a fake and the shipped table uses the real one.

@@ -19,8 +19,8 @@ The vault order file stays at version 1.
 
 Reads are strict. A file is at most 256 KiB, is opened with O_NOFOLLOW (as is every directory
 below the vault root), must be a regular file, and must be UTF-8 JSON with no duplicate keys, no
-NaN or Infinity, no unknown keys, version 1 or 2 (1 for the order file), no duplicate entries and only safe values. A file
-holding git conflict markers is refused with the file named and the vault to resolve it in. A
+NaN or Infinity, no unknown keys, version 1 or 2 (1 for the order file), no duplicate entries and only safe values.
+A file holding git conflict markers is refused with the file named and the vault to resolve it in. A
 file with a higher version than the format knows is refused as written by a newer docket and is never rewritten. Reads
 take no lock: a write replaces the whole file atomically.
 

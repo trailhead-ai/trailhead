@@ -261,7 +261,7 @@ class TestOrdering:
         assert records.shows == []
 
     def test_a_finished_dependency_is_stored_but_raises_nothing(self, env, monkeypatch):
-        records = Records(env, monkeypatch, status={"task/c": "done"})
+        Records(env, monkeypatch, status={"task/c": "done"})
         put(env, A, B, C)
         code, doc, _ = env.run("depend", "--", ref(A), ref(C))
         assert (code, doc["outcome"]) == (0, "saved")
@@ -493,7 +493,9 @@ class TestAnyChangeKeepsTheRule:
 
 
 class TestSetOrderRefusal:
-    def test_an_order_with_an_entry_above_an_unfinished_entry_it_waits_on_is_refused_naming_the_pair(self, env, records):
+    def test_an_order_with_an_entry_above_an_unfinished_entry_it_waits_on_is_refused_naming_the_pair(
+        self, env, records
+    ):
         put(env, A, B, (C, [A]))
         before = env.raw()
         code, doc, _ = env.run("set-order", "--", DEFAULT, "was", ref(A), ref(B), ref(C),

@@ -153,10 +153,12 @@ BEFORE = [
     ("directly before the anchor", ["a", "b", "m", "c"], (), "b", ["a", "m", "b", "c"], [], None),
     ("then raises what it waits on from below", ["a", "b", "m>w", "w"], (), "a", ["w", "m", "a", "b"], ["w"], None),
     ("what it waits on already above stays", ["w", "a", "m>w"], (), "a", ["w", "m", "a"], [], None),
-    ("before an entry it waits on: directly after it, landed after", ["m>w", "a", "w"], (), "w", ["a", "w", "m"], [], "after"),
+    ("before an entry it waits on: directly after it, landed after",
+     ["m>w", "a", "w"], (), "w", ["a", "w", "m"], [], "after"),
     ("before an entry it waits on through a chain: the entry between keeps it from landing directly after",
      ["m>w1", "x", "w2", "w1>w2"], (), "w2", ["x", "w2", "w1", "m"], ["w1"], None),
-    ("before an entry it waits on, with another it waits on below: that one rises above the anchor so it lands directly after",
+    ("before an entry it waits on, with another it waits on below: that one rises above the anchor "
+     "so it lands directly after",
      ["a", "x", "b", "m>a,b"], (), "a", ["b", "a", "m", "x"], ["b"], "after"),
     ("a finished anchor it waits on does not hold it", ["m>w", "a", "w"], ("w",), "w", ["a", "m", "w"], [], None),
     ("an entry that waits on it, above the new place, sinks to just below the anchor",
@@ -207,7 +209,8 @@ AFTER = [
      ["m", "x", "b>m", "a>b"], (), "a", ["x", "m", "b", "a"], [], None),
     ("after an entry that waits on it, the other entries waiting on it sink below the anchor",
      ["m", "s>m", "x", "a>m"], (), "a", ["x", "m", "a", "s"], ["s"], "before"),
-    ("a finished moved entry is not held by what waits on it", ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], None),
+    ("a finished moved entry is not held by what waits on it",
+     ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], None),
     ("what it waits on that waits on a finished anchor is still lifted above it, so it lands directly after",
      ["a", "x", "b>a", "m>b"], ("a",), "a", ["b", "a", "m", "x"], ["b"], None),
     ("an entry above the anchor that waits on it raises the anchor and the moved entry goes with it",
@@ -225,14 +228,18 @@ def test_place_after(case, specs, finished, anchor, order, carried, landed):
 READ = [
     ("a dependency already above the moved entry that stayed first is not carried", ["m", "b", "x", "y"],
      ["b", "x", "y", "m"], "m", ["b", "m", "x", "y"], []),
-    ("a dependency that was below is carried", ["m", "x", "b", "y"], ["x", "b", "y", "m"], "m", ["b", "m", "x", "y"], ["b"]),
+    ("a dependency that was below is carried",
+     ["m", "x", "b", "y"], ["x", "b", "y", "m"], "m", ["b", "m", "x", "y"], ["b"]),
 ]
 
 
 @pytest.mark.parametrize("case,after,read,asked,order,carried", READ, ids=[c[0] for c in READ])
 def test_settle_reports_carried_entries_against_the_list_as_read(case, after, read, asked, order, carried):
     waits = {"m": "b"}
-    mk_ = lambda names_: mk(*[n + (">" + waits[n] if n in waits else "") for n in names_])
+
+    def mk_(names_):
+        return mk(*[n + (">" + waits[n] if n in waits else "") for n in names_])
+
     entries = mk_(after)
     result = ranking.settle(entries, unf(entries), R(asked), read=mk_(read))
     check(result, order, carried)
@@ -297,19 +304,27 @@ def test_a_cyclic_list_refuses_naming_the_cycle(call):
 
 
 BETWEEN = [
-    ("what waits on the upper and is waited on by the lower", ["a", "b>a", "c>b"], (), ["a", "b", "c"], "a", "c", ["b"]),
-    ("an entry that waits on neither is not held between", ["a", "x", "b>a", "c>b"], (), ["a", "b", "x", "c"], "a", "c", ["b"]),
-    ("an entry that only waits on the upper is not held between", ["a", "x>a", "c>a"], (), ["a", "x", "c"], "a", "c", []),
+    ("what waits on the upper and is waited on by the lower",
+     ["a", "b>a", "c>b"], (), ["a", "b", "c"], "a", "c", ["b"]),
+    ("an entry that waits on neither is not held between",
+     ["a", "x", "b>a", "c>b"], (), ["a", "b", "x", "c"], "a", "c", ["b"]),
+    ("an entry that only waits on the upper is not held between",
+     ["a", "x>a", "c>a"], (), ["a", "x", "c"], "a", "c", []),
     ("an entry that only the lower waits on is not held between", ["a", "x", "c>x"], (), ["a", "x", "c"], "a", "c", []),
-    ("an entry that waits on a finished upper is not held between", ["a", "b>a", "c>b"], ("a",), ["a", "b", "c"], "a", "c", []),
-    ("a finished entry the lower waits on is not held between", ["a", "b>a", "c>b"], ("b",), ["a", "b", "c"], "a", "c", []),
-    ("every such entry, in the order given", ["a", "b>a", "d>b", "c>d,b"], (), ["a", "b", "d", "c"], "a", "c", ["b", "d"]),
+    ("an entry that waits on a finished upper is not held between",
+     ["a", "b>a", "c>b"], ("a",), ["a", "b", "c"], "a", "c", []),
+    ("a finished entry the lower waits on is not held between",
+     ["a", "b>a", "c>b"], ("b",), ["a", "b", "c"], "a", "c", []),
+    ("every such entry, in the order given",
+     ["a", "b>a", "d>b", "c>d,b"], (), ["a", "b", "d", "c"], "a", "c", ["b", "d"]),
     ("the upper may be the later in the list", ["c>b", "b>a", "a"], (), ["a", "b", "c"], "a", "c", ["b"]),
 ]
 
 
 @pytest.mark.parametrize("case,specs,finished,order,first,second,expected", BETWEEN, ids=[c[0] for c in BETWEEN])
-def test_must_sit_between_names_what_every_valid_order_keeps_between_the_two(case, specs, finished, order, first, second, expected):
+def test_must_sit_between_names_what_every_valid_order_keeps_between_the_two(
+    case, specs, finished, order, first, second, expected
+):
     entries = mk(*specs)
     got = ranking.must_sit_between(entries, unf(entries, finished), [R(k) for k in order], R(first), R(second))
     assert names(got) == expected
@@ -383,7 +398,8 @@ def test_after_any_placement_and_settle_no_entry_sits_above_an_unfinished_entry_
                 continue
             result = op(unfinished)
             assert sorted(result.order) == sorted(e.key for e in entries), label
-            assert oracle_violations(result.order, entries, unfinished) == [], (label, [(e.key, e.depends_on) for e in entries])
+            violations = oracle_violations(result.order, entries, unfinished)
+            assert violations == [], (label, [(e.key, e.depends_on) for e in entries])
             assert set(result.carried) <= set(result.order)
         seen_cyclic += cyclic
         seen_acyclic += not cyclic
@@ -479,6 +495,6 @@ def test_a_move_lands_directly_beside_its_anchor_whenever_the_rule_allows_it_eve
             between = order[order.index(top) + 1:order.index(bottom)]
             for k in between:
                 if k not in held:
-                    assert any(not sorted((o.index(m), o.index(a)))[0] < o.index(k) < sorted((o.index(m), o.index(a)))[1]
+                    assert any(not min(o.index(m), o.index(a)) < o.index(k) < max(o.index(m), o.index(a))
                                for o in kept)
     assert directly > 1000 and placed_near > 30
