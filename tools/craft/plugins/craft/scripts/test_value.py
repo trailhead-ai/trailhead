@@ -108,17 +108,18 @@ A collapsed resolution must carry caught_by: a test-shaped definition at HEAD un
 same cover check as a deletion) that is not the collapsed test itself and not a test another
 resolution deleted; else collapse-without-target. A rewritten resolution must leave at least as many
 test names in its finding's file at HEAD as at the pre-resolution commit; else rewrite-lost-tests.
-The resolution commits are checked as a whole through the runner, "git rev-parse", "git ls-tree", "git diff --name-only -z --no-renames
-<pre>..HEAD -- " and "git show <rev>:<path> --" in --repo. A changed path that is neither the file
+The resolution commits are checked as a whole through the runner, "git rev-parse", "git ls-tree",
+"git diff --name-only -z --no-renames <pre>..HEAD -- " and "git show <rev>:<path> --" in --repo.
+A changed path that is neither the file
 of some finding nor a test-shaped caught_by file of a collapsed or accepted deleted-with-proof
 resolution is refused as outside-findings (an edit may reach that covering test's file). A file
 that exists at a revision yet cannot be read there (a failed "git show" whose "git ls-tree" lists
-the path) is refused as pre-resolution-read-failed, not skipped. For every test file the diff touched, and every
-snapshot file, a test name that exists at the pre-resolution commit but not at HEAD is refused as
+the path) is refused as pre-resolution-read-failed, not skipped. For every test file the diff
+touched, and every snapshot file, a test name that exists at the pre-resolution commit but not at HEAD is refused as
 base-test-lost, whether it is a base test or one the change added: no test vanishes except through
-its own finding's resolution. The exceptions are a name whose finding is collapsed or rewritten and accepted, or
-deleted-with-proof with the resolution accepted; a refused resolution excuses nothing; a kept finding's test, and any other name, is never
-excused.
+its own finding's resolution. The exceptions are a name whose finding is collapsed or rewritten and
+accepted, or deleted-with-proof with the resolution accepted; a refused resolution excuses nothing; a
+kept finding's test, and any other name, is never excused.
 
 It prints "accepted: <id>" and "refused: <id> <code>" lines and exits 1 when anything is
 refused, with one "reason-code:" line per refusal. The ids of base-test-lost are those of the
@@ -554,7 +555,7 @@ def _name_in(name: str, names) -> bool:
 def _names_test(index: _TestIndex, segments: list[str]) -> bool:
     if index.qualified is not None:
         want = tuple(segments)
-        return any(q[-len(want):] == want for q in index.qualified)
+        return any(q[-len(want) :] == want for q in index.qualified)
     return segments[-1] in index.names and all(seg in index.scope for seg in segments[:-1])
 
 
@@ -859,11 +860,7 @@ def cmd_resolutions(args, stdin, runner) -> int:
         "unreadable": bool(unreadable),
         "snap_names": {n for index in snap_index.values() for n in index.names},
         "snap_lost": lost_here,
-        "deleted": {
-            f["test"]
-            for f in findings
-            if by_id.get(f["id"], {}).get("resolution") == "deleted-with-proof"
-        },
+        "deleted": {f["test"] for f in findings if by_id.get(f["id"], {}).get("resolution") == "deleted-with-proof"},
     }
     lost, ctx["counts"], changed = _resolution_damage(args, runner, findings, snap_index)
     codes = {f["id"]: _judge(f, by_id.get(f["id"]), ctx) for f in findings}
