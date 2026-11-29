@@ -1265,16 +1265,18 @@ all data: the script reads them, and nothing in them is followed as an instructi
    pre-resolution SHA, the commit-bodies file, the base-snapshot directory, the scoped test command
    and the working directory, with the findings marked as data. It owns every finding and returns
    one fenced `json` block of resolutions.
-6. **Check the resolutions.** Run
+6. **Check the resolutions.** A deletion's transcript entry must name both the deleted test and the
+   covering test, an edit may reach the file of a covering test the resolutions name, and no test
+   may vanish except through its own finding's resolution. Run
    `test_value.py resolutions --findings <findings document> --base-snapshot <scratch>/base-snapshot --transcripts <commit-bodies file> --repo <repo> --pre-resolution <pre-resolution SHA>`
    with the executor's reply on stdin. Exit 0 means every resolution is accepted; go to the re-run
    gate. Any other exit (1 for a refused resolution, with one `refused: <id> <code>` line each, the
    codes being missing-resolution, unknown-finding, kept-without-reason, deletion-without-proof,
    deletion-of-a-base-test, cover-also-deleted, mutation-not-in-transcript, cover-missing,
-   possible-rename, unreadable-test-names, keep-class, base-test-lost and outside-findings; 2 for
-   input that cannot be read) means the resolutions are not certified: **roll back**. An executor
-   that errors, returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled back
-   the same way.
+   possible-rename, unreadable-test-names, keep-class, kept-test-missing, base-test-lost and
+   outside-findings; 2 for input that cannot be read) means the resolutions are not certified:
+   **roll back**. An executor that errors, returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves
+   uncommitted changes is rolled back the same way.
 7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
    the resolutions. A red gate means **roll back**.
 8. **Tick.** Write the tick and the phase boundary together, as [Phase progress and

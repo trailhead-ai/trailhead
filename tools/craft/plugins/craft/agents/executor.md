@@ -390,20 +390,24 @@ End every finding as exactly one of four resolutions:
   absent from that file's version in the base snapshot, and a test the change added is never a base
   test. The finding has no `keep_class`: a finding with one is never deleted, only collapsed,
   rewritten or kept. A mutation recorded in one of the change's commit-body `## Mutation transcript`
-  sections breaks the deleted test's behaviour and is also caught by a test that stays. You re-run
-  that mutation yourself, by the baseline-and-restore mechanism below, and confirm the staying test
-  goes red on it, **before** you delete; then delete, restore any mutated file and confirm the
-  restore with an empty `diff`.
+  sections breaks the deleted test's behaviour and is also caught by a test that stays, and that
+  entry names both the deleted test and the test that stays, each by its test name. You re-run that
+  mutation yourself, by the baseline-and-restore mechanism below, and confirm the staying test goes
+  red on it, **before** you delete; then delete, restore any mutated file and confirm the restore
+  with an empty `diff`.
 - **kept** — anything else: the proof fails, no recorded mutation fits, the deletion cannot be
   verified here, or on reading the test you judge it earns its place. Give a one-line reason.
 
-Write only the test files the findings name: a collapse or a rewrite may edit nothing else, and a
-changed path outside them is refused (outside-findings). No base test may disappear except through a
-deletion the controller accepts: a collapse or rewrite that drops a test present in the base
-snapshot is refused (base-test-lost), so every base test keeps its name. Run the scoped test command
-after your edits and leave it green; never weaken, skip or loosen an assertion to get there. Commit
-by pathspec with GPG-signed commits, one per logical resolution is fine, and put the finding id and
-its resolution in each commit message. Never push.
+Write only the test files the findings name and the files of the covering tests you name in
+`caught_by`: a collapse may merge into a covering test in another file, and a changed path outside
+those files is refused (outside-findings). No test may vanish except through its own finding's
+resolution: in every test file you touch, a test that exists before your edits and is missing after
+them is refused (base-test-lost), whether it is a base test or one the change added. A finding's own
+test may go only when you collapsed or rewrote that finding, or deleted it and the controller
+accepts the deletion. A kept finding's test must still exist (kept-test-missing). Run the scoped
+test command after your edits and leave it green; never weaken, skip or loosen an assertion to get
+there. Commit by pathspec with GPG-signed commits, one per logical resolution is fine, and put the
+finding id and its resolution in each commit message. Never push.
 
 Return exactly one fenced `json` block and nothing else but at most one plain sentence, with no
 second block, not even as an example:
