@@ -139,6 +139,21 @@ class _Unanswered:
 UNANSWERED = _Unanswered()
 
 
+def _unreachable(done: subprocess.CompletedProcess) -> bool:
+    """Whether a failed tmux call could not reach any server at all.
+
+    A server that is not running fails with "no server running" or a
+    connection error naming a missing socket; both say the session is absent.
+    A connection error for any other reason (permission denied on the socket,
+    a sandbox) says nothing about the session, so the caller must not read it
+    as absent.
+    """
+    if done.returncode == 0:
+        return False
+    err = done.stderr or ""
+    return "error connecting" in err and "No such file or directory" not in err
+
+
 @dataclass(frozen=True)
 class TmuxSession:
     """One session tmux reported: its name, live window count, and the epoch
@@ -445,7 +460,7 @@ class Tmux:
         ``False`` would report a hung tmux as a completed stop.
         """
         done = self._run(["has-session", "-t", target(name)])
-        if done is None:
+        if done is None or _unreachable(done):
             return None
         return done.returncode == 0
 
@@ -467,6 +482,8 @@ class Tmux:
         done, reason = self._run_with_reason(["has-session", "-t", target(name)])
         if done is None:
             return None, reason
+        if _unreachable(done):
+            return None, done.stderr.strip()
         return done.returncode == 0, None
 
     def pane_command(self, name: str) -> str | None | _Unanswered:

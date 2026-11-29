@@ -1624,6 +1624,50 @@ def _state_tree(root: Path) -> dict[str, bytes]:
 # ---------------------------------------------------------------------------
 
 
+class TestCampRemoveReadsATmuxThatCannotBeReached:
+    """A tmux that prints a connection error and exits 1 has not said the
+    session is absent: only "no server" has."""
+
+    def _tmux_on_path(self, remove_env, stderr_text):
+        bin_dir = remove_env["tmp_path"] / "fake-tmux-bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "tmux"
+        fake.write_text(f"#!/bin/sh\necho {stderr_text!r} >&2\nexit 1\n")
+        fake.chmod(0o755)
+        return {"PATH": f"{bin_dir}{os.pathsep}{remove_env['env'].get('PATH', '')}"}
+
+    def test_a_connection_refused_by_permission_refuses_the_removal_naming_force(self, remove_env):
+        path = self._tmux_on_path(
+            remove_env, "error connecting to /tmp/tmux-1000/default (Operation not permitted)"
+        )
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup", extra_env=path)
+
+        assert r.returncode != 0, r.stderr
+        assert "did not answer" in r.stderr and "--force" in r.stderr, r.stderr
+        assert remove_env["ws_dir"].is_dir()
+
+    def test_force_removes_past_a_tmux_that_cannot_be_reached(self, remove_env):
+        path = self._tmux_on_path(
+            remove_env, "error connecting to /tmp/tmux-1000/default (Operation not permitted)"
+        )
+
+        r = _camp(remove_env, "rm", "--force", "ws-slug", "--group", "rmgroup", extra_env=path)
+
+        assert r.returncode == 0, r.stderr
+        assert not remove_env["ws_dir"].exists()
+
+    def test_no_server_running_is_no_session_and_the_removal_proceeds(self, remove_env):
+        path = self._tmux_on_path(
+            remove_env, "error connecting to /tmp/tmux-1000/default (No such file or directory)"
+        )
+
+        r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup", extra_env=path)
+
+        assert r.returncode == 0, r.stderr
+        assert not remove_env["ws_dir"].exists()
+
+
 class TestCampRemoveWindowRecordDegradation:
     def test_missing_valid_and_corrupt_records_answer_identically(self, tmp_path: Path, monkeypatch):
         from ._helpers import (
