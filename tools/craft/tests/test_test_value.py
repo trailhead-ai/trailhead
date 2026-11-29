@@ -436,12 +436,13 @@ feat: build the thing
 tweaked parser; delete the guard line in parse()
 
 ## Mutation transcript
-item 1: kind revert; edit: replace the early return in parse() with pass; failed: test_parse_rejects_empty
+- replace the early return in parse() with pass
+- set retries = 3 in config()
 
 second commit
 
 ## Mutation transcript
-item 2: kind boundary; edit: change  >=  to  >  in limit(); failed: test_limit_edge
+change  >=  to  >  in limit()
 """
 GOOD_MUTATION = "replace the early return in parse() with pass"
 COVER = "tests/test_cover.py::test_parse_rejects_empty"
@@ -596,6 +597,32 @@ def test_resolutions_matches_a_mutation_in_a_later_commits_transcript_ignoring_w
     rc, out, _ = case.go(
         capsys, res("f1", "deleted-with-proof", mutation="change >=\n  to > in limit()", caught_by=COVER)
     )
+    assert (rc, out) == (0, "accepted: f1\n")
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["early return", "retries =", "r", "= 3 in config()", "in limit()", "parse() with pass"],
+)
+def test_resolutions_refuses_a_mutation_that_is_only_a_fragment_of_a_transcript_entry(capsys, case, mutation):
+    case.findings(tfinding())
+    rc, _, err = case.go(capsys, res("f1", "deleted-with-proof", mutation=mutation, caught_by=COVER))
+    assert (rc, reason_codes(err)) == (1, ["mutation-not-in-transcript"])
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "replace the early return in parse() with pass",
+        "- replace the early return in parse() with pass",
+        "  replace  the early\treturn in   parse() with pass  ",
+        "set retries = 3 in config()",
+        "change >= to > in limit()",
+    ],
+)
+def test_resolutions_accepts_a_mutation_equal_to_a_whole_transcript_entry(capsys, case, mutation):
+    case.findings(tfinding())
+    rc, out, _ = case.go(capsys, res("f1", "deleted-with-proof", mutation=mutation, caught_by=COVER))
     assert (rc, out) == (0, "accepted: f1\n")
 
 

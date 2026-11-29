@@ -65,7 +65,9 @@ resolutions reads the executor's resolution reply, one fenced json block:
 and checks every finding of --findings has exactly one resolution. A kept resolution needs
 a non-empty one-line reason. A deleted-with-proof resolution is accepted only when the
 finding has no keep_class, mutation and caught_by are present, the mutation text appears
-in a "## Mutation transcript" section of --transcripts (the change's commit bodies), the
+as one whole entry of a "## Mutation transcript" section of --transcripts (the change's
+commit bodies; an entry is one line or list item, compared whitespace-normalised with any
+leading list marker stripped, and a fragment of an entry does not match), the
 caught_by test is still defined under --repo, it is not itself deleted, and the deleted
 test is new: its file is absent from --base-snapshot, or its name is absent from that
 file's base version and the change removed no name from the file (a removed name means a
@@ -399,6 +401,18 @@ def _normalize_ws(text: str) -> str:
     return " ".join(text.split())
 
 
+_LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+
+
+def _transcript_entries(sections: list[str]) -> set[str]:
+    entries = set()
+    for line in "\n".join(sections).splitlines():
+        entry = _normalize_ws(_LIST_MARKER_RE.sub("", line.strip()))
+        if entry:
+            entries.add(entry)
+    return entries
+
+
 def _load_findings_file(path: str) -> list[dict]:
     text = _read_file(path)
     if text.strip() == "findings: none":
@@ -447,7 +461,7 @@ def _judge_deletion(finding, res, ctx) -> str | None:
         return "deletion-without-proof"
     if finding.get("keep_class") is not None:
         return "keep-class"
-    if mutation not in ctx["transcript"]:
+    if _LIST_MARKER_RE.sub("", mutation) not in ctx["transcript"]:
         return "mutation-not-in-transcript"
     if caught in ctx["deleted"]:
         return "cover-also-deleted"
@@ -485,7 +499,7 @@ def cmd_resolutions(args, stdin, runner) -> int:
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
     sections = maturity_resolve.extract_sections(transcripts, _TRANSCRIPT_HEADING_RE)
     ctx = {
-        "transcript": _normalize_ws("\n".join(sections)),
+        "transcript": _transcript_entries(sections),
         "repo": Path(args.repo),
         "snap": Path(args.base_snapshot),
         "deleted": {
