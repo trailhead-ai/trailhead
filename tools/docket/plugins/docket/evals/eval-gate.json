@@ -112,12 +112,14 @@
     "asking-to-add-to-my-backlog-reaches-the-docket": {
       "measures": [
         "skills/docket/SKILL.md"
-      ]
+      ],
+      "merge_only": true
     },
     "looking-at-my-backlog-changes-nothing": {
       "measures": [
         "skills/docket/SKILL.md"
-      ]
+      ],
+      "merge_only": true
     }
   }
 }
