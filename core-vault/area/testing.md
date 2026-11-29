@@ -1,8 +1,8 @@
 # Testing: how tests are written, what they may assert, and how they stay fast
 
-This profile is the long-form guide to testing. It indexes the six decision records of the core vault and extends them with worked examples; the rules themselves live in the records, and each section below points to the one that holds its rule. Every example is synthetic.
+This profile is the long-form guide to testing. It indexes the seven decision records of the core vault and extends them with worked examples; the rules themselves live in the records, and each section below points to the one that holds its rule. Every example is synthetic.
 
-The six records:
+The seven records:
 
 - [[adr/tests-are-written-red-first]]: the failing test comes first.
 - [[adr/a-test-executes-its-subject]]: a test runs what it tests.
@@ -10,6 +10,7 @@ The six records:
 - [[adr/presence-and-absence-are-not-behaviour]]: existence is not an observation of behaviour.
 - [[adr/after-the-fact-tests-are-repair-only]]: late tests are repair, and are mutation-checked.
 - [[adr/tests-never-read-git-history]]: history is not test input.
+- [[adr/a-test-pins-behaviour-no-other-test-pins]]: a test that passes and adds nothing is recognised, then rewritten, collapsed or proven deletable.
 
 ## Legitimate and banned assertions
 
@@ -144,4 +145,4 @@ A mutation check proves a test binds its behaviour. Name the kind of break delib
 
 When a test needs an earlier shape of a file, commit that shape as a fixture named in words, such as `settings_old_layout`, and read it like any other file. A fixture is a snapshot of an input, which is fine: the test still varies what it does with it.
 
-Back to the records: [[adr/tests-are-written-red-first]], [[adr/a-test-executes-its-subject]], [[adr/a-test-needs-an-input-it-can-vary]], [[adr/presence-and-absence-are-not-behaviour]], [[adr/after-the-fact-tests-are-repair-only]], [[adr/tests-never-read-git-history]].
+Back to the records: [[adr/tests-are-written-red-first]], [[adr/a-test-executes-its-subject]], [[adr/a-test-needs-an-input-it-can-vary]], [[adr/presence-and-absence-are-not-behaviour]], [[adr/after-the-fact-tests-are-repair-only]], [[adr/tests-never-read-git-history]], [[adr/a-test-pins-behaviour-no-other-test-pins]].

@@ -1,0 +1,21 @@
+{
+  "version": "v1",
+  "kind": "adr",
+  "title": "A test pins behaviour no other test pins: recognise redundant, change-receipt and incidental tests before any deletion",
+  "status": "active",
+  "created-at": "2026-11-28T09:00:00Z",
+  "updated-at": "2026-11-28T09:00:00Z",
+  "created-by": "trailhead",
+  "updated-by": "trailhead",
+  "related": {
+    "adr": [
+      "a-test-executes-its-subject",
+      "a-test-needs-an-input-it-can-vary",
+      "presence-and-absence-are-not-behaviour",
+      "after-the-fact-tests-are-repair-only"
+    ],
+    "area": [
+      "testing"
+    ]
+  }
+}
