@@ -568,6 +568,13 @@ def _cmd_remove_group_cli(
                 file=sys.stderr,
             )
             sys.exit(1)
+        unlocatable = teardown_guard.unlocatable_conversations(table)
+        if unlocatable:
+            print(
+                teardown_guard.render_unlocatable_block(slug, unlocatable, group_name=group_name),
+                file=sys.stderr,
+            )
+            sys.exit(1)
     elif table is None:
         print(
             f"camp remove: {table_error}; processes still rooted in the workspace "

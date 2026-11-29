@@ -170,10 +170,35 @@ def test_a_claude_process_rooted_in_a_sibling_workspace_does_not_block() -> None
     assert _running(claude) == []
 
 
-def test_a_claude_process_with_an_unreadable_cwd_does_not_block() -> None:
+def test_a_claude_process_with_an_unreadable_cwd_is_not_known_to_be_rooted_here() -> None:
     """The cwd rule needs a cwd; an argument naming the workspace is not it."""
     claude = _proc(20, 10, cwd=None, argv=("claude", _WS + "/notes.md"))
     assert _running(claude) == []
+
+
+def _unlocatable(*procs):
+    from camp.launch.teardown_guard import unlocatable_conversations
+
+    return unlocatable_conversations([_proc(1, 0), _TMUX, *procs])
+
+
+def test_a_claude_process_in_tmux_whose_cwd_cannot_be_read_is_unlocatable() -> None:
+    """Camp cannot tell whether it is rooted in the workspace, so it cannot
+    say nothing is running there."""
+    claude = _proc(20, 10, cwd=None, argv=("claude",))
+    assert _unlocatable(claude) == [claude]
+
+
+def test_a_claude_process_with_a_readable_cwd_is_not_unlocatable() -> None:
+    assert _unlocatable(_proc(20, 10, cwd="/elsewhere", argv=("claude",))) == []
+
+
+def test_an_unreadable_cwd_outside_tmux_or_off_claude_is_not_unlocatable() -> None:
+    from camp.launch.teardown_guard import unlocatable_conversations
+
+    outside = _proc(20, 1, cwd=None, argv=("claude",))
+    not_claude = _proc(21, 10, cwd=None, argv=("sleep", "1"))
+    assert unlocatable_conversations([_proc(1, 0), _TMUX, outside, not_claude]) == []
 
 
 def test_a_non_claude_process_in_the_workspace_does_not_block() -> None:

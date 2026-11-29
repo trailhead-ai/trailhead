@@ -1329,6 +1329,55 @@ class TestCampRemoveSessionGuard:
         )
 
 
+class TestCampRemoveRefusesAConversationItCannotLocate:
+    def _table(self, monkeypatch, *, cwd):
+        import camp.launch.workspace_processes as wp
+
+        proc = lambda pid, ppid, argv, cwd=None: wp.Proc(  # noqa: E731
+            pid=pid, ppid=ppid, uid=os.getuid(), started=str(pid),
+            comm=Path(argv[0]).name, argv=tuple(argv), cwd=cwd,
+        )
+        table = [
+            proc(1, 0, ["init"]),
+            proc(10, 1, ["tmux: server"]),
+            proc(20, 10, ["claude"], cwd=cwd),
+        ]
+        monkeypatch.setattr(wp, "read_table", lambda **kw: table)
+
+    def test_a_claude_in_tmux_with_an_unreadable_cwd_refuses_naming_force(
+        self, inproc_group, monkeypatch, capsys
+    ):
+        g = inproc_group
+        _provision_inproc(g, "feat-loc")
+        self._table(monkeypatch, cwd=None)
+
+        with pytest.raises(SystemExit) as exc:
+            _load_cli_module()._cmd_remove_group_cli(["feat-loc"], g["group"], g["env"], dry_run=False)
+
+        assert exc.value.code != 0
+        err = capsys.readouterr().err
+        assert "pid 20" in err and "--force" in err
+        from camp.group.manifest import workspace_dir
+
+        assert workspace_dir("removegroup", "feat-loc", env=g["env"]).is_dir()
+
+    def test_force_removes_past_it(self, inproc_group, monkeypatch):
+        g = inproc_group
+        _provision_inproc(g, "feat-loc")
+        self._table(monkeypatch, cwd=None)
+
+        _load_cli_module()._cmd_remove_group_cli(["--force", "feat-loc"], g["group"], g["env"], dry_run=False)
+
+    def test_a_claude_in_tmux_with_a_readable_cwd_elsewhere_does_not_block(
+        self, inproc_group, monkeypatch
+    ):
+        g = inproc_group
+        _provision_inproc(g, "feat-loc")
+        self._table(monkeypatch, cwd=Path("/elsewhere"))
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-loc"], g["group"], g["env"], dry_run=False)
+
+
 class TestCampRemoveFailsClosedOnAnUnreadableProcessTable:
     @pytest.fixture()
     def unreadable(self, monkeypatch):

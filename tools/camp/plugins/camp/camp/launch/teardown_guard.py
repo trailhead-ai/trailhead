@@ -22,8 +22,9 @@ The subtree rule is containment and nothing else: a group's `[harness] cwd`
 routinely roots a launch at a member repo, which is every bit as lost when the
 workspace goes.
 
-FAIL CLOSED. When camp cannot read the process table it does not know whether
-a conversation is running, so the caller refuses and names `--force`;
+FAIL CLOSED. When camp cannot read the process table, or cannot read the working
+directory of a Claude process running in tmux (:func:`unlocatable_conversations`),
+it does not know whether a conversation is running here, so the caller refuses and names `--force`;
 "could not tell" is never read as "nothing running" on a destructive,
 irreversible surface. `--force` remains the operator's override — the guard is
 here so the destruction is chosen, not so it is impossible.
@@ -185,6 +186,19 @@ def running_conversations(workspace: Path | str, table: Sequence[Proc]) -> list[
     ]
 
 
+def unlocatable_conversations(table: Sequence[Proc]) -> list[Proc]:
+    """Every Claude process in *table* running in tmux whose working directory
+    camp could not read, so it cannot tell whether it is rooted in a workspace."""
+    by_pid = {p.pid: p for p in table}
+    return [
+        p
+        for p in table
+        if p.cwd is None
+        and is_claude(p)
+        and any(is_tmux_server(by_pid[a]) for a in ancestors(p.pid, table) if a in by_pid)
+    ]
+
+
 def parked_conversations(
     workspace: Path | str,
     *,
@@ -225,6 +239,20 @@ def _rooted_in(candidate: SessionCandidate, workspace: Path) -> bool:
         return False
     resolved = candidate.root.resolve()
     return resolved == workspace or resolved.is_relative_to(workspace)
+
+
+def render_unlocatable_block(slug: str, procs: Sequence[Proc], *, group_name: str) -> str:
+    """Render the refusal for Claude processes in tmux whose cwd camp could not read."""
+    lines = [
+        f"camp remove: camp could not read the working directory of {len(procs)} Claude "
+        f"process(es) running in tmux, so it cannot tell whether any is in workspace {slug!r}:"
+    ]
+    for proc in procs:
+        lines.append(f"  pid {proc.pid}  {proc.comm}")
+    lines.append(
+        f"  re-run `camp remove {slug} --group {group_name} --force` to remove the workspace anyway"
+    )
+    return "\n".join(printable_path(line) for line in lines)
 
 
 def render_running_block(slug: str, running: Sequence[Proc], *, group_name: str) -> str:
