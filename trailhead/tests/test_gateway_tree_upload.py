@@ -533,7 +533,23 @@ class TestTheTopLevelIsResolvedOnce:
         assert tree_upload.workflow_defining(top, "build") == ".github/workflows/ci.yml"
 
 
+def test_the_scratch_git_reads_the_index_unthreaded(tmp_path):  # inert-gate: allow config seam, nothing varies it
+    config = tmp_path / "config"
+    config.write_text(tree_upload._SCRATCH_CONFIG)
+    assert git(tmp_path, "config", "--file", str(config), "--get", "index.threads") == "1"
+
+
 class TestListedPathsStayInTheTree:
+    @pytest.mark.parametrize("path", [".git/config", ".Git/config", "sub/.git/config"])
+    def test_a_listed_path_inside_a_git_folder_refuses_the_upload(self, repo, home, path):
+        with open(repo / ".git" / "config", "a") as config:
+            config.write("# SESSION-GIT-CONFIG\n")
+        forge_index_entry(repo, path)
+        out = io.BytesIO()
+        with pytest.raises(tree_upload.TreeError, match="not a plain path"):
+            tree_upload.write_tar(opened(repo, home), out)
+        assert b"SESSION-GIT-CONFIG" not in out.getvalue()
+
     @pytest.mark.parametrize(
         "path", ["../operator-home/key", "/operator-home/key", "sub//key", "./plain.txt", "sub/../plain.txt"]
     )
