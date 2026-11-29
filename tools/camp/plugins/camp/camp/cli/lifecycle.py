@@ -404,6 +404,31 @@ def _stop_workspace_session(group_name: str, slug: str, ws_dir: Path, *, force: 
     print(f"camp remove: {reason}; continuing (--force)", file=sys.stderr)
 
 
+def _caller_inside_session(session: str, table, workspace_processes) -> bool:
+    """Whether this process runs in a pane of tmux session *session*: it was
+    started from a tmux client (`TMUX` is set) and it, or one of its
+    ancestors, is a pane's first process."""
+    from ..launch.tmux import Tmux
+
+    if "TMUX" not in os.environ or table is None:
+        return False
+    panes = Tmux().pane_pids(session)
+    if not panes:
+        return False
+    mine = workspace_processes.ancestors(os.getpid(), table) | {os.getpid()}
+    return bool(mine & set(panes))
+
+
+def _stop_session_last(session: str) -> None:
+    """Kill the session the caller itself is running in. Nothing runs after it,
+    so everything the caller prints is flushed first."""
+    from ..launch.tmux import Tmux
+
+    sys.stdout.flush()
+    sys.stderr.flush()
+    Tmux().kill_session(session)
+
+
 def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes) -> None:
     """Kill every process of this user still rooted in *ws_dir*."""
     from ..launch.recovery import printable_path
@@ -475,7 +500,9 @@ def _cmd_remove_group_cli(
     never blocks; the count it discards is reported on stderr), or when the
     process table cannot be read. Then, in order: the workspace's tmux session
     is stopped through the engine `camp stop` uses (a stop that cannot be
-    confirmed refuses unless --force), every process of this user still rooted
+    confirmed refuses unless --force; when the caller itself runs in that
+    session the stop would kill it, so the session is killed last, after the
+    teardown and the return path are done), every process of this user still rooted
     in the workspace is killed (SIGTERM, then SIGKILL after a grace; the caller
     and its ancestors are spared), and reconcile_break tears the worktrees
     down. Every refusal reconcile_break can make (a workspace that does not
@@ -597,7 +624,12 @@ def _cmd_remove_group_cli(
         )
         return
 
-    _stop_workspace_session(group_name, slug, ws_dir, force=force)
+    from ..launch.naming import workspace_session_name
+
+    session = workspace_session_name(group_name, slug)
+    stop_last = _caller_inside_session(session, table, workspace_processes)
+    if not stop_last:
+        _stop_workspace_session(group_name, slug, ws_dir, force=force)
     _reap_workspace_processes(ws_dir, force=force, workspace_processes=workspace_processes)
 
     if parked:
@@ -650,6 +682,8 @@ def _cmd_remove_group_cli(
                 file=sys.stderr,
             )
         print(str(group["members"][0]["repo_root"]))
+    if stop_last:
+        _stop_session_last(session)
 
 
 def _cmd_rebase_group_cli(

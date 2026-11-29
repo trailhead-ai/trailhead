@@ -1537,12 +1537,17 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
 class _FakeTmux:
     """A tmux holding (or not) the workspace's session, answering from a script."""
 
-    def __init__(self, ws_dir: Path, *, initial=True, after_kill=False):
+    def __init__(self, ws_dir: Path, *, initial=True, after_kill=False, pane_pids=(), on_kill=None):
         self._ws_dir = ws_dir
         self._initial = initial
         self._after_kill = after_kill
+        self._pane_pids = list(pane_pids)
+        self._on_kill = on_kill
         self.killed: list[str] = []
         self.workspace_present_at_kill: list[bool] = []
+
+    def pane_pids(self, name):
+        return list(self._pane_pids)
 
     def has_session(self, name):
         return self._after_kill if self.killed else self._initial
@@ -1555,6 +1560,97 @@ class _FakeTmux:
     def kill_session(self, name):
         self.killed.append(name)
         self.workspace_present_at_kill.append(self._ws_dir.is_dir())
+        if self._on_kill:
+            self._on_kill()
+
+
+class TestCampRemoveFromInsideTheWorkspacesOwnSession:
+    """Stopping the session kills the caller, so it comes last."""
+
+    @pytest.fixture()
+    def provisioned(self, inproc_group):
+        from camp.group.manifest import workspace_dir
+
+        g = inproc_group
+        _provision_inproc(g, "feat-in")
+        g["ws_dir"] = workspace_dir("removegroup", "feat-in", env=g["env"])
+        return g
+
+    def _install(self, monkeypatch, g, *, inside, on_kill=None):
+        import camp.launch.stop_workspace as stop_engine
+        import camp.launch.tmux as tmux_mod
+
+        fake = _FakeTmux(
+            g["ws_dir"], initial=True, after_kill=False,
+            pane_pids=[os.getpid()] if inside else [], on_kill=on_kill,
+        )
+        monkeypatch.setattr(tmux_mod, "Tmux", lambda *a, **kw: fake)
+        engine_calls = []
+        real = stop_engine.stop_workspace
+        monkeypatch.setattr(
+            stop_engine,
+            "stop_workspace",
+            lambda *a, **kw: engine_calls.append(a) or real(*a, **{**kw, "poll_timeout": 0.2, "poll_interval": 0.01}),
+        )
+        monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+        return fake, engine_calls
+
+    def test_the_session_is_stopped_after_the_worktrees_are_gone_and_the_return_path_printed(
+        self, provisioned, monkeypatch, capsys
+    ):
+        g = provisioned
+        seen = {}
+
+        def at_kill():
+            seen["stdout"] = capsys.readouterr().out
+
+        fake, engine_calls = self._install(monkeypatch, g, inside=True, on_kill=at_kill)
+        monkeypatch.chdir(g["ws_dir"])
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-in"], g["group"], g["env"], dry_run=False)
+
+        assert len(fake.killed) == 1
+        assert fake.workspace_present_at_kill == [False], "the workspace is gone before the stop"
+        assert seen["stdout"].strip() == str(g["group"]["members"][0]["repo_root"])
+        assert engine_calls == [], "the stop engine would reconcile a record in a deleted workspace"
+
+    def test_a_caller_outside_the_session_stops_it_first(self, provisioned, monkeypatch):
+        g = provisioned
+        fake, engine_calls = self._install(monkeypatch, g, inside=False)
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-in"], g["group"], g["env"], dry_run=False)
+
+        assert fake.workspace_present_at_kill == [True]
+        assert len(engine_calls) == 1
+
+    def test_a_caller_with_no_tmux_environment_is_not_taken_to_be_inside(
+        self, provisioned, monkeypatch
+    ):
+        g = provisioned
+        fake, engine_calls = self._install(monkeypatch, g, inside=True)
+        monkeypatch.delenv("TMUX")
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-in"], g["group"], g["env"], dry_run=False)
+
+        assert fake.workspace_present_at_kill == [True]
+        assert len(engine_calls) == 1
+
+    def test_a_failed_removal_from_inside_leaves_the_session_standing(
+        self, provisioned, monkeypatch
+    ):
+        import camp.provision.reconcile as reconcile
+
+        g = provisioned
+        fake, _ = self._install(monkeypatch, g, inside=True)
+        monkeypatch.setattr(
+            reconcile, "reconcile_break",
+            lambda *a, **kw: {"status": "ok_with_errors", "removed": [], "errors": ["x: boom"]},
+        )
+
+        with pytest.raises(SystemExit):
+            _load_cli_module()._cmd_remove_group_cli(["feat-in"], g["group"], g["env"], dry_run=False)
+
+        assert fake.killed == []
 
 
 class TestCampRemoveStopsTheWorkspaceSession:

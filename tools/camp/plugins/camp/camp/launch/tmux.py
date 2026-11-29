@@ -633,6 +633,14 @@ class Tmux:
             window_name=window_name,
         )
 
+    def pane_pids(self, name: str) -> list[int] | None:
+        """The pid of the first process of every pane in session *name*, or
+        ``None`` when tmux did not answer or has no such session."""
+        done = self._run(["list-panes", "-s", "-t", target(name), "-F", "#{pane_pid}"])
+        if done is None or done.returncode != 0:
+            return None
+        return [int(line) for line in done.stdout.split() if line.isdigit()]
+
     def kill_session(
         self, name: str, *, timeout: float | None = None
     ) -> subprocess.CompletedProcess | None:
