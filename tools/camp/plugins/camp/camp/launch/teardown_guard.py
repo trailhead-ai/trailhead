@@ -1,7 +1,7 @@
 """The `camp rm` session guard, and the pool gatherer `camp transfer` reads.
 
-`camp rm` refuses for one session reason: a Claude conversation is RUNNING in
-the tmux server, rooted at or under the workspace being removed. Removing the
+`camp rm` refuses for one session reason: a Claude conversation is RUNNING,
+in tmux or not, rooted at or under the workspace being removed. Removing the
 workspace would kill it, and the operator did not say to (`--force` says so).
 A PARKED conversation — a transcript with nothing running — never blocks: it
 is finished work, and blocking on it made the guard fire on nearly every
@@ -13,18 +13,20 @@ DERIVED, NOT STORED. Nothing is written when a conversation starts or stops.
 The answer comes from the process table (:func:`running_conversations`) each
 time, so there is no second answer to disagree with the first.
 
-A RUNNING CONVERSATION is a process that is all of: rooted — its working
-directory is at or under the workspace; a Claude process — argv[0]'s basename is
-`claude`, or an argv token names the Claude Code package
+A RUNNING CONVERSATION is a process that is both: rooted — its working
+directory is at or under the workspace; and a Claude process — argv[0]'s
+basename is `claude`, or an argv token names the Claude Code package
 (`@anthropic-ai/claude-code`) or its versioned install directory
-(`/claude/versions/`); and in tmux — a tmux server is among its ancestors.
-The subtree rule is containment and nothing else: a group's `[harness] cwd`
+(`/claude/versions/`). Whether it runs under a tmux server does not matter: a
+conversation started from a plain terminal is every bit as lost when the
+workspace goes. The subtree rule is containment and nothing else: a group's `[harness] cwd`
 routinely roots a launch at a member repo, which is every bit as lost when the
 workspace goes.
 
 FAIL CLOSED. When camp cannot read the process table, or cannot read the working
-directory of a Claude process running in tmux (:func:`unlocatable_conversations`),
-it does not know whether a conversation is running here, so the caller refuses and names `--force`;
+directory of a Claude process (:func:`unlocatable_conversations`), it does not
+know whether a conversation is running here, so the caller refuses and names
+`--force`;
 "could not tell" is never read as "nothing running" on a destructive,
 irreversible surface. `--force` remains the operator's override — the guard is
 here so the destruction is chosen, not so it is impossible.
@@ -45,7 +47,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from .recovery import SessionCandidate, printable_path, session_candidates
-from .workspace_processes import Proc, ancestors, is_tmux_server, path_under
+from .workspace_processes import Proc, path_under
 
 #: The live probe's ceiling. A harness that has not answered by now has not
 #: answered at all, and a `camp rm` that hangs on the question is its own
@@ -172,31 +174,22 @@ def is_claude(proc: Proc) -> bool:
 
 
 def running_conversations(workspace: Path | str, table: Sequence[Proc]) -> list[Proc]:
-    """Every Claude process in *table* running in tmux, rooted at or under *workspace*."""
+    """Every Claude process in *table* rooted at or under *workspace*."""
     root = Path(workspace)
     resolved = root.resolve()
-    by_pid = {p.pid: p for p in table}
     return [
         p
         for p in table
         if p.cwd is not None
         and (path_under(p.cwd, root) or path_under(p.cwd, resolved))
         and is_claude(p)
-        and any(is_tmux_server(by_pid[a]) for a in ancestors(p.pid, table) if a in by_pid)
     ]
 
 
 def unlocatable_conversations(table: Sequence[Proc]) -> list[Proc]:
-    """Every Claude process in *table* running in tmux whose working directory
-    camp could not read, so it cannot tell whether it is rooted in a workspace."""
-    by_pid = {p.pid: p for p in table}
-    return [
-        p
-        for p in table
-        if p.cwd is None
-        and is_claude(p)
-        and any(is_tmux_server(by_pid[a]) for a in ancestors(p.pid, table) if a in by_pid)
-    ]
+    """Every Claude process in *table* whose working directory camp could not
+    read, so it cannot tell whether it is rooted in a workspace."""
+    return [p for p in table if p.cwd is None and is_claude(p)]
 
 
 def parked_conversations(
@@ -242,10 +235,10 @@ def _rooted_in(candidate: SessionCandidate, workspace: Path) -> bool:
 
 
 def render_unlocatable_block(slug: str, procs: Sequence[Proc], *, group_name: str) -> str:
-    """Render the refusal for Claude processes in tmux whose cwd camp could not read."""
+    """Render the refusal for Claude processes whose cwd camp could not read."""
     lines = [
         f"camp remove: camp could not read the working directory of {len(procs)} Claude "
-        f"process(es) running in tmux, so it cannot tell whether any is in workspace {slug!r}:"
+        f"process(es), so it cannot tell whether any is in workspace {slug!r}:"
     ]
     for proc in procs:
         lines.append(f"  pid {proc.pid}  {proc.comm}")
@@ -266,8 +259,8 @@ def render_running_block(slug: str, running: Sequence[Proc], *, group_name: str)
     noun = "conversation" if count == 1 else "conversations"
     them = "it" if count == 1 else "them"
     lines = [
-        f"camp remove: workspace {slug!r} has {count} Claude {noun} running in "
-        f"tmux; removing it would kill {them}:"
+        f"camp remove: workspace {slug!r} has {count} Claude {noun} running; "
+        f"removing it would kill {them}:"
     ]
     for proc in running:
         lines.append(f"  pid {proc.pid}  {proc.comm}  {proc.cwd}")

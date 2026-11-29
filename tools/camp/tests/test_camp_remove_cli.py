@@ -3,7 +3,7 @@
 `_cmd_break_group_cli` → `_cmd_remove_group_cli`, dispatched by the
 canonical `remove` verb (alias `rm`). The handler makes NO `lore finish`/`lore
 flush` call; its one session precondition is that no Claude conversation is
-running in tmux rooted in the workspace.
+running, in tmux or not, rooted in the workspace.
 Confinement (remove only under state_dir("camp")/<group>/<slug>)
 and the dirty-tree block (refuse unless --force) are retained. reconcile_break
 acquires the slug-scoped reconcile lock so two concurrent removals of the same
@@ -15,7 +15,7 @@ Test contract:
    manifest is gone on success and canonical repos outside the state dir are
    untouched.
 2. No `lore` subprocess/call is made; a parked conversation never blocks removal
-   and a running one in tmux does (see TestCampRemoveSessionGuard), after which
+   and a running one, in tmux or not, does (see TestCampRemoveSessionGuard), after which
    the workspace's tmux session is stopped and processes still rooted in it are
    killed (see TestCampRemoveStopsTheWorkspaceSession,
    TestCampRemoveReapsWhatIsStillRootedInTheWorkspace).
@@ -1211,8 +1211,8 @@ def _conversation(remove_env, reaper, *, cwd: Path | None = None, in_tmux: bool 
 
 
 class TestCampRemoveSessionGuard:
-    """`camp rm` refuses only when a Claude conversation is running in tmux
-    rooted in the workspace; a parked transcript never blocks. Derived from the
+    """`camp rm` refuses only when a Claude conversation is running, in tmux or
+    not, rooted in the workspace; a parked transcript never blocks. Derived from the
     process table each time, never stored."""
 
     def _seed_transcript(self, remove_env, session_id, cwd: Path):
@@ -1302,14 +1302,24 @@ class TestCampRemoveSessionGuard:
         assert r.returncode == 0, r.stderr
         assert _alive(claude_pid), "a conversation outside the workspace must be left alone"
 
-    def test_a_claude_process_outside_tmux_does_not_block(self, remove_env, reaper):
+    def test_a_claude_process_outside_tmux_blocks_and_survives(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper, in_tmux=False)
 
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
 
-        assert r.returncode == 0, f"only a conversation in tmux blocks: {r.stderr}"
+        assert r.returncode != 0, r.stderr
+        assert f"pid {claude_pid}" in r.stderr and "--force" in r.stderr, r.stderr
+        assert _alive(claude_pid), "a refused removal kills nothing"
+        assert remove_env["ws_dir"].is_dir()
+
+    def test_force_kills_a_claude_process_outside_tmux(self, remove_env, reaper):
+        claude_pid = _conversation(remove_env, reaper, in_tmux=False)
+
+        r = _camp(remove_env, "rm", "--force", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
         assert not remove_env["ws_dir"].exists()
-        assert _is_gone(claude_pid), "a claude process rooted in the removed workspace is reaped"
+        assert _is_gone(claude_pid)
 
     def test_force_kills_a_running_conversation_and_removes_the_workspace(
         self, remove_env, reaper

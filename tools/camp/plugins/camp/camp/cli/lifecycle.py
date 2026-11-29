@@ -496,7 +496,7 @@ def _cmd_remove_group_cli(
 
     No session-finalization or vault-flush call and no session lock. The one
     session precondition: without --force, removal is refused while a Claude
-    conversation runs in tmux rooted in the workspace (a parked conversation
+    conversation runs rooted in the workspace, in tmux or not (a parked conversation
     never blocks; the count it discards is reported on stderr), or when the
     process table cannot be read. Then, in order: the workspace's tmux session
     is stopped through the engine `camp stop` uses (a stop that cannot be
@@ -573,8 +573,8 @@ def _cmd_remove_group_cli(
 
     # Session guard: refuse BEFORE anything is stopped or killed (and before
     # the dry-run report) so a rejected removal — real or previewed — has
-    # changed nothing. Only a Claude conversation running in tmux, rooted in
-    # the workspace, blocks; the answer is read from the process table each
+    # changed nothing. Only a running Claude conversation rooted in the
+    # workspace, in tmux or not, blocks; the answer is read from the process table each
     # time, and a table camp could not read is a REFUSAL, never "nothing
     # running". --force skips the guard and kills what it would have refused.
     resolved_env = dict(env) if env is not None else dict(os.environ)

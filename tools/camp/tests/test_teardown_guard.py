@@ -1,10 +1,9 @@
 """Tests for launch/teardown_guard.py — the `camp rm` session guard.
 
 Test contract:
-- A Claude process running in the tmux server, rooted at or under the
-  workspace, is a running conversation that blocks removal. Rooted means its
-  cwd; a Claude process with no tmux server among its ancestors, one rooted
-  elsewhere, and a non-Claude process in the workspace do not.
+- A Claude process rooted at or under the workspace, in tmux or not, is a
+  running conversation that blocks removal. Rooted means its cwd; a Claude
+  process rooted elsewhere and a non-Claude process in the workspace do not.
 - A Claude process is recognised by argv[0]'s basename, or by an argv token
   naming the Claude Code package or its versioned install directory.
 - A parked conversation — a resumable transcript rooted in the workspace —
@@ -119,7 +118,7 @@ def _proc(pid, ppid, *, cwd=None, argv=("x",), comm=None):
 
 
 # ---------------------------------------------------------------------------
-# What blocks: a Claude process running in the tmux server
+# What blocks: a running Claude process rooted in the workspace
 # ---------------------------------------------------------------------------
 
 _WS = "/state/g/worktrees/ws"
@@ -157,12 +156,12 @@ def test_a_tmux_ancestor_named_by_argv0_blocks() -> None:
     assert running_conversations(Path(_WS), [_proc(1, 0), server, claude]) == [claude]
 
 
-def test_a_claude_process_outside_tmux_does_not_block() -> None:
+def test_a_claude_process_outside_tmux_blocks() -> None:
     from camp.launch.teardown_guard import running_conversations
 
     shell = _proc(15, 1, cwd=_WS, argv=("zsh",))
     claude = _proc(20, 15, cwd=_WS, argv=("claude",))
-    assert running_conversations(Path(_WS), [_proc(1, 0), shell, claude]) == []
+    assert running_conversations(Path(_WS), [_proc(1, 0), shell, claude]) == [claude]
 
 
 def test_a_claude_process_rooted_in_a_sibling_workspace_does_not_block() -> None:
@@ -193,12 +192,18 @@ def test_a_claude_process_with_a_readable_cwd_is_not_unlocatable() -> None:
     assert _unlocatable(_proc(20, 10, cwd="/elsewhere", argv=("claude",))) == []
 
 
-def test_an_unreadable_cwd_outside_tmux_or_off_claude_is_not_unlocatable() -> None:
+def test_an_unreadable_cwd_outside_tmux_is_unlocatable() -> None:
     from camp.launch.teardown_guard import unlocatable_conversations
 
     outside = _proc(20, 1, cwd=None, argv=("claude",))
+    assert unlocatable_conversations([_proc(1, 0), _TMUX, outside]) == [outside]
+
+
+def test_an_unreadable_cwd_off_claude_is_not_unlocatable() -> None:
+    from camp.launch.teardown_guard import unlocatable_conversations
+
     not_claude = _proc(21, 10, cwd=None, argv=("sleep", "1"))
-    assert unlocatable_conversations([_proc(1, 0), _TMUX, outside, not_claude]) == []
+    assert unlocatable_conversations([_proc(1, 0), _TMUX, not_claude]) == []
 
 
 def test_a_non_claude_process_in_the_workspace_does_not_block() -> None:
