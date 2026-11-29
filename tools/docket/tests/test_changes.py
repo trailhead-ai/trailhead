@@ -598,7 +598,7 @@ class TestUnwritableGitDir:
 class TestWriteLandedThenReReadFails:
     def test_a_newer_format_remote_copy_after_the_write_is_saved_not_synced(self, env):
         env.put(DEFAULT, *BASE)
-        newer = json.dumps({"version": 2, "entries": []})
+        newer = json.dumps({"version": 3, "entries": []})
         env.fake.sync_hooks = {1: lambda fake: env.list_path().write_text(newer)}
         code, doc, _ = env.run("add", "--", ref("task/n1"))
         assert (code, doc["outcome"]) == (3, "saved-not-synced")

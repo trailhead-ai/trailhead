@@ -36,6 +36,75 @@
     ]
   },
   {
+    "file": "valid/list-dependency.json",
+    "kind": "list",
+    "valid": true,
+    "entries": [
+      {
+        "kind": "task",
+        "slug": "alpha",
+        "depends_on": [
+          {
+            "kind": "task",
+            "slug": "beta"
+          }
+        ]
+      },
+      {
+        "kind": "task",
+        "slug": "beta"
+      }
+    ]
+  },
+  {
+    "file": "valid/list-dependency-dangling.json",
+    "kind": "list",
+    "valid": true,
+    "entries": [
+      {
+        "kind": "task",
+        "slug": "alpha",
+        "depends_on": [
+          {
+            "kind": "task",
+            "slug": "gone"
+          },
+          {
+            "kind": "blob",
+            "slug": "a-note"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "file": "valid/list-dependency-cycle.json",
+    "kind": "list",
+    "valid": true,
+    "entries": [
+      {
+        "kind": "task",
+        "slug": "alpha",
+        "depends_on": [
+          {
+            "kind": "task",
+            "slug": "beta"
+          }
+        ]
+      },
+      {
+        "kind": "task",
+        "slug": "beta",
+        "depends_on": [
+          {
+            "kind": "task",
+            "slug": "alpha"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "file": "valid/order.json",
     "kind": "order",
     "valid": true,
@@ -115,5 +184,41 @@
     "kind": "order",
     "valid": false,
     "refusal": "unsafe-value"
+  },
+  {
+    "file": "invalid/list-dependency-unsafe-slug.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "unsafe-value"
+  },
+  {
+    "file": "invalid/list-dependency-unknown-key.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "unknown-key"
+  },
+  {
+    "file": "invalid/list-dependency-empty.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "empty-dependencies"
+  },
+  {
+    "file": "invalid/list-dependency-duplicate.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "duplicate-dependency"
+  },
+  {
+    "file": "invalid/list-dependency-self.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "self-dependency"
+  },
+  {
+    "file": "invalid/list-v1-depends-on.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "unknown-key"
   }
 ]

@@ -2,18 +2,26 @@
 
 Layout, all inside the default vault (the `lore vault ls --json` entry whose scope is "default"):
 
-    <vault>/sites/docket/lists/<vault name>.json   one list per vault: {"version": 1, "entries": [...]}
+    <vault>/sites/docket/lists/<vault name>.json   one list per vault: {"version": 1 or 2, "entries": [...]}
     <vault>/sites/docket/vault-order.json          {"version": 1, "order": [vault name, ...]}
     <vault>/.git/docket/                           lock file and staging files (never synced)
 
-An entry is {"kind", "slug"} plus an optional {"workspace": {"group", "slug"}}; its vault is the
-vault the file is named for. Nothing else is stored.
+An entry is {"kind", "slug"} plus an optional {"workspace": {"group", "slug"}} and, in a version 2
+list only, an optional {"depends_on": [{"kind", "slug"}, ...]}: the same-vault entries this one waits
+on, in stored order. A depends_on is never empty, repeats no entry and never names its own entry; a
+ref to an entry that is not in the list, or refs that form a cycle, are still read as stored. Its
+vault is the vault the file is named for. Nothing else is stored.
+
+The version is chosen at write time: a list is written as version 2 exactly when some entry carries a
+dependency, and as version 1 (no depends_on key anywhere) otherwise, so removing the last dependency
+returns the file to version 1. A version 1 file holding a depends_on is refused as an unknown key.
+The vault order file stays at version 1.
 
 Reads are strict. A file is at most 256 KiB, is opened with O_NOFOLLOW (as is every directory
 below the vault root), must be a regular file, and must be UTF-8 JSON with no duplicate keys, no
-NaN or Infinity, no unknown keys, version 1, no duplicate entries and only safe values. A file
+NaN or Infinity, no unknown keys, version 1 or 2 (1 for the order file), no duplicate entries and only safe values. A file
 holding git conflict markers is refused with the file named and the vault to resolve it in. A
-file with a higher version is refused as written by a newer docket and is never rewritten. Reads
+file with a higher version than the format knows is refused as written by a newer docket and is never rewritten. Reads
 take no lock: a write replaces the whole file atomically.
 
 Writes go through one path, `Store.update_list` / `Store.update_order` (`write_*` are the
@@ -52,6 +60,7 @@ from docket.clean import clean
 from docket.errors import DocketError
 
 FORMAT_VERSION = 1
+DEPENDENCY_FORMAT_VERSION = 2
 MAX_FILE_BYTES = 256 * 1024
 DEFAULT_LOCK_DEADLINE = 30.0
 _LOCK_POLL_SECONDS = 0.05
@@ -129,10 +138,14 @@ class Entry:
     kind: str
     slug: str
     workspace: Workspace | None = None
+    depends_on: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         validate_kind(self.kind)
         validate_slug(self.slug)
+        for kind, slug in self.depends_on:
+            validate_kind(kind)
+            validate_slug(slug)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -212,13 +225,33 @@ def _exact_keys(obj: Any, required: set[str], optional: set[str], what: str) -> 
     return obj
 
 
-def _parse_entry(raw: Any) -> Entry:
-    obj = _exact_keys(raw, {"kind", "slug"}, {"workspace"}, "entry")
+def _parse_depends_on(raw: Any, owner: tuple[str, str]) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, list):
+        raise ValueError("depends_on must be an array")
+    if not raw:
+        raise ValueError("depends_on must not be empty")
+    refs = []
+    for item in raw:
+        ref = _exact_keys(item, {"kind", "slug"}, set(), "dependency")
+        refs.append((validate_kind(ref["kind"]), validate_slug(ref["slug"])))
+    if len(set(refs)) != len(refs):
+        raise ValueError("depends_on names the same entry twice")
+    if owner in refs:
+        raise ValueError(f"{owner[0]}/{owner[1]} depends on itself")
+    return tuple(refs)
+
+
+def _parse_entry(raw: Any, version: int) -> Entry:
+    optional = {"workspace", "depends_on"} if version >= DEPENDENCY_FORMAT_VERSION else {"workspace"}
+    obj = _exact_keys(raw, {"kind", "slug"}, optional, "entry")
+    depends_on: tuple[tuple[str, str], ...] = ()
+    if "depends_on" in obj:
+        depends_on = _parse_depends_on(obj["depends_on"], (obj["kind"], obj["slug"]))
     workspace = None
     if "workspace" in obj:
         ws = _exact_keys(obj["workspace"], {"group", "slug"}, set(), "workspace")
         workspace = Workspace(ws["group"], ws["slug"])
-    return Entry(obj["kind"], obj["slug"], workspace)
+    return Entry(obj["kind"], obj["slug"], workspace, depends_on)
 
 
 def _parse_list(doc: dict[str, Any]) -> DocketList:
@@ -226,7 +259,7 @@ def _parse_list(doc: dict[str, Any]) -> DocketList:
     entries_raw = doc["entries"]
     if not isinstance(entries_raw, list):
         raise ValueError("entries must be an array")
-    entries = tuple(_parse_entry(e) for e in entries_raw)
+    entries = tuple(_parse_entry(e, doc["version"]) for e in entries_raw)
     keys = [e.key for e in entries]
     if len(set(keys)) != len(keys):
         raise ValueError("duplicate entries")
@@ -249,11 +282,14 @@ def entry_doc(entry: Entry) -> dict[str, Any]:
     doc: dict[str, Any] = {"kind": entry.kind, "slug": entry.slug}
     if entry.workspace is not None:
         doc["workspace"] = {"group": entry.workspace.group, "slug": entry.workspace.slug}
+    if entry.depends_on:
+        doc["depends_on"] = [{"kind": kind, "slug": slug} for kind, slug in entry.depends_on]
     return doc
 
 
 def _serialize_list(lst: DocketList) -> dict[str, Any]:
-    return {"version": FORMAT_VERSION, "entries": [entry_doc(e) for e in lst.entries]}
+    version = DEPENDENCY_FORMAT_VERSION if any(e.depends_on for e in lst.entries) else FORMAT_VERSION
+    return {"version": version, "entries": [entry_doc(e) for e in lst.entries]}
 
 
 class Store:
@@ -408,7 +444,7 @@ class Store:
             raise UnreadableListError(f"{path} is larger than 256 KiB; refusing to read it")
         return data, path
 
-    def _decode(self, data: bytes, path: Path) -> dict[str, Any]:
+    def _decode(self, data: bytes, path: Path, latest: int) -> dict[str, Any]:
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -427,12 +463,12 @@ class Store:
         if not isinstance(doc, dict):
             raise UnreadableListError(f"{path} must hold a JSON object")
         version = doc.get("version")
-        if isinstance(version, int) and not isinstance(version, bool) and version > FORMAT_VERSION:
+        if isinstance(version, int) and not isinstance(version, bool) and version > latest:
             raise NewerVersionError(
                 f"{path} was written by a newer docket (format version {version}); update trailhead. "
                 "It will not be rewritten."
             )
-        if isinstance(version, bool) or version != FORMAT_VERSION:
+        if isinstance(version, bool) or version not in range(FORMAT_VERSION, latest + 1):
             raise UnreadableListError(f"{path} has an unsupported version {version!r}; expected {FORMAT_VERSION}")
         return doc
 
@@ -442,7 +478,7 @@ class Store:
         data, path = self._read_file(("sites", "docket", "lists"), f"{vault}.json")
         if data is None:
             return DocketList(())
-        doc = self._decode(data, path)
+        doc = self._decode(data, path, DEPENDENCY_FORMAT_VERSION)
         try:
             return _parse_list(doc)
         except (ValueError, UnsafeNameError) as exc:
@@ -453,7 +489,7 @@ class Store:
         data, path = self._read_file(("sites", "docket"), "vault-order.json")
         if data is None:
             return ()
-        doc = self._decode(data, path)
+        doc = self._decode(data, path, FORMAT_VERSION)
         try:
             return _parse_order(doc)
         except (ValueError, UnsafeNameError) as exc:
