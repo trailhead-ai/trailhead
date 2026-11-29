@@ -41,13 +41,15 @@ match raises ``PathIntegrationError`` instead of emitting unsafe output.
 
 from __future__ import annotations
 
+import grp
 import hashlib
 import os
+import pwd
 import re
 import shutil
 import stat
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -84,6 +86,12 @@ class PathIntegrationError(Exception):
     """Raised when the shim directory cannot be created/written, or when a
     value destined for interpolation into eval'd shellenv output contains a
     shell metacharacter that would make the output unsafe to eval."""
+
+
+class PinnedCodeRefused(PathIntegrationError):
+    """A shim that runs outside the sandbox was refused because code it would run could be changed by
+    someone other than the operator (``check_pinned_code``). Only that shim is affected: the caller may
+    build the others without it."""
 
 
 class ShimDenylistError(Exception):
@@ -199,6 +207,7 @@ def create_shims(
     pinned_options: dict[str, PinnedShimOptions] | None = None,
     sandbox_write_roots: Iterable[Path] | None = None,
     euid: int | None = None,
+    group_members: GroupLookup | None = None,
 ) -> ShimDirResult:
     """Create the trailhead-managed shim directory, one wrapper per tool.
 
@@ -223,6 +232,8 @@ def create_shims(
                         ``session_write_roots`` for *env*.
         euid:           The user whose ownership is trusted besides root (the process's
                         effective user by default).
+        group_members:  Reads a group's accounts, for a pinned folder or file writable
+                        by its group (``read_group_members`` by default).
 
     Raises:
         ShimDenylistError:    If any name matches the system-binary denylist.
@@ -244,7 +255,7 @@ def create_shims(
             try:
                 check_pinned_code(
                     name, Path(trailhead_root), script, Path(os.path.realpath(sys.executable)),
-                    write_roots=roots, euid=euid,
+                    write_roots=roots, euid=euid, group_members=group_members,
                 )
             except PathIntegrationError as exc:
                 removed = _remove_refused_pinned_shims(shim_dir, pinned_scripts, pinned_options)
@@ -334,6 +345,47 @@ def _group_or_world_writable(info: os.stat_result) -> bool:
     return bool(info.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
 
 
+GroupLookup = Callable[[int], "tuple[str, list[tuple[str, int]]]"]
+"""A group id -> the group's name and its members as ``(account, uid)`` pairs; raises ``KeyError`` or
+``OSError`` when they cannot be read."""
+
+
+def read_group_members(gid: int) -> tuple[str, list[tuple[str, int]]]:
+    """The group *gid*'s name and every account in it: those it lists by name, and those whose primary group it
+    is. Raises ``KeyError`` when the group, or an account it lists, does not resolve."""
+    group = grp.getgrgid(gid)
+    members = {name: pwd.getpwnam(name).pw_uid for name in group.gr_mem}
+    for account in pwd.getpwall():
+        if account.pw_gid == gid:
+            members[account.pw_name] = account.pw_uid
+    return group.gr_name, sorted(members.items())
+
+
+def _first_ordinary_uid(platform: str = sys.platform) -> int:
+    """The lowest uid an ordinary (human) account gets: below it are the accounts the operating system runs its
+    own services as (macOS: under 500, such as ``_mbsetupuser``; elsewhere: under 1000)."""
+    return 500 if platform == "darwin" else 1000
+
+
+def _trusted_account(uid: int, euid: int) -> bool:
+    """Root, whoever owns ``/``, the trusted user, or an operating-system service account: none of them is a
+    person who could put code in front of the operator that root could not already."""
+    return uid in (0, os.stat("/").st_uid, euid) or 0 < uid < _first_ordinary_uid()
+
+
+def _group_write_refusal(info: os.stat_result, euid: int, lookup: GroupLookup) -> str | None:
+    """Why a folder or file writable by its group cannot be trusted, or ``None`` when every account in that
+    group is a trusted one."""
+    try:
+        name, members = lookup(info.st_gid)
+    except (KeyError, OSError):
+        return f"is writable by group {info.st_gid}, whose members cannot be read"
+    others = [account for account, uid in members if not _trusted_account(uid, euid)]
+    if others:
+        return f"is writable by group {name}, which also holds {', '.join(others)}"
+    return None
+
+
 def resolve_eval_runner(env: dict[str, str], *, euid: int | None = None) -> Path:
     """The absolute path of the eval runner as ``PATH`` in *env* finds it, links left unresolved.
 
@@ -381,14 +433,18 @@ def resolve_eval_runner(env: dict[str, str], *, euid: int | None = None) -> Path
     return pinned
 
 
-def _untrusted_because(path: Path, write_roots: tuple[Path, ...], euid: int) -> str | None:
+def _untrusted_because(
+    path: Path, write_roots: tuple[Path, ...], euid: int, lookup: GroupLookup = read_group_members
+) -> str | None:
     """Why *path* cannot be trusted as code that runs outside the sandbox, or ``None``.
 
     The rules ``resolve_eval_runner`` holds a runner to, plus the sandbox's: not under a folder
     the sandbox may write, owned by root or the operator (a link by its own owner, and its target
-    by its), and not writable by group or others. A sticky folder others can write (system temp)
-    is let through here only, since its entries cannot be replaced by anyone else; the write roots
-    still refuse it where a session can write it.
+    by its), and not writable by others. Writable by its group is trusted only when every account in
+    that group is root, the operator or an operating-system service account (*lookup* reads the
+    group), since only another person in the group could replace it. A sticky folder others can
+    write (system temp) is let through here only, since its entries cannot be replaced by anyone
+    else; the write roots still refuse it where a session can write it.
     """
     resolved = Path(os.path.realpath(path))
     for root in write_roots:
@@ -402,9 +458,12 @@ def _untrusted_because(path: Path, write_roots: tuple[Path, ...], euid: int) -> 
         return f"cannot be inspected ({exc.strerror or exc})"
     if _other_owner(info, euid):
         return "is owned by another user"
-    sticky_folder = stat.S_ISDIR(info.st_mode) and bool(info.st_mode & stat.S_ISVTX)
-    if _group_or_world_writable(info) and not sticky_folder:
-        return "is writable by group or others"
+    if stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX:
+        return None
+    if info.st_mode & stat.S_IWOTH:
+        return "is writable by others"
+    if info.st_mode & stat.S_IWGRP:
+        return _group_write_refusal(info, euid, lookup)
     return None
 
 
@@ -416,15 +475,18 @@ def check_pinned_code(
     *,
     write_roots: Iterable[Path],
     euid: int | None = None,
+    group_members: GroupLookup | None = None,
 ) -> None:
-    """Refuse (``PathIntegrationError`` naming the path) to pin shim *name* to code a session could change.
+    """Refuse (``PinnedCodeRefused`` naming the path) to pin shim *name* to code a session could change.
 
     Checked: the repository *root*, every folder on the way to it and to *script* (as written and
     where they resolve), every file and folder of the ``trailhead`` package under *root* (what the
     script imports), *script*, and *interpreter* with every folder on the way to it. Each must pass
-    ``_untrusted_because`` against *write_roots*, the folders the sandbox may write.
+    ``_untrusted_because`` against *write_roots*, the folders the sandbox may write; *group_members*
+    reads a group's accounts (``read_group_members`` by default).
     """
     euid = os.geteuid() if euid is None else euid
+    lookup = read_group_members if group_members is None else group_members
     roots = tuple(Path(os.path.realpath(r)) for r in write_roots)
     seen: set[Path] = set()
 
@@ -432,9 +494,9 @@ def check_pinned_code(
         if path in seen:
             return
         seen.add(path)
-        why = _untrusted_because(path, roots, euid)
+        why = _untrusted_because(path, roots, euid, lookup)
         if why is not None:
-            raise PathIntegrationError(f"refused to build the {name} shim: {path} {why}")
+            raise PinnedCodeRefused(f"refused to build the {name} shim: {path} {why}")
 
     def check_chain(path: Path, *, as_written: bool) -> None:
         forms = [Path(os.path.abspath(path)), Path(os.path.realpath(path))] if as_written else [

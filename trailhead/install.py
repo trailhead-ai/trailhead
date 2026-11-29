@@ -43,7 +43,7 @@ imported at module level so tests can patch them.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import json
 import os
 import sys
@@ -70,7 +70,9 @@ from trailhead.install_config import (
 )
 from trailhead.pathint import (
     EVAL_SHIM_EXTRA_ENV,
+    GroupLookup,
     PathIntegrationError,
+    PinnedCodeRefused,
     PinnedShimOptions,
     create_shims,
     repo_root,
@@ -148,6 +150,8 @@ def build_cli_shims(
     outpost_enabled: bool = False,
     sandbox_write_roots: Iterable[Path] | None = None,
     euid: int | None = None,
+    group_members: GroupLookup | None = None,
+    on_refused_pin: Callable[[PinnedCodeRefused], None] | None = None,
 ) -> Path | None:
     """Build the CLI shim dir for *cli_tools* plus ``bin/trailhead`` and ``bin/ranger``
     (plus, when *outpost_enabled*, the ``outpost-gateway``, ``trailhead-gateway-register`` and
@@ -167,8 +171,12 @@ def build_cli_shims(
     naming the path) when the repository root, a folder on the way to it, a file of the ``trailhead`` package,
     the script or the interpreter is under a folder the sandbox may write (*sandbox_write_roots*, by default
     ``launch_profile.session_write_roots``), owned by someone else (*euid* is the trusted user), or writable by
-    group or others. They fix ``HOME`` and the state-folder variables *env* sets, instead of passing the
-    caller's through.
+    group or others (writable by a group is accepted when every account in it is root, the operator or an
+    operating-system service account; *group_members* reads a group). They fix ``HOME`` and the state-folder
+    variables *env* sets, instead of passing the caller's through.
+
+    With *on_refused_pin*, a refused gateway shim is handed to it and every other shim is still built, so a
+    refusal costs only the shims it is about; without it the refusal is raised and nothing is built.
     """
     if not cli_tools:
         return None
@@ -204,10 +212,24 @@ def build_cli_shims(
                     "PORTAGE_EVAL_SHIM": str(resolve_shim_dir(env=env) / "portage-eval"),
                 },
             )
-    return create_shims(
-        _with_own_binaries(cli_tools, root), str(shim_root), env=env, pinned_scripts=pinned,
-        pinned_options=options, sandbox_write_roots=sandbox_write_roots, euid=euid,
-    ).shim_dir
+    def build(scripts: dict[str, Path]) -> Path:
+        return create_shims(
+            _with_own_binaries(cli_tools, root), str(shim_root), env=env, pinned_scripts=scripts,
+            pinned_options=options, sandbox_write_roots=sandbox_write_roots, euid=euid, group_members=group_members,
+        ).shim_dir
+
+    try:
+        return build(pinned)
+    except PinnedCodeRefused as exc:
+        if on_refused_pin is None:
+            raise
+        on_refused_pin(exc)
+        return build({name: script for name, script in pinned.items() if not options[name].pin_code})
+
+
+def warn_refused_pin(exc: PinnedCodeRefused) -> None:
+    """Report a refused gateway shim as a warning: the other CLIs were still shimmed."""
+    print(f"trailhead: {exc}; every other CLI was shimmed", file=sys.stderr)
 
 
 def install_user_rulesets(
@@ -477,7 +499,9 @@ def run_install(
     shim_build_failed = False
     if cli_tools:
         try:
-            shim_dir = build_cli_shims(cli_tools, env=_env, outpost_enabled=outpost_enabled(cfg))
+            shim_dir = build_cli_shims(
+                cli_tools, env=_env, outpost_enabled=outpost_enabled(cfg), on_refused_pin=warn_refused_pin
+            )
         except Exception as exc:
             # M1: a shim-dir failure is a warning — wiring succeeded.
             shim_build_failed = True

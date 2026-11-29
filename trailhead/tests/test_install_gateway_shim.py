@@ -22,6 +22,11 @@ def _env(tmp_path: Path) -> dict[str, str]:
     return {"HOME": str(tmp_path / "home"), "XDG_STATE_HOME": str(tmp_path / "state")}
 
 
+def _shared_group(gid):
+    """A group that also holds an ordinary account other than the operator."""
+    return ("staff", [("operator", os.geteuid()), ("colleague", 60001)])
+
+
 def _tools() -> dict[str, Path]:
     return resolve_cli_tools({"camp": True, "lore": True, "portage": True})
 
@@ -378,7 +383,7 @@ class TestInstallRefusesAnUntrustedPin:
         target.chmod(target.stat().st_mode | 0o020)
         env = _env(tmp_path)
         with pytest.raises(PathIntegrationError, match=str(target)):
-            build_gateway_shims(_tools(), env=env, checkout=trusted_checkout)
+            build_gateway_shims(_tools(), env=env, checkout=trusted_checkout, group_members=_shared_group)
         assert _no_gateway_shims(env)
 
     def test_a_world_writable_checkout_root_is_refused_naming_it(self, trusted_checkout, tmp_path):
@@ -396,7 +401,7 @@ class TestInstallRefusesAnUntrustedPin:
         parent.chmod(0o775)
         env = _env(tmp_path)
         with pytest.raises(PathIntegrationError, match=str(parent)):
-            build_gateway_shims(_tools(), env=env, checkout=checkout)
+            build_gateway_shims(_tools(), env=env, checkout=checkout, group_members=_shared_group)
 
     def test_a_checkout_the_operator_does_not_own_is_refused_naming_the_path(self, trusted_checkout, tmp_path):
         env = _env(tmp_path)
@@ -614,3 +619,78 @@ class TestInstalledShimOnItsOwnState:
         assert proc.returncode == 0, proc.stderr
         assert (state / "gateway" / "register.log").read_text().split()[2] == "no_harness"
         assert list(planted.rglob("*")) == []
+
+
+class TestGroupWritableFolders:
+    """A folder writable by its group is trusted when everyone in that group is already trusted: root, the
+    operator, and the accounts the operating system runs its own services as. Homebrew's own folders are
+    writable by `admin`, which on a one-person Mac holds root, the operator and a setup service account."""
+
+    @staticmethod
+    def _shared_checkout(tmp_path):
+        from trailhead.tests._trusted_checkout import make_trusted_checkout
+
+        parent = tmp_path / "shared"
+        parent.mkdir()
+        checkout = make_trusted_checkout(parent / "checkout")
+        parent.chmod(0o775)
+        return parent, checkout
+
+    def test_a_group_of_root_the_operator_and_a_system_account_is_trusted_and_the_shims_are_written(self, tmp_path):
+        _, checkout = self._shared_checkout(tmp_path)
+        env = _env(tmp_path)
+        members = [("root", 0), ("operator", os.geteuid()), ("_mbsetupuser", 248)]
+        build_gateway_shims(_tools(), env=env, checkout=checkout, group_members=lambda gid: ("admin", members))
+        assert all((resolve_shim_dir(env=env) / name).exists() for name in _shim_names())
+
+    def test_a_group_holding_another_ordinary_account_is_refused_naming_the_folder_the_group_and_the_account(
+        self, tmp_path
+    ):
+        parent, checkout = self._shared_checkout(tmp_path)
+        env = _env(tmp_path)
+        members = [("root", 0), ("operator", os.geteuid()), ("colleague", 60001)]
+        expected = rf"{parent} is writable by group admin, which also holds colleague"
+        with pytest.raises(PathIntegrationError, match=expected):
+            build_gateway_shims(_tools(), env=env, checkout=checkout, group_members=lambda gid: ("admin", members))
+        assert _no_gateway_shims(env)
+
+    def test_a_group_whose_members_cannot_be_read_is_refused(self, tmp_path):
+        parent, checkout = self._shared_checkout(tmp_path)
+        env = _env(tmp_path)
+
+        def unreadable(gid):
+            raise KeyError(gid)
+
+        expected = rf"{parent} is writable by group .* whose members cannot be read"
+        with pytest.raises(PathIntegrationError, match=expected):
+            build_gateway_shims(_tools(), env=env, checkout=checkout, group_members=unreadable)
+        assert _no_gateway_shims(env)
+
+    def test_a_world_writable_folder_is_refused_even_when_its_group_is_trusted(self, tmp_path):
+        parent, checkout = self._shared_checkout(tmp_path)
+        parent.chmod(0o777)
+        env = _env(tmp_path)
+        with pytest.raises(PathIntegrationError, match=rf"{parent} is writable by others"):
+            build_gateway_shims(
+                _tools(), env=env, checkout=checkout, group_members=lambda gid: ("admin", [("operator", os.geteuid())])
+            )
+
+    def test_the_real_lookup_lists_the_operator_in_their_own_primary_group(self):
+        from trailhead.pathint import read_group_members
+
+        _, members = read_group_members(os.getgid())
+        assert os.getuid() in [uid for _, uid in members]
+
+
+class TestARefusedPinSparesTheOtherShims:
+    def test_with_a_handler_the_refusal_is_reported_and_every_other_shim_is_built(self, trusted_checkout, tmp_path):
+        env = _env(tmp_path)
+        refusals = []
+        build_gateway_shims(
+            _tools(), env=env, checkout=trusted_checkout, sandbox_write_roots=[tmp_path], on_refused_pin=refusals.append
+        )
+        shim_dir = resolve_shim_dir(env=env)
+        assert [str(trusted_checkout) in str(r) for r in refusals] == [True]
+        assert _no_gateway_shims(env)
+        assert all((shim_dir / name).exists() for name in ("camp", "lore", "portage", "trailhead", "ranger"))
+

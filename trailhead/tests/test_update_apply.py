@@ -1599,3 +1599,19 @@ class TestUpdateRebuildsTheCliShims:
         assert "disk full" in err and "trailhead install" in err
         assert not any(_git_sub(c) == "reset" for c in calls)
         assert read_stamp(env=env)["sha"] == _NEW_SHA
+
+
+class TestRebuildShimsAfterARefusedPin:
+    def test_a_refused_gateway_pin_is_reported_and_the_rebuild_still_succeeds(self, capsys):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from trailhead import update
+        from trailhead.pathint import PinnedCodeRefused, ShimDirResult
+
+        cfg = SimpleNamespace(cli_flags={"camp": True}, harnesses=[])
+        built = ShimDirResult(shim_dir=Path("/b"), shims={})
+        refusal = PinnedCodeRefused("refused to build the outpost-gateway shim: /x")
+        with patch("trailhead.install.create_shims", side_effect=[refusal, built]):
+            assert update._rebuild_shims(cfg, env={}) is True
+        assert "refused to build the outpost-gateway shim: /x" in capsys.readouterr().err
