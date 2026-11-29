@@ -1,7 +1,7 @@
 """`python -m camp.env.relay`: the same-machine stand-in for an ssh forward.
 
-The relay runs as a real subprocess against real loopback upstreams on free high ports. Nothing
-here binds a real standard port.
+The relay runs as a real subprocess against real loopback upstreams, and listens on ports drawn
+from below the ephemeral range. Nothing here binds a real standard port.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ sys.path.insert(0, str(PACKAGE_ROOT))
 
 from camp.env import relay as relay_module  # noqa: E402
 
-from .env_ssh_stub import free_ports  # noqa: E402
+from .env_ssh_stub import quiet_ports  # noqa: E402
 
 
 def can_bind(port: int) -> bool:
@@ -131,7 +131,7 @@ def launch_one_port(procs, port):
 def await_ready(procs, proc, port, attempts=5):
     """Wait for ``proc`` (a one-port relay on ``port``) to say ready; return the relay that did.
 
-    A port from ``free_ports`` is only free until it is closed, so with many relays and test
+    A port from ``quiet_ports`` is only free until something binds it, so with many relays and test
     workers starting together another process can take it first. The relay then exits 1 with
     ``port <n>: ...`` on stderr: a collision, so it is replaced by a relay on a fresh port.
     Any other early exit still fails the caller.
@@ -141,7 +141,7 @@ def await_ready(procs, proc, port, attempts=5):
             return proc
         err = proc.stderr.read().decode()
         assert proc.wait() == 1 and err.startswith(f"port {port}:") and "in use" in err, err
-        port = free_ports(1)[0]
+        port = quiet_ports(1)[0]
         proc = launch_one_port(procs, port)
     raise AssertionError(f"{attempts} ports in a row were taken before the relay could bind them")
 
@@ -175,14 +175,14 @@ def closed_without_reply(port: int, payload: bytes) -> bool:
 
 def test_bytes_to_a_standard_port_reach_its_upstream_and_the_reply_returns(procs, upstreams):
     (up,) = upstreams(1)
-    (port,) = free_ports(1)
+    (port,) = quiet_ports(1)
     start(procs, [(port, up.port)])
     assert request(port, b"hello") == b"u0:hello"
 
 
 def test_two_ports_in_one_relay_each_reach_their_own_upstream(procs, upstreams):
     a, b = upstreams(2)
-    pa, pb = free_ports(2)
+    pa, pb = quiet_ports(2)
     start(procs, [(pa, a.port), (pb, b.port)])
     assert request(pa, b"x") == b"u0:x"
     assert request(pb, b"y") == b"u1:y"
@@ -190,7 +190,7 @@ def test_two_ports_in_one_relay_each_reach_their_own_upstream(procs, upstreams):
 
 def test_ready_is_printed_only_after_every_port_is_bound(procs, upstreams):
     a, b = upstreams(2)
-    pa, pb = free_ports(2)
+    pa, pb = quiet_ports(2)
     proc = launch(procs, argv_for([(pa, a.port), (pb, b.port)]))
     assert proc.stdout.readline() == b"ready\n"
     for port in (pa, pb):
@@ -200,7 +200,7 @@ def test_ready_is_printed_only_after_every_port_is_bound(procs, upstreams):
 
 def test_one_standard_port_already_held_fails_naming_it_and_frees_the_other(procs, upstreams):
     a, b = upstreams(2)
-    pa, pb = free_ports(2)
+    pa, pb = quiet_ports(2)
     holder = socket.socket()
     holder.bind(("127.0.0.1", pb))
     holder.listen(1)
@@ -242,7 +242,7 @@ def signals_restored():
 
 def test_a_failed_bind_releases_the_ports_already_held_in_the_same_process(upstreams, signals_restored):
     (up,) = upstreams(1)
-    first, second = free_ports(2)
+    first, second = quiet_ports(2)
     holder = socket.socket()
     holder.bind(("127.0.0.1", second))
     holder.listen(1)
@@ -257,7 +257,7 @@ def test_a_failed_bind_releases_the_ports_already_held_in_the_same_process(upstr
 
 def test_every_listener_is_bound_to_loopback_only(upstreams, signals_restored):
     (up,) = upstreams(1)
-    (port,) = free_ports(1)
+    (port,) = quiet_ports(1)
     held = relay_module.Relay([(port, up.port)], 4)
     try:
         assert held.bind() is None
@@ -290,7 +290,7 @@ def test_stop_closes_every_tracked_connection(signals_restored):
 )
 def test_a_malformed_argv_exits_2_with_usage_and_binds_nothing(procs, upstreams, kwargs):
     (up,) = upstreams(1)
-    (port,) = free_ports(1)
+    (port,) = quiet_ports(1)
     proc = launch(procs, argv_for([(port, up.port)], **kwargs))
     assert proc.wait(timeout=10) == 2
     assert b"usage" in proc.stderr.read()
@@ -332,7 +332,7 @@ def test_the_exported_port_rule_accepts_exactly_1024_to_65535(port, allowed):
 
 
 def test_an_unreachable_upstream_closes_each_client_and_the_relay_keeps_serving(procs):
-    port, dead = free_ports(2)
+    port, dead = quiet_ports(2)
     proc = start(procs, [(port, dead)])
     assert closed_without_reply(port, b"nobody home")
     assert closed_without_reply(port, b"again")
@@ -341,8 +341,8 @@ def test_an_unreachable_upstream_closes_each_client_and_the_relay_keeps_serving(
 
 def test_the_relay_serves_a_live_upstream_after_an_unreachable_one_failed(procs, upstreams):
     (up,) = upstreams(1)
-    good, bad = free_ports(2)
-    dead = free_ports(1)[0]
+    good, bad = quiet_ports(2)
+    dead = quiet_ports(1)[0]
     start(procs, [(good, up.port), (bad, dead)])
     assert closed_without_reply(bad, b"x")
     assert request(good, b"ok") == b"u0:ok"
@@ -351,7 +351,7 @@ def test_the_relay_serves_a_live_upstream_after_an_unreachable_one_failed(procs,
 @pytest.mark.parametrize("which", [signal.SIGTERM, signal.SIGINT])
 def test_a_signal_exits_0_within_2s_and_frees_every_port(procs, upstreams, which):
     a, b = upstreams(2)
-    pa, pb = free_ports(2)
+    pa, pb = quiet_ports(2)
     proc = start(procs, [(pa, a.port), (pb, b.port)])
     proc.send_signal(which)
     started = time.monotonic()
@@ -404,7 +404,7 @@ def test_a_sigterm_sent_the_moment_ready_is_read_never_goes_unheard(procs):
     deaf: list[int] = []
     sent = 0
     for _ in range(batches):
-        ports = free_ports(batch)
+        ports = quiet_ports(batch)
         group = [(launch_one_port(procs, port), port) for port in ports]
         signalled = []
         for proc, port in group:
@@ -424,7 +424,7 @@ def test_a_sigterm_sent_the_moment_ready_is_read_never_goes_unheard(procs):
 
 def test_a_signal_closes_an_open_relayed_connection(procs, upstreams):
     (up,) = upstreams(1)
-    (port,) = free_ports(1)
+    (port,) = quiet_ports(1)
     proc = start(procs, [(port, up.port)])
     client = socket.create_connection(("127.0.0.1", port), timeout=5)
     try:
@@ -442,7 +442,7 @@ def test_a_signal_closes_an_open_relayed_connection(procs, upstreams):
 
 def test_closing_the_parents_read_end_of_stdout_does_not_kill_the_relay(procs, upstreams):
     (up,) = upstreams(1)
-    (port,) = free_ports(1)
+    (port,) = quiet_ports(1)
     proc = start(procs, [(port, up.port)])
     proc.stdout.close()
     proc.stderr.close()
@@ -454,7 +454,7 @@ def test_closing_the_parents_read_end_of_stdout_does_not_kill_the_relay(procs, u
 @pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="needs /proc/<pid>/fd to read a process's descriptors")
 def test_after_ready_descriptors_0_1_and_2_point_at_dev_null(procs, upstreams):
     (up,) = upstreams(1)
-    (port,) = free_ports(1)
+    (port,) = quiet_ports(1)
     proc = start(procs, [(port, up.port)])
     deadline = time.monotonic() + 2
     for fd in (0, 1, 2):
@@ -466,7 +466,7 @@ def test_after_ready_descriptors_0_1_and_2_point_at_dev_null(procs, upstreams):
 
 def test_at_the_cap_a_waiting_connection_is_served_when_one_ends(procs, upstreams):
     (up,) = upstreams(1)
-    (port,) = free_ports(1)
+    (port,) = quiet_ports(1)
     cap = 3
     start(procs, [(port, up.port)], env_extra={relay_module.MAX_CONNECTIONS_ENV: str(cap)})
     held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(cap)]

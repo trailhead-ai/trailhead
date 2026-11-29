@@ -42,7 +42,7 @@ from pathlib import Path
 
 import pytest
 
-from .env_ssh_stub import AttachRig, ask, attached_rig, free_ports, local_rig, port_is_free, wait_for
+from .env_ssh_stub import AttachRig, ask, attached_rig, local_rig, port_is_free, quiet_ports, wait_for
 
 _PLUGIN_DIR = Path(__file__).resolve().parents[1] / "plugins" / "camp"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -342,7 +342,7 @@ def test_status_and_detach_take_no_argument(rig: AttachRig, verb: str) -> None:
 def start_lookalike(rig: AttachRig, procs: list, kind: str) -> subprocess.Popen:
     """A process that is not an attachment of this namespace: another namespace's forward, a
     non-ssh command that carries every ssh forward word including the tag, or an ssh without -N."""
-    standard, published = free_ports(2)
+    standard, published = quiet_ports(2)
     forward = f"127.0.0.1:{standard}:127.0.0.1:{published}"
     sleeper = "__import__('time').sleep(600)"
     if kind == "other-namespace":
@@ -759,7 +759,7 @@ def test_a_forward_over_a_silent_link_exits_on_its_keep_alive_and_frees_every_po
     flag = tmp_path / "silent"
     log = tmp_path / "ssh.log"
     tag = "camp-env-t" + tmp_path.name.replace("_", "").replace("-", "")[-8:] + ":silentlink:perseus/levr/main"
-    ports = free_ports(4)
+    ports = quiet_ports(4)
     links = [(ports[0], ports[2]), (ports[1], ports[3])]
     argv = local_forward_argv(Host(ssh=dest, camp_bin="camp"), links, tag, 10.0)
     proxy = f"ProxyCommand={shlex.quote(sys.executable)} {shlex.quote(str(relay))} %h %p {shlex.quote(str(flag))}"
