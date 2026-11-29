@@ -184,8 +184,8 @@ BEFORE = [
     ("before an entry it waits on through a chain: after it, raising the rest",
      ["m>w1", "x", "w2", "w1>w2"], (), "w2", ["x", "w2", "w1", "m"], ["w1"], True),
     ("a finished anchor it waits on does not hold it", ["m>w", "a", "w"], ("w",), "w", ["a", "m", "w"], [], False),
-    ("an entry that waits on it, above the new place, is sunk below it",
-     ["p>m", "a", "m"], (), "a", ["m", "p", "a"], ["p"], False),
+    ("an entry that waits on it, above the new place, sinks to just below the anchor",
+     ["p>m", "a", "m"], (), "a", ["m", "a", "p"], ["p"], False),
 ]
 
 
@@ -389,10 +389,11 @@ def test_the_asked_entry_keeps_its_asked_place_and_unlinked_entries_keep_their_o
             checked += 1
         before = ranking.place_before(entries, unfinished, m, a)
         after = ranking.place_after(entries, unfinished, m, a)
-        free = not oracle_waits(entries, m) and not any(m in oracle_waits(entries, k) for k in keys)
-        if before.reason is None and free:
+        anchor_waits_on_m = m in unfinished and m in oracle_waits(entries, a)
+        if before.reason is None and not anchor_waits_on_m:
             i = list(before.order).index(m)
             assert before.order[i + 1] == a
+        free = not oracle_waits(entries, m) and not any(m in oracle_waits(entries, k) for k in keys)
         if after.reason is None and free:
             i = list(after.order).index(m)
             assert after.order[i - 1] == a

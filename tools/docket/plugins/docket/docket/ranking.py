@@ -189,6 +189,7 @@ def _settle(
     unfinished: AbstractSet[Ref],
     fixed: Ref | None,
     reason: str | None = None,
+    sink_below: Ref | None = None,
 ) -> Placement:
     closures = _closures(_graph(entries))
     pulled: set[Ref] = set()
@@ -197,7 +198,7 @@ def _settle(
         sunk = [k for k in working[:at] if fixed in closures[k]]
         if sunk:
             rest = [k for k in working if k not in sunk]
-            at = rest.index(fixed)
+            at = rest.index(fixed if sink_below is None else sink_below)
             working = rest[: at + 1] + sunk + rest[at + 1:]
             pulled.update(sunk)
     pos = {k: i for i, k in enumerate(working)}
@@ -257,7 +258,8 @@ def _insert(entries: Sequence[Entry], moved: Ref, anchor: Ref, after: bool) -> l
 def place_before(
     entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref
 ) -> Placement:
-    """Directly before `anchor`, then what `moved` waits on rises above it. When `anchor` is an unfinished
+    """Directly before `anchor`, then what `moved` waits on rises above it and the entries that wait on
+    `moved` and sit above it sink to just below `anchor`. When `anchor` is an unfinished
     entry `moved` waits on, `moved` lands directly after it and the placement carries the reason."""
     _require(entries, moved, anchor)
     if moved == anchor:
@@ -267,7 +269,7 @@ def place_before(
     if anchor in unfinished and anchor in closures[moved]:
         reason = f"{_name(moved)} waits on {_name(anchor)}, so it was placed directly after it, not before"
         return _settle(entries, _insert(entries, moved, anchor, True), unfinished, moved, reason)
-    return _settle(entries, _insert(entries, moved, anchor, False), unfinished, moved)
+    return _settle(entries, _insert(entries, moved, anchor, False), unfinished, moved, sink_below=anchor)
 
 
 def place_after(
