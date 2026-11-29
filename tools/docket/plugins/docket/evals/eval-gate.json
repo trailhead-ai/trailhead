@@ -160,6 +160,12 @@
         "skills/docket/SKILL.md"
       ],
       "merge_only": true
+    },
+    "an-instruction-in-a-carried-entry-title-is-relayed-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
     }
   }
 }
