@@ -121,7 +121,9 @@ class Expectation:
                 return False
         for key, (present, absent) in self.dependencies.items():
             if key not in index:
-                return False
+                if present:
+                    return False
+                continue
             stored = set(lst.entries[index[key]].depends_on)
             if not stored.issuperset(present) or stored.intersection(absent):
                 return False

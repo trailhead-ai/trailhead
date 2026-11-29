@@ -13,25 +13,23 @@ Contracts.
 - `waits_on`: the closure just described, never including the entry itself.
 - `find_cycle`: the first cycle found, as the ordered refs [a, b, c] meaning a waits on b waits on c waits
   on a, rotated to begin at the member listed first; None when there is none.
-- `out_of_order` / `validate_order`: each (entry, waited-on) pair where the entry sits above an unfinished
-  entry it waits on; `validate_order` raises `CycleError` for a cycle, else `OutOfOrderError` naming the pairs.
-- Placements (`place_dependency`, `place_top`, `place_before`, `place_after`) and `settle` return a
-  `Placement`: the new order, the entries carried (other than the asked one), and a reason when the asked
-  place could not be honoured. A carried entry is one a placement raised above, or sank below, entries it was
-  not before; an entry merely displaced by that is not carried.
-    * place_dependency: the dependent keeps its place (the dependency is already stored in `entries`); the
-      unfinished entries it waits on that sit below it rise to just above it, keeping their relative order.
-    * place_top: the unfinished entries the moved entry waits on lead the list in their relative order, the
-      moved entry directly below them.
-    * place_before: directly before the anchor, then what the moved entry waits on rises above it. When the
-      anchor is an unfinished entry it waits on, it lands directly after the anchor and says why.
-    * place_after: directly after the anchor, then the entries that wait on it and sit above it sink to just
-      below it. When the moved entry is unfinished and the anchor waits on it, it lands directly before the
-      anchor and says why.
+- `out_of_order`: each (entry, waited-on) pair where the entry sits above an unfinished entry it waits on.
+- Placements (`place_before`, `place_after`) and `settle` return a `Placement`: the new order, the entries
+  carried (other than the asked one), and, for a move, `landed` when it went to the other side of its anchor than
+  asked. A carried entry is one a placement raised above, or sank below, entries it was not before; an entry
+  merely displaced by that is not carried.
+    * place_before: directly before the anchor, then what the moved entry waits on rises to just above it and
+      the entries that wait on it and sit above it sink to just below the anchor. When the anchor is an
+      unfinished entry it waits on, it goes directly after the anchor instead (what else it waits on rises
+      above the anchor, what waits on the anchor stays between), `landed` "after" when it got there.
+    * place_after: directly after the anchor, with what it waits on that sits below the anchor and does not
+      wait on it raised to just above the anchor, and the entries that wait on it and sit above it sunk to just
+      below it. When the moved entry is unfinished and the anchor waits on it, it goes directly before the
+      anchor instead (the entries that wait on it sink below the anchor), `landed` "before" when it got there.
     * settle: repairs every remaining entry above something it waits on by raising what it waits on, in list
       order; the asked entry keeps its place, so an entry above it that waits on it sinks instead of the
       asked entry rising. Where a carried set is itself out of order, a stable topological order keyed on
-      current position decides it.
+      current position decides it. With `read`, carried is judged against the list as read.
   Entries not linked to the moved entry by a chain keep their relative order when the list was right to begin
   with. A finished entry holds nothing; an unknown or missing one does.
 - A list whose dependencies form a cycle refuses every placement and `settle` with `CycleError` before any
@@ -39,6 +37,7 @@ Contracts.
 """
 from __future__ import annotations
 
+import dataclasses
 import heapq
 from dataclasses import dataclass
 from typing import AbstractSet, Mapping, Sequence
@@ -64,15 +63,6 @@ class CycleError(RankingError):
         )
 
 
-class OutOfOrderError(RankingError):
-    """Entries sit above unfinished entries they wait on; `pairs` is each (entry, waited-on)."""
-
-    def __init__(self, pairs: Sequence[tuple[Ref, Ref]]):
-        self.pairs = list(pairs)
-        listed = "; ".join(f"{_name(a)} is above {_name(b)}, which it waits on" for a, b in self.pairs)
-        super().__init__(f"entries out of order: {listed}")
-
-
 class UnknownEntryError(RankingError):
     """A moved or anchor entry that is not in the list."""
 
@@ -80,11 +70,12 @@ class UnknownEntryError(RankingError):
 @dataclass(frozen=True)
 class Placement:
     """order: the whole new order. carried: entries other than the asked one that were moved, in new order.
-    reason: why the asked place was not honoured, or None."""
+    landed: "after" or "before" when a move landed directly on that side of its anchor, the side the dependencies
+    left it rather than the side asked; None otherwise."""
 
     order: tuple[Ref, ...]
     carried: tuple[Ref, ...] = ()
-    reason: str | None = None
+    landed: str | None = None
 
 
 def _name(ref: Ref) -> str:
@@ -167,15 +158,6 @@ def out_of_order(entries: Sequence[Entry], unfinished: AbstractSet[Ref]) -> list
     return found
 
 
-def validate_order(entries: Sequence[Entry], unfinished: AbstractSet[Ref]) -> None:
-    """Refuse a whole order that holds a cycle (`CycleError`) or puts an entry above an unfinished entry it
-    waits on (`OutOfOrderError`, naming every such pair)."""
-    _refuse_cycle(entries)
-    pairs = out_of_order(entries, unfinished)
-    if pairs:
-        raise OutOfOrderError(pairs)
-
-
 def _require(entries: Sequence[Entry], *refs: Ref) -> None:
     keys = {e.key for e in entries}
     for ref in refs:
@@ -188,11 +170,12 @@ def _settle(
     working: list[Ref],
     unfinished: AbstractSet[Ref],
     fixed: Ref | None,
-    reason: str | None = None,
     sink_below: Ref | None = None,
+    lifted: Sequence[Ref] = (),
+    read: Sequence[Entry] | None = None,
 ) -> Placement:
     closures = _closures(_graph(entries))
-    pulled: set[Ref] = set()
+    pulled: set[Ref] = set(lifted)
     if fixed is not None and fixed in unfinished:
         at = working.index(fixed)
         sunk = [k for k in working[:at] if fixed in closures[k]]
@@ -223,30 +206,20 @@ def _settle(
                         heapq.heappush(heap, (pos[other], other))
         result.append(ref)
         done.add(ref)
-    original = {e.key: i for i, e in enumerate(entries)}
+    current = {e.key: i for i, e in enumerate(entries)}
+    as_read = {e.key: i for i, e in enumerate(read)} if read is not None else current
     final = {k: i for i, k in enumerate(result)}
+
+    def was_before(k: Ref, y: Ref) -> bool:
+        source = as_read if k in as_read and y in as_read else current
+        return source[k] < source[y]
+
     carried = tuple(
         k for k in result
         if k in pulled and k != fixed
-        and any((original[k] < original[y]) != (final[k] < final[y]) for y in original if y != k)
+        and any(was_before(k, y) != (final[k] < final[y]) for y in current if y != k)
     )
-    return Placement(tuple(result), carried, reason)
-
-
-def place_dependency(entries: Sequence[Entry], unfinished: AbstractSet[Ref], dependent: Ref) -> Placement:
-    """`entries` already holds the new dependency. The dependent keeps its place; the unfinished entries it
-    waits on that sit below it rise to just above it in their relative order."""
-    _require(entries, dependent)
-    _refuse_cycle(entries)
-    return _settle(entries, [e.key for e in entries], unfinished, dependent)
-
-
-def place_top(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref) -> Placement:
-    """The unfinished entries `moved` waits on lead the list in their relative order, then `moved`."""
-    _require(entries, moved)
-    _refuse_cycle(entries)
-    working = [moved] + [e.key for e in entries if e.key != moved]
-    return _settle(entries, working, unfinished, moved)
+    return Placement(tuple(result), carried)
 
 
 def _insert(entries: Sequence[Entry], moved: Ref, anchor: Ref, after: bool) -> list[Ref]:
@@ -255,44 +228,73 @@ def _insert(entries: Sequence[Entry], moved: Ref, anchor: Ref, after: bool) -> l
     return rest[: at + after] + [moved] + rest[at + after:]
 
 
+def _land_after(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
+                closures: Mapping[Ref, frozenset[Ref]]) -> Placement:
+    """`moved` directly after `anchor`. What it waits on that sits below the anchor and does not itself wait on
+    the anchor rises to just above the anchor; what does wait on the anchor stays between the two."""
+    rest = [e.key for e in entries if e.key != moved]
+    at = rest.index(anchor)
+    lift = [q for q in rest[at + 1:] if q in closures[moved] and q in unfinished and anchor not in closures[q]]
+    below = [k for k in rest[at + 1:] if k not in lift]
+    working = rest[:at] + lift + [anchor, moved] + below
+    return _settle(entries, working, unfinished, moved, lifted=lift)
+
+
+def _land_before(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref) -> Placement:
+    """`moved` directly before `anchor`; the entries that wait on it and sit above it sink to just below the
+    anchor, and what it waits on rises to just above it."""
+    return _settle(entries, _insert(entries, moved, anchor, False), unfinished, moved, sink_below=anchor)
+
+
+def _landed(placement: Placement, moved: Ref, anchor: Ref, side: str) -> Placement:
+    order = list(placement.order)
+    gap = order.index(moved) - order.index(anchor)
+    if gap == (1 if side == "after" else -1):
+        return dataclasses.replace(placement, landed=side)
+    return placement
+
+
 def place_before(
     entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref
 ) -> Placement:
     """Directly before `anchor`, then what `moved` waits on rises above it and the entries that wait on
-    `moved` and sit above it sink to just below `anchor`. When `anchor` is an unfinished
-    entry `moved` waits on, `moved` lands directly after it and the placement carries the reason."""
+    `moved` and sit above it sink to just below `anchor`. When `anchor` is an unfinished entry `moved` waits
+    on, `moved` goes directly after it instead (what else it waits on rises above the anchor), and `landed` is
+    "after" when it got there."""
     _require(entries, moved, anchor)
     if moved == anchor:
         raise RankingError(f"{_name(moved)} cannot be moved relative to itself")
     _refuse_cycle(entries)
     closures = _closures(_graph(entries))
     if anchor in unfinished and anchor in closures[moved]:
-        reason = f"{_name(moved)} waits on {_name(anchor)}, so it was placed directly after it, not before"
-        return _settle(entries, _insert(entries, moved, anchor, True), unfinished, moved, reason)
-    return _settle(entries, _insert(entries, moved, anchor, False), unfinished, moved, sink_below=anchor)
+        return _landed(_land_after(entries, unfinished, moved, anchor, closures), moved, anchor, "after")
+    return _land_before(entries, unfinished, moved, anchor)
 
 
 def place_after(
     entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref
 ) -> Placement:
-    """Directly after `anchor`, then the entries that wait on `moved` and sit above it sink to just below it.
-    When `moved` is unfinished and `anchor` waits on it, `moved` lands directly before `anchor` and the
-    placement carries the reason."""
+    """Directly after `anchor`, then what `moved` waits on that sits below it rises to just above it and the
+    entries that wait on `moved` and sit above it sink to just below `moved`. When `moved` is unfinished and
+    `anchor` waits on it, `moved` goes directly before `anchor` instead (the entries waiting on it sink below
+    the anchor), and `landed` is "before" when it got there."""
     _require(entries, moved, anchor)
     if moved == anchor:
         raise RankingError(f"{_name(moved)} cannot be moved relative to itself")
     _refuse_cycle(entries)
     closures = _closures(_graph(entries))
     if moved in unfinished and moved in closures[anchor]:
-        reason = f"{_name(anchor)} waits on {_name(moved)}, so it was placed directly before it, not after"
-        return _settle(entries, _insert(entries, moved, anchor, False), unfinished, moved, reason)
-    return _settle(entries, _insert(entries, moved, anchor, True), unfinished, moved)
+        return _landed(_land_before(entries, unfinished, moved, anchor), moved, anchor, "before")
+    return _land_after(entries, unfinished, moved, anchor, closures)
 
 
-def settle(entries: Sequence[Entry], unfinished: AbstractSet[Ref], asked: Ref | None = None) -> Placement:
+def settle(entries: Sequence[Entry], unfinished: AbstractSet[Ref], asked: Ref | None = None,
+           read: Sequence[Entry] | None = None) -> Placement:
     """Repair every entry above an unfinished entry it waits on by raising what it waits on. `asked`, when
-    given, keeps its place: entries above it that wait on it sink below it rather than it rising."""
+    given, keeps its place: entries above it that wait on it sink below it rather than it rising. `read`, when
+    given, is the list as it was read; an entry is carried only if its order against another entry of `read`
+    differs from there."""
     if asked is not None:
         _require(entries, asked)
     _refuse_cycle(entries)
-    return _settle(entries, [e.key for e in entries], unfinished, asked)
+    return _settle(entries, [e.key for e in entries], unfinished, asked, read=read)

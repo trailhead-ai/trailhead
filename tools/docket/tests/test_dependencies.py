@@ -14,6 +14,8 @@ from _docket_cli import PLUGIN_ROOT, completed, install  # noqa: F401  (puts the
 from _docket_env import DEFAULT, docket_env, hermetic_git_env, ref  # noqa: F401  (fixtures)
 
 from docket import changes
+from docket import sync as pipeline
+from docket.store import DocketList, Entry
 
 A, B, C, D = "task/a", "task/b", "task/c", "task/d"
 
@@ -182,6 +184,20 @@ class TestRefusals:
         put(env, A, B)
         doc = self.refused(env, ["depend", "--", ref(A), ref(A)], ["cycle"])
         assert doc["cycle"] == [ref(A)]
+
+    def test_a_proposed_cycle_says_the_dependency_was_not_added_and_offers_undepend_of_stored_links_only(
+            self, env, records):
+        put(env, (A, [B]), (B, [C]), C)
+        doc = self.refused(env, ["depend", "--", ref(C), ref(A)], [])
+        assert doc["message"] == (
+            "that dependency would form a cycle (proj/task/a -> proj/task/b -> proj/task/c -> proj/task/a), "
+            "so it was not added; remove a stored dependency of the cycle with "
+            "`docket undepend -- proj/task/a proj/task/b` or `docket undepend -- proj/task/b proj/task/c`")
+
+    def test_a_proposed_dependency_on_itself_says_it_was_not_added_and_offers_no_undepend(self, env, records):
+        put(env, A, B)
+        doc = self.refused(env, ["depend", "--", ref(A), ref(A)], [])
+        assert doc["message"] == "that dependency would form a cycle (proj/task/a -> proj/task/a), so it was not added"
 
     def test_a_value_beginning_with_a_dash_is_refused(self, env, records):
         put(env, A, B)
@@ -352,6 +368,35 @@ def raw_lists(env, *vaults):
     return {v: env.raw(v) for v in vaults}
 
 
+class TestDependencyExpectation:
+    KEY_A, KEY_B = ("task", "a"), ("task", "b")
+
+    @pytest.mark.parametrize("entries, must, must_not, holds", [
+        ((), [("task", "b")], [], False),
+        ((), [], [("task", "b")], True),
+        ((Entry("task", "a", depends_on=(("task", "b"),)),), [("task", "b")], [], True),
+        ((Entry("task", "a", depends_on=(("task", "b"),)),), [], [("task", "b")], False),
+        ((Entry("task", "a"),), [("task", "b")], [], False),
+    ], ids=["missing-must-depend", "missing-must-not-depend", "kept", "kept-but-must-not", "present-without"])
+    def test_a_missing_entry_meets_must_not_depend_and_never_must_depend(self, entries, must, must_not, holds):
+        expectation = pipeline.Expectation("proj", dependencies={self.KEY_A: (must, must_not)})
+        assert expectation.holds(DocketList(tuple(entries))) is holds
+
+
+class TestRemoveSurvivesEntryRemovedRemotely:
+    def test_an_entry_that_lost_its_dependency_and_was_itself_removed_remotely_is_saved(self, env, records):
+        put(env, (A, [B]), B, C)
+        env.fake.sync_hooks = {1: lambda fake: put(env, C)}
+        code, doc, _ = env.run("remove", "--", ref(B))
+        assert (code, doc["outcome"]) == (0, "saved")
+
+    def test_an_entry_that_must_depend_on_something_and_was_removed_remotely_is_lost(self, env, records):
+        put(env, A, B, C)
+        env.fake.sync_hooks = {1: lambda fake: put(env, B, C)}
+        code, doc, _ = env.run("depend", "--", ref(A), ref(C))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
+
+
 class TestAnyChangeKeepsTheRule:
     def test_add_keeps_the_added_entry_at_the_top_and_puts_a_list_read_out_of_order_right(self, env, records):
         put(env, (A, [B]), B)
@@ -366,6 +411,13 @@ class TestAnyChangeKeepsTheRule:
         assert (code, doc["outcome"]) == (0, "saved")
         assert stored(env)[1] == [B, C, A, "task/n1"]
         assert statuses(doc) == [(ref(C), "moved"), (ref(B), "moved-by-dependency")]
+
+    def test_top_does_not_report_a_dependency_that_stayed_first_as_carried(self, env, records):
+        put(env, B, "task/x", "task/y", (C, [B]))
+        code, doc, _ = env.run("top", "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, C, "task/x", "task/y"]
+        assert statuses(doc) == [(ref(C), "moved")]
 
     def test_top_leaves_a_finished_dependency_where_it_is(self, env, monkeypatch):
         Records(env, monkeypatch, status={"task/b": "done"})
@@ -509,7 +561,8 @@ class TestCycleOnDisk:
         code, doc, _ = env.run(*argv)
         assert (code, doc["outcome"]) == (2, "refused")
         assert doc["cycle"] == [ref(A), ref(B)]
-        assert "undepend" in doc["message"]
+        assert doc["message"] == ("dependencies form a cycle (proj/task/a -> proj/task/b -> proj/task/a); "
+                                  "remove one of them with `docket undepend` to break it")
         assert env.raw() == before
 
     def test_undepend_is_allowed_and_breaks_the_cycle(self, env, records):
@@ -614,7 +667,7 @@ class TestMove:
         [entry] = doc["entries"]
         assert entry["ref"] == ref(C) and entry["status"] == "placed-near"
         assert entry["blocking"] == ref(A)
-        assert isinstance(entry["reason"], str) and A in entry["reason"]
+        assert entry["reason"] == "proj/task/c waits on proj/task/a, so it was placed directly after it, not before"
         assert set(entry) == {"ref", "status", "reason", "blocking"}
 
     def test_a_move_after_an_entry_that_waits_on_the_moved_entry_lands_directly_before_it(self, env, records):
@@ -625,6 +678,37 @@ class TestMove:
         [entry] = doc["entries"]
         assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(A), "placed-near", ref(C))
         assert C in entry["reason"]
+
+    def test_a_move_after_an_entry_raises_what_the_moved_entry_waits_on_above_the_anchor_so_it_lands_directly_after(
+            self, env, records):
+        put(env, "task/x", A, "task/y", B, (C, [B]))
+        code, doc, _ = env.run("move", "--after", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == ["task/x", B, A, C, "task/y"]
+        assert statuses(doc) == [(ref(C), "moved"), (ref(B), "moved-by-dependency")]
+
+    def test_a_move_before_an_entry_the_moved_entry_waits_on_raises_its_other_dependencies_above_the_anchor(
+            self, env, records):
+        put(env, A, "task/x", B, (C, [A, B]))
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [B, A, C, "task/x"]
+        assert statuses(doc) == [(ref(C), "placed-near"), (ref(B), "moved-by-dependency")]
+        entry = doc["entries"][0]
+        assert entry["blocking"] == ref(A)
+        assert entry["reason"] == ("proj/task/c waits on proj/task/a, so it was placed directly after it, "
+                                   "not before")
+
+    def test_a_move_after_an_entry_that_waits_on_it_sinks_the_other_waiters_below_the_anchor(self, env, records):
+        put(env, C, (B, [C]), "task/x", (A, [C]))
+        code, doc, _ = env.run("move", "--after", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == ["task/x", C, A, B]
+        assert statuses(doc) == [(ref(C), "placed-near"), (ref(B), "moved-by-dependency")]
+        entry = doc["entries"][0]
+        assert entry["blocking"] == ref(A)
+        assert entry["reason"] == ("proj/task/a waits on proj/task/c, so it was placed directly before it, "
+                                   "not after")
 
     def test_a_move_before_an_entry_that_waits_on_it_through_a_chain_is_placed_near_and_names_what_sits_between(
             self, env, records):

@@ -38,7 +38,7 @@ held one as `{"ref": "<dependent>", "status": "dependency-removed", "dependency"
 stored dependencies of a touched list form a cycle every change but undepend is refused (exit 2, nothing
 written), the message names the cycle and says to undepend one of its links, and the result carries
 `"cycle": ["<vault>/<kind>/<slug>", ...]` in cycle order (depend's refusal of a dependency that would form one
-carries the same key).
+carries the same key; its message says the dependency was not added and offers `undepend` only for the cycle's stored links).
 
 Move command.
 
@@ -50,7 +50,9 @@ entry and its anchor must both be on the docket, in one vault, and be different 
 refused (exit 2, nothing written) and the offending ref is given status `refused`. Before raises the unfinished
 entries the moved entry waits on that sit below its new place to just above it; after sinks the entries that wait
 on it and sit above its new place to just below it (`docket.ranking.place_before`, `place_after`), both keeping
-the relative order of what they carry, reported `moved-by-dependency`. The moved entry is reported first:
+the relative order of what they carry, reported `moved-by-dependency`. When the moved entry waits on the anchor of a before
+(or the anchor waits on it in an after) it lands directly on the other side of the anchor instead, and what else it waits
+on that sits below the anchor is raised above the anchor so it still lands directly beside it. The moved entry is reported first:
 `{"ref": ..., "status": "moved"}` when it landed directly before (after) the anchor,
 `{"ref": ..., "status": "in-place"}` when it already stood there with nothing to carry (outcome `unchanged`),
 and `{"ref": ..., "status": "placed-near", "reason": "<where it landed and why>", "blocking": "<vault>/<kind>/<slug>"}`
@@ -316,8 +318,11 @@ def _move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], p
     if at + 1 == anchor_at if p.where == "before" else anchor_at + 1 == at:
         unchanged = order == _keys(DocketList(tuple(entries)))
         return _status(p.ref, "in-place" if unchanged else "moved"), expect
-    if placement.reason is not None:
-        blocking, reason = p.anchor.key, placement.reason
+    if placement.landed is not None:
+        blocking = p.anchor.key
+        waiter, waited = (p.ref, p.anchor) if p.where == "before" else (p.anchor, p.ref)
+        reason = (f"{waiter.text} waits on {waited.text}, so it was placed directly "
+                  f"{placement.landed} it, not {p.where}")
     else:
         blocking = order[max(at, anchor_at) - 1]
         reason = (f"{p.ref.text} could not go directly {p.where} {p.anchor.text}: {ref_text(vault, blocking)} "
@@ -382,9 +387,22 @@ class StaleOrder(Refused):
 class VaultCycle(ranking.CycleError):
     """The stored dependencies of `vault`'s list form a cycle."""
 
-    def __init__(self, vault: str, cycle: Sequence[pipeline.Key]) -> None:
+    def __init__(self, vault: str, cycle: Sequence[pipeline.Key],
+                 proposed: Sequence[tuple[pipeline.Key, pipeline.Key]] = ()) -> None:
+        """`proposed` holds the dependencies the command was adding; the rest of the cycle's links are stored."""
         super().__init__(cycle)
         self.vault = vault
+        path = " -> ".join(ref_text(vault, k) for k in [*self.cycle, self.cycle[0]])
+        if not proposed:
+            message = f"dependencies form a cycle ({path}); remove one of them with `docket undepend` to break it"
+        else:
+            links = zip(self.cycle, [*self.cycle[1:], self.cycle[0]])
+            stored = [f"`docket undepend -- {ref_text(vault, a)} {ref_text(vault, b)}`"
+                      for a, b in links if (a, b) not in proposed]
+            message = f"that dependency would form a cycle ({path}), so it was not added"
+            if stored:
+                message += "; remove a stored dependency of the cycle with " + " or ".join(stored)
+        self.args = (message,)
 
 
 class OutOfOrder(Refused):
@@ -558,11 +576,14 @@ def _with(result: Result, notes: list[dict], expect: list[pipeline.Expectation])
     return lists, [*entries, *notes], [*expected, *expect], extra
 
 
-def _exempt(expect: list[pipeline.Expectation], vault: str, carried: Sequence[pipeline.Key]
-            ) -> list[pipeline.Expectation]:
-    """The operation's own ordering expectations hold of every entry it did not have to carry."""
-    gone = set(carried)
-    return [dataclasses.replace(x, precede=[([k for k in a if k not in gone], [k for k in b if k not in gone])
+def _exempt(expect: list[pipeline.Expectation], vault: str, carried: Sequence[pipeline.Key],
+            entries: Sequence[Entry]) -> list[pipeline.Expectation]:
+    """The operation's own ordering expectations hold of every entry it did not have to carry or keep above an
+    entry that waits on it."""
+    def held(first: Sequence[pipeline.Key]) -> set[pipeline.Key]:
+        return set(carried).union(*(ranking.waits_on(entries, k) for k in first))
+
+    return [dataclasses.replace(x, precede=[([k for k in a if k not in held(a)], [k for k in b if k not in held(a)])
                                             for a, b in x.precede]) if x.vault == vault else x for x in expect]
 
 
@@ -592,12 +613,13 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
                 place = ranking.place_before if p.where == "before" else ranking.place_after
                 placement = place(lst.entries, unfinished, p.ref.key, p.anchor.key)
             else:
-                placement = ranking.settle(lst.entries, unfinished, asked)
+                placement = ranking.settle(lst.entries, unfinished, asked, read=before[vault].entries)
         except ranking.CycleError as exc:
-            raise VaultCycle(vault, exc.cycle) from exc
+            proposed = [(p.dependent.key, t.key) for t in p.targets] if name == "depend" else []
+            raise VaultCycle(vault, exc.cycle, proposed) from exc
         by_key = {e.key: e for e in lst.entries}
         out[vault] = DocketList(tuple(by_key[k] for k in placement.order))
-        expect = _exempt(expect, vault, placement.carried)
+        expect = _exempt(expect, vault, placement.carried, lst.entries)
         if name == "move":
             status, pinned = _move_outcome(vault, p, lst.entries, placement)
             entries.insert(0, status)

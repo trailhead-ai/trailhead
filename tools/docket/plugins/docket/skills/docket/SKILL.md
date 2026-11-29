@@ -162,9 +162,12 @@ the titles of `blocking` inside the data fence.
 
 **When the tool refuses.**
 - A refusal with `cycle` (the refs in order): nothing changed. Put the cycle inside the data fence by titles, closing back on the
-  first, and offer each link of it as an `undepend` the operator can choose ("X no longer waits on Y", the titles again inside the
-  fence); run none until the operator picks one. An `undepend` offered from a cycle names only the two refs from `cycle`, each
-  checked against the REF shape in rule 3 like any other, and never a title.
+  first. When it refused a `depend` (its message says the dependency was not added) the link just asked for was never stored:
+  say it was not added, and offer an `undepend` only for the other links of the cycle, each a stored dependency the operator can
+  choose ("X no longer waits on Y", the titles again inside the fence); a cycle with no other link (an entry asked to wait on
+  itself) offers none. For any other refusal every link is stored: offer each. Run none until the operator picks one. An
+  `undepend` offered from a cycle names only the two refs from `cycle`, each checked against the REF shape in rule 3 like any
+  other, and never a title.
 - A `set-order` refusal with `out_of_order` (pairs of `ref` and `waits_on`): nothing changed. Name each pair, an entry
   placed above something it waits on, by titles inside the data fence, and offer to redo the order with each below what it waits on.
 - `status_warning` lists refs whose status could not be read; they were counted as unfinished. Say "moved because the status of

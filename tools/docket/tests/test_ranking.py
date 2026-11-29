@@ -12,7 +12,7 @@ import pytest
 from _docket_cli import PLUGIN_ROOT  # noqa: F401  (puts the plugin on sys.path)
 
 from docket import ranking
-from docket.ranking import CycleError, OutOfOrderError, UnknownEntryError
+from docket.ranking import CycleError, UnknownEntryError
 from docket.store import Entry
 
 
@@ -95,40 +95,12 @@ def test_out_of_order_returns_each_entry_above_an_unfinished_entry_it_waits_on(c
     assert ranking.out_of_order(entries, unf(entries, finished)) == pairs(*expected)
 
 
-# validate_order -------------------------------------------------------------------------------------
-
-def test_validate_order_names_every_pair_out_of_order():
-    entries = mk("a>b", "c>b", "b")
-    with pytest.raises(OutOfOrderError) as exc:
-        ranking.validate_order(entries, unf(entries))
-    assert exc.value.pairs == pairs(("a", "b"), ("c", "b"))
-    assert "task/a" in str(exc.value) and "task/c" in str(exc.value) and "task/b" in str(exc.value)
-
-
-def test_validate_order_accepts_an_order_that_is_right():
-    entries = mk("b", "a>b")
-    assert ranking.validate_order(entries, unf(entries)) is None
-
-
-def test_validate_order_accepts_a_waiter_above_a_finished_entry():
-    entries = mk("a>b", "b")
-    assert ranking.validate_order(entries, unf(entries, ("b",))) is None
-
-
-def test_validate_order_refuses_a_cycle_naming_it():
-    entries = mk("a>b", "b>a")
-    with pytest.raises(CycleError) as exc:
-        ranking.validate_order(entries, unf(entries))
-    assert exc.value.cycle == [R("a"), R("b")]
-    assert "task/a" in str(exc.value) and "task/b" in str(exc.value)
-
-
 # placements -----------------------------------------------------------------------------------------
 
-def check(result, order, carried, reason=False):
+def check(result, order, carried, landed=None):
     assert names(result.order) == order
     assert names(result.carried) == carried
-    assert (result.reason is not None) == reason
+    assert result.landed == landed
 
 
 DEPENDENCY = [
@@ -151,9 +123,9 @@ DEPENDENCY = [
 
 
 @pytest.mark.parametrize("case,specs,finished,who,order,carried", DEPENDENCY, ids=[c[0] for c in DEPENDENCY])
-def test_place_dependency(case, specs, finished, who, order, carried):
+def test_a_dependent_keeps_its_place_and_what_it_waits_on_rises_to_it(case, specs, finished, who, order, carried):
     entries = mk(*specs)
-    check(ranking.place_dependency(entries, unf(entries, finished), R(who)), order, carried)
+    check(ranking.settle(entries, unf(entries, finished), R(who)), order, carried)
 
 
 TOP = [
@@ -170,60 +142,77 @@ TOP = [
 
 
 @pytest.mark.parametrize("case,specs,finished,order,carried", TOP, ids=[c[0] for c in TOP])
-def test_place_top(case, specs, finished, order, carried):
+def test_a_moved_entry_at_the_top_has_what_it_waits_on_lead_it(case, specs, finished, order, carried):
     entries = mk(*specs)
-    check(ranking.place_top(entries, unf(entries, finished), R("m")), order, carried)
+    top = [e for e in entries if e.key == R("m")] + [e for e in entries if e.key != R("m")]
+    check(ranking.settle(top, unf(entries, finished), R("m"), read=entries), order, carried)
 
 
 BEFORE = [
-    ("directly before the anchor", ["a", "b", "m", "c"], (), "b", ["a", "m", "b", "c"], [], False),
-    ("then raises what it waits on from below", ["a", "b", "m>w", "w"], (), "a", ["w", "m", "a", "b"], ["w"], False),
-    ("what it waits on already above stays", ["w", "a", "m>w"], (), "a", ["w", "m", "a"], [], False),
-    ("before an entry it waits on: directly after it, with the reason",
-     ["m>w", "a", "w"], (), "w", ["a", "w", "m"], [], True),
-    ("before an entry it waits on through a chain: after it, raising the rest",
-     ["m>w1", "x", "w2", "w1>w2"], (), "w2", ["x", "w2", "w1", "m"], ["w1"], True),
-    ("a finished anchor it waits on does not hold it", ["m>w", "a", "w"], ("w",), "w", ["a", "m", "w"], [], False),
+    ("directly before the anchor", ["a", "b", "m", "c"], (), "b", ["a", "m", "b", "c"], [], None),
+    ("then raises what it waits on from below", ["a", "b", "m>w", "w"], (), "a", ["w", "m", "a", "b"], ["w"], None),
+    ("what it waits on already above stays", ["w", "a", "m>w"], (), "a", ["w", "m", "a"], [], None),
+    ("before an entry it waits on: directly after it, landed after", ["m>w", "a", "w"], (), "w", ["a", "w", "m"], [], "after"),
+    ("before an entry it waits on through a chain: the entry between keeps it from landing directly after",
+     ["m>w1", "x", "w2", "w1>w2"], (), "w2", ["x", "w2", "w1", "m"], ["w1"], None),
+    ("before an entry it waits on, with another it waits on below: that one rises above the anchor so it lands directly after",
+     ["a", "x", "b", "m>a,b"], (), "a", ["b", "a", "m", "x"], ["b"], "after"),
+    ("a finished anchor it waits on does not hold it", ["m>w", "a", "w"], ("w",), "w", ["a", "m", "w"], [], None),
     ("an entry that waits on it, above the new place, sinks to just below the anchor",
-     ["p>m", "a", "m"], (), "a", ["m", "a", "p"], ["p"], False),
+     ["p>m", "a", "m"], (), "a", ["m", "a", "p"], ["p"], None),
 ]
 
 
-@pytest.mark.parametrize("case,specs,finished,anchor,order,carried,reason", BEFORE, ids=[c[0] for c in BEFORE])
-def test_place_before(case, specs, finished, anchor, order, carried, reason):
+@pytest.mark.parametrize("case,specs,finished,anchor,order,carried,landed", BEFORE, ids=[c[0] for c in BEFORE])
+def test_place_before(case, specs, finished, anchor, order, carried, landed):
     entries = mk(*specs)
-    check(ranking.place_before(entries, unf(entries, finished), R("m"), R(anchor)), order, carried, reason)
+    check(ranking.place_before(entries, unf(entries, finished), R("m"), R(anchor)), order, carried, landed)
 
 
 AFTER = [
-    ("directly after the anchor", ["m", "a", "b"], (), "a", ["a", "m", "b"], [], False),
+    ("directly after the anchor", ["m", "a", "b"], (), "a", ["a", "m", "b"], [], None),
     ("sinks the entries that wait on it and sit above its new place",
-     ["p>m", "a", "m"], (), "a", ["a", "m", "p"], ["p"], False),
+     ["p>m", "a", "m"], (), "a", ["a", "m", "p"], ["p"], None),
     ("keeps relative order among the sunk",
-     ["p>m", "q>m", "a", "m"], (), "a", ["a", "m", "p", "q"], ["p", "q"], False),
-    ("an entry that waits on it below stays", ["m", "a", "p>m"], (), "a", ["a", "m", "p"], [], False),
-    ("raises what it waits on from below its new place", ["m>w", "a", "b", "w"], (), "a", ["a", "w", "m", "b"], ["w"], False),
-    ("after an entry that waits on it: directly before it, with the reason",
-     ["m", "x", "a>m"], (), "a", ["x", "m", "a"], [], True),
-    ("after an entry that waits on it through a chain: before it, with the rest below it",
-     ["m", "x", "b>m", "a>b"], (), "a", ["x", "m", "b", "a"], [], True),
-    ("a finished moved entry is not held by what waits on it", ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], False),
+     ["p>m", "q>m", "a", "m"], (), "a", ["a", "m", "p", "q"], ["p", "q"], None),
+    ("an entry that waits on it below stays", ["m", "a", "p>m"], (), "a", ["a", "m", "p"], [], None),
+    ("raises what it waits on from below its new place to above the anchor, so it lands directly after",
+     ["m>w", "a", "b", "w"], (), "a", ["w", "a", "m", "b"], ["w"], None),
+    ("what it waits on is raised above the anchor so the moved entry lands directly after it",
+     ["x", "a", "y", "b", "m>b"], (), "a", ["x", "b", "a", "m", "y"], ["b"], None),
+    ("what it waits on that waits on the anchor stays below it, between the two",
+     ["a", "x", "b>a", "m>b"], (), "a", ["a", "b", "m", "x"], ["b"], None),
+    ("of what it waits on, only what does not wait on the anchor is lifted above it",
+     ["a", "x", "c", "b>a", "m>b,c"], (), "a", ["c", "a", "b", "m", "x"], ["c", "b"], None),
+    ("after an entry that waits on it: directly before it, landed before",
+     ["m", "x", "a>m"], (), "a", ["x", "m", "a"], [], "before"),
+    ("after an entry that waits on it through a chain: the entry between keeps it from landing directly before",
+     ["m", "x", "b>m", "a>b"], (), "a", ["x", "m", "b", "a"], [], None),
+    ("after an entry that waits on it, the other entries waiting on it sink below the anchor",
+     ["m", "s>m", "x", "a>m"], (), "a", ["x", "m", "a", "s"], ["s"], "before"),
+    ("a finished moved entry is not held by what waits on it", ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], None),
 ]
 
 
-@pytest.mark.parametrize("case,specs,finished,anchor,order,carried,reason", AFTER, ids=[c[0] for c in AFTER])
-def test_place_after(case, specs, finished, anchor, order, carried, reason):
+@pytest.mark.parametrize("case,specs,finished,anchor,order,carried,landed", AFTER, ids=[c[0] for c in AFTER])
+def test_place_after(case, specs, finished, anchor, order, carried, landed):
     entries = mk(*specs)
-    check(ranking.place_after(entries, unf(entries, finished), R("m"), R(anchor)), order, carried, reason)
+    check(ranking.place_after(entries, unf(entries, finished), R("m"), R(anchor)), order, carried, landed)
+
+READ = [
+    ("a dependency already above the moved entry that stayed first is not carried", ["m", "b", "x", "y"],
+     ["b", "x", "y", "m"], "m", ["b", "m", "x", "y"], []),
+    ("a dependency that was below is carried", ["m", "x", "b", "y"], ["x", "b", "y", "m"], "m", ["b", "m", "x", "y"], ["b"]),
+]
 
 
-def test_the_fallback_reason_names_the_moved_entry_and_the_anchor():
-    entries = mk("m>w", "a", "w")
-    reason = ranking.place_before(entries, unf(entries), R("m"), R("w")).reason
-    assert "task/m" in reason and "task/w" in reason and "after" in reason
-    entries = mk("m", "x", "a>m")
-    reason = ranking.place_after(entries, unf(entries), R("m"), R("a")).reason
-    assert "task/m" in reason and "task/a" in reason and "before" in reason
+@pytest.mark.parametrize("case,after,read,asked,order,carried", READ, ids=[c[0] for c in READ])
+def test_settle_reports_carried_entries_against_the_list_as_read(case, after, read, asked, order, carried):
+    waits = {"m": "b"}
+    mk_ = lambda names_: mk(*[n + (">" + waits[n] if n in waits else "") for n in names_])
+    entries = mk_(after)
+    result = ranking.settle(entries, unf(entries), R(asked), read=mk_(read))
+    check(result, order, carried)
 
 
 @pytest.mark.parametrize("call", ["before", "after"])
@@ -238,12 +227,10 @@ def test_a_move_names_an_unknown_anchor_or_moved_entry(call):
         fn(entries, unf(entries), R("m"), R("m"))
 
 
-def test_place_top_and_dependency_name_an_unknown_entry():
+def test_settle_names_an_unknown_asked_entry():
     entries = mk("m", "a")
     with pytest.raises(UnknownEntryError):
-        ranking.place_top(entries, unf(entries), R("nope"))
-    with pytest.raises(UnknownEntryError):
-        ranking.place_dependency(entries, unf(entries), R("nope"))
+        ranking.settle(entries, unf(entries), R("nope"))
 
 
 # settle ---------------------------------------------------------------------------------------------
@@ -274,13 +261,11 @@ CYCLIC = mk("x", "a>b", "b>c", "c>a")
 
 
 @pytest.mark.parametrize("call", [
-    lambda e, u: ranking.place_dependency(e, u, R("a")),
-    lambda e, u: ranking.place_top(e, u, R("x")),
     lambda e, u: ranking.place_before(e, u, R("x"), R("a")),
     lambda e, u: ranking.place_after(e, u, R("x"), R("a")),
     lambda e, u: ranking.settle(e, u),
     lambda e, u: ranking.settle(e, u, R("x")),
-], ids=["dependency", "top", "before", "after", "settle", "settle-asked"])
+], ids=["before", "after", "settle", "settle-asked"])
 def test_a_cyclic_list_refuses_naming_the_cycle(call):
     with pytest.raises(CycleError) as exc:
         call(CYCLIC, unf(CYCLIC))
@@ -335,8 +320,6 @@ def operations(rng, entries):
     keys = [e.key for e in entries]
     m, a = rng.sample(keys, 2)
     return [
-        ("dependency", lambda u: ranking.place_dependency(entries, u, m)),
-        ("top", lambda u: ranking.place_top(entries, u, m)),
         ("before", lambda u: ranking.place_before(entries, u, m, a)),
         ("after", lambda u: ranking.place_after(entries, u, m, a)),
         ("settle", lambda u: ranking.settle(entries, u, m)),
@@ -379,7 +362,6 @@ def test_the_asked_entry_keeps_its_asked_place_and_unlinked_entries_keep_their_o
         for result in (
             ranking.place_before(entries, unfinished, m, a),
             ranking.place_after(entries, unfinished, m, a),
-            ranking.place_top(entries, unfinished, m),
         ):
             order = list(result.order)
             free_before = [k for k in keys if k not in linked]
@@ -390,11 +372,11 @@ def test_the_asked_entry_keeps_its_asked_place_and_unlinked_entries_keep_their_o
         before = ranking.place_before(entries, unfinished, m, a)
         after = ranking.place_after(entries, unfinished, m, a)
         anchor_waits_on_m = m in unfinished and m in oracle_waits(entries, a)
-        if before.reason is None and not anchor_waits_on_m:
+        if before.landed is None and not anchor_waits_on_m and not (a in unfinished and a in oracle_waits(entries, m)):
             i = list(before.order).index(m)
             assert before.order[i + 1] == a
         free = not oracle_waits(entries, m) and not any(m in oracle_waits(entries, k) for k in keys)
-        if after.reason is None and free:
+        if after.landed is None and free:
             i = list(after.order).index(m)
             assert after.order[i - 1] == a
     assert checked > 1000

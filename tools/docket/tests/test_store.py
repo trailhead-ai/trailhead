@@ -221,6 +221,20 @@ class TestRefusals:
         assert "written by a newer docket" in str(info.value)
         assert "update trailhead" in str(info.value)
 
+    def test_an_unsupported_list_version_names_both_versions_a_list_can_have(self, store, vault):
+        put(vault, doc(version=0))
+        with pytest.raises(S.UnreadableListError) as info:
+            store.read_list("proj")
+        assert "expected 1 or 2" in str(info.value)
+
+    def test_an_unsupported_order_file_version_names_the_one_version_it_can_have(self, store, vault):
+        path = vault / "sites" / "docket" / "vault-order.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"version": 0, "order": []}))
+        with pytest.raises(S.UnreadableListError) as info:
+            store.read_order()
+        assert str(info.value).endswith("expected 1")
+
     def test_only_the_unreadable_vaults_list_is_affected(self, store, vault):
         put(vault, "{bad", "broken")
         store.write_list("fine", DocketList((ONE,)))

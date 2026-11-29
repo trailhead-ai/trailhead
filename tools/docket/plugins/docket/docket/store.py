@@ -469,7 +469,8 @@ class Store:
                 "It will not be rewritten."
             )
         if isinstance(version, bool) or version not in range(FORMAT_VERSION, latest + 1):
-            raise UnreadableListError(f"{path} has an unsupported version {version!r}; expected {FORMAT_VERSION}")
+            raise UnreadableListError(f"{path} has an unsupported version {version!r}; expected "
+                f"{FORMAT_VERSION if latest == FORMAT_VERSION else f'{FORMAT_VERSION} or {latest}'}")
         return doc
 
     def read_list(self, vault: str) -> DocketList:
