@@ -1,0 +1,399 @@
+"""The ordering rule, `docket.ranking`: pure functions over a list's entries in order.
+
+Entries are written as "name>dep1,dep2" (kind "task" throughout); "unfinished" is the set of names whose
+record is not finished (a missing or unknown status is simply left in it).
+"""
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from _docket_cli import PLUGIN_ROOT  # noqa: F401  (puts the plugin on sys.path)
+
+from docket import ranking
+from docket.ranking import CycleError, OutOfOrderError, UnknownEntryError
+from docket.store import Entry
+
+
+def R(name):
+    return ("task", name)
+
+
+def mk(*specs):
+    entries = []
+    for spec in specs:
+        name, _, deps = spec.partition(">")
+        entries.append(Entry("task", name, depends_on=tuple(R(d) for d in deps.split(",") if d)))
+    return entries
+
+
+def names(refs):
+    return [slug for _, slug in refs]
+
+
+def unf(entries, finished=()):
+    return {e.key for e in entries} - {R(n) for n in finished}
+
+
+def pairs(*ps):
+    return [(R(a), R(b)) for a, b in ps]
+
+
+# waits_on -------------------------------------------------------------------------------------------
+
+WAITS_ON = [
+    ("direct", ["a>b", "b", "c"], "a", {"b"}),
+    ("chain", ["a>b", "b>c", "c", "d"], "a", {"b", "c"}),
+    ("two dependencies", ["a>b,c", "b", "c"], "a", {"b", "c"}),
+    ("a dangling ref is ignored", ["a>zz", "b"], "a", set()),
+    ("a dangling ref in the middle of a chain is ignored", ["a>b", "b>zz,c", "c"], "a", {"b", "c"}),
+    ("nothing waited on", ["a", "b>a"], "a", set()),
+    ("never itself, even round a cycle", ["a>b", "b>a"], "a", {"b"}),
+]
+
+
+@pytest.mark.parametrize("case,specs,who,expected", WAITS_ON, ids=[c[0] for c in WAITS_ON])
+def test_waits_on_is_the_transitive_closure_within_the_list(case, specs, who, expected):
+    assert ranking.waits_on(mk(*specs), R(who)) == {R(n) for n in expected}
+
+
+# find_cycle -----------------------------------------------------------------------------------------
+
+CYCLES = [
+    ("none", ["a", "b>a"], None),
+    ("dangling is not a cycle", ["a>zz"], None),
+    ("direct", ["a>b", "b>a"], ["a", "b"]),
+    ("through a chain, bystanders left out", ["x", "a>b", "b>c", "c>a"], ["a", "b", "c"]),
+    ("starts at the member listed first", ["c>a", "a>b", "b>c"], ["c", "a", "b"]),
+    ("entered from outside, still starts at the member listed first", ["s>b", "a>b", "b>c", "c>a"], ["a", "b", "c"]),
+]
+
+
+@pytest.mark.parametrize("case,specs,expected", CYCLES, ids=[c[0] for c in CYCLES])
+def test_find_cycle_names_the_cycle_in_waiting_order(case, specs, expected):
+    cycle = ranking.find_cycle(mk(*specs))
+    assert cycle == (None if expected is None else [R(n) for n in expected])
+
+
+# out_of_order ---------------------------------------------------------------------------------------
+
+OUT_OF_ORDER = [
+    ("a waiter above what it waits on", ["a>b", "b"], (), [("a", "b")]),
+    ("below is fine", ["b", "a>b"], (), []),
+    ("a finished dependency does not count", ["a>b", "b"], ("b",), []),
+    ("an unknown or missing status stays in unfinished and counts", ["a>b", "b"], (), [("a", "b")]),
+    ("a chain through a finished middle still links", ["a>b", "b>c", "c"], ("b",), [("a", "c"), ("b", "c")]),
+    ("each pair, entry then waited-on in list order", ["a>c,b", "b", "c"], (), [("a", "b"), ("a", "c")]),
+    ("a dangling ref is ignored", ["a>zz", "b"], (), []),
+]
+
+
+@pytest.mark.parametrize("case,specs,finished,expected", OUT_OF_ORDER, ids=[c[0] for c in OUT_OF_ORDER])
+def test_out_of_order_returns_each_entry_above_an_unfinished_entry_it_waits_on(case, specs, finished, expected):
+    entries = mk(*specs)
+    assert ranking.out_of_order(entries, unf(entries, finished)) == pairs(*expected)
+
+
+# validate_order -------------------------------------------------------------------------------------
+
+def test_validate_order_names_every_pair_out_of_order():
+    entries = mk("a>b", "c>b", "b")
+    with pytest.raises(OutOfOrderError) as exc:
+        ranking.validate_order(entries, unf(entries))
+    assert exc.value.pairs == pairs(("a", "b"), ("c", "b"))
+    assert "task/a" in str(exc.value) and "task/c" in str(exc.value) and "task/b" in str(exc.value)
+
+
+def test_validate_order_accepts_an_order_that_is_right():
+    entries = mk("b", "a>b")
+    assert ranking.validate_order(entries, unf(entries)) is None
+
+
+def test_validate_order_accepts_a_waiter_above_a_finished_entry():
+    entries = mk("a>b", "b")
+    assert ranking.validate_order(entries, unf(entries, ("b",))) is None
+
+
+def test_validate_order_refuses_a_cycle_naming_it():
+    entries = mk("a>b", "b>a")
+    with pytest.raises(CycleError) as exc:
+        ranking.validate_order(entries, unf(entries))
+    assert exc.value.cycle == [R("a"), R("b")]
+    assert "task/a" in str(exc.value) and "task/b" in str(exc.value)
+
+
+# placements -----------------------------------------------------------------------------------------
+
+def check(result, order, carried, reason=False):
+    assert names(result.order) == order
+    assert names(result.carried) == carried
+    assert (result.reason is not None) == reason
+
+
+DEPENDENCY = [
+    ("raises the dependency to just above the dependent", ["a>b", "x", "b"], (), "a", ["b", "a", "x"], ["b"]),
+    ("raises what the dependency waits on too, keeping relative order",
+     ["a>b", "x", "b>c", "c", "y"], (), "a", ["c", "b", "a", "x", "y"], ["c", "b"]),
+    ("an entry already above stays", ["b", "x", "a>b"], (), "a", ["b", "x", "a"], []),
+    ("a finished dependency does not raise", ["a>b", "x", "b"], ("b",), "a", ["a", "x", "b"], []),
+    ("a chain through a finished middle still raises the unfinished end",
+     ["a>b", "x", "b>c", "c"], ("b",), "a", ["c", "a", "x", "b"], ["c"]),
+    ("two dependencies keep their relative order", ["a>b,c", "x", "c", "b"], (), "a", ["c", "b", "a", "x"], ["c", "b"]),
+    ("entries released together keep their relative order",
+     ["a>b,c", "x", "b>d", "c>d", "d"], (), "a", ["d", "b", "c", "a", "x"], ["d", "b", "c"]),
+    ("a finished dependent is still kept below an unfinished dependency",
+     ["a>b", "b"], ("a",), "a", ["b", "a"], ["b"]),
+    ("a dangling ref moves nothing", ["a>zz", "x"], (), "a", ["a", "x"], []),
+    ("entries not linked keep their relative order",
+     ["u1", "a>b", "u2", "b", "u3"], (), "a", ["u1", "b", "a", "u2", "u3"], ["b"]),
+]
+
+
+@pytest.mark.parametrize("case,specs,finished,who,order,carried", DEPENDENCY, ids=[c[0] for c in DEPENDENCY])
+def test_place_dependency(case, specs, finished, who, order, carried):
+    entries = mk(*specs)
+    check(ranking.place_dependency(entries, unf(entries, finished), R(who)), order, carried)
+
+
+TOP = [
+    ("the unfinished entries it waits on lead, then it", ["x", "y", "m>w", "w"], (), ["w", "m", "x", "y"], ["w"]),
+    ("a chain keeps the order the chain allows", ["x", "m>w", "w>v", "v"], (), ["v", "w", "m", "x"], ["v", "w"]),
+    ("a finished dependency stays where it is", ["x", "m>w", "w"], ("w",), ["m", "x", "w"], []),
+    ("a chain through a finished middle raises only the unfinished end",
+     ["x", "m>w", "w>v", "v"], ("w",), ["v", "m", "x", "w"], ["v"]),
+    ("a dependency already above is not reported as carried", ["w", "x", "m>w"], (), ["w", "m", "x"], []),
+    ("a dependent already below stays below", ["p>m", "m"], (), ["m", "p"], []),
+    ("no dependencies: just the top", ["x", "y", "m"], (), ["m", "x", "y"], []),
+    ("two dependencies keep their relative order", ["x", "m>b,c", "c", "b"], (), ["c", "b", "m", "x"], ["c", "b"]),
+]
+
+
+@pytest.mark.parametrize("case,specs,finished,order,carried", TOP, ids=[c[0] for c in TOP])
+def test_place_top(case, specs, finished, order, carried):
+    entries = mk(*specs)
+    check(ranking.place_top(entries, unf(entries, finished), R("m")), order, carried)
+
+
+BEFORE = [
+    ("directly before the anchor", ["a", "b", "m", "c"], (), "b", ["a", "m", "b", "c"], [], False),
+    ("then raises what it waits on from below", ["a", "b", "m>w", "w"], (), "a", ["w", "m", "a", "b"], ["w"], False),
+    ("what it waits on already above stays", ["w", "a", "m>w"], (), "a", ["w", "m", "a"], [], False),
+    ("before an entry it waits on: directly after it, with the reason",
+     ["m>w", "a", "w"], (), "w", ["a", "w", "m"], [], True),
+    ("before an entry it waits on through a chain: after it, raising the rest",
+     ["m>w1", "x", "w2", "w1>w2"], (), "w2", ["x", "w2", "w1", "m"], ["w1"], True),
+    ("a finished anchor it waits on does not hold it", ["m>w", "a", "w"], ("w",), "w", ["a", "m", "w"], [], False),
+    ("an entry that waits on it, above the new place, is sunk below it",
+     ["p>m", "a", "m"], (), "a", ["m", "p", "a"], ["p"], False),
+]
+
+
+@pytest.mark.parametrize("case,specs,finished,anchor,order,carried,reason", BEFORE, ids=[c[0] for c in BEFORE])
+def test_place_before(case, specs, finished, anchor, order, carried, reason):
+    entries = mk(*specs)
+    check(ranking.place_before(entries, unf(entries, finished), R("m"), R(anchor)), order, carried, reason)
+
+
+AFTER = [
+    ("directly after the anchor", ["m", "a", "b"], (), "a", ["a", "m", "b"], [], False),
+    ("sinks the entries that wait on it and sit above its new place",
+     ["p>m", "a", "m"], (), "a", ["a", "m", "p"], ["p"], False),
+    ("keeps relative order among the sunk",
+     ["p>m", "q>m", "a", "m"], (), "a", ["a", "m", "p", "q"], ["p", "q"], False),
+    ("an entry that waits on it below stays", ["m", "a", "p>m"], (), "a", ["a", "m", "p"], [], False),
+    ("raises what it waits on from below its new place", ["m>w", "a", "b", "w"], (), "a", ["a", "w", "m", "b"], ["w"], False),
+    ("after an entry that waits on it: directly before it, with the reason",
+     ["m", "x", "a>m"], (), "a", ["x", "m", "a"], [], True),
+    ("after an entry that waits on it through a chain: before it, with the rest below it",
+     ["m", "x", "b>m", "a>b"], (), "a", ["x", "m", "b", "a"], [], True),
+    ("a finished moved entry is not held by what waits on it", ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], False),
+]
+
+
+@pytest.mark.parametrize("case,specs,finished,anchor,order,carried,reason", AFTER, ids=[c[0] for c in AFTER])
+def test_place_after(case, specs, finished, anchor, order, carried, reason):
+    entries = mk(*specs)
+    check(ranking.place_after(entries, unf(entries, finished), R("m"), R(anchor)), order, carried, reason)
+
+
+def test_the_fallback_reason_names_the_moved_entry_and_the_anchor():
+    entries = mk("m>w", "a", "w")
+    reason = ranking.place_before(entries, unf(entries), R("m"), R("w")).reason
+    assert "task/m" in reason and "task/w" in reason and "after" in reason
+    entries = mk("m", "x", "a>m")
+    reason = ranking.place_after(entries, unf(entries), R("m"), R("a")).reason
+    assert "task/m" in reason and "task/a" in reason and "before" in reason
+
+
+@pytest.mark.parametrize("call", ["before", "after"])
+def test_a_move_names_an_unknown_anchor_or_moved_entry(call):
+    entries = mk("m", "a")
+    fn = getattr(ranking, f"place_{call}")
+    with pytest.raises(UnknownEntryError):
+        fn(entries, unf(entries), R("m"), R("nope"))
+    with pytest.raises(UnknownEntryError):
+        fn(entries, unf(entries), R("nope"), R("a"))
+    with pytest.raises(ranking.RankingError):
+        fn(entries, unf(entries), R("m"), R("m"))
+
+
+def test_place_top_and_dependency_name_an_unknown_entry():
+    entries = mk("m", "a")
+    with pytest.raises(UnknownEntryError):
+        ranking.place_top(entries, unf(entries), R("nope"))
+    with pytest.raises(UnknownEntryError):
+        ranking.place_dependency(entries, unf(entries), R("nope"))
+
+
+# settle ---------------------------------------------------------------------------------------------
+
+SETTLE = [
+    ("raises what a waiter waits on", ["a>b", "x", "b"], (), None, ["b", "a", "x"], ["b"]),
+    ("repairs every violation", ["a>b", "c>d", "b", "d"], (), None, ["b", "a", "d", "c"], ["b", "d"]),
+    ("a list that is right is untouched", ["b", "a>b", "x"], (), None, ["b", "a", "x"], []),
+    ("a finished dependency is left alone", ["a>b", "b"], ("b",), None, ["a", "b"], []),
+    ("a dangling ref is ignored", ["a>zz", "b"], (), None, ["a", "b"], []),
+    ("an asked entry that others wait on keeps its place; they sink below it",
+     ["p>m", "x", "m"], (), "m", ["x", "m", "p"], ["p"]),
+    ("an asked entry that waits keeps its place; what it waits on rises to it",
+     ["x", "m>w", "y", "w"], (), "m", ["x", "w", "m", "y"], ["w"]),
+]
+
+
+@pytest.mark.parametrize("case,specs,finished,asked,order,carried", SETTLE, ids=[c[0] for c in SETTLE])
+def test_settle(case, specs, finished, asked, order, carried):
+    entries = mk(*specs)
+    result = ranking.settle(entries, unf(entries, finished), R(asked) if asked else None)
+    check(result, order, carried)
+
+
+# a cycle refuses every placement and settle --------------------------------------------------------
+
+CYCLIC = mk("x", "a>b", "b>c", "c>a")
+
+
+@pytest.mark.parametrize("call", [
+    lambda e, u: ranking.place_dependency(e, u, R("a")),
+    lambda e, u: ranking.place_top(e, u, R("x")),
+    lambda e, u: ranking.place_before(e, u, R("x"), R("a")),
+    lambda e, u: ranking.place_after(e, u, R("x"), R("a")),
+    lambda e, u: ranking.settle(e, u),
+    lambda e, u: ranking.settle(e, u, R("x")),
+], ids=["dependency", "top", "before", "after", "settle", "settle-asked"])
+def test_a_cyclic_list_refuses_naming_the_cycle(call):
+    with pytest.raises(CycleError) as exc:
+        call(CYCLIC, unf(CYCLIC))
+    assert exc.value.cycle == [R("a"), R("b"), R("c")]
+    assert "task/a" in str(exc.value) and "task/c" in str(exc.value)
+
+
+# property over generated lists ----------------------------------------------------------------------
+
+def oracle_waits(entries, who, keep_self=False):
+    keys = {e.key for e in entries}
+    deps = {e.key: [d for d in e.depends_on if d in keys] for e in entries}
+    seen, stack = set(), list(deps[who])
+    while stack:
+        n = stack.pop()
+        if n not in seen:
+            seen.add(n)
+            stack.extend(deps[n])
+    if not keep_self:
+        seen.discard(who)
+    return seen
+
+
+def oracle_violations(order, entries, unfinished):
+    by_key = {e.key: e for e in entries}
+    ordered = [by_key[k] for k in order]
+    pos = {k: i for i, k in enumerate(order)}
+    return [(k, w) for k in order for w in oracle_waits(ordered, k) if w in unfinished and pos[w] > pos[k]]
+
+
+def oracle_cyclic(entries):
+    return any(e.key in oracle_waits(entries, e.key, keep_self=True) for e in entries)
+
+
+def generate(rng, acyclic=False):
+    n = rng.randint(2, 7)
+    ids = [f"e{i}" for i in range(n)]
+    entries = []
+    for i, name in enumerate(ids):
+        pool = ids[:i] if acyclic else [x for x in ids if x != name]
+        deps = [d for d in pool if rng.random() < 0.3]
+        if rng.random() < 0.1:
+            deps.append("ghost")
+        rng.shuffle(deps)
+        entries.append(Entry("task", name, depends_on=tuple(R(d) for d in deps)))
+    rng.shuffle(entries)
+    unfinished = {e.key for e in entries if rng.random() < 0.7}
+    return entries, unfinished
+
+
+def operations(rng, entries):
+    keys = [e.key for e in entries]
+    m, a = rng.sample(keys, 2)
+    return [
+        ("dependency", lambda u: ranking.place_dependency(entries, u, m)),
+        ("top", lambda u: ranking.place_top(entries, u, m)),
+        ("before", lambda u: ranking.place_before(entries, u, m, a)),
+        ("after", lambda u: ranking.place_after(entries, u, m, a)),
+        ("settle", lambda u: ranking.settle(entries, u, m)),
+        ("settle-free", lambda u: ranking.settle(entries, u)),
+    ], m
+
+
+def test_after_any_placement_and_settle_no_entry_sits_above_an_unfinished_entry_it_waits_on():
+    rng = random.Random(20261128)
+    seen_cyclic = seen_acyclic = 0
+    for _ in range(600):
+        entries, unfinished = generate(rng)
+        ops, _m = operations(rng, entries)
+        cyclic = oracle_cyclic(entries)
+        for label, op in ops:
+            if cyclic:
+                with pytest.raises(CycleError):
+                    op(unfinished)
+                continue
+            result = op(unfinished)
+            assert sorted(result.order) == sorted(e.key for e in entries), label
+            assert oracle_violations(result.order, entries, unfinished) == [], (label, [(e.key, e.depends_on) for e in entries])
+            assert set(result.carried) <= set(result.order)
+        seen_cyclic += cyclic
+        seen_acyclic += not cyclic
+    assert seen_cyclic > 50 and seen_acyclic > 50
+
+
+def test_the_asked_entry_keeps_its_asked_place_and_unlinked_entries_keep_their_order():
+    rng = random.Random(7)
+    checked = 0
+    for _ in range(600):
+        entries, unfinished = generate(rng, acyclic=True)
+        right = ranking.settle(entries, unfinished)
+        by_key = {e.key: e for e in entries}
+        entries = [by_key[k] for k in right.order]
+        keys = [e.key for e in entries]
+        m, a = rng.sample(keys, 2)
+        linked = oracle_waits(entries, m) | {k for k in keys if m in oracle_waits(entries, k)} | {m}
+        for result in (
+            ranking.place_before(entries, unfinished, m, a),
+            ranking.place_after(entries, unfinished, m, a),
+            ranking.place_top(entries, unfinished, m),
+        ):
+            order = list(result.order)
+            free_before = [k for k in keys if k not in linked]
+            free_after = [k for k in order if k not in linked]
+            assert free_before == free_after
+            assert not set(result.carried) - linked
+            checked += 1
+        before = ranking.place_before(entries, unfinished, m, a)
+        after = ranking.place_after(entries, unfinished, m, a)
+        free = not oracle_waits(entries, m) and not any(m in oracle_waits(entries, k) for k in keys)
+        if before.reason is None and free:
+            i = list(before.order).index(m)
+            assert before.order[i + 1] == a
+        if after.reason is None and free:
+            i = list(after.order).index(m)
+            assert after.order[i - 1] == a
+    assert checked > 1000
