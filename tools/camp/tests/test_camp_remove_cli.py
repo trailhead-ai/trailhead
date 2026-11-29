@@ -309,6 +309,23 @@ class TestCampRemoveDirtyBlock:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    def test_a_refused_dirty_removal_has_killed_nothing(self, remove_env, reaper):
+        """The dirty-tree refusal comes before the tmux stop and the process
+        kill: a rejected removal has torn nothing down."""
+        self._make_dirty(remove_env)
+        leaked = _spawn(
+            reaper,
+            [str(_copy_of("sleep", "leaky", remove_env["tmp_path"])), "300"],
+            cwd=remove_env["ws_dir"],
+        )
+
+        r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode != 0, r.stderr
+        assert "dirty" in r.stderr, r.stderr
+        assert leaked.poll() is None, "the leaked process must survive a refused removal"
+        assert remove_env["ws_dir"].is_dir()
+
     def test_dirty_worktree_succeeds_with_force(self, remove_env):
         """camp remove --force succeeds even when the worktree is dirty."""
         self._make_dirty(remove_env)

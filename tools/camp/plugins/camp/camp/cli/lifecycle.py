@@ -478,7 +478,9 @@ def _cmd_remove_group_cli(
     confirmed refuses unless --force), every process of this user still rooted
     in the workspace is killed (SIGTERM, then SIGKILL after a grace; the caller
     and its ancestors are spared), and reconcile_break tears the worktrees
-    down. Confinement and the dirty-tree block live in reconcile_break, which
+    down. Without --force a dirty member worktree is refused before the stop
+    and the kill, so a refused removal has torn nothing down; reconcile_break
+    repeats that block under the lock. Confinement lives in reconcile_break, which
     also serializes concurrent same-slug removals on the slug reconcile lock.
     --dry-run reports what would block, the session it would stop and the
     processes it would kill (pid and command name only), and changes nothing.
@@ -506,7 +508,7 @@ def _cmd_remove_group_cli(
     """
     from ..group.manifest import manifest_path_for, workspace_dir
     from ..host import HostConfigError
-    from ..provision.reconcile import reconcile_break
+    from ..provision.reconcile import dirty_members, reconcile_break
     from ..spine import _die, _verb_line
 
     parser = group_verb_parser("remove", dry_run=True)
@@ -572,6 +574,14 @@ def _cmd_remove_group_cli(
             "are not reaped (--force)",
             file=sys.stderr,
         )
+
+    if not force:
+        dirty = dirty_members(group_name, slug, env=env)
+        if dirty:
+            _die(
+                f"camp remove: dirty worktrees in slug {slug!r}: {', '.join(dirty)} "
+                "(pass --force to discard changes)"
+            )
 
     parked = _parked_conversation_count(ws_dir, resolved_env)
 

@@ -796,6 +796,35 @@ def reconcile_worktree(
     }
 
 
+def _dirty_member_names(member_entries: list[dict[str, Any]]) -> list[str]:
+    """Names of the members whose existing worktree has uncommitted changes."""
+    dirty = []
+    for entry in member_entries:
+        wt_path = Path(entry["worktree_path"])
+        if wt_path.is_dir() and _git_is_dirty(wt_path):
+            dirty.append(entry["name"])
+    return dirty
+
+
+def dirty_members(group_name: str, slug: str, *, env: dict[str, str] | None = None) -> list[str]:
+    """Names of the workspace's dirty members, for a refusal that must come
+    before anything is torn down. Only members whose worktree is confined to
+    the workspace are inspected (`git -C` never runs on an escaping path);
+    those, and an unreadable manifest, are left for :func:`reconcile_break` to
+    refuse with its own named error.
+    """
+    mpath = manifest_path_for(group_name, slug, env=env)
+    ws_resolved = workspace_dir(group_name, slug, env=env).resolve()
+    try:
+        entries = read_central_manifest(mpath).get("members", [])
+    except ManifestError:
+        return []
+    confined = [
+        e for e in entries if Path(e["worktree_path"]).resolve().is_relative_to(ws_resolved)
+    ]
+    return _dirty_member_names(confined)
+
+
 def reconcile_break(
     group: dict[str, Any],
     slug: str,
@@ -900,11 +929,7 @@ def reconcile_break(
 
         # Dirty-check (only after every path is confined — see above).
         if not force:
-            dirty = []
-            for entry in member_entries:
-                wt_path = Path(entry["worktree_path"])
-                if wt_path.is_dir() and _git_is_dirty(wt_path):
-                    dirty.append(entry["name"])
+            dirty = _dirty_member_names(member_entries)
             if dirty:
                 raise ReconcileError(
                     f"camp: dirty worktrees in slug {slug!r}: {', '.join(dirty)} "
