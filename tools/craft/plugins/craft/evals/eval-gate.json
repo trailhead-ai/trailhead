@@ -385,6 +385,11 @@
         "agents/consistency-auditor.md"
       ]
     },
+    "test-value-reviewer-flags-a-subset-sibling-and-keeps-a-schema-test": {
+      "measures": [
+        "agents/test-value-reviewer.md"
+      ]
+    },
     "plan-step-7-suppresses-migration-on-a-prototype": {
       "measures": [
         "skills/plan/SKILL.md",
