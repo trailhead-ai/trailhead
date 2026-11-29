@@ -13,7 +13,7 @@ Usage:
     git diff -M --name-status base..HEAD > renames.txt
     test_value.py snapshot --base <rev> --renames renames.txt --out <dir> [--repo <dir>]
     test_value.py resolutions --findings <file> --base-snapshot <dir> \
-        --transcripts <file> --repo <dir> < resolution-reply
+        --transcripts <file> --repo <dir> --pre-resolution <sha> < resolution-reply
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
 model output that read repository text, and the commit bodies are free text. Nothing here
@@ -47,14 +47,20 @@ keep_class (1-6, the catalogue's keep-on-judgement classes, refused with a delet
 verdict); an optional reason. --changed names a file of repo-relative paths, one per line
 (the output of changed-tests). It prints {"findings": [...]} normalized: every covering
 test is {"test": ..., "verified": false} whatever the reply claimed, and unknown keys are
-dropped. An empty list prints "findings: none". Refusals exit 2 with a reason-code:
+dropped. A finding whose id or test name (or a covering test's name) matches the credential
+scrub is refused rather than redacted, since redacting would change which test it names. An
+empty list prints "findings: none". Refusals exit 2 with a reason-code:
 empty-review, no-findings-block, multiple-findings-blocks, invalid-json, invalid-finding,
 review-too-large, unsafe-path, unreadable-input.
 
-snapshot reads git diff -M --name-status output and writes the base version of each test
-file the change touched under <out>/<HEAD-side path>, following a rename or copy back to
-its base path. A file new in the change writes nothing. Failures exit 2: invalid-base,
-unsafe-path, base-read-failed.
+snapshot reads git diff -M --name-status output and writes the base version of every test
+file the change touched under <out>/<HEAD-side path>: modified files, deleted files (under
+their own path) and renamed or copied files (under the new path, from the old path's base),
+whether the old or the new path is the test file. A file new in the change writes nothing.
+It is all or nothing: the files are written to a staging directory beside <out> and renamed
+onto <out> only when every one was read, so a failure leaves no <out> and no staging
+directory behind and exits 2, and an <out> that already holds files is refused rather than
+merged into. Failures: invalid-base, unsafe-path, base-read-failed, snapshot-write-failed.
 
 resolutions reads the executor's resolution reply, one fenced json block:
 
@@ -62,23 +68,45 @@ resolutions reads the executor's resolution reply, one fenced json block:
                       "resolution": "collapsed" | "rewritten" | "deleted-with-proof" | "kept",
                       "reason": "...", "mutation": "...", "caught_by": "path::name"}]}
 
-and checks every finding of --findings has exactly one resolution. A kept resolution needs
-a non-empty one-line reason. A deleted-with-proof resolution is accepted only when the
-finding has no keep_class, mutation and caught_by are present, the mutation text appears
-as one whole entry of a "## Mutation transcript" section of --transcripts (the change's
-commit bodies; an entry is one line or list item, compared whitespace-normalised with any
-leading list marker stripped, and a fragment of an entry does not match), the
-caught_by test is still defined under --repo, it is not itself deleted, and the deleted
-test is new: its file is absent from --base-snapshot, or its name is absent from that
-file's base version and the change removed no name from the file (a removed name means a
-possible rename, so every new name in that file is treated as one). It prints
-"accepted: <id>" and "refused: <id> <code>" lines and exits 1 when anything is refused,
-with one "reason-code:" line per refused finding: missing-resolution, unknown-finding,
+and checks every finding of --findings has exactly one resolution. --pre-resolution is the
+commit the resolution started from (7 to 40 lowercase hex digits, validated before use).
+
+A kept resolution needs a non-empty one-line reason. A deleted-with-proof resolution is
+accepted only when all of these hold:
+  - the finding has no keep_class, and mutation and caught_by are present;
+  - the mutation text equals one whole entry of a "## Mutation transcript" section of
+    --transcripts (the change's commit bodies), compared whitespace-normalised with any
+    leading list marker stripped, and that entry names caught_by's test name (its bare last
+    segment is enough, matched as a whole word). An entry is a list item with its wrapped
+    continuation lines, or a sub-heading (### or deeper) joined with its body up to the next
+    heading. The section ends only at the next heading of level 2 or higher. A plain prose
+    line is not an entry, and neither is a fragment of one;
+  - caught_by is not itself deleted, and is a test defined under --repo: its full class or
+    suite path matches and only a test-shaped definition counts (a Python def named test*, a
+    Go func named Test*, a Rust fn with a test attribute, a describe/it call), so a helper or a
+    method under a class that is not there does not;
+  - the deleted test is new: its name appears in no file of --base-snapshot (a name in any
+    snapshot file is a base test, wherever it now lives), the snapshot version of its own
+    file yields at least one test name (else the names cannot be read), and no snapshot file
+    lost a name at --repo (a lost name means a possible rename, so every new name in the
+    change's test files is treated as one).
+
+Because a collapsed or rewritten resolution is not otherwise judged, the resolution commits
+are checked as a whole through the runner, "git diff --name-only -z --no-renames
+<pre>..HEAD -- " and "git show <rev>:<path> --" in --repo: a changed path that is not the file
+of some finding is refused as outside-findings, and a test name that a snapshot file has and
+that exists at the pre-resolution commit but not at HEAD is refused as base-test-lost.
+
+It prints "accepted: <id>" and "refused: <id> <code>" lines and exits 1 when anything is
+refused, with one "reason-code:" line per refusal. The ids of base-test-lost are those of the
+findings whose file lost the name; outside-findings, and a base-test-lost for a file no
+finding names, print the id "*". Codes: missing-resolution, unknown-finding,
 kept-without-reason, deletion-without-proof, deletion-of-a-base-test, cover-also-deleted,
-mutation-not-in-transcript, cover-missing, possible-rename, keep-class. A reply that
-cannot be read at all exits 2: empty-review, no-resolutions-block,
-multiple-resolutions-blocks, invalid-json, invalid-resolution, review-too-large,
-invalid-findings-file, unreadable-input.
+mutation-not-in-transcript, cover-missing, possible-rename, unreadable-test-names,
+keep-class, base-test-lost, outside-findings. A reply or input that cannot be read at all
+exits 2: empty-review, no-resolutions-block, multiple-resolutions-blocks, invalid-json
+(including a block nested too deeply to parse), invalid-resolution, review-too-large,
+invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed, unreadable-input.
 
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
@@ -86,12 +114,17 @@ Every reason-code is printed as a "reason-code: <code>" line on stderr.
 from __future__ import annotations
 
 import argparse
+import ast
 import fnmatch
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -111,7 +144,8 @@ RESOLUTION_KINDS = ("collapsed", "rewritten", "deleted-with-proof", "kept")
 
 _TEST_DIRS = {"test", "tests", "__tests__"}
 _TEST_NAME_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*.test.*", "*.spec.*")
-_ID_RE = re.compile(r"^[\w.:-]{1,64}$")
+_ID_RE = re.compile(r"\A[\w.:-]{1,64}\Z")
+_SHA_RE = re.compile(r"\A[0-9a-f]{7,40}\Z")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$")
@@ -124,10 +158,16 @@ _NAME_PATTERNS = (
     re.compile(r"\bfn\s+([A-Za-z_]\w*)"),
     re.compile(r"\bfunction\s+([A-Za-z_$][\w$]*)"),
 )
-_CALL_NAME_RE = re.compile(
-    r"\b(?:describe|context|it|test|specify|scenario)(?:\.\w+)*(?:\.each\([^)]*\))?\s*\(\s*"
-    r"(['\"`])((?:\\.|(?!\1).)*)\1"
+_TEST_FN_PREFIX_RE = re.compile(r"[Tt]est")
+_RUST_TEST_RE = re.compile(
+    r"#\[(?:\w+::)*test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"
 )
+_SCOPE_RE = re.compile(r"\b(?:class|mod)\s+([A-Za-z_]\w*)")
+_CALL_NAME_RE = re.compile(
+    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w+)*(?:\.each\([^)]*\))?\s*\(\s*"
+    r"(?P<q>['\"`])(?P<name>(?:\\.|(?!(?P=q)).)*)(?P=q)"
+)
+_GROUP_KINDS = ("describe", "context")
 _MAX_SOURCE_BYTES = 2_000_000
 
 
@@ -228,7 +268,7 @@ def _reply_object(text: str, noun: str) -> dict:
         raise _Refusal(f"multiple-{noun}-blocks", f"the reply holds {len(blocks)} fenced json blocks")
     try:
         obj = json.loads(blocks[0])
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise _Refusal("invalid-json", f"the json block does not parse: {e}") from e
     return obj
 
@@ -246,11 +286,17 @@ def _bad(message: str) -> _Refusal:
     return _Refusal("invalid-finding", message)
 
 
+def _credential_free(text: str) -> bool:
+    return scrub_credential_shaped(text) == text
+
+
 def _covering(value: object) -> dict:
     raw = value.get("test") if isinstance(value, dict) else value
     parts = _split_test(raw)
     if parts is None:
         raise _bad("covering_test must be a path::name")
+    if not _credential_free(parts[1]):
+        raise _bad("covering_test name looks like a credential")
     if not _safe_path(parts[0]):
         raise _Refusal("unsafe-path", "covering_test path is not a safe relative path")
     return {"test": raw, "verified": False}
@@ -262,14 +308,16 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str]) -> dict:
     fid = raw.get("id")
     if isinstance(fid, int) and not isinstance(fid, bool):
         fid = str(fid)
-    if not isinstance(fid, str) or not _ID_RE.match(fid):
-        raise _bad("a finding needs an id of word characters, at most 64")
+    if not isinstance(fid, str) or not _ID_RE.match(fid) or not _credential_free(fid):
+        raise _bad("a finding needs an id of word characters, at most 64, that is not credential-shaped")
     if fid in seen:
         raise _bad(f"duplicate finding id {fid}")
     seen.add(fid)
     parts = _split_test(raw.get("test"))
     if parts is None:
         raise _bad(f"finding {fid}: test must be path::name")
+    if not _credential_free(parts[1]):
+        raise _bad(f"finding {fid}: the test name looks like a credential")
     for key, vocab in (("category", CATEGORIES), ("verdict", VERDICTS), ("confidence", CONFIDENCES)):
         if raw.get(key) not in vocab:
             raise _bad(f"finding {fid}: {key} must be one of {', '.join(vocab)}")
@@ -347,15 +395,12 @@ def cmd_findings(args, stdin, runner) -> int:
     return 0
 
 
-def cmd_snapshot(args, stdin, runner) -> int:
-    base = args.base
-    if not base or base.startswith("-"):
-        raise _Refusal("invalid-base", "the base revision must not start with '-'")
+def _snapshot_jobs(renames: str) -> list[tuple[str, str]]:
     jobs: list[tuple[str, str]] = []
-    for line in _read_file(args.renames).splitlines():
+    for line in _read_file(renames).splitlines():
         parts = line.split("\t")
         status = parts[0][:1]
-        if status in ("M", "T") and len(parts) >= 2:
+        if status in ("M", "T", "D") and len(parts) >= 2:
             base_path = head_path = parts[1]
         elif status in ("R", "C") and len(parts) >= 3:
             base_path, head_path = parts[1], parts[2]
@@ -363,29 +408,114 @@ def cmd_snapshot(args, stdin, runner) -> int:
             continue
         if not (_safe_path(base_path) and _safe_path(head_path)):
             raise _Refusal("unsafe-path", f"unsafe path in the change list: {head_path}")
-        if is_test_path(head_path):
+        if is_test_path(base_path) or is_test_path(head_path):
             jobs.append((base_path, head_path))
+    return jobs
+
+
+def _git_bytes(runner, argv: list[str], cwd, code: str, what: str) -> bytes | None:
+    try:
+        rc, data = runner(argv, cwd)
+    except OSError as e:
+        raise _Refusal(code, f"cannot read {what}: {e.strerror}") from e
+    return data if rc == 0 else None
+
+
+def cmd_snapshot(args, stdin, runner) -> int:
+    base = args.base
+    if not base or base.startswith("-"):
+        raise _Refusal("invalid-base", "the base revision must not start with '-'")
+    jobs = _snapshot_jobs(args.renames)
+    if not jobs:
+        return 0
     out = Path(args.out)
-    for base_path, head_path in jobs:
-        code, data = runner(["git", "show", f"{base}:{base_path}", "--"], args.repo)
-        if code != 0:
-            raise _Refusal("base-read-failed", f"cannot read {base_path} at {base}")
-        dest = out / head_path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+    except OSError as e:
+        raise _Refusal("snapshot-write-failed", f"cannot stage the snapshot beside {out}: {e.strerror}") from e
+    try:
+        for base_path, head_path in jobs:
+            what = f"{base_path} at {base}"
+            data = _git_bytes(runner, ["git", "show", f"{base}:{base_path}", "--"], args.repo, "base-read-failed", what)
+            if data is None:
+                raise _Refusal("base-read-failed", f"cannot read {what}")
+            dest = stage / head_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        os.rename(stage, out)
+    except BaseException as e:
+        shutil.rmtree(stage, ignore_errors=True)
+        if isinstance(e, OSError):
+            raise _Refusal("snapshot-write-failed", f"cannot write the snapshot to {out}: {e.strerror}") from e
+        raise
     return 0
 
 
-def _defined_names(text: str) -> set[str]:
+class _TestIndex(NamedTuple):
+    names: frozenset[str]
+    scope: frozenset[str]
+    qualified: frozenset[tuple[str, ...]] | None
+
+
+def _python_tests(text: str) -> frozenset[tuple[str, ...]] | None:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    found: set[tuple[str, ...]] = set()
+
+    def walk(body: list, scope: tuple[str, ...]) -> None:
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith("test"):
+                    found.add(scope + (node.name,))
+            elif isinstance(node, ast.ClassDef):
+                walk(node.body, scope + (node.name,))
+            else:
+                for field in ("body", "orelse", "finalbody"):
+                    inner = getattr(node, field, None)
+                    if isinstance(inner, list):
+                        walk(inner, scope)
+                for handler in getattr(node, "handlers", None) or []:
+                    walk(handler.body, scope)
+
+    try:
+        walk(tree.body, ())
+    except RecursionError:
+        return None
+    return frozenset(found)
+
+
+def _test_index(text: str, path: str) -> _TestIndex:
+    """The test-shaped names a file defines. A Python file is read with ast, so a method keeps its
+    class path; any other file, or a Python file that does not parse, is read by pattern, where a
+    definition counts only when its name starts with test/Test, a Rust fn carries a test attribute,
+    or a describe/it-style call names it."""
+    if path.endswith(".py"):
+        qualified = _python_tests(text)
+        if qualified is not None:
+            scope = {seg for q in qualified for seg in q[:-1]}
+            return _TestIndex(frozenset(q[-1] for q in qualified), frozenset(scope), qualified)
     names: set[str] = set()
+    scope: set[str] = set(_SCOPE_RE.findall(text))
     for pattern in _NAME_PATTERNS:
-        names.update(pattern.findall(text))
-    names.update(m.group(2) for m in _CALL_NAME_RE.finditer(text))
-    return names
+        names.update(n for n in pattern.findall(text) if _TEST_FN_PREFIX_RE.match(n))
+    names.update(_RUST_TEST_RE.findall(text))
+    for m in _CALL_NAME_RE.finditer(text):
+        (scope if m.group("kind") in _GROUP_KINDS else names).add(m.group("name"))
+    return _TestIndex(frozenset(names), frozenset(scope), None)
 
 
-def _name_in(name: str, names: set[str]) -> bool:
+def _name_in(name: str, names) -> bool:
     return name in names or name.rsplit("::", 1)[-1] in names
+
+
+def _names_test(index: _TestIndex, segments: list[str]) -> bool:
+    if index.qualified is not None:
+        want = tuple(segments)
+        return any(q[-len(want):] == want for q in index.qualified)
+    return segments[-1] in index.names and all(seg in index.scope for seg in segments[:-1])
 
 
 def _read_source(root: Path, rel: str) -> str | None:
@@ -401,14 +531,28 @@ def _read_source(root: Path, rel: str) -> str | None:
 
 
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
+_ATX_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 
 
 def _transcript_entries(sections: list[str]) -> set[str]:
-    entries = set()
-    for line in "\n".join(sections).splitlines():
-        entry = _normalize_ws(_LIST_MARKER_RE.sub("", line.strip()))
-        if entry:
-            entries.add(entry)
+    entries: set[str] = set()
+    for section in sections:
+        lines = section.splitlines()
+        for i, line in enumerate(lines):
+            head = _ATX_RE.match(line)
+            item = _LIST_ITEM_RE.match(line)
+            if not head and not item:
+                continue
+            parts = [head.group(2) if head and len(head.group(1)) >= 3 else item.group(1) if item else ""]
+            if not parts[0]:
+                continue
+            for nxt in lines[i + 1 :]:
+                stop = _ATX_RE.match(nxt) if head else _ATX_RE.match(nxt) or _LIST_ITEM_RE.match(nxt) or not nxt.strip()
+                if stop:
+                    break
+                parts.append(nxt)
+            entries.add(_normalize_ws(" ".join(parts)))
     return entries
 
 
@@ -426,7 +570,7 @@ def _load_findings_file(path: str) -> list[dict]:
             and _safe_path(f["test"].partition("::")[0])
             for f in items
         )
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         ok = False
     if not ok:
         raise _Refusal("invalid-findings-file", "the findings file is not normalized findings output")
@@ -453,6 +597,11 @@ def _load_resolutions(text: str) -> dict[str, dict]:
     return by_id
 
 
+def _names_the_test(entry: str, test_name: str) -> bool:
+    bare = test_name.rsplit("::", 1)[-1]
+    return re.search(r"(?<!\w)" + re.escape(bare) + r"(?!\w)", entry) is not None
+
+
 def _judge_deletion(finding, res, ctx) -> str | None:
     mutation = _normalize_ws(res.get("mutation") or "")
     caught = (res.get("caught_by") or "").strip()
@@ -460,23 +609,24 @@ def _judge_deletion(finding, res, ctx) -> str | None:
         return "deletion-without-proof"
     if finding.get("keep_class") is not None:
         return "keep-class"
-    if _LIST_MARKER_RE.sub("", mutation) not in ctx["transcript"]:
+    cover = _split_test(caught)
+    entry = _LIST_MARKER_RE.sub("", mutation)
+    if entry not in ctx["transcript"] or (cover is not None and not _names_the_test(entry, cover[1])):
         return "mutation-not-in-transcript"
     if caught in ctx["deleted"]:
         return "cover-also-deleted"
-    cover = _split_test(caught)
     cover_text = _read_source(ctx["repo"], cover[0]) if cover else None
-    if cover is None or cover_text is None or not _name_in(cover[1], _defined_names(cover_text)):
+    if cover is None or cover_text is None:
+        return "cover-missing"
+    if not _names_test(_test_index(cover_text, cover[0]), cover[1].split("::")):
         return "cover-missing"
     path, name = _split_test(finding["test"])
-    base_text = _read_source(ctx["snap"], path)
-    if base_text is None:
-        return None
-    base_names = _defined_names(base_text)
-    if _name_in(name, base_names):
+    own = ctx["snap_index"].get(path)
+    if own is not None and not own.names:
+        return "unreadable-test-names"
+    if _name_in(name, ctx["snap_names"]):
         return "deletion-of-a-base-test"
-    current = _read_source(ctx["repo"], path)
-    if base_names - (_defined_names(current) if current is not None else set()):
+    if ctx["snap_lost"]:
         return "possible-rename"
     return None
 
@@ -492,34 +642,104 @@ def _judge(finding, res, ctx) -> str | None:
     return None
 
 
+def _snapshot_index(snap: Path) -> dict[str, _TestIndex]:
+    index: dict[str, _TestIndex] = {}
+    if not snap.is_dir():
+        return index
+    for p in sorted(snap.rglob("*")):
+        rel = p.relative_to(snap).as_posix()
+        text = _read_source(snap, rel) if p.is_file() else None
+        if text is not None:
+            index[rel] = _test_index(text, rel)
+    return index
+
+
+def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
+    data = _git_bytes(
+        runner, ["git", "show", f"{rev}:{rel}", "--"], repo, "pre-resolution-read-failed", f"{rel} at {rev}"
+    )
+    if data is None:
+        return None
+    return _test_index(data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace"), rel).names
+
+
+def _resolution_damage(args, runner, findings, snap_index) -> tuple[dict[str, str], list[str]]:
+    """What the resolution commits did beyond the findings: base tests lost, keyed by the
+    finding ids of the file they were lost from ("*" when no finding names the file), and
+    the changed paths no finding names."""
+    pre = args.pre_resolution
+    raw = _git_bytes(
+        runner,
+        ["git", "diff", "--name-only", "-z", "--no-renames", f"{pre}..HEAD", "--"],
+        args.repo,
+        "pre-resolution-read-failed",
+        f"the diff from {pre}",
+    )
+    if raw is None:
+        raise _Refusal("pre-resolution-read-failed", f"cannot diff {pre}..HEAD")
+    changed = [p for p in raw.decode("utf-8", errors="replace").split("\0") if p]
+    finding_paths = {f["test"].partition("::")[0] for f in findings}
+    outside = [p for p in changed if p not in finding_paths]
+    lost: dict[str, str] = {}
+    for rel, index in snap_index.items():
+        before = _names_at(runner, args.repo, pre, rel)
+        if before is None:
+            continue
+        after = _names_at(runner, args.repo, "HEAD", rel) or frozenset()
+        if (index.names & before) - after:
+            owners = [f["id"] for f in findings if f["test"].partition("::")[0] == rel]
+            for owner in owners or ["*"]:
+                lost[owner] = "base-test-lost"
+    return lost, outside
+
+
 def cmd_resolutions(args, stdin, runner) -> int:
+    if not _SHA_RE.match(args.pre_resolution):
+        raise _Refusal("invalid-pre-resolution", "the pre-resolution SHA must be 7 to 40 lowercase hex digits")
     findings = _load_findings_file(args.findings)
     transcripts = _read_file(args.transcripts)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
     sections = _extract_sections(transcripts, _TRANSCRIPT_HEADING_RE)
+    snap_index = _snapshot_index(Path(args.base_snapshot))
+    repo = Path(args.repo)
+    lost_here = False
+    for rel, index in snap_index.items():
+        text = _read_source(repo, rel)
+        if index.names - (_test_index(text, rel).names if text is not None else frozenset()):
+            lost_here = True
     ctx = {
         "transcript": _transcript_entries(sections),
-        "repo": Path(args.repo),
-        "snap": Path(args.base_snapshot),
+        "repo": repo,
+        "snap_index": snap_index,
+        "snap_names": {n for index in snap_index.values() for n in index.names},
+        "snap_lost": lost_here,
         "deleted": {
             f["test"]
             for f in findings
             if by_id.get(f["id"], {}).get("resolution") == "deleted-with-proof"
         },
     }
+    lost, outside = _resolution_damage(args, runner, findings, snap_index)
     refused: list[tuple[str, str]] = []
     for f in findings:
-        code = _judge(f, by_id.get(f["id"]), ctx)
+        code = _judge(f, by_id.get(f["id"]), ctx) or lost.get(f["id"])
         if code is None:
             print(f"accepted: {f['id']}")
         else:
             refused.append((f["id"], code))
             print(f"refused: {f['id']} {code}")
+    if "*" in lost:
+        refused.append(("*", "base-test-lost"))
+        print("refused: * base-test-lost")
     known = {f["id"] for f in findings}
     for rid in by_id:
         if rid not in known:
             refused.append((rid, "unknown-finding"))
             print(f"refused: {rid} unknown-finding")
+    if outside:
+        refused.append(("*", "outside-findings"))
+        print("refused: * outside-findings")
+        print(f"test-value: changed outside the findings: {_clean_text(', '.join(outside))}", file=sys.stderr)
     for _, code in refused:
         print(f"reason-code: {code}", file=sys.stderr)
     return 1 if refused else 0
@@ -542,7 +762,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_snapshot)
     p = sub.add_parser("resolutions")
-    for flag in ("--findings", "--base-snapshot", "--transcripts", "--repo"):
+    for flag in ("--findings", "--base-snapshot", "--transcripts", "--repo", "--pre-resolution"):
         p.add_argument(flag, required=True)
     p.set_defaults(fn=cmd_resolutions)
     return parser
