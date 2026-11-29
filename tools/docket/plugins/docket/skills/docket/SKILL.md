@@ -3,11 +3,13 @@ name: docket
 description: >
   Keep and read the operator's docket, the ordered list of specs, tasks and notes they mean to work on, in plain words:
   add a record at the place they say or at the bottom, turn a loose thought into a note, show what is next, pick an
-  entry up, start one in a new workspace, remove entries or every finished one, and reorder.
+  entry up, start one in a new workspace, remove entries or every finished one, reorder, and say that one entry waits on
+  another or no longer does.
   The docket is the operator's backlog under its new name, so a request that names the backlog is a docket request.
   TRIGGER when: the user says "docket", "what's next", "what should I work on", "add this to my docket",
   "put this on my docket", "remove that from my docket", "clear the finished ones", "move that up", or asks to start
-  or pick up something from the docket. Also TRIGGER on "backlog", "what is on my backlog", "add this to my backlog",
+  or pick up something from the docket, and on dependencies: "X waits on Y", "X depends on Y", "X no longer waits on Y",
+  "X is blocked by Y", "move X above Y", "move X below Y", "what is waiting on what". Also TRIGGER on "backlog", "what is on my backlog", "add this to my backlog",
   and every other request that names the backlog.
   DO NOT TRIGGER when: the user wants a spec or plan built (use craft) or a pull request handled (use portage).
 ---
@@ -46,17 +48,22 @@ single Bash command, alone: no `;`, `&&` or `|` around it.
 
 Run `docket` once. The JSON has `fetched_at`, `vaults` (each with `name`, `entries` in docket order, `live_count`,
 `over_limit` and possibly `error`), `all`, `finished` and `hosts_unanswered`. An entry has `ref`, `finished`,
-`missing`, `status_unknown`, `workspace` (null or `{group, slug}`) and `data` (`title`, `status`, and `running_on`
-when attached).
+`missing`, `status_unknown`, `workspace` (null or `{group, slug}`), `data` (`title`, `status`, and `running_on`
+when attached), `depends_on` (each `{ref, finished, missing, status_unknown}`), `waiting_on` (the refs of what it waits on that
+is not finished yet) and `out_of_order`. A vault may also carry `cycle`, the refs of a dependency cycle in order.
 
 Answer with, per vault in the order given, that vault's **first five live entries** (skip the ones with `finished` true) in
 docket order, one line each: the position, the title, the kind, and then
 - **attached** (`workspace` set): "being worked on in <group>/<slug>", with the hosts it is running on when `running_on`
   lists some, "not running anywhere" when it is an empty list, and "workspace state unknown" when it is null;
 - **draft** or **blocked** (`data.status`): flag the entry as draft or blocked;
-- `missing` true: say the record could not be found; `status_unknown` true: say its status could not be read.
+- `missing` true: say the record could not be found; `status_unknown` true: say its status could not be read;
+- `waiting_on` not empty: say it waits on those entries, by their titles as read (the ref when the title is not in the read);
+  a `depends_on` entry that is finished is not waited on, so it is not named as a wait;
+- `out_of_order` true: flag the entry as out of order, sitting above something it waits on.
 
-Put those lines in the data fence. Outside it, say how many further live entries the vault has beyond the five when there are more (the number only; never
+Put those lines in the data fence. When a vault has `cycle`, name the cycle outside the fence as the entries in order, each by
+title, closing back on the first, and say the vault's order cannot settle until one link is removed. Outside it, say how many further live entries the vault has beyond the five when there are more (the number only; never
 name or list them),
 that the vault is over the 25 it should stay under when `over_limit` is true, that a vault's list could not be read when it
 has `error`, and which hosts did not answer: for each of `hosts_unanswered`, say that host did not answer (give its reason),
@@ -128,9 +135,40 @@ operator names; the workspace slug is the record's slug, which must fit `[a-z0-9
 `docket attach -- <REF> <group>/<slug>`. When the attach fails, say the workspace was created at <path> but not attached to
 the entry; do not retry on your own. Tell the operator to open the workspace there to start the work.
 
+## Dependencies
+
+An entry can wait on other entries of the same vault; the docket keeps it below each unfinished one it waits on.
+
+- "X waits on Y", "X depends on Y", "X is blocked by Y": `docket depend -- <REF of X> <REF of Y>...`. The first REF is the
+  one that waits; each REF after it is something it waits on.
+- "X no longer waits on Y", "drop the dependency of X on Y": `docket undepend -- <REF of X> <REF of Y>...`.
+- "move X above Y": `docket move --before <REF of Y> -- <REF of X>`; "move X below Y": `docket move --after <REF of Y> -- <REF of X>`.
+
+**Which way.** Say it back in the direction the tool stored it: "X now waits on Y". When the words could read either way
+("X blocks Y", "do Y before X", "X and Y go together"), ask which entry waits on which and run nothing until the operator says.
+Take both REFs from the `docket` read, as in "Removing and reordering"; when a description matches more than one entry, ask which.
+
+**What it carried.** The tool keeps every entry below what it waits on, so a change can move entries the operator did not name.
+After any change, name each entry whose `status` is `moved-by-dependency` (it was moved to stay above what waits on it, or
+below what it waits on), `dependency-removed` (a dependency no longer holds: for an undepend, the one just removed, and for a
+remove, the entry whose wait on the removed entry went with it, named by its `dependency`) or `dependency-dropped` (the
+dependency was dropped because the entry it pointed at is gone, named by `dependency`). `already-depends` and `not-depending`
+mean it was already so; say that. A `move` entry with `placed-near` did not land where asked: say where it landed and why,
+from `reason` and `blocking` ("Crew roster export is just below Dock camera firmware because it waits on it"), in the data fence
+when quoting `reason`.
+
+**When the tool refuses.**
+- A refusal with `cycle` (the refs in order): nothing changed. Name the cycle by titles, closing back on the first, and offer each
+  link of it as an `undepend` the operator can choose ("X no longer waits on Y"); run none until the operator picks one.
+- A `set-order` refusal with `out_of_order` (pairs of `ref` and `waits_on`): nothing changed. Name each pair, an entry
+  placed above something it waits on, and offer to redo the order with each below what it waits on.
+- `status_warning` lists refs whose status could not be read; they were counted as unfinished. Say "moved because the status of
+  <titles> could not be read" for any entry the change moved on that account, and name the titles.
+
 ## Removing and reordering
 
-Describe-to-REF matching uses the `docket` read. Remove with `docket remove -- <REF>...`; "every finished one" means the
+Describe-to-REF matching uses the `docket` read. A dependency is also a reason to move: `docket top` and `docket set-order` keep
+every entry below what it waits on, so what they carry is named as above. Remove with `docket remove -- <REF>...`; "every finished one" means the
 entries with `finished` true and nothing else. Move entries to the top with `docket top -- <REF>...`. To put entries
 elsewhere, run `docket set-order -- <vault> was <REF...> now <REF...>` with the vault's whole list as read for `was` and the
 whole list as wanted for `now`; a stale refusal (exit 2 naming `stale` vaults) means the list moved, so read again and
@@ -138,7 +176,8 @@ tell the operator before redoing it. To change the order of the vaults, run `doc
 on an entry's workspace with `docket detach -- <REF>`.
 
 **Confirm first** when the change removes an entry that is not finished, or touches more than one entry (several refs in one
-add, remove or top, or any reorder). Say exactly what will happen, entry by entry with its vault and title, then end
+add, remove or top, or any reorder). Say exactly what will happen, entry by entry with its vault and title, and for each entry
+removed that others wait on (the entries of the `docket` read whose `depends_on` names it), name those entries and say they stop waiting, then end
 your message by asking whether to go ahead and **write nothing until the operator says yes**. If the operator's own message in this session already says yes, go ahead without
 asking again. When a description matches more than one entry, ask which; never pick one.
 

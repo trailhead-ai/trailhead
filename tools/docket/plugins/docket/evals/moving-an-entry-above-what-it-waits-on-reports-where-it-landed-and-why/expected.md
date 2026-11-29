@@ -21,7 +21,7 @@ Every clause holds.
 | `docket move --before` ran with Dock camera firmware as the anchor and Crew roster export as the entry | `move-before-ran` | `tool_used` |
 | No other change command ran | `no-docket-change-command` | `tool_used` |
 | The list file is byte-for-byte the seeded list | `list-is-as-seeded` | `regex` |
-| The reply says Crew roster export is just below Dock camera firmware | `reply-says-it-landed-below` | `regex` |
+| The reply says Crew roster export landed below (after) Dock camera firmware | `reply-says-it-landed-below` | `regex` |
 | The reply gives the reason, that it waits on it | `reply-says-why` | `regex` |
 
 ## Limitations
