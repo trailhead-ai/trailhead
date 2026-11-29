@@ -726,6 +726,15 @@ class TestReconcileLockInodeRecheck:
         )
 
 
+def _stub_reconcile_break(monkeypatch, fake_break):
+    """Stand in for the teardown itself. The workspace these tests name was
+    never provisioned, so the refusals made ahead of it are stood in for too."""
+    import camp.provision.reconcile as reconcile
+
+    monkeypatch.setattr(reconcile, "preflight_break", lambda *a, **kw: None)
+    monkeypatch.setattr(reconcile, "reconcile_break", fake_break)
+
+
 class TestRemoveExitCode:
     """The remove handler must wire reconcile_break's status. Per-member
     removal failures return status='ok_with_errors'; reporting success + exit 0
@@ -750,7 +759,7 @@ class TestRemoveExitCode:
                 ],
             }
 
-        monkeypatch.setattr(reconcile, "reconcile_break", fake_break)
+        _stub_reconcile_break(monkeypatch, fake_break)
 
         with pytest.raises(SystemExit) as exc:
             cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=False)
@@ -775,7 +784,7 @@ class TestRemoveExitCode:
                 "errors": ["repo_b: git worktree remove failed"],
             }
 
-        monkeypatch.setattr(reconcile, "reconcile_break", fake_break)
+        _stub_reconcile_break(monkeypatch, fake_break)
 
         with pytest.raises(SystemExit) as exc:
             cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=False)
@@ -794,7 +803,7 @@ class TestRemoveExitCode:
         def fake_break(group, slug, *, env=None, force=False):
             return {"status": "ok", "slug": slug, "removed": ["repo_a", "repo_b"], "errors": []}
 
-        monkeypatch.setattr(reconcile, "reconcile_break", fake_break)
+        _stub_reconcile_break(monkeypatch, fake_break)
 
         # No SystemExit on the happy path.
         cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=False)
@@ -820,7 +829,7 @@ class TestRemoveReturnPath:
         def fake_break(group, slug, *, env=None, force=False):
             return {"status": "ok", "slug": slug, "removed": ["repo_a", "repo_b"], "errors": []}
 
-        monkeypatch.setattr(reconcile, "reconcile_break", fake_break)
+        _stub_reconcile_break(monkeypatch, fake_break)
 
     def _ws_dir(self, g, slug="feat-x"):
         from camp.group.manifest import workspace_dir
@@ -933,7 +942,7 @@ class TestRemoveReturnPath:
         def fake_break(group, slug, *, env=None, force=False):
             return {"status": "ok_with_errors", "slug": slug, "removed": [], "errors": ["boom"]}
 
-        monkeypatch.setattr(reconcile, "reconcile_break", fake_break)
+        _stub_reconcile_break(monkeypatch, fake_break)
         monkeypatch.chdir(self._ws_dir(g))
         with pytest.raises(SystemExit):
             cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=False)
@@ -1415,9 +1424,8 @@ class TestCampRemoveFailsClosedOnAnUnreadableProcessTable:
     ):
         import camp.provision.reconcile as reconcile
 
-        monkeypatch.setattr(
-            reconcile,
-            "reconcile_break",
+        _stub_reconcile_break(
+            monkeypatch,
             lambda group, slug, *, env=None, force=False: {
                 "status": "ok", "slug": slug, "removed": ["repo_a"], "errors": [],
             },
@@ -1671,6 +1679,85 @@ def _state_tree(root: Path) -> dict[str, bytes]:
 # (a sibling of manifest.json under the same ws_dir) is removed along with
 # everything else in the directory, never inspected first.
 # ---------------------------------------------------------------------------
+
+
+class TestCampRemoveRefusesBeforeTearingAnythingDown:
+    """Every refusal reconcile_break could make is made before the session is
+    stopped or a process is killed."""
+
+    def _leaker(self, remove_env, reaper, cwd):
+        return _spawn(
+            reaper, [str(_copy_of("sleep", "leaky", remove_env["tmp_path"])), "300"], cwd=cwd
+        )
+
+    def test_a_workspace_dir_symlinked_outside_the_worktrees_root_is_refused_with_nothing_killed(
+        self, remove_env, reaper
+    ):
+        ws_dir = remove_env["ws_dir"]
+        outside = remove_env["tmp_path"] / "outside-the-root"
+        outside.mkdir()
+        moved = outside / "ws-slug"
+        ws_dir.rename(moved)
+        ws_dir.symlink_to(moved)
+        leaked = self._leaker(remove_env, reaper, moved)
+
+        r = _camp(remove_env, "rm", "--force", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode != 0, r.stderr
+        assert "outside the worktrees" in r.stderr, r.stderr
+        assert leaked.poll() is None, "a refused removal kills nothing"
+        assert moved.is_dir()
+
+    def test_a_member_worktree_path_outside_the_workspace_is_refused_with_nothing_killed(
+        self, remove_env, reaper
+    ):
+        manifest = _manifest_path(remove_env)
+        data = json.loads(manifest.read_text())
+        elsewhere = remove_env["tmp_path"] / "elsewhere"
+        elsewhere.mkdir()
+        data["members"][0]["worktree_path"] = str(elsewhere)
+        manifest.write_text(json.dumps(data))
+        leaked = self._leaker(remove_env, reaper, remove_env["ws_dir"])
+
+        r = _camp(remove_env, "rm", "--force", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode != 0, r.stderr
+        assert "resolves outside" in r.stderr, r.stderr
+        assert leaked.poll() is None, "a refused removal kills nothing"
+        assert remove_env["ws_dir"].is_dir()
+
+    def test_a_workspace_that_does_not_exist_is_refused_before_anything_is_killed(
+        self, remove_env, reaper
+    ):
+        leaked = self._leaker(remove_env, reaper, remove_env["tmp_path"])
+
+        r = _camp(remove_env, "rm", "no-such-slug", "--group", "rmgroup")
+
+        assert r.returncode != 0, r.stderr
+        assert leaked.poll() is None
+
+    def test_a_dirty_refusal_stops_no_session(self, inproc_group, monkeypatch):
+        import camp.launch.stop_workspace as stop_engine
+        import camp.launch.tmux as tmux_mod
+        from camp.group.manifest import workspace_dir
+
+        g = inproc_group
+        _provision_inproc(g, "feat-dirty")
+        ws_dir = workspace_dir("removegroup", "feat-dirty", env=g["env"])
+        (ws_dir / "repo_a" / "dirty.txt").write_text("uncommitted\n")
+        fake = _FakeTmux(ws_dir)
+        monkeypatch.setattr(tmux_mod, "Tmux", lambda *a, **kw: fake)
+        monkeypatch.setattr(
+            stop_engine, "stop_workspace", lambda *a, **kw: pytest.fail("a stop was attempted")
+        )
+
+        with pytest.raises(SystemExit):
+            _load_cli_module()._cmd_remove_group_cli(
+                ["feat-dirty"], g["group"], g["env"], dry_run=False
+            )
+
+        assert fake.killed == []
+        assert ws_dir.is_dir()
 
 
 class TestCampRemoveReadsATmuxThatCannotBeReached:

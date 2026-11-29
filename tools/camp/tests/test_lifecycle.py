@@ -1909,6 +1909,7 @@ class TestRemoveGuardRefusesOnADroppedStore:
         import camp.cli.lifecycle as lifecycle_mod
         import camp.cli.session as session_mod
         import camp.launch.profile as profile
+        import camp.provision.reconcile as reconcile
 
         class _UnbindableHarness:
             name = "unbindable"
@@ -1924,6 +1925,7 @@ class TestRemoveGuardRefusesOnADroppedStore:
 
         monkeypatch.setattr(profile, "harness_for", lambda config: _UnbindableHarness())
         monkeypatch.setattr(session_mod, "_parsable_groups", lambda: [group])
+        monkeypatch.setattr(reconcile, "preflight_break", lambda *a, **kw: None)
 
         lifecycle_mod._cmd_remove_group_cli(["myslug"], group, env, dry_run=True)
 

@@ -796,6 +796,50 @@ def reconcile_worktree(
     }
 
 
+def _check_members_confined(
+    member_entries: list[dict[str, Any]], ws_dir: Path, ws_resolved: Path
+) -> None:
+    """Raise unless every member's worktree sits inside the workspace dir."""
+    for entry in member_entries:
+        wt_path = Path(entry["worktree_path"])
+        try:
+            wt_path.resolve().relative_to(ws_resolved)
+            continue  # inside the workspace dir — OK
+        except ValueError:
+            pass
+
+        # Outside the workspace dir. Distinguish a retired per-repo layout
+        # path (legible legacy error) from an arbitrary/symlink-escaping path.
+        if _is_old_layout_path(wt_path):
+            raise LegacyLayoutError(
+                f"camp: member {entry['name']!r} worktree_path {wt_path} uses the "
+                f"retired per-repo layout (outside the workspace dir {ws_dir}). "
+                f"camp will not remove it — run `git worktree remove {wt_path}` manually."
+            )
+        raise ConfinementError(
+            f"camp: worktree path {wt_path} resolves outside the workspace dir "
+            f"{ws_dir} for member {entry['name']!r} — refusing removal"
+        )
+
+
+def _check_workspace_under_worktrees_root(
+    group_name: str, ws_dir: Path, ws_resolved: Path, env: dict[str, str] | None
+) -> None:
+    """Raise unless the resolved workspace dir sits under the resolved worktrees
+    root, anchored independently of *ws_dir* — never rmtree an unconfined path
+    (symlink escape, old layout, etc.)."""
+    from ..group.resolve import central_state_dir
+
+    worktrees_root = (central_state_dir(group_name, env=env) / "worktrees").resolve()
+    try:
+        ws_resolved.relative_to(worktrees_root)
+    except ValueError:
+        raise ConfinementError(
+            f"camp: workspace dir {ws_dir} resolves outside the worktrees "
+            f"root {worktrees_root} — refusing removal"
+        )
+
+
 def _dirty_member_names(member_entries: list[dict[str, Any]]) -> list[str]:
     """Names of the members whose existing worktree has uncommitted changes."""
     dirty = []
@@ -806,23 +850,32 @@ def _dirty_member_names(member_entries: list[dict[str, Any]]) -> list[str]:
     return dirty
 
 
-def dirty_members(group_name: str, slug: str, *, env: dict[str, str] | None = None) -> list[str]:
-    """Names of the workspace's dirty members, for a refusal that must come
-    before anything is torn down. Only members whose worktree is confined to
-    the workspace are inspected (`git -C` never runs on an escaping path);
-    those, and an unreadable manifest, are left for :func:`reconcile_break` to
-    refuse with its own named error.
+def preflight_break(
+    group_name: str, slug: str, *, env: dict[str, str] | None = None, force: bool = False
+) -> None:
+    """Make every refusal :func:`reconcile_break` could make, without touching
+    anything — so a caller can refuse before it stops or kills anything.
+
+    Raises what `reconcile_break` would raise for a missing workspace, a
+    member worktree outside the workspace dir (or in the retired layout), a
+    workspace dir that resolves outside the worktrees root, and, unless
+    *force*, a dirty member. Reads the manifest without the slug lock;
+    `reconcile_break` repeats the checks under it.
     """
     mpath = manifest_path_for(group_name, slug, env=env)
-    ws_resolved = workspace_dir(group_name, slug, env=env).resolve()
-    try:
-        entries = read_central_manifest(mpath).get("members", [])
-    except ManifestError:
-        return []
-    confined = [
-        e for e in entries if Path(e["worktree_path"]).resolve().is_relative_to(ws_resolved)
-    ]
-    return _dirty_member_names(confined)
+    ws_dir = workspace_dir(group_name, slug, env=env)
+    ws_resolved = ws_dir.resolve()
+    member_entries = read_central_manifest(mpath).get("members", [])
+    _check_members_confined(member_entries, ws_dir, ws_resolved)
+    if ws_dir.exists():
+        _check_workspace_under_worktrees_root(group_name, ws_dir, ws_resolved, env)
+    if not force:
+        dirty = _dirty_member_names(member_entries)
+        if dirty:
+            raise ReconcileError(
+                f"camp: dirty worktrees in slug {slug!r}: {', '.join(dirty)} "
+                "(pass force=True to discard changes)"
+            )
 
 
 def reconcile_break(
@@ -906,26 +959,7 @@ def reconcile_break(
         # `git -C <worktree_path> status`, so a tampered/legacy manifest whose
         # worktree_path escapes the workspace would otherwise exec git in an
         # unconfined cwd before the guard refuses removal.
-        for entry in member_entries:
-            wt_path = Path(entry["worktree_path"])
-            try:
-                wt_path.resolve().relative_to(ws_resolved)
-                continue  # inside the workspace dir — OK
-            except ValueError:
-                pass
-
-            # Outside the workspace dir. Distinguish a retired per-repo layout
-            # path (legible legacy error) from an arbitrary/symlink-escaping path.
-            if _is_old_layout_path(wt_path):
-                raise LegacyLayoutError(
-                    f"camp: member {entry['name']!r} worktree_path {wt_path} uses the "
-                    f"retired per-repo layout (outside the workspace dir {ws_dir}). "
-                    f"camp will not remove it — run `git worktree remove {wt_path}` manually."
-                )
-            raise ConfinementError(
-                f"camp: worktree path {wt_path} resolves outside the workspace dir "
-                f"{ws_dir} for member {entry['name']!r} — refusing removal"
-            )
+        _check_members_confined(member_entries, ws_dir, ws_resolved)
 
         # Dirty-check (only after every path is confined — see above).
         if not force:
@@ -971,21 +1005,10 @@ def reconcile_break(
             # so a stale ws_dir alone does not trigger a wrong re-enter, but we
             # still remove it to leave no orphan state. The slug lock lives
             # OUTSIDE ws_dir, so this rmtree never deletes the held lock.
-            # Confinement: the resolved workspace dir MUST
-            # sit under the resolved worktrees root (central_state_dir/worktrees)
-            # anchored independently of ws_dir — never rmtree an unconfined path
-            # (symlink escape, old layout, etc.).
+            # Confinement: the resolved workspace dir MUST sit under the
+            # resolved worktrees root before it is rmtree'd.
             if ws_dir.exists():
-                from ..group.resolve import central_state_dir
-
-                worktrees_root = (central_state_dir(group_name, env=env) / "worktrees").resolve()
-                try:
-                    ws_resolved.relative_to(worktrees_root)
-                except ValueError:
-                    raise ConfinementError(
-                        f"camp: workspace dir {ws_dir} resolves outside the worktrees "
-                        f"root {worktrees_root} — refusing removal"
-                    )
+                _check_workspace_under_worktrees_root(group_name, ws_dir, ws_resolved, env)
                 shutil.rmtree(ws_resolved)
             # Slug fully torn down (manifest and workspace dir both gone) —
             # reap the slug lockfile while STILL HOLDING its flock. Waiters

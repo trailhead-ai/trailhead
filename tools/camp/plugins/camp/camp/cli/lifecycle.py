@@ -478,9 +478,10 @@ def _cmd_remove_group_cli(
     confirmed refuses unless --force), every process of this user still rooted
     in the workspace is killed (SIGTERM, then SIGKILL after a grace; the caller
     and its ancestors are spared), and reconcile_break tears the worktrees
-    down. Without --force a dirty member worktree is refused before the stop
-    and the kill, so a refused removal has torn nothing down; reconcile_break
-    repeats that block under the lock. Confinement lives in reconcile_break, which
+    down. Every refusal reconcile_break can make (a workspace that does not
+    exist, a worktree or workspace dir outside its root, and without --force a
+    dirty member) is made first by preflight_break, so a refused removal has
+    stopped and killed nothing; reconcile_break repeats them under the lock and
     also serializes concurrent same-slug removals on the slug reconcile lock.
     --dry-run reports what would block, the session it would stop and the
     processes it would kill (pid and command name only), and changes nothing.
@@ -508,7 +509,7 @@ def _cmd_remove_group_cli(
     """
     from ..group.manifest import manifest_path_for, workspace_dir
     from ..host import HostConfigError
-    from ..provision.reconcile import dirty_members, reconcile_break
+    from ..provision.reconcile import preflight_break, reconcile_break
     from ..spine import _die, _verb_line
 
     parser = group_verb_parser("remove", dry_run=True)
@@ -582,13 +583,10 @@ def _cmd_remove_group_cli(
             file=sys.stderr,
         )
 
-    if not force:
-        dirty = dirty_members(group_name, slug, env=env)
-        if dirty:
-            _die(
-                f"camp remove: dirty worktrees in slug {slug!r}: {', '.join(dirty)} "
-                "(pass --force to discard changes)"
-            )
+    try:
+        preflight_break(group_name, slug, env=env, force=force)
+    except Exception as e:
+        _die(_verb_line("remove", e))
 
     parked = _parked_conversation_count(ws_dir, resolved_env)
 
