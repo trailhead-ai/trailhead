@@ -109,6 +109,39 @@ class TestReadTableFromProc:
             read_table(proc_root=tmp_path)
 
 
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+class TestAPartialProcTableIsUnreadable:
+    """Inside a nested PID namespace /proc lists only a few pids, so a table
+    read there says "nothing running" about processes that are."""
+
+    def _status(self, tmp_path, nspid_line):
+        path = tmp_path / "status"
+        path.write_text(f"Name:\tpython\nPid:\t7\n{nspid_line}\nThreads:\t1\n")
+        return path
+
+    def test_a_process_in_a_nested_pid_namespace_cannot_read_the_table(self, tmp_path):
+        from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
+
+        with pytest.raises(ProcessTableUnreadable, match="namespace"):
+            read_table(status_path=self._status(tmp_path, "NSpid:\t4242\t7"))
+
+    def test_a_process_in_the_root_pid_namespace_reads_the_table(self, tmp_path):
+        from camp.launch.workspace_processes import read_table
+
+        assert read_table(status_path=self._status(tmp_path, f"NSpid:\t{os.getpid()}"))
+
+    def test_a_status_file_without_an_nspid_line_reads_the_table(self, tmp_path):
+        from camp.launch.workspace_processes import read_table
+
+        assert read_table(status_path=self._status(tmp_path, "Gid:\t0"))
+
+    def test_an_unreadable_status_file_is_an_error(self, tmp_path):
+        from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
+
+        with pytest.raises(ProcessTableUnreadable):
+            read_table(status_path=tmp_path / "no-such-status")
+
+
 class TestReadTableFromPsAndLsof:
     PS = (
         "  100     1  1000 Sat Nov 29 15:37:20 2026 /usr/bin/tmux new -s x\n"
@@ -163,6 +196,54 @@ class TestReadTableFromPsAndLsof:
         table = read_table(platform="darwin", run=self._run(lsof_rc=1))
 
         assert {p.pid: p.cwd for p in table}[200] == Path("/work/ws/repo")
+
+
+class TestDarwinStartTimeRecheck:
+    """`ps -A -o lstart=` pads a single-digit day with two spaces and a
+    per-pid `ps -o lstart= -p` does the same; the table parse collapses
+    whitespace, so the two sides must be compared normalised."""
+
+    def _runner(self, calls, lstart, child):
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs.get("env")))
+            if child.poll() is not None:
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            return subprocess.CompletedProcess(argv, 0, lstart + "\n", "")
+
+        return run
+
+    def test_a_process_whose_day_is_a_single_digit_is_still_signalled(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import Proc, kill_processes
+
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+        tracked = Proc(
+            pid=child.pid, ppid=1, uid=os.getuid(), started="Sat Nov 9 15:37:20 2026",
+            comm="sleeper", argv=("sleeper",), cwd=tmp_path,
+        )
+        calls: list = []
+        runner = self._runner(calls, "Sat Nov  9 15:37:20 2026", child)
+
+        survivors = kill_processes([tracked], grace=0.2, platform="darwin", run=runner)
+
+        assert child.wait(timeout=5) == -signal.SIGTERM
+        assert survivors == []
+
+    def test_the_table_and_the_recheck_both_read_in_the_c_locale(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import kill_processes, read_table
+
+        calls: list = []
+        ps = "  200   100  1000 Sat Nov  9 15:37:21 2026 claude --resume abc\n"
+
+        def run(argv, **kwargs):
+            calls.append((argv[0], (kwargs.get("env") or {}).get("LC_ALL")))
+            body = ps if argv[0] == "ps" else "p200\nn/work\n"
+            return subprocess.CompletedProcess(argv, 0, body, "")
+
+        table = read_table(platform="darwin", run=run)
+        assert table[0].started == "Sat Nov 9 15:37:21 2026"
+        kill_processes(table, grace=0.0, platform="darwin", run=run)
+
+        assert calls and all(lc == "C" for _, lc in calls), calls
 
 
 def _p(pid, ppid=1, *, uid=1000, cwd=None, argv=("x",), comm=None):

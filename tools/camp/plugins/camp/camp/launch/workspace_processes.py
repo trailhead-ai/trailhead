@@ -53,16 +53,54 @@ def _is_darwin(platform: str | None) -> bool:
     return (platform or sys.platform) == "darwin"
 
 
+def _c_locale_env() -> dict[str, str]:
+    """The environment every `ps`/`lsof` runs under: English month and day
+    names, so the start time read for the table and the one read before each
+    signal are spelled the same way."""
+    return {**os.environ, "LC_ALL": "C"}
+
+
+def _normalise_start(text: str) -> str:
+    """`ps` pads a single-digit day with a second space; the table parse
+    collapses it."""
+    return " ".join(text.split())
+
+
 def read_table(
     *,
     proc_root: Path = Path("/proc"),
+    status_path: Path = Path("/proc/self/status"),
     platform: str | None = None,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[Proc]:
-    table = _read_ps(run) if _is_darwin(platform) else _read_proc(Path(proc_root))
+    if _is_darwin(platform):
+        table = _read_ps(run)
+    else:
+        _require_root_pid_namespace(Path(status_path))
+        table = _read_proc(Path(proc_root))
     if not table:
         raise ProcessTableUnreadable("the process table listed no processes")
     return table
+
+
+def _require_root_pid_namespace(status_path: Path) -> None:
+    """Refuse a `/proc` that may list only part of the machine.
+
+    A process in a nested PID namespace (a container, a sandbox) sees only
+    that namespace's pids, so its table reads "nothing running" about
+    processes that are. `NSpid` lists the process's pid in each namespace
+    from the one `/proc` belongs to down to its own; more than one value
+    means this is not the root namespace.
+    """
+    try:
+        status = status_path.read_text(errors="replace")
+    except OSError as exc:
+        raise ProcessTableUnreadable(f"cannot read {status_path}: {exc}") from exc
+    for line in status.splitlines():
+        if line.startswith("NSpid:") and len(line.split()[1:]) > 1:
+            raise ProcessTableUnreadable(
+                "this process runs in a nested PID namespace, so /proc lists only part of the machine"
+            )
 
 
 def _read_proc(root: Path) -> list[Proc]:
@@ -117,7 +155,7 @@ def _read_ps(run) -> list[Proc]:
                 pid=pid,
                 ppid=int(parts[1]),
                 uid=int(parts[2]),
-                started=" ".join(parts[3:8]),
+                started=_normalise_start(" ".join(parts[3:8])),
                 comm=Path(argv[0]).name,
                 argv=argv,
                 cwd=cwds.get(pid),
@@ -142,7 +180,9 @@ def _read_lsof_cwds(run) -> dict[int, Path]:
 
 def _tool(run, argv: list[str], *, strict: bool = True) -> subprocess.CompletedProcess:
     try:
-        done = run(argv, capture_output=True, text=True, timeout=_TOOL_TIMEOUT_SECONDS)
+        done = run(
+            argv, capture_output=True, text=True, timeout=_TOOL_TIMEOUT_SECONDS, env=_c_locale_env()
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         raise ProcessTableUnreadable(f"cannot run {argv[0]}: {exc}") from exc
     if strict and done.returncode != 0:
@@ -201,10 +241,16 @@ def _start_of(pid: int, *, proc_root: Path, platform: str | None, run) -> str | 
     """The start token of the live process at *pid*, or None when none is."""
     if _is_darwin(platform):
         try:
-            done = run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=_TOOL_TIMEOUT_SECONDS)
+            done = run(
+                ["ps", "-o", "lstart=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                timeout=_TOOL_TIMEOUT_SECONDS,
+                env=_c_locale_env(),
+            )
         except (OSError, subprocess.SubprocessError):
             return None
-        out = done.stdout.strip()
+        out = _normalise_start(done.stdout)
         return out if done.returncode == 0 and out else None
     try:
         _, state, _, started = _parse_stat((Path(proc_root) / str(pid) / "stat").read_text(errors="replace"))
