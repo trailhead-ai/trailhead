@@ -27,6 +27,12 @@ Existence is a valid observation only when the test ran the step that produced i
 
 trailhead core show adr/presence-and-absence-are-not-behaviour
 
+### Tests that can fail but add nothing
+
+Tests that can fail but add nothing come in three kinds: redundant (another test catches every failure), change receipt (proves an edit, not that the system works) and incidental (pins wording nothing reads, field order, a library's behaviour or internal call order); the inert kind is covered above. Recognise, then rewrite or collapse; deletion needs the proof. A reviewer's named covering test is a lead, never proof: delete only after breaking the pinned behaviour and seeing a test that stays catch every break. Some tests are kept on judgement even when a proof passes. A regression test that pins a correct outcome is not a change receipt; if its name narrates the fix, rename it to the outcome.
+
+trailhead core show adr/a-test-pins-behaviour-no-other-test-pins
+
 ### Testing a prose artifact — skills, agents, prompts, rulesets
 
 A skill, agent or rule is source, not behaviour: test it only by running it through its consumer (the composer, installer, manifest loader or front-matter parser) and asserting what the consumer produced, or by running the agent against a scenario in a behavioural eval and judging the outcome; asserting that a sentence is present tests only that someone typed it.
