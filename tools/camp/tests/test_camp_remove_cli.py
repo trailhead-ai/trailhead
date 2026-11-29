@@ -1125,6 +1125,8 @@ def reaper():
             except OSError:
                 pass
         p.wait()
+        if p.stdin:
+            p.stdin.close()
 
 
 # Idle stand-ins are copies of sh blocked reading a pipe nobody writes: a
@@ -1194,7 +1196,7 @@ def _is_gone(pid: int, timeout: float = 10.0) -> bool:
 
 
 def _conversation(remove_env, reaper, *, cwd: Path | None = None, in_tmux: bool = True) -> int:
-    """A running conversation stand-in: a copy of sleep named `claude`, started
+    """A running conversation stand-in: a copy of sh named `claude` idling on read, started
     under a copy of sh presenting itself as the tmux server when *in_tmux*.
     Returns the claude pid."""
     tmp_path = remove_env["tmp_path"]
