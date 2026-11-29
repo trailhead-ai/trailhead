@@ -1,70 +1,46 @@
-"""The `camp rm` session teardown guard — derived, never stored.
+"""The `camp rm` session guard, and the pool gatherer `camp transfer` reads.
 
-`camp rm` has no session-liveness precondition of its own. This module supplies
-one: removing a workspace that still holds a resumable session destroys the
-conversation the workspace exists to hold, and does it irreversibly.
+`camp rm` refuses for one session reason: a Claude conversation is RUNNING,
+in tmux or not, rooted at or under the workspace being removed. Removing the
+workspace would kill it, and the operator did not say to (`--force` says so).
+A PARKED conversation — a transcript with nothing running — never blocks: it
+is finished work, and blocking on it made the guard fire on nearly every
+workspace ever used, which teaches the operator to type `--force` and so
+skips the protections that matter. :func:`parked_conversations` counts them
+so the removal can say how many it discards.
 
-DERIVED, NOT STORED. Nothing is written when a session is parked and nothing is
-cleared when it is resumed. The answer is recomputed each time from the same two
-seams the resume path reads — the harness's on-disk transcripts and its live
-sessions — merged by :func:`recovery.session_candidates` into the one pool every
-session surface shares, then filtered to the workspace subtree. A guard with
-state of its own would be a second answer that can disagree with the first.
+DERIVED, NOT STORED. Nothing is written when a conversation starts or stops.
+The answer comes from the process table (:func:`running_conversations`) each
+time, so there is no second answer to disagree with the first.
 
-The subtree rule is CONTAINMENT in the workspace being removed, and nothing
-else: that workspace is the container by construction, so a session rooted at or
-under it is destroyed with it. A session rooted BELOW the workspace blocks it
-too, because a group's `[harness] cwd` routinely roots a launch at a member repo
-and that session is every bit as lost when the workspace goes.
+The caller is never a blocker: the process running `camp rm` and its ancestors
+(`caller_lineage`, the same set the kill step spares) are excluded, because a
+Claude session removing its own workspace is ending the work deliberately.
 
-Deliberately NOT also asking whether the root is camp-managed. That question is
-answered from the group list camp managed to parse, and a narrower list — one
-malformed group config — would answer "not camp-managed" for a session sitting
-inside the very workspace being torn down, which is this module's one way to be
-permissive when it cannot tell. Containment needs no group list to be right.
+A RUNNING CONVERSATION is a process that is both: rooted — its working
+directory is at or under the workspace; and a Claude process — argv[0]'s
+basename is `claude`, or an argv token names the Claude Code package
+(`@anthropic-ai/claude-code`) or its versioned install directory
+(`/claude/versions/`). Whether it runs under a tmux server does not matter: a
+conversation started from a plain terminal is every bit as lost when the
+workspace goes. The subtree rule is containment and nothing else: a group's `[harness] cwd`
+routinely roots a launch at a member repo, which is every bit as lost when the
+workspace goes.
 
-A PARKED session the harness itself would not offer for resuming — ``resumable``
-False on its candidate — blocks nothing: such a transcript cannot be
-meaningfully resumed on its own, so removing the workspace loses no
-conversation the operator could get back. A LIVE one blocks like any other live
-candidate rooted in the workspace, because a split-pane teammate is started
-with ``cd <dir>`` into its lead's current or an explicit directory, so it can
-run in a workspace its lead was not started in; this relies on the live
-enumeration listing such teammates. Camp reads only the harness-neutral flag,
-never what makes a harness set it.
-
-FAIL CLOSED. If camp cannot enumerate one of the two halves, it does not know
-whether anything is rooted there, and :class:`EnumerationUnavailable` is raised
-rather than an empty answer returned. Folding "could not tell" into "nothing
-blocks" would turn a failure into a reported success on a destructive,
+FAIL CLOSED. When camp cannot read the process table, or cannot read the working
+directory of a Claude process (:func:`unlocatable_conversations`), it does not
+know whether a conversation is running here, so the caller refuses and names
+`--force`;
+"could not tell" is never read as "nothing running" on a destructive,
 irreversible surface. `--force` remains the operator's override — the guard is
 here so the destruction is chosen, not so it is impossible.
 
-The live probe has NO permissive branch, and the two that were considered are
-recorded here because both are tempting and both are wrong:
-
-- A NONZERO EXIT is not "no sessions". `claude agents --json` is a general
-  listing command with no documented exit-code contract, so its nonzero exit is
-  as consistent with a transient auth failure, a config error, or a crash as it
-  is with an empty list. The analogy to the stop engine's tri-state
-  `Tmux.has_session` does not carry: `tmux has-session -t =<name>` is an
-  EXISTENCE QUERY whose nonzero exit specifically means the name does not
-  exist. A general enumeration command's nonzero exit carries no such
-  guarantee, so this probe reads it the strict way — "could not tell", not
-  "empty" — and a guard that dissented on that reading would be the one
-  surface where a failed probe means "go ahead".
-
-- A BINARY THAT IS NOT INSTALLED is not "nothing can be running" either. What
-  the probe actually establishes is that the binary is not on PATH *in this
-  process's environment*, which is a claim about the caller's environment and
-  not about the machine: a session launched from a login shell, from a
-  different user's profile, or from a partially-provisioned or PATH-scoped
-  invocation runs perfectly well while `camp rm` cannot find the binary to ask
-  about it. Camp's own in-process callers pass deliberately stripped
-  environments, which is exactly the shape that would read as "empty".
-
-So every way the probe can fail to produce a parsed listing is
-:class:`EnumerationUnavailable`, and `--force` stays the operator's override.
+The pool gatherer (:func:`gather_pool`) is a separate seam: it reads every
+harness's transcripts and live-session listing for `camp transfer`, with no
+permissive branch — a nonzero exit is not "no sessions" (the listing command has
+no documented exit-code contract), and a binary missing from PATH is a claim
+about the caller's environment, not the machine. Every way the probe can fail
+to produce a parsed listing is :class:`EnumerationUnavailable`.
 """
 
 from __future__ import annotations
@@ -72,14 +48,17 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from .recovery import SessionCandidate, printable_path, session_candidates
+from .workspace_processes import Proc, path_under
 
 #: The live probe's ceiling. A harness that has not answered by now has not
 #: answered at all, and a `camp rm` that hangs on the question is its own
 #: failure mode.
 PROBE_TIMEOUT_SECONDS = 10.0
+
+_CLAUDE_TOKENS = ("@anthropic-ai/claude-code", "/claude/versions/")
 
 
 class EnumerationUnavailable(Exception):
@@ -110,6 +89,23 @@ def gather_pool(
         transcripts.extend(_probe_transcripts(harness, env))
         live.extend(_probe_live(harness, env))
     return transcripts, live
+
+
+def gather_transcripts(harnesses: Sequence[Any], *, env: Mapping[str, str]) -> list:
+    """Every transcript of every *harness*, or fail closed.
+
+    The transcript half of :func:`gather_pool`, for a caller that has no use for
+    the live listing.
+    """
+    if not harnesses:
+        raise EnumerationUnavailable(
+            "camp cannot name a harness for any configured group, so it cannot "
+            "read any session transcripts"
+        )
+    transcripts: list = []
+    for harness in harnesses:
+        transcripts.extend(_probe_transcripts(harness, env))
+    return transcripts
 
 
 def _probe_transcripts(harness, env: Mapping[str, str]) -> list:
@@ -175,34 +171,58 @@ def _display_name(harness) -> str:
     return getattr(harness, "name", None) or type(harness).__name__
 
 
-def blocking_sessions(
+def is_claude(proc: Proc) -> bool:
+    if proc.argv and Path(proc.argv[0]).name == "claude":
+        return True
+    return any(token in arg for arg in proc.argv for token in _CLAUDE_TOKENS)
+
+
+def running_conversations(
+    workspace: Path | str, table: Sequence[Proc], *, spared: Collection[int] = ()
+) -> list[Proc]:
+    """Every Claude process in *table* rooted at or under *workspace*, except
+    the pids in *spared* (the caller's lineage: see
+    :func:`~camp.launch.workspace_processes.caller_lineage`)."""
+    root = Path(workspace)
+    resolved = root.resolve()
+    return [
+        p
+        for p in table
+        if p.pid not in spared
+        and p.cwd is not None
+        and (path_under(p.cwd, root) or path_under(p.cwd, resolved))
+        and is_claude(p)
+    ]
+
+
+def unlocatable_conversations(
+    table: Sequence[Proc], *, spared: Collection[int] = ()
+) -> list[Proc]:
+    """Every Claude process in *table* whose working directory camp could not
+    read, so it cannot tell whether it is rooted in a workspace, except the pids
+    in *spared*."""
+    return [p for p in table if p.pid not in spared and p.cwd is None and is_claude(p)]
+
+
+def parked_conversations(
     workspace: Path | str,
     *,
     transcripts: Iterable[Any] | None,
-    live_records: Iterable[Any] | None,
     groups: Iterable[dict[str, Any]],
     env: Mapping[str, str],
     now: datetime | None = None,
 ) -> tuple[SessionCandidate, ...]:
-    """Every session — live or recoverable — still rooted in *workspace*.
+    """Every recoverable transcript rooted at or under *workspace*.
 
-    ``None`` for either pool is the unanswerable case and raises
-    :class:`EnumerationUnavailable`; it is never read as an empty pool.
-
-    A candidate whose root camp could not read blocks nothing: camp does not
-    know where it ran, and refusing on it would wedge every removal for as long
-    as one unreadable transcript survives. A candidate whose root is already
-    GONE blocks nothing either — there is nothing left to resume there, and the
-    entry an interrupted teardown left behind must not wedge the re-attempt. A
-    candidate the harness reports as not resumable blocks nothing either while
-    parked; once live it blocks like any other live candidate, since a teammate
-    can run in a workspace its lead was not started in (this relies on the live
-    enumeration listing such teammates).
+    ``None`` is the unanswerable case and raises :class:`EnumerationUnavailable`;
+    it is never read as an empty pool. A candidate whose root camp could not
+    read, whose root is already gone, or that the harness reports as not
+    resumable is not counted: there is nothing there the operator could resume.
     """
-    if transcripts is None or live_records is None:
+    if transcripts is None:
         raise EnumerationUnavailable(
-            "camp could not enumerate this harness's sessions, so it cannot tell "
-            "whether any is still rooted in this workspace"
+            "camp could not enumerate this harness's transcripts, so it cannot "
+            "count the conversations parked in this workspace"
         )
 
     root = Path(workspace).resolve()
@@ -210,12 +230,12 @@ def blocking_sessions(
         candidate
         for candidate in session_candidates(
             transcripts=transcripts,
-            live_records=live_records,
+            live_records=[],
             groups=groups,
             env=env,
             now=now,
         )
-        if (candidate.resumable or candidate.live) and _rooted_in(candidate, root)
+        if candidate.resumable and _rooted_in(candidate, root)
     )
 
 
@@ -226,43 +246,39 @@ def _rooted_in(candidate: SessionCandidate, workspace: Path) -> bool:
     return resolved == workspace or resolved.is_relative_to(workspace)
 
 
-def render_block(slug: str, blocking: Sequence[SessionCandidate], *, group_name: str) -> str:
-    """Render the refusal, naming every session the removal would destroy.
-
-    Each row carries the derived name and the root, so the operator can tell
-    two sessions apart without going looking for them — the derived name is
-    not itself a value any verb accepts; it is a label, not a target.
-
-    `camp stop <slug>` only ends a running process; it does not remove the
-    transcript `blocking_sessions` finds it by, so a session that was live
-    when this refusal was rendered blocks removal again, parked, the very
-    next time `camp remove` is retried. The remedy therefore never claims
-    `camp stop` clears the block by itself — it appears only as an optional
-    first step, addressed by the same `--group` the removal itself needs,
-    and `--force` is what every case actually requires.
-    """
-    count = len(blocking)
-    noun = "session" if count == 1 else "sessions"
+def render_unlocatable_block(slug: str, procs: Sequence[Proc], *, group_name: str) -> str:
+    """Render the refusal for Claude processes whose cwd camp could not read."""
     lines = [
-        f"camp remove: workspace {slug!r} still holds {count} resumable {noun}; "
-        f"removing it would destroy {'it' if count == 1 else 'them'}:"
+        f"camp remove: camp could not read the working directory of {len(procs)} Claude "
+        f"process(es), so it cannot tell whether any is in workspace {slug!r}:"
     ]
-    for candidate in blocking:
-        state = "running" if candidate.live else "parked"
-        lines.append(
-            f"  {candidate.derived_name}  {printable_path(candidate.root)}  ({state})"
-        )
-    force_cmd = f"camp remove {slug} --group {group_name} --force"
-    if any(candidate.live for candidate in blocking):
-        lines.append(
-            f"  a running one can be stopped first with `camp stop {slug} "
-            f"--group {group_name}`, but its parked transcript still blocks "
-            f"removal on its own — re-run `{force_cmd}` to remove the "
-            "workspace and its sessions"
-        )
-    else:
-        lines.append(
-            "  every listed session is parked, with nothing running to stop — "
-            f"re-run `{force_cmd}` to remove the workspace and its sessions"
-        )
-    return "\n".join(lines)
+    for proc in procs:
+        lines.append(f"  pid {proc.pid}  {proc.comm}")
+    lines.append(
+        f"  re-run `camp remove {slug} --group {group_name} --force` to remove the workspace anyway"
+    )
+    return "\n".join(printable_path(line) for line in lines)
+
+
+def render_running_block(slug: str, running: Sequence[Proc], *, group_name: str) -> str:
+    """Render the refusal, naming every running conversation the removal would kill.
+
+    Each row carries pid, command name and cwd — never the arguments, which
+    can hold credentials. Every line goes through :func:`printable_path`, so a
+    control character in a cwd cannot split one row into two.
+    """
+    count = len(running)
+    noun = "conversation" if count == 1 else "conversations"
+    them = "it" if count == 1 else "them"
+    lines = [
+        f"camp remove: workspace {slug!r} has {count} Claude {noun} running; "
+        f"removing it would kill {them}:"
+    ]
+    for proc in running:
+        lines.append(f"  pid {proc.pid}  {proc.comm}  {proc.cwd}")
+    lines.append(
+        f"  stop {them} first with `camp stop {slug} --group {group_name}`, or "
+        f"re-run `camp remove {slug} --group {group_name} --force` to kill "
+        f"{them} and remove the workspace"
+    )
+    return "\n".join(printable_path(line) for line in lines)

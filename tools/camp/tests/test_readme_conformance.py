@@ -716,6 +716,11 @@ def test_every_documented_teardown_host_form_hands_the_far_side_an_argv_its_pars
     # this test pins argv parsing, so hand the guard an empty, readable pool.
     teardown_guard = importlib.import_module("camp.launch.teardown_guard")
     monkeypatch.setattr(teardown_guard, "gather_pool", lambda harnesses, *, env: ([], []))
+    # No workspace is provisioned here either, so the refusals made ahead of the
+    # teardown (which read its manifest) are handed an empty pass too.
+    monkeypatch.setattr(
+        importlib.import_module("camp.provision.reconcile"), "preflight_break", lambda *a, **kw: None
+    )
     checked: list[tuple[str, str]] = []
 
     def _fake_status(group, slug, **kw):

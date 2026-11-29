@@ -233,6 +233,36 @@ def test_has_session_tri_state_true_false_none(monkeypatch):
     assert tmux_module.Tmux().has_session("x") is None
 
 
+def test_pane_pids_lists_every_panes_first_process_and_asks_for_the_whole_session(monkeypatch):
+    import camp.launch.tmux as tmux_module
+
+    asked = []
+
+    def run(argv, **kwargs):
+        asked.append(argv)
+        return _completed(returncode=0, stdout="4242\n4300\n")
+
+    monkeypatch.setattr(tmux_module.subprocess, "run", run)
+
+    assert tmux_module.Tmux().pane_pids("s") == [4242, 4300]
+    assert "-s" in asked[0] and "#{pane_pid}" in asked[0]
+
+
+def test_pane_pids_is_none_when_tmux_has_no_such_session_or_did_not_answer(monkeypatch):
+    import camp.launch.tmux as tmux_module
+
+    monkeypatch.setattr(
+        tmux_module.subprocess, "run", lambda *a, **k: _completed(returncode=1)
+    )
+    assert tmux_module.Tmux().pane_pids("s") is None
+
+    def _raise(*a, **k):
+        raise subprocess.TimeoutExpired(cmd=["tmux"], timeout=5)
+
+    monkeypatch.setattr(tmux_module.subprocess, "run", _raise)
+    assert tmux_module.Tmux().pane_pids("s") is None
+
+
 def test_has_session_with_reason_carries_the_exceptions_own_message(monkeypatch):
     """The one consumer-facing widen Fix 3 needs: when `has_session` itself
     would answer `None` (the call never completed), `has_session_with_reason`
