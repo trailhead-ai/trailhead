@@ -1312,6 +1312,25 @@ class TestCampRemoveSessionGuard:
         assert _alive(claude_pid), "a refused removal kills nothing"
         assert remove_env["ws_dir"].is_dir()
 
+    def test_a_claude_that_is_the_caller_does_not_block_its_own_removal(self, remove_env):
+        """camp rm run by a Claude session on its own workspace: that session
+        is the caller (or the caller's ancestor), ending the work deliberately."""
+        claude_sh = _copy_of("sh", "claude", remove_env["tmp_path"])
+
+        r = subprocess.run(
+            [
+                str(claude_sh), "-c", '"$0" "$@"; exit $?',
+                sys.executable, str(_CLI_CAMP), "rm", "ws-slug", "--group", "rmgroup",
+            ],
+            capture_output=True,
+            text=True,
+            env=remove_env["env"],
+            cwd=remove_env["ws_dir"],
+        )
+
+        assert r.returncode == 0, r.stderr
+        assert not remove_env["ws_dir"].exists()
+
     def test_force_kills_a_claude_process_outside_tmux(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper, in_tmux=False)
 

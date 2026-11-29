@@ -299,6 +299,17 @@ class TestSelectVictims:
         assert sorted(p.pid for p in victims) == [12, 20]
 
 
+class TestCallerLineage:
+    def test_is_the_caller_and_every_ancestor_and_nothing_else(self):
+        from camp.launch.workspace_processes import caller_lineage
+
+        table = [_p(1, 0), _p(10, 1), _p(20, 10), _p(30, 20), _p(31, 10)]
+
+        lineage = caller_lineage(table, 30)
+        assert {30, 20, 10} <= lineage
+        assert 31 not in lineage
+
+
 class TestAncestorsAndTmuxServer:
     def test_ancestors_walk_parent_links_to_the_root(self):
         from camp.launch.workspace_processes import ancestors

@@ -415,7 +415,7 @@ def _caller_inside_session(session: str, table, workspace_processes) -> bool:
     panes = Tmux().pane_pids(session)
     if not panes:
         return False
-    mine = workspace_processes.ancestors(os.getpid(), table) | {os.getpid()}
+    mine = workspace_processes.caller_lineage(table, os.getpid())
     return bool(mine & set(panes))
 
 
@@ -589,14 +589,15 @@ def _cmd_remove_group_cli(
                 "refuses rather than assume no conversation is running in the "
                 "workspace; re-run with --force to remove it anyway"
             )
-        running = teardown_guard.running_conversations(ws_dir, table)
+        lineage = workspace_processes.caller_lineage(table, os.getpid())
+        running = teardown_guard.running_conversations(ws_dir, table, spared=lineage)
         if running:
             print(
                 teardown_guard.render_running_block(slug, running, group_name=group_name),
                 file=sys.stderr,
             )
             sys.exit(1)
-        unlocatable = teardown_guard.unlocatable_conversations(table)
+        unlocatable = teardown_guard.unlocatable_conversations(table, spared=lineage)
         if unlocatable:
             print(
                 teardown_guard.render_unlocatable_block(slug, unlocatable, group_name=group_name),

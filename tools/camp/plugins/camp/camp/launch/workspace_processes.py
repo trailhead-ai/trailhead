@@ -93,7 +93,7 @@ def _require_root_pid_namespace(status_path: Path) -> None:
     means this is not the root namespace.
     """
     try:
-        status = status_path.read_text(errors="replace")
+        status = status_path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise ProcessTableUnreadable(f"cannot read {status_path}: {exc}") from exc
     for line in status.splitlines():
@@ -124,7 +124,7 @@ def _parse_stat(text: str) -> tuple[str, str, int, str]:
 
 def _read_proc_entry(directory: Path, pid: int) -> Proc | None:
     try:
-        comm, state, ppid, started = _parse_stat((directory / "stat").read_text(errors="replace"))
+        comm, state, ppid, started = _parse_stat((directory / "stat").read_text(encoding="utf-8", errors="replace"))
         if state in ("Z", "X"):
             return None
         uid = os.stat(directory).st_uid
@@ -220,6 +220,13 @@ def is_tmux_server(proc: Proc) -> bool:
     return any(n == "tmux" or n.startswith("tmux:") for n in names)
 
 
+def caller_lineage(table: Iterable[Proc], self_pid: int) -> frozenset[int]:
+    """The calling process and every ancestor of it. A session running `camp rm`
+    on its own workspace is in here: it is ending the work deliberately, so
+    neither the guard counts it nor the kill touches it."""
+    return frozenset(ancestors(self_pid, table) | {self_pid})
+
+
 def select_victims(
     workspace: Path, table: Sequence[Proc], *, uid: int, self_pid: int
 ) -> list[Proc]:
@@ -229,7 +236,7 @@ def select_victims(
     A tmux server hosts every workspace's session; one whose own cwd landed in
     this workspace must not take the others down with it.
     """
-    spared = ancestors(self_pid, table) | {self_pid}
+    spared = caller_lineage(table, self_pid)
     return [
         p
         for p in table
@@ -253,7 +260,7 @@ def _start_of(pid: int, *, proc_root: Path, platform: str | None, run) -> str | 
         out = _normalise_start(done.stdout)
         return out if done.returncode == 0 and out else None
     try:
-        _, state, _, started = _parse_stat((Path(proc_root) / str(pid) / "stat").read_text(errors="replace"))
+        _, state, _, started = _parse_stat((Path(proc_root) / str(pid) / "stat").read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError, IndexError):
         return None
     return None if state in ("Z", "X") else started

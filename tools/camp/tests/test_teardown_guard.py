@@ -175,6 +175,23 @@ def test_a_claude_process_with_an_unreadable_cwd_is_not_known_to_be_rooted_here(
     assert _running(claude) == []
 
 
+def test_a_spared_claude_process_is_not_a_running_conversation() -> None:
+    from camp.launch.teardown_guard import running_conversations
+
+    caller = _proc(20, 10, cwd=_WS, argv=("claude",))
+    other = _proc(21, 10, cwd=_WS, argv=("claude",))
+    table = [_proc(1, 0), _TMUX, caller, other]
+    assert running_conversations(Path(_WS), table, spared={20}) == [other]
+
+
+def test_a_spared_claude_process_with_an_unreadable_cwd_is_not_unlocatable() -> None:
+    from camp.launch.teardown_guard import unlocatable_conversations
+
+    caller = _proc(20, 10, cwd=None, argv=("claude",))
+    other = _proc(21, 10, cwd=None, argv=("claude",))
+    assert unlocatable_conversations([caller, other], spared={20}) == [other]
+
+
 def _unlocatable(*procs):
     from camp.launch.teardown_guard import unlocatable_conversations
 

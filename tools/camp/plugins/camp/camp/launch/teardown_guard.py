@@ -13,6 +13,10 @@ DERIVED, NOT STORED. Nothing is written when a conversation starts or stops.
 The answer comes from the process table (:func:`running_conversations`) each
 time, so there is no second answer to disagree with the first.
 
+The caller is never a blocker: the process running `camp rm` and its ancestors
+(`caller_lineage`, the same set the kill step spares) are excluded, because a
+Claude session removing its own workspace is ending the work deliberately.
+
 A RUNNING CONVERSATION is a process that is both: rooted — its working
 directory is at or under the workspace; and a Claude process — argv[0]'s
 basename is `claude`, or an argv token names the Claude Code package
@@ -44,7 +48,7 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from .recovery import SessionCandidate, printable_path, session_candidates
 from .workspace_processes import Proc, path_under
@@ -173,23 +177,31 @@ def is_claude(proc: Proc) -> bool:
     return any(token in arg for arg in proc.argv for token in _CLAUDE_TOKENS)
 
 
-def running_conversations(workspace: Path | str, table: Sequence[Proc]) -> list[Proc]:
-    """Every Claude process in *table* rooted at or under *workspace*."""
+def running_conversations(
+    workspace: Path | str, table: Sequence[Proc], *, spared: Collection[int] = ()
+) -> list[Proc]:
+    """Every Claude process in *table* rooted at or under *workspace*, except
+    the pids in *spared* (the caller's lineage: see
+    :func:`~camp.launch.workspace_processes.caller_lineage`)."""
     root = Path(workspace)
     resolved = root.resolve()
     return [
         p
         for p in table
-        if p.cwd is not None
+        if p.pid not in spared
+        and p.cwd is not None
         and (path_under(p.cwd, root) or path_under(p.cwd, resolved))
         and is_claude(p)
     ]
 
 
-def unlocatable_conversations(table: Sequence[Proc]) -> list[Proc]:
+def unlocatable_conversations(
+    table: Sequence[Proc], *, spared: Collection[int] = ()
+) -> list[Proc]:
     """Every Claude process in *table* whose working directory camp could not
-    read, so it cannot tell whether it is rooted in a workspace."""
-    return [p for p in table if p.cwd is None and is_claude(p)]
+    read, so it cannot tell whether it is rooted in a workspace, except the pids
+    in *spared*."""
+    return [p for p in table if p.pid not in spared and p.cwd is None and is_claude(p)]
 
 
 def parked_conversations(
