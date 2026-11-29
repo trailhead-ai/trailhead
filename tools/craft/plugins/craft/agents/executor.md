@@ -397,10 +397,13 @@ End every finding as exactly one of four resolutions:
 - **kept** — anything else: the proof fails, no recorded mutation fits, the deletion cannot be
   verified here, or on reading the test you judge it earns its place. Give a one-line reason.
 
-Write only the test files the findings name. Run the scoped test command after your edits and leave
-it green; never weaken, skip or loosen an assertion to get there. Commit by pathspec with GPG-signed
-commits, one per logical resolution is fine, and put the finding id and its resolution in each
-commit message. Never push.
+Write only the test files the findings name: a collapse or a rewrite may edit nothing else, and a
+changed path outside them is refused (outside-findings). No base test may disappear except through a
+deletion the controller accepts: a collapse or rewrite that drops a test present in the base
+snapshot is refused (base-test-lost), so every base test keeps its name. Run the scoped test command
+after your edits and leave it green; never weaken, skip or loosen an assertion to get there. Commit
+by pathspec with GPG-signed commits, one per logical resolution is fine, and put the finding id and
+its resolution in each commit message. Never push.
 
 Return exactly one fenced `json` block and nothing else but at most one plain sentence, with no
 second block, not even as an example:
@@ -415,11 +418,12 @@ second block, not even as an example:
 ```
 
 Every finding gets exactly one resolution. `mutation` and `caught_by` appear only on a
-deleted-with-proof resolution. **`mutation` is one whole entry of a transcript section, a single
-line or list item quoted verbatim, never a fragment, a paraphrase or one you assembled**: the
-controller accepts it only when it equals a whole entry. `caught_by` is the staying test as
-`path::name`. When you cannot continue, reply `BLOCKED: <reason>` instead of the block and leave the
-tree committed or untouched; the controller rolls the change back to the pre-resolution SHA.
+deleted-with-proof resolution. **`mutation` is one whole entry of a transcript section, a list item
+with its wrapped lines or a `###` sub-heading with its body, quoted verbatim, never a fragment, a
+paraphrase or one you assembled**: the controller accepts it only when it equals a whole entry, and
+that entry must name the `caught_by` test. `caught_by` is the staying test as `path::name`. When you
+cannot continue, reply `BLOCKED: <reason>` instead of the block and leave the tree committed or
+untouched; the controller rolls the change back to the pre-resolution SHA.
 
 ## Report format
 
