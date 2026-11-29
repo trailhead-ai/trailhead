@@ -5,6 +5,7 @@ record is not finished (a missing or unknown status is simply left in it).
 """
 from __future__ import annotations
 
+import itertools
 import random
 
 import pytest
@@ -168,6 +169,14 @@ BEFORE = [
      ["x", "a>z1", "m", "z2", "z1>z2"], (), "a", ["x", "z2", "z1", "m", "a"], ["z2", "z1"], None),
     ("what the anchor waits on that waits on the moved entry stays between the two",
      ["x", "m", "a>z", "z>m"], (), "a", ["x", "m", "z", "a"], ["z"], None),
+    ("an entry above the anchor that waits on it raises the anchor and the moved entry goes with it",
+     ["y>a", "m", "a"], (), "a", ["m", "a", "y"], ["a"], None),
+    ("an entry above the anchor that waits on it does not part the moved entry from the anchor, whatever else is below",
+     ["y>a", "x", "m", "a"], (), "a", ["m", "a", "y", "x"], ["a"], None),
+    ("the entry that waits on the moved entry and on the anchor sinks below the anchor beside the moved entry",
+     ["y>a,m", "m", "a"], (), "a", ["m", "a", "y"], ["y"], None),
+    ("a chain from the anchor to the moved entry still keeps the entry between them",
+     ["y>a", "m", "z>m", "a>z"], (), "a", ["m", "z", "a", "y"], ["z", "y"], None),
 ]
 
 
@@ -201,6 +210,10 @@ AFTER = [
     ("a finished moved entry is not held by what waits on it", ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], None),
     ("what it waits on that waits on a finished anchor is still lifted above it, so it lands directly after",
      ["a", "x", "b>a", "m>b"], ("a",), "a", ["b", "a", "m", "x"], ["b"], None),
+    ("an entry above the anchor that waits on it raises the anchor and the moved entry goes with it",
+     ["y>a", "a", "m"], (), "a", ["a", "m", "y"], ["a"], None),
+    ("an entry above the anchor that waits on it does not part the moved entry from the anchor, whatever else is below",
+     ["y>a", "a", "x", "m"], (), "a", ["a", "m", "y", "x"], ["a"], None),
 ]
 
 
@@ -281,6 +294,25 @@ def test_a_cyclic_list_refuses_naming_the_cycle(call):
         call(CYCLIC, unf(CYCLIC))
     assert exc.value.cycle == [R("a"), R("b"), R("c")]
     assert "task/a" in str(exc.value) and "task/c" in str(exc.value)
+
+
+BETWEEN = [
+    ("what waits on the upper and is waited on by the lower", ["a", "b>a", "c>b"], (), ["a", "b", "c"], "a", "c", ["b"]),
+    ("an entry that waits on neither is not held between", ["a", "x", "b>a", "c>b"], (), ["a", "b", "x", "c"], "a", "c", ["b"]),
+    ("an entry that only waits on the upper is not held between", ["a", "x>a", "c>a"], (), ["a", "x", "c"], "a", "c", []),
+    ("an entry that only the lower waits on is not held between", ["a", "x", "c>x"], (), ["a", "x", "c"], "a", "c", []),
+    ("an entry that waits on a finished upper is not held between", ["a", "b>a", "c>b"], ("a",), ["a", "b", "c"], "a", "c", []),
+    ("a finished entry the lower waits on is not held between", ["a", "b>a", "c>b"], ("b",), ["a", "b", "c"], "a", "c", []),
+    ("every such entry, in the order given", ["a", "b>a", "d>b", "c>d,b"], (), ["a", "b", "d", "c"], "a", "c", ["b", "d"]),
+    ("the upper may be the later in the list", ["c>b", "b>a", "a"], (), ["a", "b", "c"], "a", "c", ["b"]),
+]
+
+
+@pytest.mark.parametrize("case,specs,finished,order,first,second,expected", BETWEEN, ids=[c[0] for c in BETWEEN])
+def test_must_sit_between_names_what_every_valid_order_keeps_between_the_two(case, specs, finished, order, first, second, expected):
+    entries = mk(*specs)
+    got = ranking.must_sit_between(entries, unf(entries, finished), [R(k) for k in order], R(first), R(second))
+    assert names(got) == expected
 
 
 # property over generated lists ----------------------------------------------------------------------
@@ -390,3 +422,63 @@ def test_the_asked_entry_keeps_its_asked_place_and_unlinked_entries_keep_their_o
             i = list(after.order).index(m)
             assert after.order[i - 1] == a
     assert checked > 1000
+
+
+def feasible_beside(entries, unfinished, moved, anchor, side):
+    """Whether some order that keeps the rule has `moved` directly `side` of `anchor`, by trying every one."""
+    waits = {e.key: oracle_waits(entries, e.key) & unfinished for e in entries}
+    others = [e.key for e in entries if e.key not in (moved, anchor)]
+    block = [moved, anchor] if side == "before" else [anchor, moved]
+    for perm in itertools.permutations(others + ["block"]):
+        order = [k for p in perm for k in (block if p == "block" else [p])]
+        pos = {k: i for i, k in enumerate(order)}
+        if all(pos[w] < pos[k] for k in order for w in waits[k]):
+            return True
+    return False
+
+
+def every_valid_order(entries, unfinished):
+    waits = {e.key: oracle_waits(entries, e.key) & unfinished for e in entries}
+    for order in itertools.permutations(e.key for e in entries):
+        pos = {k: i for i, k in enumerate(order)}
+        if all(pos[w] < pos[k] for k in order for w in waits[k]):
+            yield order
+
+
+def test_a_move_lands_directly_beside_its_anchor_whenever_the_rule_allows_it_even_on_a_list_read_out_of_order():
+    rng = random.Random(41)
+    directly = placed_near = 0
+    for _ in range(1500):
+        entries, unfinished = generate(rng, acyclic=True)
+        if len(entries) > 6:
+            continue
+        keys = [e.key for e in entries]
+        m, a = rng.sample(keys, 2)
+        for side, place in (("before", ranking.place_before), ("after", ranking.place_after)):
+            result = place(entries, unfinished, m, a)
+            order = list(result.order)
+            gap = order.index(m) - order.index(a)
+            can = feasible_beside(entries, unfinished, m, a, side)
+            if can:
+                assert gap == (-1 if side == "before" else 1), (side, m, a, [(e.key, e.depends_on) for e in entries])
+                directly += 1
+                continue
+            if result.landed is not None:
+                assert gap == (1 if side == "before" else -1)
+                continue
+            placed_near += 1
+            top, bottom = sorted((m, a), key=order.index)
+            held = ranking.must_sit_between(entries, unfinished, order, top, bottom)
+            assert held and set(held) <= set(order[order.index(top) + 1:order.index(bottom)])
+            kept = [o for o in every_valid_order(entries, unfinished)
+                    if (o.index(m) < o.index(a)) == (order.index(m) < order.index(a))]
+            assert kept
+            for blocking in held:
+                assert all(sorted((o.index(m), o.index(a)))[0] < o.index(blocking) < sorted((o.index(m), o.index(a)))[1]
+                           for o in kept), (side, m, a, blocking, [(e.key, e.depends_on) for e in entries])
+            between = order[order.index(top) + 1:order.index(bottom)]
+            for k in between:
+                if k not in held:
+                    assert any(not sorted((o.index(m), o.index(a)))[0] < o.index(k) < sorted((o.index(m), o.index(a)))[1]
+                               for o in kept)
+    assert directly > 1000 and placed_near > 30

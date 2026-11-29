@@ -305,11 +305,11 @@ def _move(lists: Lists, p: argparse.Namespace) -> Result:
     return lists, [], [], {}
 
 
-def _move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], placement: ranking.Placement
-                  ) -> tuple[dict, pipeline.Expectation]:
+def _move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], unfinished: set[pipeline.Key],
+                  placement: ranking.Placement) -> tuple[dict, pipeline.Expectation]:
     """How the moved entry landed: the entry status, and the expectation that pins the side of the anchor it
     ended on. It landed where asked when it sits directly before (or after) the anchor; otherwise the entry
-    directly above the lower of the two is what kept them apart."""
+    nearest the lower of the two that has to stay between them is what kept them apart."""
     order = list(placement.order)
     at, anchor_at = order.index(p.ref.key), order.index(p.anchor.key)
     expect = pipeline.Expectation(vault, present=[p.ref.key],
@@ -324,7 +324,8 @@ def _move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], p
         reason = (f"{waiter.text} waits on {waited.text}, so it was placed directly "
                   f"{placement.landed} it, not {p.where}")
     else:
-        blocking = order[max(at, anchor_at) - 1]
+        top, bottom = (p.ref.key, p.anchor.key) if at < anchor_at else (p.anchor.key, p.ref.key)
+        blocking = ranking.must_sit_between(entries, unfinished, order, top, bottom)[-1]
         reason = (f"{p.ref.text} could not go directly {p.where} {p.anchor.text}: {ref_text(vault, blocking)} "
                   f"has to stay between them, so it was placed as near as the dependencies allow")
     return _status(p.ref, "placed-near", reason=reason, blocking=ref_text(vault, blocking)), expect
@@ -626,7 +627,7 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
         closed = ranking.closures(lst.entries)
         expect = _exempt(expect, vault, placement.carried, closed, placement.order)
         if name == "move":
-            status, pinned = _move_outcome(vault, p, lst.entries, placement)
+            status, pinned = _move_outcome(vault, p, lst.entries, unfinished, placement)
             entries.insert(0, status)
             expect.append(pinned)
         waited_on = set().union(*closed.values())

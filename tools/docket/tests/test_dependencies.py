@@ -673,6 +673,41 @@ class TestMove:
         assert order == [D, C, A, B, "task/e", "task/f"]
         assert [k for k in order if k in (A, B, "task/e", "task/f")] == [A, B, "task/e", "task/f"]
 
+    def test_a_move_before_an_entry_that_something_above_it_waits_on_takes_the_entry_up_with_it(self, env, records):
+        put(env, ("task/y", [A]), C, A)
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, A, "task/y"]
+        assert statuses(doc) == [(ref(C), "moved"), (ref(A), "moved-by-dependency")]
+
+    def test_a_move_after_an_entry_that_something_above_it_waits_on_takes_the_entry_up_with_it(self, env, records):
+        put(env, ("task/y", [A]), A, C)
+        code, doc, _ = env.run("move", "--after", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [A, C, "task/y"]
+        assert statuses(doc) == [(ref(C), "moved"), (ref(A), "moved-by-dependency")]
+
+    def test_a_move_before_an_entry_that_something_above_it_waits_on_names_only_what_really_stays_between(
+            self, env, records):
+        put(env, ("task/y", [A]), C, ("task/z", [C]), (A, ["task/z"]))
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [C, "task/z", A, "task/y"]
+        entry = doc["entries"][0]
+        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(C), "placed-near", ref("task/z"))
+
+    def test_a_move_names_the_entry_that_has_to_stay_between_not_just_the_one_next_to_the_moved_entry(
+            self, env, monkeypatch):
+        Records(env, monkeypatch, status={"task/c": "done"})
+        put(env, ("task/x", [C]), A, (B, [A]), (C, [B]))
+        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert stored(env)[1] == [A, B, "task/x", C]
+        entry = doc["entries"][0]
+        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(C), "placed-near", ref(B))
+        assert entry["reason"] == ("proj/task/c could not go directly before proj/task/a: proj/task/b has to stay "
+                                   "between them, so it was placed as near as the dependencies allow")
+
     def test_a_move_before_an_entry_the_moved_entry_waits_on_lands_directly_after_it(self, env, records):
         put(env, A, B, (C, [A]))
         code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))

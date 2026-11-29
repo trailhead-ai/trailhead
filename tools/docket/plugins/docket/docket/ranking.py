@@ -31,6 +31,9 @@ Contracts.
       order; the asked entry keeps its place, so an entry above it that waits on it sinks instead of the
       asked entry rising. Where a carried set is itself out of order, a stable topological order keyed on
       current position decides it. With `read`, carried is judged against the list as read.
+  When settling raises the anchor (or what the moved entry waits on) away from the moved entry, the moved
+  entry goes with it and lands directly beside the anchor wherever the rule allows that, so a move is only
+  placed-near when entries really have to sit between: `must_sit_between` names them.
   Entries not linked to the moved entry by a chain keep their relative order when the list was right to begin
   with. A finished entry holds nothing; an unknown or missing one does.
 - A list whose dependencies form a cycle refuses every placement and `settle` with `CycleError` before any
@@ -224,17 +227,57 @@ def _settle(
     return Placement(tuple(result), carried)
 
 
-def _land_after(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
-                closures: Mapping[Ref, frozenset[Ref]]) -> Placement:
-    """`moved` directly after `anchor`. What it waits on that sits below the anchor and does not itself wait on
-    the anchor rises to just above the anchor; what does wait on the anchor stays between the two."""
-    rest = [e.key for e in entries if e.key != moved]
+def _after_working(order: Sequence[Ref], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
+                   closures: Mapping[Ref, frozenset[Ref]]) -> tuple[list[Ref], list[Ref]]:
+    """`order` with `moved` directly after `anchor`, and what it waits on from below the anchor, apart from what
+    waits on the anchor, raised to just above the anchor; the raised entries are returned too."""
+    rest = [k for k in order if k != moved]
     at = rest.index(anchor)
     lift = [q for q in rest[at + 1:] if q in closures[moved] and q in unfinished
             and not (anchor in unfinished and anchor in closures[q])]
     below = [k for k in rest[at + 1:] if k not in lift]
-    working = rest[:at] + lift + [anchor, moved] + below
-    return _settle(entries, working, unfinished, moved, lifted=lift, closed=closures)
+    return rest[:at] + lift + [anchor, moved] + below, lift
+
+
+def _beside(entries: Sequence[Entry], unfinished: AbstractSet[Ref], placement: Placement, moved: Ref,
+            anchor: Ref, side: str, closed: Mapping[Ref, frozenset[Ref]]) -> Placement:
+    """`placement` with `moved` taken to directly `side` of `anchor` when settling raised the anchor, or what
+    `moved` waits on, away from it: `moved` is put there and the list settled again around it, so what it
+    waits on rises just above it. Kept only when it lands there; what the first settling carried stays carried."""
+    step = 1 if side == "after" else -1
+    order = list(placement.order)
+    if order.index(moved) - order.index(anchor) == step:
+        return placement
+    if side == "after":
+        working, lift = _after_working(order, unfinished, moved, anchor, closed)
+    else:
+        rest = [k for k in order if k != moved]
+        at = rest.index(anchor)
+        working, lift = rest[:at] + [moved] + rest[at:], []
+    again = _settle(entries, working, unfinished, moved, lifted=[*lift, *placement.carried], closed=closed)
+    if again.order.index(moved) - again.order.index(anchor) == step:
+        return again
+    return placement
+
+
+def must_sit_between(entries: Sequence[Entry], unfinished: AbstractSet[Ref], order: Sequence[Ref], first: Ref,
+                     second: Ref) -> list[Ref]:
+    """The entries between `first` and `second` in `order` that every order keeping the rule, with `first` above
+    `second`, puts between them: those that wait on `first` while `first` is unfinished and that `second` waits
+    on while they are unfinished. In `order`'s order."""
+    closed = closures(entries)
+    at, to = order.index(first), order.index(second)
+    return [k for k in order[at + 1:to]
+            if first in unfinished and first in closed[k] and k in unfinished and k in closed[second]]
+
+
+def _land_after(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
+                closures: Mapping[Ref, frozenset[Ref]]) -> Placement:
+    """`moved` directly after `anchor`. What it waits on that sits below the anchor and does not itself wait on
+    the anchor rises to just above the anchor; what does wait on the anchor stays between the two."""
+    working, lift = _after_working([e.key for e in entries], unfinished, moved, anchor, closures)
+    placed = _settle(entries, working, unfinished, moved, lifted=lift, closed=closures)
+    return _beside(entries, unfinished, placed, moved, anchor, "after", closures)
 
 
 def _land_before(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
@@ -246,7 +289,8 @@ def _land_before(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: 
     lift = [q for q in rest[at + 1:] if q in closures[anchor] and q in unfinished]
     below = [k for k in rest[at + 1:] if k not in lift]
     working = rest[:at] + lift + [moved, anchor] + below
-    return _settle(entries, working, unfinished, moved, sink_below=anchor, lifted=lift, closed=closures)
+    placed = _settle(entries, working, unfinished, moved, sink_below=anchor, lifted=lift, closed=closures)
+    return _beside(entries, unfinished, placed, moved, anchor, "before", closures)
 
 
 def _landed(placement: Placement, moved: Ref, anchor: Ref, side: str) -> Placement:
