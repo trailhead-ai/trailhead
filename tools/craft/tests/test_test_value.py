@@ -814,6 +814,15 @@ def test_resolutions_refuses_when_no_test_name_can_be_read_from_the_base_version
     assert (rc, reason_codes(err)) == (1, ["unreadable-test-names"])
 
 
+def test_resolutions_refuses_a_deletion_when_another_base_file_yields_no_test_names(capsys, case):
+    java = "class FooTest {\n  @Test\n  void parsesEmpty() {}\n}\n"
+    case.findings(tfinding(name="test_gone", path="tests/test_new.py"))
+    write_files(case.snap, {"src/test/java/FooTest.java": java})
+    write_files(case.repo, {"src/test/java/FooTest.java": "", "tests/test_new.py": "def test_gone():\n    assert 1\n"})
+    rc, _, err = case.go(capsys, delete_res())
+    assert (rc, reason_codes(err)) == (1, ["unreadable-test-names"])
+
+
 def _snapshot_for(capsys, tmp_path, repo, base, status_lines=None):
     renames = tmp_path / "renames.txt"
     renames.write_text(status_lines or git(repo, "diff", "-M", "--name-status", f"{base}..HEAD"))

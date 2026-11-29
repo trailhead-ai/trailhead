@@ -86,8 +86,8 @@ accepted only when all of these hold:
     Go func named Test*, a Rust fn with a test attribute, a describe/it call), so a helper or a
     method under a class that is not there does not;
   - the deleted test is new: its name appears in no file of --base-snapshot (a name in any
-    snapshot file is a base test, wherever it now lives), the snapshot version of its own
-    file yields at least one test name (else the names cannot be read), and no snapshot file
+    snapshot file is a base test, wherever it now lives), every snapshot file
+    yields at least one test name (else a moved test cannot be ruled out), and no snapshot file
     lost a name at --repo (a lost name means a possible rename, so every new name in the
     change's test files is treated as one).
 
@@ -620,9 +620,8 @@ def _judge_deletion(finding, res, ctx) -> str | None:
         return "cover-missing"
     if not _names_test(_test_index(cover_text, cover[0]), cover[1].split("::")):
         return "cover-missing"
-    path, name = _split_test(finding["test"])
-    own = ctx["snap_index"].get(path)
-    if own is not None and not own.names:
+    name = _split_test(finding["test"])[1]
+    if any(not index.names for index in ctx["snap_index"].values()):
         return "unreadable-test-names"
     if _name_in(name, ctx["snap_names"]):
         return "deletion-of-a-base-test"
