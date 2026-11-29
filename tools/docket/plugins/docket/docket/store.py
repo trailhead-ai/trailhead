@@ -62,6 +62,7 @@ from docket.errors import DocketError
 FORMAT_VERSION = 1
 DEPENDENCY_FORMAT_VERSION = 2
 MAX_FILE_BYTES = 256 * 1024
+SHOWN_CHARS = 40
 DEFAULT_LOCK_DEADLINE = 30.0
 _LOCK_POLL_SECONDS = 0.05
 
@@ -105,9 +106,15 @@ class StagingDirError(StoreError):
     """The staging and lock directory is missing its parent, not a real directory, or unsafe."""
 
 
+def _shown(value: Any) -> str:
+    """A value read from a file or an argument as it may appear in a message: cleaned and cut short, since the
+    text is the file's own, not docket's."""
+    return repr(clean(value if isinstance(value, str) else repr(value), SHOWN_CHARS))
+
+
 def _check(pattern: re.Pattern[str], value: Any, what: str) -> str:
     if not isinstance(value, str) or not pattern.fullmatch(value):
-        raise UnsafeNameError(f"{what} {value!r} is not safe to store")
+        raise UnsafeNameError(f"{what} {_shown(value)} is not safe to store")
     return value
 
 
@@ -204,7 +211,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in pairs:
         if key in out:
-            raise ValueError(f"duplicate key {key!r}")
+            raise ValueError(f"duplicate key {_shown(key)}")
         out[key] = value
     return out
 
@@ -218,7 +225,7 @@ def _exact_keys(obj: Any, required: set[str], optional: set[str], what: str) -> 
         raise ValueError(f"{what} must be an object")
     unknown = set(obj) - required - optional
     if unknown:
-        raise ValueError(f"{what} has unknown key {sorted(unknown)[0]!r}")
+        raise ValueError(f"{what} has unknown key {_shown(sorted(unknown)[0])}")
     missing = required - set(obj)
     if missing:
         raise ValueError(f"{what} is missing {sorted(missing)[0]!r}")
@@ -469,7 +476,7 @@ class Store:
                 "It will not be rewritten."
             )
         if isinstance(version, bool) or version not in range(FORMAT_VERSION, latest + 1):
-            raise UnreadableListError(f"{path} has an unsupported version {version!r}; expected "
+            raise UnreadableListError(f"{path} has an unsupported version {_shown(version)}; expected "
                 f"{FORMAT_VERSION if latest == FORMAT_VERSION else f'{FORMAT_VERSION} or {latest}'}")
         return doc
 

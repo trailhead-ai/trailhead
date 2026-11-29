@@ -40,7 +40,7 @@ def pairs(*ps):
     return [(R(a), R(b)) for a, b in ps]
 
 
-# waits_on -------------------------------------------------------------------------------------------
+# closures -------------------------------------------------------------------------------------------
 
 WAITS_ON = [
     ("direct", ["a>b", "b", "c"], "a", {"b"}),
@@ -54,8 +54,8 @@ WAITS_ON = [
 
 
 @pytest.mark.parametrize("case,specs,who,expected", WAITS_ON, ids=[c[0] for c in WAITS_ON])
-def test_waits_on_is_the_transitive_closure_within_the_list(case, specs, who, expected):
-    assert ranking.waits_on(mk(*specs), R(who)) == {R(n) for n in expected}
+def test_closures_is_the_transitive_closure_within_the_list(case, specs, who, expected):
+    assert ranking.closures(mk(*specs))[R(who)] == {R(n) for n in expected}
 
 
 # find_cycle -----------------------------------------------------------------------------------------

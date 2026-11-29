@@ -119,7 +119,7 @@ import argparse
 import dataclasses
 import json
 import time
-from typing import Any, Callable, NamedTuple, Sequence
+from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 from docket import ranking
 from docket import sync as pipeline
@@ -577,16 +577,18 @@ def _with(result: Result, notes: list[dict], expect: list[pipeline.Expectation])
 
 
 def _exempt(expect: list[pipeline.Expectation], vault: str, carried: Sequence[pipeline.Key],
-            entries: Sequence[Entry], order: Sequence[pipeline.Key]) -> list[pipeline.Expectation]:
+            closed: Mapping[pipeline.Key, frozenset[pipeline.Key]],
+            order: Sequence[pipeline.Key]) -> list[pipeline.Expectation]:
     """The operation's own ordering expectations hold of every entry it did not have to carry or keep above an
     entry that waits on it: what a moved entry waits on and that sits above it in `order`, the result."""
     pos = {k: i for i, k in enumerate(order)}
 
-    def held(first: Sequence[pipeline.Key]) -> set[pipeline.Key]:
-        return set(carried).union(*({w for w in ranking.waits_on(entries, k) if pos[w] < pos[k]} for k in first))
+    def trimmed(first: Sequence[pipeline.Key], second: Sequence[pipeline.Key]) -> tuple[list, list]:
+        held = set(carried).union(*({w for w in closed[k] if pos[w] < pos[k]} for k in first))
+        return [k for k in first if k not in held], [k for k in second if k not in held]
 
-    return [dataclasses.replace(x, precede=[([k for k in a if k not in held(a)], [k for k in b if k not in held(a)])
-                                            for a, b in x.precede]) if x.vault == vault else x for x in expect]
+    return [dataclasses.replace(x, precede=[trimmed(a, b) for a, b in x.precede]) if x.vault == vault else x
+            for x in expect]
 
 
 def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Result, looked: Looked) -> Result:
@@ -621,19 +623,20 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
             raise VaultCycle(vault, exc.cycle, proposed) from exc
         by_key = {e.key: e for e in lst.entries}
         out[vault] = DocketList(tuple(by_key[k] for k in placement.order))
-        expect = _exempt(expect, vault, placement.carried, lst.entries, placement.order)
+        closed = ranking.closures(lst.entries)
+        expect = _exempt(expect, vault, placement.carried, closed, placement.order)
         if name == "move":
             status, pinned = _move_outcome(vault, p, lst.entries, placement)
             entries.insert(0, status)
             expect.append(pinned)
-        waited_on = set().union(*(ranking.waits_on(lst.entries, e.key) for e in lst.entries))
+        waited_on = set().union(*closed.values())
         for k in placement.carried:
             entries.append({"ref": ref_text(vault, k), "status": "moved-by-dependency"})
             rests_on = k if k in waited_on else asked
             if rests_on is not None and ((vault, rests_on) not in looked or looked[(vault, rests_on)].unknown):
                 unknown.append(ref_text(vault, k))
         if asked is not None:
-            waited = ranking.waits_on(lst.entries, asked) & unfinished
+            waited = closed.get(asked, frozenset()) & unfinished
             if waited:
                 expect.append(pipeline.Expectation(vault, precede=[(sorted(waited), [asked])]))
     if out_of_order:

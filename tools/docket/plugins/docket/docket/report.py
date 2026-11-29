@@ -79,10 +79,11 @@ def _dependency_docs(vault: str, entries: list[Entry], found: list[Lookup]) -> l
     """Each entry's dependencies, waiting-on refs and out-of-order flag, as fields to merge into its document."""
     looked = {e.key: found[i] for i, e in enumerate(entries)}
     unfinished = {k for k, f in looked.items() if not f.finished}
-    late = {entry for entry, _ in ranking.out_of_order(entries, unfinished)}
+    closed = ranking.closures(entries)
+    late = {entry for entry, _ in ranking.out_of_order(entries, unfinished, closed)}
     docs = []
     for entry in entries:
-        waits = ranking.waits_on(entries, entry.key)
+        waits = closed[entry.key]
         docs.append({
             "depends_on": [{"ref": ref_text(vault, d), "finished": looked[d].finished, "missing": looked[d].missing,
                             "status_unknown": looked[d].unknown}

@@ -10,7 +10,7 @@ entries of any status, along entries that are in the list. A ref to an entry tha
 ignored everywhere. The rule: every entry sits below every unfinished entry it waits on.
 
 Contracts.
-- `waits_on`: the closure just described, never including the entry itself.
+- `closures`: every entry's closure just described, never including the entry itself, built once per call.
 - `find_cycle`: the first cycle found, as the ordered refs [a, b, c] meaning a waits on b waits on c waits
   on a, rotated to begin at the member listed first; None when there is none.
 - `out_of_order`: each (entry, waited-on) pair where the entry sits above an unfinished entry it waits on.
@@ -103,13 +103,12 @@ def _closures(graph: Mapping[Ref, tuple[Ref, ...]]) -> dict[Ref, frozenset[Ref]]
     return out
 
 
-def waits_on(entries: Sequence[Entry], ref: Ref) -> frozenset[Ref]:
-    """Every entry in the list that `ref` waits on through any chain of stored dependencies, whatever the
-    status of the entries in between. Refs to entries not in the list are ignored; `ref` is never in it."""
-    graph = _graph(entries)
-    if ref not in graph:
-        return frozenset()
-    return _closures({k: graph[k] for k in graph})[ref]
+def closures(entries: Sequence[Entry]) -> dict[Ref, frozenset[Ref]]:
+    """Every entry in the list mapped to every entry it waits on through any chain of stored dependencies,
+    whatever the status of the entries in between. Refs to entries not in the list are ignored; an entry is
+    never in its own set. Built in one pass over the list: a caller that needs several entries' sets builds
+    this once and looks each up."""
+    return _closures(_graph(entries))
 
 
 def find_cycle(entries: Sequence[Entry]) -> list[Ref] | None:
@@ -146,15 +145,16 @@ def _refuse_cycle(entries: Sequence[Entry]) -> None:
         raise CycleError(cycle)
 
 
-def out_of_order(entries: Sequence[Entry], unfinished: AbstractSet[Ref]) -> list[tuple[Ref, Ref]]:
+def out_of_order(entries: Sequence[Entry], unfinished: AbstractSet[Ref],
+                 closed: Mapping[Ref, frozenset[Ref]] | None = None) -> list[tuple[Ref, Ref]]:
     """Each (entry, waited-on) where the entry sits above an unfinished entry it waits on, in list order of
-    the entry and then of the waited-on."""
-    graph = _graph(entries)
-    closures = _closures(graph)
+    the entry and then of the waited-on. `closed` is `closures(entries)` when the caller already holds it."""
+    if closed is None:
+        closed = closures(entries)
     pos = {e.key: i for i, e in enumerate(entries)}
     found = []
     for e in entries:
-        late = [w for w in closures[e.key] if w in unfinished and pos[w] > pos[e.key]]
+        late = [w for w in closed[e.key] if w in unfinished and pos[w] > pos[e.key]]
         found.extend((e.key, w) for w in sorted(late, key=pos.__getitem__))
     return found
 
@@ -174,8 +174,9 @@ def _settle(
     sink_below: Ref | None = None,
     lifted: Sequence[Ref] = (),
     read: Sequence[Entry] | None = None,
+    closed: Mapping[Ref, frozenset[Ref]] | None = None,
 ) -> Placement:
-    closures = _closures(_graph(entries))
+    closures = closed if closed is not None else _closures(_graph(entries))
     pulled: set[Ref] = set(lifted)
     if fixed is not None and fixed in unfinished:
         at = working.index(fixed)
@@ -223,12 +224,6 @@ def _settle(
     return Placement(tuple(result), carried)
 
 
-def _insert(entries: Sequence[Entry], moved: Ref, anchor: Ref, after: bool) -> list[Ref]:
-    rest = [e.key for e in entries if e.key != moved]
-    at = rest.index(anchor)
-    return rest[: at + after] + [moved] + rest[at + after:]
-
-
 def _land_after(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
                 closures: Mapping[Ref, frozenset[Ref]]) -> Placement:
     """`moved` directly after `anchor`. What it waits on that sits below the anchor and does not itself wait on
@@ -239,7 +234,7 @@ def _land_after(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: R
             and not (anchor in unfinished and anchor in closures[q])]
     below = [k for k in rest[at + 1:] if k not in lift]
     working = rest[:at] + lift + [anchor, moved] + below
-    return _settle(entries, working, unfinished, moved, lifted=lift)
+    return _settle(entries, working, unfinished, moved, lifted=lift, closed=closures)
 
 
 def _land_before(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: Ref, anchor: Ref,
@@ -251,7 +246,7 @@ def _land_before(entries: Sequence[Entry], unfinished: AbstractSet[Ref], moved: 
     lift = [q for q in rest[at + 1:] if q in closures[anchor] and q in unfinished]
     below = [k for k in rest[at + 1:] if k not in lift]
     working = rest[:at] + lift + [moved, anchor] + below
-    return _settle(entries, working, unfinished, moved, sink_below=anchor, lifted=lift)
+    return _settle(entries, working, unfinished, moved, sink_below=anchor, lifted=lift, closed=closures)
 
 
 def _landed(placement: Placement, moved: Ref, anchor: Ref, side: str) -> Placement:

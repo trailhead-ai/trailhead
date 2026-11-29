@@ -12,13 +12,14 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
 from _docket_cli import PLUGIN_ROOT, completed, run_cli, vault_ls
 
-from docket import cli, report, statuses
+from docket import cli, ranking, report, statuses
 from docket.clean import clean
 from docket.store import DocketList, Entry, Store, Workspace
 
@@ -781,3 +782,24 @@ class TestSharedResolver:
         results = [resolver.lookup("proj", ("task", "x")).unknown for _ in range(12)]
         assert results == [False] * 10 + [True] * 2
         assert len(env.fake.shows()) == 10
+
+
+class TestLongChains:
+    @pytest.mark.parametrize("n", [6, 30])
+    def test_the_report_builds_the_closures_once_however_long_the_chain(self, env, monkeypatch, n):
+        builds = []
+        real = ranking._closures
+        monkeypatch.setattr(ranking, "_closures", lambda graph: builds.append(1) or real(graph))
+        env.deps("proj", [f"c{i}" for i in range(n)], {f"c{i}": [f"c{i - 1}"] for i in range(1, n)})
+        _, doc, _ = env.run()
+        assert entry_of(doc, f"proj/task/c{n - 1}").get("waiting_on") == [f"proj/task/c{i}" for i in range(n - 1)]
+        assert len(builds) == 1
+
+    @pytest.mark.benchmark
+    def test_the_report_of_a_chain_of_hundreds_ends_well_inside_a_generous_budget(self, env):
+        n = 600
+        env.deps("proj", [f"c{i}" for i in range(n)], {f"c{i}": [f"c{i - 1}"] for i in range(1, n)})
+        start = time.monotonic()
+        _, doc, _ = env.run()
+        assert len(entry_of(doc, f"proj/task/c{n - 1}")["waiting_on"]) == n - 1
+        assert time.monotonic() - start < 10.0
