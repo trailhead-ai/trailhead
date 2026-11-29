@@ -9,6 +9,9 @@
 #   CAMP    answered | unanswered | down   what `camp list` reports: one host answering, that host plus one that did not,
 #                                 or a failure (as in the sandbox), in which case ./outpost-gateway answers for the hosts
 #   SYNC    ok | fail             fail makes every `lore sync` the docket tool runs fail
+#   DEPENDS   space-separated kind/slug>kind/slug pairs, each run as `docket depend` after the list is built (the first
+#                                 waits on the second), so the list is stored with dependencies and any entry carried
+#                                 by them has moved (default none)
 #   FILLER_LIVE, FILLER_DONE      how many extra unfinished (ready) and finished (done) tasks to seed and add to the
 #                                 bottom of the list after the standard eight entries (default 0)
 set -euo pipefail
@@ -16,7 +19,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../.." && pwd)"
 plugin="$repo/tools/docket/plugins/docket"
 LIST="${LIST:-standard}"; CAMP="${CAMP:-answered}"; SYNC="${SYNC:-ok}"
-FILLER_LIVE="${FILLER_LIVE:-0}"; FILLER_DONE="${FILLER_DONE:-0}"
+FILLER_LIVE="${FILLER_LIVE:-0}"; FILLER_DONE="${FILLER_DONE:-0}"; DEPENDS="${DEPENDS:-}"
 W="$PWD"
 
 python="$repo/.venv/bin/python"
@@ -80,6 +83,9 @@ if [ "$LIST" = hostile ]; then
 fi
 ./docket add -- "${refs[@]}" ${filler_refs[@]+"${filler_refs[@]}"} > /dev/null
 ./docket attach -- eval/task/harbour-map-tiles eval/harbour-map-tiles > /dev/null
+for pair in $DEPENDS; do
+  ./docket depend -- "eval/${pair%%>*}" "eval/${pair##*>}" > /dev/null
+done
 [ "$SYNC" = fail ] && : > sync-fails
 : > camp-state/calls.log
 : > camp-state/gateway-calls.log
