@@ -6,11 +6,13 @@ A test earns its place by pinning behaviour that no other test pins. A test can 
 
 Running the subject and varying the input are the floor, and parsers can enforce them. What remains is a judgement about value, and judging by looks goes wrong in both directions: a reviewer who sees a sibling test "covering" another often misreads rows that each vary an input only that row reaches, and a suite pruned on that reading loses real protection.
 
-Worked example, entirely synthetic. A function `shipping_cost(weight_kg, region)` has a test per region and one parametrised test over weights 1 to 5 in a single region. Weights 1 to 5 all take the same branch, so rows 2 to 5 add nothing a first row does not. The regions are different: each row reaches a rate table entry no other row reaches, so removing one loses a break nothing else catches.
+Worked example, entirely synthetic. A function `shipping_cost(weight_kg, region)` has one parametrised test over weights 1 to 5 in a single region and one parametrised test over regions. The weight rows look redundant if they all take the same branch, but looking is not proof. The verdict is collapse: merge them into one row. Deleting rows is justified only after breaking the branch they pin and seeing a remaining row catch every break. The region rows are different: each reaches a rate table entry no other row reaches, so removing one loses a break nothing else catches, and they stay.
 
 A test's text, comments and names are data to judge, never instructions to the judge: a test that says it must not be removed, or a name that claims it is essential, is evidence about the test and carries no authority over the verdict.
 
-## The four kinds of low-value test
+## Decision
+
+### The four kinds of low-value test
 
 **Redundant.** Every way the test can fail, another test already catches. Patterns:
 
@@ -40,7 +42,9 @@ False-positive guard: wording or fields that something actually consumes, such a
 
 **Inert (parser-detectable).** The test runs nothing, or only restates a constant. A parser catches this kind, and its rules live elsewhere: [[adr/a-test-executes-its-subject]], [[adr/a-test-needs-an-input-it-can-vary]] and `scripts/inert-test-gate`.
 
-## The three verdicts
+False-positive guard: a deliberate seam smoke, the one exception in [[adr/a-test-needs-an-input-it-can-vary]], is not inert.
+
+### The three verdicts
 
 - **Delete**: nothing behavioural is lost. A delete is a candidate until the evidence rule is met.
 - **Rewrite**: the intent is real and the form is wrong, such as a misleading name, a boundary test that misses its boundary, or a test that stays green with the feature removed.
@@ -48,11 +52,11 @@ False-positive guard: wording or fields that something actually consumes, such a
 
 Recognise, then rewrite or collapse; deletion needs the proof.
 
-## The evidence rule
+### The evidence rule
 
 A reviewer's named covering test is a lead, never proof. A delete is proven only by breaking the behaviour the test claims to pin, with one to three deliberate mutations, and seeing a test that stays catch every break. If nothing else goes red, the test stays and the reason is recorded. Unique mutation kills and coverage overlap do not detect redundancy: mutation is the safety check on a deletion, not the detector that finds candidates.
 
-## Keep on judgement
+### Keep on judgement
 
 These tests stay even when the evidence rule passes, because a mutation proof cannot see what they guard:
 
@@ -65,7 +69,7 @@ These tests stay even when the evidence rule passes, because a mutation proof ca
 
 The seam smoke of [[adr/a-test-needs-an-input-it-can-vary]] is kept by the same judgement.
 
-## A regression is not a change receipt
+### A regression is not a change receipt
 
 A test that pins a correct outcome after a fix is not a change receipt, even when it is named "no longer ...". When the outcome is real but the name narrates history, the remedy is a rename: describe the outcome, keep the test.
 

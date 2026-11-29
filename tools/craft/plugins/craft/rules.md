@@ -29,7 +29,7 @@ trailhead core show adr/presence-and-absence-are-not-behaviour
 
 ### Tests that can fail but add nothing
 
-A test can run its subject, vary its input, and still add nothing. Recognise three kinds: redundant (another test already catches every way it can fail), change receipt (proves an edit was made, not that the system works) and incidental (pins wording nothing reads, field order, a library's behaviour or internal call order); the fourth kind, the inert test, is covered above. Recognise, then rewrite or collapse; deletion needs the proof. A reviewer's named covering test is a lead, never proof: delete only after breaking the pinned behaviour and seeing another test catch it. Some tests are kept on judgement even when a proof passes. A test that pins a correct outcome after a fix is renamed, never deleted.
+Tests that can fail but add nothing come in three kinds: redundant (another test catches every failure), change receipt (proves an edit, not that the system works) and incidental (pins wording nothing reads, field order, a library's behaviour or internal call order); the inert kind is covered above. Recognise, then rewrite or collapse; deletion needs the proof. A reviewer's named covering test is a lead, never proof: delete only after breaking the pinned behaviour and seeing a test that stays catch every break. Some tests are kept on judgement even when a proof passes. A regression test that pins a correct outcome is not a change receipt; if its name narrates the fix, rename it to the outcome.
 
 trailhead core show adr/a-test-pins-behaviour-no-other-test-pins
 
