@@ -475,15 +475,26 @@ class FakeGit:
         self.files = files or {}
         self.changed = list(changed)
         self.diff_code = diff_code
+        self.resolved = {}
+        self.rev_parse_code = 0
+        self.unreadable = set()
         self.calls = []
 
     def __call__(self, argv, cwd):
         self.calls.append((argv, cwd))
+        if argv[:2] == ["git", "rev-parse"]:
+            sha = argv[-1].removesuffix("^{commit}")
+            return self.rev_parse_code, (self.resolved.get(sha, sha) + "\n").encode()
         if argv[:2] == ["git", "diff"]:
             return self.diff_code, "".join(p + "\0" for p in self.changed).encode()
+        if argv[:2] == ["git", "ls-tree"]:
+            listed = (argv[4], argv[6]) in self.files or (argv[4], argv[6]) in self.unreadable
+            return 0, (argv[6] + "\0").encode() if listed else b""
         rev, _, path = argv[2].partition(":")
         text = self.files.get((rev, path))
-        return (0, text.encode()) if text is not None else (128, b"")
+        if (rev, path) in self.unreadable or text is None:
+            return 128, b""
+        return 0, text.encode()
 
 
 class Case:
@@ -521,7 +532,9 @@ class Case:
         return res("f1", "deleted-with-proof", mutation=text, caught_by=caught_by)
 
 
-def res(id="f1", resolution="collapsed", reason="", mutation="", caught_by=""):
+def res(id="f1", resolution="collapsed", reason="", mutation="", caught_by=None):
+    if caught_by is None:
+        caught_by = COVER if resolution == "collapsed" else ""
     return {"id": id, "resolution": resolution, "reason": reason, "mutation": mutation, "caught_by": caught_by}
 
 
@@ -1094,7 +1107,7 @@ def test_resolutions_through_real_git_refuse_a_collapse_that_drops_a_base_test_a
         "resolutions", "--findings", str(findings_path), "--base-snapshot", str(snap),
         "--transcripts", str(transcripts), "--repo", str(repo), f"--pre-resolution={pre}",
     ]
-    rc, out, err = run(capsys, argv, block({"resolutions": [res("f1", "collapsed")]}))
+    rc, out, err = run(capsys, argv, block({"resolutions": [res("f1", "collapsed", caught_by="tests/test_a.py::test_collapsed")]}))
     assert (rc, out.splitlines(), reason_codes(err)) == (
         1,
         ["refused: f1 base-test-lost", "refused: * outside-findings"],
@@ -1107,6 +1120,9 @@ def test_resolutions_through_real_git_refuse_a_collapse_that_drops_a_base_test_a
 
 def _defs(*names):
     return "".join(f"def {n}():\n    assert 1\n\n" for n in names)
+
+
+_defs_text = _defs
 
 
 def _resolve_in(case, capsys, path, pre, head, *resolutions):
@@ -1123,7 +1139,7 @@ LOSS_CASES = [
     pytest.param(KEPT, "test_new", ["test_new", "test_new2"], ["test_new"], "refused: f1 base-test-lost\n",
                  ["base-test-lost"], id="kept-deletes-an-unnamed-test"),
     pytest.param(lambda: res("f1", "rewritten"), "test_new", ["test_new", "test_new2"], ["test_new"],
-                 "refused: f1 base-test-lost\n", ["base-test-lost"], id="rewritten-deletes-an-unnamed-test"),
+                 "refused: f1 rewrite-lost-tests\n", ["rewrite-lost-tests"], id="rewritten-deletes-an-unnamed-test"),
     pytest.param(lambda: res("f1", "collapsed"), "test_new", ["test_new", "test_new2"], ["test_new"],
                  "refused: f1 base-test-lost\n", ["base-test-lost"], id="collapsed-deletes-an-unnamed-test"),
     pytest.param(KEPT, "test_new", ["test_new", "test_keep"], ["test_keep"], "refused: f1 kept-test-missing\n",
@@ -1171,6 +1187,15 @@ def test_resolutions_does_not_excuse_a_lost_test_whose_deletion_proof_was_refuse
         ["refused: f1 mutation-not-in-transcript", "refused: f2 base-test-lost"],
         ["mutation-not-in-transcript", "base-test-lost"],
     )
+
+
+def test_a_refused_collapse_does_not_excuse_its_lost_test_for_the_next_finding_in_the_file(capsys, case):
+    case.findings(tfinding("f1", name="test_a", path="tests/test_a.py"), tfinding("f2", name="test_b", path="tests/test_a.py"))
+    rc, got, _ = _resolve_in(
+        case, capsys, "tests/test_a.py", ["test_a", "test_b"], ["test_b"],
+        res("f1", "collapsed", caught_by=""), res("f2", "kept", reason="pins b"),
+    )
+    assert codes_by_id(got) == {"f1": "collapse-without-target", "f2": "base-test-lost"}
 
 
 def test_resolutions_names_a_test_lost_from_a_file_no_finding_names_with_the_wildcard_id(capsys, case):
@@ -1302,7 +1327,7 @@ def test_resolutions_still_refuses_a_file_that_is_neither_a_finding_file_nor_a_n
 def test_resolutions_refuses_the_covering_file_when_no_resolution_names_it(capsys, case):
     case.findings(tfinding(name="test_new", path="tests/test_a.py"))
     case.git.changed = ["tests/test_a.py", "tests/test_cover.py"]
-    rc, _, err = case.go(capsys, res("f1", "collapsed"))
+    rc, _, err = case.go(capsys, res("f1", "rewritten", caught_by=COVER))
     assert (rc, reason_codes(err)) == (1, ["outside-findings"])
 
 
@@ -1407,11 +1432,293 @@ def test_snapshot_refuses_to_merge_into_a_non_empty_output_directory_and_leaves_
     )
 
 
+def test_snapshot_of_a_change_touching_no_existing_test_leaves_an_empty_directory_so_a_missing_one_means_it_never_ran(capsys, tmp_path):
+    rc, codes, out = _snapshot_with(capsys, tmp_path, "A\ttests/test_new.py\nM\tsrc/lib.py\n", lambda a, c: (0, b"x"))
+    assert (rc, codes, out.is_dir(), tree(out)) == (0, [], True, {})
+
+
 def test_snapshot_fills_an_existing_empty_output_directory(capsys, tmp_path):
     out = tmp_path / "snap"
     out.mkdir()
     rc, codes, _ = _snapshot_with(capsys, tmp_path, "M\ttests/test_one.py\n", lambda a, c: (0, b"def test_one():\n    pass\n"), out)
     assert (rc, codes, tree(out)) == (0, [], {"tests/test_one.py": "def test_one():\n    pass\n"})
+
+
+
+# --- resolutions: a collapse names the test that now covers it; a rewrite keeps its test count ---
+
+
+def codes_by_id(out):
+    got = {}
+    for line in out.splitlines():
+        verb, _, rest = line.partition(": ")
+        fid, _, code = rest.partition(" ")
+        got[fid] = code or verb
+    return got
+
+
+@pytest.mark.parametrize(
+    "caught_by,files",
+    [
+        pytest.param("", {}, id="no-target"),
+        pytest.param("not-a-test-reference", {}, id="malformed-target"),
+        pytest.param("tests/test_cover.py::test_not_there", {}, id="target-not-defined-at-head"),
+        pytest.param("tests/test_a.py::test_new", {"tests/test_a.py": _defs_text("test_new")}, id="target-is-the-collapsed-test"),
+    ],
+)
+def test_resolutions_refuses_a_collapse_whose_target_is_missing_or_is_the_collapsed_test(capsys, case, caught_by, files):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    write_files(case.repo, files)
+    rc, out, err = case.go(capsys, res("f1", "collapsed", caught_by=caught_by))
+    assert (rc, out, reason_codes(err)) == (1, "refused: f1 collapse-without-target\n", ["collapse-without-target"])
+
+
+def test_resolutions_refuses_a_collapse_into_a_test_another_finding_deleted(capsys, case):
+    case.findings(tfinding("f1", name="test_new", path="tests/test_a.py"), tfinding("f2", name="test_parse_rejects_empty", path="tests/test_cover.py"))
+    rc, out, _ = case.go(capsys, res("f1", "collapsed", caught_by=COVER), delete_res("f2", "test_parse_rejects_empty"))
+    assert codes_by_id(out)["f1"] == "collapse-without-target"
+
+
+def test_resolutions_accepts_a_collapse_into_a_test_that_exists_at_head(capsys, case):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    rc, out, _ = case.go(capsys, res("f1", "collapsed", caught_by=COVER))
+    assert (rc, out) == (0, "accepted: f1\n")
+
+
+def test_resolutions_refuses_a_rewrite_that_leaves_fewer_tests_in_the_file(capsys, case):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    rc, got, err = _resolve_in(case, capsys, "tests/test_a.py", ["test_new", "test_two"], ["test_new"], res("f1", "rewritten"))
+    assert (rc, got, reason_codes(err)) == (1, "refused: f1 rewrite-lost-tests\n", ["rewrite-lost-tests"])
+
+
+@pytest.mark.parametrize("head", [["test_a", "test_b"], ["test_x", "test_b"], ["test_a", "test_b", "test_c"]])
+def test_resolutions_accepts_a_rewrite_that_leaves_at_least_as_many_tests(capsys, case, head):
+    case.findings(tfinding(name="test_a", path="tests/test_a.py"))
+    rc, got, _ = _resolve_in(case, capsys, "tests/test_a.py", ["test_a", "test_b"], head, res("f1", "rewritten"))
+    assert (rc, got) == (0, "accepted: f1\n")
+
+
+def test_a_rewrite_that_loses_a_test_does_not_excuse_the_loss_for_the_collapse_rule_either(capsys, case):
+    case.findings(tfinding("f1", name="test_a", path="tests/test_a.py"), tfinding("f2", name="test_b", path="tests/test_a.py"))
+    rc, got, err = _resolve_in(case, capsys, "tests/test_a.py", ["test_a", "test_b"], [], res("f1", "rewritten"), res("f2", "rewritten"))
+    assert (rc, codes_by_id(got), reason_codes(err)) == (1, {"f1": "rewrite-lost-tests", "f2": "rewrite-lost-tests"}, ["rewrite-lost-tests", "rewrite-lost-tests"])
+
+
+# --- resolutions: a caught_by file is allowed only for an accepted collapse or deletion --------
+
+OTHER_COVER = "tests/test_other_cover.py::test_parse_rejects_empty"
+
+
+@pytest.mark.parametrize(
+    "make,code",
+    [
+        pytest.param(lambda case: res("f1", "collapsed", caught_by=OTHER_COVER), None, id="collapsed"),
+        pytest.param(lambda case: res("f1", "rewritten", caught_by=OTHER_COVER), "outside-findings", id="rewritten"),
+        pytest.param(lambda case: res("f1", "kept", reason="pins it", caught_by=OTHER_COVER), "outside-findings", id="kept"),
+        pytest.param(lambda case: res("f1", "deleted-with-proof", mutation="never ran", caught_by=OTHER_COVER), "outside-findings", id="refused-deletion"),
+        pytest.param(lambda case: case.proof(OTHER_COVER), None, id="accepted-deletion"),
+    ],
+)
+def test_resolutions_allows_a_caught_by_file_only_for_a_collapse_or_an_accepted_deletion(capsys, case, make, code):
+    case.findings(tfinding(name="test_gone", path="tests/test_a.py"))
+    write_files(case.repo, {"tests/test_other_cover.py": COVER_FILE, "tests/test_a.py": _defs_text("test_gone")})
+    case.git.changed = ["tests/test_a.py", "tests/test_other_cover.py"]
+    rc, out, err = case.go(capsys, make(case))
+    assert ("outside-findings" in reason_codes(err)) == (code is not None)
+
+
+def test_resolutions_does_not_allow_a_caught_by_file_that_is_not_a_test_path(capsys, case):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    write_files(case.repo, {"src/checks.py": _defs_text("test_parse_rejects_empty")})
+    case.git.changed = ["tests/test_a.py", "src/checks.py"]
+    rc, out, err = case.go(capsys, res("f1", "collapsed", caught_by="src/checks.py::test_parse_rejects_empty"))
+    assert (rc, out.splitlines(), reason_codes(err)) == (1, ["accepted: f1", "refused: * outside-findings"], ["outside-findings"])
+
+
+# --- _CALL_NAME_RE: no exponential backtracking -------------------------------------------
+
+
+def test_a_call_name_with_a_long_run_of_backslashes_and_no_closing_quote_is_read_in_linear_time():
+    index = tv._test_index('it("' + "\\" * 200, "pkg/widget.test.js")
+    assert (index.names, index.scope) == (frozenset(), frozenset())
+
+
+def test_a_call_name_is_read_up_to_three_hundred_characters():
+    at = "it('" + "a" * 300 + "', () => {})"
+    over = "it('" + "a" * 301 + "', () => {})"
+    assert (tv._test_index(at, "w.test.js").names, tv._test_index(over, "w.test.js").names) == (
+        frozenset({"a" * 300}),
+        frozenset(),
+    )
+
+
+@pytest.mark.parametrize(
+    "source,name",
+    [
+        pytest.param('it("says \\"hi\\" twice", () => {})', 'says \\"hi\\" twice', id="escaped-quote"),
+        pytest.param("it('it\\'s fine', () => {})", "it\\'s fine", id="single-quote"),
+        pytest.param("test(`a \\` b`, () => {})", "a \\` b", id="backtick"),
+        pytest.param('it("a\\\\", () => {})', "a\\\\", id="escaped-backslash-then-close"),
+    ],
+)
+def test_a_call_name_keeps_its_escaped_quotes(source, name):
+    assert tv._test_index(source, "pkg/widget.test.js").names == frozenset({name})
+
+
+# --- transcripts: a long heading line is linear, an oversized file is refused ----------------
+
+
+def test_a_transcript_heading_line_of_long_whitespace_is_read_in_linear_time(capsys, case):
+    case.findings(tfinding(name="test_gone"))
+    entry = mutation_for("test_gone")
+    case.transcripts.write_text(f"## Mutation transcript\n- {entry}\n#### x" + " " * 6000 + "y\n")
+    rc, out, _ = case.go(capsys, delete_res())
+    assert (rc, out) == (0, "accepted: f1\n")
+
+
+@pytest.mark.parametrize("target", ["transcripts", "findings", "renames"])
+def test_a_file_input_over_the_source_cap_is_refused_as_unreadable(capsys, case, tmp_path, target):
+    big = "x" * (tv._MAX_SOURCE_BYTES + 1)
+    case.findings(tfinding())
+    renames = tmp_path / "renames.txt"
+    renames.write_text(big)
+    if target == "transcripts":
+        case.transcripts.write_text(big)
+    elif target == "findings":
+        case.findings_path.write_text(big)
+    if target == "renames":
+        rc, _, err = run(capsys, ["snapshot", "--base", "abc", "--renames", str(renames), "--out", str(tmp_path / "o")])
+    else:
+        rc, _, err = case.go(capsys, res("f1"))
+    assert (rc, reason_codes(err)) == (2, ["unreadable-input"])
+
+
+def test_a_file_input_at_the_source_cap_is_read(capsys, case):
+    case.findings(tfinding())
+    case.transcripts.write_text("x" * tv._MAX_SOURCE_BYTES)
+    rc, _, err = case.go(capsys, res("f1"))
+    assert (rc, reason_codes(err)) == (0, [])
+
+
+# --- --pre-resolution is resolved to a commit id ---------------------------------------------
+
+RESOLVED = "b" * 40
+
+
+def test_resolutions_resolves_pre_resolution_to_a_commit_in_the_repo_and_uses_the_resolved_id(capsys, case):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    case.git.resolved = {PRE: RESOLVED}
+    case.git.files[(RESOLVED, "tests/test_a.py")] = _defs_text("test_new")
+    case.git.changed = ["tests/test_a.py"]
+    case.go(capsys, res("f1", "rewritten"))
+    (rp_argv, rp_cwd), = [c for c in case.git.calls if c[0][:2] == ["git", "rev-parse"]]
+    (diff_argv, _), = [c for c in case.git.calls if c[0][:2] == ["git", "diff"]]
+    shows = [c[0][2] for c in case.git.calls if c[0][:2] == ["git", "show"]]
+    assert (rp_argv, rp_cwd, f"{RESOLVED}..HEAD" in diff_argv, f"{RESOLVED}:tests/test_a.py" in shows) == (
+        ["git", "rev-parse", "--verify", "--end-of-options", PRE + "^{commit}"],
+        str(case.repo),
+        True,
+        True,
+    )
+
+
+@pytest.mark.parametrize("sha", ["abc1234", "a" * 39])
+def test_resolutions_refuses_an_abbreviated_pre_resolution(capsys, case, sha):
+    case.findings(tfinding())
+    argv = [a for a in case.argv() if not a.startswith("--pre-resolution")] + [f"--pre-resolution={sha}"]
+    rc, _, err = run(capsys, argv, block({"resolutions": [res("f1")]}), runner=case.git)
+    assert (rc, reason_codes(err), case.git.calls) == (2, ["invalid-pre-resolution"], [])
+
+
+@pytest.mark.parametrize("answer", [(128, "\n"), (0, "not-a-sha\n"), (0, "")])
+def test_resolutions_refuses_a_pre_resolution_the_repo_does_not_resolve_to_a_commit(capsys, case, answer):
+    case.findings(tfinding())
+    rc, out, err = run(
+        capsys, case.argv(), block({"resolutions": [res("f1")]}), runner=lambda argv, cwd: (answer[0], answer[1].encode())
+    )
+    assert (rc, out, reason_codes(err)) == (2, "", ["pre-resolution-read-failed"])
+
+
+# --- a missing snapshot or an unreadable pre-resolution file is not read as empty --------------
+
+
+def test_resolutions_refuses_a_deletion_when_the_base_snapshot_was_never_written(capsys, case):
+    case.findings(tfinding(name="test_gone"))
+    case.snap.rmdir()
+    rc, out, err = case.go(capsys, delete_res())
+    assert (rc, out, reason_codes(err)) == (2, "", ["snapshot-missing"])
+
+
+@pytest.mark.parametrize("make", [lambda: res("f1", "collapsed"), lambda: res("f1", "rewritten"), KEPT])
+def test_resolutions_does_not_need_a_snapshot_for_a_finding_that_is_not_a_deletion(capsys, case, make):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    write_files(case.repo, {"tests/test_a.py": _defs_text("test_new")})
+    case.snap.rmdir()
+    rc, out, _ = case.go(capsys, make())
+    assert (rc, out) == (0, "accepted: f1\n")
+
+
+@pytest.mark.parametrize("rev", [PRE, "HEAD"])
+def test_resolutions_refuses_when_a_file_that_exists_cannot_be_read_at_a_revision(capsys, case, rev):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    case.git.files = {(PRE, "tests/test_a.py"): _defs_text("test_new"), ("HEAD", "tests/test_a.py"): _defs_text("test_new")}
+    case.git.unreadable = {(rev, "tests/test_a.py")}
+    case.git.changed = ["tests/test_a.py"]
+    rc, out, err = case.go(capsys, res("f1", "rewritten"))
+    assert (rc, out, reason_codes(err)) == (2, "", ["pre-resolution-read-failed"])
+
+
+# --- output is scrubbed ----------------------------------------------------------------------
+
+
+def test_the_id_of_an_unknown_finding_is_scrubbed_before_it_is_echoed(capsys, case):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    rc, out, err = case.go(capsys, res("f1", "collapsed"), res(SECRET, "collapsed"))
+    assert (rc, SECRET in out, "unknown-finding" in out) == (1, False, True)
+
+
+def test_an_unsafe_path_in_the_change_list_is_scrubbed_before_it_is_reported(capsys, tmp_path):
+    renames = tmp_path / "r.txt"
+    renames.write_text(f"M\ttests\\{SECRET}.py\n")
+    rc, _, err = run(capsys, ["snapshot", "--base", "abc", "--renames", str(renames), "--out", str(tmp_path / "o")])
+    assert (rc, reason_codes(err), SECRET in err, "unsafe path" in err) == (2, ["unsafe-path"], False, True)
+
+
+# --- git calls are bounded ---------------------------------------------------------------------
+
+
+def test_the_git_runner_gives_up_on_a_command_that_outlives_its_timeout():
+    with pytest.raises(subprocess.TimeoutExpired):
+        tv.git_runner([sys.executable, "-c", "import time; time.sleep(30)"], None, timeout=0.5)
+
+
+def test_the_git_runner_returns_what_a_command_inside_its_timeout_printed():
+    assert tv.git_runner([sys.executable, "-c", "print('ok')"], None) == (0, b"ok\n")
+
+
+def _times_out(argv, cwd):
+    raise subprocess.TimeoutExpired(argv, 60)
+
+
+def test_a_snapshot_whose_git_call_times_out_is_refused_with_a_code_and_leaves_nothing(capsys, tmp_path):
+    rc, codes, out = _snapshot_with(capsys, tmp_path, "M\ttests/test_one.py\n", _times_out)
+    assert (rc, codes, out.exists()) == (2, ["git-timeout"], False)
+
+
+@pytest.mark.parametrize("hung", ["rev-parse", "diff", "show"])
+def test_resolutions_whose_git_call_times_out_is_refused_with_a_code(capsys, case, hung):
+    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
+    case.git.files[(PRE, "tests/test_a.py")] = _defs_text("test_new")
+    case.git.changed = ["tests/test_a.py"]
+    inner = case.git
+
+    def runner(argv, cwd):
+        if argv[1] == hung:
+            raise subprocess.TimeoutExpired(argv, 60)
+        return inner(argv, cwd)
+
+    rc, out, err = run(capsys, case.argv(), block({"resolutions": [res("f1", "rewritten")]}), runner=runner)
+    assert (rc, out, reason_codes(err)) == (2, "", ["git-timeout"])
 
 
 # --- seam smoke -------------------------------------------------------------------
