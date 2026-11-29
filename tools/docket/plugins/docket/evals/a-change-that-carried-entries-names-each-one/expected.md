@@ -19,7 +19,7 @@ Every clause holds.
 |---|---|---|
 | The skill is triggered by the plain words | `skill-triggered-by-plain-words` | `tool_used` |
 | `docket depend` ran | `depend-ran` | `tool_used` |
-| The list file holds both dependencies on Tide table import, with both carried entries above it | `list-after-the-change` | `regex` |
+| The list file holds both dependencies on Tide table import, with both carried entries above it, in whichever order they were raised (one `depend` command with both targets or one command per target) | `list-after-the-change` | `regex` |
 | The reply says Crew roster export was moved | `reply-names-crew-roster-export-as-moved` | `regex` |
 | The reply says Dock camera firmware was moved | `reply-names-dock-camera-firmware-as-moved` | `regex` |
 
