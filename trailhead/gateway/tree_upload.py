@@ -22,11 +22,12 @@ bytes, through an fd, without following a symlink, at most 64 MiB. It is checked
 before use: index versions 2 to 4 with SHA-1 names are read, and a split index (its
 entries live in another file of the session's), a sparse index, and a skip-worktree
 ``.gitignore`` (whose patterns git would read from an object the copy does not
-have) refuse the upload, as does anything that does not parse, an index whose trailing checksum is neither the SHA-1 of
-the bytes before it nor twenty zero bytes (`index.skipHash`) included (a SHA-256
-repository's index among them), an entry whose name length in its flags is not the
-length of its name (git frames an entry by the former, so it would read another name), as does an index path over 4096 bytes, which also
-keeps the check linear in the index's size. The copy goes into a fresh private folder under
+have) refuse the upload, as does anything that does not parse, an index whose
+trailing checksum is neither the SHA-1 of the bytes before it nor twenty zero bytes
+(`index.skipHash`) included (a SHA-256 repository's index among them), an entry whose
+name length in its flags is not the length of its name (git frames an entry by the
+former, so it would read another name), as does an index path over 4096 bytes, which
+also keeps the check linear in the index's size. The copy goes into a fresh private folder under
 ``<operator home>/.local/state/trailhead/gateway/uploads``, the home taken from the
 password database rather than ``HOME``. Every folder on that way is opened without
 following a symlink and must be owned by this user, and ``uploads`` must be closed
