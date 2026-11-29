@@ -743,7 +743,6 @@ class TestRemoveExitCode:
     def test_total_removal_failure_exits_nonzero_empty_stdout(
         self, inproc_group, monkeypatch, capsys
     ):
-        import camp.provision.reconcile as reconcile
 
         cli = _load_cli_module()
         g = inproc_group
@@ -771,7 +770,6 @@ class TestRemoveExitCode:
         assert "repo_a" in captured.err and "repo_b" in captured.err
 
     def test_partial_removal_failure_exits_nonzero(self, inproc_group, monkeypatch, capsys):
-        import camp.provision.reconcile as reconcile
 
         cli = _load_cli_module()
         g = inproc_group
@@ -795,7 +793,6 @@ class TestRemoveExitCode:
         assert "partially removed" in captured.err and "repo_a" in captured.err
 
     def test_clean_removal_still_exits_zero(self, inproc_group, monkeypatch, capsys):
-        import camp.provision.reconcile as reconcile
 
         cli = _load_cli_module()
         g = inproc_group
@@ -824,7 +821,6 @@ class TestRemoveReturnPath:
     workspace. Everything else goes to stderr."""
 
     def _patch_ok_break(self, monkeypatch):
-        import camp.provision.reconcile as reconcile
 
         def fake_break(group, slug, *, env=None, force=False):
             return {"status": "ok", "slug": slug, "removed": ["repo_a", "repo_b"], "errors": []}
@@ -934,7 +930,6 @@ class TestRemoveReturnPath:
     def test_failed_removal_from_inside_emits_no_path(self, inproc_group, monkeypatch, capsys):
         """On failure the workspace may still exist — stdout must stay EMPTY so
         the wrapper leaves the shell where it is."""
-        import camp.provision.reconcile as reconcile
 
         cli = _load_cli_module()
         g = inproc_group
@@ -1451,7 +1446,6 @@ class TestCampRemoveFailsClosedOnAnUnreadableProcessTable:
     def test_force_proceeds_and_says_it_could_not_look_for_leaked_processes(
         self, inproc_group, unreadable, monkeypatch, capsys
     ):
-        import camp.provision.reconcile as reconcile
 
         _stub_reconcile_break(
             monkeypatch,

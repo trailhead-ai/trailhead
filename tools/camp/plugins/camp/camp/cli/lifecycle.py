@@ -438,7 +438,10 @@ def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes)
     if table is None:
         if not force:
             _die(f"camp remove: {error}; re-run with --force to remove the workspace anyway")
-        print(f"camp remove: {error}; processes still rooted in the workspace are not reaped (--force)", file=sys.stderr)
+        print(
+            f"camp remove: {error}; processes still rooted in the workspace are not reaped (--force)",
+            file=sys.stderr,
+        )
         return
     victims = workspace_processes.select_victims(
         ws_dir, table, uid=os.getuid(), self_pid=os.getpid()

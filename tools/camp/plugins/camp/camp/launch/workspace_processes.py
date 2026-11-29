@@ -260,7 +260,8 @@ def _start_of(pid: int, *, proc_root: Path, platform: str | None, run) -> str | 
         out = _normalise_start(done.stdout)
         return out if done.returncode == 0 and out else None
     try:
-        _, state, _, started = _parse_stat((Path(proc_root) / str(pid) / "stat").read_text(encoding="utf-8", errors="replace"))
+        stat_text = (Path(proc_root) / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+        _, state, _, started = _parse_stat(stat_text)
     except (OSError, ValueError, IndexError):
         return None
     return None if state in ("Z", "X") else started
