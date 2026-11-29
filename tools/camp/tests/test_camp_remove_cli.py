@@ -315,7 +315,7 @@ class TestCampRemoveDirtyBlock:
         self._make_dirty(remove_env)
         leaked = _spawn(
             reaper,
-            [str(_copy_of("sleep", "leaky", remove_env["tmp_path"])), "300"],
+            [str(_copy_of("sh", "leaky", remove_env["tmp_path"])), *_IDLE],
             cwd=remove_env["ws_dir"],
         )
 
@@ -1127,6 +1127,12 @@ def reaper():
         p.wait()
 
 
+# Idle stand-ins are copies of sh blocked reading a pipe nobody writes: a
+# multi-call coreutils (uutils) picks its applet from argv[0] and will not run
+# a copy of sleep under another name.
+_IDLE = ("-c", "read _")
+
+
 def _copy_of(tool: str, name: str, tmp_path: Path) -> Path:
     """A copy of *tool* named *name*, so its argv[0] and command name are *name*."""
     bin_dir = tmp_path / "standins"
@@ -1142,6 +1148,7 @@ def _spawn(reaper, argv, *, cwd, executable=None):
         argv,
         cwd=str(cwd),
         executable=executable,
+        stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -1192,13 +1199,13 @@ def _conversation(remove_env, reaper, *, cwd: Path | None = None, in_tmux: bool 
     Returns the claude pid."""
     tmp_path = remove_env["tmp_path"]
     cwd = cwd or remove_env["ws_dir"]
-    claude = _copy_of("sleep", "claude", tmp_path)
+    claude = _copy_of("sh", "claude", tmp_path)
     if not in_tmux:
-        return _spawn(reaper, [str(claude), "300"], cwd=cwd).pid
+        return _spawn(reaper, [str(claude), *_IDLE], cwd=cwd).pid
     fake_tmux = _copy_of("sh", "tmux", tmp_path)
     server = _spawn(
         reaper,
-        ["tmux: server", "-c", f'"{claude}" 300 & wait'],
+        ["tmux: server", "-c", f'exec 3<&0; "{claude}" -c "read _" <&3 & wait'],
         cwd=cwd,
         executable=str(fake_tmux),
     )
@@ -1264,7 +1271,7 @@ class TestCampRemoveSessionGuard:
     def test_a_refused_removal_tears_down_nothing_and_kills_nothing(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper)
         leaked = _spawn(
-            reaper, [str(_copy_of("sleep", "leaky", remove_env["tmp_path"])), "300"],
+            reaper, [str(_copy_of("sh", "leaky", remove_env["tmp_path"])), *_IDLE],
             cwd=remove_env["ws_dir"],
         )
 
@@ -1467,7 +1474,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
     def _leaker(self, remove_env, reaper, name="leaky", cwd=None):
         return _spawn(
             reaper,
-            [str(_copy_of("sleep", name, remove_env["tmp_path"])), "300"],
+            [str(_copy_of("sh", name, remove_env["tmp_path"])), *_IDLE],
             cwd=cwd or remove_env["ws_dir"],
         )
 
@@ -1806,7 +1813,7 @@ class TestCampRemoveRefusesBeforeTearingAnythingDown:
 
     def _leaker(self, remove_env, reaper, cwd):
         return _spawn(
-            reaper, [str(_copy_of("sleep", "leaky", remove_env["tmp_path"])), "300"], cwd=cwd
+            reaper, [str(_copy_of("sh", "leaky", remove_env["tmp_path"])), *_IDLE], cwd=cwd
         )
 
     def test_a_workspace_dir_symlinked_outside_the_worktrees_root_is_refused_with_nothing_killed(

@@ -40,7 +40,7 @@ def spawned():
     procs: list[subprocess.Popen] = []
 
     def spawn(argv, **kwargs):
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE, **kwargs)
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **kwargs)
         procs.append(p)
         return p
 
@@ -50,6 +50,13 @@ def spawned():
             p.kill()
         p.wait()
         p.stdout.close()
+        p.stdin.close()
+
+
+# A multi-call coreutils (uutils) picks its applet from argv[0] and will not run as a
+# copy of `sleep` under another name, so the idle stand-in is a copy of `sh` blocked
+# reading a pipe nobody writes.
+_IDLE = ("-c", "read _")
 
 
 def _named_sleep(tmp_path: Path, name: str) -> Path:
@@ -57,7 +64,7 @@ def _named_sleep(tmp_path: Path, name: str) -> Path:
     bin_dir.mkdir(exist_ok=True)
     target = bin_dir / name
     if not target.exists():
-        shutil.copy2(shutil.which("sleep"), target)
+        shutil.copy2(shutil.which("sh"), target)
     return target
 
 
@@ -85,13 +92,13 @@ class TestReadTableFromProc:
         from camp.launch.workspace_processes import read_table
 
         claude = _named_sleep(tmp_path, "claude")
-        child = spawned([str(claude), "300"], cwd=tmp_path)
+        child = spawned([str(claude), *_IDLE], cwd=tmp_path)
 
         proc = _entry(read_table(), child.pid)
 
         assert proc is not None
         assert proc.cwd == tmp_path
-        assert proc.argv == (str(claude), "300")
+        assert proc.argv == (str(claude), *_IDLE)
         assert proc.comm == "claude"
         assert proc.ppid == os.getpid()
         assert proc.uid == os.getuid()
@@ -215,7 +222,7 @@ class TestDarwinStartTimeRecheck:
     def test_a_process_whose_day_is_a_single_digit_is_still_signalled(self, tmp_path, spawned):
         from camp.launch.workspace_processes import Proc, kill_processes
 
-        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), *_IDLE], cwd=tmp_path)
         tracked = Proc(
             pid=child.pid, ppid=1, uid=os.getuid(), started="Sat Nov 9 15:37:20 2026",
             comm="sleeper", argv=("sleeper",), cwd=tmp_path,
@@ -349,7 +356,7 @@ class TestKillProcesses:
     def test_a_process_that_honours_sigterm_is_gone(self, tmp_path, spawned):
         from camp.launch.workspace_processes import kill_processes
 
-        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), *_IDLE], cwd=tmp_path)
 
         survivors = kill_processes([self._tracked(child)])
 
@@ -369,7 +376,7 @@ class TestKillProcesses:
     def test_a_pid_whose_start_time_changed_is_never_signalled(self, tmp_path, spawned):
         from camp.launch.workspace_processes import kill_processes
 
-        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), *_IDLE], cwd=tmp_path)
         stale = dataclasses.replace(self._tracked(child), started="not-its-start-time")
 
         survivors = kill_processes([stale], grace=0.2)
@@ -380,7 +387,7 @@ class TestKillProcesses:
     def test_an_already_exited_process_is_not_a_survivor(self, tmp_path, spawned):
         from camp.launch.workspace_processes import kill_processes
 
-        child = spawned([str(_named_sleep(tmp_path, "sleeper")), "300"], cwd=tmp_path)
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), *_IDLE], cwd=tmp_path)
         tracked = self._tracked(child)
         child.kill()
         child.wait()

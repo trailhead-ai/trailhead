@@ -5,7 +5,7 @@ Drives a REAL tmux server on a throwaway `-L` socket through
 `redirected_tmux_socket`, borrowed from `test_stop_workspace_real_tmux.py`: a
 thin `tmux` wrapper first on `PATH` redirects every call camp makes onto the
 isolated socket, so the subprocess `camp rm` runs speaks to it. The process
-that is the conversation stand-in is a copy of `sleep` named `claude`, started
+that is the conversation stand-in is a copy of `sh` named `claude`, idling on `read`, started
 as the session's own command, so its ancestor is the real tmux server — the
 process table is read for real, and nothing about tmux is faked.
 
@@ -77,9 +77,9 @@ def test_a_claude_running_in_the_real_session_blocks_camp_rm_and_force_kills_it(
     standin_dir = tmp_path / "standins"
     standin_dir.mkdir()
     claude = standin_dir / "claude"
-    shutil.copy2(shutil.which("sleep"), claude)
+    shutil.copy2(shutil.which("sh"), claude)
     created = _sock_run(
-        sock, "new-session", "-d", "-s", session, "-c", str(remove_env["ws_dir"]), f"{claude} 300"
+        sock, "new-session", "-d", "-s", session, "-c", str(remove_env["ws_dir"]), f"{claude} -c 'read _'"
     )
     assert created.returncode == 0, created.stderr
     claude_pid = _pane_pid(sock, session)
