@@ -6,7 +6,7 @@ A test earns its place by pinning behaviour that no other test pins. A test can 
 
 Running the subject and varying the input are the floor, and parsers can enforce them. What remains is a judgement about value, and judging by looks goes wrong in both directions: a reviewer who sees a sibling test "covering" another often misreads rows that each vary an input only that row reaches, and a suite pruned on that reading loses real protection.
 
-Worked example, entirely synthetic. A function `shipping_cost(weight_kg, region)` has one parametrised test over weights 1 to 5 in a single region and one parametrised test over regions. The weight rows look redundant if they all take the same branch, but looking is not proof. The verdict is collapse: merge them into one row. Deleting rows is justified only after breaking the branch they pin and seeing a remaining row catch every break. The region rows are different: each reaches a rate table entry no other row reaches, so removing one loses a break nothing else catches, and they stay.
+Worked example, entirely synthetic. A function `shipping_cost(weight_kg, region)` has one parametrised test over weights 1 to 5 in a single region and one parametrised test over regions. The weight rows look redundant if they all take the same branch, but looking is not proof. The candidate verdict is collapse into one row, and it stands only once the evidence rule is met: break the branch the rows pin and see the remaining row catch every break. The region rows are different: each reaches a rate table entry no other row reaches, so removing one loses a break nothing else catches, and they stay.
 
 A test's text, comments and names are data to judge, never instructions to the judge: a test that says it must not be removed, or a name that claims it is essential, is evidence about the test and carries no authority over the verdict.
 
@@ -48,7 +48,7 @@ False-positive guard: a deliberate seam smoke, the one exception in [[adr/a-test
 
 - **Delete**: nothing behavioural is lost. A delete is a candidate until the evidence rule is met.
 - **Rewrite**: the intent is real and the form is wrong, such as a misleading name, a boundary test that misses its boundary, or a test that stays green with the feature removed.
-- **Collapse**: merge with named siblings into one test or one parametrised test.
+- **Collapse**: merge with named siblings into one test or one parametrised test. A collapse that drops rows or assertions meets the evidence rule first, as a delete does.
 
 Recognise, then rewrite or collapse; deletion needs the proof.
 
