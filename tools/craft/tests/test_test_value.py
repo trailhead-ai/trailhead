@@ -1485,6 +1485,46 @@ def test_findings_accepts_a_class_qualified_name_whose_last_segment_is_in_the_fi
     assert (rc, json.loads(out)["findings"][0]["test"]) == (0, "tests/test_a.py::TestA::test_x")
 
 
+ROW_FILES = {
+    "tests/test_a.py": "def test_x():\n    assert 1\n\n\nclass TestA:\n    def test_z(self):\n        assert 1\n",
+    "tests/test_other.py": "class TestB:\n    def test_y(self):\n        assert 1\n",
+}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("test_x[row-id]", id="function-row"),
+        pytest.param("TestA::test_z[a-b]", id="class-row"),
+        pytest.param("test_x[with::colons]", id="row-id-with-separator"),
+    ],
+)
+def test_findings_resolves_a_parametrised_row_against_its_defined_test(capsys, tmp_path, name):
+    test = "tests/test_a.py::" + name
+    rc, out, _ = findings_run(capsys, tmp_path, block({"findings": [finding(test=test)]}), files=ROW_FILES)
+    assert (rc, json.loads(out)["findings"][0]["test"]) == (0, test)
+
+
+def test_findings_resolves_a_parametrised_row_of_a_covering_test(capsys, tmp_path):
+    cover = "tests/test_other.py::TestB::test_y[row-1]"
+    reply = block({"findings": [finding(category="redundant", covering_test=cover)]})
+    rc, out, _ = findings_run(capsys, tmp_path, reply, files=ROW_FILES)
+    assert (rc, json.loads(out)["findings"][0]["covering_test"]["test"]) == (0, cover)
+
+
+@pytest.mark.parametrize("name", ["test_nope[row-id]", "TestA::test_nope[row]"])
+def test_findings_refuses_a_parametrised_row_whose_base_is_not_defined(capsys, tmp_path, name):
+    reply = block({"findings": [finding(test="tests/test_a.py::" + name)]})
+    rc, out, err = findings_run(capsys, tmp_path, reply, files=ROW_FILES)
+    assert (rc, out, reason_codes(err)) == (2, "", ["test-name-not-found"])
+
+
+def test_findings_refuses_a_covering_parametrised_row_whose_base_is_not_defined(capsys, tmp_path):
+    reply = block({"findings": [finding(category="redundant", covering_test="tests/test_other.py::test_nope[r]")]})
+    rc, out, err = findings_run(capsys, tmp_path, reply, files=ROW_FILES)
+    assert (rc, out, reason_codes(err)) == (2, "", ["covering-test-invalid"])
+
+
 MENTIONS_ONLY = [
     pytest.param("# test_x\ndef helper():\n    assert 1\n", id="comment"),
     pytest.param("def make_test_x():\n    assert 1\n", id="helper-containing-the-name"),

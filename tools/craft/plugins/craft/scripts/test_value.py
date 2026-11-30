@@ -276,6 +276,11 @@ def _split_test(value: object) -> tuple[str, str] | None:
     return path, name
 
 
+def _defined_name(name: str) -> str:
+    """The last test-name segment with a trailing parametrised row id, `[...]`, stripped."""
+    return re.sub(r"\[.*\]$", "", name, flags=re.S).rsplit("::", 1)[-1]
+
+
 def _json_blocks(text: str) -> list[str]:
     blocks: list[str] = []
     fence: tuple[str, int] | None = None
@@ -386,12 +391,12 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Pat
     if not _safe_path(parts[0]) or parts[0] not in changed:
         raise _Refusal("unsafe-path", f"finding {fid}: the path is unsafe or not a changed test file")
     source = _read_source(repo, parts[0])
-    if source is None or parts[1].rsplit("::", 1)[-1] not in _test_index(source, parts[0]).names:
+    if source is None or _defined_name(parts[1]) not in _test_index(source, parts[0]).names:
         raise _Refusal("test-name-not-found", f"finding {fid}: the test name is not in {_clean_text(parts[0])}")
     if "covering_test" in out:
         cover_path = out["covering_test"]["test"].partition("::")[0]
         cover_source = _read_source(repo, cover_path)
-        cover_name = out["covering_test"]["test"].partition("::")[2].rsplit("::", 1)[-1]
+        cover_name = _defined_name(out["covering_test"]["test"].partition("::")[2])
         if (
             not is_test_path(cover_path)
             or cover_source is None
