@@ -2,7 +2,9 @@
 
 `session candidate` takes a repeatable ``--label KEY=VALUE``: each label is checked against
 lore's label rules and written to the candidate's header as ``label=KEY=VALUE``, in the order
-given, and a bad label is refused before anything is written.
+given, and a bad label is refused before anything is written. A label value, ``--kind`` and ``--phase``
+are each one token of at most 200 characters with no whitespace and no control or format
+characters (Unicode categories Cc and Cf), so none can forge a second header line or hide text.
 """
 from __future__ import annotations
 
@@ -10,6 +12,7 @@ import datetime as dt
 import os
 import re
 import sys
+import unicodedata
 
 from .. import locking
 from .common import (
@@ -232,6 +235,20 @@ def _open_session_index():
     return index_store_mod.open_index(env=dict(os.environ))
 
 
+MAX_TOKEN_CHARS = 200
+
+
+def _token_problem(value: str) -> str | None:
+    """Why *value* cannot ride a candidate header as one token, or None."""
+    if len(value) > MAX_TOKEN_CHARS:
+        return f"must be at most {MAX_TOKEN_CHARS} characters"
+    if re.search(r"\s", value):
+        return "must not contain whitespace"
+    if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in value):
+        return "must not contain control characters"
+    return None
+
+
 def _label_problem(pair: str) -> str | None:
     """Why *pair* cannot ride a candidate header as ``label=KEY=VALUE``, or None."""
     from ..record import model as model_mod
@@ -241,8 +258,9 @@ def _label_problem(pair: str) -> str | None:
     key, value = pair.split("=")
     if not key or not value:
         return "key and value must both be non-empty"
-    if re.search(r"\s", value):
-        return "value must not contain whitespace"
+    problem = _token_problem(value)
+    if problem:
+        return f"value {problem}"
     errors = model_mod._check_map_str_str("labels", {key: value})
     return errors[0] if errors else None
 
@@ -313,6 +331,12 @@ def _cmd_session_candidate(args) -> int:
     if not phase:
         print("error: --phase is required", file=sys.stderr)
         return 1
+
+    for flag, token in (("--kind", kind), ("--phase", phase)):
+        problem = _token_problem(token)
+        if problem:
+            print(f"lore: {flag} {token!r}: {problem}", file=sys.stderr)
+            return 1
 
     labels = []
     for pair in getattr(args, "labels", None) or []:
