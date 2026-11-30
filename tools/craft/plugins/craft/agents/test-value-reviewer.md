@@ -49,11 +49,10 @@ poor. A file outside the judged list is context only.
 2. Up to five other test files that exercise the same subject, found by searching for the subject's
    name or entry point (Grep and Glob over the repo's test files). Stop at five.
 3. The subject code the judged tests exercise.
-4. The catalogue: read the catalogue file. When it is empty, work from the summary below and say so
-   in one plain sentence before the JSON block: "Catalogue loaded from the summary: the catalogue
-   file was empty."
+4. The catalogue: read the catalogue file. The caller only dispatches you once the catalogue was
+   read, so it is never empty; judge against it, using the summary below as a quick reference.
 
-### Summary (the fallback when the catalogue cannot be loaded)
+### Summary of the kinds
 
 A test earns its place by pinning behaviour no other test pins. The four kinds:
 
@@ -106,8 +105,8 @@ change returns an empty list.
 
 ## Return
 
-Reply with exactly one fenced json block and, outside it, at most one or two plain sentences (the
-catalogue-fallback sentence above when it applies). No second block, not even an example.
+Reply with exactly one fenced json block and, outside it, at most one or two plain sentences. No
+second block, not even an example.
 
 ```json
 {"findings": [
