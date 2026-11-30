@@ -362,9 +362,6 @@ def tree(root):
     return {str(p.relative_to(root)): p.read_text() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-OLD_BODY = "".join(f"def test_old_{i}():\n    assert {i} == {i}\n\n" for i in range(12))
-
-
 # --- resolutions ------------------------------------------------------------------
 
 PRE = "a" * 40
@@ -654,7 +651,7 @@ def test_resolutions_refuses_a_base_test_the_resolution_removed(capsys, case, pr
 def test_resolutions_through_real_git_refuse_a_collapse_that_drops_a_base_test_and_touches_other_files(
     capsys, tmp_path
 ):
-    repo, base = make_repo(tmp_path, {"tests/test_a.py": "def test_old():\n    assert 1\n", "src/lib.py": "x = 1\n"})
+    repo, _ = make_repo(tmp_path, {"tests/test_a.py": "def test_old():\n    assert 1\n", "src/lib.py": "x = 1\n"})
     write_files(repo, {"tests/test_a.py": "def test_old():\n    assert 1\n\ndef test_added():\n    assert 1\n"})
     pre = commit_all(repo, "change")
     write_files(repo, {"tests/test_a.py": "def test_collapsed():\n    assert 1\n", "src/lib.py": "x = 2\n"})
@@ -824,7 +821,7 @@ def test_resolutions_names_a_test_lost_from_a_file_no_finding_names_with_the_wil
 
 @pytest.mark.usefixtures("hermetic_git_env")
 def test_resolutions_through_real_git_refuse_a_kept_resolution_that_deletes_the_test_it_keeps(capsys, tmp_path):
-    repo, base = make_repo(tmp_path, {"src/lib.py": "x = 1\n"})
+    repo, _ = make_repo(tmp_path, {"src/lib.py": "x = 1\n"})
     write_files(repo, {"tests/test_a.py": _defs("test_new", "test_keep")})
     pre = commit_all(repo, "change")
     write_files(repo, {"tests/test_a.py": _defs("test_keep")})
@@ -1948,7 +1945,9 @@ B = "tests/test_a.py::test_b"
 C = "tests/test_a.py::test_c[row-1]"
 
 GROUPING_CASES = [
-    pytest.param([(A, "x", ".", "x"), (B, "x", ".", "x")], ["duplicate: " + A + " " + B], id="identical-signatures-group"),
+    pytest.param(
+        [(A, "x", ".", "x"), (B, "x", ".", "x")], ["duplicate: " + A + " " + B], id="identical-signatures-group"
+    ),
     pytest.param([(A, "x", ".", "x"), (B, "x", "x", "x")], [], id="distinct-signatures-do-not-group"),
     pytest.param(
         [(A, "x", ".", "x"), (B, "x", ".", "x"), (C, "x", ".", "x")],
@@ -2048,12 +2047,16 @@ BAD_TABLES = [
         id="section-repeated",
     ),
     pytest.param(
-        commit_body(NONE_LINE + "\n" + matrix_body([(A, "x", ".", "x")])), "malformed-matrix", id="none-line-beside-a-table"
+        commit_body(NONE_LINE + "\n" + matrix_body([(A, "x", ".", "x")])),
+        "malformed-matrix",
+        id="none-line-beside-a-table",
     ),
     pytest.param("## What I built\nNo matrix here.\n", "missing-matrix", id="section-missing"),
     pytest.param("", "missing-matrix", id="empty-input"),
     pytest.param(
-        "~~~\n" + MATRIX_HEADING + "\n" + NONE_LINE + "\n~~~\n", "missing-matrix", id="heading-inside-a-fence-is-no-section"
+        "~~~\n" + MATRIX_HEADING + "\n" + NONE_LINE + "\n~~~\n",
+        "missing-matrix",
+        id="heading-inside-a-fence-is-no-section",
     ),
 ]
 
@@ -2072,7 +2075,13 @@ def test_matrix_refuses_a_cell_that_is_neither_x_nor_dot(capsys, cell):
 
 @pytest.mark.parametrize(
     "name",
-    ["tests/test a.py::test_a", "tests/test_a.py#test_a", "tests/test_a.py::test_a;rm", "`tests/test_a.py::test_a`", "x" * 201],
+    [
+        "tests/test a.py::test_a",
+        "tests/test_a.py#test_a",
+        "tests/test_a.py::test_a;rm",
+        "`tests/test_a.py::test_a`",
+        "x" * 201,
+    ],
 )
 def test_matrix_refuses_a_test_name_outside_the_node_id_grammar(capsys, name):
     code, out, err = matrix_run(capsys, matrix_body([(name, "x", ".", "x")]))

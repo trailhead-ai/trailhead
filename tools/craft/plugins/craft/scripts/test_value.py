@@ -73,8 +73,9 @@ line per row with no x (never grouped, even with another such row); with no grou
 "matrix: no duplicate groups". A duplicate or inert row is a finding, never a refusal: exit 0. The
 section is data another agent wrote, so it is refused (exit 2) as missing-matrix (no section),
 malformed-matrix (not a table, ragged rows, a repeated test, mutation id or section, a none line
-beside other content), invalid-test-name (a name outside letters, digits, "_", ".", "/", ":", "[", "]", "=", "@", "+" and
-"-", up to 200 characters, so no space, "#" or backtick) or invalid-cell (a cell that is not exactly x or .), and input-too-large.
+beside other content), invalid-test-name (a name outside letters, digits, "_", ".", "/", ":", "[",
+"]", "=", "@", "+" and "-", up to 200 characters, so no space, "#" or backtick) or invalid-cell (a
+cell that is not exactly x or .), and input-too-large.
 
 review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
 must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named in --changed, and
