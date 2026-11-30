@@ -307,7 +307,14 @@ def _move(lists: Lists, p: argparse.Namespace) -> Result:
     return lists, [], [], {}
 
 
-def _move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], unfinished: set[pipeline.Key],
+def place_move(where: str, entries: Sequence[Entry], unfinished: set[pipeline.Key], moved: pipeline.Key,
+               anchor: pipeline.Key) -> ranking.Placement:
+    """Where `move --before|--after` puts `moved` in `entries`: the placement the real command applies."""
+    place = ranking.place_before if where == "before" else ranking.place_after
+    return place(entries, unfinished, moved, anchor)
+
+
+def move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], unfinished: set[pipeline.Key],
                   placement: ranking.Placement) -> tuple[dict, pipeline.Expectation]:
     """How the moved entry landed: the entry status, and the expectation that pins the side of the anchor it
     ended on. It landed where asked when it sits directly before (or after) the anchor; otherwise the entry
@@ -333,6 +340,18 @@ def _move_outcome(vault: str, p: argparse.Namespace, entries: Sequence[Entry], u
     return _status(p.ref, "placed-near", reason=reason, blocking=ref_text(vault, blocking)), expect
 
 
+def _lift(entries: Sequence[Entry], keys: set[pipeline.Key]) -> tuple[list[Entry], list[Entry]]:
+    """The entries `keys` names in list order, and the rest in theirs: what `top` puts first and after."""
+    return [e for e in entries if e.key in keys], [e for e in entries if e.key not in keys]
+
+
+def place_top(entries: Sequence[Entry], unfinished: set[pipeline.Key], moved: pipeline.Key) -> ranking.Placement:
+    """Where `top` puts `moved` in `entries` once the rule is kept: lifted to the top, then settled with it as the
+    entry asked for, judged against the list as read."""
+    lifted, rest = _lift(entries, {moved})
+    return ranking.settle([*lifted, *rest], unfinished, moved, read=entries)
+
+
 def _top(lists: Lists, p: argparse.Namespace) -> Result:
     out = dict(lists)
     wanted: dict[str, set[pipeline.Key]] = {}
@@ -342,8 +361,7 @@ def _top(lists: Lists, p: argparse.Namespace) -> Result:
     expect = []
     for vault, keys in wanted.items():
         current = lists[vault].entries
-        moved = [e for e in current if e.key in keys]
-        rest = [e for e in current if e.key not in keys]
+        moved, rest = _lift(current, keys)
         out[vault] = DocketList(tuple(moved + rest))
         moved_keys = [e.key for e in moved]
         expect.append(pipeline.Expectation(vault, present=moved_keys, order=moved_keys,
@@ -617,8 +635,7 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
         asked = _asked(name, p, vault, before[vault])
         try:
             if name == "move":
-                place = ranking.place_before if p.where == "before" else ranking.place_after
-                placement = place(lst.entries, unfinished, p.ref.key, p.anchor.key)
+                placement = place_move(p.where, lst.entries, unfinished, p.ref.key, p.anchor.key)
             else:
                 placement = ranking.settle(lst.entries, unfinished, asked, read=before[vault].entries)
         except ranking.CycleError as exc:
@@ -629,7 +646,7 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
         closed = ranking.closures(lst.entries)
         expect = _exempt(expect, vault, placement.carried, closed, placement.order)
         if name == "move":
-            status, pinned = _move_outcome(vault, p, lst.entries, unfinished, placement)
+            status, pinned = move_outcome(vault, p, lst.entries, unfinished, placement)
             entries.insert(0, status)
             expect.append(pinned)
         waited_on = set().union(*closed.values())
