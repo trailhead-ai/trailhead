@@ -18,9 +18,8 @@ Usage:
         --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
-model output that read repository text, and the commit bodies are free text. Nothing here
-executes an input, evaluates it, or follows a path it names outside the directories it was
-given. Stdin is capped at MAX_STDIN_BYTES and every file input at the 2 MB source cap (over it:
+model output that read repository text. Nothing here executes an input, evaluates it, or
+follows a path it names outside the directories it was given. Stdin is capped at MAX_STDIN_BYTES and every file input at the 2 MB source cap (over it:
 unreadable-input). A path from a reply must be relative, hold no
 ".." segment, no backslash and no leading "-", and a finding's path must be one of the
 changed test files. Free text is flattened, stripped of control characters, run through
@@ -515,9 +514,18 @@ for _code in (
     DID_NOT_RUN_PHRASES[_code] = "The reviewer's reply could not be used; re-run the review."
 
 
-def _advisory_findings(path: str) -> list[dict]:
-    items = _load_findings_file(path)
-    for f in items:
+class _AdvisoryFinding(NamedTuple):
+    test: str
+    category: str
+    verdict: str
+    confidence: str
+    cover: str | None
+
+
+def _advisory_findings(path: str) -> list[_AdvisoryFinding]:
+    """The findings of a normalized findings file as structured fields only (never a reason)."""
+    out: list[_AdvisoryFinding] = []
+    for f in _load_findings_file(path):
         cover = f.get("covering_test")
         cover_test = cover.get("test") if isinstance(cover, dict) else cover
         ok = (
@@ -536,34 +544,27 @@ def _advisory_findings(path: str) -> list[dict]:
         )
         if not ok:
             raise _Refusal("invalid-findings-file", "the findings file is not normalized findings output")
-    return items
+        out.append(_AdvisoryFinding(f["test"], f["category"], f["verdict"], f["confidence"], cover_test))
+    return out
 
 
-def _finding_fields(f: dict) -> tuple[str, str, str, str, str | None]:
-    cover = f.get("covering_test")
-    cover_test = cover.get("test") if isinstance(cover, dict) else cover
-    return f["test"], f["category"], f["verdict"], f["confidence"], cover_test
-
-
-def _render_section(findings: list[dict]) -> str:
+def _render_section(findings: list[_AdvisoryFinding]) -> str:
     lines = [ADVISORY_HEADING, ""]
     if not findings:
         lines.append(NOTHING_FOUND)
-    for f in findings:
-        test, category, verdict, confidence, cover = _finding_fields(f)
+    for test, category, verdict, confidence, cover in findings:
         line = f"- {test}: {category}, verdict {verdict}, confidence {confidence}"
         if cover:
             line += f", covered by {cover} (unverified)"
         lines.append(line)
-    if any(f["verdict"] == "delete" for f in findings):
+    if any(f.verdict == "delete" for f in findings):
         lines += ["", DELETE_LEAD]
     return "\n".join(lines)
 
 
-def _render_candidate(findings: list[dict]) -> str:
+def _render_candidate(findings: list[_AdvisoryFinding]) -> str:
     lines = [CANDIDATE_HEADER]
-    for f in findings:
-        test, category, verdict, confidence, cover = _finding_fields(f)
+    for test, category, verdict, confidence, cover in findings:
         line = f"finding: {test} | {category} | {verdict} | {confidence}"
         if cover:
             line += f" | covered by {cover} (unverified)"
