@@ -649,6 +649,12 @@ Order tasks so that:
 prove with failing tests before writing implementation code. Tasks that skip or defer tests are not
 valid tasks.
 
+**Each test contract opens with an `Extends:` line.** Before writing a task's test contract, search
+the repository's tests for the subject's name or entry point. The contract's first line is
+`Extends: <path>::<test>`, naming the existing test the task adds a case or a parametrised row to,
+or `Extends: none — <why no existing test covers the subject>`, giving the reason the search found
+nothing to extend. A contract without this line is not valid.
+
 Tasks don't need step-by-step implementation detail. The subagent figures out how to build it. What
 the plan needs is: what the task delivers, what files it touches, what unknown (if any) it depends
 on, and what test behaviors prove the task works.
