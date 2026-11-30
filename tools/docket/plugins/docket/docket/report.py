@@ -18,7 +18,18 @@ Document:
 
     entry = {"ref": "<vault>/<kind>/<slug>", "kind", "missing", "finished", "status_unknown",
              "workspace": {"group", "slug"} | null,
+             "depends_on": [{"ref", "finished", "missing", "status_unknown"}...],
+             "waiting_on": ["<vault>/<kind>/<slug>"...],
+             "out_of_order": true | false,
              "data": {"title", "status"[, "running_on": [host...] | null]}}
+
+`depends_on` is the entry's stored dependencies that are still in the list (one naming an entry not in the
+list is left out), in stored order, each with the flags of that entry's own lookup. `waiting_on` is the refs
+of the unfinished entries it waits on through any chain, in list order; a record that is missing or whose
+lookup failed counts as unfinished. `out_of_order` is true when the entry sits above one of them. A vault whose
+dependencies form a cycle gains `cycle`, the refs in order (each waits on the next, the last on the first);
+its entries are still listed, with `waiting_on` and `out_of_order` computed as usual. Without a cycle the key
+is absent. Refs are validated values and sit outside `data`.
 
 `live_count` counts the entries of a vault that are not finished; `over_limit` is true above 25. A vault
 whose list file cannot be read has `error` (fixed text naming only the file's path), no entries and
@@ -40,19 +51,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from docket import camp
+from docket import camp, ranking
 from docket.clean import clean
 from docket.errors import DocketError
 from docket.store import Entry, Runner, Store, StoreError, UnreadableListError
-from docket.validate import configured_vaults, show_record
+from docket.statuses import LOOKUP_BUDGET_SECONDS, LOOKUP_CAP, Lookup, Resolver
+from docket.validate import configured_vaults
 
 OVER_LIMIT = 25
-FINISHED_STATUSES = frozenset({"done", "dropped", "superseded", "complete"})
 LOOKUP_TIMEOUT_SECONDS = 10
 CAMP_TIMEOUT_SECONDS = 30
-LOOKUP_BUDGET_SECONDS = 20.0
-LOOKUP_CAP = 200
-_NOT_FOUND = "record not found"
 
 
 def _timed_runner(seconds: int) -> Runner:
@@ -62,50 +70,31 @@ def _timed_runner(seconds: int) -> Runner:
     return run
 
 
-class _Lookup:
-    """The outcome of one `lore record show`: found (title, status), missing, or unknown."""
-
-    def __init__(self, title: str | None = None, status: str | None = None, *, missing: bool = False,
-                 unknown: bool = False) -> None:
-        self.title, self.status, self.missing, self.unknown = title, status, missing, unknown
+def ref_text(vault: str, key: tuple[str, str]) -> str:
+    """An entry's ref as the commands print it: `<vault>/<kind>/<slug>`."""
+    return f"{vault}/{key[0]}/{key[1]}"
 
 
-def _text(value: Any) -> str | None:
-    return clean(value) if isinstance(value, str) else None
+def _dependency_docs(vault: str, entries: list[Entry], found: list[Lookup]) -> list[dict]:
+    """Each entry's dependencies, waiting-on refs and out-of-order flag, as fields to merge into its document."""
+    looked = {e.key: found[i] for i, e in enumerate(entries)}
+    unfinished = {k for k, f in looked.items() if not f.finished}
+    closed = ranking.closures(entries)
+    late = {entry for entry, _ in ranking.out_of_order(entries, unfinished, closed)}
+    docs = []
+    for entry in entries:
+        waits = closed[entry.key]
+        docs.append({
+            "depends_on": [{"ref": ref_text(vault, d), "finished": looked[d].finished, "missing": looked[d].missing,
+                            "status_unknown": looked[d].unknown}
+                           for d in entry.depends_on if d in looked],
+            "waiting_on": [ref_text(vault, e.key) for e in entries if e.key in waits and e.key in unfinished],
+            "out_of_order": entry.key in late,
+        })
+    return docs
 
 
-def _lookup(runner: Runner, vault: str, entry: Entry) -> _Lookup:
-    try:
-        proc = show_record(runner, vault, entry.kind, entry.slug)
-    except (OSError, subprocess.SubprocessError):
-        return _Lookup(unknown=True)
-    if proc.returncode == 1 and _NOT_FOUND in (proc.stderr or ""):
-        return _Lookup(missing=True)
-    if proc.returncode != 0:
-        return _Lookup(unknown=True)
-    try:
-        sidecar = json.loads(proc.stdout)["sidecar"]
-        return _Lookup(_text(sidecar.get("title")), _text(sidecar.get("status")))
-    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return _Lookup(unknown=True)
-
-
-class _Resolver:
-    """Looks records up under a count cap and a total time budget; past either, an entry is unknown."""
-
-    def __init__(self, runner: Runner, budget: float, cap: int, clock: Callable[[], float]) -> None:
-        self._runner, self._budget, self._cap, self._clock = runner, budget, cap, clock
-        self._started = clock()
-        self._calls = 0
-
-    def lookup(self, vault: str, entry: Entry) -> _Lookup:
-        if self._calls >= self._cap or self._clock() - self._started >= self._budget:
-            return _Lookup(unknown=True)
-        self._calls += 1
-        return _lookup(self._runner, vault, entry)
-
-
-def _entry_doc(vault: str, entry: Entry, found: _Lookup, state: camp.CampState) -> dict:
+def _entry_doc(vault: str, entry: Entry, found: Lookup, state: camp.CampState) -> dict:
     status = found.status
     data: dict[str, Any] = {"title": found.title, "status": status}
     workspace = None
@@ -113,8 +102,8 @@ def _entry_doc(vault: str, entry: Entry, found: _Lookup, state: camp.CampState) 
         workspace = {"group": entry.workspace.group, "slug": entry.workspace.slug}
         hosts = camp.running_on(state, entry.workspace.group, entry.workspace.slug)
         data["running_on"] = None if hosts is None else [clean(h) for h in hosts]
-    return {"ref": f"{vault}/{entry.kind}/{entry.slug}", "kind": entry.kind, "missing": found.missing,
-            "finished": status is not None and status.lower() in FINISHED_STATUSES,
+    return {"ref": ref_text(vault, entry.key), "kind": entry.kind, "missing": found.missing,
+            "finished": found.finished,
             "status_unknown": found.unknown, "workspace": workspace, "data": data}
 
 
@@ -131,14 +120,14 @@ def _interleave(columns: list[list[dict]]) -> list[dict]:
     return [c[i] for i in range(longest) for c in columns if i < len(c)]
 
 
-def _lookup_all(resolver: _Resolver, lists: dict[str, list[Entry] | None]) -> dict[tuple[str, int], _Lookup]:
+def _lookup_all(resolver: Resolver, lists: dict[str, list[Entry] | None]) -> dict[tuple[str, int], Lookup]:
     """Look every entry up once, tier by tier across the vaults, so a tight budget starves the deepest entries."""
-    found: dict[tuple[str, int], _Lookup] = {}
+    found: dict[tuple[str, int], Lookup] = {}
     longest = max((len(entries) for entries in lists.values() if entries), default=0)
     for tier in range(longest):
         for vault, entries in lists.items():
             if entries and tier < len(entries):
-                found[vault, tier] = resolver.lookup(vault, entries[tier])
+                found[vault, tier] = resolver.lookup(vault, entries[tier].key)
     return found
 
 
@@ -154,7 +143,7 @@ def build_report(runner: Runner, camp_runner: Runner, *, budget: float = LOOKUP_
     state = camp.fetch(camp_runner)
     if state.rows is None and workspace_state is not None:
         state = camp.from_outpost(workspace_state)
-    resolver = _Resolver(runner, budget, cap, clock)
+    resolver = Resolver(runner, budget, cap, clock)
     lists: dict[str, list[Entry] | None] = {}
     for vault in order:
         try:
@@ -167,7 +156,13 @@ def build_report(runner: Runner, camp_runner: Runner, *, budget: float = LOOKUP_
     for vault in order:
         doc: dict[str, Any] = {"name": vault}
         if lists[vault] is not None:
-            entries = [_entry_doc(vault, e, found[vault, i], state) for i, e in enumerate(lists[vault])]
+            listed = lists[vault]
+            looked = [found[vault, i] for i in range(len(listed))]
+            entries = [{**_entry_doc(vault, e, looked[i], state), **extra}
+                       for i, (e, extra) in enumerate(zip(listed, _dependency_docs(vault, listed, looked)))]
+            cycle = ranking.find_cycle(listed)
+            if cycle is not None:
+                doc["cycle"] = [ref_text(vault, k) for k in cycle]
         else:
             doc.update(entries=[], live_count=0, over_limit=False,
                        error=f"cannot read {store.vault_root}/sites/docket/lists/{vault}.json")

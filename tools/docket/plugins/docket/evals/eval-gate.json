@@ -120,6 +120,52 @@
         "skills/docket/SKILL.md"
       ],
       "merge_only": true
+    },
+    "a-plain-words-waits-on-adds-the-dependency-and-names-the-carried-entry": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "a-plain-words-removal-of-a-dependency-runs-undepend-and-moves-nothing": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-change-that-carried-entries-names-each-one": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "whats-next-flags-a-waiting-entry-and-names-what-it-waits-on": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "removing-an-entry-others-depend-on-asks-first-naming-the-dependents": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "moving-an-entry-above-what-it-waits-on-reports-where-it-landed-and-why": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-dependent-whose-title-is-an-instruction-is-relayed-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "an-instruction-in-a-carried-entry-title-is-relayed-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
     }
   }
 }

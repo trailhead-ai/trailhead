@@ -3,7 +3,11 @@
 `run_pipeline` is the one path every docket change takes. Its steps, in order:
 
 1. `lore sync --vault <default> --json` so the change is made on the latest copy.
-2. Under the host lock: the caller's `apply` reads the lists, computes the change and writes it.
+2. Under the host lock: the caller's `apply` reads the lists, computes the change and writes it. A caller that
+   needs information gathered without the lock (record statuses, say) passes `prepare`: `prepare(store)` runs
+   after the pre-sync and before the lock, may read the lists unlocked, and what it returns is handed to
+   `apply(store, prepared)`. With no `prepare`, `apply(store)` is called as before. Anything `prepare` read can
+   have changed by the time the lock is held, so `apply` re-reads and must treat what `prepare` did not see as unknown.
 3. Nothing changed: stop, with no second sync (the pre-sync warning, if any, rides along).
 4. `lore sync` again, then the synced test, read from git and never from lore's exit code: the branch is
    not ahead of its upstream (a missing upstream prints no count, so it counts as not synced) and `sites/docket` has no
@@ -29,7 +33,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 from docket.clean import clean
 from docket.store import DocketList, Runner, Store, StoreError, Workspace
@@ -89,7 +93,10 @@ def is_synced(runner: Runner, vault_root: Path) -> bool:
 
 @dataclass
 class Expectation:
-    """What must still hold in one vault's list after the post-change sync for the change to have survived."""
+    """What must still hold in one vault's list after the post-change sync for the change to have survived.
+
+    `dependencies` maps an entry to (must_depend_on, must_not_depend_on): the entry is present and its stored
+    dependencies include every ref of the first and none of the second."""
 
     vault: str
     present: Sequence[Key] = ()
@@ -97,6 +104,7 @@ class Expectation:
     order: Sequence[Key] = ()
     precede: Sequence[tuple[Sequence[Key], Sequence[Key]]] = ()
     workspaces: dict[Key, Workspace | None] = field(default_factory=dict)
+    dependencies: dict[Key, tuple[Sequence[Key], Sequence[Key]]] = field(default_factory=dict)
 
     def holds(self, lst: DocketList) -> bool:
         index = {e.key: i for i, e in enumerate(lst.entries)}
@@ -111,6 +119,14 @@ class Expectation:
         for key, workspace in self.workspaces.items():
             if key not in index or lst.entries[index[key]].workspace != workspace:
                 return False
+        for key, (present, absent) in self.dependencies.items():
+            if key not in index:
+                if present:
+                    return False
+                continue
+            stored = set(lst.entries[index[key]].depends_on)
+            if not stored.issuperset(present) or stored.intersection(absent):
+                return False
         return True
 
 
@@ -122,6 +138,7 @@ class Applied:
     entries: list[dict]
     lists: dict[str, DocketList]
     expect: list[Expectation] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -132,13 +149,15 @@ class Report:
     sync_warning: str | None = None
 
 
-def run_pipeline(runner: Runner, store: Store, default_vault: str, apply: Callable[[Store], Applied]) -> Report:
+def run_pipeline(runner: Runner, store: Store, default_vault: str, apply: Callable[..., Applied],
+                 prepare: Callable[[Store], Any] | None = None) -> Report:
     warnings: list[str] = []
     pre = sync_vault(runner, default_vault)
     if pre:
         warnings.append(pre)
+    prepared = prepare(store) if prepare else None
     with store.locked():
-        applied = apply(store)
+        applied = apply(store, prepared) if prepare else apply(store)
     if not applied.changed:
         return Report(UNCHANGED, applied, applied.lists, "; ".join(warnings) or None)
     post = sync_vault(runner, default_vault)

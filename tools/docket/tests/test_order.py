@@ -14,6 +14,7 @@ import pytest
 
 from _docket_cli import PLUGIN_ROOT  # noqa: F401  (puts the plugin on sys.path)
 from _docket_env import DEFAULT, docket_env, hermetic_git_env, ref  # noqa: F401  (fixtures)
+from test_dependencies import Records, put
 
 from docket.store import LockTimeoutError, Store, resolve_order
 
@@ -335,3 +336,33 @@ class TestEffectiveOrder:
         assert doc["order"] == ["team", DEFAULT]
         _, doc, _ = env.run("vault-order", "--", DEFAULT)
         assert doc["order"] == [DEFAULT, "team"]
+
+
+class TestSetOrderAcrossVaultsKeepsTheRule:
+    def test_one_vault_out_of_order_refuses_the_change_and_neither_list_is_written(self, env, monkeypatch):
+        Records(env, monkeypatch)
+        put(env, A, B, (C, [A]))
+        put(env, X, Y, vault=OTHER)
+        before = {v: env.raw(v) for v in (DEFAULT, OTHER)}
+        code, doc, _ = env.run(*order_argv((DEFAULT, [A, B, C], [C, A, B]), (OTHER, [X, Y], [Y, X])))
+        assert (code, doc["outcome"]) == (2, "refused")
+        assert doc["out_of_order"] == [{"ref": ref(C), "waits_on": ref(A)}]
+        assert {v: env.raw(v) for v in (DEFAULT, OTHER)} == before
+        assert env.fake.tags().count("sync") == 1
+
+    def test_out_of_order_pairs_in_every_vault_are_named(self, env, monkeypatch):
+        Records(env, monkeypatch)
+        put(env, A, (B, [A]))
+        put(env, X, (Y, [X]), vault=OTHER)
+        code, doc, _ = env.run(*order_argv((DEFAULT, [A, B], [B, A]), (OTHER, [X, Y], [Y, X])))
+        assert doc["out_of_order"] == [{"ref": ref(B), "waits_on": ref(A)},
+                                       {"ref": ref(Y, OTHER), "waits_on": ref(X, OTHER)}]
+
+    def test_both_vaults_are_written_when_each_order_respects_its_dependencies(self, env, monkeypatch):
+        Records(env, monkeypatch)
+        put(env, A, B, (C, [A]))
+        put(env, X, Y, vault=OTHER)
+        code, doc, _ = env.run(*order_argv((DEFAULT, [A, B, C], [B, A, C]), (OTHER, [X, Y], [Y, X])))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert env.entries(DEFAULT) == [B, A, C]
+        assert env.entries(OTHER) == [Y, X]
