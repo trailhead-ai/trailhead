@@ -40,7 +40,7 @@ class TestHelp:
 class TestErrorConvention:
     def test_an_unknown_command_is_a_docket_prefixed_message_without_a_traceback(self):
         proc = _run(["bogus"])
-        assert proc.returncode != 0
+        assert (proc.returncode, proc.stdout) == (2, "")
         assert proc.stderr.startswith("docket: "), proc.stderr
         assert "bogus" in proc.stderr
         assert "Traceback" not in proc.stderr

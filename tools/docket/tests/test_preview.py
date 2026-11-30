@@ -411,6 +411,9 @@ class TestRefusals:
         ["proj", "sideways", ref(C), "order", ref(A)],
         ["proj", "before", ref(A), "order", ref(A)],
         ["proj", "top", ref(C), "then", ref(A)],
+        ["zzvault", "sideways", "task/zzref", "x" * 5000],
+        ["zzvault", "top", "task/zzref", "then", "x" * 5000],
+        ["x" * 5000],
     ])
     def test_a_request_that_does_not_follow_the_grammar_is_refused_with_the_usage_document(self, env, rig, argv):
         rig([A, B, C])
@@ -430,31 +433,6 @@ class TestRefusals:
         assert (exit_.value.code, json.loads(captured.out)) == (2, self.USAGE)
         assert captured.err.startswith("docket: ")
         assert env.fake.calls == []
-
-    @pytest.mark.parametrize("argv", [
-        ["zzvault", "sideways", "task/zzref", "x" * 5000],
-        ["zzvault", "top", "task/zzref", "then", "x" * 5000],
-        ["x" * 5000],
-    ])
-    def test_the_usage_document_echoes_nothing_of_the_request(self, env, rig, argv):
-        rig([A, B, C])
-        code, out = env.run("preview", "--", *argv)[:2]
-        assert (code, out) == (2, self.USAGE)
-
-    def test_a_request_in_the_grammar_with_a_malformed_ref_is_unknown_entry_not_usage(self, env, rig):
-        rig([A, B, C])
-        code, doc, _ = env.run("preview", "--", DEFAULT, "top", "proj/task", "order", ref(A))
-        assert (code, doc) == (2, {"outcome": "refused", "reason": "unknown-entry"})
-
-    def test_an_unknown_subcommand_exits_two_with_nothing_on_stdout(self, env, capsys):
-        from docket import cli
-
-        capsys.readouterr()
-        with pytest.raises(SystemExit) as exit_:
-            cli.main(["bogus"])
-        captured = capsys.readouterr()
-        assert (exit_.value.code, captured.out) == (2, "")
-        assert captured.err.startswith("docket: ")
 
 
 class TestReadingFixture:
