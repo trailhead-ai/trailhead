@@ -193,6 +193,11 @@ full lint/CI pipeline across the repo — that is the controller's after-all-tas
 than after committing means a mutation that exposes a defect gets fixed in the same commit instead
 of via an amend. The procedure and the kinds are in `## Mechanisms → Mutation checks`.
 
+**Run every test the task added or changed against every mutation you applied**, not only the test
+the mutation was aimed at, and record the result as the test-by-mutation matrix in
+`## Mechanisms → Test-by-mutation matrix`. Then settle any two tests that failed on exactly the same
+mutations as that section says.
+
 ## Step 9: Commit — with the transcript in the body
 
 GPG-signed. Conventional Commit prefix (`feat:`, `fix:`, `chore:`, `test:`). One commit per logical
@@ -353,6 +358,43 @@ item: the gate flags an unevidenced item whatever status you claimed.
 **Mutating outside the task's declared footprint is permitted** when that is where the behaviour
 under test lives. Restore it by the mechanism above, and note it.
 
+### Test-by-mutation matrix
+
+Give each mutation you applied an id, `M1`, `M2`, … in the order you applied it, and use the same
+ids in the transcript. Run **every test the task added or changed** against **every** mutation, not
+only the one aimed at it, and record what happened as the `## Test-by-mutation matrix` section of
+the commit body, beside `## Mutation transcript`. The section is always written, in one of two
+shapes:
+
+- one markdown table: a header row `| Test | M1 | M2 | … |`, its separator row, then a row per test
+  with the test's node id (`path::name`, with no space, `#` or backtick in it) and, per mutation,
+  `x` where the test failed and `.` where it passed;
+- the single line `none — no tests added or changed`, when the task added or changed no test.
+
+The section holds the table or the none line and nothing else (the helper refuses anything more, as
+`malformed-matrix`); put the reason for a kept group under Surprises / concerns. The matrix holds
+names and ids only, never source text. A parametrised test is one row, `x` when any of its rows
+failed.
+
+Then run the matrix through the helper, from the plugin's scripts directory:
+
+```
+${CLAUDE_PLUGIN_ROOT}/scripts/test_value.py matrix < <file holding the section>
+```
+
+It prints a `duplicate:` line for each group of tests that failed on exactly the same mutations
+(compared only when the matrix has two or more mutations) and an `inert:` line for each test that
+failed on no mutation. A refusal (`missing-matrix`, `malformed-matrix`, `invalid-test-name`,
+`invalid-cell`) means the section is not in the shape above: fix the section and run it again.
+
+For each `duplicate:` group, either collapse the tests into one test or one parametrised test (so
+each distinct input and expectation is still asserted), or keep them and say why in the commit body.
+Prefer telling them apart: add a mutation that one of them catches and the other does not, record it
+in the transcript, add its column to the matrix and run the helper again. A group still standing
+after that goes on the `duplicates:` line of the head (see `## Report format`) and makes the status
+`DONE_WITH_CONCERNS`; it never makes the task `BLOCKED`. An `inert:` test is a test that proves
+nothing about the code: strengthen it or remove it, as a stayed-GREEN mutation says.
+
 ---
 
 ## When you're in over your head
@@ -447,7 +489,11 @@ review: needed | skip
 blocking: <one-liner on anything that stops the next task, or "none">
 unknowns: <new unknowns discovered during this task, or "none">
 cleanup: <assumption-prover test files/ranges removed, or "none">
+duplicates: <each group of tests still failing on exactly the same mutations after the matrix step, as space-separated node ids, one group per entry; or "none">
 ```
+
+A non-empty `duplicates:` line makes the status `DONE_WITH_CONCERNS` and nothing worse: it never
+blocks the task.
 
 ### Commit body (write this; not returned)
 
@@ -466,6 +512,11 @@ when resuming an unfinished run.
 assertion that failed and its message; restore; empty diff against the scratch
 baseline. A stayed-GREEN item records which of the three explanations applies and
 the evidence for it.>
+
+## Test-by-mutation matrix
+<the table, or the single line "none — no tests added or changed"; see
+"Mechanisms → Test-by-mutation matrix". Nothing else goes in this section; a duplicate group you
+kept, with its reason, goes under Surprises / concerns.>
 
 ## Files changed
 <git diff --stat output>

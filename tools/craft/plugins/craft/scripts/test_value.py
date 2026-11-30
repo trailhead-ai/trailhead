@@ -10,6 +10,7 @@ Usage:
     test_value.py enabled --agent-instruction-file <path>
     git diff --name-only --diff-filter=AMR base..HEAD | test_value.py changed-tests
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
+    test_value.py matrix < commit-body
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
     test_value.py resolutions --findings <file> \
@@ -62,6 +63,18 @@ Refusals exit 2
 with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json,
 invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
 too-many-findings, unreadable-input.
+
+matrix reads a commit body on stdin and judges its "## Test-by-mutation matrix" section: either the
+single line "none — no tests added or changed" (prints "matrix: none") or one markdown table, a row
+per test node id and a column per mutation id (M1, M2, ...), each cell x (the test failed on that
+mutation) or . (it passed). It prints one "duplicate: <name> <name> ..." line per group of rows
+sharing a signature, compared only when the table has two or more mutations, then one "inert: <name>"
+line per row with no x (never grouped, even with another such row); with no group it prints
+"matrix: no duplicate groups". A duplicate or inert row is a finding, never a refusal: exit 0. The
+section is data another agent wrote, so it is refused (exit 2) as missing-matrix (no section),
+malformed-matrix (not a table, ragged rows, a repeated test, mutation id or section, a none line
+beside other content), invalid-test-name (a name outside letters, digits, "_", ".", "/", ":", "[", "]", "=", "@", "+" and
+"-", up to 200 characters, so no space, "#" or backtick) or invalid-cell (a cell that is not exactly x or .), and input-too-large.
 
 review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
 must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named in --changed, and
@@ -436,6 +449,79 @@ def cmd_enabled(args, stdin, runner) -> int:
         return 0
     print("test-value: off")
     print("reason-code: ambiguous-declaration", file=sys.stderr)
+    return 0
+
+
+_MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
+MATRIX_NONE_LINE = "none — no tests added or changed"
+_NODE_ID_RE = re.compile(r"\A[\w./:\[\]=@+-]{1,200}\Z")
+_MUTATION_ID_RE = re.compile(r"\AM[0-9]+\Z")
+_MATRIX_CELLS = ("x", ".")
+
+
+def _table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if not (stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1):
+        return None
+    return [c.strip() for c in stripped[1:-1].split("|")]
+
+
+def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
+    """The mutation ids and the row signatures (one x/. string per test) of a matrix section."""
+    lines = [ln for ln in section.splitlines() if ln.strip()]
+    if not lines:
+        raise _Refusal("malformed-matrix", "the matrix section is empty")
+    rows = [_table_cells(ln) for ln in lines]
+    if any(r is None for r in rows) or len(rows) < 3:
+        raise _Refusal("malformed-matrix", "the matrix is not a table with a header, a separator and a row per test")
+    header, separator, body = rows[0], rows[1], rows[2:]
+    mutations = header[1:]
+    if not mutations or not all(_MUTATION_ID_RE.match(m) for m in mutations) or len(set(mutations)) != len(mutations):
+        raise _Refusal("malformed-matrix", "the header needs one distinct mutation id (M1, M2, ...) per column")
+    if len(separator) != len(header) or not all(re.fullmatch(r":?-+:?", c) for c in separator):
+        raise _Refusal("malformed-matrix", "the second line must be the table's separator row")
+    signatures: dict[str, str] = {}
+    for row in body:
+        if len(row) != len(header):
+            raise _Refusal("malformed-matrix", "a row has a different number of cells than the header")
+        name = row[0]
+        if not _NODE_ID_RE.match(name):
+            raise _Refusal("invalid-test-name", f"a test name is outside the node-id grammar: {_clean_text(name)}")
+        if name in signatures:
+            raise _Refusal("malformed-matrix", f"a test appears in two rows: {_clean_text(name)}")
+        if any(c not in _MATRIX_CELLS for c in row[1:]):
+            raise _Refusal("invalid-cell", f"a cell of {_clean_text(name)} is neither x nor .")
+        signatures[name] = "".join(row[1:])
+    return mutations, signatures
+
+
+def cmd_matrix(args, stdin, runner) -> int:
+    text = _read_stdin(stdin, "input-too-large")
+    sections = _extract_sections(text, _MATRIX_HEADING_RE)
+    if not sections:
+        raise _Refusal("missing-matrix", "no '## Test-by-mutation matrix' section")
+    if len(sections) > 1:
+        raise _Refusal("malformed-matrix", "the '## Test-by-mutation matrix' section appears more than once")
+    section = sections[0]
+    if MATRIX_NONE_LINE in section:
+        if _normalize_ws(section) != MATRIX_NONE_LINE:
+            raise _Refusal("malformed-matrix", "the none line must be the section's only content")
+        print("matrix: none")
+        return 0
+    mutations, signatures = _parse_matrix(section)
+    inert = [n for n, s in signatures.items() if "x" not in s]
+    groups: dict[str, list[str]] = {}
+    if len(mutations) >= 2:
+        for name, sig in signatures.items():
+            if "x" in sig:
+                groups.setdefault(sig, []).append(name)
+    duplicates = [names for names in groups.values() if len(names) > 1]
+    for names in duplicates:
+        print("duplicate: " + " ".join(names))
+    if not duplicates:
+        print("matrix: no duplicate groups")
+    for name in inert:
+        print(f"inert: {name}")
     return 0
 
 
@@ -940,6 +1026,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--changed", required=True)
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
+    sub.add_parser("matrix").set_defaults(fn=cmd_matrix)
     p = sub.add_parser("review-inputs")
     p.add_argument("--base", required=True)
     p.add_argument("--head", required=True)

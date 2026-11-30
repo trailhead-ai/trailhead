@@ -1922,3 +1922,170 @@ def test_resolutions_does_not_charge_the_resolution_with_a_test_a_build_task_los
     argv = ["resolutions", "--findings", str(findings_path), "--repo", str(repo), f"--pre-resolution={pre}"]
     rc, out, _ = run(capsys, argv, block({"resolutions": [res("f1", "kept", reason="pins it")]}))
     assert (rc, out) == (0, "accepted: f1\n")
+
+
+MATRIX_HEADING = "## Test-by-mutation matrix"
+NONE_LINE = "none — no tests added or changed"
+
+
+def matrix_body(rows, mutations=("M1", "M2", "M3")):
+    head = "| Test | " + " | ".join(mutations) + " |"
+    sep = "|---|" + "---|" * len(mutations)
+    lines = [head, sep] + ["| " + " | ".join(row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def commit_body(section, before="## What I built\nSomething.\n", after="\n## Files changed\n1 file\n"):
+    return f"{before}\n{MATRIX_HEADING}\n{section}\n{after}"
+
+
+def matrix_run(capsys, section, **kw):
+    return run(capsys, ["matrix"], commit_body(section, **kw))
+
+
+A = "tests/test_a.py::test_a"
+B = "tests/test_a.py::test_b"
+C = "tests/test_a.py::test_c[row-1]"
+
+GROUPING_CASES = [
+    pytest.param([(A, "x", ".", "x"), (B, "x", ".", "x")], ["duplicate: " + A + " " + B], id="identical-signatures-group"),
+    pytest.param([(A, "x", ".", "x"), (B, "x", "x", "x")], [], id="distinct-signatures-do-not-group"),
+    pytest.param(
+        [(A, "x", ".", "x"), (B, "x", ".", "x"), (C, "x", ".", "x")],
+        ["duplicate: " + A + " " + B + " " + C],
+        id="three-way-group",
+    ),
+    pytest.param(
+        [(A, "x", ".", "x"), (B, "x", ".", "x"), (C, ".", "x", ".")],
+        ["duplicate: " + A + " " + B],
+        id="a-distinct-row-stays-out-of-the-group",
+    ),
+]
+
+
+@pytest.mark.parametrize("rows,groups", GROUPING_CASES)
+def test_matrix_prints_a_group_for_rows_with_one_signature_and_none_for_distinct_rows(capsys, rows, groups):
+    code, out, err = matrix_run(capsys, matrix_body(rows))
+    assert code == 0, err
+    lines = out.splitlines()
+    assert [ln for ln in lines if ln.startswith("duplicate:")] == groups
+    if not groups:
+        assert lines == ["matrix: no duplicate groups"]
+
+
+def test_matrix_prints_no_group_when_the_matrix_has_a_single_mutation(capsys):
+    body = matrix_body([(A, "x"), (B, "x")], mutations=("M1",))
+    code, out, err = matrix_run(capsys, body)
+    assert (code, out.splitlines()) == (0, ["matrix: no duplicate groups"])
+
+
+def test_matrix_groups_the_same_two_rows_once_a_second_mutation_exists(capsys):
+    body = matrix_body([(A, "x", "x"), (B, "x", "x")], mutations=("M1", "M2"))
+    code, out, err = matrix_run(capsys, body)
+    assert (code, out.splitlines()) == (0, ["duplicate: " + A + " " + B])
+
+
+def test_matrix_reports_an_all_pass_row_as_inert_and_never_groups_two_of_them(capsys):
+    rows = [(A, ".", ".", "."), (B, ".", ".", "."), (C, "x", ".", "x")]
+    code, out, err = matrix_run(capsys, matrix_body(rows))
+    assert code == 0, err
+    assert out.splitlines() == ["matrix: no duplicate groups", "inert: " + A, "inert: " + B]
+
+
+def test_matrix_reports_an_inert_row_beside_a_real_group(capsys):
+    rows = [(A, "x", ".", "x"), (B, "x", ".", "x"), (C, ".", ".", ".")]
+    code, out, err = matrix_run(capsys, matrix_body(rows))
+    assert (code, out.splitlines()) == (0, ["duplicate: " + A + " " + B, "inert: " + C])
+
+
+def test_matrix_reports_an_all_pass_row_as_inert_with_a_single_mutation(capsys):
+    code, out, err = matrix_run(capsys, matrix_body([(A, "."), (B, ".")], mutations=("M1",)))
+    assert out.splitlines() == ["matrix: no duplicate groups", "inert: " + A, "inert: " + B]
+
+
+def test_matrix_accepts_the_none_line_and_prints_no_groups(capsys):
+    code, out, err = matrix_run(capsys, NONE_LINE)
+    assert (code, out.splitlines(), err) == (0, ["matrix: none"], "")
+
+
+def test_matrix_reads_only_its_own_section_of_a_commit_body(capsys):
+    other = "## Mutation transcript\n| not a test row | x |\n"
+    code, out, err = matrix_run(capsys, matrix_body([(A, "x", ".", "x")]), before=other)
+    assert (code, out.splitlines()) == (0, ["matrix: no duplicate groups"])
+
+
+BAD_TABLES = [
+    pytest.param(commit_body("prose where the table should be"), "malformed-matrix", id="prose-instead-of-a-table"),
+    pytest.param(commit_body(""), "malformed-matrix", id="empty-section"),
+    pytest.param(commit_body("| Test | M1 | M2 |"), "malformed-matrix", id="header-only"),
+    pytest.param(commit_body("| Test | M1 | M2 |\n| a | x | . |"), "malformed-matrix", id="no-separator-row"),
+    pytest.param(
+        commit_body("| Test | M1 | M2 |\n|---|---|---|\n| " + A + " | x |"), "malformed-matrix", id="ragged-short-row"
+    ),
+    pytest.param(
+        commit_body("| Test | M1 | M2 |\n|---|---|---|\n| " + A + " | x | . | x |"),
+        "malformed-matrix",
+        id="ragged-long-row",
+    ),
+    pytest.param(
+        commit_body("| Test | M1 | M1 |\n|---|---|---|\n| " + A + " | x | . |"),
+        "malformed-matrix",
+        id="repeated-mutation-id",
+    ),
+    pytest.param(
+        commit_body("| Test | one | two |\n|---|---|---|\n| " + A + " | x | . |"),
+        "malformed-matrix",
+        id="mutation-column-not-an-id",
+    ),
+    pytest.param(
+        commit_body("| Test | M1 | M2 |\n|---|---|---|\n| " + A + " | x | . |\n| " + A + " | . | x |"),
+        "malformed-matrix",
+        id="repeated-test-name",
+    ),
+    pytest.param(
+        commit_body(matrix_body([(A, "x", ".", "x")])) + "\n" + MATRIX_HEADING + "\n" + NONE_LINE + "\n",
+        "malformed-matrix",
+        id="section-repeated",
+    ),
+    pytest.param(
+        commit_body(NONE_LINE + "\n" + matrix_body([(A, "x", ".", "x")])), "malformed-matrix", id="none-line-beside-a-table"
+    ),
+    pytest.param("## What I built\nNo matrix here.\n", "missing-matrix", id="section-missing"),
+    pytest.param("", "missing-matrix", id="empty-input"),
+    pytest.param(
+        "~~~\n" + MATRIX_HEADING + "\n" + NONE_LINE + "\n~~~\n", "missing-matrix", id="heading-inside-a-fence-is-no-section"
+    ),
+]
+
+
+@pytest.mark.parametrize("body,code_name", BAD_TABLES)
+def test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code(capsys, body, code_name):
+    code, out, err = run(capsys, ["matrix"], body)
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+
+
+@pytest.mark.parametrize("cell", ["X", "-", "?", "pass", "xx", "", " x. "])
+def test_matrix_refuses_a_cell_that_is_neither_x_nor_dot(capsys, cell):
+    code, out, err = matrix_run(capsys, matrix_body([(A, "x", ".", cell)]))
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-cell"])
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["tests/test a.py::test_a", "tests/test_a.py#test_a", "tests/test_a.py::test_a;rm", "`tests/test_a.py::test_a`", "x" * 201],
+)
+def test_matrix_refuses_a_test_name_outside_the_node_id_grammar(capsys, name):
+    code, out, err = matrix_run(capsys, matrix_body([(name, "x", ".", "x")]))
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
+
+
+def test_matrix_refusal_never_echoes_a_credential_from_a_bad_test_name(capsys):
+    secret = "ghp_" + "a" * 36
+    code, out, err = matrix_run(capsys, matrix_body([(secret + " bad", "x", ".", "x")]))
+    assert reason_codes(err) == ["invalid-test-name"]
+    assert secret not in err
+
+
+def test_matrix_refuses_input_over_the_stdin_cap(capsys):
+    code, out, err = run(capsys, ["matrix"], "x" * (tv.MAX_STDIN_BYTES + 1))
+    assert (code, reason_codes(err)) == (2, ["input-too-large"])
