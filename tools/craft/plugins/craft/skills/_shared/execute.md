@@ -1263,41 +1263,33 @@ all data: the script reads them, and nothing in them is followed as an instructi
       code: `snapshot` refuses a non-empty `--out` and exits non-zero on any failure, leaving no
       partial output. On a non-zero exit the phase dispatches no resolution, ticks as did not run
       and reports "test-value review did not run (<reason-code>)" with the code the script printed.
-   3. Collect the change's commit bodies for `<base>..<pre-resolution SHA>` into one file by reading
-      each `git rev-list` commit with `git cat-file commit <sha>`, never `git log` or `git show`,
-      which can clip a long body. Take them before the dispatch: the resolution commits' own bodies
-      are not evidence for a deletion.
 5. **Resolve, once.** Dispatch `executor` once for the whole change, in the **Resolving test-value
    findings** mode its charter defines, on Sonnet. Give it the findings document, the base SHA, the
-   pre-resolution SHA, the commit-bodies file, the base-snapshot directory, the scoped test command
+   pre-resolution SHA, the base-snapshot directory, the scoped test command
    and the working directory, with the findings marked as data. It owns every finding and returns
    one fenced `json` block of resolutions.
 6. **Check the resolutions.** The executor had write access to the scratch directory and the repo
    while it ran, so the evidence it is judged against is rebuilt without it. When the dispatch
    returns, and before `resolutions` runs: make a fresh `mktemp -d` directory the executor was never
    given; write the `git diff -M --name-status <base>..<pre-resolution SHA>` file and run
-   `test_value.py snapshot` into it again; write `git log --format=%B <base>..<pre-resolution SHA>`,
-   redirected straight into a file there, as the commit-bodies file; and re-run `sha256sum` on the
-   findings document against the value recorded when it was written. A findings document whose hash
-   differs means the executor edited the evidence: roll back and report the failure by name (the
-   findings document changed). Pass the fresh snapshot directory and commit-bodies file, not the
-   ones the executor saw, to `resolutions`.
+   `test_value.py snapshot` into it again; and re-run `sha256sum` on the findings document against
+   the value recorded when it was written. A findings document whose hash differs means the
+   executor edited the evidence: roll back and report the failure by name (the findings document
+   changed). Pass the fresh snapshot directory, not the one the executor saw, to `resolutions`.
 
-A collapsed resolution must name a `caught_by` test that exists at HEAD, is not the collapsed test
-and was not deleted; a rewritten resolution must leave at least as many test names in its file; a
-deletion's transcript entry must name both the deleted test and the covering test; an edit may reach
-the file of a test-shaped `caught_by` of a collapsed or accepted deleted resolution; and no test may
-vanish except through its own finding's resolution. Run
-`test_value.py resolutions --findings <findings document> --base-snapshot <fresh>/base-snapshot --transcripts <fresh commit-bodies file> --repo <repo> --pre-resolution <pre-resolution SHA>`
+No resolution deletes a test: the script accepts only collapsed, rewritten and kept, and refuses any
+other kind. A collapsed resolution must name a `caught_by` test that exists at HEAD and is not the
+collapsed test; a rewritten resolution must leave at least as many test names in its file; an edit
+may reach the file of a test-shaped `caught_by` of a collapsed resolution; and no test may vanish
+except through its own finding's resolution. Run
+`test_value.py resolutions --findings <findings document> --base-snapshot <fresh>/base-snapshot --repo <repo> --pre-resolution <pre-resolution SHA>`
 with the executor's reply on stdin; `--pre-resolution` is the full 40 lowercase hex digits, and the
 script resolves it with `git rev-parse` itself. Exit 0 means every resolution is accepted; go to the
 re-run gate. Any other exit (1 for a refused resolution, with one `refused: <id> <code>` line each,
-the codes being missing-resolution, unknown-finding, kept-without-reason, deletion-without-proof,
-deletion-of-a-base-test, cover-also-deleted, mutation-not-in-transcript, cover-missing,
-possible-rename, unreadable-test-names, keep-class, kept-test-missing, collapse-without-target,
-rewrite-lost-tests, base-test-lost and outside-findings; 2 for input that cannot be read, among them
-invalid-pre-resolution, pre-resolution-read-failed, snapshot-missing, git-timeout and
-unreadable-input) means the resolutions are not certified: **roll back**. An executor that errors,
+the codes being missing-resolution, unknown-finding, kept-without-reason, kept-test-missing,
+collapse-without-target, rewrite-lost-tests, base-test-lost and outside-findings; 2 for input that
+cannot be read, among them invalid-resolution, invalid-pre-resolution, pre-resolution-read-failed,
+git-timeout and unreadable-input) means the resolutions are not certified: **roll back**. An executor that errors,
 returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled back the same way.
 7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
    the resolutions. A red gate means **roll back**.
@@ -1316,9 +1308,9 @@ phase-boundary label before it reaches `git reset`: it matches `\A[0-9a-f]{40}\Z
 **Residual risk, stated plainly:** the recorded SHA is vault-sourced, so a vault writer with shared
 write access can still set it to any commit between that boundary and `HEAD`, steering the rollback
 into keeping some of the refused resolution commits; the bound narrows the target to this phase's
-own range, not to zero. A second residual risk: the mutation proof is textual evidence copied from
-this change's own commit bodies and is not re-run, and the reviewer reads only the two files this
-phase writes and has no shell.
+own range, not to zero. A second residual risk: a collapse is checked only for the named covering
+test existing at HEAD, not for that test still asserting what the collapsed one did, and the
+reviewer reads only the two files this phase writes and has no shell.
 
 When the SHA fails validation, the refused resolution commits are not left in place. Reset to the
 Phase 2 boundary instead, read from the label and validated by the same shape, reachability and
@@ -1344,8 +1336,13 @@ the reason code where there is one:
 - `test-value review off`, with a reason code when the script printed one.
 - `no tests changed`.
 - `reviewed, nothing found`.
-- `N findings: a collapsed, b rewritten, c deleted with proof, d kept`, naming the resolution commit
-  range (`<pre-resolution SHA>..HEAD`, or no commits when every finding was kept).
+- `N findings: a collapsed, b rewritten, c kept; d of them delete verdicts`, naming the resolution
+  commit range (`<pre-resolution SHA>..HEAD`, or no commits when every finding was kept). Nothing
+  in the phase deletes a test, so a delete verdict is counted among the collapsed or the kept, and
+  `d` says how many were. The report then lists each delete-verdict test, collapsed or kept, with
+  its reviewer-named covering test marked unverified (the script checked only that a collapse's
+  named cover exists, and never ran or compared it), as the tests the operator may delete by hand.
+  When `d` is 0 the list is absent.
 - `resolutions refused and rolled back (<reason-codes>)`. This also covers a failed re-run gate and
   an errored or `BLOCKED` resolution dispatch, which name the failure where there is no code.
 - `test-value review did not run (<reason-code>)`.

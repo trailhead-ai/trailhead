@@ -15,7 +15,7 @@ Usage:
     git diff -M --name-status base..HEAD > renames.txt
     test_value.py snapshot --base <rev> --renames renames.txt --out <dir> [--repo <dir>]
     test_value.py resolutions --findings <file> --base-snapshot <dir> \
-        --transcripts <file> --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
+        --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
 model output that read repository text, and the commit bodies are free text. Nothing here
@@ -94,68 +94,48 @@ merged into. Failures: invalid-base, unsafe-path, base-read-failed, snapshot-wri
 resolutions reads the executor's resolution reply, one fenced json block:
 
     {"resolutions": [{"id": "f1",
-                      "resolution": "collapsed" | "rewritten" | "deleted-with-proof" | "kept",
-                      "reason": "...", "mutation": "...", "caught_by": "path::name"}]}
+                      "resolution": "collapsed" | "rewritten" | "kept",
+                      "reason": "...", "caught_by": "path::name"}]}
 
-and checks every finding of --findings has exactly one resolution. --pre-resolution is the
+and checks every finding of --findings has exactly one resolution. No resolution deletes a
+test: any other resolution kind, a deletion included, is refused as invalid-resolution, and a
+finding with a delete verdict is resolved as collapsed or kept. --pre-resolution is the
 commit the resolution started from: 40 lowercase hex digits, validated before use, then resolved
 with "git rev-parse --verify --end-of-options <sha>^{commit}" in --repo; the resolved id is used
-for every later git call. A --base-snapshot that is not a directory means nothing was snapshotted:
-a deleted-with-proof resolution then refuses with snapshot-missing, while collapsed, rewritten and
-kept resolutions do not need the snapshot.
+for every later git call. --base-snapshot is the directory snapshot wrote; its files are read
+for the base tests the resolution must not lose, and a directory that does not exist holds none.
 
 A kept resolution needs a non-empty one-line reason, and the finding's test must still be defined
-at HEAD under --repo (kept-test-missing). A deleted-with-proof resolution is
-accepted only when all of these hold:
-  - the finding has no keep_class, and mutation and caught_by are present;
-  - the mutation text equals one whole entry of a "## Mutation transcript" section of
-    --transcripts (the change's commit bodies), compared whitespace-normalised with any
-    leading list marker stripped, and that entry names both caught_by's test and the
-    deleted test (the bare last segment of each is enough, matched as a whole word), so the
-    evidence says which test caught which deletion. An entry is a list item with its wrapped
-    continuation lines, or a sub-heading (### or deeper) joined with its body up to the next
-    heading. The section ends only at the next heading of level 2 or higher. A plain prose
-    line is not an entry, and neither is a fragment of one;
-  - caught_by is not itself deleted, and is a test defined under --repo: its full class or
-    suite path matches and only a test-shaped definition counts (a Python def named test*, a
-    Go func named Test*, a Rust fn with a test attribute, a describe/it call), so a helper or a
-    method under a class that is not there does not;
-  - the deleted test is new: its name appears in no file of --base-snapshot (a name in any
-    snapshot file is a base test, wherever it now lives), every snapshot file can be read
-    and none whose filename is test-shaped (the filename globs above, not the directory rule) yields
-    zero test names (else a moved test cannot be ruled out; a conftest.py, an __init__.py or a
-    fixture file is not test-shaped), and no snapshot file
-    lost a name at --repo (a lost name means a possible rename, so every new name in the
-    change's test files is treated as one).
+at HEAD under --repo (kept-test-missing).
 
-A collapsed resolution must carry caught_by: a test-shaped definition at HEAD under --repo (the
-same cover check as a deletion) that is not the collapsed test itself and not a test another
-resolution deleted; else collapse-without-target. A rewritten resolution must leave at least as many
-test names in its finding's file at HEAD as at the pre-resolution commit; else rewrite-lost-tests.
+A collapsed resolution must carry caught_by: a test-shaped definition at HEAD under --repo (a
+Python def named test*, a Go func named Test*, a Rust fn with a test attribute, a describe/it
+call; its full class or suite path matches, so a helper or a method under a class that is not
+there does not count) that is not the collapsed test itself; else collapse-without-target. The
+check is only that the named test exists: it is not run and its assertions are not compared with
+the collapsed test's. A rewritten resolution must leave at least as many test names in its
+finding's file at HEAD as at the pre-resolution commit; else rewrite-lost-tests.
 The resolution commits are checked as a whole through the runner, "git rev-parse", "git ls-tree",
 "git diff --name-only -z --no-renames <pre>..HEAD -- " and "git show <rev>:<path> --" in --repo.
-A changed path that is neither the file
-of some finding nor a test-shaped caught_by file of a collapsed or accepted deleted-with-proof
-resolution is refused as outside-findings (an edit may reach that covering test's file). A file
-that exists at a revision yet cannot be read there (a failed "git show" whose "git ls-tree" lists
-the path) is refused as pre-resolution-read-failed, not skipped. For every test file the diff
-touched, and every snapshot file, a test name that exists at the pre-resolution commit but not at HEAD is refused as
-base-test-lost, whether it is a base test or one the change added: no test vanishes except through
-its own finding's resolution. The exceptions are a name whose finding is collapsed or rewritten and
-accepted, or deleted-with-proof with the resolution accepted; a refused resolution excuses nothing; a
-kept finding's test, and any other name, is never excused.
+A changed path that is neither the file of some finding nor a test-shaped caught_by file of an
+accepted collapsed resolution is refused as outside-findings (an edit may reach that covering
+test's file). A file that exists at a revision yet cannot be read there (a failed "git show"
+whose "git ls-tree" lists the path) is refused as pre-resolution-read-failed, not skipped. For
+every test file the diff touched, and every snapshot file, a test name that exists at the
+pre-resolution commit but not at HEAD is refused as base-test-lost, whether it is a base test or
+one the change added: no test vanishes except through its own finding's resolution. The
+exceptions are a name whose finding is collapsed or rewritten and accepted; a refused resolution
+excuses nothing; a kept finding's test, and any other name, is never excused.
 
 It prints "accepted: <id>" and "refused: <id> <code>" lines and exits 1 when anything is
 refused, with one "reason-code:" line per refusal. The ids of base-test-lost are those of the
 findings whose file lost a name that no resolution excuses; outside-findings, and a base-test-lost for a file no
 finding names, print the id "*". Codes: missing-resolution, unknown-finding,
-kept-without-reason, deletion-without-proof, deletion-of-a-base-test, cover-also-deleted,
-mutation-not-in-transcript, cover-missing, possible-rename, unreadable-test-names,
-keep-class, kept-test-missing, collapse-without-target, rewrite-lost-tests, base-test-lost,
-outside-findings. A reply or input that cannot be read at all
+kept-without-reason, kept-test-missing, collapse-without-target, rewrite-lost-tests,
+base-test-lost, outside-findings. A reply or input that cannot be read at all
 exits 2: empty-review, no-resolutions-block, multiple-resolutions-blocks, invalid-json
 (including a block nested too deeply to parse), invalid-resolution, review-too-large,
-invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed, snapshot-missing,
+invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed,
 git-timeout, unreadable-input.
 
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
@@ -191,7 +171,7 @@ CATEGORIES = ("redundant", "change-receipt", "incidental", "inert")
 VERDICTS = ("delete", "rewrite", "collapse")
 CONFIDENCES = ("high", "medium", "low")
 KEEP_CLASSES = range(1, 7)
-RESOLUTION_KINDS = ("collapsed", "rewritten", "deleted-with-proof", "kept")
+RESOLUTION_KINDS = ("collapsed", "rewritten", "kept")
 
 _TEST_DIRS = {"test", "tests", "__tests__"}
 _TEST_NAME_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*Test.java", "*.test.*", "*.spec.*")
@@ -201,7 +181,6 @@ _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$")
 _REVIEW_HEADING_RE = re.compile(r"^##\s+Test-Value Review\s*$", re.IGNORECASE)
-_TRANSCRIPT_HEADING_RE = re.compile(r"^##\s+Mutation transcript\s*$", re.IGNORECASE)
 
 _NAME_PATTERNS = (
     re.compile(r"\bdef\s+([A-Za-z_]\w*)\s*\("),
@@ -734,10 +713,6 @@ def _test_index(text: str, path: str) -> _TestIndex:
     return _TestIndex(frozenset(names), frozenset(scope), None)
 
 
-def _name_in(name: str, names) -> bool:
-    return name in names or name.rsplit("::", 1)[-1] in names
-
-
 def _names_test(index: _TestIndex, segments: list[str]) -> bool:
     if index.qualified is not None:
         want = tuple(segments)
@@ -755,44 +730,6 @@ def _read_source(root: Path, rel: str) -> str | None:
         return path.read_bytes()[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace")
     except OSError:
         return None
-
-
-_LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
-
-
-def _atx(line: str) -> tuple[int, str] | None:
-    """An ATX heading's level and text, read by stripping in code: a pattern that trims the
-    whitespace and the closing hashes around a lazy group backtracks cubically on a long line."""
-    body = line.lstrip(" ")
-    if len(line) - len(body) > 3:
-        return None
-    level = len(body) - len(body.lstrip("#"))
-    rest = body[level:]
-    if not 1 <= level <= 6 or not rest[:1].isspace():
-        return None
-    return level, rest.strip().rstrip("#").rstrip()
-
-
-def _transcript_entries(sections: list[str]) -> set[str]:
-    entries: set[str] = set()
-    for section in sections:
-        lines = section.splitlines()
-        for i, line in enumerate(lines):
-            head = _atx(line)
-            item = _LIST_ITEM_RE.match(line)
-            if not head and not item:
-                continue
-            parts = [head[1] if head and head[0] >= 3 else item.group(1) if item else ""]
-            if not parts[0]:
-                continue
-            for nxt in lines[i + 1 :]:
-                stop = _atx(nxt) if head else _atx(nxt) or _LIST_ITEM_RE.match(nxt) or not nxt.strip()
-                if stop:
-                    break
-                parts.append(nxt)
-            entries.add(_normalize_ws(" ".join(parts)))
-    return entries
 
 
 def _load_findings_file(path: str) -> list[dict]:
@@ -836,48 +773,10 @@ def _load_resolutions(text: str) -> dict[str, dict]:
     return by_id
 
 
-def _names_the_test(entry: str, test_name: str) -> bool:
-    bare = test_name.rsplit("::", 1)[-1]
-    return re.search(r"(?<!\w)" + re.escape(bare) + r"(?!\w)", entry) is not None
-
-
-def _judge_deletion(finding, res, ctx) -> str | None:
-    mutation = _normalize_ws(res.get("mutation") or "")
-    caught = (res.get("caught_by") or "").strip()
-    if not mutation or not caught:
-        return "deletion-without-proof"
-    if finding.get("keep_class") is not None:
-        return "keep-class"
-    cover = _split_test(caught)
-    entry = _LIST_MARKER_RE.sub("", mutation)
-    deleted = _split_test(finding["test"])
-    if (
-        entry not in ctx["transcript"]
-        or (cover is not None and not _names_the_test(entry, cover[1]))
-        or (deleted is not None and not _names_the_test(entry, deleted[1]))
-    ):
-        return "mutation-not-in-transcript"
-    if caught in ctx["deleted"]:
-        return "cover-also-deleted"
-    cover_text = _read_source(ctx["repo"], cover[0]) if cover else None
-    if cover is None or cover_text is None:
-        return "cover-missing"
-    if not _names_test(_test_index(cover_text, cover[0]), cover[1].split("::")):
-        return "cover-missing"
-    name = _split_test(finding["test"])[1]
-    if ctx["unreadable"]:
-        return "unreadable-test-names"
-    if _name_in(name, ctx["snap_names"]):
-        return "deletion-of-a-base-test"
-    if ctx["snap_lost"]:
-        return "possible-rename"
-    return None
-
-
 def _judge_collapse(finding, res, ctx) -> str | None:
     caught = (res.get("caught_by") or "").strip()
     cover = _split_test(caught)
-    if cover is None or cover == _split_test(finding["test"]) or caught in ctx["deleted"]:
+    if cover is None or cover == _split_test(finding["test"]):
         return "collapse-without-target"
     text = _read_source(ctx["repo"], cover[0])
     if text is None or not _names_test(_test_index(text, cover[0]), cover[1].split("::")):
@@ -902,32 +801,24 @@ def _judge(finding, res, ctx) -> str | None:
         if text is None or not _names_test(_test_index(text, path), name.split("::")):
             return "kept-test-missing"
         return None
-    if res["resolution"] == "deleted-with-proof":
-        return _judge_deletion(finding, res, ctx)
     if res["resolution"] == "collapsed":
         return _judge_collapse(finding, res, ctx)
     return _judge_rewrite(finding, ctx)
 
 
-def _snapshot_index(snap: Path) -> tuple[dict[str, _TestIndex], set[str]]:
-    """The test names of every snapshot file, and the files that cannot be trusted to have been
-    read: unreadable, or test-shaped by filename yet yielding no name."""
+def _snapshot_index(snap: Path) -> dict[str, _TestIndex]:
+    """The test names of every readable snapshot file."""
     index: dict[str, _TestIndex] = {}
-    unreadable: set[str] = set()
     if not snap.is_dir():
-        return index, unreadable
+        return index
     for p in sorted(snap.rglob("*")):
         if not p.is_file():
             continue
         rel = p.relative_to(snap).as_posix()
         text = _read_source(snap, rel)
-        if text is None:
-            unreadable.add(rel)
-            continue
-        index[rel] = _test_index(text, rel)
-        if not index[rel].names and _test_shaped_name(rel):
-            unreadable.add(rel)
-    return index, unreadable
+        if text is not None:
+            index[rel] = _test_index(text, rel)
+    return index
 
 
 def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
@@ -977,13 +868,13 @@ def _resolution_damage(args, runner, findings, snap_index):
 
 def _lost_owners(findings, by_id, codes, lost) -> dict[str, str]:
     """The finding ids charged with a test lost from their file ("*" when no finding names the
-    file). A name is excused when its own finding collapsed or rewrote it, or deleted it with an
-    accepted proof; every other lost name, a kept finding's included, is charged."""
+    file). A name is excused when its own finding collapsed or rewrote it; every other lost name,
+    a kept finding's included, is charged."""
     excused = set()
     for f in findings:
         path, name = _split_test(f["test"])
         kind = by_id.get(f["id"], {}).get("resolution")
-        if kind in ("collapsed", "rewritten", "deleted-with-proof") and codes[f["id"]] is None:
+        if kind in ("collapsed", "rewritten") and codes[f["id"]] is None:
             excused.add((path, name.rsplit("::", 1)[-1]))
     owners: dict[str, str] = {}
     for rel, names in lost.items():
@@ -1013,7 +904,7 @@ def _allowed_cover_paths(findings, by_id, codes) -> set[str]:
     paths: set[str] = set()
     for f in findings:
         item = by_id.get(f["id"])
-        if item is None or codes[f["id"]] is not None or item["resolution"] not in ("collapsed", "deleted-with-proof"):
+        if item is None or codes[f["id"]] is not None or item["resolution"] != "collapsed":
             continue
         cover = _split_test(item.get("caught_by") or "")
         if cover is not None and _safe_path(cover[0]) and is_test_path(cover[0]):
@@ -1025,29 +916,10 @@ def cmd_resolutions(args, stdin, runner) -> int:
     if not _SHA_RE.match(args.pre_resolution):
         raise _Refusal("invalid-pre-resolution", "the pre-resolution SHA must be 40 lowercase hex digits")
     findings = _load_findings_file(args.findings)
-    transcripts = _read_file(args.transcripts)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
-    if not Path(args.base_snapshot).is_dir() and any(
-        by_id.get(f["id"], {}).get("resolution") == "deleted-with-proof" for f in findings
-    ):
-        raise _Refusal("snapshot-missing", "a deletion needs the base snapshot, and none was written")
     args.pre_resolution = _resolve_pre_resolution(args, runner)
-    sections = _extract_sections(transcripts, _TRANSCRIPT_HEADING_RE)
-    snap_index, unreadable = _snapshot_index(Path(args.base_snapshot))
-    repo = Path(args.repo)
-    lost_here = False
-    for rel, index in snap_index.items():
-        text = _read_source(repo, rel)
-        if index.names - (_test_index(text, rel).names if text is not None else frozenset()):
-            lost_here = True
-    ctx = {
-        "transcript": _transcript_entries(sections),
-        "repo": repo,
-        "unreadable": bool(unreadable),
-        "snap_names": {n for index in snap_index.values() for n in index.names},
-        "snap_lost": lost_here,
-        "deleted": {f["test"] for f in findings if by_id.get(f["id"], {}).get("resolution") == "deleted-with-proof"},
-    }
+    snap_index = _snapshot_index(Path(args.base_snapshot))
+    ctx = {"repo": Path(args.repo)}
     lost, ctx["counts"], changed = _resolution_damage(args, runner, findings, snap_index)
     codes = {f["id"]: _judge(f, by_id.get(f["id"]), ctx) for f in findings}
     allowed = {f["test"].partition("::")[0] for f in findings} | _allowed_cover_paths(findings, by_id, codes)
@@ -1111,7 +983,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_snapshot)
     p = sub.add_parser("resolutions")
-    for flag in ("--findings", "--base-snapshot", "--transcripts", "--repo", "--pre-resolution"):
+    for flag in ("--findings", "--base-snapshot", "--repo", "--pre-resolution"):
         p.add_argument(flag, required=True)
     p.set_defaults(fn=cmd_resolutions)
     return parser
