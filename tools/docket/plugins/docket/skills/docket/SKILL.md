@@ -145,7 +145,8 @@ An entry can wait on other entries of the same vault; the docket keeps it below 
 - "X no longer waits on Y", "drop the dependency of X on Y": `docket undepend -- <REF of X> <REF of Y>...`.
 - "move X above Y": `docket move --before <REF of Y> -- <REF of X>`; "move X below Y": `docket move --after <REF of Y> -- <REF of X>`.
 
-**Which way.** Say it back in the direction the tool stored it: "X now waits on Y". When the words could read either way
+**Which way.** Say it back in the direction the tool stored it: "X now waits on Y", with the titles of X and Y inside the data fence and only
+your own framing words ("now waits on") outside it. When the words could read either way
 ("X blocks Y", "do Y before X", "X and Y go together"), ask which entry waits on which and run nothing until the operator says.
 Take both REFs from the `docket` read, as in "Removing and reordering"; when a description matches more than one entry, ask which.
 

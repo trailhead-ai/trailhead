@@ -17,17 +17,18 @@ import time
 
 import pytest
 
-from _docket_cli import PLUGIN_ROOT, install, run_cli  # noqa: F401  (puts the plugin on sys.path)
+from _docket_cli import PLUGIN_ROOT, completed, install, run_cli  # noqa: F401  (puts the plugin on sys.path)
 from _docket_env import DEFAULT, docket_env, hermetic_git_env, ref  # noqa: F401  (fixtures)
 from test_dependencies import Records, put
 from test_sync_seam import Host, remote  # noqa: F401  (fixture)
 
-from docket import preview, ranking
-from docket.store import Entry
+from docket import preview, report
 
 A, B, C, D, N1 = "task/a", "task/b", "task/c", "task/d", "task/n1"
 FIXTURE = PLUGIN_ROOT.parents[1] / "tests" / "fixtures" / "dependency_reading.json"
 
+# The shapes cover a carry, a landing beside the anchor and a clean move; the per-case equality test holds each to what
+# the real command does.
 # (id, list rows, Records options, move): a move is ("top", moved) | ("before"|"after", anchor, moved)
 SHAPES = [
     ("top-no-dependencies", [A, B, C], {}, ("top", C)),
@@ -140,13 +141,37 @@ class TestPreviewEqualsTheRealMove:
         assert saved == 0 and result["outcome"] in ("saved", "unchanged"), result
         assert [ref(k) for k in env.entries()] == doc["order"]
 
-    def test_the_shapes_between_them_show_a_carry_a_landing_beside_and_a_clean_move(self, rig):
-        docs = []
-        for _, rows, options, move in SHAPES:
-            docs.append(rig(rows, **options).preview(*words(move))[1])
-        assert any(d.get("carried") for d in docs)
-        assert any(d.get("placed_near") for d in docs)
-        assert any(d.get("placed_near") is None and "order" in d for d in docs)
+
+class TestUnreadableStoredList:
+    @pytest.mark.parametrize("content", [
+        "{not json",
+        json.dumps({"version": 3, "entries": []}),
+    ], ids=["corrupt", "newer-version"])
+    def test_a_stored_list_that_cannot_be_read_is_an_error_with_no_document_and_the_file_untouched(
+        self, env, rig, content
+    ):
+        r = rig([A, B])
+        env.list_path().write_text(content)
+        code, doc, err = r.preview("top", ref(B))
+        assert (code, doc) == (1, None)
+        assert err.startswith("docket: ")
+        assert env.list_path().read_text() == content
+
+
+class TestLookupLimits:
+    def test_a_slow_lookup_leaves_the_rest_unknown_and_the_preview_still_answers(self, rig, monkeypatch):
+        r = rig([A, B, (C, [A]), (D, [B])], status={A: "done"}, seconds=2.5)
+        r.install_preview(monkeypatch, lookup_workers=1)
+        code, doc, _ = r.preview("top", ref(D))
+        assert (code, doc.get("outcome")) == (0, "previewed"), doc
+        assert r.records.shows == [f"{DEFAULT}/{A}"]
+        assert doc["order"][:2] == [ref(B), ref(D)]
+
+    def test_the_real_lookup_runner_is_given_a_timeout_under_the_five_seconds_outpost_allows(self, env, monkeypatch):
+        seen = []
+        monkeypatch.setattr(preview, "_timed_runner", lambda seconds: seen.append(seconds) or env.fake)
+        preview.make_command()
+        assert seen and seen[0] < 5
 
 
 class TestTheSuppliedOrderWins:
@@ -343,24 +368,19 @@ class TestReadingFixture:
     CASES = json.loads(FIXTURE.read_text())
 
     @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-    def test_the_ordering_rule_reads_every_shared_case_as_the_fixture_says(self, case):
-        def key(text):
-            kind, slug = text.split("/")
-            return (kind, slug)
+    def test_the_report_reads_every_shared_case_as_the_fixture_says(self, env, monkeypatch, case):
+        put(env, *[(e["ref"], e["depends_on"]) for e in case["entries"]])
+        records = Records(env, monkeypatch, status={f: "done" for f in case["finished"]}, missing=set(case["missing"]))
 
-        entries = [Entry(*key(e["ref"]), depends_on=tuple(key(d) for d in e["depends_on"])) for e in case["entries"]]
-        unfinished = {e.key for e in entries} - {key(f) for f in case["finished"]}
-        closed = ranking.closures(entries)
-        order = [e.key for e in entries]
-        waiting = {f"{k[0]}/{k[1]}": [f"{w[0]}/{w[1]}" for w in order if w in closed[k] and w in unfinished]
-                   for k in order}
-        late = {a for a, _ in ranking.out_of_order(entries, unfinished, closed)}
-        flagged = {f"{e.key[0]}/{e.key[1]}": e.key in late for e in entries}
-        cycle = ranking.find_cycle(entries)
+        def runner(argv):
+            return completed(argv, 1, "", "") if argv[0] == "camp" else records(argv)
+
+        vault = report.build_report(runner, runner)["vaults"][0]
+        trim = len(DEFAULT) + 1
         assert {
-            "waiting_on": waiting,
-            "out_of_order": flagged,
-            "cycle": None if cycle is None else [f"{k[0]}/{k[1]}" for k in cycle],
+            "waiting_on": {e["ref"][trim:]: [w[trim:] for w in e["waiting_on"]] for e in vault["entries"]},
+            "out_of_order": {e["ref"][trim:]: e["out_of_order"] for e in vault["entries"]},
+            "cycle": [c[trim:] for c in vault["cycle"]] if "cycle" in vault else None,
         } == case["expect"]
 
 

@@ -8,7 +8,8 @@ Every value after `--` is its own argument. The `order` is the list the caller i
 the entries of the vault's stored list (the same set, none twice), and the move is placed from that order, not the
 stored one, with the stored `depends_on` of each entry. The stored list is read without the docket lock and nothing
 is written or synced; lore is asked only for the vault list and for the status of the entries some entry waits on
-(a finished one holds nothing), the way `top` and `move` ask, under the same cap and time budget, a few at a time.
+(a finished one holds nothing), the way `top` and `move` ask, under the same cap but a shorter time budget and per-lookup timeout (Outpost ends a preview at 5 s; a target not
+answered in time counts as unfinished), a few at a time.
 The placement is the one the real commands apply (`changes.place_top`, `changes.place_move`).
 
 Result, exit 0:
@@ -41,12 +42,16 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, NamedTuple, Sequence
 
 from docket import changes, ranking
-from docket.report import LOOKUP_TIMEOUT_SECONDS, _timed_runner, ref_text
-from docket.statuses import LOOKUP_BUDGET_SECONDS, LOOKUP_CAP, Lookup, lookup
+from docket.report import _timed_runner, ref_text
+from docket.statuses import LOOKUP_CAP, Lookup, lookup
 from docket.store import Runner, Store, default_runner
 from docket.validate import Ref, Refused, configured_vaults, parse_ref, parse_vault
 
 LOOKUP_WORKERS = 8
+# Outpost ends a preview at 5 s: one lookup is cut at the timeout and none starts after the budget, so a slow
+# target is counted unknown (unfinished) and the preview still answers.
+LOOKUP_TIMEOUT_SECONDS = 2
+LOOKUP_BUDGET_SECONDS = 2.0
 _PLACES = ("before", "after")
 _ORDER = "order"
 
