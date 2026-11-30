@@ -67,11 +67,14 @@ too-many-findings, unreadable-input.
 
 review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
 must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named in --changed, and
-catalogue.txt, the output of "trailhead core show adr/a-test-pins-behaviour-no-other-test-pins",
-left empty when that command fails. It prints the two paths, diff first. A diff with nothing in it
-is refused as empty-diff and writes nothing. Other refusals: invalid-base, unsafe-path,
-diff-failed, out-not-empty, write-failed, git-timeout. The diff and catalogue calls go through the
-runner.
+catalogue.txt, the output of "trailhead core show adr/a-test-pins-behaviour-no-other-test-pins".
+The diff runs in --repo; the catalogue command runs in a fresh empty directory (mkdtemp, removed
+after the call) through the trailhead binary resolved from the PATH, so nothing in the repository
+under review can change which catalogue the reviewer reads. A failed or empty catalogue read (no
+binary, a non-zero exit, a timeout, blank output) is refused as catalogue-failed and writes
+nothing. It prints the two paths, diff first. A diff with nothing in it is refused as empty-diff
+and writes nothing. Other refusals: invalid-base, unsafe-path, diff-failed, out-not-empty,
+write-failed, git-timeout. The diff and catalogue calls go through the runner.
 
 advisory renders the review report's "## Test value (advisory)" section from normalized findings
 (--findings, the output of findings), using only each finding's structured fields: never its
@@ -469,6 +472,28 @@ def cmd_findings(args, stdin, runner) -> int:
 CATALOGUE_COMMAND = ["trailhead", "core", "show", "adr/a-test-pins-behaviour-no-other-test-pins"]
 
 
+def _read_catalogue(runner) -> bytes:
+    """The catalogue text, read from a fresh empty directory so nothing in the repository under
+    review (a camp group config, a vault list) is resolved from the working directory. A failed
+    or empty read is refused, never reviewed around."""
+    binary = shutil.which(CATALOGUE_COMMAND[0])
+    if binary is None:
+        raise _Refusal("catalogue-failed", f"{CATALOGUE_COMMAND[0]} is not on the PATH; the catalogue cannot be read")
+    workdir = tempfile.mkdtemp(prefix="review-catalogue-")
+    try:
+        try:
+            data = _git_bytes(runner, [binary, *CATALOGUE_COMMAND[1:]], workdir, "catalogue-failed", "the catalogue")
+        except _Refusal as refusal:
+            if refusal.code != "git-timeout":
+                raise
+            raise _Refusal("catalogue-failed", "the catalogue read did not answer in time") from refusal
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    if data is None or not data.strip():
+        raise _Refusal("catalogue-failed", "the catalogue could not be read or was empty")
+    return data
+
+
 def cmd_review_inputs(args, stdin, runner) -> int:
     for label, rev in (("base", args.base), ("head", args.head)):
         if not rev or rev.startswith("-"):
@@ -486,10 +511,7 @@ def cmd_review_inputs(args, stdin, runner) -> int:
         raise _Refusal("diff-failed", "git could not diff the base and head revisions")
     if not diff.strip():
         raise _Refusal("empty-diff", "the judged files have no changes between the base and head")
-    try:
-        catalogue = _git_bytes(runner, CATALOGUE_COMMAND, args.repo, "catalogue-failed", "the catalogue") or b""
-    except _Refusal:
-        catalogue = b""
+    catalogue = _read_catalogue(runner)
     out = Path(args.out)
     try:
         out.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -521,6 +543,14 @@ DID_NOT_RUN_PHRASES = {
     "ambiguous-declaration": (
         "The Test-Value Review section of the agent-instruction file is ambiguous, so the review was "
         "treated as off; fix the section and re-run the review."
+    ),
+    "invalid-base": "A revision given to the review was not usable; re-run the review with valid revisions.",
+    "diff-failed": "Git could not produce the diff of the judged files; re-run the review once the revisions resolve.",
+    "out-not-empty": "The review's output directory already held files; re-run the review with an empty directory.",
+    "write-failed": "The review inputs could not be written to disk; re-run the review once the location is writable.",
+    "catalogue-failed": (
+        "The catalogue of low-value test kinds could not be read, so the review was not run; "
+        "re-run the review once trailhead can show it."
     ),
     "off": "The test-value review is switched off for this repo; no re-run needed.",
 }

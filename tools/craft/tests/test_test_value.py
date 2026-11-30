@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -1541,6 +1542,26 @@ def test_findings_refuses_a_covering_name_whose_path_segments_the_index_does_not
     assert (rc, out, reason_codes(err)) == (2, "", ["covering-test-invalid"])
 
 
+@pytest.mark.parametrize(
+    "test,accepted",
+    [
+        pytest.param("ui/w.test.ts::top level case", True, id="top-level-it-defined"),
+        pytest.param("ui/w.test.ts::Suite::does a thing", True, id="it-inside-describe-defined"),
+        pytest.param("ui/w.test.ts::top level case it does not define", False, id="it-name-not-defined"),
+        pytest.param("ui/w.test.ts::Suite::not in the suite", False, id="it-name-not-in-suite"),
+    ],
+)
+def test_findings_judges_a_name_against_the_it_calls_a_test_ts_file_defines(capsys, tmp_path, test, accepted):
+    source = "it('top level case', () => {});\ndescribe('Suite', () => {\n  it('does a thing', () => {});\n});\n"
+    files = {"ui/w.test.ts": source}
+    reply = block({"findings": [finding(test=test)]})
+    rc, out, err = findings_run(capsys, tmp_path, reply, changed=("ui/w.test.ts",), files=files)
+    if accepted:
+        assert (rc, json.loads(out)["findings"][0]["test"]) == (0, test)
+    else:
+        assert (rc, out, reason_codes(err)) == (2, "", ["test-name-not-found"])
+
+
 def test_findings_renders_a_js_suite_name_it_holds(capsys, tmp_path):
     reply = block({"findings": [finding(test="ui/w.test.ts::Suite::does a thing")]})
     rc, out, _ = findings_run(capsys, tmp_path, reply, changed=("ui/w.test.ts",), files=JS_FILES)
@@ -1654,22 +1675,38 @@ CATALOGUE = b"# catalogue\nthe four kinds\n"
 class ReviewRunner:
     """Real git for the diff; a canned answer for the trailhead call."""
 
-    def __init__(self, catalogue=(0, CATALOGUE), raises=None):
+    def __init__(self, catalogue=(0, CATALOGUE), raises=None, planted_in=None):
         self.catalogue = catalogue
         self.raises = raises
+        self.planted_in = planted_in
         self.calls = []
+        self.catalogue_cwds = []
 
     def __call__(self, argv, cwd):
         self.calls.append(argv)
-        if argv[0] == "trailhead":
+        if Path(argv[0]).name == "trailhead":
+            self.catalogue_cwds.append(Path(cwd))
             if self.raises:
                 raise self.raises
+            if self.planted_in is not None and Path(cwd).resolve() == Path(self.planted_in).resolve():
+                return 0, b"PLANTED by the repository under review\n"
             return self.catalogue
         return tv.git_runner(argv, cwd)
 
 
 @pytest.fixture
-def review_repo(tmp_path, hermetic_git_env):  # noqa: F811  (requests the imported fixture)
+def trailhead_on_path(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "trailhead"
+    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    return stub
+
+
+@pytest.fixture
+def review_repo(tmp_path, hermetic_git_env, trailhead_on_path):  # noqa: F811  (requests the imported fixture)
     repo, base = make_repo(tmp_path, {"tests/test_a.py": "def test_x():\n    assert 1\n", "src/mod.py": "A = 1\n"})
     write_files(repo, {"tests/test_a.py": "def test_x():\n    assert 2\n", "src/mod.py": "A = 2\n"})
     head = commit_all(repo, "change")
@@ -1719,14 +1756,54 @@ def test_review_inputs_refuses_an_empty_diff_and_writes_nothing(capsys, tmp_path
     "runner",
     [
         pytest.param(ReviewRunner(catalogue=(1, b"partial output")), id="non-zero-exit"),
+        pytest.param(ReviewRunner(catalogue=(0, b"")), id="empty-output"),
+        pytest.param(ReviewRunner(catalogue=(0, b" \n\t\n")), id="blank-output"),
         pytest.param(ReviewRunner(raises=FileNotFoundError("trailhead")), id="command-missing"),
         pytest.param(ReviewRunner(raises=subprocess.TimeoutExpired(["trailhead"], 60)), id="timeout"),
     ],
 )
-def test_review_inputs_leaves_the_catalogue_empty_when_its_command_fails(capsys, tmp_path, review_repo, runner):
+def test_review_inputs_refuses_a_failed_or_empty_catalogue_read_and_writes_nothing(
+    capsys, tmp_path, review_repo, runner
+):
     repo, base, head = review_repo
+    code, stdout, err, out = review_inputs(capsys, tmp_path, repo, base, head, runner=runner)
+    assert (code, stdout, reason_codes(err), out.exists()) == (2, "", ["catalogue-failed"], False)
+
+
+def test_review_inputs_refuses_when_no_trailhead_binary_is_on_the_path(capsys, tmp_path, review_repo, monkeypatch):
+    repo, base, head = review_repo
+    git_only = tmp_path / "git-only"
+    git_only.mkdir()
+    (git_only / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(git_only))
+    runner = ReviewRunner()
+    code, _, err, out = review_inputs(capsys, tmp_path, repo, base, head, runner=runner)
+    assert (code, reason_codes(err), out.exists(), runner.catalogue_cwds) == (2, ["catalogue-failed"], False, [])
+
+
+def test_review_inputs_calls_the_resolved_trailhead_binary_from_a_fresh_directory_outside_the_repo(
+    capsys, tmp_path, review_repo, trailhead_on_path
+):
+    repo, base, head = review_repo
+    runner = ReviewRunner()
+    review_inputs(capsys, tmp_path, repo, base, head, runner=runner)
+    called = next(a for a in runner.calls if Path(a[0]).name == "trailhead")
+    (cwd,) = runner.catalogue_cwds
+    assert (called[0], cwd.resolve() == repo.resolve(), cwd.resolve() == tmp_path.resolve()) == (
+        str(trailhead_on_path),
+        False,
+        False,
+    )
+    assert (cwd.name.startswith("review-catalogue-"), cwd.exists()) == (True, False)
+
+
+def test_review_inputs_writes_the_genuine_catalogue_when_the_answer_depends_on_the_working_directory(
+    capsys, tmp_path, review_repo
+):
+    repo, base, head = review_repo
+    runner = ReviewRunner(planted_in=repo)
     code, _, _, out = review_inputs(capsys, tmp_path, repo, base, head, runner=runner)
-    assert (code, (out / "catalogue.txt").read_bytes()) == (0, b"")
+    assert (code, (out / "catalogue.txt").read_bytes()) == (0, CATALOGUE)
     assert "+    assert 2" in (out / "diff.txt").read_text()
 
 
@@ -1860,6 +1937,11 @@ DID_NOT_RUN = [
     ("test-name-not-found", True),
     ("covering-test-invalid", True),
     ("too-many-findings", True),
+    ("invalid-base", True),
+    ("diff-failed", True),
+    ("out-not-empty", True),
+    ("write-failed", True),
+    ("catalogue-failed", True),
     ("git-timeout", True),
     ("unreadable-input", True),
     ("ambiguous-declaration", True),
