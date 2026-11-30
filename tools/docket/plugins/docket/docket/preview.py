@@ -8,8 +8,13 @@ Every value after `--` is its own argument. The `order` is the list the caller i
 the entries of the vault's stored list (the same set, none twice), and the move is placed from that order, not the
 stored one, with the stored `depends_on` of each entry. The stored list is read without the docket lock and nothing
 is written or synced; lore is asked only for the vault list and for the status of the entries some entry waits on
-(a finished one holds nothing), the way `top` and `move` ask, under the same cap but a shorter time budget and per-lookup timeout (Outpost ends a preview at 5 s; a target not
-answered in time counts as unfinished), a few at a time.
+(a finished one holds nothing), the way `top` and `move` ask, under the same cap but a shorter time budget and per-lookup timeout, a few at a time.
+
+Time: Outpost ends a preview at 5 s. The clock starts when the command starts. The vault listing is cut at 1.0 s and
+the stored list is a local read. No lookup starts once 2.0 s have passed since the start, whatever the listing and the
+read took, and a lookup is cut at 1.5 s, so the last answer arrives by 2.0 + 1.5 = 3.5 s after the start (a lookup
+that starts just before the deadline), leaving 1.5 s of the 5 s for printing. A target not answered in time counts as
+unfinished.
 The placement is the one the real commands apply (`changes.place_top`, `changes.place_move`).
 
 Result, exit 0:
@@ -48,9 +53,9 @@ from docket.store import Runner, Store, default_runner
 from docket.validate import Ref, Refused, configured_vaults, parse_ref, parse_vault
 
 LOOKUP_WORKERS = 8
-# Outpost ends a preview at 5 s: one lookup is cut at the timeout and none starts after the budget, so a slow
-# target is counted unknown (unfinished) and the preview still answers.
-LOOKUP_TIMEOUT_SECONDS = 2
+# The arithmetic is in the module docstring: budget + per-lookup timeout = 3.5 s from the start, under Outpost's 5 s.
+VAULT_TIMEOUT_SECONDS = 1.0
+LOOKUP_TIMEOUT_SECONDS = 1.5
 LOOKUP_BUDGET_SECONDS = 2.0
 _PLACES = ("before", "after")
 _ORDER = "order"
@@ -98,12 +103,11 @@ def _parse(words: Sequence[str]) -> _Request:
 
 
 def _look_up(runner: Runner, vault: str, targets: Sequence[tuple[str, str]], clock: Callable[[], float],
-             workers: int, cap: int, budget: float) -> dict[tuple[str, str], Lookup]:
+             workers: int, cap: int, budget: float, started: float) -> dict[tuple[str, str], Lookup]:
     """The status of each target, a few at a time. Each lookup counts against `cap` and is made only while
-    `budget` seconds are not spent; past either a target is unknown, which holds what waits on it."""
+    `budget` seconds since `started` are not spent; past either a target is unknown, which holds what waits on it."""
     if not targets:
         return {}
-    started = clock()
     guard = threading.Lock()
     made = 0
 
@@ -120,7 +124,7 @@ def _look_up(runner: Runner, vault: str, targets: Sequence[tuple[str, str]], clo
 
 
 def _preview(req: _Request, store: Store, lookup_runner: Runner, clock: Callable[[], float],
-             workers: int, cap: int, budget: float) -> dict[str, Any]:
+             workers: int, cap: int, budget: float, started: float) -> dict[str, Any]:
     stored = store.read_list(req.vault)
     order = [r.key for r in req.order]
     if len(set(order)) != len(order) or set(order) != {e.key for e in stored.entries}:
@@ -135,7 +139,7 @@ def _preview(req: _Request, store: Store, lookup_runner: Runner, clock: Callable
     if cycle is not None:
         raise _Refusal("cycle", cycle=[ref_text(req.vault, k) for k in cycle])
     waited_on = list(dict.fromkeys(d for e in entries for d in e.depends_on if d in by_key))
-    looked = _look_up(lookup_runner, req.vault, waited_on, clock, workers, cap, budget)
+    looked = _look_up(lookup_runner, req.vault, waited_on, clock, workers, cap, budget, started)
     unfinished = {k for k in order if k not in looked or not looked[k].finished}
     near = None
     if req.anchor is None:
@@ -159,19 +163,21 @@ def make_command(runner: Runner = default_runner, lookup_clock: Callable[[], flo
     from docket.cli import Command
 
     lookup_runner = _timed_runner(LOOKUP_TIMEOUT_SECONDS) if runner is default_runner else runner
+    vault_runner = _timed_runner(VAULT_TIMEOUT_SECONDS) if runner is default_runner else runner
 
     def add(parser: argparse.ArgumentParser) -> None:
         parser.add_argument("words", nargs="+", metavar="WORD",
                             help="<vault> top <REF> order <REF>... (or before|after <ANCHOR-REF> <REF> ...); after --")
 
     def run(args: argparse.Namespace) -> int:
+        started = lookup_clock()
         try:
             req = _parse(args.words)
-            vaults = configured_vaults(runner)
+            vaults = configured_vaults(vault_runner)
             if req.vault not in vaults.names:
                 raise _Refusal("unconfigured-vault")
             doc = _preview(req, Store(vaults.default_path), lookup_runner, lookup_clock,
-                           lookup_workers, lookup_cap, lookup_budget)
+                           lookup_workers, lookup_cap, lookup_budget, started)
         except _Refusal as refusal:
             doc = refusal.doc
         except _Usage as usage:

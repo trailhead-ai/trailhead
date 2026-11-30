@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -167,11 +168,31 @@ class TestLookupLimits:
         assert r.records.shows == [f"{DEFAULT}/{A}"]
         assert doc["order"][:2] == [ref(B), ref(D)]
 
-    def test_the_real_lookup_runner_is_given_a_timeout_under_the_five_seconds_outpost_allows(self, env, monkeypatch):
-        seen = []
-        monkeypatch.setattr(preview, "_timed_runner", lambda seconds: seen.append(seconds) or env.fake)
-        preview.make_command()
-        assert seen and seen[0] < 5
+    def test_a_wave_of_lookups_each_taking_the_full_timeout_still_answers_within_the_outpost_limit(
+            self, rig, monkeypatch):
+        targets = [f"task/t{i}" for i in range(4)]
+        r = rig([*targets, ("task/w", list(targets))], status={t: "done" for t in targets},
+                seconds=preview.LOOKUP_TIMEOUT_SECONDS)
+        r.install_preview(monkeypatch, lookup_workers=1)
+        code, doc, _ = r.preview("top", ref("task/w"))
+        assert (code, doc.get("outcome")) == (0, "previewed"), doc
+        assert len(r.records.shows) < len(targets)
+        assert r.records.now <= 3.5
+        assert set(doc["carried"]) == {ref(t) for t in targets} - set(r.records.shows)
+
+    def test_time_spent_listing_vaults_comes_out_of_the_lookup_budget(self, rig, monkeypatch):
+        r = rig([(B, [A]), A, C], status={A: "done"})
+
+        def slow_listing(argv):
+            if list(argv)[:3] == ["lore", "vault", "ls"]:
+                r.records.now += preview.LOOKUP_BUDGET_SECONDS
+            return r.records(argv)
+
+        install(monkeypatch, {"preview": preview.make_command(slow_listing, lambda: r.records.now)})
+        code, doc, _ = r.preview("top", ref(B))
+        assert (code, doc.get("outcome")) == (0, "previewed"), doc
+        assert r.records.shows == []
+        assert doc["carried"] == [ref(A)]
 
 
 class TestTheSuppliedOrderWins:
@@ -236,25 +257,42 @@ class TestStatusLookups:
         assert (code, doc.get("outcome")) == (0, "previewed"), doc
         assert r.records.shows == []
 
-    def test_lookups_run_at_the_same_time_up_to_the_pool_size(self, rig):
+    def test_lookups_run_at_the_same_time_up_to_the_pool_size(self, rig, monkeypatch):
         workers = preview.LOOKUP_WORKERS
         targets = [f"task/t{i}" for i in range(2 * workers)]
         rows = [*targets, ("task/w", list(targets))]
         in_flight = peak = 0
+        submitted = 0
         lock = threading.Lock()
-        full = threading.Event()
+        release = threading.Event()
+        pool_full = submitted_all = False
+
+        def open_if_ready():
+            if pool_full and submitted_all:
+                release.set()
+
+        class Counting(ThreadPoolExecutor):
+            def submit(self, *args, **kwargs):
+                nonlocal submitted, submitted_all
+                future = super().submit(*args, **kwargs)
+                with lock:
+                    submitted += 1
+                    submitted_all = submitted == len(targets)
+                    open_if_ready()
+                return future
+
+        monkeypatch.setattr(preview, "ThreadPoolExecutor", Counting)
 
         def on_show(_record):
-            nonlocal in_flight, peak
+            nonlocal in_flight, peak, pool_full
             with lock:
                 in_flight += 1
                 peak = max(peak, in_flight)
-                last_in = in_flight == workers and not full.is_set()
-            if last_in:
-                time.sleep(0.2)  # the pool is full: give a pool that is not bounded time to start another
-                full.set()
-            else:
-                assert full.wait(3), "the lookups did not run side by side"
+                assert in_flight <= workers, f"{in_flight} lookups at once in a pool of {workers}"
+                if in_flight == workers:
+                    pool_full = True
+                    open_if_ready()
+            assert release.wait(3), "the lookups did not run side by side"
             with lock:
                 in_flight -= 1
 
