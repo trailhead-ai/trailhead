@@ -169,6 +169,75 @@ class TestFenceNeutralization:
 
 
 # ---------------------------------------------------------------------------
+# --label key=value on a candidate
+# ---------------------------------------------------------------------------
+
+def _candidate(vault, state, labels, body="the body\n", kind="spec"):
+    argv = ["session", "candidate", "--session-id", SID, "--kind", kind, "--phase", "Plan"]
+    for label in labels:
+        argv += ["--label", label]
+    return _run(argv, vault=vault, state_dir=state, stdin_text=body)
+
+
+def _headers(vault):
+    return [
+        line for line in _session_note(vault, SID).read_text().splitlines()
+        if line.startswith("- candidate ")
+    ]
+
+
+class TestCandidateLabels:
+
+    @pytest.mark.parametrize(
+        "labels, suffix",
+        [
+            ([], ""),
+            (["craft/test-value-finding=3"], " label=craft/test-value-finding=3"),
+            (["craft/test-value-finding=3", "owner=x"], " label=craft/test-value-finding=3 label=owner=x"),
+        ],
+    )
+    def test_header_carries_exactly_the_labels_given_in_order(self, tmp_path, labels, suffix):
+        vault, state = _make_vault(tmp_path)
+        r = _candidate(vault, state, labels)
+        assert r.returncode == 0, r.stderr
+        (header,) = _headers(vault)
+        assert header.endswith(f" kind=spec phase=Plan{suffix}")
+        assert "  the body" in _session_note(vault, SID).read_text().splitlines()
+
+    def test_the_review_label_with_its_kind_is_accepted(self, tmp_path):
+        vault, state = _make_vault(tmp_path)
+        r = _candidate(vault, state, ["craft/test-value-finding=4"], kind="test-value-finding")
+        assert r.returncode == 0, r.stderr
+        (header,) = _headers(vault)
+        assert header.endswith(" kind=test-value-finding phase=Plan label=craft/test-value-finding=4")
+
+    @pytest.mark.parametrize(
+        "label",
+        [
+            "k=has space",
+            "k=line\nbreak",
+            "k=a\n- candidate 2026-01-01T00:00:00Z kind=x phase=y",
+            "a=b=c",
+            "=value",
+            "key=",
+            "key",
+            "UPPER=v",
+            "status=v",
+        ],
+    )
+    def test_a_bad_label_is_refused_and_the_session_record_is_unchanged(self, tmp_path, label):
+        vault, state = _make_vault(tmp_path)
+        assert _candidate(vault, state, [], body="first\n").returncode == 0
+        before = _session_note(vault, SID).read_text()
+        r = _candidate(vault, state, ["ok=fine", label], body="second\n")
+        assert r.returncode != 0
+        assert r.returncode == 1
+        assert "lore: --label" in r.stderr
+        assert "Traceback" not in r.stderr
+        assert _session_note(vault, SID).read_text() == before
+
+
+# ---------------------------------------------------------------------------
 # ``session`` subcommand routing
 # ---------------------------------------------------------------------------
 

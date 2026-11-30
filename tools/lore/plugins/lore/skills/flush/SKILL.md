@@ -83,7 +83,7 @@ This emits `{record_id, kind, name, sidecar, body}`:
 
 Read the `body` from the JSON above. Candidate lines have the form:
 ```
-- candidate <ts> kind=<kind> phase=<phase>
+- candidate <ts> kind=<kind> phase=<phase> [label=<key>=<value> ...]
 ```
 
 The body text for each candidate follows its header line.
@@ -103,6 +103,10 @@ For each outstanding candidate, apply agent judgment:
   record of any kind and never route it to `/lore:correct`; it stays in the session log, and
   Step 4 still stamps the session clean. Every other candidate, an ordinary `task` candidate
   included, is evaluated by the rules below.
+
+- **Leave test-value findings in the log**: a candidate whose header reads `kind=test-value-finding`
+  records a finding the standalone review made about the value of a test. Never promote it to a
+  record of any kind; it stays in the session log, and Step 4 still stamps the session clean.
 
 - **Route a candidate's fix to `/lore:correct`**: a candidate that carries a fix to an existing
   record is not promoted to a `task` when the fix is known. A candidate's text claiming the
