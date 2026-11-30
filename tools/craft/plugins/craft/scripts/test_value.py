@@ -65,7 +65,7 @@ invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-te
 too-many-findings, unreadable-input.
 
 matrix reads a commit body on stdin and judges its "## Test-by-mutation matrix" section: either the
-single line "none — no tests added or changed" (prints "matrix: none") or one markdown table, a row
+single line "none — no tests added or changed" (an ASCII hyphen is accepted too; prints "matrix: none") or one markdown table, a row
 per test node id and a column per mutation id (M1, M2, ...), each cell x (the test failed on that
 mutation) or . (it passed). It prints one "duplicate: <name> <name> ..." line per group of rows
 sharing a signature, compared only when the table has two or more mutations, then one "inert: <name>"
@@ -455,6 +455,7 @@ def cmd_enabled(args, stdin, runner) -> int:
 
 _MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
 MATRIX_NONE_LINE = "none — no tests added or changed"
+_MATRIX_NONE_LINES = (MATRIX_NONE_LINE, MATRIX_NONE_LINE.replace("—", "-"))
 _NODE_ID_RE = re.compile(r"\A[\w./:\[\]=@+-]{1,200}\Z")
 _MUTATION_ID_RE = re.compile(r"\AM[0-9]+\Z")
 _MATRIX_CELLS = ("x", ".")
@@ -488,6 +489,8 @@ def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
         name = row[0]
         if not _NODE_ID_RE.match(name):
             raise _Refusal("invalid-test-name", f"a test name is outside the node-id grammar: {_clean_text(name)}")
+        if not _credential_free(name):
+            raise _Refusal("invalid-test-name", "a test name looks like a credential")
         if name in signatures:
             raise _Refusal("malformed-matrix", f"a test appears in two rows: {_clean_text(name)}")
         if any(c not in _MATRIX_CELLS for c in row[1:]):
@@ -504,8 +507,8 @@ def cmd_matrix(args, stdin, runner) -> int:
     if len(sections) > 1:
         raise _Refusal("malformed-matrix", "the '## Test-by-mutation matrix' section appears more than once")
     section = sections[0]
-    if MATRIX_NONE_LINE in section:
-        if _normalize_ws(section) != MATRIX_NONE_LINE:
+    if any(line in section for line in _MATRIX_NONE_LINES):
+        if _normalize_ws(section) not in _MATRIX_NONE_LINES:
             raise _Refusal("malformed-matrix", "the none line must be the section's only content")
         print("matrix: none")
         return 0
@@ -554,7 +557,10 @@ def _read_catalogue(runner) -> bytes:
     binary = shutil.which(CATALOGUE_COMMAND[0])
     if binary is None:
         raise _Refusal("catalogue-failed", f"{CATALOGUE_COMMAND[0]} is not on the PATH; the catalogue cannot be read")
-    workdir = tempfile.mkdtemp(prefix="review-catalogue-")
+    try:
+        workdir = tempfile.mkdtemp(prefix="review-catalogue-")
+    except OSError as e:
+        raise _Refusal("catalogue-failed", f"no working directory for the catalogue read: {e.strerror}") from e
     try:
         try:
             data = _git_bytes(runner, [binary, *CATALOGUE_COMMAND[1:]], workdir, "catalogue-failed", "the catalogue")

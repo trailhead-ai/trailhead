@@ -1041,7 +1041,7 @@ the two ways this finding gets spent rather than acted on.
 
 | Change Size | Review Approach |
 |-------------|----------------|
-| **Small** (≤30 lines, 1-2 files) | Skip formal review. Review inline or one quick check — confirm the commit body carries a mutation transcript for every test-contract item before advancing. |
+| **Small** (≤30 lines, 1-2 files) | Skip formal review. Review inline or one quick check — confirm the commit body carries a mutation transcript for every test-contract item, and, for a contract carrying `Extends:`, a `## Test-by-mutation matrix` section, before advancing. |
 | **Medium** (30-200 lines, 3-5 files) | Dispatch `drift-gate` for a conformance pass. |
 | **Large** (200+ lines or 5+ files) | Dispatch `drift-gate` for a conformance pass. Dispatch a second pass only when the first returns saturated/over-length. |
 
@@ -1918,9 +1918,10 @@ example:
 ```
 
 **Unresolved duplicate tests in the completion report.** Under each task whose executor reported a
-`duplicates:` line other than `none`, the report lists every group, one line each (the test names as
-the executor gave them), so the operator sees them before they are recorded anywhere. A run with no
-such line has no such list. Listing them never changes an outcome.
+`duplicates:` line other than `none`, the report lists every group (the `;`-separated entries of the
+line), one line each (the test names as the executor gave them), so the operator sees them before
+they are recorded anywhere. A run with no such line has no such list. Listing them never changes an
+outcome.
 
 **Set-asides in the completion report.** Each criterion the run set aside is named as [A criterion
 waiting on something outside the work](#a-criterion-waiting-on-something-outside-the-work) says,

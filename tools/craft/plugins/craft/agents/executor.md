@@ -489,7 +489,7 @@ review: needed | skip
 blocking: <one-liner on anything that stops the next task, or "none">
 unknowns: <new unknowns discovered during this task, or "none">
 cleanup: <assumption-prover test files/ranges removed, or "none">
-duplicates: <each group of tests still failing on exactly the same mutations after the matrix step, as space-separated node ids, one group per entry; or "none">
+duplicates: <each group of tests still failing on exactly the same mutations after the matrix step, as space-separated node ids, groups separated by " ; "; or "none">
 ```
 
 A non-empty `duplicates:` line makes the status `DONE_WITH_CONCERNS` and nothing worse: it never

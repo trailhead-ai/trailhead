@@ -1465,11 +1465,13 @@ class ReviewRunner:
         self.planted_in = planted_in
         self.calls = []
         self.catalogue_cwds = []
+        self.catalogue_cwd_states = []
 
     def __call__(self, argv, cwd):
         self.calls.append(argv)
         if Path(argv[0]).name == "trailhead":
             self.catalogue_cwds.append(Path(cwd))
+            self.catalogue_cwd_states.append((stat.S_IMODE(os.stat(cwd).st_mode), os.listdir(cwd)))
             if self.raises:
                 raise self.raises
             if self.planted_in is not None and Path(cwd).resolve() == Path(self.planted_in).resolve():
@@ -1578,6 +1580,37 @@ def test_review_inputs_reads_the_catalogue_through_the_resolved_binary_and_leave
         False,
     )
     assert cwd.exists() is False
+    (mode, entries) = runner.catalogue_cwd_states[0]
+    assert (mode, entries) == (0o700, [])
+
+
+def test_review_inputs_gives_each_catalogue_read_its_own_new_directory(capsys, tmp_path, review_repo):
+    repo, base, head = review_repo
+    runner = ReviewRunner()
+    review_inputs(capsys, tmp_path, repo, base, head, runner=runner, out=tmp_path / "out-1")
+    review_inputs(capsys, tmp_path, repo, base, head, runner=runner, out=tmp_path / "out-2")
+    first, second = runner.catalogue_cwds
+    assert first != second
+
+
+def test_review_inputs_refuses_when_no_catalogue_working_directory_can_be_made(
+    capsys, tmp_path, review_repo, monkeypatch
+):
+    repo, base, head = review_repo
+
+    def no_space(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tv.tempfile, "mkdtemp", no_space)
+    runner = ReviewRunner()
+    code, stdout, err, out = review_inputs(capsys, tmp_path, repo, base, head, runner=runner)
+    assert (code, stdout, reason_codes(err), out.exists(), runner.catalogue_cwds) == (
+        2,
+        "",
+        ["catalogue-failed"],
+        False,
+        [],
+    )
 
 
 def test_review_inputs_writes_the_genuine_catalogue_when_the_answer_depends_on_the_working_directory(
@@ -2001,8 +2034,9 @@ def test_matrix_reports_an_all_pass_row_as_inert_with_a_single_mutation(capsys):
     assert out.splitlines() == ["matrix: no duplicate groups", "inert: " + A, "inert: " + B]
 
 
-def test_matrix_accepts_the_none_line_and_prints_no_groups(capsys):
-    code, out, err = matrix_run(capsys, NONE_LINE)
+@pytest.mark.parametrize("line", [NONE_LINE, NONE_LINE.replace("—", "-")], ids=["em-dash", "ascii-hyphen"])
+def test_matrix_accepts_the_none_line_and_prints_no_groups(capsys, line):
+    code, out, err = matrix_run(capsys, line)
     assert (code, out.splitlines(), err) == (0, ["matrix: none"], "")
 
 
@@ -2089,10 +2123,11 @@ def test_matrix_refuses_a_test_name_outside_the_node_id_grammar(capsys, name):
     assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
 
 
-def test_matrix_refusal_never_echoes_a_credential_from_a_bad_test_name(capsys):
+@pytest.mark.parametrize("suffix", [" bad", ""], ids=["outside-grammar", "inside-grammar"])
+def test_matrix_refusal_never_echoes_a_credential_from_a_bad_test_name(capsys, suffix):
     secret = "ghp_" + "a" * 36
-    code, out, err = matrix_run(capsys, matrix_body([(secret + " bad", "x", ".", "x")]))
-    assert reason_codes(err) == ["invalid-test-name"]
+    code, out, err = matrix_run(capsys, matrix_body([(secret + suffix, "x", ".", "x"), (B, "x", ".", "x")]))
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
     assert secret not in err
 
 
