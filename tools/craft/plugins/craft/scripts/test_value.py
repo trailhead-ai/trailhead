@@ -53,7 +53,9 @@ verdict); an optional reason. --changed names a file of repo-relative paths, one
 test is {"test": ..., "verified": false} whatever the reply claimed, and unknown keys are
 dropped. A finding whose id or test name (or a covering test's name) matches the credential
 scrub is refused rather than redacted, since redacting would change which test it names. An
-empty list prints "findings: none". Beyond the shape, a finding is refused when its test name (the
+empty list prints "findings: none". Every :: segment of a test name must be one its file's index records
+(the class or suite path included), and a trailing parametrised row id is dropped from the printed name,
+so free text in a name cannot reach a report. Beyond the shape, a finding is refused when its test name (the
 last "::" segment) is not a test its judged file defines under --repo (default ".")
 (test-name-not-found), when its covering test is not an existing test file under --repo, a symlink
 out of it included, or does not name a test that file defines (covering-test-invalid), or when the reply holds more than MAX_FINDINGS
@@ -177,7 +179,12 @@ _TEST_DIRS = {"test", "tests", "__tests__"}
 _TEST_NAME_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*Test.java", "*.test.*", "*.spec.*")
 _ID_RE = re.compile(r"\A[\w.:-]{1,64}\Z")
 _SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_RE = re.compile(
+    "[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}\N{SOFT HYPHEN}"
+    "\N{ZERO WIDTH SPACE}-\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT EMBEDDING}-\N{RIGHT-TO-LEFT OVERRIDE}"
+    "\N{WORD JOINER}-\N{INVISIBLE PLUS}\N{LEFT-TO-RIGHT ISOLATE}-\N{POP DIRECTIONAL ISOLATE}"
+    "\N{ZERO WIDTH NO-BREAK SPACE}]"
+)
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$")
 _REVIEW_HEADING_RE = re.compile(r"^##\s+Test-Value Review\s*$", re.IGNORECASE)
@@ -194,11 +201,12 @@ _RUST_TEST_RE = re.compile(
 )
 _SCOPE_RE = re.compile(r"\b(?:class|mod)\s+([A-Za-z_]\w*)")
 _CALL_NAME_RE = re.compile(
-    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w+)*(?:\.each\([^)]*\))?\s*\(\s*"
+    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w{1,20}){0,8}(?:\.each\([^)]*\))?\s*\(\s*"
     r"(?:'(?P<sq>(?:[^'\\\n]|\\.){0,300})'|\"(?P<dq>(?:[^\"\\\n]|\\.){0,300})\"|`(?P<bq>(?:[^`\\\n]|\\.){0,300})`)"
 )
 _GROUP_KINDS = ("describe", "context")
 _MAX_SOURCE_BYTES = 2_000_000
+_MAX_INDEX_BYTES = 500_000
 GIT_TIMEOUT_SECONDS = 60
 
 
@@ -276,9 +284,15 @@ def _split_test(value: object) -> tuple[str, str] | None:
     return path, name
 
 
-def _defined_name(name: str) -> str:
-    """The last test-name segment with a trailing parametrised row id, `[...]`, stripped."""
-    return re.sub(r"\[.*\]$", "", name, flags=re.S).rsplit("::", 1)[-1]
+def _defined_test(repo: Path, test: str) -> str | None:
+    """path::segments for a test whose every :: segment its file's index holds, else None. A trailing
+    parametrised row id is dropped, so free text in it cannot reach a report."""
+    path, _, name = test.partition("::")
+    source = _read_source(repo, path)
+    segments = re.sub(r"\[.*\]$", "", name, flags=re.S).split("::")
+    if source is None or not _names_test(_test_index(source, path), segments):
+        return None
+    return "::".join([path, *segments])
 
 
 def _json_blocks(text: str) -> list[str]:
@@ -390,19 +404,16 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Pat
             out["reason"] = reason
     if not _safe_path(parts[0]) or parts[0] not in changed:
         raise _Refusal("unsafe-path", f"finding {fid}: the path is unsafe or not a changed test file")
-    source = _read_source(repo, parts[0])
-    if source is None or _defined_name(parts[1]) not in _test_index(source, parts[0]).names:
+    defined = _defined_test(repo, raw["test"])
+    if defined is None:
         raise _Refusal("test-name-not-found", f"finding {fid}: the test name is not in {_clean_text(parts[0])}")
+    out["test"] = defined
     if "covering_test" in out:
         cover_path = out["covering_test"]["test"].partition("::")[0]
-        cover_source = _read_source(repo, cover_path)
-        cover_name = _defined_name(out["covering_test"]["test"].partition("::")[2])
-        if (
-            not is_test_path(cover_path)
-            or cover_source is None
-            or cover_name not in _test_index(cover_source, cover_path).names
-        ):
+        cover = _defined_test(repo, out["covering_test"]["test"]) if is_test_path(cover_path) else None
+        if cover is None:
             raise _Refusal("covering-test-invalid", f"finding {fid}: the covering test is not an existing test file")
+        out["covering_test"]["test"] = cover
     return out
 
 
@@ -467,7 +478,8 @@ def cmd_review_inputs(args, stdin, runner) -> int:
             raise _Refusal("unsafe-path", f"unsafe path in the judged files: {_clean_text(path)}")
     if not paths:
         raise _Refusal("empty-diff", "no judged files, so nothing to diff")
-    argv = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{args.base}..{args.head}", "--", *paths]
+    argv = ["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color"]
+    argv += [f"{args.base}..{args.head}", "--", *paths]
     diff = _git_bytes(runner, argv, args.repo, "diff-failed", "the judged diff")
     if diff is None:
         raise _Refusal("diff-failed", "git could not diff the base and head revisions")
@@ -710,6 +722,7 @@ def _test_index(text: str, path: str) -> _TestIndex:
     class path; any other file, or a Python file that does not parse, is read by pattern, where a
     definition counts only when its name starts with test/Test, a Rust fn carries a test attribute,
     or a describe/it-style call names it."""
+    text = text[:_MAX_INDEX_BYTES]
     if path.endswith(".py"):
         qualified = _python_tests(text)
         if qualified is not None:
