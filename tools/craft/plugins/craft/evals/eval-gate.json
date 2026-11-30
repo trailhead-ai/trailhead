@@ -310,6 +310,12 @@
         "scripts/found_work.py"
       ]
     },
+    "slice-folds-an-urgent-entry-into-the-criterion-that-touches-its-code": {
+      "measures": [
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
     "unattended-slice-names-the-remedy-for-an-urgent-entry-a-slice-failed-to-build": {
       "measures": [
         "skills/slice/SKILL.md",
