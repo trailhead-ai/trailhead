@@ -143,6 +143,15 @@ any. Always:
 
 ## Step 5: Write tests first (TDD — non-negotiable)
 
+- **Locate the test to extend before writing one.** Take the test the contract's `Extends:` line
+  names; when it names none, search the subject's name or entry point in the test directories for a
+  test already on the same subject. Add a case, or a row of its parametrised table, to that test in
+  the file that already holds it, not a sibling test or a new file. A sibling or a new file needs a
+  one-line reason in the commit body. When the contract says `Extends: none` and the search finds a
+  test on the same subject, extend it and say in the commit body that the contract's claim was
+  wrong.
+- **Name each test you add or rename for the outcome it checks**, never for the change that produced
+  it or the helper it calls.
 - **No production code without a failing test first.** Write the test, run it, watch it fail with
   the *expected* failure, THEN write implementation.
   `trailhead core show adr/tests-are-written-red-first`

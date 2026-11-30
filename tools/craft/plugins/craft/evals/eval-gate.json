@@ -1053,6 +1053,11 @@
         "skills/_shared/slice.md"
       ]
     },
+    "executor-adds-a-row-to-the-existing-parametrised-test": {
+      "measures": [
+        "agents/executor.md"
+      ]
+    },
     "planner-narrows-an-oversized-slice-through-plans-procedure": {
       "measures": [
         "agents/planner.md",
