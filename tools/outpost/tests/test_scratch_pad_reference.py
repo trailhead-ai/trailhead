@@ -610,6 +610,40 @@ def test_each_credential_pattern_family_passes_its_near_miss(mod, text, family):
     assert family not in mod.credential_patterns(text)
 
 
+VENDOR_TOKENS = {
+    "anthropic": "sk-ant-" + "api03-Zq7Kd2Lm9Xv4Bn8R-t3Yw6Pc1Hs5Ja0Fg_Uv",
+    "openai": "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0",
+    "openai-project": "sk-proj-" + "Zq7Kd2Lm9Xv4Bn8R_t3Yw6Pc1Hs5Ja0Fg-Uv",
+    "github-fine-grained": "github_pat_" + "11ABCDEFG0_A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "github-server": "gh" + "s_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "github-user": "gh" + "u_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "github-refresh": "gh" + "r_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "npm": "npm_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "slack-app": "xapp-" + "1-A0123BCDE45-1234567890123-abcdef0123456789abcdef",
+    "stripe-restricted": "rk_" + "live_a1b2c3d4e5f6",
+    "jwt": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQ",
+}
+
+
+@pytest.mark.parametrize("token", VENDOR_TOKENS.values(), ids=list(VENDOR_TOKENS))
+def test_a_vendor_prefixed_token_is_flagged_as_a_vendor_prefix(mod, token):
+    assert "vendor-prefix" in mod.credential_patterns(f"found {token} in the log")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "pip install sk-learn for the model",
+        "ask-the-team-about-the-long-running-migration-plan",
+        "sk-" + "a" * 31,
+        "tests/test_x.py::test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code",
+    ],
+    ids=["sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "long-snake-case-node"],
+)
+def test_text_that_only_resembles_a_vendor_token_is_not_flagged(mod, text):
+    assert mod.credential_patterns(text) == []
+
+
 @pytest.mark.parametrize(
     "text",
     [

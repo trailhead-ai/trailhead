@@ -2127,6 +2127,13 @@ def test_matrix_accepts_an_ordinary_deep_test_path_and_a_credential_free_name(ca
 
 
 AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+ANTHROPIC_KEY = "sk-ant-" + "api03-Zq7Kd2Lm9Xv4Bn8R-t3Yw6Pc1Hs5Ja0Fg_Uv"
+
+
+def test_matrix_accepts_a_long_snake_case_test_name(capsys):
+    name = "tests/test_x.py::test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code"
+    code, out, err = matrix_run(capsys, matrix_body([(name, "x", ".", "x"), (B, "x", ".", "x")]))
+    assert (code, err) == (0, "")
 
 
 @pytest.mark.parametrize(
@@ -2135,13 +2142,14 @@ AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
         "ghp_" + "a" * 36 + " bad",
         "ghp_" + "a" * 36,
         "tests/a.py::" + AWS_SECRET,
+        "tests/a.py::" + ANTHROPIC_KEY,
     ],
-    ids=["outside-grammar", "inside-grammar", "aws-secret-after-the-double-colon"],
+    ids=["outside-grammar", "inside-grammar", "aws-secret-after-the-double-colon", "anthropic-key-after-the-double-colon"],
 )
 def test_matrix_refusal_never_echoes_a_credential_from_a_bad_test_name(capsys, name):
     code, out, err = matrix_run(capsys, matrix_body([(name, "x", ".", "x"), (B, "x", ".", "x")]))
     assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
-    assert name not in err and AWS_SECRET not in err and "ghp_" not in err
+    assert name not in err and AWS_SECRET not in err and ANTHROPIC_KEY not in err and "ghp_" not in err
 
 
 @pytest.mark.parametrize(
