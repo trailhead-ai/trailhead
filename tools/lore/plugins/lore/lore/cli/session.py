@@ -1,4 +1,9 @@
-"""``lore session`` — candidate / referenced / show for the current session record."""
+"""``lore session`` — candidate / referenced / show for the current session record.
+
+`session candidate` takes a repeatable ``--label KEY=VALUE``: each label is checked against
+lore's label rules and written to the candidate's header as ``label=KEY=VALUE``, in the order
+given, and a bad label is refused before anything is written.
+"""
 from __future__ import annotations
 
 import datetime as dt

@@ -54,9 +54,9 @@ test is {"test": ..., "verified": false} whatever the reply claimed, and unknown
 dropped. A finding whose id or test name (or a covering test's name) matches the credential
 scrub is refused rather than redacted, since redacting would change which test it names. An
 empty list prints "findings: none". Beyond the shape, a finding is refused when its test name (the
-last "::" segment) does not appear in the text of its judged file under --repo (default ".")
+last "::" segment) is not a test its judged file defines under --repo (default ".")
 (test-name-not-found), when its covering test is not an existing test file under --repo, a symlink
-out of it included (covering-test-invalid), or when the reply holds more than MAX_FINDINGS
+out of it included, or does not name a test that file defines (covering-test-invalid), or when the reply holds more than MAX_FINDINGS
 findings (too-many-findings), so text the reviewer read cannot ride out in a name. Refusals exit 2
 with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json,
 invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
@@ -98,7 +98,8 @@ resolutions reads the executor's resolution reply, one fenced json block:
 
 and checks every finding of --findings has exactly one resolution. No resolution deletes a
 test: any other resolution kind, a deletion included, is refused as invalid-resolution, and a
-finding with a delete verdict is resolved as collapsed or kept. --pre-resolution is the
+finding with a delete verdict is resolved as collapsed or kept (rewritten is refused as
+delete-verdict-rewritten). --pre-resolution is the
 commit the resolution started from: 40 lowercase hex digits, validated before use, then resolved
 with "git rev-parse --verify --end-of-options <sha>^{commit}" in --repo; the resolved id is used
 for every later git call. --base-snapshot is the directory snapshot wrote; its files are read
@@ -131,7 +132,7 @@ refused, with one "reason-code:" line per refusal. The ids of base-test-lost are
 findings whose file lost a name that no resolution excuses; outside-findings, and a base-test-lost for a file no
 finding names, print the id "*". Codes: missing-resolution, unknown-finding,
 kept-without-reason, kept-test-missing, collapse-without-target, rewrite-lost-tests,
-base-test-lost, outside-findings. A reply or input that cannot be read at all
+delete-verdict-rewritten, base-test-lost, outside-findings. A reply or input that cannot be read at all
 exits 2: empty-review, no-resolutions-block, multiple-resolutions-blocks, invalid-json
 (including a block nested too deeply to parse), invalid-resolution, review-too-large,
 invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed,
@@ -385,11 +386,17 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Pat
     if not _safe_path(parts[0]) or parts[0] not in changed:
         raise _Refusal("unsafe-path", f"finding {fid}: the path is unsafe or not a changed test file")
     source = _read_source(repo, parts[0])
-    if source is None or parts[1].rsplit("::", 1)[-1] not in source:
+    if source is None or parts[1].rsplit("::", 1)[-1] not in _test_index(source, parts[0]).names:
         raise _Refusal("test-name-not-found", f"finding {fid}: the test name is not in {_clean_text(parts[0])}")
     if "covering_test" in out:
         cover_path = out["covering_test"]["test"].partition("::")[0]
-        if not is_test_path(cover_path) or _read_source(repo, cover_path) is None:
+        cover_source = _read_source(repo, cover_path)
+        cover_name = out["covering_test"]["test"].partition("::")[2].rsplit("::", 1)[-1]
+        if (
+            not is_test_path(cover_path)
+            or cover_source is None
+            or cover_name not in _test_index(cover_source, cover_path).names
+        ):
             raise _Refusal("covering-test-invalid", f"finding {fid}: the covering test is not an existing test file")
     return out
 
@@ -793,6 +800,8 @@ def _judge_rewrite(finding, ctx) -> str | None:
 def _judge(finding, res, ctx) -> str | None:
     if res is None:
         return "missing-resolution"
+    if finding.get("verdict") == "delete" and res["resolution"] == "rewritten":
+        return "delete-verdict-rewritten"
     if res["resolution"] == "kept":
         reason = (res.get("reason") or "").strip()
         if not reason or "\n" in reason:

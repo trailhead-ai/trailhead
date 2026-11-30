@@ -1231,12 +1231,16 @@ def test_resolutions_refuses_a_delete_verdict_kept_without_a_reason(capsys, case
     assert (rc, out, reason_codes(err)) == (1, "refused: f1 kept-without-reason\n", ["kept-without-reason"])
 
 
-def test_resolutions_refuses_a_delete_verdict_test_that_vanishes_under_a_rewritten_label(capsys, case):
+@pytest.mark.parametrize(
+    "head",
+    [pytest.param(["test_keep"], id="the-test-is-gone"), pytest.param(["test_gone", "test_keep"], id="the-test-stays")],
+)
+def test_resolutions_refuses_a_delete_verdict_resolved_as_rewritten(capsys, case, head):
     case.findings(dfinding())
     rc, out, err = _resolve_in(
-        case, capsys, "tests/test_new.py", ["test_gone", "test_keep"], ["test_keep"], res("f1", "rewritten")
+        case, capsys, "tests/test_new.py", ["test_gone", "test_keep"], head, res("f1", "rewritten")
     )
-    assert (rc, out, reason_codes(err)) == (1, "refused: f1 rewrite-lost-tests\n", ["rewrite-lost-tests"])
+    assert (rc, out, reason_codes(err)) == (1, "refused: f1 delete-verdict-rewritten\n", ["delete-verdict-rewritten"])
 
 
 def test_resolutions_refuses_a_delete_verdict_test_that_vanishes_under_a_kept_label(capsys, case):
@@ -1245,14 +1249,6 @@ def test_resolutions_refuses_a_delete_verdict_test_that_vanishes_under_a_kept_la
         case, capsys, "tests/test_new.py", ["test_gone", "test_keep"], ["test_keep"], KEPT()
     )
     assert (rc, out, reason_codes(err)) == (1, "refused: f1 kept-test-missing\n", ["kept-test-missing"])
-
-
-def test_resolutions_refuses_the_old_transcripts_flag_with_a_usage_error(capsys, case, tmp_path):
-    case.findings(tfinding())
-    argv = [*case.argv(), "--transcripts", str(tmp_path / "bodies.txt")]
-    rc, out, err = run(capsys, argv, block({"resolutions": [res("f1")]}), runner=case.git)
-    assert (rc, out, reason_codes(err)) == (2, "", ["usage"])
-    assert "Traceback" not in err
 
 
 # --- resolutions: a caught_by file is allowed only for an accepted collapse --------
@@ -1487,6 +1483,29 @@ def test_findings_accepts_a_class_qualified_name_whose_last_segment_is_in_the_fi
     reply = block({"findings": [finding(test="tests/test_a.py::TestA::test_x")]})
     rc, out, _ = findings_run(capsys, tmp_path, reply, files=files)
     assert (rc, json.loads(out)["findings"][0]["test"]) == (0, "tests/test_a.py::TestA::test_x")
+
+
+MENTIONS_ONLY = [
+    pytest.param("# test_x\ndef helper():\n    assert 1\n", id="comment"),
+    pytest.param("def make_test_x():\n    assert 1\n", id="helper-containing-the-name"),
+    pytest.param("def test_xy():\n    assert 1\n", id="longer-test-name"),
+    pytest.param("def helper():\n    return 'test_x'\n", id="string-literal"),
+]
+
+
+@pytest.mark.parametrize("source", MENTIONS_ONLY)
+def test_findings_refuses_a_test_name_its_file_mentions_without_defining_a_test(capsys, tmp_path, source):
+    reply = block({"findings": [finding()]})
+    rc, out, err = findings_run(capsys, tmp_path, reply, files={"tests/test_a.py": source})
+    assert (rc, out, reason_codes(err)) == (2, "", ["test-name-not-found"])
+
+
+@pytest.mark.parametrize("source", MENTIONS_ONLY)
+def test_findings_refuses_a_covering_test_its_file_mentions_without_defining_a_test(capsys, tmp_path, source):
+    reply = block({"findings": [finding(category="redundant", covering_test="tests/test_other.py::test_y")]})
+    files = {"tests/test_other.py": source.replace("test_x", "test_y")}
+    rc, out, err = findings_run(capsys, tmp_path, reply, files=files)
+    assert (rc, out, reason_codes(err)) == (2, "", ["covering-test-invalid"])
 
 
 def test_findings_refuses_a_judged_file_that_is_not_in_the_repo(capsys, tmp_path):

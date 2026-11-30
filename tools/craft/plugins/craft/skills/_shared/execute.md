@@ -1289,11 +1289,11 @@ with the executor's reply on stdin; `--pre-resolution` is the full 40 lowercase 
 script resolves it with `git rev-parse` itself. Exit 0 means every resolution is accepted; go to the
 re-run gate. Any other exit (1 for a refused resolution, with one `refused: <id> <code>` line each,
 the codes being missing-resolution, unknown-finding, kept-without-reason, kept-test-missing,
-collapse-without-target, rewrite-lost-tests, base-test-lost and outside-findings; 2 for input that
-cannot be read, among them invalid-resolution, invalid-pre-resolution, pre-resolution-read-failed,
-git-timeout and unreadable-input) means the resolutions are not certified: **roll back**. An
-executor that errors, returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled
-back the same way.
+collapse-without-target, rewrite-lost-tests, delete-verdict-rewritten, base-test-lost and
+outside-findings; 2 for input that cannot be read, among them invalid-resolution,
+invalid-pre-resolution, pre-resolution-read-failed, git-timeout and unreadable-input) means the
+resolutions are not certified: **roll back**. An executor that errors, returns `BLOCKED` or
+`NEEDS_CONTEXT`, or leaves uncommitted changes is rolled back the same way.
 7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
    the resolutions. A red gate means **roll back**.
 8. **Tick.** Write the tick and the phase boundary together, as [Phase progress and
@@ -1347,7 +1347,9 @@ the reason code where there is one:
   cover exists, and never ran or compared it), as the tests the operator may delete by hand. When
   `d` is 0 the list is absent.
 - `resolutions refused and rolled back (<reason-codes>)`. This also covers a failed re-run gate and
-  an errored or `BLOCKED` resolution dispatch, which name the failure where there is no code.
+  an errored or `BLOCKED` resolution dispatch, which name the failure where there is no code. The
+  report still lists each delete-verdict test for the operator, with its reviewer-named covering
+  test marked unverified, as the resolved state does.
 - `test-value review did not run (<reason-code>)`.
 
 ### Phase 3: Correctness
