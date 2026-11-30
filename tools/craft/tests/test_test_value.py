@@ -1669,7 +1669,7 @@ class ReviewRunner:
 
 
 @pytest.fixture
-def review_repo(tmp_path, hermetic_git_env):
+def review_repo(tmp_path, hermetic_git_env):  # noqa: F811  (requests the imported fixture)
     repo, base = make_repo(tmp_path, {"tests/test_a.py": "def test_x():\n    assert 1\n", "src/mod.py": "A = 1\n"})
     write_files(repo, {"tests/test_a.py": "def test_x():\n    assert 2\n", "src/mod.py": "A = 2\n"})
     head = commit_all(repo, "change")
@@ -1978,7 +1978,9 @@ def test_candidate_is_one_body_listing_every_finding_under_a_fixed_header(capsys
 
 def test_candidate_marks_a_redundant_cover_unverified(capsys, tmp_path):
     _, out, _ = advisory(capsys, tmp_path, redundant(), flags=("--candidate",))
-    assert "finding: tests/test_a.py::test_x | redundant | collapse | high | covered by tests/test_other.py::test_y (unverified)" in out
+    expected = "finding: tests/test_a.py::test_x | redundant | collapse | high | "
+    expected += "covered by tests/test_other.py::test_y (unverified)"
+    assert expected in out
 
 
 @pytest.mark.parametrize("raw", [json.dumps({"findings": []}), "findings: none"])

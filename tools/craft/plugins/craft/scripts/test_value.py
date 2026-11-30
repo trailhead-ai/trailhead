@@ -19,8 +19,8 @@ Usage:
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
 model output that read repository text. Nothing here executes an input, evaluates it, or
-follows a path it names outside the directories it was given. Stdin is capped at MAX_STDIN_BYTES and every file input at the 2 MB source cap (over it:
-unreadable-input). A path from a reply must be relative, hold no
+follows a path it names outside the directories it was given. Stdin is capped at MAX_STDIN_BYTES and every file
+input at the 2 MB source cap (over it: unreadable-input). A path from a reply must be relative, hold no
 ".." segment, no backslash and no leading "-", and a finding's path must be one of the
 changed test files. Free text is flattened, stripped of control characters, run through
 the credential scrub and capped at MAX_TEXT_CHARS. Git runs through an injectable
@@ -58,8 +58,9 @@ empty list prints "findings: none". Every :: segment of a test name must be one 
 so free text in a name cannot reach a report. Beyond the shape, a finding is refused when its test name (the
 last "::" segment) is not a test its judged file defines under --repo (default ".")
 (test-name-not-found), when its covering test is not an existing test file under --repo, a symlink
-out of it included, or does not name a test that file defines (covering-test-invalid), or when the reply holds more than MAX_FINDINGS
-findings (too-many-findings), so text the reviewer read cannot ride out in a name. Refusals exit 2
+out of it included, or does not name a test that file defines (covering-test-invalid), or when the reply holds
+more than MAX_FINDINGS findings (too-many-findings), so text the reviewer read cannot ride out in a name.
+Refusals exit 2
 with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json,
 invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
 too-many-findings, unreadable-input.
