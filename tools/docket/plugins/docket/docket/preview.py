@@ -114,7 +114,7 @@ def _look_up(runner: Runner, vault: str, targets: Sequence[tuple[str, str]], clo
         return dict(zip(targets, pool.map(one, targets)))
 
 
-def _preview(req: _Request, runner: Runner, store: Store, lookup_runner: Runner, clock: Callable[[], float],
+def _preview(req: _Request, store: Store, lookup_runner: Runner, clock: Callable[[], float],
              workers: int, cap: int, budget: float) -> dict[str, Any]:
     stored = store.read_list(req.vault)
     order = [r.key for r in req.order]
@@ -165,7 +165,7 @@ def make_command(runner: Runner = default_runner, lookup_clock: Callable[[], flo
             vaults = configured_vaults(runner)
             if req.vault not in vaults.names:
                 raise _Refusal("unconfigured-vault")
-            doc = _preview(req, runner, Store(vaults.default_path), lookup_runner, lookup_clock,
+            doc = _preview(req, Store(vaults.default_path), lookup_runner, lookup_clock,
                            lookup_workers, lookup_cap, lookup_budget)
         except _Refusal as refusal:
             doc = refusal.doc
