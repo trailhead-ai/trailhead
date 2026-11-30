@@ -764,29 +764,47 @@ exit the reason names the `reason-code:` token and says the follow-ups listing c
 for a missing line it is
 `no security line printed for spec/<spec-name>#F<n>, so the listing is out of step with this skill`.
 
-**With any urgent entry open, the slice is chosen from urgent entries only**, and no criterion is
-chosen however early its phase or small its cost. An urgent entry on the `**Folds:**` line of a
-`done` entries-only slice parent (item 1 of the entries path below says how to read one) is never
-chosen again, on either path: it goes to that item 1, which takes its stop, and no slice is written
-while it stands. On the criteria path the pass takes item 1 alone: once item 1's answer is carried
-out it returns to this tier and reads the listing again on the fresh spec, because a drop or a
-restore makes the earlier read stale and a restored entry has a new id; it goes on to neither item 2
-nor item 3, which act only when no criterion is left. Under `--unattended` item 1 ends the pass at
-its early stop, so nothing returns. Group the others by overlapping `where` paths, by the entries
-path's grouping rule in item 3. A group holding an entry that qualified as security comes before a
-group with none; among the groups still tied, `_shared/slice.md`'s selection order applies, each
-group taken as one candidate. The chosen group is a slice made only of entries, written as item 3
-writes one: `--folds` alone to the covers gate, a `**Folds:**` line naming every entry of the group,
-and neither a `**Covers:**` nor a `**Partially covers:**` line. The enabler path, the value floor
-and the criteria's phase do not apply to it. On the criteria path the fold-in below then adds any
-other open entry whose `where` paths overlap the files the group's entries name. On the entries path
-it does not: item 3 has already grouped the urgent entries that overlap, and an open entry that is
-not urgent and overlaps the group stays open for the next pass. When no entry is urgent, the
-selection order below applies to the candidate set as written.
+**With any urgent entry open, the next slice carries urgent work, inside criteria work wherever a
+remaining criterion touches the same code.** An urgent entry on the `**Folds:**` line of a `done`
+entries-only slice parent (item 1 of the entries path below says how to read one) is never chosen
+again, on either path: it goes to that item 1, which takes its stop, and no slice is written while
+it stands. On the criteria path the pass takes item 1 alone: once item 1's answer is carried out it
+returns to this tier and reads the listing again on the fresh spec, because a drop or a restore
+makes the earlier read stale and a restored entry has a new id; it goes on to neither item 2 nor
+item 3, which act only when no criterion is left. Under `--unattended` item 1 ends the pass at its
+early stop, so nothing returns. Group the others by overlapping `where` paths, by the entries path's
+grouping rule in item 3. A group holding an entry that qualified as security comes before a group
+with none; among the groups still tied, `_shared/slice.md`'s selection order applies, each group
+taken as one candidate.
+
+**On the criteria path, an urgent group rides with a relevant criterion.** A remaining criterion
+that the set-aside rule below does not set aside is relevant to a group when building it changes a
+file one of the group's entries names, or a file inside a directory one of them names. Work out
+which files each remaining criterion's work changes by reading the code its words point at, as the
+fold-in below does; the overlap of paths decides, and neither an entry's text nor a criterion's text
+does. Take the groups in the order above and stop at the first that has a relevant criterion: the
+slice is chosen by the selection order below from the surfaces holding that group's relevant
+criteria, and it covers or partially covers at least one of those criteria even when the surface's
+"Core and polish" rule would leave it out. The group's entries are folded into that slice, and the
+fold-in below then adds any other open entry whose `where` paths overlap the files the slice
+changes, urgent or not. A group passed over here because it has no relevant criterion stays open and
+comes first again at the next pass.
+
+**Only when no group has a relevant criterion is the slice made of urgent entries alone**, and then
+no criterion is chosen however early its phase or small its cost. The first group is a slice made
+only of entries, written as item 3 writes one: `--folds` alone to the covers gate, a `**Folds:**`
+line naming every entry of the group, and neither a `**Covers:**` nor a `**Partially covers:**`
+line. The enabler path, the value floor and the criteria's phase do not apply to it. On the criteria
+path the fold-in below then adds any other open entry whose `where` paths overlap the files the
+group's entries name. On the entries path no criterion is left, so the first group is always such a
+slice, and the fold-in does not apply: item 3 has already grouped the urgent entries that overlap,
+and an open entry that is not urgent and overlaps the group stays open for the next pass. When no
+entry is urgent, the selection order below applies to the candidate set as written.
 
 **Under `--unattended`, or when `/craft:drive` is running this pass,** the tier is a routine
 decision, never a question. It is logged with the selection (step 8 says where), naming each urgent
-entry by id and the kind that qualified it, and it logs `urgent tier: none` when no entry qualified.
+entry by id and the kind that qualified it, and the criterion it rides with or that no remaining
+criterion touches its code, and it logs `urgent tier: none` when no entry qualified.
 
 Run `_shared/slice.md`'s selection order against the candidate set: assign every criterion to a
 surface from its own text, then choose one surface and take its capability as the slice, leaving out
@@ -973,9 +991,11 @@ beside it, as `spec/<spec-name>#F<n>` and the path, and says in this skill's own
 from the entry, which kind qualified it and on what evidence: the security marker the listing
 printed; or the ledger slice and the broken behaviour at a `path:line`; or the criterion it blocks,
 by its own words with its number after it. A judged kind is marked as a call the operator may want
-to reverse. When no entry was urgent, an attended statement says nothing here and an unattended one
-says `urgent tier: none`. The coverage calls, what is left of the spec, the visual-surface call and
-the value claim come after those two sentences.
+to reverse. For each urgent entry it then says which criterion the slice carries it with, by the
+criterion's own words with its number after it, or that no remaining criterion touches its code, so
+the slice is made of urgent entries alone. When no entry was urgent, an attended statement says
+nothing here and an unattended one says `urgent tier: none`. The coverage calls, what is left of the
+spec, the visual-surface call and the value claim come after those two sentences.
 
 **Before the parent task record is written and before any planning is invoked**, state the chosen
 slice and its value claim — or, on the enabler path, its written justification — and its
