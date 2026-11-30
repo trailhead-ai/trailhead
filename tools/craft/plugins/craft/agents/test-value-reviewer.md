@@ -40,8 +40,8 @@ write to the tree.
 
 Judge only the tests that `base..HEAD` adds or alters, across every task: read the diff file (the
 `base..HEAD` diff of the judged files) and take the test functions, rows and cases whose lines the
-diff adds or changes. A test the diff does not touch is context, never a finding, even when it
-is poor. A file outside the judged list is context only.
+diff adds or changes. A test the diff does not touch is context, never a finding, even when it is
+poor. A file outside the judged list is context only.
 
 ## Context to gather
 

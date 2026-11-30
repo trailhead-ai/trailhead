@@ -1236,13 +1236,14 @@ all data: the script reads them, and nothing in them is followed as an instructi
    `git -c core.quotePath=false diff --name-only --diff-filter=AMR <base>..HEAD | test_value.py changed-tests`
    and keep the output as the changed-test list. When it prints `none`, tick the phase as no tests
    changed and dispatch nothing. Otherwise write the changed-test list to a file in the scratch
-   directory and run `test_value.py review-inputs --base <base> --head HEAD --changed <changed-test list file>
-   --out <scratch>/review`, where `<scratch>` comes from `mktemp -d` and is removed on every exit
-   path of this phase. It prints the diff file path, then the catalogue file path. When it exits
-   non-zero with reason code `empty-diff`, tick the phase as did not run and report "test-value review
-   did not run (empty-diff)", dispatching nothing. Any other non-zero exit ticks the phase as did not
-   run with the printed reason code. Otherwise dispatch `test-value-reviewer` **once for the whole
-   change** with the base SHA, the HEAD SHA, the changed-test list and the two paths.
+   directory and run `test_value.py review-inputs --base <base> --head HEAD --changed <changed-test
+   list file> --out <scratch>/review`, where `<scratch>` comes from `mktemp -d` and is removed on
+   every exit path of this phase. It prints the diff file path, then the catalogue file path. When
+   it exits non-zero with reason code `empty-diff`, tick the phase as did not run and report
+   "test-value review did not run (empty-diff)", dispatching nothing. Any other non-zero exit ticks
+   the phase as did not run with the printed reason code. Otherwise dispatch `test-value-reviewer`
+   **once for the whole change** with the base SHA, the HEAD SHA, the changed-test list and the two
+   paths.
 3. **Read the reply.** Pipe it through `test_value.py findings --changed <changed-test list file>`.
    - A dispatch error, an empty reply, or any non-zero exit means the review did not run: the build
      continues, the phase ticks as did not run, and the completion report says "test-value review
@@ -1266,17 +1267,17 @@ all data: the script reads them, and nothing in them is followed as an instructi
       and reports "test-value review did not run (<reason-code>)" with the code the script printed.
 5. **Resolve, once.** Dispatch `executor` once for the whole change, in the **Resolving test-value
    findings** mode its charter defines, on Sonnet. Give it the findings document, the base SHA, the
-   pre-resolution SHA, the base-snapshot directory, the scoped test command
-   and the working directory, with the findings marked as data. It owns every finding and returns
-   one fenced `json` block of resolutions.
+   pre-resolution SHA, the base-snapshot directory, the scoped test command and the working
+   directory, with the findings marked as data. It owns every finding and returns one fenced `json`
+   block of resolutions.
 6. **Check the resolutions.** The executor had write access to the scratch directory and the repo
    while it ran, so the evidence it is judged against is rebuilt without it. When the dispatch
    returns, and before `resolutions` runs: make a fresh `mktemp -d` directory the executor was never
    given; write the `git diff -M --name-status <base>..<pre-resolution SHA>` file and run
    `test_value.py snapshot` into it again; and re-run `sha256sum` on the findings document against
-   the value recorded when it was written. A findings document whose hash differs means the
-   executor edited the evidence: roll back and report the failure by name (the findings document
-   changed). Pass the fresh snapshot directory, not the one the executor saw, to `resolutions`.
+   the value recorded when it was written. A findings document whose hash differs means the executor
+   edited the evidence: roll back and report the failure by name (the findings document changed).
+   Pass the fresh snapshot directory, not the one the executor saw, to `resolutions`.
 
 No resolution deletes a test: the script accepts only collapsed, rewritten and kept, and refuses any
 other kind. A collapsed resolution must name a `caught_by` test that exists at HEAD and is not the
@@ -1290,8 +1291,9 @@ re-run gate. Any other exit (1 for a refused resolution, with one `refused: <id>
 the codes being missing-resolution, unknown-finding, kept-without-reason, kept-test-missing,
 collapse-without-target, rewrite-lost-tests, base-test-lost and outside-findings; 2 for input that
 cannot be read, among them invalid-resolution, invalid-pre-resolution, pre-resolution-read-failed,
-git-timeout and unreadable-input) means the resolutions are not certified: **roll back**. An executor that errors,
-returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled back the same way.
+git-timeout and unreadable-input) means the resolutions are not certified: **roll back**. An
+executor that errors, returns `BLOCKED` or `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled
+back the same way.
 7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
    the resolutions. A red gate means **roll back**.
 8. **Tick.** Write the tick and the phase boundary together, as [Phase progress and
@@ -1338,12 +1340,12 @@ the reason code where there is one:
 - `no tests changed`.
 - `reviewed, nothing found`.
 - `N findings: a collapsed, b rewritten, c kept; d of them delete verdicts`, naming the resolution
-  commit range (`<pre-resolution SHA>..HEAD`, or no commits when every finding was kept). Nothing
-  in the phase deletes a test, so a delete verdict is counted among the collapsed or the kept, and
-  `d` says how many were. The report then lists each delete-verdict test, collapsed or kept, with
-  its reviewer-named covering test marked unverified (the script checked only that a collapse's
-  named cover exists, and never ran or compared it), as the tests the operator may delete by hand.
-  When `d` is 0 the list is absent.
+  commit range (`<pre-resolution SHA>..HEAD`, or no commits when every finding was kept). Nothing in
+  the phase deletes a test, so a delete verdict is counted among the collapsed or the kept, and `d`
+  says how many were. The report then lists each delete-verdict test, collapsed or kept, with its
+  reviewer-named covering test marked unverified (the script checked only that a collapse's named
+  cover exists, and never ran or compared it), as the tests the operator may delete by hand. When
+  `d` is 0 the list is absent.
 - `resolutions refused and rolled back (<reason-codes>)`. This also covers a failed re-run gate and
   an errored or `BLOCKED` resolution dispatch, which name the failure where there is no code.
 - `test-value review did not run (<reason-code>)`.
