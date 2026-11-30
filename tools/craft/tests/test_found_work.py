@@ -1945,6 +1945,18 @@ def test_parse_log_pairs_each_entry_result_with_the_entry_it_names_when_titles_m
     assert paired == [("spec/s#F1", "failed"), ("spec/s#F2", "written")]
 
 
+@pytest.mark.parametrize(
+    "labels",
+    ["", " label=craft/test-value-finding=3", " label=craft/test-value-finding=3 label=team/area=x"],
+)
+def test_parse_log_reads_kind_and_phase_from_a_header_with_trailing_labels(labels):
+    log = (
+        f"- candidate 2026-11-07T00:00:00Z kind=found-work phase=Review{labels}\n"
+        "  found-work: entry-folded | parent: task/p | record: spec/s#F1 | finding: A | where: a.py | why: r\n"
+    )
+    assert [(e.kind, e.phase) for e in fw.parse_log(log)] == [("entry-folded", "Review")]
+
+
 # --- reopen_entries: the reason it is given is sanitized here ---------------------
 
 

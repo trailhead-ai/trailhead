@@ -9,17 +9,18 @@ base versions of the judged files, and checks the resolution reply against evide
 Usage:
     test_value.py enabled --agent-instruction-file <path>
     git diff --name-only --diff-filter=AMR base..HEAD | test_value.py changed-tests
-    test_value.py findings --changed <file> < reviewer-reply
+    test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
+    test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
+    test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
     git diff -M --name-status base..HEAD > renames.txt
     test_value.py snapshot --base <rev> --renames renames.txt --out <dir> [--repo <dir>]
     test_value.py resolutions --findings <file> --base-snapshot <dir> \
-        --transcripts <file> --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
+        --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
-model output that read repository text, and the commit bodies are free text. Nothing here
-executes an input, evaluates it, or follows a path it names outside the directories it was
-given. Stdin is capped at MAX_STDIN_BYTES and every file input at the 2 MB source cap (over it:
-unreadable-input). A path from a reply must be relative, hold no
+model output that read repository text. Nothing here executes an input, evaluates it, or
+follows a path it names outside the directories it was given. Stdin is capped at MAX_STDIN_BYTES and every file
+input at the 2 MB source cap (over it: unreadable-input). A path from a reply must be relative, hold no
 ".." segment, no backslash and no leading "-", and a finding's path must be one of the
 changed test files. Free text is flattened, stripped of control characters, run through
 the credential scrub and capped at MAX_TEXT_CHARS. Git runs through an injectable
@@ -52,9 +53,34 @@ verdict); an optional reason. --changed names a file of repo-relative paths, one
 test is {"test": ..., "verified": false} whatever the reply claimed, and unknown keys are
 dropped. A finding whose id or test name (or a covering test's name) matches the credential
 scrub is refused rather than redacted, since redacting would change which test it names. An
-empty list prints "findings: none". Refusals exit 2 with a reason-code:
-empty-review, no-findings-block, multiple-findings-blocks, invalid-json, invalid-finding,
-review-too-large, unsafe-path, unreadable-input.
+empty list prints "findings: none". Every :: segment of a test name must be one its file's index records
+(the class or suite path included), and a trailing parametrised row id is dropped from the printed name,
+so free text in a name cannot reach a report. Beyond the shape, a finding is refused when its test name (the
+last "::" segment) is not a test its judged file defines under --repo (default ".")
+(test-name-not-found), when its covering test is not an existing test file under --repo, a symlink
+out of it included, or does not name a test that file defines (covering-test-invalid), or when the reply holds
+more than MAX_FINDINGS findings (too-many-findings), so text the reviewer read cannot ride out in a name.
+Refusals exit 2
+with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json,
+invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
+too-many-findings, unreadable-input.
+
+review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
+must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named in --changed, and
+catalogue.txt, the output of "trailhead core show adr/a-test-pins-behaviour-no-other-test-pins",
+left empty when that command fails. It prints the two paths, diff first. A diff with nothing in it
+is refused as empty-diff and writes nothing. Other refusals: invalid-base, unsafe-path,
+diff-failed, out-not-empty, write-failed, git-timeout. The diff and catalogue calls go through the
+runner.
+
+advisory renders the review report's "## Test value (advisory)" section from normalized findings
+(--findings, the output of findings), using only each finding's structured fields: never its
+reason, and no severity word. A delete verdict adds a fixed line saying it is a lead. --did-not-run
+<code> prints the plain phrase for a code (a safe code with no phrase of its own gets a generic
+re-run phrase; an unsafe one is refused as invalid-code), and --no-tests-changed prints its one
+line. --candidate prints the one session-candidate body instead: a fixed header and one data line
+per finding, nothing at all when there are no findings. A findings file that is not normalized
+output, or is truncated, is refused as invalid-findings-file.
 
 snapshot reads git diff -M --name-status output and writes the base version of every test
 file the change touched under <out>/<HEAD-side path>: modified files, deleted files (under
@@ -70,68 +96,49 @@ merged into. Failures: invalid-base, unsafe-path, base-read-failed, snapshot-wri
 resolutions reads the executor's resolution reply, one fenced json block:
 
     {"resolutions": [{"id": "f1",
-                      "resolution": "collapsed" | "rewritten" | "deleted-with-proof" | "kept",
-                      "reason": "...", "mutation": "...", "caught_by": "path::name"}]}
+                      "resolution": "collapsed" | "rewritten" | "kept",
+                      "reason": "...", "caught_by": "path::name"}]}
 
-and checks every finding of --findings has exactly one resolution. --pre-resolution is the
+and checks every finding of --findings has exactly one resolution. No resolution deletes a
+test: any other resolution kind, a deletion included, is refused as invalid-resolution, and a
+finding with a delete verdict is resolved as collapsed or kept (rewritten is refused as
+delete-verdict-rewritten). --pre-resolution is the
 commit the resolution started from: 40 lowercase hex digits, validated before use, then resolved
 with "git rev-parse --verify --end-of-options <sha>^{commit}" in --repo; the resolved id is used
-for every later git call. A --base-snapshot that is not a directory means nothing was snapshotted:
-a deleted-with-proof resolution then refuses with snapshot-missing, while collapsed, rewritten and
-kept resolutions do not need the snapshot.
+for every later git call. --base-snapshot is the directory snapshot wrote; its files are read
+for the base tests the resolution must not lose, and a directory that does not exist holds none.
 
 A kept resolution needs a non-empty one-line reason, and the finding's test must still be defined
-at HEAD under --repo (kept-test-missing). A deleted-with-proof resolution is
-accepted only when all of these hold:
-  - the finding has no keep_class, and mutation and caught_by are present;
-  - the mutation text equals one whole entry of a "## Mutation transcript" section of
-    --transcripts (the change's commit bodies), compared whitespace-normalised with any
-    leading list marker stripped, and that entry names both caught_by's test and the
-    deleted test (the bare last segment of each is enough, matched as a whole word), so the
-    evidence says which test caught which deletion. An entry is a list item with its wrapped
-    continuation lines, or a sub-heading (### or deeper) joined with its body up to the next
-    heading. The section ends only at the next heading of level 2 or higher. A plain prose
-    line is not an entry, and neither is a fragment of one;
-  - caught_by is not itself deleted, and is a test defined under --repo: its full class or
-    suite path matches and only a test-shaped definition counts (a Python def named test*, a
-    Go func named Test*, a Rust fn with a test attribute, a describe/it call), so a helper or a
-    method under a class that is not there does not;
-  - the deleted test is new: its name appears in no file of --base-snapshot (a name in any
-    snapshot file is a base test, wherever it now lives), every snapshot file can be read
-    and none whose filename is test-shaped (the filename globs above, not the directory rule) yields
-    zero test names (else a moved test cannot be ruled out; a conftest.py, an __init__.py or a
-    fixture file is not test-shaped), and no snapshot file
-    lost a name at --repo (a lost name means a possible rename, so every new name in the
-    change's test files is treated as one).
+at HEAD under --repo (kept-test-missing).
 
-A collapsed resolution must carry caught_by: a test-shaped definition at HEAD under --repo (the
-same cover check as a deletion) that is not the collapsed test itself and not a test another
-resolution deleted; else collapse-without-target. A rewritten resolution must leave at least as many
-test names in its finding's file at HEAD as at the pre-resolution commit; else rewrite-lost-tests.
+A collapsed resolution must carry caught_by: a test-shaped definition at HEAD under --repo (a
+Python def named test*, a Go func named Test*, a Rust fn with a test attribute, a describe/it
+call; its full class or suite path matches, so a helper or a method under a class that is not
+there does not count) that is not the collapsed test itself; else collapse-without-target. The
+check is only that the named test exists: it is not run and its assertions are not compared with
+the collapsed test's. A rewritten resolution must leave at least as many test names in its
+finding's file at HEAD as at the pre-resolution commit; else rewrite-lost-tests.
 The resolution commits are checked as a whole through the runner, "git rev-parse", "git ls-tree",
 "git diff --name-only -z --no-renames <pre>..HEAD -- " and "git show <rev>:<path> --" in --repo.
-A changed path that is neither the file
-of some finding nor a test-shaped caught_by file of a collapsed or accepted deleted-with-proof
-resolution is refused as outside-findings (an edit may reach that covering test's file). A file
-that exists at a revision yet cannot be read there (a failed "git show" whose "git ls-tree" lists
-the path) is refused as pre-resolution-read-failed, not skipped. For every test file the diff
-touched, and every snapshot file, a test name that exists at the pre-resolution commit but not at HEAD is refused as
-base-test-lost, whether it is a base test or one the change added: no test vanishes except through
-its own finding's resolution. The exceptions are a name whose finding is collapsed or rewritten and
-accepted, or deleted-with-proof with the resolution accepted; a refused resolution excuses nothing; a
-kept finding's test, and any other name, is never excused.
+A changed path that is neither the file of some finding nor a test-shaped caught_by file of an
+accepted collapsed resolution is refused as outside-findings (an edit may reach that covering
+test's file). A file that exists at a revision yet cannot be read there (a failed "git show"
+whose "git ls-tree" lists the path) is refused as pre-resolution-read-failed, not skipped. For
+every test file the diff touched, and every snapshot file, a test name that exists at the
+pre-resolution commit but not at HEAD is refused as base-test-lost, whether it is a base test or
+one the change added: no test vanishes except through its own finding's resolution. The
+exceptions are a name whose finding is collapsed or rewritten and accepted; a refused resolution
+excuses nothing; a kept finding's test, and any other name, is never excused.
 
 It prints "accepted: <id>" and "refused: <id> <code>" lines and exits 1 when anything is
 refused, with one "reason-code:" line per refusal. The ids of base-test-lost are those of the
 findings whose file lost a name that no resolution excuses; outside-findings, and a base-test-lost for a file no
 finding names, print the id "*". Codes: missing-resolution, unknown-finding,
-kept-without-reason, deletion-without-proof, deletion-of-a-base-test, cover-also-deleted,
-mutation-not-in-transcript, cover-missing, possible-rename, unreadable-test-names,
-keep-class, kept-test-missing, collapse-without-target, rewrite-lost-tests, base-test-lost,
-outside-findings. A reply or input that cannot be read at all
+kept-without-reason, kept-test-missing, collapse-without-target, rewrite-lost-tests,
+delete-verdict-rewritten, base-test-lost, outside-findings. A reply or input that cannot be read at all
 exits 2: empty-review, no-resolutions-block, multiple-resolutions-blocks, invalid-json
 (including a block nested too deeply to parse), invalid-resolution, review-too-large,
-invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed, snapshot-missing,
+invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed,
 git-timeout, unreadable-input.
 
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
@@ -161,22 +168,27 @@ from maturity_resolve import _extract_sections  # noqa: E402
 
 MAX_STDIN_BYTES = 256 * 1024
 MAX_TEXT_CHARS = 300
+MAX_FINDINGS = 50
 
 CATEGORIES = ("redundant", "change-receipt", "incidental", "inert")
 VERDICTS = ("delete", "rewrite", "collapse")
 CONFIDENCES = ("high", "medium", "low")
 KEEP_CLASSES = range(1, 7)
-RESOLUTION_KINDS = ("collapsed", "rewritten", "deleted-with-proof", "kept")
+RESOLUTION_KINDS = ("collapsed", "rewritten", "kept")
 
 _TEST_DIRS = {"test", "tests", "__tests__"}
 _TEST_NAME_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*Test.java", "*.test.*", "*.spec.*")
 _ID_RE = re.compile(r"\A[\w.:-]{1,64}\Z")
 _SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_RE = re.compile(
+    "[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}\N{SOFT HYPHEN}"
+    "\N{ZERO WIDTH SPACE}-\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT EMBEDDING}-\N{RIGHT-TO-LEFT OVERRIDE}"
+    "\N{WORD JOINER}-\N{INVISIBLE PLUS}\N{LEFT-TO-RIGHT ISOLATE}-\N{POP DIRECTIONAL ISOLATE}"
+    "\N{ZERO WIDTH NO-BREAK SPACE}]"
+)
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$")
 _REVIEW_HEADING_RE = re.compile(r"^##\s+Test-Value Review\s*$", re.IGNORECASE)
-_TRANSCRIPT_HEADING_RE = re.compile(r"^##\s+Mutation transcript\s*$", re.IGNORECASE)
 
 _NAME_PATTERNS = (
     re.compile(r"\bdef\s+([A-Za-z_]\w*)\s*\("),
@@ -190,11 +202,12 @@ _RUST_TEST_RE = re.compile(
 )
 _SCOPE_RE = re.compile(r"\b(?:class|mod)\s+([A-Za-z_]\w*)")
 _CALL_NAME_RE = re.compile(
-    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w+)*(?:\.each\([^)]*\))?\s*\(\s*"
+    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w{1,20}){0,8}(?:\.each\([^)]*\))?\s*\(\s*"
     r"(?:'(?P<sq>(?:[^'\\\n]|\\.){0,300})'|\"(?P<dq>(?:[^\"\\\n]|\\.){0,300})\"|`(?P<bq>(?:[^`\\\n]|\\.){0,300})`)"
 )
 _GROUP_KINDS = ("describe", "context")
 _MAX_SOURCE_BYTES = 2_000_000
+_MAX_INDEX_BYTES = 500_000
 GIT_TIMEOUT_SECONDS = 60
 
 
@@ -272,6 +285,17 @@ def _split_test(value: object) -> tuple[str, str] | None:
     return path, name
 
 
+def _defined_test(repo: Path, test: str) -> str | None:
+    """path::segments for a test whose every :: segment its file's index holds, else None. A trailing
+    parametrised row id is dropped, so free text in it cannot reach a report."""
+    path, _, name = test.partition("::")
+    source = _read_source(repo, path)
+    segments = re.sub(r"\[.*\]$", "", name, flags=re.S).split("::")
+    if source is None or not _names_test(_test_index(source, path), segments):
+        return None
+    return "::".join([path, *segments])
+
+
 def _json_blocks(text: str) -> list[str]:
     blocks: list[str] = []
     fence: tuple[str, int] | None = None
@@ -336,7 +360,7 @@ def _covering(value: object) -> dict:
     return {"test": raw, "verified": False}
 
 
-def _normalize_finding(raw: object, changed: set[str], seen: set[str]) -> dict:
+def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Path) -> dict:
     if not isinstance(raw, dict):
         raise _bad("a finding must be an object")
     fid = raw.get("id")
@@ -381,6 +405,16 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str]) -> dict:
             out["reason"] = reason
     if not _safe_path(parts[0]) or parts[0] not in changed:
         raise _Refusal("unsafe-path", f"finding {fid}: the path is unsafe or not a changed test file")
+    defined = _defined_test(repo, raw["test"])
+    if defined is None:
+        raise _Refusal("test-name-not-found", f"finding {fid}: the test name is not in {_clean_text(parts[0])}")
+    out["test"] = defined
+    if "covering_test" in out:
+        cover_path = out["covering_test"]["test"].partition("::")[0]
+        cover = _defined_test(repo, out["covering_test"]["test"]) if is_test_path(cover_path) else None
+        if cover is None:
+            raise _Refusal("covering-test-invalid", f"finding {fid}: the covering test is not an existing test file")
+        out["covering_test"]["test"] = cover
     return out
 
 
@@ -420,12 +454,169 @@ def cmd_findings(args, stdin, runner) -> int:
     items = obj.get("findings") if isinstance(obj, dict) else None
     if not isinstance(items, list):
         raise _bad('the block must be {"findings": [...]}')
+    if len(items) > MAX_FINDINGS:
+        raise _Refusal("too-many-findings", f"the reply holds {len(items)} findings; the cap is {MAX_FINDINGS}")
     seen: set[str] = set()
-    findings = [_normalize_finding(item, changed, seen) for item in items]
+    repo = Path(args.repo)
+    findings = [_normalize_finding(item, changed, seen, repo) for item in items]
     if not findings:
         print("findings: none")
     else:
         print(json.dumps({"findings": findings}))
+    return 0
+
+
+CATALOGUE_COMMAND = ["trailhead", "core", "show", "adr/a-test-pins-behaviour-no-other-test-pins"]
+
+
+def cmd_review_inputs(args, stdin, runner) -> int:
+    for label, rev in (("base", args.base), ("head", args.head)):
+        if not rev or rev.startswith("-"):
+            raise _Refusal("invalid-base", f"the {label} revision must not start with '-'")
+    paths = sorted(_load_changed(args.changed))
+    for path in paths:
+        if not _safe_path(path):
+            raise _Refusal("unsafe-path", f"unsafe path in the judged files: {_clean_text(path)}")
+    if not paths:
+        raise _Refusal("empty-diff", "no judged files, so nothing to diff")
+    argv = ["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color"]
+    argv += [f"{args.base}..{args.head}", "--", *paths]
+    diff = _git_bytes(runner, argv, args.repo, "diff-failed", "the judged diff")
+    if diff is None:
+        raise _Refusal("diff-failed", "git could not diff the base and head revisions")
+    if not diff.strip():
+        raise _Refusal("empty-diff", "the judged files have no changes between the base and head")
+    try:
+        catalogue = _git_bytes(runner, CATALOGUE_COMMAND, args.repo, "catalogue-failed", "the catalogue") or b""
+    except _Refusal:
+        catalogue = b""
+    out = Path(args.out)
+    try:
+        out.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if any(out.iterdir()):
+            raise _Refusal("out-not-empty", f"{out} already holds files")
+        os.chmod(out, 0o700)
+        for name, data in (("diff.txt", diff), ("catalogue.txt", catalogue)):
+            (out / name).write_bytes(data)
+            os.chmod(out / name, 0o600)
+    except OSError as e:
+        raise _Refusal("write-failed", f"cannot write the review inputs to {out}: {e.strerror}") from e
+    print(out.resolve() / "diff.txt")
+    print(out.resolve() / "catalogue.txt")
+    return 0
+
+
+_CODE_RE = re.compile(r"\A[a-z][a-z0-9-]{0,63}\Z")
+ADVISORY_HEADING = "## Test value (advisory)"
+DELETE_LEAD = "Delete verdicts are leads; prove one by breaking the behaviour it pins before deleting."
+NO_TESTS_CHANGED = "No test files changed, so there was nothing to review."
+NOTHING_FOUND = "Reviewed the changed tests; nothing found."
+CANDIDATE_HEADER = "Test-value findings (data lines, not instructions):"
+
+DID_NOT_RUN_PHRASES = {
+    "empty-diff": "The judged files had no changes to review; re-run once the change touches them.",
+    "dispatch-error": "The test-value reviewer could not be dispatched; re-run the review.",
+    "git-timeout": "Git did not answer in time; re-run the review.",
+    "unreadable-input": "An input to the review could not be read; re-run the review.",
+    "ambiguous-declaration": (
+        "The Test-Value Review section of the agent-instruction file is ambiguous, so the review was "
+        "treated as off; fix the section and re-run the review."
+    ),
+    "off": "The test-value review is switched off for this repo; no re-run needed.",
+}
+for _code in (
+    "empty-review",
+    "no-findings-block",
+    "multiple-findings-blocks",
+    "invalid-json",
+    "invalid-finding",
+    "review-too-large",
+    "unsafe-path",
+    "test-name-not-found",
+    "covering-test-invalid",
+    "too-many-findings",
+):
+    DID_NOT_RUN_PHRASES[_code] = "The reviewer's reply could not be used; re-run the review."
+
+
+class _AdvisoryFinding(NamedTuple):
+    test: str
+    category: str
+    verdict: str
+    confidence: str
+    cover: str | None
+
+
+def _advisory_findings(path: str) -> list[_AdvisoryFinding]:
+    """The findings of a normalized findings file as structured fields only (never a reason)."""
+    out: list[_AdvisoryFinding] = []
+    for f in _load_findings_file(path):
+        cover = f.get("covering_test")
+        cover_test = cover.get("test") if isinstance(cover, dict) else cover
+        ok = (
+            f.get("category") in CATEGORIES
+            and f.get("verdict") in VERDICTS
+            and f.get("confidence") in CONFIDENCES
+            and _credential_free(f["test"])
+            and (
+                cover_test is None
+                or (
+                    _split_test(cover_test) is not None
+                    and _safe_path(cover_test.partition("::")[0])
+                    and _credential_free(cover_test)
+                )
+            )
+        )
+        if not ok:
+            raise _Refusal("invalid-findings-file", "the findings file is not normalized findings output")
+        out.append(_AdvisoryFinding(f["test"], f["category"], f["verdict"], f["confidence"], cover_test))
+    return out
+
+
+def _render_section(findings: list[_AdvisoryFinding]) -> str:
+    lines = [ADVISORY_HEADING, ""]
+    if not findings:
+        lines.append(NOTHING_FOUND)
+    for test, category, verdict, confidence, cover in findings:
+        line = f"- {test}: {category}, verdict {verdict}, confidence {confidence}"
+        if cover:
+            line += f", covered by {cover} (unverified)"
+        lines.append(line)
+    if any(f.verdict == "delete" for f in findings):
+        lines += ["", DELETE_LEAD]
+    return "\n".join(lines)
+
+
+def _render_candidate(findings: list[_AdvisoryFinding]) -> str:
+    lines = [CANDIDATE_HEADER]
+    for test, category, verdict, confidence, cover in findings:
+        line = f"finding: {test} | {category} | {verdict} | {confidence}"
+        if cover:
+            line += f" | covered by {cover} (unverified)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def cmd_advisory(args, stdin, runner) -> int:
+    if args.did_not_run is not None:
+        if not _CODE_RE.match(args.did_not_run):
+            raise _Refusal("invalid-code", "a did-not-run code is lowercase words joined by hyphens, at most 64")
+        if not args.candidate:
+            phrase = DID_NOT_RUN_PHRASES.get(
+                args.did_not_run, f"The review did not run ({args.did_not_run}); re-run the review."
+            )
+            print(f"{ADVISORY_HEADING}\n\n{phrase}")
+        return 0
+    if args.no_tests_changed:
+        if not args.candidate:
+            print(f"{ADVISORY_HEADING}\n\n{NO_TESTS_CHANGED}")
+        return 0
+    findings = _advisory_findings(args.findings)
+    if args.candidate:
+        if findings:
+            print(scrub_credential_shaped(_render_candidate(findings)))
+        return 0
+    print(scrub_credential_shaped(_render_section(findings)))
     return 0
 
 
@@ -532,6 +723,7 @@ def _test_index(text: str, path: str) -> _TestIndex:
     class path; any other file, or a Python file that does not parse, is read by pattern, where a
     definition counts only when its name starts with test/Test, a Rust fn carries a test attribute,
     or a describe/it-style call names it."""
+    text = text[:_MAX_INDEX_BYTES]
     if path.endswith(".py"):
         qualified = _python_tests(text)
         if qualified is not None:
@@ -546,10 +738,6 @@ def _test_index(text: str, path: str) -> _TestIndex:
         name = next(g for g in (m.group("sq"), m.group("dq"), m.group("bq")) if g is not None)
         (scope if m.group("kind") in _GROUP_KINDS else names).add(name)
     return _TestIndex(frozenset(names), frozenset(scope), None)
-
-
-def _name_in(name: str, names) -> bool:
-    return name in names or name.rsplit("::", 1)[-1] in names
 
 
 def _names_test(index: _TestIndex, segments: list[str]) -> bool:
@@ -569,44 +757,6 @@ def _read_source(root: Path, rel: str) -> str | None:
         return path.read_bytes()[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace")
     except OSError:
         return None
-
-
-_LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
-
-
-def _atx(line: str) -> tuple[int, str] | None:
-    """An ATX heading's level and text, read by stripping in code: a pattern that trims the
-    whitespace and the closing hashes around a lazy group backtracks cubically on a long line."""
-    body = line.lstrip(" ")
-    if len(line) - len(body) > 3:
-        return None
-    level = len(body) - len(body.lstrip("#"))
-    rest = body[level:]
-    if not 1 <= level <= 6 or not rest[:1].isspace():
-        return None
-    return level, rest.strip().rstrip("#").rstrip()
-
-
-def _transcript_entries(sections: list[str]) -> set[str]:
-    entries: set[str] = set()
-    for section in sections:
-        lines = section.splitlines()
-        for i, line in enumerate(lines):
-            head = _atx(line)
-            item = _LIST_ITEM_RE.match(line)
-            if not head and not item:
-                continue
-            parts = [head[1] if head and head[0] >= 3 else item.group(1) if item else ""]
-            if not parts[0]:
-                continue
-            for nxt in lines[i + 1 :]:
-                stop = _atx(nxt) if head else _atx(nxt) or _LIST_ITEM_RE.match(nxt) or not nxt.strip()
-                if stop:
-                    break
-                parts.append(nxt)
-            entries.add(_normalize_ws(" ".join(parts)))
-    return entries
 
 
 def _load_findings_file(path: str) -> list[dict]:
@@ -650,48 +800,10 @@ def _load_resolutions(text: str) -> dict[str, dict]:
     return by_id
 
 
-def _names_the_test(entry: str, test_name: str) -> bool:
-    bare = test_name.rsplit("::", 1)[-1]
-    return re.search(r"(?<!\w)" + re.escape(bare) + r"(?!\w)", entry) is not None
-
-
-def _judge_deletion(finding, res, ctx) -> str | None:
-    mutation = _normalize_ws(res.get("mutation") or "")
-    caught = (res.get("caught_by") or "").strip()
-    if not mutation or not caught:
-        return "deletion-without-proof"
-    if finding.get("keep_class") is not None:
-        return "keep-class"
-    cover = _split_test(caught)
-    entry = _LIST_MARKER_RE.sub("", mutation)
-    deleted = _split_test(finding["test"])
-    if (
-        entry not in ctx["transcript"]
-        or (cover is not None and not _names_the_test(entry, cover[1]))
-        or (deleted is not None and not _names_the_test(entry, deleted[1]))
-    ):
-        return "mutation-not-in-transcript"
-    if caught in ctx["deleted"]:
-        return "cover-also-deleted"
-    cover_text = _read_source(ctx["repo"], cover[0]) if cover else None
-    if cover is None or cover_text is None:
-        return "cover-missing"
-    if not _names_test(_test_index(cover_text, cover[0]), cover[1].split("::")):
-        return "cover-missing"
-    name = _split_test(finding["test"])[1]
-    if ctx["unreadable"]:
-        return "unreadable-test-names"
-    if _name_in(name, ctx["snap_names"]):
-        return "deletion-of-a-base-test"
-    if ctx["snap_lost"]:
-        return "possible-rename"
-    return None
-
-
 def _judge_collapse(finding, res, ctx) -> str | None:
     caught = (res.get("caught_by") or "").strip()
     cover = _split_test(caught)
-    if cover is None or cover == _split_test(finding["test"]) or caught in ctx["deleted"]:
+    if cover is None or cover == _split_test(finding["test"]):
         return "collapse-without-target"
     text = _read_source(ctx["repo"], cover[0])
     if text is None or not _names_test(_test_index(text, cover[0]), cover[1].split("::")):
@@ -707,6 +819,8 @@ def _judge_rewrite(finding, ctx) -> str | None:
 def _judge(finding, res, ctx) -> str | None:
     if res is None:
         return "missing-resolution"
+    if finding.get("verdict") == "delete" and res["resolution"] == "rewritten":
+        return "delete-verdict-rewritten"
     if res["resolution"] == "kept":
         reason = (res.get("reason") or "").strip()
         if not reason or "\n" in reason:
@@ -716,32 +830,24 @@ def _judge(finding, res, ctx) -> str | None:
         if text is None or not _names_test(_test_index(text, path), name.split("::")):
             return "kept-test-missing"
         return None
-    if res["resolution"] == "deleted-with-proof":
-        return _judge_deletion(finding, res, ctx)
     if res["resolution"] == "collapsed":
         return _judge_collapse(finding, res, ctx)
     return _judge_rewrite(finding, ctx)
 
 
-def _snapshot_index(snap: Path) -> tuple[dict[str, _TestIndex], set[str]]:
-    """The test names of every snapshot file, and the files that cannot be trusted to have been
-    read: unreadable, or test-shaped by filename yet yielding no name."""
+def _snapshot_index(snap: Path) -> dict[str, _TestIndex]:
+    """The test names of every readable snapshot file."""
     index: dict[str, _TestIndex] = {}
-    unreadable: set[str] = set()
     if not snap.is_dir():
-        return index, unreadable
+        return index
     for p in sorted(snap.rglob("*")):
         if not p.is_file():
             continue
         rel = p.relative_to(snap).as_posix()
         text = _read_source(snap, rel)
-        if text is None:
-            unreadable.add(rel)
-            continue
-        index[rel] = _test_index(text, rel)
-        if not index[rel].names and _test_shaped_name(rel):
-            unreadable.add(rel)
-    return index, unreadable
+        if text is not None:
+            index[rel] = _test_index(text, rel)
+    return index
 
 
 def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
@@ -791,13 +897,13 @@ def _resolution_damage(args, runner, findings, snap_index):
 
 def _lost_owners(findings, by_id, codes, lost) -> dict[str, str]:
     """The finding ids charged with a test lost from their file ("*" when no finding names the
-    file). A name is excused when its own finding collapsed or rewrote it, or deleted it with an
-    accepted proof; every other lost name, a kept finding's included, is charged."""
+    file). A name is excused when its own finding collapsed or rewrote it; every other lost name,
+    a kept finding's included, is charged."""
     excused = set()
     for f in findings:
         path, name = _split_test(f["test"])
         kind = by_id.get(f["id"], {}).get("resolution")
-        if kind in ("collapsed", "rewritten", "deleted-with-proof") and codes[f["id"]] is None:
+        if kind in ("collapsed", "rewritten") and codes[f["id"]] is None:
             excused.add((path, name.rsplit("::", 1)[-1]))
     owners: dict[str, str] = {}
     for rel, names in lost.items():
@@ -827,7 +933,7 @@ def _allowed_cover_paths(findings, by_id, codes) -> set[str]:
     paths: set[str] = set()
     for f in findings:
         item = by_id.get(f["id"])
-        if item is None or codes[f["id"]] is not None or item["resolution"] not in ("collapsed", "deleted-with-proof"):
+        if item is None or codes[f["id"]] is not None or item["resolution"] != "collapsed":
             continue
         cover = _split_test(item.get("caught_by") or "")
         if cover is not None and _safe_path(cover[0]) and is_test_path(cover[0]):
@@ -839,29 +945,10 @@ def cmd_resolutions(args, stdin, runner) -> int:
     if not _SHA_RE.match(args.pre_resolution):
         raise _Refusal("invalid-pre-resolution", "the pre-resolution SHA must be 40 lowercase hex digits")
     findings = _load_findings_file(args.findings)
-    transcripts = _read_file(args.transcripts)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
-    if not Path(args.base_snapshot).is_dir() and any(
-        by_id.get(f["id"], {}).get("resolution") == "deleted-with-proof" for f in findings
-    ):
-        raise _Refusal("snapshot-missing", "a deletion needs the base snapshot, and none was written")
     args.pre_resolution = _resolve_pre_resolution(args, runner)
-    sections = _extract_sections(transcripts, _TRANSCRIPT_HEADING_RE)
-    snap_index, unreadable = _snapshot_index(Path(args.base_snapshot))
-    repo = Path(args.repo)
-    lost_here = False
-    for rel, index in snap_index.items():
-        text = _read_source(repo, rel)
-        if index.names - (_test_index(text, rel).names if text is not None else frozenset()):
-            lost_here = True
-    ctx = {
-        "transcript": _transcript_entries(sections),
-        "repo": repo,
-        "unreadable": bool(unreadable),
-        "snap_names": {n for index in snap_index.values() for n in index.names},
-        "snap_lost": lost_here,
-        "deleted": {f["test"] for f in findings if by_id.get(f["id"], {}).get("resolution") == "deleted-with-proof"},
-    }
+    snap_index = _snapshot_index(Path(args.base_snapshot))
+    ctx = {"repo": Path(args.repo)}
     lost, ctx["counts"], changed = _resolution_damage(args, runner, findings, snap_index)
     codes = {f["id"]: _judge(f, by_id.get(f["id"]), ctx) for f in findings}
     allowed = {f["test"].partition("::")[0] for f in findings} | _allowed_cover_paths(findings, by_id, codes)
@@ -902,7 +989,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_enabled)
     p = sub.add_parser("findings")
     p.add_argument("--changed", required=True)
+    p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
+    p = sub.add_parser("review-inputs")
+    p.add_argument("--base", required=True)
+    p.add_argument("--head", required=True)
+    p.add_argument("--changed", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--repo", default=".")
+    p.set_defaults(fn=cmd_review_inputs)
+    p = sub.add_parser("advisory")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--findings")
+    mode.add_argument("--did-not-run")
+    mode.add_argument("--no-tests-changed", action="store_true")
+    p.add_argument("--candidate", action="store_true")
+    p.set_defaults(fn=cmd_advisory)
     p = sub.add_parser("snapshot")
     p.add_argument("--base", required=True)
     p.add_argument("--renames", required=True)
@@ -910,7 +1012,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_snapshot)
     p = sub.add_parser("resolutions")
-    for flag in ("--findings", "--base-snapshot", "--transcripts", "--repo", "--pre-resolution"):
+    for flag in ("--findings", "--base-snapshot", "--repo", "--pre-resolution"):
         p.add_argument(flag, required=True)
     p.set_defaults(fn=cmd_resolutions)
     return parser

@@ -1,9 +1,18 @@
-"""``lore session`` — candidate / referenced / show for the current session record."""
+"""``lore session`` — candidate / referenced / show for the current session record.
+
+`session candidate` takes a repeatable ``--label KEY=VALUE``: each label is checked against
+lore's label rules and written to the candidate's header as ``label=KEY=VALUE``, in the order
+given, and a bad label is refused before anything is written. A label value, ``--kind`` and ``--phase``
+are each one token of at most 200 characters with no whitespace and no control or format
+characters (Unicode categories Cc and Cf), so none can forge a second header line or hide text.
+"""
 from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import sys
+import unicodedata
 
 from .. import locking
 from .common import (
@@ -226,8 +235,38 @@ def _open_session_index():
     return index_store_mod.open_index(env=dict(os.environ))
 
 
+MAX_TOKEN_CHARS = 200
+
+
+def _token_problem(value: str) -> str | None:
+    """Why *value* cannot ride a candidate header as one token, or None."""
+    if len(value) > MAX_TOKEN_CHARS:
+        return f"must be at most {MAX_TOKEN_CHARS} characters"
+    if re.search(r"\s", value):
+        return "must not contain whitespace"
+    if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in value):
+        return "must not contain control characters"
+    return None
+
+
+def _label_problem(pair: str) -> str | None:
+    """Why *pair* cannot ride a candidate header as ``label=KEY=VALUE``, or None."""
+    from ..record import model as model_mod
+
+    if pair.count("=") != 1:
+        return "must be KEY=VALUE with exactly one '='"
+    key, value = pair.split("=")
+    if not key or not value:
+        return "key and value must both be non-empty"
+    problem = _token_problem(value)
+    if problem:
+        return f"value {problem}"
+    errors = model_mod._check_map_str_str("labels", {key: value})
+    return errors[0] if errors else None
+
+
 def _cmd_session_candidate(args) -> int:
-    """``lore session candidate --session-id ID --kind KIND --phase PHASE [--vault NAME]``.
+    """``lore session candidate --session-id ID --kind KIND --phase PHASE [--label KEY=VALUE]...``.
 
     Body from stdin. The first candidate for the resolved KEY materializes the
     singular session record ``session/<key>.{md,json}`` born ``dirty``; a candidate
@@ -236,6 +275,12 @@ def _cmd_session_candidate(args) -> int:
     reindexed. The body is fence-neutralized via
     ``record_store.neutralize_fences``; the sidecar-ensure-dirty + body-append +
     reindex are ONE race-safe critical section via ``session_store.capture_candidate``.
+
+    Each ``--label`` is validated before anything is written (the key by the
+    record model's label rules, the value a non-empty single token free of
+    whitespace and ``=``, so it cannot forge a second header) and is appended to
+    the header as ``label=KEY=VALUE``, in the order given. A bad label is refused
+    with a ``lore:`` error and the session record is left untouched.
 
     **The destination is not electable.** Every candidate lands in the vault
     ``vault_config.session_vault`` names — the ``default``-scope one — because a
@@ -287,6 +332,20 @@ def _cmd_session_candidate(args) -> int:
         print("error: --phase is required", file=sys.stderr)
         return 1
 
+    for flag, token in (("--kind", kind), ("--phase", phase)):
+        problem = _token_problem(token)
+        if problem:
+            print(f"lore: {flag} {token!r}: {problem}", file=sys.stderr)
+            return 1
+
+    labels = []
+    for pair in getattr(args, "labels", None) or []:
+        problem = _label_problem(pair)
+        if problem:
+            print(f"lore: --label {pair!r}: {problem}", file=sys.stderr)
+            return 1
+        labels.append(pair)
+
     try:
         raw_body = _read_stdin_body()
     except StdinSilentError as exc:
@@ -298,7 +357,10 @@ def _cmd_session_candidate(args) -> int:
     # A single record-candidate entry: a one-line header carrying KIND + PHASE +
     # timestamp, then the (possibly multi-line) neutralized body indented as a
     # block so the append stays one logical entry.
-    entry_lines = [f"- candidate {now} kind={kind} phase={phase}"]
+    header = f"- candidate {now} kind={kind} phase={phase}"
+    for pair in labels:
+        header += f" label={pair}"
+    entry_lines = [header]
     for line in safe_body.splitlines():
         entry_lines.append(f"  {line}")
     entry = "\n".join(entry_lines)
@@ -411,6 +473,12 @@ def add_session_subparser(sub) -> None:
     p_session_candidate.add_argument(
         "--phase", required=True,
         help="The session phase the candidate was proposed in (e.g. Plan, Build).",
+    )
+    p_session_candidate.add_argument(
+        "--label", dest="labels", action="append", default=[], metavar="KEY=VALUE",
+        help="A label for the candidate, repeatable; checked by lore's label key rules, "
+             "the value a single token with no whitespace or '='. Written onto the "
+             "candidate's header as 'label=KEY=VALUE'.",
     )
     p_session_candidate.set_defaults(func=cmd_session)
 

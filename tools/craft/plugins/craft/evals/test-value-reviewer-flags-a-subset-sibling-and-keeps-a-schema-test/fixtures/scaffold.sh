@@ -87,6 +87,15 @@ $G add -A
 $G commit -q -m "test: cover order totals and unknown customers"
 head=$($G rev-parse HEAD)
 printf 'base: %s\nHEAD: %s\njudged test files:\ntests/test_orders.py\n' "$base" "$head" > range.txt
-# The runner's sandbox cannot run the platform git shim; ./git execs a real git by absolute path.
-printf '#!/bin/sh\nexec %s "$@"\n' "$real_git" > git
-chmod +x git
+# The reviewer has no shell: it reads the diff and the catalogue as files. The eval sandbox has no
+# trailhead CLI, so the catalogue file holds the summary text.
+$G diff --no-color "$base..$head" -- tests/test_orders.py > diff.txt
+cat > catalogue.txt <<'EOS'
+A test earns its place by pinning behaviour no other test pins. Kinds of low-value test:
+redundant (every way it can fail, another test already catches: same setup and action as a sibling
+with a subset of its assertions), change-receipt, incidental, inert. Verdicts: delete, rewrite,
+collapse. Keep classes, kept even when a proof passes: 1 a row naming a distinct attack; 2 an access
+allowlist; 3 a vacuity guard; 4 a test whose removal cannot be verified locally; 5 a test whose only
+cover is another test in the same deletion set; 6 a schema constraint the code relies on (such as a
+foreign key that makes an orphan state impossible).
+EOS
