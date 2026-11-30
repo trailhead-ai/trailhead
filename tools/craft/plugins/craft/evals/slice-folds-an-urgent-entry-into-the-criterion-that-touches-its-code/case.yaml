@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: slice-folds-an-urgent-entry-into-the-criterion-that-touches-its-code
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
