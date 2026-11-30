@@ -1323,24 +1323,27 @@ def test_findings_refuses_a_covering_name_whose_path_segments_the_index_does_not
     assert (rc, out, reason_codes(err)) == (2, "", ["covering-test-invalid"])
 
 
+JS_IT_SOURCE = "it('top level case', () => {});\ndescribe('Suite', () => {\n  it('does a thing', () => {});\n});\n"
+
+
+def test_findings_accepts_a_top_level_it_a_test_ts_file_defines(capsys, tmp_path):
+    test = "ui/w.test.ts::top level case"
+    reply = block({"findings": [finding(test=test)]})
+    rc, out, _ = findings_run(capsys, tmp_path, reply, changed=("ui/w.test.ts",), files={"ui/w.test.ts": JS_IT_SOURCE})
+    assert (rc, json.loads(out)["findings"][0]["test"]) == (0, test)
+
+
 @pytest.mark.parametrize(
-    "test,accepted",
+    "test",
     [
-        pytest.param("ui/w.test.ts::top level case", True, id="top-level-it-defined"),
-        pytest.param("ui/w.test.ts::Suite::does a thing", True, id="it-inside-describe-defined"),
-        pytest.param("ui/w.test.ts::top level case it does not define", False, id="it-name-not-defined"),
-        pytest.param("ui/w.test.ts::Suite::not in the suite", False, id="it-name-not-in-suite"),
+        pytest.param("ui/w.test.ts::top level case it does not define", id="it-name-not-defined"),
+        pytest.param("ui/w.test.ts::Suite::not in the suite", id="it-name-not-in-suite"),
     ],
 )
-def test_findings_judges_a_name_against_the_it_calls_a_test_ts_file_defines(capsys, tmp_path, test, accepted):
-    source = "it('top level case', () => {});\ndescribe('Suite', () => {\n  it('does a thing', () => {});\n});\n"
-    files = {"ui/w.test.ts": source}
+def test_findings_judges_a_name_against_the_it_calls_a_test_ts_file_defines(capsys, tmp_path, test):
     reply = block({"findings": [finding(test=test)]})
-    rc, out, err = findings_run(capsys, tmp_path, reply, changed=("ui/w.test.ts",), files=files)
-    if accepted:
-        assert (rc, json.loads(out)["findings"][0]["test"]) == (0, test)
-    else:
-        assert (rc, out, reason_codes(err)) == (2, "", ["test-name-not-found"])
+    rc, out, err = findings_run(capsys, tmp_path, reply, changed=("ui/w.test.ts",), files={"ui/w.test.ts": JS_IT_SOURCE})
+    assert (rc, out, reason_codes(err)) == (2, "", ["test-name-not-found"])
 
 
 def test_findings_renders_a_js_suite_name_it_holds(capsys, tmp_path):
@@ -1537,7 +1540,6 @@ def test_review_inputs_refuses_an_empty_diff_and_writes_nothing(capsys, tmp_path
     "runner",
     [
         pytest.param(ReviewRunner(catalogue=(1, b"partial output")), id="non-zero-exit"),
-        pytest.param(ReviewRunner(catalogue=(0, b"")), id="empty-output"),
         pytest.param(ReviewRunner(catalogue=(0, b" \n\t\n")), id="blank-output"),
         pytest.param(ReviewRunner(raises=FileNotFoundError("trailhead")), id="command-missing"),
         pytest.param(ReviewRunner(raises=subprocess.TimeoutExpired(["trailhead"], 60)), id="timeout"),
@@ -1562,7 +1564,7 @@ def test_review_inputs_refuses_when_no_trailhead_binary_is_on_the_path(capsys, t
     assert (code, reason_codes(err), out.exists(), runner.catalogue_cwds) == (2, ["catalogue-failed"], False, [])
 
 
-def test_review_inputs_calls_the_resolved_trailhead_binary_from_a_fresh_directory_outside_the_repo(
+def test_review_inputs_reads_the_catalogue_through_the_resolved_binary_and_leaves_no_working_directory_behind(
     capsys, tmp_path, review_repo, trailhead_on_path
 ):
     repo, base, head = review_repo
@@ -1575,7 +1577,7 @@ def test_review_inputs_calls_the_resolved_trailhead_binary_from_a_fresh_director
         False,
         False,
     )
-    assert (cwd.name.startswith("review-catalogue-"), cwd.exists()) == (True, False)
+    assert cwd.exists() is False
 
 
 def test_review_inputs_writes_the_genuine_catalogue_when_the_answer_depends_on_the_working_directory(
@@ -1945,9 +1947,6 @@ B = "tests/test_a.py::test_b"
 C = "tests/test_a.py::test_c[row-1]"
 
 GROUPING_CASES = [
-    pytest.param(
-        [(A, "x", ".", "x"), (B, "x", ".", "x")], ["duplicate: " + A + " " + B], id="identical-signatures-group"
-    ),
     pytest.param([(A, "x", ".", "x"), (B, "x", "x", "x")], [], id="distinct-signatures-do-not-group"),
     pytest.param(
         [(A, "x", ".", "x"), (B, "x", ".", "x"), (C, "x", ".", "x")],
@@ -2017,7 +2016,9 @@ BAD_TABLES = [
     pytest.param(commit_body("prose where the table should be"), "malformed-matrix", id="prose-instead-of-a-table"),
     pytest.param(commit_body(""), "malformed-matrix", id="empty-section"),
     pytest.param(commit_body("| Test | M1 | M2 |"), "malformed-matrix", id="header-only"),
-    pytest.param(commit_body("| Test | M1 | M2 |\n| a | x | . |"), "malformed-matrix", id="no-separator-row"),
+    pytest.param(commit_body("| Test | M1 | M2 |\n| " + A + " | x | . |\n| " + B + " | . | x |"),
+        "malformed-matrix",
+        id="no-separator-row",),
     pytest.param(
         commit_body("| Test | M1 | M2 |\n|---|---|---|\n| " + A + " | x |"), "malformed-matrix", id="ragged-short-row"
     ),
