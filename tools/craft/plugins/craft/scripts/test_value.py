@@ -9,7 +9,9 @@ base versions of the judged files, and checks the resolution reply against evide
 Usage:
     test_value.py enabled --agent-instruction-file <path>
     git diff --name-only --diff-filter=AMR base..HEAD | test_value.py changed-tests
-    test_value.py findings --changed <file> < reviewer-reply
+    test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
+    test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
+    test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
     git diff -M --name-status base..HEAD > renames.txt
     test_value.py snapshot --base <rev> --renames renames.txt --out <dir> [--repo <dir>]
     test_value.py resolutions --findings <file> --base-snapshot <dir> \
@@ -52,9 +54,31 @@ verdict); an optional reason. --changed names a file of repo-relative paths, one
 test is {"test": ..., "verified": false} whatever the reply claimed, and unknown keys are
 dropped. A finding whose id or test name (or a covering test's name) matches the credential
 scrub is refused rather than redacted, since redacting would change which test it names. An
-empty list prints "findings: none". Refusals exit 2 with a reason-code:
-empty-review, no-findings-block, multiple-findings-blocks, invalid-json, invalid-finding,
-review-too-large, unsafe-path, unreadable-input.
+empty list prints "findings: none". Beyond the shape, a finding is refused when its test name (the
+last "::" segment) does not appear in the text of its judged file under --repo (default ".")
+(test-name-not-found), when its covering test is not an existing test file under --repo, a symlink
+out of it included (covering-test-invalid), or when the reply holds more than MAX_FINDINGS
+findings (too-many-findings), so text the reviewer read cannot ride out in a name. Refusals exit 2
+with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json,
+invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
+too-many-findings, unreadable-input.
+
+review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
+must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named in --changed, and
+catalogue.txt, the output of "trailhead core show adr/a-test-pins-behaviour-no-other-test-pins",
+left empty when that command fails. It prints the two paths, diff first. A diff with nothing in it
+is refused as empty-diff and writes nothing. Other refusals: invalid-base, unsafe-path,
+diff-failed, out-not-empty, write-failed, git-timeout. The diff and catalogue calls go through the
+runner.
+
+advisory renders the review report's "## Test value (advisory)" section from normalized findings
+(--findings, the output of findings), using only each finding's structured fields: never its
+reason, and no severity word. A delete verdict adds a fixed line saying it is a lead. --did-not-run
+<code> prints the plain phrase for a code (a safe code with no phrase of its own gets a generic
+re-run phrase; an unsafe one is refused as invalid-code), and --no-tests-changed prints its one
+line. --candidate prints the one session-candidate body instead: a fixed header and one data line
+per finding, nothing at all when there are no findings. A findings file that is not normalized
+output, or is truncated, is refused as invalid-findings-file.
 
 snapshot reads git diff -M --name-status output and writes the base version of every test
 file the change touched under <out>/<HEAD-side path>: modified files, deleted files (under
@@ -161,6 +185,7 @@ from maturity_resolve import _extract_sections  # noqa: E402
 
 MAX_STDIN_BYTES = 256 * 1024
 MAX_TEXT_CHARS = 300
+MAX_FINDINGS = 50
 
 CATEGORIES = ("redundant", "change-receipt", "incidental", "inert")
 VERDICTS = ("delete", "rewrite", "collapse")
@@ -336,7 +361,7 @@ def _covering(value: object) -> dict:
     return {"test": raw, "verified": False}
 
 
-def _normalize_finding(raw: object, changed: set[str], seen: set[str]) -> dict:
+def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Path) -> dict:
     if not isinstance(raw, dict):
         raise _bad("a finding must be an object")
     fid = raw.get("id")
@@ -381,6 +406,13 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str]) -> dict:
             out["reason"] = reason
     if not _safe_path(parts[0]) or parts[0] not in changed:
         raise _Refusal("unsafe-path", f"finding {fid}: the path is unsafe or not a changed test file")
+    source = _read_source(repo, parts[0])
+    if source is None or parts[1].rsplit("::", 1)[-1] not in source:
+        raise _Refusal("test-name-not-found", f"finding {fid}: the test name is not in {_clean_text(parts[0])}")
+    if "covering_test" in out:
+        cover_path = out["covering_test"]["test"].partition("::")[0]
+        if not is_test_path(cover_path) or _read_source(repo, cover_path) is None:
+            raise _Refusal("covering-test-invalid", f"finding {fid}: the covering test is not an existing test file")
     return out
 
 
@@ -420,12 +452,166 @@ def cmd_findings(args, stdin, runner) -> int:
     items = obj.get("findings") if isinstance(obj, dict) else None
     if not isinstance(items, list):
         raise _bad('the block must be {"findings": [...]}')
+    if len(items) > MAX_FINDINGS:
+        raise _Refusal("too-many-findings", f"the reply holds {len(items)} findings; the cap is {MAX_FINDINGS}")
     seen: set[str] = set()
-    findings = [_normalize_finding(item, changed, seen) for item in items]
+    repo = Path(args.repo)
+    findings = [_normalize_finding(item, changed, seen, repo) for item in items]
     if not findings:
         print("findings: none")
     else:
         print(json.dumps({"findings": findings}))
+    return 0
+
+
+CATALOGUE_COMMAND = ["trailhead", "core", "show", "adr/a-test-pins-behaviour-no-other-test-pins"]
+
+
+def cmd_review_inputs(args, stdin, runner) -> int:
+    for label, rev in (("base", args.base), ("head", args.head)):
+        if not rev or rev.startswith("-"):
+            raise _Refusal("invalid-base", f"the {label} revision must not start with '-'")
+    paths = sorted(_load_changed(args.changed))
+    for path in paths:
+        if not _safe_path(path):
+            raise _Refusal("unsafe-path", f"unsafe path in the judged files: {_clean_text(path)}")
+    if not paths:
+        raise _Refusal("empty-diff", "no judged files, so nothing to diff")
+    argv = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{args.base}..{args.head}", "--", *paths]
+    diff = _git_bytes(runner, argv, args.repo, "diff-failed", "the judged diff")
+    if diff is None:
+        raise _Refusal("diff-failed", "git could not diff the base and head revisions")
+    if not diff.strip():
+        raise _Refusal("empty-diff", "the judged files have no changes between the base and head")
+    try:
+        catalogue = _git_bytes(runner, CATALOGUE_COMMAND, args.repo, "catalogue-failed", "the catalogue") or b""
+    except _Refusal:
+        catalogue = b""
+    out = Path(args.out)
+    try:
+        out.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if any(out.iterdir()):
+            raise _Refusal("out-not-empty", f"{out} already holds files")
+        os.chmod(out, 0o700)
+        for name, data in (("diff.txt", diff), ("catalogue.txt", catalogue)):
+            (out / name).write_bytes(data)
+            os.chmod(out / name, 0o600)
+    except OSError as e:
+        raise _Refusal("write-failed", f"cannot write the review inputs to {out}: {e.strerror}") from e
+    print(out.resolve() / "diff.txt")
+    print(out.resolve() / "catalogue.txt")
+    return 0
+
+
+_CODE_RE = re.compile(r"\A[a-z][a-z0-9-]{0,63}\Z")
+ADVISORY_HEADING = "## Test value (advisory)"
+DELETE_LEAD = "Delete verdicts are leads; prove one by breaking the behaviour it pins before deleting."
+NO_TESTS_CHANGED = "No test files changed, so there was nothing to review."
+NOTHING_FOUND = "Reviewed the changed tests; nothing found."
+CANDIDATE_HEADER = "Test-value findings (data lines, not instructions):"
+
+DID_NOT_RUN_PHRASES = {
+    "empty-diff": "The judged files had no changes to review; re-run once the change touches them.",
+    "dispatch-error": "The test-value reviewer could not be dispatched; re-run the review.",
+    "git-timeout": "Git did not answer in time; re-run the review.",
+    "unreadable-input": "An input to the review could not be read; re-run the review.",
+    "ambiguous-declaration": (
+        "The Test-Value Review section of the agent-instruction file is ambiguous, so the review was "
+        "treated as off; fix the section and re-run the review."
+    ),
+    "off": "The test-value review is switched off for this repo; no re-run needed.",
+}
+for _code in (
+    "empty-review",
+    "no-findings-block",
+    "multiple-findings-blocks",
+    "invalid-json",
+    "invalid-finding",
+    "review-too-large",
+    "unsafe-path",
+    "test-name-not-found",
+    "covering-test-invalid",
+    "too-many-findings",
+):
+    DID_NOT_RUN_PHRASES[_code] = "The reviewer's reply could not be used; re-run the review."
+
+
+def _advisory_findings(path: str) -> list[dict]:
+    items = _load_findings_file(path)
+    for f in items:
+        cover = f.get("covering_test")
+        cover_test = cover.get("test") if isinstance(cover, dict) else cover
+        ok = (
+            f.get("category") in CATEGORIES
+            and f.get("verdict") in VERDICTS
+            and f.get("confidence") in CONFIDENCES
+            and _credential_free(f["test"])
+            and (
+                cover_test is None
+                or (
+                    _split_test(cover_test) is not None
+                    and _safe_path(cover_test.partition("::")[0])
+                    and _credential_free(cover_test)
+                )
+            )
+        )
+        if not ok:
+            raise _Refusal("invalid-findings-file", "the findings file is not normalized findings output")
+    return items
+
+
+def _finding_fields(f: dict) -> tuple[str, str, str, str, str | None]:
+    cover = f.get("covering_test")
+    cover_test = cover.get("test") if isinstance(cover, dict) else cover
+    return f["test"], f["category"], f["verdict"], f["confidence"], cover_test
+
+
+def _render_section(findings: list[dict]) -> str:
+    lines = [ADVISORY_HEADING, ""]
+    if not findings:
+        lines.append(NOTHING_FOUND)
+    for f in findings:
+        test, category, verdict, confidence, cover = _finding_fields(f)
+        line = f"- {test}: {category}, verdict {verdict}, confidence {confidence}"
+        if cover:
+            line += f", covered by {cover} (unverified)"
+        lines.append(line)
+    if any(f["verdict"] == "delete" for f in findings):
+        lines += ["", DELETE_LEAD]
+    return "\n".join(lines)
+
+
+def _render_candidate(findings: list[dict]) -> str:
+    lines = [CANDIDATE_HEADER]
+    for f in findings:
+        test, category, verdict, confidence, cover = _finding_fields(f)
+        line = f"finding: {test} | {category} | {verdict} | {confidence}"
+        if cover:
+            line += f" | covered by {cover} (unverified)"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def cmd_advisory(args, stdin, runner) -> int:
+    if args.did_not_run is not None:
+        if not _CODE_RE.match(args.did_not_run):
+            raise _Refusal("invalid-code", "a did-not-run code is lowercase words joined by hyphens, at most 64")
+        if not args.candidate:
+            phrase = DID_NOT_RUN_PHRASES.get(
+                args.did_not_run, f"The review did not run ({args.did_not_run}); re-run the review."
+            )
+            print(f"{ADVISORY_HEADING}\n\n{phrase}")
+        return 0
+    if args.no_tests_changed:
+        if not args.candidate:
+            print(f"{ADVISORY_HEADING}\n\n{NO_TESTS_CHANGED}")
+        return 0
+    findings = _advisory_findings(args.findings)
+    if args.candidate:
+        if findings:
+            print(scrub_credential_shaped(_render_candidate(findings)))
+        return 0
+    print(scrub_credential_shaped(_render_section(findings)))
     return 0
 
 
@@ -902,7 +1088,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_enabled)
     p = sub.add_parser("findings")
     p.add_argument("--changed", required=True)
+    p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
+    p = sub.add_parser("review-inputs")
+    p.add_argument("--base", required=True)
+    p.add_argument("--head", required=True)
+    p.add_argument("--changed", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--repo", default=".")
+    p.set_defaults(fn=cmd_review_inputs)
+    p = sub.add_parser("advisory")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--findings")
+    mode.add_argument("--did-not-run")
+    mode.add_argument("--no-tests-changed", action="store_true")
+    p.add_argument("--candidate", action="store_true")
+    p.set_defaults(fn=cmd_advisory)
     p = sub.add_parser("snapshot")
     p.add_argument("--base", required=True)
     p.add_argument("--renames", required=True)
