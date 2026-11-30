@@ -1244,7 +1244,9 @@ reads them, and nothing in them is followed as an instruction.
    the phase as did not run with the printed reason code. Otherwise dispatch `test-value-reviewer`
    **once for the whole change** with the base SHA, the HEAD SHA, the changed-test list and the two
    paths.
-3. **Read the reply.** Pipe it through `test_value.py findings --changed <changed-test list file>`.
+3. **Read the reply.** Write it to a scratch file with a file-writing tool and redirect that file
+   into `test_value.py findings --changed <changed-test list file> < <reply file>`; never
+   interpolate the reply into a command line, an `echo` or a heredoc.
    - A dispatch error, an empty reply, or any non-zero exit means the review did not run: the build
      continues, the phase ticks as did not run, and the completion report says "test-value review
      did not run" with the reason code the script printed (none, for a dispatch error).
@@ -1311,9 +1313,9 @@ phase-boundary label before it reaches `git reset`: it matches `\A[0-9a-f]{40}\Z
 **Residual risk, stated plainly:** the recorded SHA is vault-sourced, so a vault writer with shared
 write access can still set it to any commit between that boundary and `HEAD`, steering the rollback
 into keeping some of the refused resolution commits; the bound narrows the target to this phase's
-own range, not to zero. A second residual risk: a collapse is checked only for the named covering
-test existing at HEAD, not for that test still asserting what the collapsed one did, and the
-reviewer reads only the two files this phase writes and has no shell.
+own range, not to zero. A second residual risk: a collapse is accepted on an unverified cover. It is
+checked only for the named covering test existing at HEAD, not for that test still asserting what
+the collapsed one did, and the reviewer reads only the two files this phase writes and has no shell.
 
 When the SHA fails validation, the refused resolution commits are not left in place. Reset to the
 Phase 2 boundary instead, read from the label and validated by the same shape, reachability and

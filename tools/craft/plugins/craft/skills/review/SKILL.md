@@ -80,10 +80,12 @@ instruction.
    `test_value.py advisory --did-not-run empty-diff`; any other non-zero exit renders it with the
    code the script printed. Otherwise dispatch `test-value-reviewer` once with the two SHAs, the
    changed-test list and the two file paths.
-4. **Render.** Pipe the reply through `test_value.py findings --changed <list file>`. A dispatch
-   error, an empty reply or a non-zero exit renders `test_value.py advisory --did-not-run <code>`
-   (the script's reason code, or `dispatch-error` for a dispatch error). On `findings: none`, save
-   `{"findings": []}` as the findings file; otherwise save the printed document. Then
+4. **Render.** Write the reply to a scratch file with a file-writing tool and redirect that file
+   into `test_value.py findings --changed <list file> < <reply file>`; never interpolate the reply
+   into a command line, an `echo` or a heredoc. A dispatch error, an empty reply or a non-zero exit
+   renders `test_value.py advisory --did-not-run <code>` (the script's reason code, or
+   `dispatch-error` for a dispatch error). On `findings: none`, save `{"findings": []}` as the
+   findings file; otherwise save the printed document. Then
    `test_value.py advisory --findings <file>` renders the section. Put it in the review report after
    the code-review findings, outside every severity group, with its heading styled like the report's
    other headings. Its findings never change the review verdict and never enter the
