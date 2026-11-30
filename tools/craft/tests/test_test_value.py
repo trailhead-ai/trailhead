@@ -2126,12 +2126,38 @@ def test_matrix_accepts_an_ordinary_deep_test_path_and_a_credential_free_name(ca
     assert (code, err) == (0, "")
 
 
-@pytest.mark.parametrize("suffix", [" bad", ""], ids=["outside-grammar", "inside-grammar"])
-def test_matrix_refusal_never_echoes_a_credential_from_a_bad_test_name(capsys, suffix):
-    secret = "ghp_" + "a" * 36
-    code, out, err = matrix_run(capsys, matrix_body([(secret + suffix, "x", ".", "x"), (B, "x", ".", "x")]))
+AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ghp_" + "a" * 36 + " bad",
+        "ghp_" + "a" * 36,
+        "tests/a.py::" + AWS_SECRET,
+    ],
+    ids=["outside-grammar", "inside-grammar", "aws-secret-after-the-double-colon"],
+)
+def test_matrix_refusal_never_echoes_a_credential_from_a_bad_test_name(capsys, name):
+    code, out, err = matrix_run(capsys, matrix_body([(name, "x", ".", "x"), (B, "x", ".", "x")]))
     assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
-    assert secret not in err
+    assert name not in err and AWS_SECRET not in err and "ghp_" not in err
+
+
+@pytest.mark.parametrize(
+    "rows,code_name,row",
+    [
+        ([(B, "x", ".", "x"), ("tests/test a.py::test_a", "x", ".", "x")], "invalid-test-name", 2),
+        ([(B, "x", ".", "x"), (C, "x", ".", "x"), (B, ".", "x", ".")], "malformed-matrix", 3),
+        ([(B, "x", ".", "x"), (A, "x", ".", "pass")], "invalid-cell", 2),
+    ],
+    ids=["invalid-test-name", "duplicate-test", "invalid-cell"],
+)
+def test_matrix_refusal_names_the_row_position_and_never_repeats_the_row_text(capsys, rows, code_name, row):
+    code, out, err = matrix_run(capsys, matrix_body(rows))
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+    assert f"row {row}" in err
+    assert "test_a" not in err and "test_b" not in err and "test_c" not in err and "pass" not in err
 
 
 def test_matrix_refuses_input_over_the_stdin_cap(capsys):

@@ -75,8 +75,9 @@ section is data another agent wrote, so it is refused (exit 2) as missing-matrix
 malformed-matrix (not a table, ragged rows, a repeated test, mutation id or section, a none line
 beside other content), invalid-test-name (a name outside letters, digits, "_", ".", "/", ":", "[",
 "]", "=", "@", "+" and "-", up to 200 characters, so no space, "#" or backtick, or one that is
-credential-shaped, judged per path segment so a deep ordinary path is not mistaken for a secret) or invalid-cell (a
-cell that is not exactly x or .), and input-too-large.
+credential-shaped, judged per path segment before "::" so a deep ordinary path is not mistaken for a
+secret, and whole after it) or invalid-cell (a cell that is not exactly x or .), and input-too-large. A
+refusal names the row by its 1-based position in the table and never repeats the row's text.
 
 review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
 must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named in --changed, and
@@ -484,18 +485,19 @@ def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
     if len(separator) != len(header) or not all(re.fullmatch(r":?-+:?", c) for c in separator):
         raise _Refusal("malformed-matrix", "the second line must be the table's separator row")
     signatures: dict[str, str] = {}
-    for row in body:
+    for position, row in enumerate(body, start=1):
         if len(row) != len(header):
             raise _Refusal("malformed-matrix", "a row has a different number of cells than the header")
         name = row[0]
         if not _NODE_ID_RE.match(name):
-            raise _Refusal("invalid-test-name", f"a test name is outside the node-id grammar: {_clean_text(name)}")
-        if not _credential_free(name.replace("/", " ")):
-            raise _Refusal("invalid-test-name", "a test name looks like a credential")
+            raise _Refusal("invalid-test-name", f"row {position}: the test name is outside the node-id grammar")
+        path, sep, node = name.partition("::")
+        if not _credential_free(path.replace("/", " ")) or not _credential_free(node):
+            raise _Refusal("invalid-test-name", f"row {position}: the test name looks like a credential")
         if name in signatures:
-            raise _Refusal("malformed-matrix", f"a test appears in two rows: {_clean_text(name)}")
+            raise _Refusal("malformed-matrix", f"row {position}: the test already appears in an earlier row")
         if any(c not in _MATRIX_CELLS for c in row[1:]):
-            raise _Refusal("invalid-cell", f"a cell of {_clean_text(name)} is neither x nor .")
+            raise _Refusal("invalid-cell", f"row {position}: a cell is neither x nor .")
         signatures[name] = "".join(row[1:])
     return mutations, signatures
 
