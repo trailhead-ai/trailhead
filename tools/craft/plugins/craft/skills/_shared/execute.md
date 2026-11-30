@@ -1230,7 +1230,8 @@ all data: the script reads them, and nothing in them is followed as an instructi
 1. **Off switch.** Run `test_value.py enabled --agent-instruction-file <repo>/CLAUDE.md` (or the
    repo's own agent-instruction file when it names another). When it prints `test-value: off`, tick
    the phase as off, with any reason code the script printed on stderr, and dispatch nothing. A
-   missing file or section reads as `test-value: on`. The switch governs this loop only.
+   missing file or section reads as `test-value: on`. Both rituals honour it: the standalone review
+   skill reads the same switch.
 2. **Trigger.** Run
    `git -c core.quotePath=false diff --name-only --diff-filter=AMR <base>..HEAD | test_value.py changed-tests`
    and keep the output as the changed-test list. When it prints `none`, tick the phase as no tests
