@@ -34,7 +34,9 @@ the anchor is not on the list, or a REF is malformed, starts with a dash or name
 `same-entry`, `cycle` (the stored dependencies form one; `"cycle": [REF...]` in cycle order, from the member
 the supplied order lists first) and `unconfigured-vault` (the vault is malformed or not configured). A value that
 is malformed or starts with a dash is refused before lore is asked anything. A request that does not follow the
-grammar is a usage error: `docket: <message>` on stderr, exit 2, no document. An unreadable stored list is the
+grammar, or one that gives `preview` an option it does not have, is refused with `{"outcome": "refused",
+"reason": "usage"}` and exit 2: the same fixed document whatever the request said (nothing of it is echoed), and
+`docket: <message>` on stderr for a person. An unreadable stored list is the
 usual `docket: <message>` on stderr, exit 1.
 """
 from __future__ import annotations
@@ -46,7 +48,7 @@ import sys
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, NamedTuple, Sequence
+from typing import Any, Callable, NamedTuple, NoReturn, Sequence
 
 from docket import changes, ranking
 from docket.errors import DocketError
@@ -72,6 +74,12 @@ class _Refusal(Exception):
 
 class _Usage(Exception):
     pass
+
+
+def _print_usage(message: str) -> int:
+    print(f"docket: {message}", file=sys.stderr)
+    print(json.dumps(_Refusal("usage").doc, indent=2))
+    return 2
 
 
 class _Request(NamedTuple):
@@ -169,8 +177,22 @@ def make_command(runner: Runner = default_runner, lookup_clock: Callable[[], flo
     vault_runner = _timed_runner(VAULT_TIMEOUT_SECONDS) if runner is default_runner else runner
 
     def add(parser: argparse.ArgumentParser) -> None:
-        parser.add_argument("words", nargs="+", metavar="WORD",
+        parser.add_argument("words", nargs="*", metavar="WORD",
                             help="<vault> top <REF> order <REF>... (or before|after <ANCHOR-REF> <REF> ...); after --")
+
+        def usage_error(message: str) -> NoReturn:
+            raise SystemExit(_print_usage(message))
+
+        parser.error = usage_error  # type: ignore[method-assign]
+        parse_known = parser.parse_known_args
+
+        def parse_strict(args: Any = None, namespace: Any = None) -> Any:
+            parsed, extras = parse_known(args, namespace)
+            if extras:
+                parser.error(f"unrecognized arguments: {' '.join(extras)}")
+            return parsed, extras
+
+        parser.parse_known_args = parse_strict  # type: ignore[method-assign]
 
     def run(args: argparse.Namespace) -> int:
         started = lookup_clock()
@@ -188,11 +210,10 @@ def make_command(runner: Runner = default_runner, lookup_clock: Callable[[], flo
                 raise _Refusal("unconfigured-vault")
             doc = _preview(req, Store(vaults.default_path), lookup_runner, lookup_clock,
                            lookup_workers, lookup_cap, lookup_budget, started)
+        except _Usage as usage:
+            return _print_usage(str(usage))
         except _Refusal as refusal:
             doc = refusal.doc
-        except _Usage as usage:
-            print(f"docket: {usage}", file=sys.stderr)
-            return 2
         print(json.dumps(doc, indent=2))
         return 2 if doc["outcome"] == "refused" else 0
 

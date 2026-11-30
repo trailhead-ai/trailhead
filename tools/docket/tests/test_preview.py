@@ -401,21 +401,37 @@ class TestRefusals:
         assert (code, doc) == (2, {"outcome": "refused", "reason": reason})
         assert env.fake.calls == []
 
+    USAGE = {"outcome": "refused", "reason": "usage"}
+
     @pytest.mark.parametrize("argv", [
+        [],
         ["proj"],
         ["proj", "top", ref(C)],
         ["proj", "top", ref(C), "order"],
         ["proj", "sideways", ref(C), "order", ref(A)],
         ["proj", "before", ref(A), "order", ref(A)],
         ["proj", "top", ref(C), "then", ref(A)],
+        ["zzvault", "sideways", "task/zzref", "x" * 5000],
+        ["zzvault", "top", "task/zzref", "then", "x" * 5000],
+        ["x" * 5000],
     ])
-    def test_a_request_that_does_not_follow_the_grammar_is_a_usage_error_with_no_result_document(
-        self, env, rig, argv
-    ):
+    def test_a_request_that_does_not_follow_the_grammar_is_refused_with_the_usage_document(self, env, rig, argv):
         rig([A, B, C])
         code, doc, err = env.run("preview", "--", *argv)
-        assert code == 2 and doc is None
+        assert (code, doc) == (2, self.USAGE)
         assert err.startswith("docket: ")
+        assert env.fake.calls == []
+
+    def test_an_unknown_option_before_the_separator_is_refused_with_the_usage_document(self, env, rig, capsys):
+        rig([A, B, C])
+        from docket import cli
+
+        capsys.readouterr()
+        with pytest.raises(SystemExit) as exit_:
+            cli.main(["preview", "--bogus", "--", "proj", "top", ref(C), "order", ref(A)])
+        captured = capsys.readouterr()
+        assert (exit_.value.code, json.loads(captured.out)) == (2, self.USAGE)
+        assert captured.err.startswith("docket: ")
         assert env.fake.calls == []
 
 
