@@ -628,6 +628,14 @@ def _cmd_remove_group_cli(
         )
         return
 
+    root = ws_dir.parent
+    if root.is_dir() and not os.access(root, os.W_OK | os.X_OK):
+        _die(
+            f"camp remove: cannot remove workspace {slug!r}: {root} is not writable from here, "
+            f"and removal deletes the workspace and its task-wrapper record from it. "
+            f"Nothing was changed; run camp remove outside the sandbox"
+        )
+
     from ..launch.naming import workspace_session_name
 
     session = workspace_session_name(group_name, slug)

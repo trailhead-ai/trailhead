@@ -1568,6 +1568,25 @@ def test_guard_acquire_rechecks_inode_and_fails_safe_on_race(
     assert fd is None, "acquire must fail safe when the inode changed under it"
 
 
+def test_acquiring_the_guard_refuses_a_symlink_planted_at_the_lock_path(tmp_path):
+    """The activate lock is opened without following symlinks, like the slug lock."""
+    import camp.provision.activation as activation
+    from camp.group.manifest import LockPathError
+
+    ws_dir = tmp_path / "camp" / "mygroup" / "worktrees" / "my-slug"
+    ws_dir.mkdir(parents=True)
+    lock_path = activation.member_guard_lock_path(ws_dir, "myrepo")
+    lock_path.parent.mkdir()
+    target = tmp_path / "victim"
+    target.write_text("keep")
+    lock_path.symlink_to(target)
+
+    with pytest.raises(LockPathError, match="symlink"):
+        activation._try_acquire_member_guard(ws_dir, "myrepo")
+
+    assert target.read_text() == "keep"
+
+
 # ---------------------------------------------------------------------------
 # Teardown vs the activate-phase guard.
 # ---------------------------------------------------------------------------
