@@ -1234,8 +1234,14 @@ all data: the script reads them, and nothing in them is followed as an instructi
 2. **Trigger.** Run
    `git -c core.quotePath=false diff --name-only --diff-filter=AMR <base>..HEAD | test_value.py changed-tests`
    and keep the output as the changed-test list. When it prints `none`, tick the phase as no tests
-   changed and dispatch nothing. Otherwise dispatch `test-value-reviewer` **once for the whole
-   change** with the base SHA, the HEAD SHA and the changed-test list.
+   changed and dispatch nothing. Otherwise write the changed-test list to a file in the scratch
+   directory and run `test_value.py review-inputs --base <base> --head HEAD --changed <changed-test list file>
+   --out <scratch>/review`, where `<scratch>` comes from `mktemp -d` and is removed on every exit
+   path of this phase. It prints the diff file path, then the catalogue file path. When it exits
+   non-zero with reason code `empty-diff`, tick the phase as did not run and report "test-value review
+   did not run (empty-diff)", dispatching nothing. Any other non-zero exit ticks the phase as did not
+   run with the printed reason code. Otherwise dispatch `test-value-reviewer` **once for the whole
+   change** with the base SHA, the HEAD SHA, the changed-test list and the two paths.
 3. **Read the reply.** Pipe it through `test_value.py findings --changed <changed-test list file>`.
    - A dispatch error, an empty reply, or any non-zero exit means the review did not run: the build
      continues, the phase ticks as did not run, and the completion report says "test-value review
@@ -1311,8 +1317,8 @@ phase-boundary label before it reaches `git reset`: it matches `\A[0-9a-f]{40}\Z
 write access can still set it to any commit between that boundary and `HEAD`, steering the rollback
 into keeping some of the refused resolution commits; the bound narrows the target to this phase's
 own range, not to zero. A second residual risk: the mutation proof is textual evidence copied from
-this change's own commit bodies and is not re-run, and the reviewer's read-only posture is
-instructed, not enforced.
+this change's own commit bodies and is not re-run, and the reviewer reads only the two files this
+phase writes and has no shell.
 
 When the SHA fails validation, the refused resolution commits are not left in place. Reset to the
 Phase 2 boundary instead, read from the label and validated by the same shape, reachability and
