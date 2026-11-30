@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 import time
 import threading
@@ -47,6 +48,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, NamedTuple, Sequence
 
 from docket import changes, ranking
+from docket.errors import DocketError
 from docket.report import _timed_runner, ref_text
 from docket.statuses import LOOKUP_CAP, Lookup, lookup
 from docket.store import Runner, Store, default_runner
@@ -173,7 +175,12 @@ def make_command(runner: Runner = default_runner, lookup_clock: Callable[[], flo
         started = lookup_clock()
         try:
             req = _parse(args.words)
-            vaults = configured_vaults(vault_runner)
+            try:
+                vaults = configured_vaults(vault_runner)
+            except subprocess.TimeoutExpired:
+                raise DocketError(f"cannot list vaults: lore did not answer within {VAULT_TIMEOUT_SECONDS:g} s") from None
+            except OSError as exc:
+                raise DocketError(f"cannot list vaults: {exc}") from None
             if req.vault not in vaults.names:
                 raise _Refusal("unconfigured-vault")
             doc = _preview(req, Store(vaults.default_path), lookup_runner, lookup_clock,

@@ -12,6 +12,7 @@ any chain, and `out_of_order` says whether an entry sits above one of them.
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -193,6 +194,22 @@ class TestLookupLimits:
         assert (code, doc.get("outcome")) == (0, "previewed"), doc
         assert r.records.shows == []
         assert doc["carried"] == [ref(A)]
+
+
+class TestVaultListingFailure:
+    @pytest.mark.parametrize("failure", [
+        subprocess.TimeoutExpired(["lore", "vault", "ls", "--json"], 1.0),
+        FileNotFoundError("lore"),
+    ], ids=["timeout", "lore-missing"])
+    def test_a_vault_listing_that_times_out_or_cannot_run_is_a_clean_error_with_no_document(
+            self, env, monkeypatch, failure):
+        def failing(argv):
+            raise failure
+
+        install(monkeypatch, {"preview": preview.make_command(failing)})
+        code, doc, err = env.run("preview", "--", DEFAULT, "top", ref(A), "order", ref(A))
+        assert (code, doc) == (1, None)
+        assert err.startswith("docket: ") and "Traceback" not in err
 
 
 class TestTheSuppliedOrderWins:
