@@ -41,6 +41,10 @@ DOCKET_FIXTURE = json.loads(
     (Path(__file__).resolve().parents[2] / "tools/docket/tests/fixtures/gateway-docket-workspaces.json").read_text()
 )
 
+WORKSPACE_FIXTURE = json.loads(
+    (Path(__file__).resolve().parents[2] / "tools/docket/tests/fixtures/gateway-workspace-create.json").read_text()
+)
+
 SANDBOX_LINE = "outpost-gateway is running inside the sandbox; run it on its own, not piped or chained"
 
 
@@ -1428,6 +1432,128 @@ class TestDocketWorkspaces:
         assert (rc, out) == (2, "")
         assert err == f"outpost-gateway: Outpost is unreachable at 127.0.0.1:{silent.port}; is it running?\n"
         assert elapsed < 5.0
+
+
+class TestWorkspaceNew:
+    ARGV = ("workspace", "new", "--group", "grp-a", "--slug", "fresh")
+    REFUSALS = ("invalid_request", "group_outside_account", "workspace_cap_reached", "setup_not_confined")
+    SETUP_FAILURES = ("camp_new_failed", "camp_new_timed_out")
+
+    @pytest.mark.parametrize("shape", ["created", "existing"])
+    def test_prints_the_path_outpost_answered_with_and_exits_zero(self, shape, cli):
+        answer = WORKSPACE_FIXTURE[shape]
+        with StubOutpost(workspace_reply=(answer["status"], answer["body"])) as stub:
+            rc, out, err = cli(stub.port, *self.ARGV)
+        assert (rc, err) == (0, "")
+        assert json.loads(out) == answer["body"]
+
+    def test_posts_the_group_and_slug_with_the_bearer_token_the_stub_issued(self, cli):
+        answer = WORKSPACE_FIXTURE["created"]
+        with StubOutpost(token="a-different-token", workspace_reply=(answer["status"], answer["body"])) as stub:
+            cli(stub.port, *self.ARGV)
+            asked = [q for q in stub.requests if q.path == WORKSPACE_FIXTURE["request"]["path"]]
+        assert [(q.method, q.headers["authorization"], json.loads(q.body)) for q in asked] == [
+            (WORKSPACE_FIXTURE["request"]["method"], "Bearer a-different-token", WORKSPACE_FIXTURE["request"]["body"])
+        ]
+
+    @pytest.mark.parametrize("shape", REFUSALS)
+    def test_a_refusal_prints_its_reason_and_message_and_exits_nonzero(self, shape, cli):
+        answer = WORKSPACE_FIXTURE[shape]
+        with StubOutpost(workspace_reply=(answer["status"], answer["body"])) as stub:
+            rc, out, err = cli(stub.port, *self.ARGV)
+        assert (rc, out) == (2, "")
+        assert err == f"outpost-gateway: {answer['body']['reason']}: {answer['body']['message']}\n"
+
+    @pytest.mark.parametrize("shape", SETUP_FAILURES)
+    def test_a_setup_failure_names_where_the_workspace_folder_is_when_it_exists(self, shape, cli):
+        answer = WORKSPACE_FIXTURE[shape]
+        body = answer["body"]
+        with StubOutpost(workspace_reply=(answer["status"], body)) as stub:
+            rc, out, err = cli(stub.port, *self.ARGV)
+        assert (rc, out) == (2, "")
+        assert err.startswith(f"outpost-gateway: {body['reason']}: {body['message']}")
+        assert (f"path: {body['path']}" in err) == body["workspace_exists"]
+
+    def test_an_outpost_without_the_route_is_too_old_and_the_operator_is_given_camp_new(self, cli):
+        with StubOutpost() as stub:
+            rc, out, err = cli(stub.port, *self.ARGV)
+        assert (rc, out) == (2, "")
+        assert err == (
+            "outpost-gateway: this Outpost is too old to create workspaces; update it, "
+            "or run `! camp new fresh --group grp-a`\n"
+        )
+
+    @pytest.mark.parametrize(
+        ("group", "slug", "complaint"),
+        [
+            ("grp-a", "Fresh", "slug must be"),
+            ("grp-a", "-fresh", "slug must be"),
+            ("grp-a", "fresh-", "slug must be"),
+            ("grp-a", "a" * 64, "slug must be"),
+            ("grp-a", "fre sh", "slug must be"),
+            ("grp-a", "fresh\n", "slug must be"),
+            ("Grp", "fresh", "group must be"),
+            ("-grp", "fresh", "group must be"),
+            ("grp-", "fresh", "group must be"),
+            ("a" * 65, "fresh", "group must be"),
+            ("grp/../x", "fresh", "group must be"),
+        ],
+    )
+    def test_a_slug_or_group_outside_outposts_rules_is_refused_before_any_request(self, group, slug, complaint, cli):
+        with StubOutpost(workspace_reply=(200, WORKSPACE_FIXTURE["created"]["body"])) as stub:
+            rc, out, err = cli(stub.port, "workspace", "new", f"--group={group}", f"--slug={slug}")
+            assert stub.requests == []
+        assert (rc, out) == (2, "")
+        assert err.startswith(f"outpost-gateway: {complaint}")
+        assert len(err.splitlines()) == 1
+
+    @pytest.mark.parametrize("group, slug", [("a", "b"), ("a" * 64, "z" * 63), ("g1-x", "0-9")])
+    def test_the_longest_and_shortest_names_outpost_accepts_are_sent(self, group, slug, cli):
+        with StubOutpost(workspace_reply=(200, WORKSPACE_FIXTURE["created"]["body"])) as stub:
+            rc, _, err = cli(stub.port, "workspace", "new", "--group", group, "--slug", slug)
+            sent = [json.loads(q.body) for q in stub.requests if q.path == "/gateway/workspaces"]
+        assert (rc, err) == (0, "")
+        assert sent == [{"group": group, "slug": slug}]
+
+    def test_a_session_with_no_gateway_credential_is_told_the_command_runs_only_inside_a_workspace(self, unregistered):
+        refusal = {"reason": "not_in_workspace", "message": "The process was not started in a camp workspace."}
+        with StubOutpost(register_reply=(422, refusal), workspace_reply=(200, WORKSPACE_FIXTURE["created"]["body"])) as stub:
+            rc, out, err = unregistered(stub.port, *self.ARGV)
+            assert [q for q in stub.requests if q.path == "/gateway/workspaces"] == []
+        assert (rc, out) == (2, "")
+        assert err == "outpost-gateway: workspace new runs only inside a camp workspace; this session is not in one\n"
+
+    @pytest.mark.parametrize("reply", ["<<not json>>", "[1, 2]", {"created": True}, {"path": "", "created": True}, {"path": "/x", "created": "yes"}])
+    def test_a_reply_of_the_wrong_shape_is_reported_as_unreadable(self, reply, cli):
+        with StubOutpost(workspace_reply=(200, reply)) as stub:
+            rc, out, err = cli(stub.port, *self.ARGV)
+        assert (rc, out) == (2, "")
+        assert err == f"outpost-gateway: {command.CANNOT_READ}\n"
+
+    def test_waits_for_setup_longer_than_outposts_own_create_timeout(self, cli, monkeypatch):
+        seen = []
+        real = command.outpost_http.request
+
+        def spy(method, path, **kwargs):
+            seen.append((path, kwargs.get("timeout")))
+            return real(method, path, **kwargs)
+
+        monkeypatch.setattr(command.outpost_http, "request", spy)
+        answer = WORKSPACE_FIXTURE["created"]
+        with StubOutpost(workspace_reply=(answer["status"], answer["body"])) as stub:
+            cli(stub.port, *self.ARGV)
+        (timeout,) = [t for p, t in seen if p == "/gateway/workspaces"]
+        assert timeout > 300
+
+    def test_an_outpost_that_does_not_answer_in_time_is_reported_with_where_to_look(self, cli, monkeypatch):
+        monkeypatch.setattr(command, "WORKSPACE_NEW_TIMEOUT_SECONDS", 0.5)
+        with StubOutpost(workspace_reply=(200, WORKSPACE_FIXTURE["created"]["body"]), workspace_delay=30) as stub:
+            rc, out, err = cli(stub.port, *self.ARGV)
+        assert (rc, out) == (2, "")
+        assert err == (
+            "outpost-gateway: Outpost did not answer in time; the workspace may still be being created, "
+            "so check with `docket` before running `! camp new fresh --group grp-a`\n"
+        )
 
 
 class SilentOutpost:

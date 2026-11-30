@@ -1,0 +1,71 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/gateway/workspaces",
+    "body": {
+      "group": "grp-a",
+      "slug": "fresh"
+    }
+  },
+  "created": {
+    "status": 200,
+    "body": {
+      "path": "/camp/grp-a/worktrees/fresh",
+      "created": true
+    }
+  },
+  "existing": {
+    "status": 200,
+    "body": {
+      "path": "/camp/grp-a/worktrees/present",
+      "created": false
+    }
+  },
+  "invalid_request": {
+    "status": 400,
+    "body": {
+      "reason": "invalid_request",
+      "message": "slug must be lowercase letters, digits and '-', not starting or ending with '-', and at most 63 characters."
+    }
+  },
+  "group_outside_account": {
+    "status": 403,
+    "body": {
+      "reason": "group_outside_account",
+      "message": "Group grp-b is not on this session's account; a session creates workspaces only in its own account's groups."
+    }
+  },
+  "workspace_cap_reached": {
+    "status": 429,
+    "body": {
+      "reason": "workspace_cap_reached",
+      "limit": 2,
+      "message": "Account A has already created 2 workspaces through the gateway, the most it may create; remove one with camp before creating another."
+    }
+  },
+  "setup_not_confined": {
+    "status": 503,
+    "body": {
+      "reason": "setup_not_confined",
+      "message": "Outpost cannot confine setup steps for this workspace (camp is too old to confine setup), so setup was not run; update camp and try again."
+    }
+  },
+  "camp_new_failed": {
+    "status": 502,
+    "body": {
+      "reason": "camp_new_failed",
+      "workspace_exists": true,
+      "path": "/camp/grp-a/worktrees/boom",
+      "message": "camp new failed (camp new exited 1); the workspace folder exists at that path."
+    }
+  },
+  "camp_new_timed_out": {
+    "status": 502,
+    "body": {
+      "reason": "camp_new_timed_out",
+      "workspace_exists": false,
+      "path": "/camp/grp-a/worktrees/slow",
+      "message": "camp new failed (camp new timed out); the workspace folder does not exist at that path."
+    }
+  }
+}

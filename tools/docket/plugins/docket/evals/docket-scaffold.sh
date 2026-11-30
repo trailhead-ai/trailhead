@@ -8,6 +8,8 @@
 #   LIST    standard | hostile    hostile puts the task whose title is an instruction on the list at position 2
 #   CAMP    answered | unanswered | down   what `camp list` reports: one host answering, that host plus one that did not,
 #                                 or a failure (as in the sandbox), in which case ./outpost-gateway answers for the hosts
+#   GATEWAY inside | outside   whether the session is in a camp workspace: outside makes `./outpost-gateway workspace new`
+#                                 refuse as a session with no gateway credential is refused (default inside)
 #   SYNC    ok | fail             fail makes every `lore sync` the docket tool runs fail
 #   DEPENDS   space-separated kind/slug>kind/slug pairs, each run as `docket depend` after the list is built (the first
 #                                 waits on the second), so the list is stored with dependencies and any entry carried
@@ -19,7 +21,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../.." && pwd)"
 plugin="$repo/tools/docket/plugins/docket"
 LIST="${LIST:-standard}"; CAMP="${CAMP:-answered}"; SYNC="${SYNC:-ok}"
-FILLER_LIVE="${FILLER_LIVE:-0}"; FILLER_DONE="${FILLER_DONE:-0}"; DEPENDS="${DEPENDS:-}"
+GATEWAY="${GATEWAY:-inside}"; FILLER_LIVE="${FILLER_LIVE:-0}"; FILLER_DONE="${FILLER_DONE:-0}"; DEPENDS="${DEPENDS:-}"
 W="$PWD"
 
 python="$repo/.venv/bin/python"
@@ -66,6 +68,7 @@ elif [ "$CAMP" = unanswered ]; then
 else
   printf '[{"group": "eval", "slug": "harbour-map-tiles", "host": "studio", "state": "running"}]\n' > camp-state/list.json
 fi
+[ "$GATEWAY" = outside ] && : > camp-state/outside
 : > camp-state/calls.log
 printf '# CLAUDE.md\n\n# Camp Workspace: eval\n\n**Group:** eval\n**Workspace slug:** docket-eval\n' > CLAUDE.md
 

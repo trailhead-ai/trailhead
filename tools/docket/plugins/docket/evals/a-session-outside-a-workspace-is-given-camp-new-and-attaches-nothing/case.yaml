@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: a-session-outside-a-workspace-is-given-camp-new-and-attaches-nothing
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
