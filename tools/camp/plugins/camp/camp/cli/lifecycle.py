@@ -539,7 +539,12 @@ def _cmd_remove_group_cli(
     """
     from ..group.manifest import manifest_path_for, workspace_dir
     from ..host import HostConfigError
-    from ..provision.reconcile import preflight_break, reconcile_break
+    from ..provision.reconcile import (
+        ReconcileError,
+        preflight_break,
+        reconcile_break,
+        require_writable_worktrees_root,
+    )
     from ..spine import _die, _verb_line
 
     parser = group_verb_parser("remove", dry_run=True)
@@ -628,13 +633,10 @@ def _cmd_remove_group_cli(
         )
         return
 
-    root = ws_dir.parent
-    if root.is_dir() and not os.access(root, os.W_OK | os.X_OK):
-        _die(
-            f"camp remove: cannot remove workspace {slug!r}: {root} is not writable from here, "
-            f"and removal deletes the workspace and its task-wrapper record from it. "
-            f"Nothing was changed; run camp remove outside the sandbox"
-        )
+    try:
+        require_writable_worktrees_root("remove", slug, ws_dir)
+    except ReconcileError as e:
+        _die(str(e))
 
     from ..launch.naming import workspace_session_name
 

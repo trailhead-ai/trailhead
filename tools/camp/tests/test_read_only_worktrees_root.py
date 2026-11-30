@@ -15,10 +15,13 @@ import contextlib
 import json
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from ._helpers import CLI_CAMP
 from .test_task_wrapper import Scenario
 
 pytestmark = pytest.mark.skipif(
@@ -213,3 +216,37 @@ def test_remove_still_tears_a_workspace_down_when_the_root_is_writable(sc):
     assert r.returncode == 0, r.stderr
     assert not ws.exists()
     assert not (root / "s1.task-wrapper.json").exists()
+
+
+def test_worktree_cleanup_refuses_before_changing_anything_when_the_root_is_read_only(sc):
+    root = _workspace_with_a_wrapper(sc)
+    ws = sc.ws_dir()
+    (manifest,) = sc.state.rglob("manifest.json")
+    manifest_bytes = manifest.read_bytes()
+    before = sorted(p.name for p in root.iterdir())
+
+    with read_only_root(root):
+        r = subprocess.run(
+            [sys.executable, str(CLI_CAMP), "worktree-cleanup", "--force"],
+            cwd=ws / "m1", capture_output=True, text=True, env=sc.base_env, timeout=120,
+        )
+
+    assert r.returncode != 0
+    assert str(root) in r.stderr
+    assert "outside the sandbox" in r.stderr
+    assert manifest.read_bytes() == manifest_bytes
+    assert ws.is_dir() and (ws / "m1").is_dir()
+    assert sorted(p.name for p in root.iterdir()) == before
+
+
+def test_worktree_cleanup_still_tears_a_workspace_down_when_the_root_is_writable(sc):
+    root = _workspace_with_a_wrapper(sc)
+    ws = sc.ws_dir()
+
+    r = subprocess.run(
+        [sys.executable, str(CLI_CAMP), "worktree-cleanup", "--force"],
+        cwd=ws / "m1", capture_output=True, text=True, env=sc.base_env, timeout=120,
+    )
+
+    assert r.returncode == 0, r.stderr
+    assert not ws.exists()

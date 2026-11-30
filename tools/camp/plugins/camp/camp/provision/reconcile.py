@@ -42,6 +42,7 @@ for a later reap if a run is still (rarely) live at teardown time.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -876,6 +877,23 @@ def preflight_break(
                 f"camp: dirty worktrees in slug {slug!r}: {', '.join(dirty)} "
                 "(pass force=True to discard changes)"
             )
+
+
+def require_writable_worktrees_root(verb: str, slug: str, ws_dir: Path) -> None:
+    """Refuse, before anything is changed, when the worktrees root cannot be written.
+
+    Teardown deletes the workspace and its task-wrapper record from the root, so a
+    read-only root (a sandboxed session may write only the root's lock folder)
+    would otherwise fail midway through, after the manifest was already removed.
+    A root that does not exist yet is left to the caller's own checks.
+    """
+    root = ws_dir.parent
+    if root.is_dir() and not os.access(root, os.W_OK | os.X_OK):
+        raise ReconcileError(
+            f"camp {verb}: cannot remove workspace {slug!r}: {root} is not writable from here, "
+            f"and removal deletes the workspace and its task-wrapper record from it. "
+            f"Nothing was changed; run camp {verb} outside the sandbox"
+        )
 
 
 def reconcile_break(
