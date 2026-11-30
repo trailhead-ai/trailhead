@@ -8,7 +8,8 @@ Every value after `--` is its own argument. The `order` is the list the caller i
 the entries of the vault's stored list (the same set, none twice), and the move is placed from that order, not the
 stored one, with the stored `depends_on` of each entry. The stored list is read without the docket lock and nothing
 is written or synced; lore is asked only for the vault list and for the status of the entries some entry waits on
-(a finished one holds nothing), the way `top` and `move` ask, under the same cap but a shorter time budget and per-lookup timeout, a few at a time.
+(a finished one holds nothing), the way `top` and `move` ask, under the same cap but a shorter time budget and
+per-lookup timeout, a few at a time.
 
 Time: Outpost ends a preview at 5 s. The clock starts when the command starts. The vault listing is cut at 1.0 s and
 the stored list is a local read. No lookup starts once 2.0 s have passed since the start, whatever the listing and the
@@ -178,7 +179,9 @@ def make_command(runner: Runner = default_runner, lookup_clock: Callable[[], flo
             try:
                 vaults = configured_vaults(vault_runner)
             except subprocess.TimeoutExpired:
-                raise DocketError(f"cannot list vaults: lore did not answer within {VAULT_TIMEOUT_SECONDS:g} s") from None
+                raise DocketError(
+                    f"cannot list vaults: lore did not answer within {VAULT_TIMEOUT_SECONDS:g} s"
+                ) from None
             except OSError as exc:
                 raise DocketError(f"cannot list vaults: {exc}") from None
             if req.vault not in vaults.names:

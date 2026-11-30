@@ -412,7 +412,7 @@ class TestRefusals:
     def test_a_request_that_does_not_follow_the_grammar_is_a_usage_error_with_no_result_document(
         self, env, rig, argv
     ):
-        r = rig([A, B, C])
+        rig([A, B, C])
         code, doc, err = env.run("preview", "--", *argv)
         assert code == 2 and doc is None
         assert err.startswith("docket: ")
