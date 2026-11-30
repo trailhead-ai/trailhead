@@ -1598,10 +1598,7 @@ def test_review_inputs_refuses_when_no_catalogue_working_directory_can_be_made(
 ):
     repo, base, head = review_repo
 
-    def no_space(*a, **k):
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(tv.tempfile, "mkdtemp", no_space)
+    monkeypatch.setattr(tv.tempfile, "tempdir", str(tmp_path / "missing"))
     runner = ReviewRunner()
     code, stdout, err, out = review_inputs(capsys, tmp_path, repo, base, head, runner=runner)
     assert (code, stdout, reason_codes(err), out.exists(), runner.catalogue_cwds) == (
@@ -2121,6 +2118,12 @@ def test_matrix_refuses_a_cell_that_is_neither_x_nor_dot(capsys, cell):
 def test_matrix_refuses_a_test_name_outside_the_node_id_grammar(capsys, name):
     code, out, err = matrix_run(capsys, matrix_body([(name, "x", ".", "x")]))
     assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
+
+
+def test_matrix_accepts_an_ordinary_deep_test_path_and_a_credential_free_name(capsys):
+    deep = "apps/api/src/modules/payments/handlers/tests/test_refund.py::test_refund_is_rejected"
+    code, out, err = matrix_run(capsys, matrix_body([(deep, "x", ".", "x"), (B, "x", ".", "x")]))
+    assert (code, err) == (0, "")
 
 
 @pytest.mark.parametrize("suffix", [" bad", ""], ids=["outside-grammar", "inside-grammar"])

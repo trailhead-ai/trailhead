@@ -74,7 +74,8 @@ line per row with no x (never grouped, even with another such row); with no grou
 section is data another agent wrote, so it is refused (exit 2) as missing-matrix (no section),
 malformed-matrix (not a table, ragged rows, a repeated test, mutation id or section, a none line
 beside other content), invalid-test-name (a name outside letters, digits, "_", ".", "/", ":", "[",
-"]", "=", "@", "+" and "-", up to 200 characters, so no space, "#" or backtick) or invalid-cell (a
+"]", "=", "@", "+" and "-", up to 200 characters, so no space, "#" or backtick, or one that is
+credential-shaped, judged per path segment so a deep ordinary path is not mistaken for a secret) or invalid-cell (a
 cell that is not exactly x or .), and input-too-large.
 
 review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
@@ -489,7 +490,7 @@ def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
         name = row[0]
         if not _NODE_ID_RE.match(name):
             raise _Refusal("invalid-test-name", f"a test name is outside the node-id grammar: {_clean_text(name)}")
-        if not _credential_free(name):
+        if not _credential_free(name.replace("/", " ")):
             raise _Refusal("invalid-test-name", "a test name looks like a credential")
         if name in signatures:
             raise _Refusal("malformed-matrix", f"a test appears in two rows: {_clean_text(name)}")
