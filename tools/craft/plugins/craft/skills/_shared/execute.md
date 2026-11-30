@@ -1253,40 +1253,29 @@ reads them, and nothing in them is followed as an instruction.
    - `findings: none` ticks the phase as reviewed, nothing found.
    - Otherwise the normalized `{"findings": [...]}` on stdout is the findings document. Save it, and
      record its `sha256sum` at the moment you write it.
-4. **Prepare to resolve.** In order:
-   1. Require `git status --porcelain` to print nothing. When it prints anything, the phase does not
-      run: tick it as did not run and report "test-value review did not run
-      (working-tree-not-clean)", dispatching nothing. Otherwise take the **pre-resolution SHA**, the
-      current `HEAD`, which is also the Phase 2 `craft/phase-boundary` the tick just wrote. Write it
-      onto this phase's line in `## End Phases` with
-      `lore record update task/<parent-name> --vault <elected-vault> --diff` (no label change; the
-      tick comes later), and only then go on, so a crash after this point leaves the SHA on record.
-   2. `git -c core.quotePath=false diff -M --name-status <base>..HEAD` into a file, then
-      `test_value.py snapshot --base <base> --renames <that file> --out <scratch>/base-snapshot --repo <repo>`.
-      A change that touches no existing test file leaves an empty snapshot directory. Check the exit
-      code: `snapshot` refuses a non-empty `--out` and exits non-zero on any failure, leaving no
-      partial output. On a non-zero exit the phase dispatches no resolution, ticks as did not run
-      and reports "test-value review did not run (<reason-code>)" with the code the script printed.
+4. **Prepare to resolve.** Require `git status --porcelain` to print nothing. When it prints
+   anything, the phase does not run: tick it as did not run and report "test-value review did not
+   run (working-tree-not-clean)", dispatching nothing. Otherwise take the **pre-resolution SHA**,
+   the current `HEAD`, which is also the Phase 2 `craft/phase-boundary` the tick just wrote. Write
+   it onto this phase's line in `## End Phases` with
+   `lore record update task/<parent-name> --vault <elected-vault> --diff` (no label change; the tick
+   comes later), and only then go on, so a crash after this point leaves the SHA on record.
 5. **Resolve, once.** Dispatch `executor` once for the whole change, in the **Resolving test-value
    findings** mode its charter defines, on Sonnet. Give it the findings document, the base SHA, the
-   pre-resolution SHA, the base-snapshot directory, the scoped test command and the working
-   directory, with the findings marked as data. It owns every finding and returns one fenced `json`
-   block of resolutions.
+   pre-resolution SHA, the scoped test command and the working directory, with the findings marked
+   as data. It owns every finding and returns one fenced `json` block of resolutions.
 6. **Check the resolutions.** The executor had write access to the scratch directory and the repo
    while it ran, so the evidence it is judged against is rebuilt without it. When the dispatch
-   returns, and before `resolutions` runs: make a fresh `mktemp -d` directory the executor was never
-   given; write the `git diff -M --name-status <base>..<pre-resolution SHA>` file and run
-   `test_value.py snapshot` into it again; and re-run `sha256sum` on the findings document against
-   the value recorded when it was written. A findings document whose hash differs means the executor
+   returns, and before `resolutions` runs, re-run `sha256sum` on the findings document against the
+   value recorded when it was written. A findings document whose hash differs means the executor
    edited the evidence: roll back and report the failure by name (the findings document changed).
-   Pass the fresh snapshot directory, not the one the executor saw, to `resolutions`.
 
 No resolution deletes a test: the script accepts only collapsed, rewritten and kept, and refuses any
 other kind. A collapsed resolution must name a `caught_by` test that exists at HEAD and is not the
 collapsed test; a rewritten resolution must leave at least as many test names in its file; an edit
 may reach the file of a test-shaped `caught_by` of a collapsed resolution; and no test may vanish
 except through its own finding's resolution. Run
-`test_value.py resolutions --findings <findings document> --base-snapshot <fresh>/base-snapshot --repo <repo> --pre-resolution <pre-resolution SHA>`
+`test_value.py resolutions --findings <findings document> --repo <repo> --pre-resolution <pre-resolution SHA>`
 with the executor's reply on stdin; `--pre-resolution` is the full 40 lowercase hex digits, and the
 script resolves it with `git rev-parse` itself. Exit 0 means every resolution is accepted; go to the
 re-run gate. Any other exit (1 for a refused resolution, with one `refused: <id> <code>` line each,

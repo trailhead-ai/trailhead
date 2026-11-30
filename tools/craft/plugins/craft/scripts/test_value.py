@@ -3,8 +3,8 @@
 
 The loop asks a reviewer agent to judge the tests a change adds or alters, then makes one
 executor dispatch to resolve each finding. This helper does everything in that flow that
-needs no judgement: it finds the changed tests, reads the reviewer's reply, snapshots the
-base versions of the judged files, and checks the resolution reply against evidence.
+needs no judgement: it finds the changed tests, reads the reviewer's reply, and checks the
+resolution reply against evidence.
 
 Usage:
     test_value.py enabled --agent-instruction-file <path>
@@ -12,9 +12,7 @@ Usage:
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
-    git diff -M --name-status base..HEAD > renames.txt
-    test_value.py snapshot --base <rev> --renames renames.txt --out <dir> [--repo <dir>]
-    test_value.py resolutions --findings <file> --base-snapshot <dir> \
+    test_value.py resolutions --findings <file> \
         --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
@@ -85,17 +83,6 @@ line. --candidate prints the one session-candidate body instead: a fixed header 
 per finding, nothing at all when there are no findings. A findings file that is not normalized
 output, or is truncated, is refused as invalid-findings-file.
 
-snapshot reads git diff -M --name-status output and writes the base version of every test
-file the change touched under <out>/<HEAD-side path>: modified files, deleted files (under
-their own path) and renamed or copied files (under the new path, from the old path's base),
-whether the old or the new path is the test file. A file new in the change writes nothing, and a
-change that touches no existing test file leaves an empty <out>, so a missing <out> means snapshot
-never ran.
-It is all or nothing: the files are written to a staging directory beside <out> and renamed
-onto <out> only when every one was read, so a failure leaves no <out> and no staging
-directory behind and exits 2, and an <out> that already holds files is refused rather than
-merged into. Failures: invalid-base, unsafe-path, base-read-failed, snapshot-write-failed, git-timeout.
-
 resolutions reads the executor's resolution reply, one fenced json block:
 
     {"resolutions": [{"id": "f1",
@@ -108,8 +95,7 @@ finding with a delete verdict is resolved as collapsed or kept (rewritten is ref
 delete-verdict-rewritten). --pre-resolution is the
 commit the resolution started from: 40 lowercase hex digits, validated before use, then resolved
 with "git rev-parse --verify --end-of-options <sha>^{commit}" in --repo; the resolved id is used
-for every later git call. --base-snapshot is the directory snapshot wrote; its files are read
-for the base tests the resolution must not lose, and a directory that does not exist holds none.
+for every later git call.
 
 A kept resolution needs a non-empty one-line reason, and the finding's test must still be defined
 at HEAD under --repo (kept-test-missing).
@@ -127,9 +113,11 @@ A changed path that is neither the file of some finding nor a test-shaped caught
 accepted collapsed resolution is refused as outside-findings (an edit may reach that covering
 test's file). A file that exists at a revision yet cannot be read there (a failed "git show"
 whose "git ls-tree" lists the path) is refused as pre-resolution-read-failed, not skipped. For
-every test file the diff touched, and every snapshot file, a test name that exists at the
+every test file the diff touched and every finding's file, a test name that exists at the
 pre-resolution commit but not at HEAD is refused as base-test-lost, whether it is a base test or
-one the change added: no test vanishes except through its own finding's resolution. The
+one the change added: no test vanishes except through its own finding's resolution. Only the
+pre-resolution commit and HEAD are compared, so a test a build task removed before the resolution
+began is not charged to it. The
 exceptions are a name whose finding is collapsed or rewritten and accepted; a refused resolution
 excuses nothing; a kept finding's test, and any other name, is never excused.
 
@@ -650,24 +638,6 @@ def cmd_advisory(args, stdin, runner) -> int:
     return 0
 
 
-def _snapshot_jobs(renames: str) -> list[tuple[str, str]]:
-    jobs: list[tuple[str, str]] = []
-    for line in _read_file(renames).splitlines():
-        parts = line.split("\t")
-        status = parts[0][:1]
-        if status in ("M", "T", "D") and len(parts) >= 2:
-            base_path = head_path = parts[1]
-        elif status in ("R", "C") and len(parts) >= 3:
-            base_path, head_path = parts[1], parts[2]
-        else:
-            continue
-        if not (_safe_path(base_path) and _safe_path(head_path)):
-            raise _Refusal("unsafe-path", f"unsafe path in the change list: {_clean_text(head_path)}")
-        if is_test_path(base_path) or is_test_path(head_path):
-            jobs.append((base_path, head_path))
-    return jobs
-
-
 def _git_bytes(runner, argv: list[str], cwd, code: str, what: str) -> bytes | None:
     try:
         rc, data = runner(argv, cwd)
@@ -676,41 +646,6 @@ def _git_bytes(runner, argv: list[str], cwd, code: str, what: str) -> bytes | No
     except OSError as e:
         raise _Refusal(code, f"cannot read {what}: {e.strerror}") from e
     return data if rc == 0 else None
-
-
-def cmd_snapshot(args, stdin, runner) -> int:
-    base = args.base
-    if not base or base.startswith("-"):
-        raise _Refusal("invalid-base", "the base revision must not start with '-'")
-    jobs = _snapshot_jobs(args.renames)
-    out = Path(args.out)
-    if not jobs:
-        try:
-            out.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            raise _Refusal("snapshot-write-failed", f"cannot create {out}: {e.strerror}") from e
-        return 0
-    try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
-    except OSError as e:
-        raise _Refusal("snapshot-write-failed", f"cannot stage the snapshot beside {out}: {e.strerror}") from e
-    try:
-        for base_path, head_path in jobs:
-            what = f"{base_path} at {base}"
-            data = _git_bytes(runner, ["git", "show", f"{base}:{base_path}", "--"], args.repo, "base-read-failed", what)
-            if data is None:
-                raise _Refusal("base-read-failed", f"cannot read {what}")
-            dest = stage / head_path
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
-        os.rename(stage, out)
-    except BaseException as e:
-        shutil.rmtree(stage, ignore_errors=True)
-        if isinstance(e, OSError):
-            raise _Refusal("snapshot-write-failed", f"cannot write the snapshot to {out}: {e.strerror}") from e
-        raise
-    return 0
 
 
 class _TestIndex(NamedTuple):
@@ -865,21 +800,6 @@ def _judge(finding, res, ctx) -> str | None:
     return _judge_rewrite(finding, ctx)
 
 
-def _snapshot_index(snap: Path) -> dict[str, _TestIndex]:
-    """The test names of every readable snapshot file."""
-    index: dict[str, _TestIndex] = {}
-    if not snap.is_dir():
-        return index
-    for p in sorted(snap.rglob("*")):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(snap).as_posix()
-        text = _read_source(snap, rel)
-        if text is not None:
-            index[rel] = _test_index(text, rel)
-    return index
-
-
 def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
     """The test names of rel at rev, or None when rel does not exist there. A file that exists but
     cannot be read is refused: a failed git show alone cannot tell the two apart."""
@@ -895,9 +815,9 @@ def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
     return _test_index(data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace"), rel).names
 
 
-def _resolution_damage(args, runner, findings, snap_index):
-    """What the resolution commits did to the test files: the test names each touched test file,
-    snapshot file or finding file had at the pre-resolution commit and lacks at HEAD, how many
+def _resolution_damage(args, runner, findings):
+    """What the resolution commits did to the test files: the test names each touched test file or
+    finding file had at the pre-resolution commit and lacks at HEAD, how many
     names it had before and after, and every path the commits changed."""
     pre = args.pre_resolution
     raw = _git_bytes(
@@ -912,7 +832,7 @@ def _resolution_damage(args, runner, findings, snap_index):
     changed = [p for p in raw.decode("utf-8", errors="replace").split("\0") if p]
     lost: dict[str, frozenset[str]] = {}
     counts: dict[str, tuple[int, int]] = {}
-    for rel in dict.fromkeys([*snap_index, *changed, *(f["test"].partition("::")[0] for f in findings)]):
+    for rel in dict.fromkeys([*changed, *(f["test"].partition("::")[0] for f in findings)]):
         if not _safe_path(rel):
             continue
         before = _names_at(runner, args.repo, pre, rel)
@@ -977,9 +897,8 @@ def cmd_resolutions(args, stdin, runner) -> int:
     findings = _load_findings_file(args.findings)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
     args.pre_resolution = _resolve_pre_resolution(args, runner)
-    snap_index = _snapshot_index(Path(args.base_snapshot))
     ctx = {"repo": Path(args.repo)}
-    lost, ctx["counts"], changed = _resolution_damage(args, runner, findings, snap_index)
+    lost, ctx["counts"], changed = _resolution_damage(args, runner, findings)
     codes = {f["id"]: _judge(f, by_id.get(f["id"]), ctx) for f in findings}
     allowed = {f["test"].partition("::")[0] for f in findings} | _allowed_cover_paths(findings, by_id, codes)
     outside = [p for p in changed if p not in allowed]
@@ -1035,14 +954,8 @@ def _build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--no-tests-changed", action="store_true")
     p.add_argument("--candidate", action="store_true")
     p.set_defaults(fn=cmd_advisory)
-    p = sub.add_parser("snapshot")
-    p.add_argument("--base", required=True)
-    p.add_argument("--renames", required=True)
-    p.add_argument("--out", required=True)
-    p.add_argument("--repo", default=".")
-    p.set_defaults(fn=cmd_snapshot)
     p = sub.add_parser("resolutions")
-    for flag in ("--findings", "--base-snapshot", "--repo", "--pre-resolution"):
+    for flag in ("--findings", "--repo", "--pre-resolution"):
         p.add_argument(flag, required=True)
     p.set_defaults(fn=cmd_resolutions)
     return parser

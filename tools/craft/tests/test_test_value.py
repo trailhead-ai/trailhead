@@ -365,80 +365,6 @@ def tree(root):
 OLD_BODY = "".join(f"def test_old_{i}():\n    assert {i} == {i}\n\n" for i in range(12))
 
 
-@pytest.mark.usefixtures("hermetic_git_env")
-def test_snapshot_writes_the_base_version_of_each_judged_file(capsys, tmp_path):
-    base_files = {
-        "tests/test_mod.py": "def test_one():\n    assert 1\n",
-        "tests/test_old.py": OLD_BODY,
-        "tests/-odd_test.py": "def test_odd():\n    assert 1\n",
-        "src/lib.py": "x = 1\n",
-    }
-    repo, base = make_repo(tmp_path, base_files)
-    git(repo, "mv", "tests/test_old.py", "tests/test_new.py")
-    write_files(
-        repo,
-        {
-            "tests/test_mod.py": "def test_one():\n    assert 1\n\ndef test_two():\n    assert 2\n",
-            "tests/test_new.py": OLD_BODY + "def test_extra():\n    assert 1\n",
-            "tests/-odd_test.py": "def test_odd():\n    assert 2\n",
-            "tests/test_fresh.py": "def test_fresh():\n    assert 1\n",
-            "src/lib.py": "x = 2\n",
-        },
-    )
-    commit_all(repo, "change")
-    renames = tmp_path / "renames.txt"
-    renames.write_text(git(repo, "diff", "-M", "--name-status", f"{base}..HEAD"))
-    out = tmp_path / "snap"
-
-    seen = []
-
-    def runner(argv, cwd):
-        seen.append(argv)
-        return tv.git_runner(argv, cwd)
-
-    rc, _, _ = run(
-        capsys,
-        ["snapshot", "--base", base, "--renames", str(renames), "--out", str(out), "--repo", str(repo)],
-        runner=runner,
-    )
-
-    assert rc == 0
-    assert tree(out) == {
-        "tests/test_mod.py": base_files["tests/test_mod.py"],
-        "tests/test_new.py": OLD_BODY,
-        "tests/-odd_test.py": base_files["tests/-odd_test.py"],
-    }
-    assert seen and all(argv[-1] == "--" for argv in seen)
-    assert not any(a.startswith("-") and a not in ("-C", "--") for argv in seen for a in argv[1:] if a != str(repo))
-
-
-def test_snapshot_refuses_a_base_that_would_be_read_as_an_option(capsys, tmp_path):
-    renames = tmp_path / "r.txt"
-    renames.write_text("M\ttests/test_a.py\n")
-    rc, _, err = run(capsys, ["snapshot", "--base=--output=x", "--renames", str(renames), "--out", str(tmp_path / "o")])
-    assert (rc, reason_codes(err)) == (2, ["invalid-base"])
-
-
-@pytest.mark.usefixtures("hermetic_git_env")
-def test_snapshot_fails_with_a_code_when_the_base_cannot_be_read(capsys, tmp_path):
-    repo, base = make_repo(tmp_path, {"tests/test_a.py": "def test_a():\n    pass\n"})
-    renames = tmp_path / "r.txt"
-    renames.write_text("M\ttests/test_missing.py\n")
-    rc, _, err = run(
-        capsys,
-        ["snapshot", "--base", base, "--renames", str(renames), "--out", str(tmp_path / "o"), "--repo", str(repo)],
-    )
-    assert (rc, reason_codes(err)) == (2, ["base-read-failed"])
-
-
-@pytest.mark.parametrize("line", ["M\t../escape_test.py", "M\t/abs/test_a.py"])
-def test_snapshot_refuses_an_unsafe_path_in_the_change_list(capsys, tmp_path, line):
-    renames = tmp_path / "r.txt"
-    renames.write_text(line + "\n")
-    rc, _, err = run(capsys, ["snapshot", "--base", "abc", "--renames", str(renames), "--out", str(tmp_path / "o")])
-    assert (rc, reason_codes(err), (tmp_path / "escape_test.py").exists()) == (2, ["unsafe-path"], False)
-
-
 # --- resolutions ------------------------------------------------------------------
 
 PRE = "a" * 40
@@ -479,9 +405,7 @@ class Case:
     def __init__(self, tmp_path):
         self.root = tmp_path
         self.repo = tmp_path / "repo"
-        self.snap = tmp_path / "snap"
         self.repo.mkdir()
-        self.snap.mkdir()
         self.findings_path = tmp_path / "findings.json"
         write_files(self.repo, {"tests/test_cover.py": COVER_FILE})
         self.git = FakeGit()
@@ -494,8 +418,6 @@ class Case:
             "resolutions",
             "--findings",
             str(self.findings_path),
-            "--base-snapshot",
-            str(self.snap),
             "--repo",
             str(self.repo),
             f"--pre-resolution={PRE}",
@@ -591,33 +513,6 @@ def test_resolutions_refuses_an_unreadable_reply_before_judging_any_finding(caps
 
 
 # --- resolutions: what counts as a new test ------------------------------------------
-
-
-def _snapshot_for(capsys, tmp_path, repo, base, status_lines=None):
-    renames = tmp_path / "renames.txt"
-    renames.write_text(status_lines or git(repo, "diff", "-M", "--name-status", f"{base}..HEAD"))
-    out = tmp_path / "snap"
-    rc, _, err = run(
-        capsys,
-        ["snapshot", "--base", base, "--renames", str(renames), "--out", str(out), "--repo", str(repo)],
-    )
-    return rc, err, out
-
-
-@pytest.mark.usefixtures("hermetic_git_env")
-def test_snapshot_keeps_the_base_of_a_deleted_file_and_of_a_test_renamed_to_a_non_test(capsys, tmp_path):
-    base_files = {
-        "tests/test_gone.py": "def test_gone():\n    assert 1\n",
-        "tests/test_turned.py": OLD_BODY,
-        "tests/test_stays.py": "def test_stays():\n    assert 1\n",
-    }
-    repo, base = make_repo(tmp_path, base_files)
-    git(repo, "rm", "-q", "tests/test_gone.py")
-    git(repo, "mv", "tests/test_turned.py", "src_turned.py")
-    commit_all(repo, "change")
-    rc, _, out = _snapshot_for(capsys, tmp_path, repo, base)
-    assert rc == 0
-    assert tree(out) == {"tests/test_gone.py": base_files["tests/test_gone.py"], "src_turned.py": OLD_BODY}
 
 
 # --- resolutions: the covering test must be a test ---------------------------------
@@ -745,7 +640,6 @@ BASE_SRC = "def test_keep():\n    assert 1\n\ndef make_fixture():\n    return 1\
 )
 def test_resolutions_refuses_a_base_test_the_resolution_removed(capsys, case, pre, head, code):
     case.findings(tfinding(name="test_other"))
-    write_files(case.snap, {"tests/test_new.py": BASE_SRC})
     case.git.files = {(PRE, "tests/test_new.py"): pre}
     if head is not None:
         case.git.files[("HEAD", "tests/test_new.py")] = head
@@ -763,13 +657,6 @@ def test_resolutions_through_real_git_refuse_a_collapse_that_drops_a_base_test_a
     repo, base = make_repo(tmp_path, {"tests/test_a.py": "def test_old():\n    assert 1\n", "src/lib.py": "x = 1\n"})
     write_files(repo, {"tests/test_a.py": "def test_old():\n    assert 1\n\ndef test_added():\n    assert 1\n"})
     pre = commit_all(repo, "change")
-    renames = tmp_path / "renames.txt"
-    renames.write_text(git(repo, "diff", "-M", "--name-status", f"{base}..HEAD"))
-    snap = tmp_path / "snap"
-    assert (
-        run(capsys, ["snapshot", "--base", base, "--renames", str(renames), "--out", str(snap), "--repo", str(repo)])[0]
-        == 0
-    )
     write_files(repo, {"tests/test_a.py": "def test_collapsed():\n    assert 1\n", "src/lib.py": "x = 2\n"})
     commit_all(repo, "resolve")
     findings_path = tmp_path / "f.json"
@@ -778,8 +665,6 @@ def test_resolutions_through_real_git_refuse_a_collapse_that_drops_a_base_test_a
         "resolutions",
         "--findings",
         str(findings_path),
-        "--base-snapshot",
-        str(snap),
         "--repo",
         str(repo),
         f"--pre-resolution={pre}",
@@ -942,13 +827,6 @@ def test_resolutions_through_real_git_refuse_a_kept_resolution_that_deletes_the_
     repo, base = make_repo(tmp_path, {"src/lib.py": "x = 1\n"})
     write_files(repo, {"tests/test_a.py": _defs("test_new", "test_keep")})
     pre = commit_all(repo, "change")
-    renames = tmp_path / "renames.txt"
-    renames.write_text(git(repo, "diff", "-M", "--name-status", f"{base}..HEAD"))
-    snap = tmp_path / "snap"
-    assert (
-        run(capsys, ["snapshot", "--base", base, "--renames", str(renames), "--out", str(snap), "--repo", str(repo)])[0]
-        == 0
-    )
     write_files(repo, {"tests/test_a.py": _defs("test_keep")})
     commit_all(repo, "resolve")
     findings_path = tmp_path / "f.json"
@@ -957,8 +835,6 @@ def test_resolutions_through_real_git_refuse_a_kept_resolution_that_deletes_the_
         "resolutions",
         "--findings",
         str(findings_path),
-        "--base-snapshot",
-        str(snap),
         "--repo",
         str(repo),
         f"--pre-resolution={pre}",
@@ -1047,69 +923,6 @@ SECRET = "ghp_" + "a" * 36
 def test_findings_refuses_a_credential_shaped_test_name_or_id_instead_of_redacting_it(capsys, tmp_path, over):
     rc, out, err = findings_run(capsys, tmp_path, block({"findings": [finding(**over)]}))
     assert (rc, out, reason_codes(err)) == (2, "", ["invalid-finding"])
-
-
-# --- snapshot: all or nothing ------------------------------------------------------
-
-
-def _snapshot_with(capsys, tmp_path, lines, runner, out=None):
-    renames = tmp_path / "r.txt"
-    renames.write_text(lines)
-    out = out or tmp_path / "snap"
-    rc, _, err = run(
-        capsys,
-        ["snapshot", "--base", "abc", "--renames", str(renames), "--out", str(out), "--repo", str(tmp_path)],
-        runner=runner,
-    )
-    return rc, reason_codes(err), out
-
-
-def _fails_on_second(argv, cwd):
-    if "tests/test_two.py" in argv[2]:
-        return 128, b""
-    return 0, b"def test_one():\n    assert 1\n"
-
-
-def _raises_on_second(argv, cwd):
-    if "tests/test_two.py" in argv[2]:
-        raise FileNotFoundError("git")
-    return 0, b"def test_one():\n    assert 1\n"
-
-
-@pytest.mark.parametrize("runner", [_fails_on_second, _raises_on_second])
-def test_snapshot_leaves_no_output_behind_when_a_later_file_cannot_be_read(capsys, tmp_path, runner):
-    before = sorted(p.name for p in tmp_path.iterdir())
-    rc, codes, out = _snapshot_with(capsys, tmp_path, "M\ttests/test_one.py\nM\ttests/test_two.py\n", runner)
-    after = sorted(p.name for p in tmp_path.iterdir())
-    assert (rc, codes, out.exists(), after) == (2, ["base-read-failed"], False, sorted(before + ["r.txt"]))
-
-
-def test_snapshot_refuses_to_merge_into_a_non_empty_output_directory_and_leaves_it_alone(capsys, tmp_path):
-    out = tmp_path / "snap"
-    write_files(out, {"stale/test_old.py": "def test_stale():\n    pass\n"})
-    rc, codes, _ = _snapshot_with(capsys, tmp_path, "M\ttests/test_one.py\n", lambda a, c: (0, b"x"), out)
-    assert (rc, codes, tree(out), sorted(p.name for p in tmp_path.iterdir())) == (
-        2,
-        ["snapshot-write-failed"],
-        {"stale/test_old.py": "def test_stale():\n    pass\n"},
-        ["r.txt", "snap"],
-    )
-
-
-def test_snapshot_of_a_change_touching_no_existing_test_leaves_an_empty_directory_so_a_missing_one_means_it_never_ran(
-    capsys, tmp_path
-):
-    rc, codes, out = _snapshot_with(capsys, tmp_path, "A\ttests/test_new.py\nM\tsrc/lib.py\n", lambda a, c: (0, b"x"))
-    assert (rc, codes, out.is_dir(), tree(out)) == (0, [], True, {})
-
-
-def test_snapshot_fills_an_existing_empty_output_directory(capsys, tmp_path):
-    out = tmp_path / "snap"
-    out.mkdir()
-    rc, codes, _ = _snapshot_with(
-        capsys, tmp_path, "M\ttests/test_one.py\n", lambda a, c: (0, b"def test_one():\n    pass\n"), out
-    )
-    assert (rc, codes, tree(out)) == (0, [], {"tests/test_one.py": "def test_one():\n    pass\n"})
 
 
 # --- resolutions: a collapse names the test that now covers it; a rewrite keeps its test count ---
@@ -1323,18 +1136,10 @@ def test_a_call_name_keeps_its_escaped_quotes(source, name):
     assert tv._test_index(source, "pkg/widget.test.js").names == frozenset({name})
 
 
-@pytest.mark.parametrize("target", ["findings", "renames"])
-def test_a_file_input_over_the_source_cap_is_refused_as_unreadable(capsys, case, tmp_path, target):
-    big = "x" * (tv._MAX_SOURCE_BYTES + 1)
+def test_a_file_input_over_the_source_cap_is_refused_as_unreadable(capsys, case):
     case.findings(tfinding())
-    renames = tmp_path / "renames.txt"
-    renames.write_text(big)
-    if target == "findings":
-        case.findings_path.write_text(big)
-    if target == "renames":
-        rc, _, err = run(capsys, ["snapshot", "--base", "abc", "--renames", str(renames), "--out", str(tmp_path / "o")])
-    else:
-        rc, _, err = case.go(capsys, res("f1"))
+    case.findings_path.write_text("x" * (tv._MAX_SOURCE_BYTES + 1))
+    rc, _, err = case.go(capsys, res("f1"))
     assert (rc, reason_codes(err)) == (2, ["unreadable-input"])
 
 
@@ -1387,16 +1192,7 @@ def test_resolutions_refuses_a_pre_resolution_the_repo_does_not_resolve_to_a_com
     assert (rc, out, reason_codes(err)) == (2, "", ["pre-resolution-read-failed"])
 
 
-# --- a missing snapshot or an unreadable pre-resolution file is not read as empty --------------
-
-
-@pytest.mark.parametrize("make", [lambda: res("f1", "collapsed"), lambda: res("f1", "rewritten"), KEPT])
-def test_resolutions_does_not_need_a_snapshot_for_any_resolution_kind(capsys, case, make):
-    case.findings(tfinding(name="test_new", path="tests/test_a.py"))
-    write_files(case.repo, {"tests/test_a.py": _defs_text("test_new")})
-    case.snap.rmdir()
-    rc, out, _ = case.go(capsys, make())
-    assert (rc, out) == (0, "accepted: f1\n")
+# --- an unreadable pre-resolution file is not read as empty --------------
 
 
 @pytest.mark.parametrize("rev", [PRE, "HEAD"])
@@ -1421,13 +1217,6 @@ def test_the_id_of_an_unknown_finding_is_scrubbed_before_it_is_echoed(capsys, ca
     assert (rc, SECRET in out, "unknown-finding" in out) == (1, False, True)
 
 
-def test_an_unsafe_path_in_the_change_list_is_scrubbed_before_it_is_reported(capsys, tmp_path):
-    renames = tmp_path / "r.txt"
-    renames.write_text(f"M\ttests\\{SECRET}.py\n")
-    rc, _, err = run(capsys, ["snapshot", "--base", "abc", "--renames", str(renames), "--out", str(tmp_path / "o")])
-    assert (rc, reason_codes(err), SECRET in err, "unsafe path" in err) == (2, ["unsafe-path"], False, True)
-
-
 # --- git calls are bounded ---------------------------------------------------------------------
 
 
@@ -1442,11 +1231,6 @@ def test_the_git_runner_returns_what_a_command_inside_its_timeout_printed():
 
 def _times_out(argv, cwd):
     raise subprocess.TimeoutExpired(argv, 60)
-
-
-def test_a_snapshot_whose_git_call_times_out_is_refused_with_a_code_and_leaves_nothing(capsys, tmp_path):
-    rc, codes, out = _snapshot_with(capsys, tmp_path, "M\ttests/test_one.py\n", _times_out)
-    assert (rc, codes, out.exists()) == (2, ["git-timeout"], False)
 
 
 @pytest.mark.parametrize("hung", ["rev-parse", "diff", "show"])
@@ -2124,3 +1908,17 @@ def test_review_inputs_reads_a_pathspec_shaped_file_name_as_a_literal_path(capsy
     code, _, err, out = review_inputs(capsys, tmp_path, repo, base, head, paths=(magic,))
     assert (code, reason_codes(err)) == (0, [])
     assert "+a = 2" in (out / "diff.txt").read_text()
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_resolutions_does_not_charge_the_resolution_with_a_test_a_build_task_lost_before_it_began(capsys, tmp_path):
+    repo, _ = make_repo(tmp_path, {"tests/test_b.py": _defs("test_base", "test_x")})
+    write_files(repo, {"tests/test_b.py": _defs("test_x", "test_new")})
+    pre = commit_all(repo, "build task drops test_base")
+    write_files(repo, {"tests/test_b.py": _defs("test_x", "test_new", "test_cover")})
+    commit_all(repo, "resolve")
+    findings_path = tmp_path / "f.json"
+    findings_path.write_text(json.dumps({"findings": [tfinding("f1", name="test_new", path="tests/test_b.py")]}))
+    argv = ["resolutions", "--findings", str(findings_path), "--repo", str(repo), f"--pre-resolution={pre}"]
+    rc, out, _ = run(capsys, argv, block({"resolutions": [res("f1", "kept", reason="pins it")]}))
+    assert (rc, out) == (0, "accepted: f1\n")
