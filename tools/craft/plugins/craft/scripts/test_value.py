@@ -84,8 +84,10 @@ must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named
 catalogue.txt, the output of "trailhead core show adr/a-test-pins-behaviour-no-other-test-pins".
 The diff runs in --repo; the catalogue command runs in a fresh empty directory (mkdtemp, removed
 after the call) through the trailhead binary resolved from the PATH, so nothing in the repository
-under review can change which catalogue the reviewer reads. A failed or empty catalogue read (no
-binary, a non-zero exit, a timeout, blank output) is refused as catalogue-failed and writes
+under review can change which catalogue the reviewer reads. The binary is taken from the inherited
+PATH on trust: a repository able to change that PATH (through an allowed direnv .envrc, say) can
+already run arbitrary code in the caller's shell, so pinning the binary would add no boundary. A
+failed or empty catalogue read (no binary, a non-zero exit, a timeout, blank output) is refused as catalogue-failed and writes
 nothing. It prints the two paths, diff first. A diff with nothing in it is refused as empty-diff
 and writes nothing. Other refusals: invalid-base, unsafe-path, diff-failed, out-not-empty,
 write-failed, git-timeout. The diff and catalogue calls go through the runner.

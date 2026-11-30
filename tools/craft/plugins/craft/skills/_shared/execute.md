@@ -1917,11 +1917,8 @@ example:
 /portage:pull_request
 ```
 
-**Unresolved duplicate tests in the completion report.** Under each task whose executor reported a
-`duplicates:` line other than `none`, the report lists every group (the `;`-separated entries of the
-line), one line each (the test names as the executor gave them), so the operator sees them before
-they are recorded anywhere. A run with no such line has no such list. Listing them never changes an
-outcome.
+**Unresolved duplicate tests in the completion report.** Each task's unresolved `duplicates:` groups
+are listed under it, one line per group, as [Found work](#found-work) says.
 
 **Set-asides in the completion report.** Each criterion the run set aside is named as [A criterion
 waiting on something outside the work](#a-criterion-waiting-on-something-outside-the-work) says,
@@ -2125,9 +2122,12 @@ resolved.
 
 A `duplicates:` concern in an executor's `DONE_WITH_CONCERNS` report (groups of tests that failed on
 exactly the same mutations) is not a finding either. Intake skips it and changes no task's, phase's
-or run's outcome on it, and it takes in every other concern of the same report as usual. The
-completion report lists each unresolved group under its task, as [Phase
-6](#phase-6-close-and-completion-report) says.
+or run's outcome on it, and it takes in every other concern of the same report as usual. Under each
+task whose report carried a `duplicates:` line other than `none`, the completion report lists every
+group (the `;`-separated entries of the line), one line each (the test names as the executor gave
+them), so the operator sees them before they are recorded anywhere; a run with no such line has no
+such list, and listing them never changes an outcome. [Phase
+6](#phase-6-close-and-completion-report) places that list.
 
 A finding showing that the spec itself is missing something is not decided here: it goes to the
 operator as before. Under `--unattended` it is parked as a `Q<n>` and the run ends
@@ -2358,8 +2358,8 @@ stops](#loop-stops).
 **DONE_WITH_CONCERNS:** Read concerns. If about correctness/scope, address before review. If
 observations, note and proceed. When the run's parent is linked to a spec, each concern that names
 work is a finding: decide it as [Found work](#found-work) says before acting on it. A `duplicates:`
-line in the report is not such a concern: keep each group it names, with its task, for the
-completion report, and go on to review.
+line in the report is not such a concern: keep each group it names, with its task, and go on to
+review; [Found work](#found-work) says how the completion report lists them.
 
 **NEEDS_CONTEXT:** Provide missing context and re-dispatch.
 

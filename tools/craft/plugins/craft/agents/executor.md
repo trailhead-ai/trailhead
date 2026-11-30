@@ -492,9 +492,6 @@ cleanup: <assumption-prover test files/ranges removed, or "none">
 duplicates: <each group of tests still failing on exactly the same mutations after the matrix step, as space-separated node ids, groups separated by " ; "; or "none">
 ```
 
-A non-empty `duplicates:` line makes the status `DONE_WITH_CONCERNS` and nothing worse: it never
-blocks the task.
-
 ### Commit body (write this; not returned)
 
 Body of the GPG-signed commit from Step 9. Headings retained for scannability in commit logs and
