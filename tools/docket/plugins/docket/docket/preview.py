@@ -72,15 +72,13 @@ class _Refusal(Exception):
         self.doc = {"outcome": "refused", "reason": reason, **extra}
 
 
-class _Usage(_Refusal):
-    def __init__(self, message: str) -> None:
-        super().__init__("usage")
-        self.message = message
+class _Usage(Exception):
+    pass
 
 
 def _print_usage(message: str) -> int:
     print(f"docket: {message}", file=sys.stderr)
-    print(json.dumps(_Usage(message).doc, indent=2))
+    print(json.dumps(_Refusal("usage").doc, indent=2))
     return 2
 
 
@@ -213,7 +211,7 @@ def make_command(runner: Runner = default_runner, lookup_clock: Callable[[], flo
             doc = _preview(req, Store(vaults.default_path), lookup_runner, lookup_clock,
                            lookup_workers, lookup_cap, lookup_budget, started)
         except _Usage as usage:
-            return _print_usage(usage.message)
+            return _print_usage(str(usage))
         except _Refusal as refusal:
             doc = refusal.doc
         print(json.dumps(doc, indent=2))
