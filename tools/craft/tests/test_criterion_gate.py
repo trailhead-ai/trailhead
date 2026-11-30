@@ -623,11 +623,16 @@ def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
     assert "[redacted]" in out
 
 
+PAT_HEAD = "11ABCDEFG0A1b2C3d4E5f6"
+PAT_TAIL = ("A1b2C3d4E5" * 6)[:59]
+BODY_36 = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+
 VENDOR_TOKENS = {
     "anthropic": "sk-ant-" + "api03-Zq7Kd2Lm9Xv4Bn8R-t3Yw6Pc1Hs5Ja0Fg_Uv",
     "openai": "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0",
     "openai-project": "sk-proj-" + "Zq7Kd2Lm9Xv4Bn8R_t3Yw6Pc1Hs5Ja0Fg-Uv",
-    "github-fine-grained": "github_pat_" + "11ABCDEFG0_A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "github-fine-grained": "github_pat_" + PAT_HEAD + "_" + PAT_TAIL,
     "github-server": "gh" + "s_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
     "github-user": "gh" + "u_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
     "github-refresh": "gh" + "r_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
@@ -635,6 +640,8 @@ VENDOR_TOKENS = {
     "slack-app": "xapp-" + "1-A0123BCDE45-1234567890123-abcdef0123456789abcdef",
     "stripe-restricted": "rk_" + "live_a1b2c3d4e5f6",
     "jwt": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQ",
+    "openai-exactly-32": "sk-" + "A1b2C3d4" * 4,
+    "jwt-unsigned": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.",
 }
 
 
@@ -649,11 +656,34 @@ def test_scrub_function_redacts_the_whole_of_each_vendor_prefixed_token(token):
         "pip install sk-learn for the model",
         "ask-the-team-about-the-long-running-migration-plan",
         "sk-" + "a" * 31,
+        "network_live_feed",
+        "dark_live_mode",
+        "task_live_status",
+        "github_pat_scopes_are_checked_per_installation",
+        "tests/github_pat_parsing_and_validation_rules.py",
         "tests/test_x.py::test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code",
     ],
-    ids=["sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "long-snake-case-node"],
+    ids=[
+        "sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "live-feed", "live-mode", "live-status", "github-pat-prose", "github-pat-path", "long-snake-case-node",
+    ],
 )
 def test_scrub_function_leaves_look_alikes_of_vendor_tokens_unchanged(text):
+    assert criterion_gate.scrub_credential_shaped(text) == text
+
+
+NEAR_LENGTH = [
+    "github_pat_" + PAT_HEAD + "_" + PAT_TAIL[:-1],
+    "ghs_" + BODY_36[:-1],
+    "ghu_" + BODY_36[:-1],
+    "ghr_" + BODY_36[:-1],
+    "npm_" + BODY_36[:-1],
+]
+
+
+@pytest.mark.parametrize(
+    "text", NEAR_LENGTH, ids=["github-pat-tail-58", "ghs-35", "ghu-35", "ghr-35", "npm-35"]
+)
+def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_unchanged(text):
     assert criterion_gate.scrub_credential_shaped(text) == text
 
 
