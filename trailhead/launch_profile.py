@@ -483,6 +483,11 @@ class LaunchProfile:
     mcp_servers: tuple[str, ...] = ()
     # Plugin skills the session may not invoke, by their qualified names (``plugin:skill``).
     denied_skills: tuple[str, ...] = ()
+    # Trailhead plugins turned off for this session alone, by plugin name; the session never
+    # sees their skills, agents or hooks. The user's own enabled set is untouched elsewhere.
+    disabled_plugins: tuple[str, ...] = ()
+    # Text added to the session's system prompt that tells it what role it runs in.
+    role_instructions: str | None = None
     never_prompt: bool = True
     model: str | None = None
     effort: str | None = None
@@ -530,6 +535,20 @@ class ResolvedProfile:
         return self._paths_of(self.profile.write_denied_roles)
 
 
+def _broker_tool(name: str) -> str:
+    return f"mcp__{BROKER_SERVER}__{name}"
+
+
+HUB_ROLE_INSTRUCTIONS = (
+    "You are this account's Ranger hub. You act only through Outpost's broker tools. "
+    f"To drive a ready spec, call {_broker_tool(DRIVE_TOOL)} with the spec's slug; "
+    f"to release a paused drive, call {_broker_tool(RELEASE_TOOL)}; "
+    f"to report what happened, call {_broker_tool('timeline_since')}. "
+    "You never run craft's rituals, edit code or commit yourself: the sessions a drive starts "
+    "do that work in the spec's own workspace."
+)
+
+
 HUB_PROFILE = LaunchProfile(
     writable_roles=(ROLE_HUB_HOME, ROLE_LORE_STATE, ROLE_CACHE),
     git_guarded_roles=(ROLE_LORE_STATE,),
@@ -537,8 +556,12 @@ HUB_PROFILE = LaunchProfile(
     network_allowed_hosts=(),
     mcp_servers=(BROKER_SERVER,),
     # The hub drives a spec through the broker's drive tool, which runs the slice loop in its
-    # own workspace session; craft's driver would run that loop inside the hub instead.
+    # own workspace session; craft's driver would run that loop inside the hub instead. Turning
+    # craft off keeps its skills out of the hub's view, so the hub is not offered a driver whose
+    # trigger matches "drive this spec"; the deny stays as the refusal if the plugin is loaded.
     denied_skills=("craft:drive",),
+    disabled_plugins=("craft",),
+    role_instructions=HUB_ROLE_INSTRUCTIONS,
     never_prompt=True,
     model=None,
     effort="medium",

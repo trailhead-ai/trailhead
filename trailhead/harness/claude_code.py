@@ -887,6 +887,8 @@ def claude_config_file(env: Mapping[str, str] | None) -> Path:
 _SETTINGS_FILENAME = "settings.json"
 _EMPTY_MCP_CONFIG = "empty-mcp-config.json"
 _LAUNCH_SETTINGS = "launch-settings.json"
+# The marketplace trailhead composes its plugins into; a plugin's settings key is ``<name>@<this>``.
+_MARKETPLACE = "trailhead"
 _READ_RULE_RE = re.compile(r"^Read\((?P<spec>[^)]*)\)$")
 
 #: Where Claude Code reads managed settings files (``managed-settings.json`` then every
@@ -1720,7 +1722,7 @@ class ClaudeCodeHarness(Harness):
         claude_plugin_dir.mkdir(parents=True, exist_ok=True)
 
         marketplace = {
-            "name": "trailhead",
+            "name": _MARKETPLACE,
             "owner": {"name": "trailhead"},
             "description": "Trailhead-composed plugin marketplace.",
             "plugins": [
@@ -2769,6 +2771,10 @@ class ClaudeCodeHarness(Harness):
             settings["permissions"].setdefault("allow", []).extend(f"mcp__{broker.server}__{t}" for t in broker.tools)
         if profile.profile.model is not None:
             settings["model"] = profile.profile.model
+        if profile.profile.disabled_plugins:
+            # Session settings outrank the user's file, so ``false`` here turns the plugin off for
+            # this session only: its skills, agents and hooks never reach the session.
+            settings["enabledPlugins"] = {f"{p}@{_MARKETPLACE}": False for p in profile.profile.disabled_plugins}
 
         config_file = (
             Path(config_dir) / _CONFIG_FILENAME
@@ -2803,6 +2809,8 @@ class ClaudeCodeHarness(Harness):
             argv += ["--permission-prompts", "none"]
         if profile.profile.effort is not None:
             argv += ["--effort", profile.profile.effort]
+        if profile.profile.role_instructions:
+            argv += ["--append-system-prompt", profile.profile.role_instructions]
         if prompt:
             argv.append(prompt)
         if settings_dir is not None:
