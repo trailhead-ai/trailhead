@@ -740,6 +740,27 @@ def test_model_and_mcp_servers_in_the_profile_reach_the_settings(tmp_path):
     assert settings["enabledMcpjsonServers"] == ["lore"]
 
 
+def test_each_plugin_a_profile_disables_is_turned_off_for_the_session_alone(tmp_path):
+    env = _fence(tmp_path)
+    disabling = LaunchProfile(writable_roles=HUB_PROFILE.writable_roles, disabled_plugins=("craft", "portage"))
+    assert _settings_of(_start(env, profile=disabling))["enabledPlugins"] == {
+        "craft@trailhead": False,
+        "portage@trailhead": False,
+    }
+    plain = LaunchProfile(writable_roles=HUB_PROFILE.writable_roles)
+    assert "enabledPlugins" not in _settings_of(_start(env, profile=plain))
+
+
+def test_a_profiles_role_instructions_are_appended_to_the_system_prompt(tmp_path):
+    env = _fence(tmp_path)
+    instructed = LaunchProfile(writable_roles=HUB_PROFILE.writable_roles, role_instructions="You are the hub.")
+    argv = _start(env, profile=instructed, prompt="hello").argv
+    assert _flag_value(argv, "--append-system-prompt") == "You are the hub."
+    assert argv[-1] == "hello"
+    plain = LaunchProfile(writable_roles=HUB_PROFILE.writable_roles)
+    assert "--append-system-prompt" not in _start(env, profile=plain).argv
+
+
 def test_settings_are_inline_json_so_no_file_exists_for_the_hub_to_edit(tmp_path):
     env = _fence(tmp_path)
     _give_user_a_write_list(env)
@@ -2516,9 +2537,13 @@ def test_the_skills_a_profile_denies_are_denied_to_its_session(tmp_path, denied)
 
 
 def test_the_hub_drives_a_spec_through_outpost_never_the_in_session_driver(tmp_path):
-    hub = _settings_of(_start(_fence(tmp_path)))["permissions"]
-    assert "Skill(craft:drive)" in hub["deny"]
-    assert f"mcp__{CONTRACT['broker_server']}__{CONTRACT['drive_tool']}" in hub["allow"]
+    start = _start(_fence(tmp_path))
+    settings = _settings_of(start)
+    drive_tool = f"mcp__{CONTRACT['broker_server']}__{CONTRACT['drive_tool']}"
+    assert "Skill(craft:drive)" in settings["permissions"]["deny"]
+    assert drive_tool in settings["permissions"]["allow"]
+    assert settings["enabledPlugins"] == {"craft@trailhead": False}
+    assert drive_tool in _flag_value(start.argv, "--append-system-prompt")
 
 
 def test_the_hub_may_release_its_paused_drive_without_a_prompt(tmp_path):
