@@ -49,6 +49,8 @@ from ._gateway_e2e_support import (
     denial_steps,
     dotfiles_checkout,
     eval_start_step,
+    hide_the_accounts_outpost_folders,
+    REPO_ROOT,
     TcpTokenRecorder,
     launched_session_settings,
     meeting_folder,
@@ -578,3 +580,16 @@ def test_the_token_relay_lets_go_of_each_connection_once_it_is_answered(requests
             assert relay.tokens == {"tok-x", "tok-y"}
     finally:
         server.close()
+
+
+@pytest.mark.parametrize("already", [[], ["/elsewhere"]])
+def test_the_hand_started_settings_hide_every_folder_evals_sandbox_detector_probes(tmp_path, monkeypatch, already):
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "tools" / "portage" / "plugins" / "portage"))
+    from portage.eval_gate import sandbox as detector
+
+    home = tmp_path / "home"
+    sandbox = {"filesystem": {"denyRead": list(already)}}
+    hidden = hide_the_accounts_outpost_folders(sandbox, home)["filesystem"]["denyRead"]
+    probed = {str(home / detector.STATE_UNDER_HOME / name) for name in detector.FOLDERS}
+    assert probed <= set(hidden), hidden
+    assert hidden[: len(already)] == already

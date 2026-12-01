@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import os
 import json
+import pwd
 import re
 import secrets
 import shutil
@@ -111,6 +112,7 @@ from ._gateway_e2e_support import (
     dotfiles_checkout,
     install_shims,
     eval_start_step,
+    hide_the_accounts_outpost_folders,
     gateway_call,
     scan_leaks,
 )
@@ -322,6 +324,8 @@ def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
             settings = render_sandbox_settings(
                 dotfiles_checkout(), outpost.state, outpost.port, deny_read=deny_read, gateway=gateway
             )
+            if deny_read:
+                hide_the_accounts_outpost_folders(settings["sandbox"], Path(pwd.getpwuid(os.getuid()).pw_dir))
         else:
             settings = launched_session_settings(root, outpost.state, camp.w1)
             settings["sandbox"]["autoAllowBashIfSandboxed"] = True

@@ -317,6 +317,19 @@ def list_cmd(scratch: Path) -> str:
 # --- a real sandboxed claude session ----------------------------------------------------------------
 
 
+def hide_the_accounts_outpost_folders(sandbox: dict, home: Path) -> dict:
+    """*sandbox* with the account's own Outpost credential folders under *home* added to its ``denyRead``.
+
+    Eval's sandbox detector reads those folders, under the home in the password database, and never the test's own
+    Outpost state, so a session that hides only the test's state looks unsandboxed to it. The operator's real settings
+    hide both, as the real Outpost state is the account's own.
+    """
+    state = home / ".local" / "state" / "outpost"
+    deny = sandbox["filesystem"]["denyRead"]
+    deny += [str(state / name) for name in ("operator", "registration", "sessions", "db") if str(state / name) not in deny]
+    return sandbox
+
+
 def render_sandbox_settings(
     dotfiles: Path, outpost_state: Path, port: int, *, deny_read: bool = True, gateway: Path | None = None
 ) -> dict:
