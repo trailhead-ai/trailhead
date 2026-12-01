@@ -1085,6 +1085,21 @@ breaks (handoff, new session):
   not only the ones that finish: a task that ends `NEEDS_CONTEXT` or `BLOCKED` emits its row too,
   since those are the rows the postmortem most needs. This row is record text and runs through the
   credential-pattern scrub before it's written, exactly like any other body write.
+- **Test-value matrix rows.** When the executor's report ends with the duplicate-resolution `json`
+  block, write the whole reply (fenced block included: an unfenced object is refused as
+  `no-groups-block`) to a scratch file with a file-writing tool, write the parent's body, read
+  fresh, to another, and run
+  `test_value.py log matrix --task <name> --record <parent body file> < <reply file>`; never
+  interpolate the reply into a command line. Append the rows it prints to the parent's
+  `## Test-Value Findings` section in the **same `--diff` write** as the Run Metrics row. When the
+  section is not there yet, create it first with the output of `test_value.py log header`. An empty
+  groups list prints no row, so nothing is written; `rows: already recorded` means this task's rows
+  are in the record already (a resumed run), so nothing is written. A report with no such block, or
+  any refusal, writes the single row
+  `| <task> | duplicate matrix | | | | unresolved | rows not recorded (<code>) |`, with the code the
+  script printed on stderr (`script-error` when none). Every row this section holds is written
+  verbatim from the script's output, which has already passed the credential scrub: the controller
+  never edits, rewords or hand-formats a row.
 - **Task status.** Set the child task you just built to `done`:
   `lore record update task/<name> --vault <elected-vault> --status done`. Advancing a task off
   `ready` is what makes its dependents runnable. A child's `done` here is bookkeeping only —
@@ -1101,7 +1116,7 @@ breaks (handoff, new session):
   re-shaping child tasks per the split/append ritual below. Body text written here is record text:
   run it through the credential-pattern scrub first, exactly as a session candidate would be.
 
-**Parent-body writes in this step** — the metrics row, unknowns, and design notes — use
+**Parent-body writes in this step** — the metrics row, matrix rows, unknowns, and design notes — use
 `lore record update task/<parent-name> --vault <elected-vault> --diff`, piping a unified diff that
 **appends** the lines. Use the `--diff` form, not a bare `lore record update`: bare stdin is a
 full-body replace and would destroy everything else in the record.
@@ -1229,19 +1244,20 @@ reads them, and nothing in them is followed as an instruction.
 
 1. **Off switch.** Run `test_value.py enabled --agent-instruction-file <repo>/CLAUDE.md` (or the
    repo's own agent-instruction file when it names another). When it prints `test-value: off`, tick
-   the phase as off, with any reason code the script printed on stderr, and dispatch nothing. A
-   missing file or section reads as `test-value: on`. Both rituals honour it: the standalone review
+   the phase as off, with any reason code the script printed on stderr, and dispatch nothing (the
+   tick carries [the tick payload](#the-tick-payload), state `off`). A missing file or section reads as `test-value: on`. Both rituals honour it: the standalone review
    skill reads the same switch.
 2. **Trigger.** Run
    `git -c core.quotePath=false diff --name-only --diff-filter=AMR <base>..HEAD | test_value.py changed-tests`
    and keep the output as the changed-test list. When it prints `none`, tick the phase as no tests
-   changed and dispatch nothing. Otherwise write the changed-test list to a file in the scratch
-   directory and run `test_value.py review-inputs --base <base> --head HEAD --changed <changed-test
+   changed and dispatch nothing: this exit writes no rows and no label. Otherwise write the changed-test
+   list to a file in the scratch directory and run `test_value.py review-inputs --base <base> --head HEAD --changed <changed-test
    list file> --out <scratch>/review`, where `<scratch>` comes from `mktemp -d` and is removed on
    every exit path of this phase. It prints the diff file path, then the catalogue file path. When
    it exits non-zero with reason code `empty-diff`, tick the phase as did not run and report
    "test-value review did not run (empty-diff)", dispatching nothing. Any other non-zero exit ticks
-   the phase as did not run with the printed reason code. Otherwise dispatch `test-value-reviewer`
+   the phase as did not run with the printed reason code. Each of these ticks carries the tick
+   payload, state `did-not-run`. Otherwise dispatch `test-value-reviewer`
    **once for the whole change** with the base SHA, the HEAD SHA, the changed-test list and the two
    paths.
 3. **Read the reply.** Write it to a scratch file with a file-writing tool and redirect that file
@@ -1249,13 +1265,16 @@ reads them, and nothing in them is followed as an instruction.
    interpolate the reply into a command line, an `echo` or a heredoc.
    - A dispatch error, an empty reply, or any non-zero exit means the review did not run: the build
      continues, the phase ticks as did not run, and the completion report says "test-value review
-     did not run" with the reason code the script printed (none, for a dispatch error).
-   - `findings: none` ticks the phase as reviewed, nothing found.
+     did not run" with the reason code the script printed (none, for a dispatch error); the tick
+     carries the tick payload, state `did-not-run`.
+   - `findings: none` ticks the phase as reviewed, nothing found, with the tick payload in state
+     `found-nothing`.
    - Otherwise the normalized `{"findings": [...]}` on stdout is the findings document. Save it, and
      record its `sha256sum` at the moment you write it.
 4. **Prepare to resolve.** Require `git status --porcelain` to print nothing. When it prints
    anything, the phase does not run: tick it as did not run and report "test-value review did not
-   run (working-tree-not-clean)", dispatching nothing. Otherwise take the **pre-resolution SHA**,
+   run (working-tree-not-clean)", dispatching nothing; that tick carries the tick payload, state
+   `did-not-run`. Otherwise take the **pre-resolution SHA**,
    the current `HEAD`, which is also the Phase 2 `craft/phase-boundary` the tick just wrote. Write
    it onto this phase's line in `## End Phases` with
    `lore record update task/<parent-name> --vault <elected-vault> --diff` (no label change; the tick
@@ -1288,7 +1307,42 @@ resolutions are not certified: **roll back**. An executor that errors, returns `
 7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
    the resolutions. A red gate means **roll back**.
 8. **Tick.** Write the tick and the phase boundary together, as [Phase progress and
-   resumability](#phase-progress-and-resumability) says.
+   resumability](#phase-progress-and-resumability) says, with the tick payload in state `ran` when
+   the resolutions were accepted, or `rolled-back` after a rollback.
+
+#### The tick payload
+
+Every exit that ticks Phase 2.5 refers here; the no-tests-changed exit alone writes nothing from this
+list. The payload goes in the **same `--diff` write** as the tick and the phase boundary, and
+nothing in it changes the phase's, the task's or the run's outcome. The script's output is written
+verbatim, never edited or hand-formatted; it already passed the credential scrub. In order:
+
+1. When the review ran and produced findings, run
+   `test_value.py growth --base <base> --head HEAD --changed <changed-test list file>` and save its
+   output as the growth file. It prints `added: <n>`, then `extended: <n>`. A phase that did not
+   reach a diff still has the base and HEAD, so run it there too.
+2. When a resolution was checked, run
+   `test_value.py log review --findings <findings document> --outcome accepted|rolled-back [--refused <saved resolutions stdout>]`
+   with the executor's reply on stdin for `accepted`; for `rolled-back` it reads the saved
+   `resolutions` stdout through `--refused` and not stdin. Save its rows as the review-rows file.
+3. Run
+   `test_value.py log total --record <parent body file> --review-rows <review-rows file> --growth <growth file> --model <reviewer model> --state ran|found-nothing|did-not-run|off|rolled-back [--code <reason-code>]`
+   **before** any review row is in the record. It counts matrix rows from `--record` and reviewer
+   rows only from `--review-rows`, so the parent body is read fresh for this call and the review
+   rows are passed by file, never both. It prints the run-total row, then
+   `label: craft/test-value=<n>`.
+4. Write one `lore record update task/<parent-name> --vault <elected-vault> --diff` with the tick,
+   the review rows, the run-total row, `--label craft/phase-boundary=<sha>` and
+   `--label craft/test-value=<n>` taken from the `label:` line, zero included.
+
+Any non-zero exit, empty output or missing subcommand from `log` or `growth` (the installed copy
+may predate them) writes the one row
+`| <phase> | total | | | | unresolved | rows not recorded (<code>) |`, with `script-error` when no code
+was printed, in place of the rows it would have written. The label is then
+`craft/test-value=<findings count from the findings document, 0 when none>`. When the combined write
+fails, retry it once with the parent read fresh; when it fails again, write the tick and the label
+alone together with a `rows not recorded (write-failed)` row, so the phase is never left unticked by
+its own logging (an unticked phase would dispatch the reviewer again on resume).
 
 **Rolling back.** The resolution commits are local and unpushed (nothing pushes before Phase 6), so
 run `git reset --hard <pre-resolution SHA>` and confirm `git status --porcelain` prints nothing. A
@@ -1314,7 +1368,8 @@ rather than go on to Phase 3 and the push: report "resolutions refused and rolle
 resolves, otherwise the commits after the last ticked phase). Refused commits never carry into Phase
 3.
 
-**Resuming.** A ticked Phase 2.5 line is never dispatched again. An unticked line that carries a
+**Resuming.** A ticked Phase 2.5 line is never dispatched again, and appends no rows: the rows ride
+the tick, so a ticked phase has already written them. An unticked line that carries a
 recorded SHA means a run was interrupted after the reviewer returned: the resumed run validates the
 SHA, rolls back to it exactly as above, and starts the phase over from the off switch. Before any
 rollback on a resume, run `git clean -nd` and `git status --porcelain`. When either lists a path the
