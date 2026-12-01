@@ -195,12 +195,13 @@ line of total), one line per row, each beginning "| ", and prints nothing on a r
     "resolution": "collapsed" | "kept" | "unresolved", "reason": "..."}]} (no other key; reason optional
     except for kept), and prints one row per test per group: source "duplicate matrix", category, verdict
     and confidence blank. The task name rides in the Reason cell as a leading "task:<name>" token (a
-    lore-slug name, else invalid-task), followed by "group:<n>" (n counts the block's groups from 1) and the group's reason; the
-    task token is how a later read finds a task's rows, and the lesson writer counts each distinct (task,
-    group) pair as one duplicate-matrix occurrence (rows without a group token are counted by adjacency).
-    Group numbers are unique per task only because --record prints nothing for a task already recorded, so
-    a second block for one task is never appended. With --record (the parent body, read fresh) it prints nothing, exits 0 and says
-    "rows: already recorded" on stderr when the record's section already holds rows of that task.
+    lore-slug name, else invalid-task), followed by "group:<n>" (n counts the block's groups from 1) and
+    the group's reason; the task token is how a later read finds a task's rows, and the lesson writer
+    counts each distinct (task, group) pair as one duplicate-matrix occurrence (rows without a group
+    token are counted by adjacency). Group numbers are unique per task only because --record prints
+    nothing for a task already recorded, so a second block for one task is never appended. With
+    --record (the parent body, read fresh) it prints nothing, exits 0 and says "rows: already
+    recorded" on stderr when the record's section already holds rows of that task.
     {"groups": []} prints nothing. Refusals: no-groups-block, multiple-groups-blocks, invalid-json,
     empty-review, invalid-groups (not the documented shape), invalid-test-name, kept-without-reason,
     input-too-large, invalid-task, unreadable-input, malformed-record.

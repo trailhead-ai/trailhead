@@ -3579,6 +3579,18 @@ def test_lessons_write_counts_two_duplicate_groups_as_a_recurring_kind(
         assert "duplicate matrix" in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
 
 
+def test_lessons_write_counts_two_reasonless_groups_of_one_logged_block_as_a_recurring_kind(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    groups = ((["tests/unit/test_a.py::test_x", "tests/unit/test_b.py::test_x"], "collapsed", None),
+              (["tests/unit/test_c.py::test_x", "tests/unit/test_d.py::test_x"], "collapsed", None))
+    code, logged, _ = matrix_log(capsys, groups, task="build-it")
+    assert code == 0 and logged.count("\n") == 4
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(frow(), *logged.splitlines()))
+    assert out.startswith("lessons-written: 1\n")
+    assert "duplicate matrix" in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+
+
 def test_lessons_write_counts_neither_the_run_total_row_nor_a_fallback_row_toward_a_kind(
     capsys, tmp_path, lore_runner, trailhead_on_path
 ):
