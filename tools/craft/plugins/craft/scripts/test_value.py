@@ -236,11 +236,14 @@ lessons load [--repo <dir>] [--agent-instruction-file <path>] loads the repo's t
 off switch "enabled" reads from the file (default <repo>/CLAUDE.md); off prints "lessons-loaded: 0" with
 reason-code off and runs no search. Otherwise it derives the repo as "repo" does (no origin: "lessons-loaded: 0"
 with no-origin; an unsafe value: unsafe-repo, exit 2, before any search) and runs, through the injectable lore
-runner, two "lore search" calls in their default render (never --json): kind:lesson with label.craft.dispatch-lesson:test-value,
-label.craft.repo:"<owner>/<name>" (always double-quoted, never escaped; the shape check is the guard) and
-label.craft.test-value-lesson:kept (limit 10), then the same with :recurring (limit 10), so recurring lessons
-cannot push kept ones out of the window. It prints each render that has hits inside one external-memory fence it builds itself, with "&", "<" and
-">" escaped across the renders (so no lesson text can close or forge the fence), then "lessons-loaded: <n>"
+runner, two "lore search" calls in their default render (never --json): kind:lesson with
+label.craft.dispatch-lesson:test-value,
+label.craft.repo:"<owner>/<name>" (always double-quoted, never escaped; the shape check is the
+guard) and label.craft.test-value-lesson:kept (limit 10), then the same with :recurring (limit 10), so recurring lessons
+cannot push kept ones out of the window. It prints each render that has hits inside one
+external-memory fence it builds itself, with "&", "<" and ">" escaped across the renders
+(so no lesson text can close or forge the fence), then
+"lessons-loaded: <n>"
 after the fence close. The output is already fenced and escaped: forward it verbatim and never wrap it again.
 n is the sum of the "<n> results" count line each render carries (the line right
 after its banner). A failed search, or a render without that line, prints "lessons-loaded: 0" with
