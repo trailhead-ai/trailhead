@@ -86,12 +86,21 @@ def test_every_invocation_in_the_skill_documents_parses_under_the_script_parser(
     assert [bad for text in texts for bad in unparsable(text)] == []
 
 
-def test_a_flag_the_parser_does_not_accept_is_reported():
+@pytest.mark.parametrize(
+    ("anchor", "replacement", "reported_flag"),
+    [
+        ("test_value.py resolutions ", "test_value.py resolutions --transcripts x ", "--transcripts"),
+        ("test_value.py enabled --agent-instruction-file ", "test_value.py enabled --agent-instruction ", "--agent-instruction "),
+        ("[--kept <kept file>]", "[--kep <kept file>]", "--kep"),
+    ],
+    ids=["unknown-flag", "abbreviated-top-level-flag", "abbreviated-nested-flag"],
+)
+def test_a_flag_the_parser_does_not_accept_is_reported(anchor, replacement, reported_flag):
     text = _EXECUTE_MD.read_text()
-    mutated = text.replace("test_value.py resolutions ", "test_value.py resolutions --transcripts x ", 1)
+    mutated = text.replace(anchor, replacement, 1)
     assert mutated != text
     bad = unparsable(mutated)
-    assert len(bad) == 1 and "--transcripts" in bad[0]
+    assert len(bad) == 1 and reported_flag in bad[0]
 
 
 @pytest.mark.parametrize(
