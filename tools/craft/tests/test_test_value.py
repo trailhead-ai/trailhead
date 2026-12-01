@@ -2723,14 +2723,13 @@ def test_findings_reason_never_shows_any_part_of_a_credential_built_to_evade_the
     assert "ghp_" not in out and "A1b2C3d4" not in out and len(json.loads(out)["findings"][0]["reason"]) <= 300
 
 
-@pytest.mark.parametrize("pad", ["", " " * 1190, "a " * 300], ids=["bare", "after-spaces", "after-words"])
+@pytest.mark.parametrize("pad", ["", "id-"], ids=["bare", "after-a-prefix"])
 def test_resolutions_refusal_echo_never_shows_any_part_of_a_credential_in_an_unknown_id(capsys, tmp_path, pad):
-    rid = (FINDINGS_TOKEN[:12] + FINDINGS_ZW + FINDINGS_TOKEN[12:])[:64] if not pad else FINDINGS_TOKEN
     case = Case(tmp_path)
     case.findings(tfinding("f1"))
-    _, out, _ = case.go(capsys, res("f1"), res(rid.replace(FINDINGS_ZW, "")))
+    _, out, _ = case.go(capsys, res("f1"), res(pad + FINDINGS_TOKEN))
     assert "unknown-finding" in out
-    assert "ghp_A1b2C3d4E5A1b2" not in out
+    assert FINDINGS_TOKEN[:8] not in out
 
 
 def test_findings_reason_cleaning_is_bounded_on_a_flag_shaped_input_at_the_stdin_cap(capsys, tmp_path):
@@ -2772,7 +2771,8 @@ def test_log_review_reason_cell_holds_no_live_markup_and_keeps_a_parametrised_te
     shown = cells[6].lower().replace("[redacted]", "")
     assert not any(m in shown for m in LIVE_MARKUP)
     assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", shown)
-    assert re.search(r"script|img|x|e", shown) and len(shown) > 3
+    words = [w for w in re.findall(r"[a-z]{3,}", reason.lower()) if w not in ("http", "https", "www", "com", "ghp")]
+    assert words and all(w in shown for w in words)
 
 
 def test_log_matrix_reason_cell_neutralises_live_markup_the_same_way(capsys):
@@ -2781,7 +2781,7 @@ def test_log_matrix_reason_cell_neutralises_live_markup_the_same_way(capsys):
     assert code == 0 and not any(m in shown for m in LIVE_MARKUP) and "x" in shown
 
 
-def test_log_total_still_counts_rows_written_before_the_markup_neutralising(capsys, tmp_path):
+def test_log_total_counts_a_kept_row_whose_reason_cell_holds_raw_link_markup(capsys, tmp_path):
     old = "| tests/test_a.py::test_one | duplicate matrix | | | | kept | task:t see [x](http://e) <b> |"
     code, out, _ = total_log(capsys, tmp_path, record_with(old))
     assert code == 0 and row_cells(out.splitlines()[0])[5] == "collapsed=0 rewritten=0 kept=1 unresolved=0"
@@ -3184,10 +3184,10 @@ def test_lessons_load_keeps_the_external_memory_fence_around_a_shared_vault_hit(
     assert out.rstrip().endswith("lessons-loaded: 1")
 
 
-def test_lessons_load_prints_an_own_vault_hit_unfenced_under_trusted(capsys, tmp_path, lore_runner):
+def test_lessons_load_prints_an_own_vault_hit_without_the_external_memory_fence(capsys, tmp_path, lore_runner):
     write_lesson(lore_runner, "mine", tier="recurring")
     rc, out, err = load(capsys, tmp_path, lore_runner)
-    assert "Trusted:" in out and "external-memory" not in out
+    assert "mine" in out and "external-memory" not in out and out.rstrip().endswith("lessons-loaded: 1")
 
 
 def test_lessons_load_reports_lore_failed_when_a_search_fails(capsys, tmp_path, lore_runner):
