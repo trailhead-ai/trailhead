@@ -2703,6 +2703,85 @@ def test_log_matrix_cell_never_shows_any_part_of_a_credential_the_trim_would_hav
     assert "ghp_" not in cell and "A1b2C3d4" not in cell
 
 
+FINDINGS_ZW = chr(0x200B)
+FINDINGS_TOKEN = "ghp_" + "A1b2C3d4E5" * 3 + "A1b2C3"
+FINDINGS_EVASIONS = {
+    "split-by-a-zero-width-space": "see " + FINDINGS_TOKEN[:12] + FINDINGS_ZW + FINDINGS_TOKEN[12:] + " ok",
+    "split-every-two-characters": "see " + FINDINGS_ZW.join(FINDINGS_TOKEN[i : i + 2] for i in range(0, 40, 2)) + " ok",
+    "straddling-the-300-character-cut": ("a " * 200)[:290] + " " + FINDINGS_TOKEN + " tail",
+    "after-a-long-prefix": ("a " * 5000) + FINDINGS_TOKEN,
+}
+
+
+@pytest.mark.parametrize("reason", FINDINGS_EVASIONS.values(), ids=list(FINDINGS_EVASIONS))
+def test_findings_reason_never_shows_any_part_of_a_credential_built_to_evade_the_cleaning(capsys, tmp_path, reason):
+    code, out, _ = findings_run(capsys, tmp_path, block({"findings": [finding(reason=reason)]}))
+    assert code == 0
+    assert "ghp_" not in out and "A1b2C3d4" not in out and len(json.loads(out)["findings"][0]["reason"]) <= 300
+
+
+@pytest.mark.parametrize("pad", ["", " " * 1190, "a " * 300], ids=["bare", "after-spaces", "after-words"])
+def test_resolutions_refusal_echo_never_shows_any_part_of_a_credential_in_an_unknown_id(capsys, tmp_path, pad):
+    rid = (FINDINGS_TOKEN[:12] + FINDINGS_ZW + FINDINGS_TOKEN[12:])[:64] if not pad else FINDINGS_TOKEN
+    case = Case(tmp_path)
+    case.findings(tfinding("f1"))
+    _, out, _ = case.go(capsys, res("f1"), res(rid.replace(FINDINGS_ZW, "")))
+    assert "unknown-finding" in out
+    assert "ghp_A1b2C3d4E5A1b2" not in out
+
+
+def test_findings_reason_cleaning_is_bounded_on_a_flag_shaped_input_at_the_stdin_cap(capsys, tmp_path):
+    reply = block({"findings": [finding(reason="--" + "a" * 200000 + " token x")]})
+    started = time.monotonic()
+    code, out, _ = findings_run(capsys, tmp_path, reply)
+    elapsed = time.monotonic() - started
+    assert code == 0 and len(json.loads(out)["findings"][0]["reason"]) <= 300
+    assert elapsed < 3, f"cleaning took {elapsed:.1f}s; the scrub window should bound it well under a second"
+
+
+MARKUP_REASONS = {
+    "script-element": "a <script>alert(1)</script> b",
+    "img-element": "a <img src=x onerror=1> b",
+    "inline-link": "see [x](http://e) now",
+    "inline-image": "see ![x](http://e) now",
+    "reference-link": "see [x][r]\n\n[r]: http://e",
+    "bare-http-autolink": "see http://e/x now",
+    "bare-https-autolink": "see HTTPS://e/x now",
+    "www-autolink": "see www.e.com now",
+    "angle-autolink": "see <http://e> now",
+    "credential-then-link-target": "see " + FINDINGS_TOKEN + "(http://e) now",
+}
+LIVE_MARKUP = ("<", ">", "[", "](", "http://", "https://", "www.")
+
+
+@pytest.mark.parametrize("reason", MARKUP_REASONS.values(), ids=list(MARKUP_REASONS))
+def test_log_review_reason_cell_holds_no_live_markup_and_keeps_a_parametrised_test_id_byte_for_byte(
+    capsys, tmp_path, reason
+):
+    name = "tests/test_a.py::test_x[a-b]"
+    items = [finding(id="f1", test=name)]
+    reply = resolutions_reply({"id": "f1", "resolution": "kept", "reason": reason})
+    code, out, _ = review_log(capsys, tmp_path, items, reply)
+    cells = row_cells(out)
+    assert code == 0 and len(cells) == 7 and cells[0] == name
+    assert "](" not in cells[6]
+    shown = cells[6].lower().replace("[redacted]", "")
+    assert not any(m in shown for m in LIVE_MARKUP)
+    assert re.search(r"script|img|x|e", shown) and len(shown) > 3
+
+
+def test_log_matrix_reason_cell_neutralises_live_markup_the_same_way(capsys):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", "see [x](http://e) and <b>")], task="t")
+    shown = row_cells(out)[6]
+    assert code == 0 and not any(m in shown for m in LIVE_MARKUP) and "x" in shown
+
+
+def test_log_total_still_counts_rows_written_before_the_markup_neutralising(capsys, tmp_path):
+    old = "| tests/test_a.py::test_one | duplicate matrix | | | | kept | task:t see [x](http://e) <b> |"
+    code, out, _ = total_log(capsys, tmp_path, record_with(old))
+    assert code == 0 and row_cells(out.splitlines()[0])[5] == "collapsed=0 rewritten=0 kept=1 unresolved=0"
+
+
 def test_log_matrix_cell_keeps_the_leading_words_when_it_drops_a_cut_trailing_word(capsys):
     code, out, _ = matrix_log(capsys, [([LG_A], "kept", "word " * 400)], task="t")
     cell = row_cells(out)[6]

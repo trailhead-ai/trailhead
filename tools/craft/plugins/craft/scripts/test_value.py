@@ -28,7 +28,9 @@ follows a path it names outside the directories it was given. Stdin is capped at
 input at the 2 MB source cap (over it: unreadable-input). A path from a reply must be relative, hold no
 ".." segment, no backslash and no leading "-", and a finding's path must be one of the
 changed test files. Free text is flattened, stripped of control characters, run through
-the credential scrub and capped at MAX_TEXT_CHARS. Git runs through an injectable
+the credential scrub (over a bounded window, so scrub time does not grow with the input) and capped at MAX_TEXT_CHARS. Text
+that lands in a record (a table cell or a body) goes through record_text, which also neutralises Markdown links,
+images and bare URLs, and angle brackets, so the record reader shows it as text. Git runs through an injectable
 runner, with "--" ending the argument list, and never receives a reply's text; a git call that
 outlives GIT_TIMEOUT_SECONDS (60) is refused as git-timeout. An id or path echoed into a refusal
 goes through the same free-text clean-up.
@@ -415,9 +417,55 @@ def _normalize_ws(text: str) -> str:
     return " ".join(text.split())
 
 
+_CELL_PRETRIM_FACTOR = 4
+
+
+def _scrub_window(flat: str) -> str:
+    limit = _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS
+    if len(flat) <= limit:
+        return flat
+    cut = flat.rfind(" ", 0, limit + 1)
+    return flat[:cut] if cut > 0 else flat[:limit]
+
+
+def _scrubbed_text(value: str) -> str:
+    return scrub_credential_shaped(_scrub_window(_CONTROL_RE.sub("", _normalize_ws(value))))
+
+
 def _clean_text(value: str) -> str:
-    flat = _CONTROL_RE.sub("", _normalize_ws(value))
-    return scrub_credential_shaped(flat)[:MAX_TEXT_CHARS]
+    return _scrubbed_text(value)[:MAX_TEXT_CHARS]
+
+
+_BARE_URL_RE = re.compile(r"(?i)\b(?:(https?)://|www\.)")
+_NEUTRALISED = str.maketrans({"<": "‹", ">": "›", "[": "(", "]": ")", "|": "¦", "`": "'"})
+_REDACTED = "[redacted]"
+_LINK_OPENER_RE = re.compile(r"(\[redacted\])(?=[(\[:])")
+
+
+def _defang_url(m: re.Match) -> str:
+    return "hxxp" + ("s" if m.group(1) and m.group(1).lower() == "https" else "") + "://" if m.group(1) else "www·"
+
+
+def record_text(value: str) -> str:
+    """Free text made safe to write into a record body, a table cell included.
+
+    The text is whitespace-flattened, stripped of control and format characters, cut to a
+    window before the credential scrub (so scrub time is bounded on any input), scrubbed,
+    neutralised, then cut to MAX_TEXT_CHARS with a trailing ellipsis. The record reader renders
+    Markdown links, images, reference links and bare http(s):// or www. URLs as live, fetching
+    elements, so "[" and "]" become "(" and ")", the scrub's own "[redacted]" marker is kept (with a space after it when
+    a "(", "[" or ":" would follow, which would turn it into a link), "<" and ">" become "‹" and "›", "http(s)://" becomes
+    "hxxp(s)://" and "www." becomes "www·"; "|" and a backtick are swapped so a cell stays one
+    cell. The result stays readable as the text it was.
+    """
+    scrubbed = _scrubbed_text(value)
+    flat = _REDACTED.join(
+        _BARE_URL_RE.sub(_defang_url, part).translate(_NEUTRALISED) for part in scrubbed.split(_REDACTED)
+    )
+    flat = _LINK_OPENER_RE.sub(r"\1 ", flat)
+    if len(flat) > MAX_TEXT_CHARS:
+        flat = flat[: MAX_TEXT_CHARS - 1] + "…"
+    return flat
 
 
 def _bad(message: str) -> _Refusal:
@@ -1270,7 +1318,6 @@ _REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
 _GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
 
 
-_CELL_PRETRIM_FACTOR = 4
 _FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]+\)\Z")
 
 
@@ -1278,19 +1325,7 @@ def _is_fallback_row(cells: list[str]) -> bool:
     return not any(cells[2:5]) and cells[5] == "unresolved" and _FALLBACK_REASON_RE.match(cells[6]) is not None
 
 
-def _scrub_window(flat: str) -> str:
-    limit = _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS
-    if len(flat) <= limit:
-        return flat
-    cut = flat.rfind(" ", 0, limit + 1)
-    return flat[:cut] if cut > 0 else flat[:limit]
-
-
-def _cell(value: str) -> str:
-    flat = scrub_credential_shaped(_scrub_window(_CONTROL_RE.sub("", _normalize_ws(value))))
-    if len(flat) > MAX_TEXT_CHARS:
-        flat = flat[: MAX_TEXT_CHARS - 1] + "…"
-    return flat.replace("|", "¦").replace("`", "'")
+_cell = record_text
 
 
 def _row(*cells: str) -> str:
