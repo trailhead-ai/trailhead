@@ -163,7 +163,8 @@ def test_a_vendor_prefixed_token_is_flagged_as_a_vendor_prefix(tmp_path, token):
         "tests/test_x.py::test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code",
     ],
     ids=[
-        "sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "live-feed", "live-mode", "live-status", "github-pat-prose", "github-pat-path", "long-snake-case-node",
+        "sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "live-feed", "live-mode",
+        "live-status", "github-pat-prose", "github-pat-path", "long-snake-case-node",
     ],
 )
 def test_text_that_only_resembles_a_vendor_token_is_clean(tmp_path, line):

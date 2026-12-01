@@ -65,7 +65,8 @@ invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-te
 too-many-findings, unreadable-input.
 
 matrix reads a commit body on stdin and judges its "## Test-by-mutation matrix" section: either the
-single line "none — no tests added or changed" (an ASCII hyphen is accepted too; prints "matrix: none") or one markdown table, a row
+single line "none — no tests added or changed" (an ASCII hyphen is accepted too; prints "matrix: none") or one
+markdown table, a row
 per test node id and a column per mutation id (M1, M2, ...), each cell x (the test failed on that
 mutation) or . (it passed). It prints one "duplicate: <name> <name> ..." line per group of rows
 sharing a signature, compared only when the table has two or more mutations, then one "inert: <name>"
@@ -87,7 +88,8 @@ after the call) through the trailhead binary resolved from the PATH, so nothing 
 under review can change which catalogue the reviewer reads. The binary is taken from the inherited
 PATH on trust: a repository able to change that PATH (through an allowed direnv .envrc, say) can
 already run arbitrary code in the caller's shell, so pinning the binary would add no boundary. A
-failed or empty catalogue read (no binary, a non-zero exit, a timeout, blank output) is refused as catalogue-failed and writes
+failed or empty catalogue read (no binary, a non-zero exit, a timeout, blank output) is refused as catalogue-failed
+and writes
 nothing. It prints the two paths, diff first. A diff with nothing in it is refused as empty-diff
 and writes nothing. Other refusals: invalid-base, unsafe-path, diff-failed, out-not-empty,
 write-failed, git-timeout. The diff and catalogue calls go through the runner.

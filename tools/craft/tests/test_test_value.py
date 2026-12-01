@@ -1342,7 +1342,9 @@ def test_findings_accepts_a_top_level_it_a_test_ts_file_defines(capsys, tmp_path
 )
 def test_findings_judges_a_name_against_the_it_calls_a_test_ts_file_defines(capsys, tmp_path, test):
     reply = block({"findings": [finding(test=test)]})
-    rc, out, err = findings_run(capsys, tmp_path, reply, changed=("ui/w.test.ts",), files={"ui/w.test.ts": JS_IT_SOURCE})
+    rc, out, err = findings_run(
+        capsys, tmp_path, reply, changed=("ui/w.test.ts",), files={"ui/w.test.ts": JS_IT_SOURCE}
+    )
     assert (rc, out, reason_codes(err)) == (2, "", ["test-name-not-found"])
 
 
@@ -2144,7 +2146,12 @@ def test_matrix_accepts_a_long_snake_case_test_name(capsys):
         "tests/a.py::" + AWS_SECRET,
         "tests/a.py::" + ANTHROPIC_KEY,
     ],
-    ids=["outside-grammar", "inside-grammar", "aws-secret-after-the-double-colon", "anthropic-key-after-the-double-colon"],
+    ids=[
+        "outside-grammar",
+        "inside-grammar",
+        "aws-secret-after-the-double-colon",
+        "anthropic-key-after-the-double-colon",
+    ],
 )
 def test_matrix_refusal_never_echoes_a_credential_from_a_bad_test_name(capsys, name):
     code, out, err = matrix_run(capsys, matrix_body([(name, "x", ".", "x"), (B, "x", ".", "x")]))

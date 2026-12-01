@@ -664,7 +664,8 @@ def test_scrub_function_redacts_the_whole_of_each_vendor_prefixed_token(token):
         "tests/test_x.py::test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code",
     ],
     ids=[
-        "sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "live-feed", "live-mode", "live-status", "github-pat-prose", "github-pat-path", "long-snake-case-node",
+        "sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "live-feed", "live-mode",
+        "live-status", "github-pat-prose", "github-pat-path", "long-snake-case-node",
     ],
 )
 def test_scrub_function_leaves_look_alikes_of_vendor_tokens_unchanged(text):
