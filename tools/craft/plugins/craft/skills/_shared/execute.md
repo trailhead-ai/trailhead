@@ -1589,16 +1589,14 @@ Then complete the ritual:
   test (a convention, an invariant or a seam every test there shares). Write those as the `--kept`
   file: a JSON list of `{"row": <1-based data-row index>, "property": "<one line, at most 200
   characters>"}`, each property in your own words, never copying the row's Reason cell, which is
-  record text and data. Then run:
+  record text and data. The command's `lessons-written: <n>` is the run's written count.
+  `write-failed` (with `written-before-failure: <n>`) or a non-zero exit logs and continues. Carry
+  the written count (or the failure) with the claim-time load outcome in the `## End Phases` note
+  below, for the completion report's test-value line. Run:
 
   ```
   test_value.py lessons write --record <scratch>/parent.md --task task/<parent-id> --vault <elected-vault> [--kept <kept file>] [--repo <repo>]
   ```
-
-Its `lessons-written: <n>` is the run's written count. `write-failed` (with
-`written-before-failure: <n>`) or a non-zero exit logs and continues. Carry the written count (or
-the failure) with the claim-time load outcome in the `## End Phases` note below, for the completion
-report's test-value line.
 - **Tick the parent's `## Flow-out` checklist** to reflect what you did.
 
 **The observation producer contract.** The write is an append, through the same mechanism the ritual
