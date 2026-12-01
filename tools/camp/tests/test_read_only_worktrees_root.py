@@ -12,6 +12,7 @@ root, so each read-only test skips there.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import stat
@@ -313,6 +314,42 @@ def test_remove_still_tears_a_workspace_down_when_the_root_is_writable(sc):
     assert r.returncode == 0, r.stderr
     assert not ws.exists()
     assert not (root / "s1.task-wrapper.json").exists()
+
+
+@pytest.mark.parametrize("failure", [errno.ENOSPC, errno.EDQUOT, errno.EMFILE])
+def test_remove_proceeds_on_a_root_access_calls_writable_when_the_probe_cannot_be_created(sc, monkeypatch, failure):
+    root = _workspace_with_a_wrapper(sc)
+    ws = sc.ws_dir()
+
+    def no_room(*args, **kwargs):
+        raise OSError(failure, os.strerror(failure))
+
+    monkeypatch.setattr("camp.provision.reconcile.tempfile.mkstemp", no_room)
+    r = sc.camp("remove", "--force", "--name", "s1", "--group", "g")
+
+    assert "Traceback" not in r.stderr
+    assert r.returncode == 0, r.stderr
+    assert not ws.exists()
+    assert not (root / "s1.task-wrapper.json").exists()
+
+
+def test_remove_refuses_naming_the_root_when_the_probe_file_cannot_be_deleted(sc, monkeypatch):
+    root = _workspace_with_a_wrapper(sc)
+    ws = sc.ws_dir()
+    real_unlink = os.unlink
+
+    def refuse_probe(path, *args, **kwargs):
+        if Path(path).name.startswith(".camp-write-probe-"):
+            raise PermissionError(errno.EACCES, "denied", str(path))
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr("camp.provision.reconcile.os.unlink", refuse_probe)
+    r = sc.camp("remove", "--force", "--name", "s1", "--group", "g")
+
+    assert "Traceback" not in r.stderr
+    assert r.returncode != 0
+    assert str(root) in r.stderr
+    assert ws.is_dir() and (ws / "m1").is_dir()
 
 
 def test_worktree_cleanup_refuses_before_changing_anything_when_the_root_is_read_only(sc):

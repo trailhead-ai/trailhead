@@ -887,12 +887,14 @@ def _root_accepts_a_write(root: Path) -> bool:
     except OSError as e:
         if e.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
             return False
-        raise
+        return os.access(root, os.W_OK | os.X_OK)
     os.close(fd)
     try:
         os.unlink(probe)
     except FileNotFoundError:
         pass
+    except OSError:
+        return False
     return True
 
 

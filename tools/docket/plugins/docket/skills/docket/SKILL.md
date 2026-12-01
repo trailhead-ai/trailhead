@@ -162,8 +162,8 @@ to until step 1 succeeds, so run no `docket attach`. Tell the operator the cause
   `! camp new <slug> --group <group>` themselves.
 - `setup_not_confined`: Outpost cannot confine setup on that host, so nothing was created. Relay Outpost's message: it says
   to update camp only when camp is too old to confine setup; otherwise follow what it says.
-- `camp_status_unknown`: the create ran out of its overall time before `camp new` started, so nothing was created. The operator
-  can ask again.
+- `camp_status_unknown`: either camp status could not say whether the workspace exists, or the create ran out of its overall
+  time before `camp new` started; nothing was created. The operator can ask again in both cases.
 - `camp_new_failed`, `camp_new_timed_out`: setup did not finish. When the line ends `path: <path>` the folder exists there:
   tell the operator, who can look at it or remove it with `camp` before asking again. Without a path nothing exists.
 - Outpost did not answer in time: the workspace may still be being created. Tell the operator to read the docket again before

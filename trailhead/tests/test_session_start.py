@@ -1510,6 +1510,20 @@ def test_setup_sandbox_only_prints_the_section_a_full_ritual_start_prints_and_no
     assert str(home / ".aws") in only["setup_sandbox"]["denied_reads"]
 
 
+def test_setup_sandbox_only_for_an_account_with_no_hub_refuses_with_the_prefix_outpost_matches(
+    tmp_path, monkeypatch, capsys
+):
+    env = _fence(tmp_path)
+    Path(env["HOME"], ".claude").mkdir(parents=True, exist_ok=True)
+
+    rc = _setup_only_cli(monkeypatch, env)
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert captured.out == ""
+    assert captured.err.startswith("trailhead: no hub is configured for account ")
+
+
 def test_setup_sandbox_only_follows_the_users_network_lists(tmp_path, monkeypatch, capsys):
     env, ws = _ritual_ready(tmp_path)
     _user_network(env, ws, allowedDomains=["a.example"])
