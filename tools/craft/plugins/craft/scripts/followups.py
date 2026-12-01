@@ -188,16 +188,13 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
     detail is the reason for drop, "F<n>: <reason>" for merge, None otherwise."""
     if value in ("keep", "kept by operator", "restored by operator"):
         return value, None
-    kind = reason = None
+    kind = reason = target = None
     if value == "drop" or value.startswith("drop:"):
         kind, reason = "drop", value[len("drop:"):].strip()
     elif value.startswith("merge into "):
-        target, colon, reason = value[len("merge into "):].partition(":")
+        target, colon, rest = value[len("merge into "):].partition(":")
         if colon and _MERGE_TARGET_RE.match(target):
-            kind, reason = "merge", reason.strip()
-            if reason:
-                _check_reason(reason, entry_id)
-                return kind, f"{target}: {reason}"
+            kind, reason = "merge", rest.strip()
     if kind is None or not reason:
         raise FollowupsError(
             f"entry {entry_id}: verdict {_echo(value)} is not recognised — use one of "
@@ -206,7 +203,7 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
             MALFORMED_ENTRY,
         )
     _check_reason(reason, entry_id)
-    return kind, reason
+    return kind, f"{target}: {reason}" if kind == "merge" else reason
 
 
 def _check_reason(reason: str, entry_id: str) -> None:
@@ -218,14 +215,13 @@ def _check_reason(reason: str, entry_id: str) -> None:
         )
 
 
-def _check_closed_set(key: str, value: str, allowed: tuple[str, ...], entry_id: str) -> str:
+def _check_closed_set(key: str, value: str, allowed: tuple[str, ...], entry_id: str) -> None:
     if value not in allowed:
         raise FollowupsError(
             f"entry {entry_id}: {key} {_echo(value)} is not recognised — use one of "
             + ", ".join(f"'{a}'" for a in allowed),
             MALFORMED_ENTRY,
         )
-    return value
 
 
 def _check_merge_targets(entries: list[Entry]) -> None:
