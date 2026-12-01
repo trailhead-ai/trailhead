@@ -248,9 +248,10 @@ def _request_lines(request_case: dict | None) -> list[str]:
     runner = request_case.get("runner")
     lines = [f"  model: {runner['model']}"] if isinstance(runner, dict) and "model" in runner else []
     reduction = _reduction(request_case)
-    if reduction and isinstance(request_case.get("runs"), int):
-        used, mapped = request_case["runs"], reduction[0]
-        lines += [f"  runs: {used} of the mapping's {mapped}", f"  pass bar not tested: {mapped - used} of {mapped}"]
+    used = request_case.get("runs")
+    if reduction and isinstance(used, int) and used < reduction[0]:
+        mapped, bar = reduction
+        lines += [f"  runs: {used} of the mapping's {mapped}", f"  pass bar not tested: {bar} of {mapped}"]
     return lines
 
 

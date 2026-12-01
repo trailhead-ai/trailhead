@@ -697,15 +697,28 @@ class TestWaitModelAndReducedRuns:
         assert rc == 0 and "  model: " in out
         assert not re.search(r"^  (runs|pass bar not tested):", out, re.M)
 
-    def test_a_valid_mapping_pair_does_print_the_runs_lines(self, ws):
+    def _wait_with_mapping(self, ws, runs, mapping_runs, mapping_pass_at):
         request_id = ws.started("c1")
         path = ws.req(request_id) / "request.json"
         doc = json.loads(path.read_text())
-        doc["cases"][0].update(mapping_runs=5, mapping_pass_at=5)
+        doc["cases"][0].update(runs=runs, mapping_runs=mapping_runs, mapping_pass_at=mapping_pass_at)
         path.write_text(json.dumps(doc))
-        out = ws.wait(request_id)[1]
-        assert f"  runs: {doc['cases'][0]['runs']} of the mapping's 5\n" in out
-        assert f"  pass bar not tested: {5 - doc['cases'][0]['runs']} of 5\n" in out
+        return ws.wait(request_id)[1]
+
+    def test_a_valid_mapping_pair_does_print_the_runs_lines(self, ws):
+        out = self._wait_with_mapping(ws, 1, 5, 5)
+        assert "  runs: 1 of the mapping's 5\n" in out
+        assert "  pass bar not tested: 5 of 5\n" in out
+
+    def test_the_untested_pass_bar_is_the_mappings_own_pass_at_not_the_runs_left_over(self, ws):
+        out = self._wait_with_mapping(ws, 2, 3, 2)
+        assert "  runs: 2 of the mapping's 3\n" in out
+        assert "  pass bar not tested: 2 of 3\n" in out
+
+    def test_a_case_run_at_the_mappings_full_runs_prints_no_runs_lines(self, ws):
+        out = self._wait_with_mapping(ws, 3, 3, 2)
+        assert "  model: " in out
+        assert not re.search(r"^  (runs|pass bar not tested):", out, re.M)
 
     @pytest.mark.parametrize("extra", [{}, {"mapping_runs": 3, "mapping_pass_at": 2}], ids=["plain", "extra"])
     @pytest.mark.parametrize("verdict, ok", [("pass", True), ("fail", True), ("not-run", True), ("skipped", False)])
