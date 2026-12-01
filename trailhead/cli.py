@@ -60,6 +60,8 @@ from trailhead.paths import PathResolutionError
 from trailhead.ranger import read_outcome
 from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, HubConfig, HubConfigError, read_hub_config
 from trailhead.ranger.drive_groups import DriveGroupsError, drive_groups
+from trailhead.ranger.forge_identity import ForgeIdentityError, bot_runner
+from trailhead.vcs.github import ForgeReadError, forge_rules, pr_state
 from trailhead.uninstall import run_uninstall
 from trailhead.update import (
     FRESHNESS_WINDOW_SECONDS,
@@ -395,6 +397,47 @@ def _cmd_drive_groups(args: argparse.Namespace) -> int:
     return 0
 
 
+def _forge_read(command: str, args: argparse.Namespace, read, env, runner) -> int:
+    """Run *read(bot_runner)* as the account's bot identity and print its JSON answer.
+
+    A refusal or a failed read prints `{"error", "message"}` on stdout and the message on
+    stderr, exit 1; the token is scrubbed from both.
+    """
+    if not args.json:
+        print(f"trailhead: {command} prints JSON; pass --json", file=sys.stderr)
+        return 1
+    environ = env if env is not None else dict(os.environ)
+    token = ""
+    try:
+        with bot_runner(args.account, env=environ, runner=runner) as (run_as_bot, identity):
+            token = identity.token
+            answer = read(run_as_bot)
+    except (ForgeIdentityError, ForgeReadError, LaunchProfileError) as exc:
+        code = exc.code if isinstance(exc, ForgeReadError) else "no-forge-identity"
+        message = str(exc).replace(token, "[redacted]") if token else str(exc)
+        print(json.dumps({"error": code, "message": message}))
+        print(f"trailhead: {command}: {message}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer))
+    return 0
+
+
+def _cmd_forge_rules(args: argparse.Namespace, *, env=None, runner=None) -> int:
+    return _forge_read(
+        "forge-rules",
+        args,
+        lambda run: {"repositories": [forge_rules(repo, runner=run) for repo in args.repo]},
+        env,
+        runner,
+    )
+
+
+def _cmd_pr_state(args: argparse.Namespace, *, env=None, runner=None) -> int:
+    return _forge_read(
+        "pr-state", args, lambda run: pr_state(args.repo, args.branch, runner=run), env, runner
+    )
+
+
 def _cmd_read_outcome(args: argparse.Namespace) -> int:
     for ok, problem in (
         (args.json, "prints JSON; pass --json"),
@@ -681,6 +724,23 @@ def _build_parser() -> argparse.ArgumentParser:
     drive_p.add_argument("--vault", required=True, help="Vault name the group must bind.")
     drive_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
 
+    rules_p = subparsers.add_parser(
+        "forge-rules",
+        help="Report which forge rules each repository lacks, read as the account's bot identity (JSON).",
+    )
+    rules_p.add_argument("--account", required=True, help="Account short name.")
+    rules_p.add_argument("--repo", required=True, action="append", metavar="PATH", help="A repository path; repeatable.")
+    rules_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+
+    prstate_p = subparsers.add_parser(
+        "pr-state",
+        help="Report whether a branch's pull request is open, merged, closed or absent, read as the bot (JSON).",
+    )
+    prstate_p.add_argument("--account", required=True, help="Account short name.")
+    prstate_p.add_argument("--repo", required=True, metavar="PATH", help="The repository path.")
+    prstate_p.add_argument("--branch", required=True, help="The branch the pull request was opened from.")
+    prstate_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+
     outcome_p = subparsers.add_parser(
         "read-outcome",
         help="Judge a ritual session's captured output against the record it names (JSON verdict).",
@@ -725,6 +785,8 @@ def main() -> int:
         "session-start": _cmd_session_start,
         "drive-groups": _cmd_drive_groups,
         "read-outcome": _cmd_read_outcome,
+        "forge-rules": _cmd_forge_rules,
+        "pr-state": _cmd_pr_state,
         "broker-header": _cmd_broker_header,
         "gateway": _cmd_gateway,
     }

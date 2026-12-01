@@ -24,9 +24,11 @@ before anything reaches ``gh`` argv.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -35,6 +37,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, Sequence
+from urllib.parse import quote
 
 from trailhead.vcs import runner as rp
 from trailhead.vcs.untrusted import wrap_untrusted
@@ -2071,3 +2074,170 @@ class GitHubProvider(Provider):
         self.repos = _GitHubRepos(effective)
         self.pr = _GitHubPR(effective)
         self.ci = _GitHubCI(effective, self.pr)
+
+
+# ---------------------------------------------------------------------------
+# Forge reads as the bot identity
+# ---------------------------------------------------------------------------
+
+REASON_NO_PULL_REQUEST_RULE = "no-pull-request-rule"
+REASON_NO_REQUIRED_CHECKS = "no-required-checks"
+REASON_BOT_CAN_BYPASS = "bot-can-bypass"
+REASON_NO_OWNER_APPROVAL = "no-owner-approval-on-sensitive-paths"
+PR_STATES = ("open", "merged", "closed", "none")
+
+
+class ForgeReadError(Exception):
+    """A forge read that could not be answered; `code` is the fixed error code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+_RULESET_PAGE_SIZE = 100
+_CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
+
+
+def _gh_api(path: str, repo_path: str, runner: rp.Runner, *, absent_is_none: bool = False) -> Any:
+    """One `gh api` read; any failure is a :class:`ForgeReadError`, a 404 is None when asked."""
+    try:
+        r = rp.run(["gh", "api", path], cwd=repo_path, runner=runner)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ForgeReadError("gh-failed", f"gh could not run for {path}: {exc}") from exc
+    if r.returncode != 0:
+        detail = (r.stderr or "").strip().splitlines()
+        if absent_is_none and "HTTP 404" in (r.stderr or ""):
+            return None
+        raise ForgeReadError("gh-failed", f"gh api {path} failed: {detail[0] if detail else 'no output'}")
+    try:
+        return json.loads(r.stdout)
+    except json.JSONDecodeError as exc:
+        raise ForgeReadError("gh-failed", f"gh api {path} answered something unparseable") from exc
+
+
+def _gh_api_list(path: str, repo_path: str, runner: rp.Runner) -> list[dict]:
+    sep = "&" if "?" in path else "?"
+    items: list[dict] = []
+    page = 1
+    while True:
+        batch = _gh_api(f"{path}{sep}per_page={_RULESET_PAGE_SIZE}&page={page}", repo_path, runner)
+        if not isinstance(batch, list):
+            raise ForgeReadError("gh-failed", f"gh api {path} did not answer a list")
+        items.extend(i for i in batch if isinstance(i, dict))
+        if len(batch) < _RULESET_PAGE_SIZE:
+            return items
+        page += 1
+
+
+def _forge_repo(repo_path: str, runner: rp.Runner) -> str:
+    owner_repo = _get_owner_repo(repo_path, runner)
+    if not owner_repo:
+        raise ForgeReadError("repository-unresolved", f"{repo_path} has no github.com origin remote")
+    return owner_repo
+
+
+def _has_owned_pattern(codeowners_text: str) -> bool:
+    for line in codeowners_text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if len(line.split()) >= 2:
+            return True
+    return False
+
+
+def _codeowners_text(owner_repo: str, branch: str, repo_path: str, runner: rp.Runner) -> str | None:
+    for location in _CODEOWNERS_LOCATIONS:
+        found = _gh_api(
+            f"repos/{owner_repo}/contents/{location}?ref={quote(branch, safe='')}",
+            repo_path,
+            runner,
+            absent_is_none=True,
+        )
+        if isinstance(found, dict) and found.get("encoding") == "base64":
+            try:
+                return base64.b64decode(found.get("content", "")).decode("utf-8", "replace")
+            except ValueError as exc:
+                raise ForgeReadError("gh-failed", f"{location} is not decodable") from exc
+    return None
+
+
+def forge_rules(repo_path: str, *, runner: rp.Runner) -> dict[str, Any]:
+    """Which forge rules the repository at *repo_path* lacks, as fixed reason codes.
+
+    Only rulesets count: classic branch protection cannot be read without admin. A rule counts
+    when it comes from an active ruleset (a rule item naming no ruleset is kept). The bot can
+    bypass when any ruleset supplying the pull-request or required-checks rule reports
+    `current_user_can_bypass` as anything but `never`; a rule item naming no ruleset is
+    checked against every active branch ruleset.
+    """
+    owner_repo = _forge_repo(repo_path, runner)
+    repo = _gh_api(f"repos/{owner_repo}", repo_path, runner)
+    branch = repo.get("default_branch") if isinstance(repo, dict) else None
+    if not isinstance(branch, str) or not branch:
+        raise ForgeReadError("gh-failed", f"repos/{owner_repo} did not name a default branch")
+    items = _gh_api_list(f"repos/{owner_repo}/rules/branches/{quote(branch, safe='')}", repo_path, runner)
+    rulesets = _gh_api_list(f"repos/{owner_repo}/rulesets?includes_parents=true", repo_path, runner)
+    active = {r.get("id"): r for r in rulesets if r.get("enforcement") == "active" and r.get("target", "branch") == "branch"}
+    live = [i for i in items if i.get("ruleset_id") is None or i.get("ruleset_id") in active]
+    pull_requests = [i for i in live if i.get("type") == "pull_request"]
+    checks = [
+        i
+        for i in live
+        if i.get("type") == "required_status_checks"
+        and (i.get("parameters") or {}).get("required_status_checks")
+    ]
+    reasons: list[str] = []
+    if not pull_requests:
+        reasons.append(REASON_NO_PULL_REQUEST_RULE)
+    if not checks:
+        reasons.append(REASON_NO_REQUIRED_CHECKS)
+    guarding: set[Any] = set()
+    for item in (*pull_requests, *checks):
+        guarding.update(active if item.get("ruleset_id") is None else [item["ruleset_id"]])
+    if any(active[i].get("current_user_can_bypass") != "never" for i in guarding):
+        reasons.append(REASON_BOT_CAN_BYPASS)
+    review_required = any((p.get("parameters") or {}).get("require_code_owner_review") is True for p in pull_requests)
+    codeowners = _codeowners_text(owner_repo, branch, repo_path, runner)
+    owned = codeowners is not None and _has_owned_pattern(codeowners)
+    if (pull_requests and not review_required) or not owned:
+        reasons.append(REASON_NO_OWNER_APPROVAL)
+    return {"repo": owner_repo, "ok": not reasons, "reasons": reasons}
+
+
+def pr_state(repo_path: str, branch: str, *, runner: rp.Runner) -> dict[str, Any]:
+    """The state of *branch*'s pull request: open, merged (with its merge commit), closed or none.
+
+    When a branch has had several pull requests an open one outranks a merged one, which
+    outranks a closed one; among equals the newest wins.
+    """
+    owner_repo = _forge_repo(repo_path, runner)
+    owner = owner_repo.split("/", 1)[0]
+    head = quote(f"{owner}:{branch}", safe="")
+    pulls = _gh_api(
+        f"repos/{owner_repo}/pulls?head={head}&state=all&sort=created&direction=desc&per_page=100",
+        repo_path,
+        runner,
+    )
+    if not isinstance(pulls, list) or not all(isinstance(p, dict) for p in pulls):
+        raise ForgeReadError("gh-failed", "the pull request list was not a list of pull requests")
+
+    def kind(pull: dict) -> str:
+        if pull.get("state") == "open":
+            return "open"
+        return "merged" if pull.get("merged_at") else "closed"
+
+    chosen = None
+    for wanted in ("open", "merged", "closed"):
+        chosen = next((p for p in pulls if kind(p) == wanted), None)
+        if chosen:
+            break
+    if chosen is None:
+        return {"repo": owner_repo, "branch": branch, "state": "none", "number": None, "merge_commit": None}
+    state = kind(chosen)
+    return {
+        "repo": owner_repo,
+        "branch": branch,
+        "state": state,
+        "number": chosen.get("number"),
+        "merge_commit": chosen.get("merge_commit_sha") if state == "merged" else None,
+    }

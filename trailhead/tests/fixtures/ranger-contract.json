@@ -56,5 +56,34 @@
       "pr-ready": "The slice is ready for a pull request; open it with portage, merge it, then release the drive and re-drive for the next slice.",
       "slice-chosen reported again on the plan step": "The plan session chose a slice instead of planning one; read its output to see why."
     }
+  },
+  "forge": {
+    "identity_command": ["ranger", "forge-identity", "set"],
+    "identity_argv": ["--account", "--login"],
+    "identity_store": "forge-identity/<account>/identity.json",
+    "identity_dir_mode": "0700",
+    "identity_file_mode": "0600",
+    "identity_fields": ["login", "token"],
+    "rules_command": "forge-rules",
+    "rules_argv": ["--account", "--repo", "--json"],
+    "rules_output_keys": ["repositories"],
+    "rules_repository_keys": ["repo", "ok", "reasons"],
+    "pr_state_command": "pr-state",
+    "pr_state_argv": ["--account", "--repo", "--branch", "--json"],
+    "pr_state_output_keys": ["repo", "branch", "state", "number", "merge_commit"],
+    "pr_states": ["open", "merged", "closed", "none"],
+    "error_exit_code": 1,
+    "error_output_keys": ["error", "message"],
+    "error_codes": {
+      "no-forge-identity": "No bot identity is stored for the account; run ranger forge-identity set --account <account> --login <bot> with the token on stdin.",
+      "gh-failed": "The forge did not answer; check the bot token's access to the repository and that gh is installed, then retry.",
+      "repository-unresolved": "The repository has no github.com origin remote, so its forge cannot be read; check its origin remote."
+    },
+    "reason_codes": {
+      "no-pull-request-rule": "Add a repository ruleset that requires a pull request on the default branch (classic branch protection cannot be read without admin, so only rulesets count).",
+      "no-required-checks": "Add required status checks to the ruleset that guards the default branch.",
+      "bot-can-bypass": "Remove the bot identity from the bypass list of the ruleset that guards the default branch; it must be set to never bypass.",
+      "no-owner-approval-on-sensitive-paths": "Turn on require code owner review in the pull request rule and add a CODEOWNERS file owning the paths that need the operator's approval."
+    }
   }
 }
