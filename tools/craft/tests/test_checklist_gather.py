@@ -164,8 +164,8 @@ def make_shared(lore, vault):
     config.write_text(json.dumps(doc), encoding="utf-8")
 
 
-def go(capsys, lore):
-    code = cg.main([], lore)
+def go(capsys, lore, *args):
+    code = cg.main(list(args), lore)
     cap = capsys.readouterr()
     return code, cap.out, cap.err
 
@@ -975,12 +975,6 @@ def test_the_script_lists_a_waiting_entry_through_the_real_lore_cli(  # inert-ga
 # --- --spec: the check list scoped to one spec --------------------------------
 
 
-def go_spec(capsys, lore, *args):
-    code = cg.main(list(args), lore)
-    cap = capsys.readouterr()
-    return code, cap.out, cap.err
-
-
 def scoped_shelf(shelf):
     lore = shelf("alpha", "beta")
     add(lore, "alpha", "target", spec_body(pending("AC32", slice_="s-target", check="target-check"),
@@ -992,7 +986,7 @@ def scoped_shelf(shelf):
 
 def test_scoped_text_view_lists_only_the_named_specs_entries_numbered_over_that_spec(capsys, shelf):
     lore = scoped_shelf(shelf)
-    code, out, _ = go_spec(capsys, lore, "--spec", "target")
+    code, out, _ = go(capsys, lore, "--spec", "target")
     assert code == 0
     lines = out.splitlines()
     assert lines[0] == "1 check and 1 set-aside criterion waiting, in 1 spec."
@@ -1006,7 +1000,7 @@ def test_scoped_text_view_lists_only_the_named_specs_entries_numbered_over_that_
 
 def test_scoped_json_lists_only_the_named_specs_entries_with_their_count_line(capsys, shelf):
     lore = scoped_shelf(shelf)
-    code, out, _ = go_spec(capsys, lore, "--json", "--spec", "target")
+    code, out, _ = go(capsys, lore, "--json", "--spec", "target")
     doc = json.loads(out)
     assert code == 0
     assert doc["count_line"] == "1 check and 1 set-aside criterion waiting, in 1 spec."
@@ -1018,7 +1012,7 @@ def test_scoped_json_lists_only_the_named_specs_entries_with_their_count_line(ca
 
 def test_a_scoped_gather_makes_no_search_call(capsys, shelf):
     lore = scoped_shelf(shelf)
-    code, _, _ = go_spec(capsys, lore, "--spec", "target")
+    code, _, _ = go(capsys, lore, "--spec", "target")
     assert code == 0
     assert lore.calls
     assert [argv for argv, _ in lore.calls if argv[0] == "search"] == []
@@ -1027,7 +1021,7 @@ def test_a_scoped_gather_makes_no_search_call(capsys, shelf):
 @pytest.mark.parametrize("flags", [(), ("--json",)])
 def test_a_spec_no_vault_holds_exits_2_as_spec_not_found(capsys, shelf, flags):
     lore = scoped_shelf(shelf)
-    code, out, err = go_spec(capsys, lore, *flags, "--spec", "nowhere")
+    code, out, err = go(capsys, lore, *flags, "--spec", "nowhere")
     assert (code, out, err) == (2, "", "reason-code: spec-not-found\n")
 
 
@@ -1035,7 +1029,7 @@ def test_a_spec_no_vault_holds_exits_2_as_spec_not_found(capsys, shelf, flags):
 def test_a_spec_two_vaults_hold_exits_2_as_spec_ambiguous(capsys, shelf, flags):
     lore = scoped_shelf(shelf)
     add(lore, "beta", "target", spec_body(pending()))
-    code, out, err = go_spec(capsys, lore, *flags, "--spec", "target")
+    code, out, err = go(capsys, lore, *flags, "--spec", "target")
     assert (code, out, err) == (2, "", "reason-code: spec-ambiguous\n")
 
 
@@ -1045,7 +1039,7 @@ def test_a_spec_two_vaults_hold_exits_2_as_spec_ambiguous(capsys, shelf, flags):
 ])
 def test_a_spec_name_failing_the_shape_is_refused_before_any_lore_call(capsys, shelf, arg):
     lore = scoped_shelf(shelf)
-    code, out, err = go_spec(capsys, lore, *arg)
+    code, out, err = go(capsys, lore, *arg)
     assert (code, out, err) == (2, "", "reason-code: invalid-spec-name\n")
     assert lore.calls == []
 
@@ -1053,9 +1047,9 @@ def test_a_spec_name_failing_the_shape_is_refused_before_any_lore_call(capsys, s
 def test_a_ready_spec_with_nothing_waiting_gives_the_scoped_empty_line(capsys, shelf):
     lore = scoped_shelf(shelf)
     add(lore, "beta", "quiet", spec_body())
-    code, out, _ = go_spec(capsys, lore, "--spec", "quiet")
+    code, out, _ = go(capsys, lore, "--spec", "quiet")
     assert (code, out) == (0, "Nothing is waiting on you in beta/quiet.\n")
-    code, out, _ = go_spec(capsys, lore, "--json", "--spec", "quiet")
+    code, out, _ = go(capsys, lore, "--json", "--spec", "quiet")
     doc = json.loads(out)
     assert code == 0
     assert doc["count_line"] == "Nothing is waiting on you in beta/quiet." and doc["entries"] == []
@@ -1065,30 +1059,30 @@ def test_a_ready_spec_with_nothing_waiting_gives_the_scoped_empty_line(capsys, s
 def test_a_spec_that_is_not_ready_gives_the_scoped_empty_line_even_with_waiting_entries(capsys, shelf):
     lore = shelf("alpha")
     add(lore, "alpha", "draft-one", spec_body(pending()), status="draft")
-    code, out, _ = go_spec(capsys, lore, "--spec", "draft-one")
+    code, out, _ = go(capsys, lore, "--spec", "draft-one")
     assert (code, out) == (0, "Nothing is waiting on you in alpha/draft-one.\n")
-    code, out, _ = go_spec(capsys, lore, "--json", "--spec", "draft-one")
+    code, out, _ = go(capsys, lore, "--json", "--spec", "draft-one")
     doc = json.loads(out)
     assert doc["entries"] == [] and doc["count_line"] == "Nothing is waiting on you in alpha/draft-one."
 
 
 def test_a_spec_id_with_its_kind_prefix_resolves_the_same_spec_as_the_bare_name(capsys, shelf):
     lore = scoped_shelf(shelf)
-    bare = go_spec(capsys, lore, "--spec", "target")
-    prefixed = go_spec(capsys, lore, "--spec", "spec/target")
+    bare = go(capsys, lore, "--spec", "target")
+    prefixed = go(capsys, lore, "--spec", "spec/target")
     assert bare[0] == 0 and prefixed == bare
 
 
 def test_an_unparseable_scoped_spec_is_named_as_unreadable_and_never_as_nothing_waiting(capsys, shelf):
     lore = shelf("alpha")
     add(lore, "alpha", "bad", "## Waiting\n\nloose prose\n")
-    code, out, _ = go_spec(capsys, lore, "--spec", "bad")
+    code, out, _ = go(capsys, lore, "--spec", "bad")
     assert code == 0
     assert out.splitlines() == [
         "Nothing waiting in the specs that could be read.",
         could_not_read("alpha/bad", "unparseable"),
     ]
-    code, out, _ = go_spec(capsys, lore, "--json", "--spec", "bad")
+    code, out, _ = go(capsys, lore, "--json", "--spec", "bad")
     doc = json.loads(out)
     assert doc["could_not_read"] == [{"label": "alpha/bad", "reason": "unparseable"}]
     assert "Nothing is waiting" not in doc["count_line"]

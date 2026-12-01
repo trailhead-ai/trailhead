@@ -267,18 +267,13 @@ def _is_found(doc: dict | None) -> bool:
             and isinstance(sidecar, dict) and isinstance(sidecar.get("status"), str))
 
 
-def _read_spec(runner, vault: str, name: str, unreadable: set, rows: list) -> None:
-    _process_spec(_show_spec(runner, vault, name), vault, name, unreadable, rows)
-
-
 def _process_spec(doc: dict | None, vault: str, name: str, unreadable: set, rows: list) -> None:
     label = _clean(f"{vault}/{name}")
-    body = doc.get("body") if doc else None
-    sidecar = doc.get("sidecar") if doc else None
-    status = sidecar.get("status") if isinstance(sidecar, dict) else None
-    if not isinstance(body, str) or not isinstance(status, str):
+    if not _is_found(doc):
         unreadable.add((label, "show-failed"))
         return
+    body = doc["body"]
+    status = doc["sidecar"]["status"]
     revision = doc.get("revision")
     if doc.get("layer") == "shared":
         body = _unescape(body)
@@ -327,7 +322,7 @@ def gather(runner) -> tuple[list, set]:
         if not _shape_ok(name):
             unreadable.add((_clean(f"{owners[0]}/{name}"), "unsafe-name"))
             continue
-        _read_spec(runner, owners[0], name, unreadable, rows)
+        _process_spec(_show_spec(runner, owners[0], name), owners[0], name, unreadable, rows)
     return rows, unreadable
 
 
