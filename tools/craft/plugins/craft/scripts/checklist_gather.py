@@ -5,8 +5,8 @@ configured lore vault, as the text view `/craft:checks` repeats. Read-only.
 Usage:
     checklist_gather.py [--json] [--spec <name>]
 
-`--spec <name>` narrows the gather to one spec (below); `--json` prints the same gather as one JSON document (below); with no flag the
-text view is printed. `--help` / `-h` prints usage and exits 0.
+`--spec <name>` narrows the gather to one spec (below); `--json` prints the same
+gather as one JSON document (below); with no flag the text view is printed. `--help` / `-h` prints usage and exits 0.
 
 Specs are found with `lore search --json 'kind:spec status:ready'`, paged with
 `--limit`/`--offset` until `total` hits are read, and each is read with
@@ -58,7 +58,11 @@ With `--spec <name>` (one leading `spec/` is stripped) the gather never runs
 `lore search`: for each configured vault whose name passes the safe-value
 shape it runs `lore record show --json --vault <vault> spec/<name>`, and a
 reply carrying a string body and a string sidecar status counts as the spec
-being there. Exactly one vault must hold it; that spec alone is read as above.
+being there, and lore's `record not found` reply (on stderr, as
+`followup_gather._show` recognises it) as the spec being absent from that vault.
+Any other outcome (a failing exit, a reply that is not JSON, or one without a
+string body and sidecar status) ends the gather with `lore-failed`, never as
+absence. Exactly one vault must hold it; that spec alone is read as above.
 When it was read and nothing waits (including a spec that is not `ready`) the
 headline is `Nothing is waiting on you in <vault>/<spec>.`; a spec that could
 not be read is named on a `Could not read:` line as above.
@@ -73,7 +77,8 @@ escaped string equals `ready` unless the original did.
 
 Exit 2 prints nothing on stdout and one `reason-code:` line on stderr, one of
 REASON_CODES: `lore-missing` (no `lore` on PATH), `timeout` (a `lore` call timed
-out), `lore-failed` (`lore vault ls` failed), `no-vaults` (it listed none),
+out), `lore-failed` (`lore vault ls` failed or, with `--spec`, a `record show` failed other
+than as record-not-found), `no-vaults` (it listed none),
 `invalid-arguments`, `invalid-spec-name` (the `--spec` value fails the safe-value
 shape; refused before any `lore` call), `spec-not-found` (no vault holds it),
 `spec-ambiguous` (more than one does), `internal-error` (any unexpected exception).
@@ -261,6 +266,19 @@ def _show_spec(runner, vault: str, name: str) -> dict | None:
     return _json_object(_lore(runner, ["record", "show", "--json", "--vault", vault, f"spec/{name}"]))
 
 
+def _show_scoped(runner, vault: str, name: str) -> dict | None:
+    """The shown record of `spec/<name>` in `vault`, or None when lore says the record is not there
+    (`record not found` on stderr, as followup_gather recognises it). Any other failure, or a reply
+    without a string body and a string sidecar status, is `lore-failed`."""
+    done = _lore(runner, ["record", "show", "--json", "--vault", vault, f"spec/{name}"])
+    if done.returncode != 0 and "record not found" in done.stderr:
+        return None
+    doc = _json_object(done)
+    if not _is_found(doc):
+        raise GatherFailed("lore-failed")
+    return doc
+
+
 def _is_found(doc: dict | None) -> bool:
     sidecar = doc.get("sidecar") if doc else None
     return (isinstance(doc.get("body") if doc else None, str)
@@ -336,8 +354,8 @@ def gather_spec(runner, name: str) -> tuple[list, set, str]:
     for vault, _ in _vaults(runner):
         if not _shape_ok(vault):
             continue
-        doc = _show_spec(runner, vault, name)
-        if _is_found(doc):
+        doc = _show_scoped(runner, vault, name)
+        if doc is not None:
             found.append((vault, doc))
     if not found:
         raise GatherFailed("spec-not-found")

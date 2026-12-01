@@ -1025,6 +1025,37 @@ def test_a_spec_no_vault_holds_exits_2_as_spec_not_found(capsys, shelf, flags):
     assert (code, out, err) == (2, "", "reason-code: spec-not-found\n")
 
 
+def show_fails_in(lore, vault, name, returncode=1, stdout="", stderr="lore: SECRET-STDERR"):
+    lore.inject(lambda argv, _s: argv[:3] == ["record", "show", "--json"] and argv[-1] == f"spec/{name}"
+                and argv[argv.index("--vault") + 1] == vault,
+                returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+_SHOW_FAILURES = {
+    "nonzero-exit": {"returncode": 1},
+    "non-json-reply": {"returncode": 0, "stdout": "not json"},
+    "no-body": {"returncode": 0, "stdout": json.dumps({"sidecar": {"status": "ready"}})},
+    "no-status": {"returncode": 0, "stdout": json.dumps({"body": "# x", "sidecar": {}})},
+}
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)])
+@pytest.mark.parametrize("failure", list(_SHOW_FAILURES))
+def test_a_failed_show_in_the_only_vault_holding_the_spec_exits_2_as_lore_failed(capsys, shelf, flags, failure):
+    lore = scoped_shelf(shelf)
+    show_fails_in(lore, "alpha", "target", **_SHOW_FAILURES[failure])
+    code, out, err = go(capsys, lore, *flags, "--spec", "target")
+    assert (code, out, err) == (2, "", "reason-code: lore-failed\n")
+
+
+def test_a_failed_show_in_one_vault_is_not_masked_by_another_vault_holding_the_spec(capsys, shelf):
+    lore = scoped_shelf(shelf)
+    add(lore, "beta", "target", spec_body(pending("AC32", slice_="s-beta", check="beta-check")))
+    show_fails_in(lore, "alpha", "target")
+    code, out, err = go(capsys, lore, "--spec", "target")
+    assert (code, out, err) == (2, "", "reason-code: lore-failed\n")
+
+
 @pytest.mark.parametrize("flags", [(), ("--json",)])
 def test_a_spec_two_vaults_hold_exits_2_as_spec_ambiguous(capsys, shelf, flags):
     lore = scoped_shelf(shelf)
