@@ -1459,6 +1459,12 @@ _SPENT_MESSAGE = (
 )
 
 
+_NO_RECORD_MESSAGE = (
+    "no operator prompt is recorded for this session: craft's prompt-submit hook is absent or not firing, so do not "
+    "drop this finding here"
+)
+
+
 def _issue_dir(env) -> Path:
     tmp = env.get("TMPDIR", "")
     base = Path(tmp) if tmp and os.path.isabs(tmp) else Path("/tmp")
@@ -1481,7 +1487,9 @@ def _verify_confirmation(spec: str, move: Move, confirmations: "Confirmations | 
     """Refuse unless `move.code` was issued for exactly this entry in this session, is unspent, and appears in the
     operator-typed record as a whole token from a prompt submitted after it was issued."""
     ref = f"{spec}#{move.entry_id}"
-    issued = confirmations.issued(move.code) if confirmations else None
+    if confirmations is None or confirmations.session_id is None:
+        raise Refusal(_NO_RECORD_MESSAGE, "no-operator-prompt-recorded")
+    issued = confirmations.issued(move.code)
     if issued is None or _code_binding(move.code) != _binding(spec, move.entry_id):
         raise Refusal(f"this confirmation code was not issued for {ref} in this session: {_confirm_hint(ref)}",
                       "confirmation-code-mismatch")
@@ -1489,11 +1497,7 @@ def _verify_confirmation(spec: str, move: Move, confirmations: "Confirmations | 
         raise Refusal(_SPENT_MESSAGE, "confirmation-code-spent")
     status = replies.typed_status(confirmations.record_dir, confirmations.session_id, move.code, issued["at"])
     if status == "no-record":
-        raise Refusal(
-            "no operator prompt is recorded for this session: craft's prompt-submit hook is absent or not firing, so "
-            "do not drop this finding here",
-            "no-operator-prompt-recorded",
-        )
+        raise Refusal(_NO_RECORD_MESSAGE, "no-operator-prompt-recorded")
     if status == "not-typed":
         raise Refusal(
             f"the operator has not typed this code since it was issued: show it again and ask them to send it as a "

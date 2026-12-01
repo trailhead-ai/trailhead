@@ -2989,10 +2989,13 @@ def test_no_record_for_the_session_is_told_apart_from_a_record_without_the_code(
     assert_refused(run_entry(confirmed_drop(code), lore, capsys), "confirmation-code-not-typed", lore)
 
 
-def test_a_session_id_that_cannot_name_a_file_reads_as_nothing_recorded(capsys, tmp_path):
+@pytest.mark.parametrize("env_session", [None, "../escape", "has space"], ids=["absent", "path-escape", "space"])
+def test_a_session_id_that_cannot_name_a_file_reads_as_nothing_recorded(capsys, tmp_path, monkeypatch, env_session):
     lore = sec_lore(tmp_path)
     doc = confirmed_drop(issue_code(capsys))
     stdin = json.dumps(doc)
+    if env_session is not None:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", env_session)
     rc = fw.main(["entry", "--vault", "v", "--session", "build"], stdin=stdin, runner=lore)
     out = capsys.readouterr()
     assert rc == 1 and reason_of(out.err) == "no-operator-prompt-recorded"
