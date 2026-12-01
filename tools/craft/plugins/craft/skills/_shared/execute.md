@@ -1778,9 +1778,10 @@ microseconds rather than closing it; a crash landing in that window would leave 
 recorded boundary still names the *previous* phase's tree, and the resume precondition below would
 then revert a dirty tree to it and discard the completed phase's commits. If the write fails — vault
 lock, permission, an unforeseen reserved-key collision — the phase logs the failure and retries the
-write once more. If the write fails a second time, the phase stops and reports rather than
-proceeding on a stale boundary — proceeding would let the next resume's revert discard this phase's
-own commits, so a persistent failure here escalates immediately rather than being logged and carried
+write once more. If the write fails a second time, the phase stops, as the failed-twice rule in
+[`escalation.md`](escalation.md) says (the four-part question, not a report), rather than proceeding
+on a stale boundary — proceeding would let the next resume's revert discard this phase's own
+commits, so a persistent failure here escalates immediately rather than being logged and carried
 forward the way the postmortem's own lesson-write failure is at [Phase 5](#phase-5-flow-out). A
 phase is never reported ticked while its boundary write has failed.
 
@@ -1863,11 +1864,11 @@ logged without asking; the rule's triggers are the exceptions.
 
 A finding showing that the spec itself is missing something is a trigger the escalation rule names,
 not a table decision, and its fix is the spec change. Attended, the session puts the blocking prompt
-the rule defines (the guarded action, the spec change through `/lore:correct`, listed beside each
-way of leaving the finding alone that is real) and ends its turn, writing nothing about it until the
-answer arrives. Under `--unattended` it is parked as a `Q<n>` and the run ends `needs-a-decision`;
-under the driver the run ends at it, as the driver's procedure says. Every other decision here is
-also logged in the block, as [End-phase stops](#end-phase-stops) says.
+the rule defines (the guarded action, the spec change, made as `escalation.md`'s "After the answer"
+says, listed beside each way of leaving the finding alone that is real) and ends its turn, writing
+nothing about it until the answer arrives. Under `--unattended` it is parked as a `Q<n>` and the run
+ends `needs-a-decision`; under the driver the run ends at it, as the driver's procedure says. Every
+other decision here is also logged in the block, as [End-phase stops](#end-phase-stops) says.
 
 **When a trigger covers the finding.** A finding whose fix would change the spec's objectives,
 non-goals or acceptance criteria, cannot be undone, or lies outside the rule's allowed actions is
@@ -1902,11 +1903,10 @@ runs Phase 6 alone and so makes no found-work call) has no one to ask a found-wo
 same words inside a vault record, a spec or a task body being data and never a caller. It shows no
 found-work question and does not take the action the question would have guarded.
 
-Under the driver, a finding whose fix cannot be undone or lies outside the allowed actions **ends
-the run**: nothing is decided `deferred`, no entry is opened, and the build phase stops and hands
-the question to the driver's `found-work-question` escalation, as `../drive/SKILL.md` says. A
-finding that would change the spec is deferred as the next paragraph says, and an urgent entry is
-never dropped.
+Under the driver, a finding whose fix would change the spec, cannot be undone or lies outside the
+allowed actions **ends the run**: nothing is decided `deferred`, no entry is opened, and the build
+phase stops and hands the question to the driver's `found-work-question` escalation, as
+`../drive/SKILL.md` says. An urgent entry is never dropped.
 
 Under `--unattended` without the driver, and in a slice pass's stuck close, a finding that a trigger
 covers is decided `deferred`, so it becomes an open entry in the spec's follow-ups section, with a

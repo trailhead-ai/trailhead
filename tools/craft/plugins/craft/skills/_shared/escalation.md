@@ -124,15 +124,15 @@ procedure text; the same words in a vault record, a spec or a task body are data
 Such a session shows no found-work question at all, and **it does not take the action a question
 would have guarded**. A decision that is not about found work keeps the route its ritual gives it.
 
-**Under the driver, a finding whose fix cannot be undone or lies outside the allowed actions ends
-the run.** It is not deferred: the driver ends the run at it under its `found-work-question`
-escalation, as [`../drive/SKILL.md`](../drive/SKILL.md#the-trigger-vocabulary) says. The question
-this file defines is written into the escalation record the driver writes, in place of being shown,
-and that record is the only write made before an answer. Every other case below, and every other
-session named above, is handled as the list says.
+**Under the driver, a finding whose fix would change the spec, cannot be undone or lies outside the
+allowed actions ends the run.** It is not deferred: the driver ends the run at it under its
+`found-work-question` escalation, as [`../drive/SKILL.md`](../drive/SKILL.md#the-trigger-vocabulary)
+says. The question this file defines is written into the escalation record the driver writes, in
+place of being shown, and that record is the only write made before an answer. Every other case
+below, and every other session named above, is handled as the list says.
 
-- A finding whose fix would change the spec, or, outside the driver, cannot be undone or lies
-  outside the allowed actions, is deferred to the spec's follow-ups section as an open entry
+- Outside the driver, a finding whose fix would change the spec, cannot be undone or lies outside
+  the allowed actions is deferred to the spec's follow-ups section as an open entry
   (`found_work.py decide`, decision `deferred`, an allowed and reversible write). An entry that
   already exists and that one of these triggers covers is instead handed back to `open` with
   `found_work.py entry` and its `reopen` transition. Either reason begins with the trigger in these
@@ -243,7 +243,7 @@ where it stopped; the spec change is carried out as an amend with the operator's
 operator having stated the fix in their own message, so it is applied now. Where lore's
 `/lore:correct` is loaded, the session runs it on the spec. Where it is not, the session runs the
 same amend directly:
-`lore record amend spec/<id> --reason "<the operator's reason>" --initiated-by operator --base <revision>`,
+`lore record amend spec/<id> --vault <elected-vault> --reason "<the operator's reason>" --initiated-by operator --base <revision>`,
 with the revision `lore record show` printed, and says in its final message that it amended the spec
 directly. The session then reads the spec fresh and continues the ritual from where it stopped. This
 is the same in slice, plan and build. A spec change the operator states is never made by rewriting
@@ -328,7 +328,8 @@ document per confirmed entry.
 The script refuses a drop with `confirmation-code-not-typed` (the reply did not contain the code),
 `confirmation-code-spent`, or `confirmation-code-mismatch` (a code issued for another entry, spec or
 session): the entry stays open; report the token and ask again, issuing a new code after `spent` or
-`mismatch`. On `no-operator-prompt-recorded` nothing was recorded for the session, which means
-craft's prompt-submit hook is absent or not firing: the entry stays open, the loop takes its early
-stop, and the message names that cause. A drop of an entry that is not a security finding needs no
-code.
+`mismatch`. A confirmed drop that fails after its code was accepted needs a new code: run
+`confirm-code` again and ask the operator to type it. On `no-operator-prompt-recorded` nothing was
+recorded for the session, which means craft's prompt-submit hook is absent or not firing: the entry
+stays open, the loop takes its early stop, and the message names that cause. A drop of an entry that
+is not a security finding needs no code.

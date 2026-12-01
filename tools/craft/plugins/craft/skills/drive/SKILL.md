@@ -422,16 +422,16 @@ by the same rule, so the shared procedure is read directly rather than reached t
 that wraps it.
 
 The build phase has no one to answer a found-work question, and the driver never shows one. A
-found-work call that the escalation rule would put to the operator (an action that cannot be undone,
-or one outside the allowed actions) **ends the run** under the `found-work-question` escalation
-below: the guarded action is not taken, no question is shown in the chat, and the driver writes the
-escalation record, pushes work in flight, reports and stops, with no retry of the call another way
-and no later phase. A decision that is not about found work keeps the route the shared procedure
-gives it: an executor's `BLOCKED` or `NEEDS_CONTEXT` and a finding showing that the spec itself is
-missing something are handled as that procedure says, and one that resolves to a stop ends the build
-phase under the `build-failed` escalation below. The procedure still dispatches `assumption-prover`,
-`executor`, and `drift-gate` as its own controller loop prescribes; those are its dispatches, not
-the driver's, and each stays synchronous.
+found-work call that the escalation rule would put to the operator (a finding whose fix would change
+the spec, an action that cannot be undone, or one outside the allowed actions) **ends the run**
+under the `found-work-question` escalation below: the guarded action is not taken, no question is
+shown in the chat, and the driver writes the escalation record, pushes work in flight, reports and
+stops, with no retry of the call another way and no later phase. A decision that is not about found
+work keeps the route the shared procedure gives it: an executor's `BLOCKED` or `NEEDS_CONTEXT` and a
+finding showing that the spec itself is missing something are handled as that procedure says, and
+one that resolves to a stop ends the build phase under the `build-failed` escalation below. The
+procedure still dispatches `assumption-prover`, `executor`, and `drift-gate` as its own controller
+loop prescribes; those are its dispatches, not the driver's, and each stays synchronous.
 
 The signal the shared procedure reads is this skill's own wording: the driver runs Phase 6 as the
 caller that says **run Phase 6 as a no-ask close**, per [execute's no-ask
@@ -604,8 +604,9 @@ these, never free text:
 - **`build-failed`** — the build phase (step 9 above) cannot complete the slice: the shared execute
   procedure's own escalation contract resolves to a stop, or the operator ends the run.
 - **`found-work-question`** — the build phase (step 9 above) makes a found-work call that the
-  escalation rule would put to the operator: an action that cannot be undone, or one outside the
-  allowed actions. The record carries the whole question, as the next section says.
+  escalation rule would put to the operator: a finding whose fix would change the spec, an action
+  that cannot be undone, or one outside the allowed actions. The record carries the whole question,
+  as the next section says.
 - **`portage-blocked`** — the PR tail's `monitor` outcome (step 10 above) comes back
   `BLOCKED <reason>`.
 - **`portage-stopped`** — the PR tail's `monitor` outcome (step 10 above) comes back

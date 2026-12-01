@@ -887,6 +887,8 @@ decides anything. Then, in this order:
        restored, then a `restore` of the same entry, which appends a new open entry under a new id
        that no slice's `**Folds:**` line names, so a later pass can choose it. Its cost: a slice
        must still build it, and one that fails again leaves the same entry for the same question.
+       The narrower restore `escalation.md`'s urgent-entry fixes describe (carrying the operator's
+       narrower `title`, `what` and `where`) is offered here too.
      - **Stop the loop here.** Step 6's recorded early stop, its cost being that the spec cannot be
        reported complete until someone drops or restores the entry.
    - **On the answer,** carry out the fix chosen: write each drop and restore through
