@@ -302,6 +302,29 @@ def test_check_lines_added_to_an_existing_entry_are_certified(tmp_path, status, 
     accepted(gate(prior, with_section(entry(status=status, extra=new_extra), entry("F2")), tmp_path))
 
 
+def test_a_merge_verdict_added_to_an_existing_entry_is_certified(tmp_path):
+    prior = with_section(entry(), entry("F2"))
+    accepted(gate(prior, with_section(entry(extra=V_MERGE), entry("F2")), tmp_path))
+
+
+def test_a_merge_verdict_with_a_changed_target_is_entry_check_changed(tmp_path):
+    prior = with_section(entry(extra=V_MERGE), entry("F2"), entry("F3"))
+    new = with_section(entry(extra="  - verdict: merge into F3: same cause\n"), entry("F2"), entry("F3"))
+    refused(gate(prior, new, tmp_path), "entry-check-changed", "F1")
+
+
+@pytest.mark.parametrize("status", ["done by task/x", "dropped: moot"])
+def test_entry_check_changed_on_a_settled_entry(tmp_path, status):
+    prior = with_section(entry(status=status, extra=V_KEEP))
+    refused(gate(prior, with_section(entry(status=status, extra=V_DROP)), tmp_path), "entry-check-changed", "F1")
+
+
+def test_a_control_character_appended_to_a_certified_verdict_is_refused(tmp_path):
+    prior = with_section(entry(extra=V_DROP))
+    new = with_section(entry(extra=V_DROP.replace("moot", "moot\x0b")))
+    refused(gate(prior, new, tmp_path), "malformed-entry", "F1")
+
+
 def test_a_new_entry_may_carry_the_check_lines(tmp_path):
     prior = with_section(entry("F1"))
     accepted(gate(prior, with_section(entry("F1"), entry("F2", extra=V_KEEP + SEV + CAT)), tmp_path))

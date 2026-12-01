@@ -209,7 +209,20 @@ def test_a_merge_target_outside_the_section_is_refused_even_when_the_spec_names_
     _refused(body, "F2")
 
 
-@pytest.mark.parametrize("reason", ["bad\x07bell", "tab\tinside", "nul\x00byte"])
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "bad\x07bell",
+        "tab\tinside",
+        "nul\x00byte",
+        "reason\x0b",
+        "\x1freason",
+        "c1\x85mid",
+        "bidi\u202eover",
+        "\u202ereason",
+        "reason\u2028",
+    ],
+)
 def test_a_verdict_reason_with_a_control_character_is_malformed_entry(reason):
     _refused(doc(entry("F1", extra=_line("verdict", f"drop: {reason}")) + entry("F2")), "F1")
     _refused(doc(entry("F1", extra=_line("verdict", f"merge into F2: {reason}")) + entry("F2")), "F1")

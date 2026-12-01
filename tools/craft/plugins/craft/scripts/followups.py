@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import re
 import sys
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -105,7 +106,8 @@ _VERDICT_FORMS = (
     "keep", "drop: <reason>", "merge into F<n>: <reason>", "kept by operator", "restored by operator",
 )
 _REASON_MAX = 500
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_UNICODE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
 _MERGE_TARGET_RE = re.compile(r"^F[1-9][0-9]*$")
 
 
@@ -190,11 +192,14 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
         return value, None
     kind = reason = target = None
     if value == "drop" or value.startswith("drop:"):
-        kind, reason = "drop", value[len("drop:"):].strip()
+        kind, reason = "drop", value[len("drop:"):]
     elif value.startswith("merge into "):
         target, colon, rest = value[len("merge into "):].partition(":")
         if colon and _MERGE_TARGET_RE.match(target):
-            kind, reason = "merge", rest.strip()
+            kind, reason = "merge", rest
+    if kind is not None:
+        _check_reason(reason, entry_id)
+        reason = reason.strip()
     if kind is None or not reason:
         raise FollowupsError(
             f"entry {entry_id}: verdict {_echo(value)} is not recognised — use one of "
@@ -202,12 +207,15 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
             + (", each drop and merge with a reason" if kind else ""),
             MALFORMED_ENTRY,
         )
-    _check_reason(reason, entry_id)
     return kind, f"{target}: {reason}" if kind == "merge" else reason
 
 
 def _check_reason(reason: str, entry_id: str) -> None:
-    if len(reason) > _REASON_MAX or _CONTROL_RE.search(reason):
+    if (
+        len(reason.strip()) > _REASON_MAX
+        or _CONTROL_RE.search(reason)
+        or any(unicodedata.category(ch) in _CONTROL_UNICODE_CATEGORIES for ch in reason)
+    ):
         raise FollowupsError(
             f"entry {entry_id}: a verdict reason must be one line of at most {_REASON_MAX} "
             "characters with no control character",
