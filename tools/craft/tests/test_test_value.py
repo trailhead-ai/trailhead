@@ -3456,6 +3456,32 @@ def test_lessons_write_gives_parents_sharing_a_long_prefix_distinct_lessons(caps
     assert len({a[a.index("--title") + 1] for a in creates(lore_runner)}) == 2
 
 
+LONGEST_REPO = "o" * 100 + "/" + "n" * 100
+LONGEST_REPO_URL = f"git@github.com:{LONGEST_REPO}.git"
+DUPLICATE_MATRIX_ROWS = (mrow("tests/unit/test_a.py::test_one"), mrow("tests/unit/test_a.py::test_two"))
+
+
+def test_lessons_write_writes_then_skips_a_lesson_for_the_longest_repo_and_a_long_parent_id(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    record = lesson_record(*DUPLICATE_MATRIX_ROWS)
+    first = lessons_write(capsys, tmp_path, lore_runner, record, task=LONG_PARENT, url=LONGEST_REPO_URL)
+    second = lessons_write(capsys, tmp_path, lore_runner, record, task=LONG_PARENT, url=LONGEST_REPO_URL)
+    assert first[1].startswith("lessons-written: 1\n") and "lessons-skipped: 0" in first[1]
+    assert second[1] == "lessons-written: 0\nlessons-skipped: 1\n"
+    assert len(creates(lore_runner)) == 1
+
+
+def test_lessons_write_gives_keys_that_differ_only_past_the_cut_different_titles(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    record = lesson_record(*DUPLICATE_MATRIX_ROWS)
+    first = lessons_write(capsys, tmp_path, lore_runner, record, task=LONG_PARENT + "-first", url=LONGEST_REPO_URL)
+    second = lessons_write(capsys, tmp_path, lore_runner, record, task=LONG_PARENT + "-second", url=LONGEST_REPO_URL)
+    assert first[1].startswith("lessons-written: 1\n") and second[1].startswith("lessons-written: 1\n")
+    assert len({a[a.index("--title") + 1] for a in creates(lore_runner)}) == 2
+
+
 @pytest.mark.parametrize("task", ["parent-plan-task", "task/", "task/a b", "task/../x", "task/a/b", "plan/x", "task/x\ny"])
 def test_lessons_write_refuses_a_malformed_task_id_and_writes_nothing(capsys, tmp_path, lore_runner, trailhead_on_path, task):
     rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), task=task)

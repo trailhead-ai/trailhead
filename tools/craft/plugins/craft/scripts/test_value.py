@@ -256,7 +256,8 @@ task/<letters, digits, dot, underscore, hyphen> (invalid-task) and used whole, n
 heading, in the title and as the "Parent task" pointer.
 
 A lesson's title is kebab-case and deterministic on kind (or kept row), repo and the full parent task id, so
-lore's slug of it is the title. Before each create the script runs "lore record show lesson/<title> --json" and
+lore's slug of it is the title. A slug over 120 characters is cut to 100 and given a 12-character hash of the
+full key, which keeps it under lore's filesystem name limit and the 200-character lesson-id check. Before each create the script runs "lore record show lesson/<title> --json" and
 skips the lesson when that exact record carries this repo's labels (lessons-skipped counts them); "record not
 found" means absent, any other failure is write-failed. The body is a fixed template filled only from structured
 fields: kind, row count, resolution and verdict tallies, repo, the parent task id, the catalogue's one-line
@@ -280,6 +281,7 @@ import argparse
 import ast
 import bisect
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -1659,6 +1661,9 @@ KIND_LABELS = {
 }
 _DIR_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
 _LESSON_ID_RE = re.compile(r"\Alesson/[a-z0-9][a-z0-9-]{0,199}\Z")
+_TITLE_BUDGET = 120
+_TITLE_CUT = 100
+_TITLE_HASH_CHARS = 12
 
 
 class _WriteFailed(Exception):
@@ -1675,6 +1680,25 @@ class _Pattern(NamedTuple):
 
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _lesson_title(tier: str, kind: str, row_no: int | None, repo: str, task: str) -> str:
+    """The lesson's title: kebab-case, at most _TITLE_BUDGET characters, deterministic on the full key.
+
+    A slug over the budget is cut to _TITLE_CUT characters and given a hash of the full key
+    (tier, kind, row, repo, task id), so a long repo or parent id never reaches lore's
+    filesystem name limit or the lesson-id check, and two keys differing only past the cut
+    still get different titles. The title is already lore's own slug of itself.
+    """
+    if tier == "kept":
+        slug = f"test-value-{_slug(kind)}-kept-row-{row_no}-{_slug(repo)}-{_slug(task)}"
+    else:
+        slug = f"test-value-{_slug(kind)}-recurring-{_slug(repo)}-{_slug(task)}"
+    if len(slug) <= _TITLE_BUDGET:
+        return slug
+    key = "\0".join([tier, kind, str(row_no), repo, task])
+    digest = hashlib.sha256(key.encode()).hexdigest()[:_TITLE_HASH_CHARS]
+    return f"{slug[:_TITLE_CUT].rstrip('-')}-{digest}"
 
 
 def _row_kind(cells: list[str]) -> str | None:
@@ -1768,14 +1792,14 @@ def _lesson_patterns(findings, kept, repo: str, task: str) -> list[_Pattern]:
     for _, cells in findings:
         by_kind.setdefault(_row_kind(cells), []).append(cells)
     patterns = [
-        _Pattern("test-value-" + _slug(kind) + f"-recurring-{_slug(repo)}-{_slug(task)}", "recurring", kind, rows, None)
+        _Pattern(_lesson_title("recurring", kind, None, repo, task), "recurring", kind, rows, None)
         for kind, rows in by_kind.items()
         if len(rows) >= 2
     ]
     for row_no, prop in kept:
         cells = dict(findings)[row_no]
         kind = _row_kind(cells)
-        title = f"test-value-{_slug(kind)}-kept-row-{row_no}-{_slug(repo)}-{_slug(task)}"
+        title = _lesson_title("kept", kind, row_no, repo, task)
         patterns.append(_Pattern(title, "kept", kind, [cells], prop))
     return patterns
 
