@@ -1934,7 +1934,8 @@ def _occurrences(kind: str, findings) -> int:
     The matrix writes one row per test of a duplicate group. A row whose Reason cell starts
     "task:<task> group:<n>" belongs to the group (task, n), and each distinct pair counts once. A row
     without that token keeps the older reading: a run of adjacent rows sharing a resolution and reason is
-    one group.
+    one group. An older row whose free-text reason happens to begin "task:<task> group:<digits>" followed by
+    a space or the end reads exactly like a token row, and counts as that (task, group) pair, not by adjacency.
     """
     rows = [(i, c) for i, c in findings if _row_kind(c) == kind]
     if kind != KIND_DUPLICATE_MATRIX:
