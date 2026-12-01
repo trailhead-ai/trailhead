@@ -154,12 +154,39 @@ within one may be the only copy in the other.
 
 ## Step 1 — Walk the corpus whole
 
+**The argument is the dispatch-lesson label value to consolidate, default `executor`.** Every corpus
+query below uses it. Get the query from the script, never by building it here:
+
+```bash
+test_value.py lessons query --label <value> [--repo <owner>/<name>]
+```
+
+(`test_value.py` is `${CLAUDE_PLUGIN_ROOT}/scripts/test_value.py`.) It checks the label against
+`^[a-z0-9-]+$` and prints the exact `lore search` query; a refusal (`unsafe-label`, `unsafe-repo`) stops
+the pass. Use the printed line, unchanged, as `<query>` below.
+
+**`test-value` is walked one repo per pass.** Those lessons carry a `craft/repo` label, and a lesson merged
+from two repos would carry no one repo label for the load to filter on. The script refuses `test-value`
+without `--repo` (`repo-required`), so a cross-repo merge cannot be issued. Before the first pass, list the
+repo labels that hold test-value lessons, once, so the operator can choose the repo for this pass and see
+which remain:
+
+```bash
+lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 50
+```
+
+Read each hit's `craft/repo` label; report the distinct values with their counts, then run one pass per
+repo, each with its own prediction and report. Inside one repo's corpus, a lesson labelled
+`craft/test-value-lesson=kept` records a finding kept for a repo property and a `recurring` one records a
+kind of finding that recurred; they prevent different failures, so never fold a kept lesson into a
+recurring one or the reverse.
+
 Read `total` first, then page until `truncated` is false:
 
 ```bash
-lore search 'kind:lesson and label.craft.dispatch-lesson:executor' --json --limit 1
-lore search 'kind:lesson and label.craft.dispatch-lesson:executor' --json --limit 50 --offset 0
-lore search 'kind:lesson and label.craft.dispatch-lesson:executor' --json --limit 50 --offset 50
+lore search '<query>' --json --limit 1
+lore search '<query>' --json --limit 50 --offset 0
+lore search '<query>' --json --limit 50 --offset 50
 ```
 
 Results come back in a total order, so paging neither skips nor repeats a record.

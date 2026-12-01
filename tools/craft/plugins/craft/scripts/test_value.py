@@ -13,6 +13,7 @@ Usage:
     test_value.py matrix < commit-body
     test_value.py repo [--repo <dir>]
     test_value.py lessons load [--repo <dir>] [--agent-instruction-file <path>]
+    test_value.py lessons query --label <dispatch-lesson label> [--repo <owner>/<name>]
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
     test_value.py growth --base <rev> --head <rev> --changed <file> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
@@ -242,6 +243,12 @@ cannot push kept ones out of the window. It prints each render that has hits ver
 "lessons-loaded: <n>", n being the sum of the "<n> results" count line each render carries (the line right
 after its banner). A failed search, or a render without that line, prints "lessons-loaded: 0" with
 reason-code lore-failed.
+
+lessons query --label <value> [--repo <owner>/<name>] prints the "lore search" query for the corpus of dispatch
+lessons labelled craft/dispatch-lesson=<value>, so a consolidation pass never builds one in prose. The label must
+match ^[a-z0-9-]+$ (else unsafe-label, exit 2). "executor" prints "kind:lesson label.craft.dispatch-lesson:executor".
+"test-value" needs --repo, checked by checked_repo (unsafe-repo), and without one is refused as repo-required, so
+a merge across repos cannot be issued; it prints the same query "lessons load" runs, without the tier term.
 
 lessons write --record <parent body file> --task task/<parent-id> --vault <vault> [--kept <file>] [--repo <dir>] turns a run's findings into
 lessons for the next test written in the repo. It reads the record's "## Test-Value Findings" rows (_section_rows),
@@ -724,11 +731,31 @@ def _render_count(render: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+_LABEL_RE = re.compile(r"\A[a-z0-9-]+\Z")
+
+
+def lesson_query(label: str, repo: str | None = None, tier: str | None = None) -> str:
+    """The lore query for the dispatch lessons labelled `label`: the one builder "lessons load" and
+    "lessons query" share, so the corpus a consolidation pass walks is the one a load reads.
+
+    The label is shape-checked and the repo goes through checked_repo before either reaches the
+    string, where the repo is always double-quoted and never escaped. test-value lessons are
+    scoped to one repo, so that label without one is refused (repo-required).
+    """
+    if not _LABEL_RE.match(label):
+        raise _Refusal("unsafe-label", "the label must match ^[a-z0-9-]+$")
+    if label == "test-value" and repo is None:
+        raise _Refusal("repo-required", "test-value lessons are walked one repo at a time: pass --repo <owner>/<name>")
+    query = f"kind:lesson label.craft.dispatch-lesson:{label}"
+    if repo is not None:
+        query += f' label.craft.repo:"{checked_repo(repo)}"'
+    if tier is not None:
+        query += f" label.craft.test-value-lesson:{tier}"
+    return query
+
+
 def _search_tier(lore, repo: str, tier: str, limit: int) -> tuple[str, int] | None:
-    query = (
-        f'kind:lesson label.craft.dispatch-lesson:test-value label.craft.repo:"{repo}" '
-        f"label.craft.test-value-lesson:{tier}"
-    )
+    query = lesson_query("test-value", repo, tier)
     try:
         done = lore(["search", query, "--limit", str(limit)], None)
     except (OSError, subprocess.TimeoutExpired):
@@ -752,8 +779,13 @@ def _lessons_load(args, runner) -> int:
     return _lessons_loaded(sum(count for _, count in tiers))
 
 
+def _lessons_query(args, runner) -> int:
+    print(lesson_query(args.label, args.repo))
+    return 0
+
+
 def cmd_lessons(args, stdin, runner) -> int:
-    return {"load": _lessons_load, "write": _lessons_write}[args.mode](args, runner)
+    return {"load": _lessons_load, "query": _lessons_query, "write": _lessons_write}[args.mode](args, runner)
 
 
 _MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
@@ -1897,6 +1929,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p = lessons.add_parser("load")
     p.add_argument("--repo", default=".")
     p.add_argument("--agent-instruction-file")
+    p.set_defaults(fn=cmd_lessons)
+    p = lessons.add_parser("query")
+    p.add_argument("--label", required=True)
+    p.add_argument("--repo")
     p.set_defaults(fn=cmd_lessons)
     p = lessons.add_parser("write")
     p.add_argument("--record", required=True)

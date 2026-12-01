@@ -3233,6 +3233,48 @@ def test_lessons_load_reads_the_off_switch_from_the_named_instruction_file(capsy
     assert reason_codes(err) == ["off"] and searches(lore_runner) == []
 
 
+# --- lessons query ------------------------------------------------------------------
+
+
+def query(capsys, *argv, lore=None):
+    return run(capsys, ["lessons", "query", *argv], **({"lore": lore} if lore else {}))
+
+
+def test_lessons_query_prints_the_executor_corpus_query_exactly(capsys):
+    rc, out, err = query(capsys, "--label", "executor")
+    assert (rc, out) == (0, "kind:lesson label.craft.dispatch-lesson:executor\n")
+
+
+def test_lessons_query_for_test_value_returns_this_repos_lessons_and_not_another_repos(capsys, lore_runner):
+    write_lesson(lore_runner, "mine-recurring", tier="recurring")
+    write_lesson(lore_runner, "mine-kept", tier="kept")
+    write_lesson(lore_runner, "theirs", repo="acme/other", tier="recurring")
+    write_lesson(lore_runner, "executor-note", dispatch="executor", tier="recurring")
+    rc, out, err = query(capsys, "--label", "test-value", "--repo", THIS_REPO)
+    assert rc == 0
+    found = lore_runner(["search", out.strip()]).stdout
+    assert "mine-recurring" in found and "mine-kept" in found
+    assert "theirs" not in found and "executor-note" not in found
+
+
+def test_lessons_query_refuses_test_value_without_a_repo(capsys):
+    rc, out, err = query(capsys, "--label", "test-value")
+    assert (rc, out, reason_codes(err)) == (2, "", ["repo-required"])
+
+
+@pytest.mark.parametrize("label", ["Executor", "test value", 'exec"utor', "exec)OR(kind:x", ""])
+def test_lessons_query_refuses_a_label_outside_the_safe_shape(capsys, label):
+    rc, out, err = query(capsys, "--label", label)
+    assert (rc, out, reason_codes(err)) == (2, "", ["unsafe-label"])
+    assert label not in err or label == ""
+
+
+@pytest.mark.parametrize("repo", ['a"b/c', "a b/c", "a)OR(kind:x/c", "acme/.."])
+def test_lessons_query_refuses_a_hostile_repo(capsys, repo):
+    rc, out, err = query(capsys, "--label", "test-value", "--repo", repo)
+    assert (rc, out, reason_codes(err)) == (2, "", ["unsafe-repo"])
+
+
 # --- lessons write ------------------------------------------------------------------
 
 ADR_TEXT = (
