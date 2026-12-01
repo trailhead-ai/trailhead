@@ -30,6 +30,13 @@ def _child_cmd(tmp_path: Path) -> str:
     return f"{sys.executable} {script}"
 
 
+
+def test_a_fake_harness_runs_the_script_it_is_given_on_this_host(tmp_path):
+    launcher = make_fake_harness(tmp_path)
+    proc = subprocess.run([str(launcher), "-c", "echo ran"], capture_output=True, text=True, timeout=30)
+    assert (proc.returncode, proc.stdout) == (0, "ran\n"), proc
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc")
 class TestRealWalk:
     def test_pid_and_start_time_match_fake_through_sh_intermediate(self, tmp_path: Path) -> None:
