@@ -42,10 +42,12 @@ for a later reap if a run is still (rarely) live at teardown time.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -879,16 +881,33 @@ def preflight_break(
             )
 
 
+def _root_accepts_a_write(root: Path) -> bool:
+    try:
+        fd, probe = tempfile.mkstemp(dir=root, prefix=".camp-write-probe-")
+    except OSError as e:
+        if e.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+            return False
+        raise
+    os.close(fd)
+    try:
+        os.unlink(probe)
+    except FileNotFoundError:
+        pass
+    return True
+
+
 def require_writable_worktrees_root(verb: str, slug: str, ws_dir: Path) -> None:
     """Refuse, before anything is changed, when the worktrees root cannot be written.
 
     Teardown deletes the workspace and its task-wrapper record from the root, so a
     read-only root (a sandboxed session may write only the root's lock folder)
     would otherwise fail midway through, after the manifest was already removed.
-    A root that does not exist yet is left to the caller's own checks.
+    The root is probed by creating and removing a file in it, because a sandbox can
+    deny writes that `os.access` still reports as allowed. A root that does not
+    exist yet is left to the caller's own checks.
     """
     root = ws_dir.parent
-    if root.is_dir() and not os.access(root, os.W_OK | os.X_OK):
+    if root.is_dir() and not _root_accepts_a_write(root):
         raise ReconcileError(
             f"camp {verb}: cannot remove workspace {slug!r}: {root} is not writable from here, "
             f"and removal deletes the workspace and its task-wrapper record from it. "

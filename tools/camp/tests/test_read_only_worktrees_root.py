@@ -154,6 +154,57 @@ def test_an_unreadable_record_still_refuses_with_a_read_only_root(sc):
     assert _record(sc).read_text() == "{not json"
 
 
+# The guard probes by writing: a sandbox (macOS Seatbelt, Linux Landlock) can deny writes
+# that access(2) still reports as allowed. Landlock is that same kind of restriction on
+# Linux and needs no privilege, so the child applies it to itself before running the guard.
+
+_LANDLOCK_CHILD = """
+import ctypes, os, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+libc = ctypes.CDLL(None, use_errno=True)
+WRITES = (1 << 1) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 8)  # write file, rm dir/file, mkdir, create
+attr = ctypes.c_uint64(WRITES)
+fd = libc.syscall(444, ctypes.byref(attr), ctypes.sizeof(attr), 0)
+if fd < 0:
+    sys.exit(77)
+libc.prctl(38, 1, 0, 0, 0)
+if libc.syscall(446, fd, 0) != 0:
+    sys.exit(77)
+
+from camp.provision.reconcile import ReconcileError, require_writable_worktrees_root
+
+print("access", os.access(root, os.W_OK | os.X_OK))
+try:
+    (root / "probe").write_text("x")
+    print("direct write allowed")
+except OSError:
+    print("direct write denied")
+try:
+    require_writable_worktrees_root("remove", "s1", root / "s1")
+    print("guard passed")
+except ReconcileError as e:
+    print("guard refused", root in [Path(p) for p in str(e).split() if p.startswith("/")] or str(root) in str(e))
+"""
+
+
+def test_the_guard_refuses_a_root_a_sandbox_denies_writes_to_though_access_reports_it_writable(tmp_path):
+    root = tmp_path / "worktrees"
+    root.mkdir()
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+
+    r = subprocess.run(
+        [sys.executable, "-c", _LANDLOCK_CHILD, str(root)],
+        capture_output=True, text=True, env=env, timeout=60,
+    )
+
+    if r.returncode == 77:
+        pytest.skip("Landlock is not available here, so there is no sandbox to deny the write")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == ["access True", "direct write denied", "guard refused True"]
+
+
 # Every subcommand a sandboxed workspace session can reach, with the root read-only
 # except .locks: it succeeds without touching the root, or refuses before any change.
 
@@ -167,6 +218,11 @@ WORKS = {
     "pwd": ["pwd", "s1", "--group", "g"],
     "stop": ["stop", "s1", "--group", "g"],
     "new re-entering an existing workspace": ["new", "s1", "--group", "g", "--no-session", "--json"],
+    "sync": ["sync", "--group", "g"],
+    "rebase": ["rebase", "--name", "s1", "--group", "g"],
+    "env status": ["env", "status"],
+    "group re-wiring an existing group": ["group", "g"],
+    "groups": ["groups"],
     "remove --dry-run": ["remove", "--dry-run", "--force", "--name", "s1", "--group", "g"],
 }
 
@@ -177,16 +233,57 @@ def _workspace_with_a_wrapper(sc):
     return _root(sc)
 
 
+def _with_a_sibling_workspace(sc):
+    from camp.provision.reconcile import reconcile_worktree
+
+    root = _workspace_with_a_wrapper(sc)
+    record = _record(sc)
+    reconcile_worktree(_group(sc), "s2", env=sc.env_with(None))
+    return root, root / "s2", record
+
+
+def _tree(path: Path):
+    """Every entry under *path* with its size, mtime and inode."""
+    return sorted(
+        (str(p.relative_to(path)), p.lstat().st_size, p.lstat().st_mtime_ns, p.lstat().st_ino)
+        for p in [path, *path.rglob("*")]
+    )
+
+
 @pytest.mark.parametrize("argv", WORKS.values(), ids=WORKS.keys())
 def test_a_reachable_subcommand_works_with_a_read_only_root(sc, argv):
-    root = _workspace_with_a_wrapper(sc)
-    before = (sorted(p.name for p in root.iterdir()), _snapshot(_record(sc)))
+    root, sibling, record = _with_a_sibling_workspace(sc)
+    before = (sorted(p.name for p in root.iterdir()), _snapshot(record), _tree(sibling))
 
     with read_only_root(root):
         r = sc.camp(*argv)
 
     assert r.returncode == 0, r.stderr
-    assert (sorted(p.name for p in root.iterdir()), _snapshot(_record(sc))) == before
+    assert (sorted(p.name for p in root.iterdir()), _snapshot(record), _tree(sibling)) == before
+
+
+def test_doctor_reports_the_same_with_a_read_only_root_as_with_a_writable_one(sc):
+    root, sibling, _ = _with_a_sibling_workspace(sc)
+    writable = sc.camp("doctor")
+    before = (sorted(p.name for p in root.iterdir()), _tree(sibling))
+
+    with read_only_root(root):
+        r = sc.camp("doctor")
+
+    assert (r.returncode, r.stdout) == (writable.returncode, writable.stdout)
+    assert (sorted(p.name for p in root.iterdir()), _tree(sibling)) == before
+
+
+def test_foreach_refuses_a_central_workspace_without_changing_the_root(sc):
+    root, sibling, _ = _with_a_sibling_workspace(sc)
+    before = (sorted(p.name for p in root.iterdir()), _tree(sibling))
+
+    with read_only_root(root):
+        r = sc.camp_cli("foreach", "--name", "s1", "true")
+
+    assert r.returncode != 0
+    assert "no worktree found for slug 's1'" in r.stderr
+    assert (sorted(p.name for p in root.iterdir()), _tree(sibling)) == before
 
 
 def test_remove_refuses_before_changing_anything_when_the_root_is_read_only(sc):
