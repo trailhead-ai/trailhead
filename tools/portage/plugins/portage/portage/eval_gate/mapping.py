@@ -214,7 +214,7 @@ def _runner(obj, file: str) -> dict:
         runner["push_model"] = _model_id(obj, "push_model", file)
     if "build_session_runs" in obj:
         count = obj["build_session_runs"]
-        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_BUILD_SESSION_RUNS:
+        if not _is_int(count) or not 1 <= count <= MAX_BUILD_SESSION_RUNS:
             raise MappingError(file, f"runner.build_session_runs must be an integer in 1..{MAX_BUILD_SESSION_RUNS}")
         if "push_model" not in obj:
             raise MappingError(file, "runner.build_session_runs requires runner.push_model")

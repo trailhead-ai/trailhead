@@ -123,13 +123,8 @@ class Ws:
             argv += ["--case", c]
         return self.main(*argv)
 
-    def started_with(self, extra, *cases):
+    def started(self, *cases, extra=()):
         rc, out, err = self.start(*cases, extra=extra)
-        assert rc == 0, (out, err)
-        return re.search(r"^request: (\S+)$", out, re.M).group(1)
-
-    def started(self, *cases):
-        rc, out, err = self.start(*cases)
         assert rc == 0, (out, err)
         return re.search(r"^request: (\S+)$", out, re.M).group(1)
 
@@ -420,7 +415,7 @@ class TestStartBuildSessionRuns:
         return runner
 
     def _request_case(self, ws, case="c1", extra=()):
-        request_id = ws.started_with(extra, case)
+        request_id = ws.started(case, extra=extra)
         return json.loads((ws.req(request_id) / "request.json").read_text())["cases"][0]
 
     def test_an_opted_in_mapping_runs_one_run_on_the_push_model_and_records_the_mappings_bar(self, ws):
@@ -476,7 +471,7 @@ class TestStartBuildSessionRuns:
     def test_a_one_run_case_at_a_two_of_three_bar_is_decided_by_its_one_run(self, ws, mode, verdict, reason):
         self._mapping(ws)
         ws.set("mode-c1", mode)
-        request_id = ws.started_with((), "c1")
+        request_id = ws.started("c1")
         ws.wait(request_id)
         result = ws.case_result(request_id, "c1")
         assert (result["verdict"], result["reason"]) == (verdict, reason)
@@ -656,7 +651,7 @@ class TestWaitModelAndReducedRuns:
 
     def test_a_full_bar_case_names_its_model_and_has_no_runs_line(self, ws):
         self._reduced_mapping(ws)
-        rc, out, _ = ws.wait(ws.started_with(("--full-bar",), "c1"))
+        rc, out, _ = ws.wait(ws.started("c1", extra=("--full-bar",)))
         block = self._block(out, "c1")
         assert rc == 0 and "  model: haiku\n" in block
         assert not re.search(r"^  (runs|pass bar not tested):", block, re.M)
