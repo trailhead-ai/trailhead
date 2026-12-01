@@ -12,6 +12,8 @@ none::
     request.json          {"schema_version": 1, "id", "backend", "repo", "plugin_root",
                            "started_in_sandbox": bool (the sandbox marker was set when it started),
                            "cases": [{"case", "runs", "pass_at",
+                                      "mapping_runs", "mapping_pass_at" (both only when the mapping's
+                                      build_session_runs lowered runs; the mapping's own values),
                                       "runner": {"model", "allow_tools", "max_cost_usd",
                                                  "push_model" (only when the mapping sets it)}}, ...]}
     results/<case>.json   one case's result, written when that case is decided (below)

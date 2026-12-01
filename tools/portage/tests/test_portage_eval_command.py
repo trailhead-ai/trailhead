@@ -13,6 +13,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -121,6 +122,11 @@ class Ws:
         for c in cases:
             argv += ["--case", c]
         return self.main(*argv)
+
+    def started_with(self, extra, *cases):
+        rc, out, err = self.start(*cases, extra=extra)
+        assert rc == 0, (out, err)
+        return re.search(r"^request: (\S+)$", out, re.M).group(1)
 
     def started(self, *cases):
         rc, out, err = self.start(*cases)
@@ -393,6 +399,102 @@ class TestStart:
         assert rc == 3
         assert "not run: runner-broken" in out and "next step: stop and report" in out
         assert "request:" not in out
+
+
+class TestStartBuildSessionRuns:
+    """The mapping's runner.build_session_runs reduces runs (and the model) for a build session; the flags undo it."""
+
+    BAR = {"runs": 3, "pass_at": 2}
+
+    def _mapping(self, ws, setting=1, push=True):
+        runner = {"model": "opus", "allow_tools": ["Read"], "max_cost_usd": 2.0}
+        if push:
+            runner["push_model"] = "haiku"
+        if setting is not None:
+            runner["build_session_runs"] = setting
+        doc = {"schema_version": 1, "runner": runner, "cases": {
+            "c1": {"measures": ["skills"], **self.BAR},
+            "c2": {"measures": ["skills"], **self.BAR, "needs_merge_model": "judged on the merge model"},
+        }}
+        (ws.repo / "plugins" / "p" / "evals" / "eval-gate.json").write_text(json.dumps(doc))
+        return runner
+
+    def _request_case(self, ws, case="c1", extra=()):
+        request_id = ws.started_with(extra, case)
+        return json.loads((ws.req(request_id) / "request.json").read_text())["cases"][0]
+
+    def test_an_opted_in_mapping_runs_one_run_on_the_push_model_and_records_the_mappings_bar(self, ws):
+        self._mapping(ws)
+        case = self._request_case(ws)
+        assert (case["runs"], case["pass_at"]) == (1, 1)
+        assert case["runner"] == {"model": "haiku", "allow_tools": ["Read"], "max_cost_usd": 2.0}
+        assert (case["mapping_runs"], case["mapping_pass_at"]) == (3, 2)
+
+    def test_a_mapping_without_the_setting_keeps_todays_request_shape_including_push_model(self, ws):
+        runner = self._mapping(ws, setting=None)
+        case = self._request_case(ws)
+        assert case == {"case": "c1", "runs": 3, "pass_at": 2, "runner": runner}
+        assert case["runner"]["model"] == "opus" and case["runner"]["push_model"] == "haiku"
+
+    @pytest.mark.parametrize("setting, extra", [(1, ()), (1, ("--merge-model",)), (None, ())],
+                             ids=["opted-in", "opted-in-merge-model", "un-opted"])
+    def test_a_case_marked_needs_merge_model_runs_on_the_merge_model(self, ws, setting, extra):
+        self._mapping(ws, setting=setting)
+        assert self._request_case(ws, "c2", extra)["runner"]["model"] == "opus"
+
+    def test_merge_model_keeps_the_reduced_runs_and_uses_the_merge_model(self, ws):
+        self._mapping(ws)
+        case = self._request_case(ws, extra=("--merge-model",))
+        assert (case["runs"], case["pass_at"], case["runner"]["model"]) == (1, 1, "opus")
+        assert (case["mapping_runs"], case["mapping_pass_at"]) == (3, 2)
+
+    def test_full_bar_gives_the_mappings_runs_and_pass_at_on_the_push_model(self, ws):
+        self._mapping(ws)
+        case = self._request_case(ws, extra=("--full-bar",))
+        assert (case["runs"], case["pass_at"], case["runner"]["model"]) == (3, 2, "haiku")
+        assert "mapping_runs" not in case and "mapping_pass_at" not in case
+
+    def test_merge_model_with_full_bar_is_todays_request(self, ws):
+        runner = self._mapping(ws)
+        case = self._request_case(ws, extra=("--merge-model", "--full-bar"))
+        assert case == {"case": "c1", "runs": 3, "pass_at": 2, "runner": {
+            "model": "opus", "allow_tools": ["Read"], "max_cost_usd": 2.0}}
+        assert runner["build_session_runs"] == 1
+
+    @pytest.mark.parametrize("setting, expected", [(5, (3, 2, False)), (3, (3, 2, False)), (2, (2, 2, True))],
+                             ids=["above", "equal", "one-below"])
+    def test_a_setting_at_or_above_the_cases_runs_changes_nothing_and_below_it_reduces(self, ws, setting, expected):
+        self._mapping(ws, setting=setting)
+        case = self._request_case(ws)
+        runs, pass_at, reduced = expected
+        assert (case["runs"], case["pass_at"], case["runner"]["model"]) == (runs, pass_at, "haiku")
+        assert ("mapping_runs" in case) is reduced
+        assert ("mapping_pass_at" in case) is reduced
+
+    @pytest.mark.parametrize("mode, verdict, reason", [
+        ("pass", "pass", None), ("fail", "fail", None), ("err", "not-run", "runs-errored")])
+    def test_a_one_run_case_at_a_two_of_three_bar_is_decided_by_its_one_run(self, ws, mode, verdict, reason):
+        self._mapping(ws)
+        ws.set("mode-c1", mode)
+        request_id = ws.started_with((), "c1")
+        ws.wait(request_id)
+        result = ws.case_result(request_id, "c1")
+        assert (result["verdict"], result["reason"]) == (verdict, reason)
+        doc = json.loads((ws.req(request_id) / "request.json").read_text())["cases"][0]
+        assert (doc["mapping_runs"], doc["mapping_pass_at"]) == (3, 2)
+
+    @pytest.mark.parametrize("extra, words", [
+        ((), ()), (("--merge-model",), ("--merge-model",)), (("--full-bar",), ("--full-bar",)),
+        (("--merge-model", "--full-bar"), ("--merge-model", "--full-bar"))])
+    def test_the_outside_the_sandbox_command_carries_the_flags_it_was_given(self, ws, monkeypatch, extra, words):
+        monkeypatch.setenv("SANDBOX_RUNTIME", "1")
+        monkeypatch.setenv("PORTAGE_EVAL_SHIM", "/opt/my shim/portage-eval")
+        rc, out, _ = ws.main("eval", "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1",
+                             *extra)
+        assert rc == 3
+        line = next(x for x in out.splitlines() if x.startswith("run outside the sandbox: "))
+        parsed = shlex.split(line.split(": ", 1)[1])
+        assert [w for w in parsed if w.startswith("--") and w in ("--merge-model", "--full-bar")] == list(words)
 
 
 class TestPausedCorpus:
