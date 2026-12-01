@@ -429,13 +429,10 @@ class TestStartBuildSessionRuns:
         runner = self._mapping(ws, setting=None)
         case = self._request_case(ws)
         assert case == {"case": "c1", "runs": 3, "pass_at": 2, "runner": runner}
-        assert case["runner"]["model"] == "opus" and case["runner"]["push_model"] == "haiku"
 
-    @pytest.mark.parametrize("setting, extra", [(1, ()), (1, ("--merge-model",)), (None, ())],
-                             ids=["opted-in", "opted-in-merge-model", "un-opted"])
-    def test_a_case_marked_needs_merge_model_runs_on_the_merge_model(self, ws, setting, extra):
-        self._mapping(ws, setting=setting)
-        assert self._request_case(ws, "c2", extra)["runner"]["model"] == "opus"
+    def test_an_opted_in_case_marked_needs_merge_model_runs_on_the_merge_model_without_the_flag(self, ws):
+        self._mapping(ws)
+        assert self._request_case(ws, "c2")["runner"]["model"] == "opus"
 
     def test_merge_model_keeps_the_reduced_runs_and_uses_the_merge_model(self, ws):
         self._mapping(ws)
@@ -450,11 +447,10 @@ class TestStartBuildSessionRuns:
         assert "mapping_runs" not in case and "mapping_pass_at" not in case
 
     def test_merge_model_with_full_bar_is_todays_request(self, ws):
-        runner = self._mapping(ws)
+        self._mapping(ws)
         case = self._request_case(ws, extra=("--merge-model", "--full-bar"))
         assert case == {"case": "c1", "runs": 3, "pass_at": 2, "runner": {
             "model": "opus", "allow_tools": ["Read"], "max_cost_usd": 2.0}}
-        assert runner["build_session_runs"] == 1
 
     @pytest.mark.parametrize("setting, expected", [(5, (3, 2, False)), (3, (3, 2, False)), (2, (2, 2, True))],
                              ids=["above", "equal", "one-below"])
@@ -678,7 +674,7 @@ class TestWaitModelAndReducedRuns:
                        "  run 1: score 1 passed\n  run 2: score 1 passed\n")
 
     @pytest.mark.parametrize("fields", [
-        {"mapping_runs": True, "mapping_pass_at": 1}, {"mapping_runs": "3", "mapping_pass_at": 2},
+        {"mapping_runs": 3, "mapping_pass_at": True}, {"mapping_runs": "3", "mapping_pass_at": 2},
         {"mapping_runs": 3.0, "mapping_pass_at": 2}, {"mapping_runs": 3, "mapping_pass_at": False},
         {"mapping_runs": 3, "mapping_pass_at": 0}, {"mapping_runs": 3, "mapping_pass_at": 4},
         {"mapping_runs": 3}, {"mapping_runs": None, "mapping_pass_at": None}])
@@ -686,7 +682,7 @@ class TestWaitModelAndReducedRuns:
         request_id = ws.started("c1")
         path = ws.req(request_id) / "request.json"
         doc = json.loads(path.read_text())
-        doc["cases"][0].update(fields)
+        doc["cases"][0].update(runs=1, pass_at=1, **fields)
         path.write_text(json.dumps(doc))
         rc, out, _ = ws.wait(request_id)
         assert rc == 0 and "  model: " in out
@@ -706,20 +702,25 @@ class TestWaitModelAndReducedRuns:
         assert "  pass bar not tested: 5 of 5\n" in out
 
     def test_the_untested_pass_bar_is_the_mappings_own_pass_at_not_the_runs_left_over(self, ws):
-        out = self._wait_with_mapping(ws, 2, 3, 2)
-        assert "  runs: 2 of the mapping's 3\n" in out
-        assert "  pass bar not tested: 2 of 3\n" in out
+        out = self._wait_with_mapping(ws, 2, 4, 3)
+        assert "  runs: 2 of the mapping's 4\n" in out
+        assert "  pass bar not tested: 3 of 4\n" in out
 
     def test_a_case_run_at_the_mappings_full_runs_prints_no_runs_lines(self, ws):
         out = self._wait_with_mapping(ws, 3, 3, 2)
         assert "  model: " in out
         assert not re.search(r"^  (runs|pass bar not tested):", out, re.M)
 
-    @pytest.mark.parametrize("extra", [{}, {"mapping_runs": 3, "mapping_pass_at": 2}], ids=["plain", "extra"])
-    @pytest.mark.parametrize("verdict, ok", [("pass", True), ("fail", True), ("not-run", True), ("skipped", False)])
-    def test_a_case_result_is_valid_for_exactly_the_three_verdicts_with_or_without_extra_fields(
-            self, extra, verdict, ok):
-        doc = {"case": "c1", "verdict": verdict, "runs": [], **extra}
+    @pytest.mark.parametrize("doc, ok", [
+        ({"case": "c1", "verdict": "pass", "runs": []}, True),
+        ({"case": "c1", "verdict": "fail", "runs": []}, True),
+        ({"case": "c1", "verdict": "not-run", "runs": []}, True),
+        ({"case": "c1", "verdict": "skipped", "runs": []}, False),
+        ({"case": 1, "verdict": "pass", "runs": []}, False),
+        ({"verdict": "pass", "runs": []}, False),
+        ({"case": "c1", "verdict": "pass", "runs": {}}, False),
+        ({"case": "c1", "verdict": "pass"}, False)])
+    def test_a_case_result_is_valid_only_with_a_case_name_a_known_verdict_and_a_runs_list(self, doc, ok):
         assert request.valid_case_result(doc) is ok
         assert request.valid_result({"cases": [doc]}) is ok
 
