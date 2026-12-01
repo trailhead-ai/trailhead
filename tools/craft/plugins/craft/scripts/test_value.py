@@ -764,7 +764,7 @@ def _search_tier(lore, repo: str, tier: str, limit: int) -> tuple[str, int] | No
     return None if count is None else (done.stdout, count)
 
 
-def _lessons_load(args, runner) -> int:
+def cmd_lessons_load(args, stdin, runner) -> int:
     if _switch_reading(args.agent_instruction_file or Path(args.repo) / "CLAUDE.md")[0] == "off":
         return _lessons_loaded(0, "off")
     repo = origin_repo(runner, args.repo)
@@ -779,13 +779,9 @@ def _lessons_load(args, runner) -> int:
     return _lessons_loaded(sum(count for _, count in tiers))
 
 
-def _lessons_query(args, runner) -> int:
+def cmd_lessons_query(args, stdin, runner) -> int:
     print(lesson_query(args.label, args.repo))
     return 0
-
-
-def cmd_lessons(args, stdin, runner) -> int:
-    return {"load": _lessons_load, "query": _lessons_query, "write": _lessons_write}[args.mode](args, runner)
 
 
 _MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
@@ -1528,8 +1524,6 @@ def _is_fallback_row(cells: list[str]) -> bool:
     return not any(cells[2:5]) and cells[5] == "unresolved" and _FALLBACK_REASON_RE.match(cells[6]) is not None
 
 
-_cell = record_text
-
 
 def _row(*cells: str) -> str:
     return "| " + " | ".join(cells) + " |"
@@ -1588,7 +1582,7 @@ def _log_matrix(args, stdin) -> list[str]:
         )
         if not ok:
             raise _Refusal("invalid-groups", "a group is not {tests, resolution, reason} in the documented shape")
-        reason = _cell(group.get("reason", ""))
+        reason = record_text(group.get("reason", ""))
         if group["resolution"] == "kept" and not reason:
             raise _Refusal("kept-without-reason", "a kept group needs a one-line reason")
         for test in group["tests"]:
@@ -1638,7 +1632,7 @@ def _log_review(args, stdin) -> list[str]:
             res = by_id.get(f["id"])
             if res is None:
                 raise _Refusal("missing-resolution", "a finding has no resolution in the reply")
-            resolution, reason = res["resolution"], _cell(res.get("reason") or "")
+            resolution, reason = res["resolution"], record_text(res.get("reason") or "")
             if resolution == "kept" and not reason:
                 raise _Refusal("kept-without-reason", "a kept resolution needs a one-line reason")
         rows.append(_row(name, SOURCE_REVIEWER, f["category"], f["verdict"], f["confidence"], resolution, reason))
@@ -1664,7 +1658,7 @@ def _log_total(args, stdin) -> list[str]:
         review.append(cells)
     findings = [c for c in [*(c for c in recorded if c[1] == SOURCE_MATRIX), *review] if not _is_fallback_row(c)]
     counts = {kind: sum(1 for c in findings if c[5] == kind) for kind in COUNTED_RESOLUTIONS}
-    detail = f"added={growth.group(1)} extended={growth.group(2)} model={_cell(args.model)} state={args.state}"
+    detail = f"added={growth.group(1)} extended={growth.group(2)} model={record_text(args.model)} state={args.state}"
     if args.code is not None:
         detail += f" code={args.code}"
     total = _row("(run total)", SOURCE_TOTAL, "", "", "", " ".join(f"{k}={v}" for k, v in counts.items()), detail)
@@ -1819,14 +1813,18 @@ def _lesson_body(pattern: _Pattern, repo: str, task: str, summary: str | None) -
     return "\n".join(lines) + "\n"
 
 
-def _lesson_patterns(findings, kept, repo: str, task: str) -> list[_Pattern]:
+def _recurring_kinds(findings) -> dict[str, list]:
+    """The findings rows grouped by kind, keeping only the kinds with two or more rows."""
     by_kind: dict[str, list] = {}
     for _, cells in findings:
         by_kind.setdefault(_row_kind(cells), []).append(cells)
+    return {kind: rows for kind, rows in by_kind.items() if len(rows) >= 2}
+
+
+def _lesson_patterns(recurring, findings, kept, repo: str, task: str) -> list[_Pattern]:
     patterns = [
         _Pattern(_lesson_title("recurring", kind, None, repo, task), "recurring", kind, rows, None)
-        for kind, rows in by_kind.items()
-        if len(rows) >= 2
+        for kind, rows in recurring.items()
     ]
     for row_no, prop in kept:
         cells = dict(findings)[row_no]
@@ -1866,7 +1864,7 @@ def _create_lesson(lore, vault: str, pattern: _Pattern, repo: str, body: str) ->
     return lines[0]
 
 
-def _lessons_write(args, runner) -> int:
+def cmd_lessons_write(args, stdin, runner) -> int:
     if not LESSON_TASK_RE.match(args.task):
         raise _Refusal("invalid-task", "--task must be task/<id> with an id of letters, digits, dot, underscore or hyphen")
     if not LESSON_VAULT_RE.match(args.vault):
@@ -1875,8 +1873,8 @@ def _lessons_write(args, runner) -> int:
     rows = _section_rows(record)
     findings = [(i, c) for i, c in enumerate(rows, 1) if _row_kind(c) is not None and not _is_fallback_row(c)]
     kept = _read_kept(args.kept, rows) if args.kept else []
-    kinds = [_row_kind(c) for _, c in findings]
-    if not kept and not any(kinds.count(k) >= 2 for k in set(kinds)):
+    recurring = _recurring_kinds(findings)
+    if not kept and not recurring:
         print("lessons-written: 0")
         return 0
     repo = origin_repo(runner, args.repo)
@@ -1885,7 +1883,7 @@ def _lessons_write(args, runner) -> int:
         print("reason-code: no-origin", file=sys.stderr)
         return 0
     task = args.task
-    patterns = _lesson_patterns(findings, kept, repo, task)
+    patterns = _lesson_patterns(recurring, findings, kept, repo, task)
     summaries = _catalogue_summaries(runner) if any(p.tier == "recurring" and p.kind in KIND_LABELS for p in patterns) else {}
     written: list[str] = []
     skipped = 0
@@ -1929,18 +1927,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p = lessons.add_parser("load")
     p.add_argument("--repo", default=".")
     p.add_argument("--agent-instruction-file")
-    p.set_defaults(fn=cmd_lessons)
+    p.set_defaults(fn=cmd_lessons_load)
     p = lessons.add_parser("query")
     p.add_argument("--label", required=True)
     p.add_argument("--repo")
-    p.set_defaults(fn=cmd_lessons)
+    p.set_defaults(fn=cmd_lessons_query)
     p = lessons.add_parser("write")
     p.add_argument("--record", required=True)
     p.add_argument("--task", required=True)
     p.add_argument("--vault", required=True)
     p.add_argument("--kept")
     p.add_argument("--repo", default=".")
-    p.set_defaults(fn=cmd_lessons)
+    p.set_defaults(fn=cmd_lessons_write)
     for name, fn, extra in (("review-inputs", cmd_review_inputs, ("--out",)), ("growth", cmd_growth, ())):
         p = sub.add_parser(name)
         for flag in ("--base", "--head", "--changed", *extra):
