@@ -2208,7 +2208,15 @@ GROWTH_LANGS = {
 def growth(capsys, tmp_path, base, head, changed, repo=None):
     listing = tmp_path / "changed.txt"
     listing.write_text("".join(p + "\n" for p in changed))
-    argv = ["growth", f"--base={base}", f"--head={head}", "--changed", str(listing), "--repo", str(repo or tmp_path / "repo")]
+    argv = [
+        "growth",
+        f"--base={base}",
+        f"--head={head}",
+        "--changed",
+        str(listing),
+        "--repo",
+        str(repo or tmp_path / "repo"),
+    ]
     return run(capsys, argv)
 
 
@@ -2222,7 +2230,7 @@ def grown(tmp_path, base_files, head_files, move=()):
 
 
 @pytest.mark.parametrize("lang", GROWTH_LANGS)
-def test_growth_counts_a_new_test_function_as_added(capsys, tmp_path, hermetic_git_env, lang):
+def test_growth_counts_a_new_test_function_as_added(capsys, tmp_path, hermetic_git_env, lang):  # noqa: F811  (requests the imported fixture)
     path, base_src, _, _, new_test = GROWTH_LANGS[lang]
     grown_src = new_test + base_src if lang == "describe-it" else base_src + new_test
     _, base, head = grown(tmp_path, {path: base_src}, {path: grown_src})
@@ -2231,20 +2239,22 @@ def test_growth_counts_a_new_test_function_as_added(capsys, tmp_path, hermetic_g
 
 @pytest.mark.parametrize("lang", GROWTH_LANGS)
 def test_growth_counts_a_new_parametrised_row_as_extended_and_an_untouched_sibling_as_neither(
-    capsys, tmp_path, hermetic_git_env, lang
+    capsys, tmp_path, hermetic_git_env, lang  # noqa: F811  (requests the imported fixture)
 ):
     path, base_src, old_row, new_row, _ = GROWTH_LANGS[lang]
     _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_row, new_row)})
     assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
 
 
-def test_growth_prints_zero_for_both_when_no_test_file_changed(capsys, tmp_path, hermetic_git_env):
+def test_growth_prints_zero_for_both_when_no_test_file_changed(capsys, tmp_path, hermetic_git_env):  # noqa: F811  (requests the imported fixture)
     path = "tests/test_growth.py"
     _, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
     assert growth(capsys, tmp_path, base, head, []) == (0, "added: 0\nextended: 0\n", "")
 
 
-TWO_LINE_SIBLING = PY_GROWTH_BASE.replace("def test_sibling():\n    assert True\n", "def test_sibling():\n    x = 1\n    assert x\n")
+TWO_LINE_SIBLING = PY_GROWTH_BASE.replace(
+    "def test_sibling():\n    assert True\n", "def test_sibling():\n    x = 1\n    assert x\n"
+)
 GO_SPAN_BASE = (
     "package p\n\nfunc TestA(t *testing.T) {\n\ta := 1\n}\n\n"
     "func TestB(t *testing.T) {\n\tb := 2\n}\n\nfunc TestC(t *testing.T) {\n\tc := 3\n}\n"
@@ -2271,7 +2281,9 @@ RS_SPAN_BASE = (
         "rust-extends-only-the-test-whose-span-holds-the-hunk",
     ],
 )
-def test_growth_counts_an_edit_to_one_test_file(capsys, tmp_path, hermetic_git_env, path, base_src, old_text, new_text, expected):
+def test_growth_counts_an_edit_to_one_test_file(
+    capsys, tmp_path, hermetic_git_env, path, base_src, old_text, new_text, expected  # noqa: F811  (requests the imported fixture)
+):
     _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_text, new_text)})
     assert growth(capsys, tmp_path, base, head, [path]) == (0, expected, "")
 
@@ -2287,24 +2299,34 @@ MOVE_BASE = "".join(f"def test_case_{i}():\n    assert {i} == {i}\n\n" for i in 
     ],
     ids=["only-moved-counts-neither", "one-edited-test-of-a-moved-file-is-extended"],
 )
-def test_growth_follows_a_moved_test_file(capsys, tmp_path, hermetic_git_env, edited, expected):
+def test_growth_follows_a_moved_test_file(capsys, tmp_path, hermetic_git_env, edited, expected):  # noqa: F811  (requests the imported fixture)
     old, new = "tests/test_old.py", "tests/unit/test_new.py"
     _, base, head = grown(tmp_path, {old: MOVE_BASE}, {new: edited} if edited else {}, move=[(old, new)])
     assert growth(capsys, tmp_path, base, head, [new]) == (0, expected, "")
 
 
 @pytest.mark.parametrize("bad_base", ["f" * 40, "--output=x", "no-such-ref"])
-def test_growth_refuses_an_invalid_base_and_prints_no_count(capsys, tmp_path, hermetic_git_env, bad_base):
+def test_growth_refuses_an_invalid_base_and_prints_no_count(capsys, tmp_path, hermetic_git_env, bad_base):  # noqa: F811  (requests the imported fixture)
     path = "tests/test_growth.py"
     _, _, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
     code, out, err = growth(capsys, tmp_path, bad_base, head, [path])
     assert (code, out, reason_codes(err)) == (2, "", ["invalid-base"])
 
 
-def test_growth_refuses_an_unreadable_changed_list(capsys, tmp_path, hermetic_git_env):
+def test_growth_refuses_an_unreadable_changed_list(capsys, tmp_path, hermetic_git_env):  # noqa: F811  (requests the imported fixture)
     path = "tests/test_growth.py"
-    repo, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
-    argv = ["growth", f"--base={base}", f"--head={head}", "--changed", str(tmp_path / "missing.txt"), "--repo", str(repo)]
+    repo, base, head = grown(
+        tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"}
+    )
+    argv = [
+        "growth",
+        f"--base={base}",
+        f"--head={head}",
+        "--changed",
+        str(tmp_path / "missing.txt"),
+        "--repo",
+        str(repo),
+    ]
     code, out, err = run(capsys, argv)
     assert (code, out, reason_codes(err)) == (2, "", ["unreadable-input"])
 
@@ -2327,7 +2349,13 @@ def row_cells(line):
 
 
 def groups_reply(*groups):
-    return block({"groups": [{"tests": t, "resolution": r, **({"reason": why} if why is not None else {})} for t, r, why in groups]})
+    return block(
+        {
+            "groups": [
+                {"tests": t, "resolution": r, **({"reason": why} if why is not None else {})} for t, r, why in groups
+            ]
+        }
+    )
 
 
 def matrix_log(capsys, groups, task="task-a", record=None, raw=None):
@@ -2354,18 +2382,39 @@ def review_log(capsys, tmp_path, findings_, reply="", outcome="accepted", refuse
     return log_run(capsys, argv, reply)
 
 
-def total_log(capsys, tmp_path, record="", review_rows="", growth_text="added: 0\nextended: 0\n", model="opus", state="ran", code=None):
+def total_log(
+    capsys,
+    tmp_path,
+    record="",
+    review_rows="",
+    growth_text="added: 0\nextended: 0\n",
+    model="opus",
+    state="ran",
+    code=None,
+):
     paths = {}
     for key, text in (("record", record), ("review-rows", review_rows), ("growth", growth_text)):
         paths[key] = tmp_path / f"{key}.txt"
         paths[key].write_text(text)
-    argv = ["total", "--record", str(paths["record"]), "--review-rows", str(paths["review-rows"]), "--growth", str(paths["growth"])]
+    argv = [
+        "total",
+        "--record",
+        str(paths["record"]),
+        "--review-rows",
+        str(paths["review-rows"]),
+        "--growth",
+        str(paths["growth"]),
+    ]
     argv += ["--model", model, "--state", state] + (["--code", code] if code else [])
     return log_run(capsys, argv)
 
 
 def record_with(*row_blocks):
-    return "# Parent task\n\nSome prose.\n\n## Test-Value Findings\n\n" + "\n".join(row_blocks) + "\n\n## Next section\n\ntext\n"
+    return (
+        "# Parent task\n\nSome prose.\n\n## Test-Value Findings\n\n"
+        + "\n".join(row_blocks)
+        + "\n\n## Next section\n\ntext\n"
+    )
 
 
 def matrix_rows(capsys, task, *groups):
@@ -2415,7 +2464,11 @@ def assert_one_intact_row(line):
 
 
 def test_log_matrix_renders_each_group_kind_with_blank_finding_columns(capsys):
-    groups = [([LG_A, LG_B], "collapsed", None), ([LG_C], "kept", "pins the retry path"), (["tests/test_d.py::test_four"], "unresolved", "")]
+    groups = [
+        ([LG_A, LG_B], "collapsed", None),
+        ([LG_C], "kept", "pins the retry path"),
+        (["tests/test_d.py::test_four"], "unresolved", ""),
+    ]
     code, out, err = matrix_log(capsys, groups, task="task-a")
     assert (code, err) == (0, "")
     assert [row_cells(line) for line in out.splitlines()] == [
@@ -2430,7 +2483,9 @@ def test_log_matrix_prints_no_rows_for_an_empty_groups_list(capsys):
     assert matrix_log(capsys, []) == (0, "", "")
 
 
-def test_log_header_prints_the_section_heading_and_the_table_header(capsys):  # inert-gate: allow seam smoke for log header
+def test_log_header_prints_the_section_heading_and_the_table_header(
+    capsys,
+):  # inert-gate: allow seam smoke for log header
     code, out, err = log_run(capsys, ["header"])
     lines = out.splitlines()
     assert (code, err, lines[0]) == (0, "", "## Test-Value Findings")
@@ -2478,9 +2533,18 @@ def test_log_review_gives_a_finding_with_no_refusal_line_the_rolled_back_reason(
 
 def test_log_review_uses_the_star_refusal_for_findings_without_their_own_on_a_rollback(capsys, tmp_path):
     findings_ = [finding(id="f1", test="tests/test_a.py::test_x"), finding(id="f2", test="tests/test_a.py::test_y")]
-    code, out, err = review_log(capsys, tmp_path, findings_, outcome="rolled-back", refused="refused: * base-test-lost\nrefused: f1 kept-test-missing\n")
+    code, out, err = review_log(
+        capsys,
+        tmp_path,
+        findings_,
+        outcome="rolled-back",
+        refused="refused: * base-test-lost\nrefused: f1 kept-test-missing\n",
+    )
     assert (code, err) == (0, "")
-    assert [row_cells(line)[6] for line in out.splitlines()] == ["refused: kept-test-missing", "refused: base-test-lost"]
+    assert [row_cells(line)[6] for line in out.splitlines()] == [
+        "refused: kept-test-missing",
+        "refused: base-test-lost",
+    ]
 
 
 def test_log_total_counts_by_resolution_and_takes_added_and_extended_from_the_growth_file(capsys, tmp_path):
@@ -2601,7 +2665,9 @@ def test_log_total_refuses_a_record_that_already_holds_the_run_total_fallback_ro
     ],
     ids=["kept-row-with-fallback-reason", "unresolved-row-with-a-category-and-fallback-reason"],
 )
-def test_log_total_still_counts_a_matrix_row_that_only_borrows_the_fallback_reason(capsys, tmp_path, category, resolution, reason, counted):
+def test_log_total_still_counts_a_matrix_row_that_only_borrows_the_fallback_reason(
+    capsys, tmp_path, category, resolution, reason, counted
+):
     row = f"| {LG_A} | duplicate matrix | {category} | | | {resolution} | task:task-b {reason} |"
     code, out, err = total_log(capsys, tmp_path, record_with(row))
     total, label = out.splitlines()
@@ -2681,7 +2747,9 @@ def test_hostile_over_long_text_is_cut_with_a_visible_ellipsis(hostile):
 
 
 @pytest.mark.parametrize("lead", ["## Heading"])
-@pytest.mark.parametrize("shape", ["{}", "ok\n{}", "ok\r\n{}", "ok\N{LINE SEPARATOR}{}", "ok\N{NEXT LINE}{}", "ok\n\n{}"])
+@pytest.mark.parametrize(
+    "shape", ["{}", "ok\n{}", "ok\r\n{}", "ok\N{LINE SEPARATOR}{}", "ok\N{NEXT LINE}{}", "ok\n\n{}"]
+)
 def test_hostile_line_start_content_stays_inside_its_one_row(hostile, lead, shape):
     code, out, err, line_count = hostile(shape.format(lead))
     assert code == 0, err
@@ -2716,7 +2784,11 @@ def test_test_name_patterns_scale_linearly_in_the_size_of_a_file_that_never_comp
 @pytest.mark.parametrize(
     ("path", "text", "names"),
     [
-        ("a.rs", "#[test]\n#[ignore]\nasync fn first() {}\n#[tokio::test(flavor = \"x\")]\npub fn second() {}\n", {"first", "second"}),
+        (
+            "a.rs",
+            '#[test]\n#[ignore]\nasync fn first() {}\n#[tokio::test(flavor = "x")]\npub fn second() {}\n',
+            {"first", "second"},
+        ),
         ("a.go", "func (s *S) TestRecv() {}\nfunc TestPlain() {}\n", {"TestRecv", "TestPlain"}),
         ("a.js", "it.each([[1, 2]])('works', () => {})\n", {"works"}),
     ],
@@ -2750,7 +2822,9 @@ def test_log_matrix_refuses_a_bad_test_name_and_prints_no_rows(capsys, name):
 
 @pytest.mark.parametrize("name", BAD_NAMES)
 def test_log_review_refuses_a_bad_test_name_and_prints_no_rows(capsys, tmp_path, name):
-    reply = resolutions_reply({"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "f2", "resolution": "kept", "reason": "r"})
+    reply = resolutions_reply(
+        {"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "f2", "resolution": "kept", "reason": "r"}
+    )
     code, out, err = review_log(capsys, tmp_path, [finding(id="f1"), finding(id="f2", test=name)], reply)
     assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
 
@@ -2775,7 +2849,11 @@ BAD_GROUP_REPLIES = [
     pytest.param(block({"groups": [{"resolution": "collapsed"}]}), "invalid-groups", id="missing-tests"),
     pytest.param(block({"groups": [{"tests": [LG_A]}]}), "invalid-groups", id="missing-resolution"),
     pytest.param(block({"groups": [GROUP_OK | {"resolution": "deleted"}]}), "invalid-groups", id="unknown-resolution"),
-    pytest.param(block({"groups": [GROUP_OK | {"resolution": "rewritten"}]}), "invalid-groups", id="rewritten-is-not-a-group-resolution"),
+    pytest.param(
+        block({"groups": [GROUP_OK | {"resolution": "rewritten"}]}),
+        "invalid-groups",
+        id="rewritten-is-not-a-group-resolution",
+    ),
     pytest.param(block({"groups": [GROUP_OK | {"tests": []}]}), "invalid-groups", id="empty-tests"),
     pytest.param(block({"groups": [GROUP_OK | {"tests": [1]}]}), "invalid-groups", id="non-string-test"),
     pytest.param(block({"groups": [GROUP_OK | {"reason": 5}]}), "invalid-groups", id="non-string-reason"),
@@ -2799,14 +2877,18 @@ def test_log_matrix_refuses_a_block_that_is_not_the_documented_shape_and_prints_
         (resolutions_reply({"id": "f1", "resolution": "deleted"}), [finding()], "invalid-resolution"),
         (resolutions_reply(), [finding()], "missing-resolution"),
         (
-            resolutions_reply({"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "zz", "resolution": "kept", "reason": "r"}),
+            resolutions_reply(
+                {"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "zz", "resolution": "kept", "reason": "r"}
+            ),
             [finding()],
             "unknown-finding",
         ),
         ("not a block", [finding()], "no-resolutions-block"),
     ],
 )
-def test_log_review_refuses_a_reply_that_does_not_match_the_findings_and_prints_nothing(capsys, tmp_path, reply, items, code_name):
+def test_log_review_refuses_a_reply_that_does_not_match_the_findings_and_prints_nothing(
+    capsys, tmp_path, reply, items, code_name
+):
     code, out, err = review_log(capsys, tmp_path, items, reply)
     assert (code, out, reason_codes(err)) == (2, "", [code_name])
 
@@ -2866,8 +2948,18 @@ def test_the_real_cli_prints_the_total_row_for_the_growth_it_printed_on_a_real_c
     growth_file.write_text(grew.stdout)
     empty.write_text("")
     proc = cli(
-        "log", "total", "--record", str(empty), "--review-rows", str(empty), "--growth", str(growth_file),
-        "--model", "opus", "--state", "ran",
+        "log",
+        "total",
+        "--record",
+        str(empty),
+        "--review-rows",
+        str(empty),
+        "--growth",
+        str(growth_file),
+        "--model",
+        "opus",
+        "--state",
+        "ran",
     )
     cells = row_cells(proc.stdout.splitlines()[0])
     assert (grew.stdout, proc.returncode) == ("added: 1\nextended: 0\n", 0)

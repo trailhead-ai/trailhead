@@ -90,10 +90,16 @@ def test_a_flag_the_parser_does_not_accept_is_reported():
 @pytest.mark.parametrize(
     ("doc", "expected"),
     [
-        ("run `test_value.py enabled --agent-instruction-file <repo>/CLAUDE.md` now", [["enabled", "--agent-instruction-file", "PLACEHOLDER/CLAUDE.md"]]),
+        (
+            "run `test_value.py enabled --agent-instruction-file <repo>/CLAUDE.md` now",
+            [["enabled", "--agent-instruction-file", "PLACEHOLDER/CLAUDE.md"]],
+        ),
         ("`git diff | test_value.py changed-tests`", [["changed-tests"]]),
         ("`test_value.py findings --changed <a list> < <reply file>`", [["findings", "--changed", "PLACEHOLDER"]]),
-        ("```sh\ntest_value.py log total --state ran|off [--code <c>]\n```", [["log", "total", "--state", "ran", "--code", "PLACEHOLDER"]]),
+        (
+            "```sh\ntest_value.py log total --state ran|off [--code <c>]\n```",
+            [["log", "total", "--state", "ran", "--code", "PLACEHOLDER"]],
+        ),
         ("the script `${CLAUDE_PLUGIN_ROOT}/scripts/test_value.py` alone", []),
     ],
 )

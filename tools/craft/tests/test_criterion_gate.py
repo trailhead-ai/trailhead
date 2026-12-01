@@ -632,11 +632,28 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ("token" * 5000, "token"),
     ],
     ids=[
-        "url-userinfo", "json-quoted-key", "cli-flag", "prose-password-is", "quoted-spaces", "basic", "bearer-punct",
-        "fat-arrow", "thin-arrow", "fat-arrow-compound-key", "fat-arrow-quoted-value",
-        "fat-arrow-letters-only-value", "fat-arrow-after-wide-gap", "fat-arrow-before-wide-gap", "fat-arrow-no-spaces", "thin-arrow-unquoted-value-with-digit", "cli-flag-after-long-dash-run",
-        "aws-compound-key", "key-qualifier-at-64-char-bound", "json-quoted-compound-key-spaced-value",
-        "bearer-repeated-linear", "token-repeated-linear",
+        "url-userinfo",
+        "json-quoted-key",
+        "cli-flag",
+        "prose-password-is",
+        "quoted-spaces",
+        "basic",
+        "bearer-punct",
+        "fat-arrow",
+        "thin-arrow",
+        "fat-arrow-compound-key",
+        "fat-arrow-quoted-value",
+        "fat-arrow-letters-only-value",
+        "fat-arrow-after-wide-gap",
+        "fat-arrow-before-wide-gap",
+        "fat-arrow-no-spaces",
+        "thin-arrow-unquoted-value-with-digit",
+        "cli-flag-after-long-dash-run",
+        "aws-compound-key",
+        "key-qualifier-at-64-char-bound",
+        "json-quoted-compound-key-spaced-value",
+        "bearer-repeated-linear",
+        "token-repeated-linear",
     ],
 )
 def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
@@ -672,8 +689,14 @@ def _best_time(pattern, text, repeats=3):
 @pytest.mark.parametrize(
     "unit,tail",
     [
-        ("token", ""), ("--token-", ""), ("token->", ""), ("token => ", ""), ("api_key", ""), ("--a", "password"),
-        ("token" + " " * 12 + "=>" + " " * 12, ""), ("token =>", " "),
+        ("token", ""),
+        ("--token-", ""),
+        ("token->", ""),
+        ("token => ", ""),
+        ("api_key", ""),
+        ("--a", "password"),
+        ("token" + " " * 12 + "=>" + " " * 12, ""),
+        ("token =>", " "),
     ],
 )
 @pytest.mark.parametrize("which", ["arrow", "key-like", "flag"])
@@ -687,6 +710,7 @@ def test_the_key_like_arrow_and_flag_patterns_scale_linearly_in_the_input_length
     small = max(_best_time(pattern, unit * n + tail), 0.002)
     large = _best_time(pattern, unit * 4 * n + tail)
     assert large / small < 8
+
 
 PAT_HEAD = "11ABCDEFG0A1b2C3d4E5f6"
 PAT_TAIL = ("A1b2C3d4E5" * 6)[:59]
@@ -740,9 +764,20 @@ def test_scrub_function_redacts_the_whole_of_each_vendor_prefixed_token(token):
         "xoxe-notes-for-the-team",
     ],
     ids=[
-        "sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "live-feed", "live-mode",
-        "live-status", "github-pat-prose", "github-pat-path", "long-snake-case-node",
-        "asia-prefix-hyphenated", "asia-prefix-mixed-case", "stripe-test-prefix-short", "whsec-prose", "xoxe-prose",
+        "sk-learn",
+        "ask-prefix-hyphenated",
+        "sk-one-short-of-long-enough",
+        "live-feed",
+        "live-mode",
+        "live-status",
+        "github-pat-prose",
+        "github-pat-path",
+        "long-snake-case-node",
+        "asia-prefix-hyphenated",
+        "asia-prefix-mixed-case",
+        "stripe-test-prefix-short",
+        "whsec-prose",
+        "xoxe-prose",
     ],
 )
 def test_scrub_function_leaves_look_alikes_of_vendor_tokens_unchanged(text):
@@ -763,10 +798,19 @@ NEAR_LENGTH = [
 
 
 @pytest.mark.parametrize(
-    "text", NEAR_LENGTH, ids=[
-        "github-pat-tail-58", "ghs-35", "ghu-35", "ghr-35", "npm-35",
-        "asia-15", "whsec-23", "stripe-test-15", "xoxe-19",
-    ]
+    "text",
+    NEAR_LENGTH,
+    ids=[
+        "github-pat-tail-58",
+        "ghs-35",
+        "ghu-35",
+        "ghr-35",
+        "npm-35",
+        "asia-15",
+        "whsec-23",
+        "stripe-test-15",
+        "xoxe-19",
+    ],
 )
 def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_unchanged(text):
     assert criterion_gate.scrub_credential_shaped(text) == text
@@ -796,11 +840,25 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "the token -> v2 alias",
     ],
     ids=[
-        "empty-export", "token-bucket", "url-with-colon", "arrows-in-prose", "tokens-and-secrets-talk", "node-id-with-arrow",
-        "node-id-keywords", "long-dotted-identifier", "flag-without-keyword", "flag-then-long-dash-run-no-value",
-        "repeated-flag-starts-keyword-last", "flag-token-repeated", "api-key-repeated",
-        "password-word-repeated", "authorization-colon-repeated",
-        "type-annotation-arrow", "keyword-arrow-prose-word", "rename-arrow-identifier", "arrow-value-too-short-to-be-a-credential",
+        "empty-export",
+        "token-bucket",
+        "url-with-colon",
+        "arrows-in-prose",
+        "tokens-and-secrets-talk",
+        "node-id-with-arrow",
+        "node-id-keywords",
+        "long-dotted-identifier",
+        "flag-without-keyword",
+        "flag-then-long-dash-run-no-value",
+        "repeated-flag-starts-keyword-last",
+        "flag-token-repeated",
+        "api-key-repeated",
+        "password-word-repeated",
+        "authorization-colon-repeated",
+        "type-annotation-arrow",
+        "keyword-arrow-prose-word",
+        "rename-arrow-identifier",
+        "arrow-value-too-short-to-be-a-credential",
     ],
 )
 def test_scrub_function_leaves_ordinary_prose_unchanged(text):

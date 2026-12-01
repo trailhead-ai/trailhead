@@ -971,7 +971,8 @@ def _resolve_commit(runner, repo: str, rev: str, code: str, what: str) -> str:
     """The full SHA of the commit rev names; refused with code when it starts with "-" or names none."""
     if not rev or rev.startswith("-"):
         raise _Refusal(code, f"{what} must not start with '-'")
-    data = _git_bytes(runner, ["git", "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"], repo, code, what)
+    argv = ["git", "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"]
+    data = _git_bytes(runner, argv, repo, code, what)
     resolved = (data or b"").decode("utf-8", errors="replace").strip()
     if not _SHA_RE.match(resolved):
         raise _Refusal(code, f"{what} is not a commit in the repository")
@@ -981,7 +982,19 @@ def _resolve_commit(runner, repo: str, rev: str, code: str, what: str) -> str:
 def _renames(runner, repo: str, base: str, head: str) -> dict[str, str]:
     data = _git_bytes(
         runner,
-        ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "--name-status", "-z", "--diff-filter=R", base, head],
+        [
+            "git",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-M",
+            "--name-status",
+            "-z",
+            "--diff-filter=R",
+            base,
+            head,
+        ],
         repo,
         "git-failed",
         "the renames",
@@ -1000,7 +1013,17 @@ def _hunks(runner, repo: str, base: str, old_path: str, head: str, new_path: str
     is None."""
     data = _git_bytes(
         runner,
-        ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", f"{base}:{old_path}", f"{head}:{new_path}", "--"],
+        [
+            "git",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-U0",
+            f"{base}:{old_path}",
+            f"{head}:{new_path}",
+            "--",
+        ],
         repo,
         "git-failed",
         f"the diff of {new_path}",
@@ -1252,9 +1275,7 @@ _FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]
 
 
 def _is_fallback_row(cells: list[str]) -> bool:
-    return (
-        not any(cells[2:5]) and cells[5] == "unresolved" and _FALLBACK_REASON_RE.match(cells[6]) is not None
-    )
+    return not any(cells[2:5]) and cells[5] == "unresolved" and _FALLBACK_REASON_RE.match(cells[6]) is not None
 
 
 def _scrub_window(flat: str) -> str:
@@ -1334,7 +1355,15 @@ def _log_matrix(args, stdin) -> list[str]:
             raise _Refusal("kept-without-reason", "a kept group needs a one-line reason")
         for test in group["tests"]:
             rows.append(
-                _row(_checked_test_name(test), SOURCE_MATRIX, "", "", "", group["resolution"], f"task:{args.task} {reason}".rstrip())
+                _row(
+                    _checked_test_name(test),
+                    SOURCE_MATRIX,
+                    "",
+                    "",
+                    "",
+                    group["resolution"],
+                    f"task:{args.task} {reason}".rstrip(),
+                )
             )
     return rows
 
@@ -1342,7 +1371,11 @@ def _log_matrix(args, stdin) -> list[str]:
 def _log_review(args, stdin) -> list[str]:
     findings = _load_findings_file(args.findings)
     for f in findings:
-        if f.get("category") not in CATEGORIES or f.get("verdict") not in VERDICTS or f.get("confidence") not in CONFIDENCES:
+        if (
+            f.get("category") not in CATEGORIES
+            or f.get("verdict") not in VERDICTS
+            or f.get("confidence") not in CONFIDENCES
+        ):
             raise _Refusal("invalid-findings-file", "a finding lacks a known category, verdict and confidence")
     rolled_back = args.outcome == "rolled-back"
     refusals: dict[str, str] = {}
@@ -1401,7 +1434,9 @@ def _log_total(args, stdin) -> list[str]:
 
 
 def cmd_log(args, stdin, runner) -> int:
-    lines = {"header": _log_header, "matrix": _log_matrix, "review": _log_review, "total": _log_total}[args.mode](args, stdin)
+    lines = {"header": _log_header, "matrix": _log_matrix, "review": _log_review, "total": _log_total}[args.mode](
+        args, stdin
+    )
     for line in lines:
         print(line)
     return 0
@@ -1469,3 +1504,4 @@ def main(argv: list[str], stdin: str | None = None, runner=git_runner) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
+
