@@ -1443,6 +1443,26 @@ class TestDocketWorkspaces:
         assert elapsed < 5.0
 
 
+def test_a_caller_that_hangs_up_before_a_held_answer_leaves_nothing_on_stderr(state, capfd):
+    import time
+
+    with StubOutpost(state=state, docket_delay=60) as stub:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(str(stub.socket_path))
+            client.sendall(
+                b"GET /gateway/docket/workspaces HTTP/1.1\r\nHost: outpost\r\n"
+                + f"Authorization: Bearer {stub.token}\r\n\r\n".encode()
+            )
+            time.sleep(0.2)
+    deadline = time.monotonic() + 5
+    while any(t.name.startswith("Thread-") and "process_request" in t.name for t in threading.enumerate()):
+        if time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
+    time.sleep(0.3)
+    assert capfd.readouterr().err == ""
+
+
 class TestWorkspaceNew:
     ARGV = ("workspace", "new", "--group", "grp-a", "--slug", "fresh")
     REFUSALS = (

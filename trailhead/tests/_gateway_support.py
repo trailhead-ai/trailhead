@@ -202,6 +202,13 @@ class _UnixHTTPServer(ThreadingHTTPServer):
     address_family = socket.AF_UNIX
     daemon_threads = True
 
+    def handle_error(self, request, client_address) -> None:
+        """A caller that hung up before a held answer is not an error to print: on a unix socket the late write fails
+        at once, and the traceback would land in whichever test is capturing stderr by then."""
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
     def server_bind(self) -> None:
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = "outpost", 0
