@@ -714,14 +714,14 @@ NEAR_LENGTH = [
     "ASIA" + "IOSFODNN7EXAMPL",
     "whsec_" + "A1b2C3d4E5f6G7h8I9j0K1l",
     "sk_" + "test_A1b2C3d4E5f6G7h",
-    "xoxe-" + "1-A1b2C3d4E5f6G7h",
+    "xoxe-" + "1-A1b2C3d4E5f6G7h8I",
 ]
 
 
 @pytest.mark.parametrize(
     "text", NEAR_LENGTH, ids=[
         "github-pat-tail-58", "ghs-35", "ghu-35", "ghr-35", "npm-35",
-        "asia-15", "whsec-23", "stripe-test-15", "xoxe-short",
+        "asia-15", "whsec-23", "stripe-test-15", "xoxe-19",
     ]
 )
 def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_unchanged(text):

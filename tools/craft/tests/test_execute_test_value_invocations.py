@@ -108,6 +108,10 @@ def fallback_row_cells(text: str) -> list[str]:
     return rows[0]
 
 
+def fallback_source_cell_is_the_script_total(text: str) -> bool:
+    return fallback_row_cells(text)[1] == tv.SOURCE_TOTAL
+
+
 def test_the_fallback_run_total_row_matches_the_test_and_source_cells_log_total_prints(capsys, tmp_path):
     record, review, growth = (tmp_path / n for n in ("record.md", "review.md", "growth.txt"))
     record.write_text("## Test-Value Findings\n\n")
@@ -118,14 +122,14 @@ def test_the_fallback_run_total_row_matches_the_test_and_source_cells_log_total_
     printed = tv._table_cells(capsys.readouterr().out.splitlines()[0])
     documented = fallback_row_cells(_EXECUTE_MD.read_text())
     assert documented[:5] == printed[:5]
-    assert documented[1] == tv.SOURCE_TOTAL
+    assert fallback_source_cell_is_the_script_total(_EXECUTE_MD.read_text())
 
 
 def test_a_fallback_row_whose_source_cell_is_not_the_script_total_is_reported():
     text = _EXECUTE_MD.read_text()
     mutated = text.replace("| run total | | | | unresolved", "| total | | | | unresolved")
     assert mutated != text
-    assert fallback_row_cells(mutated)[1] != tv.SOURCE_TOTAL
+    assert not fallback_source_cell_is_the_script_total(mutated)
 
 
 def test_a_required_flag_the_document_omits_is_reported():

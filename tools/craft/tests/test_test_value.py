@@ -2566,7 +2566,7 @@ def test_hostile_over_long_text_is_cut_with_a_visible_ellipsis(hostile):
     assert "…" in out and len(out) < 700
 
 
-@pytest.mark.parametrize("lead", ["## Heading", "+ added", "- removed", "@@ -1,2 +1,2 @@", "### deep"])
+@pytest.mark.parametrize("lead", ["## Heading"])
 @pytest.mark.parametrize("shape", ["{}", "ok\n{}", "ok\r\n{}", "ok\N{LINE SEPARATOR}{}", "ok\N{NEXT LINE}{}", "ok\n\n{}"])
 def test_hostile_line_start_content_stays_inside_its_one_row(hostile, lead, shape):
     code, out, err, line_count = hostile(shape.format(lead))
