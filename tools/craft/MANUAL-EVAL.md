@@ -5966,3 +5966,22 @@ on the rebased branch, plan SKILL `4ec61e9…`; `skills/_shared/slice.md` is unc
 
 A probe of the restore case on the prose before both passes (plan SKILL `ff6b8d4…`, request
 `local-8gr4p84pdowq`) had both runs killed at the shim's budget and decided nothing.
+
+## Case: checks-scoped-to-one-spec (2026-12-01)
+
+**Status: built and registered; not run.** `/craft:checks <spec>` passes the operator's spec to every gather (the text gather, the `--json` gather and the `--json` re-gather after a `stale` refusal) as `--spec <spec>`, and gives each new reason code (`invalid-spec-name`, `spec-not-found`, `spec-ambiguous`) a remedy. The case `checks-scoped-to-one-spec` was pre-registered (`expected.md` and five graders) and committed before any run, registered in `eval-gate.json` measuring `skills/checks/SKILL.md`, and the runner grants gained `Bash(./gather *)` and `Bash(*/scripts/checklist_gather.py *)`.
+
+**Why no run is recorded.** The agent route could not start the case from the authoring sandbox. The command
+
+```
+/home/tomduffield/.local/state/trailhead/bin/portage-eval start --require-version 2 --plugin tools/craft/plugins/craft --case checks-scoped-to-one-spec --repo <worktree>
+```
+
+exited 3: `not run: could-not-leave-sandbox` (the sandbox exclusion for the shim is probably not installed on this host). Nothing ran, so there is no red against the unedited prose and no green after the edit. The plugin's evals are also paused (`"paused": true` in `eval-gate.json`), which the agent route refuses; that setting was left as found.
+
+| Step | Prose | Result |
+|---|---|---|
+| 1. Baseline, unedited `SKILL.md` | read-only prose | not run (above). Expected red: the prose says the script takes no arguments, so no gather carries `--spec` and the first check offered is `levr/billing-launch` AC17 |
+| 2. After the edit | shipped | not run (above). Bar when it is run: 2 of 3 runs at 1.0 |
+
+To record the two runs, run the case from a terminal per `docs/eval-protocol.md` (the terminal route), first against the `skills/checks/SKILL.md` of the commit before the prose edit, then against the shipped one, and fill in the table.

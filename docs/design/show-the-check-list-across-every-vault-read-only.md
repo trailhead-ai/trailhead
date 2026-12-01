@@ -151,3 +151,29 @@ line on stderr, and the skill reports that the check list could not be gathered,
 The codes are `lore-missing` (lore is not installed), `timeout` (a lore call timed out),
 `lore-failed` (`lore vault ls` failed), `no-vaults` (it listed none), `invalid-arguments` and
 `internal-error` (any unexpected exception).
+
+## Scoping the list to one spec: `/craft:checks <spec>`
+
+`/craft:checks` takes an optional spec, as its bare name (the part after `spec/`; one leading `spec/`
+is accepted too). With no spec the view is the one above. With one, the gather reads only that spec
+and everything else about the view, the `--json` document and the walk is unchanged, limited to that
+spec's entries and numbered `[n/total]` over them.
+
+**How the spec is found.** The gather does not search. For each configured vault it asks lore to show
+`spec/<name>` in that vault; a reply with a body and a status counts as the spec being there. Exactly
+one vault must hold it. That spec is then read like any other: only a `ready` spec carries waiting
+entries, and a waiting section that cannot be parsed is named on a `Could not read:` line, never
+shown as nothing waiting.
+
+**Three refusals.** The gather exits 2 with nothing on stdout and one `reason-code:` line on stderr:
+- `invalid-spec-name`: the name is not a safe value (a space, a shell metacharacter, a leading `-`
+  or a `..` segment). It is refused before lore is run.
+- `spec-not-found`: no configured vault holds the spec.
+- `spec-ambiguous`: more than one does. The check list reports it and does not guess; a `vault/spec`
+  form is not offered.
+The skill reports the code with a remedy, as it does for the codes above.
+
+**The scoped empty line.** When the spec was read and nothing waits, including a spec that exists but
+is not `ready`, the first line is `Nothing is waiting on you in <vault>/<spec>.`, as the whole text view
+and as `count_line` in `--json`. That is not an error. A spec that exists but could not be read gets
+the `Nothing waiting in the specs that could be read.` line and its `Could not read:` line.
