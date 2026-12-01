@@ -655,7 +655,9 @@ def test_a_fat_arrow_never_leaves_its_value_next_to_a_partial_redaction(gap):
     assert "hunter" not in out
 
 
-SCRUB_TIME_BOUND_SECONDS = 2.0
+# A ceiling for catastrophic backtracking, which costs tens of seconds on these rows; growth
+# with input length is pinned machine-independently by the n-versus-4n ratio test below.
+SCRUB_TIME_BOUND_SECONDS = 10.0
 
 
 def _best_time(pattern, text, repeats=3):
