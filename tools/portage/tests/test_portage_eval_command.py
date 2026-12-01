@@ -396,6 +396,13 @@ class TestStart:
         assert "request:" not in out
 
 
+def _replace_atomically(path, doc):
+    """Rewrite a request.json the detached worker may be reading, so it sees the old file or the new, never half."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc))
+    os.replace(tmp, path)
+
+
 class TestStartBuildSessionRuns:
     """The mapping's runner.build_session_runs reduces runs (and the model) for a build session; the flags undo it."""
 
@@ -425,9 +432,10 @@ class TestStartBuildSessionRuns:
         assert case["runner"] == {"model": "haiku", "allow_tools": ["Read"], "max_cost_usd": 2.0}
         assert (case["mapping_runs"], case["mapping_pass_at"]) == (3, 2)
 
-    def test_a_mapping_without_the_setting_keeps_todays_request_shape_including_push_model(self, ws):
+    @pytest.mark.parametrize("extra", [(), ("--merge-model",), ("--full-bar",), ("--merge-model", "--full-bar")])
+    def test_a_mapping_without_the_setting_keeps_todays_request_shape_including_push_model(self, ws, extra):
         runner = self._mapping(ws, setting=None)
-        case = self._request_case(ws)
+        case = self._request_case(ws, extra=extra)
         assert case == {"case": "c1", "runs": 3, "pass_at": 2, "runner": runner}
 
     def test_an_opted_in_case_marked_needs_merge_model_runs_on_the_merge_model_without_the_flag(self, ws):
@@ -683,7 +691,7 @@ class TestWaitModelAndReducedRuns:
         path = ws.req(request_id) / "request.json"
         doc = json.loads(path.read_text())
         doc["cases"][0].update(runs=1, pass_at=1, **fields)
-        path.write_text(json.dumps(doc))
+        _replace_atomically(path, doc)
         rc, out, _ = ws.wait(request_id)
         assert rc == 0 and "  model: " in out
         assert not re.search(r"^  (runs|pass bar not tested):", out, re.M)
@@ -693,7 +701,7 @@ class TestWaitModelAndReducedRuns:
         path = ws.req(request_id) / "request.json"
         doc = json.loads(path.read_text())
         doc["cases"][0].update(runs=runs, mapping_runs=mapping_runs, mapping_pass_at=mapping_pass_at)
-        path.write_text(json.dumps(doc))
+        _replace_atomically(path, doc)
         return ws.wait(request_id)[1]
 
     def test_a_valid_mapping_pair_does_print_the_runs_lines(self, ws):
