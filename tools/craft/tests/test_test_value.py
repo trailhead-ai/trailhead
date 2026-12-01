@@ -2415,6 +2415,11 @@ def hostile(request, capsys, tmp_path):
     return lambda text: (*fn(capsys, tmp_path, text), line_count)
 
 
+def assert_one_intact_row(line):
+    assert line.startswith("| ") and line.endswith(" |"), line
+    assert len(row_cells(line)) == len(LG_COLUMNS), line
+
+
 def test_log_matrix_renders_each_group_kind_with_blank_finding_columns(capsys):
     groups = [([LG_A, LG_B], "collapsed", None), ([LG_C], "kept", "pins the retry path"), (["tests/test_d.py::test_four"], "unresolved", "")]
     code, out, err = matrix_log(capsys, groups, task="task-a")
@@ -2556,7 +2561,7 @@ def test_hostile_pipe_or_newline_in_a_cell_keeps_one_row_with_the_same_cell_coun
     assert code == 0, err
     lines = out.splitlines()
     assert len(lines) == line_count
-    assert len(row_cells(lines[0])) == 7
+    assert_one_intact_row(lines[0])
     assert "a" in lines[0] and "d" in lines[0] and "` d" not in lines[0]
 
 
@@ -2567,13 +2572,14 @@ def test_hostile_over_long_text_is_cut_with_a_visible_ellipsis(hostile):
 
 
 @pytest.mark.parametrize("lead", ["## Heading", "+ added", "- removed", "@@ -1,2 +1,2 @@", "### deep"])
-@pytest.mark.parametrize("shape", ["{}", "ok\n{}", "ok\r\n{}", "ok\N{LINE SEPARATOR}{}", "ok\n\n{}"])
+@pytest.mark.parametrize("shape", ["{}", "ok\n{}", "ok\r\n{}", "ok\N{LINE SEPARATOR}{}", "ok\N{NEXT LINE}{}", "ok\n\n{}"])
 def test_hostile_line_start_content_stays_inside_its_one_row(hostile, lead, shape):
     code, out, err, line_count = hostile(shape.format(lead))
     assert code == 0, err
     lines = out.splitlines()
     assert len(lines) == line_count
-    assert all(line.startswith("| ") or line.startswith("label: ") for line in lines)
+    assert_one_intact_row(lines[0])
+    assert lines[1:] == ["label: craft/test-value=0"] * (line_count - 1)
 
 
 def test_log_matrix_caps_a_reason_to_the_text_cap_exactly(capsys):
