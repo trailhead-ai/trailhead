@@ -3,18 +3,17 @@
 
 The loop asks a reviewer agent to judge the tests a change adds or alters, then makes one
 executor dispatch to resolve each finding. This helper does everything in that flow that
-needs no judgement: it finds the changed tests, reads the reviewer's reply, snapshots the
-base versions of the judged files, and checks the resolution reply against evidence.
+needs no judgement: it finds the changed tests, reads the reviewer's reply, and checks the
+resolution reply against evidence.
 
 Usage:
     test_value.py enabled --agent-instruction-file <path>
     git diff --name-only --diff-filter=AMR base..HEAD | test_value.py changed-tests
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
+    test_value.py matrix < commit-body
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
-    git diff -M --name-status base..HEAD > renames.txt
-    test_value.py snapshot --base <rev> --renames renames.txt --out <dir> [--repo <dir>]
-    test_value.py resolutions --findings <file> --base-snapshot <dir> \
+    test_value.py resolutions --findings <file> \
         --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
@@ -65,13 +64,35 @@ with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, i
 invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
 too-many-findings, unreadable-input.
 
+matrix reads a commit body on stdin and judges its "## Test-by-mutation matrix" section: either the
+single line "none — no tests added or changed" (an ASCII hyphen is accepted too; prints "matrix: none") or one
+markdown table, a row
+per test node id and a column per mutation id (M1, M2, ...), each cell x (the test failed on that
+mutation) or . (it passed). It prints one "duplicate: <name> <name> ..." line per group of rows
+sharing a signature, compared only when the table has two or more mutations, then one "inert: <name>"
+line per row with no x (never grouped, even with another such row); with no group it prints
+"matrix: no duplicate groups". A duplicate or inert row is a finding, never a refusal: exit 0. The
+section is data another agent wrote, so it is refused (exit 2) as missing-matrix (no section),
+malformed-matrix (not a table, ragged rows, a repeated test, mutation id or section, a none line
+beside other content), invalid-test-name (a name outside letters, digits, "_", ".", "/", ":", "[",
+"]", "=", "@", "+" and "-", up to 200 characters, so no space, "#" or backtick, or one that is
+credential-shaped, judged per path segment before "::" so a deep ordinary path is not mistaken for a
+secret, and whole after it) or invalid-cell (a cell that is not exactly x or .), and input-too-large. A
+refusal names the row by its 1-based position in the table and never repeats the row's text.
+
 review-inputs writes the reviewer's inputs into <out>, a private (0700) directory that is created or
 must be empty: diff.txt, the "git diff <base>..<head>" of the judged files named in --changed, and
-catalogue.txt, the output of "trailhead core show adr/a-test-pins-behaviour-no-other-test-pins",
-left empty when that command fails. It prints the two paths, diff first. A diff with nothing in it
-is refused as empty-diff and writes nothing. Other refusals: invalid-base, unsafe-path,
-diff-failed, out-not-empty, write-failed, git-timeout. The diff and catalogue calls go through the
-runner.
+catalogue.txt, the output of "trailhead core show adr/a-test-pins-behaviour-no-other-test-pins".
+The diff runs in --repo; the catalogue command runs in a fresh empty directory (mkdtemp, removed
+after the call) through the trailhead binary resolved from the PATH, so nothing in the repository
+under review can change which catalogue the reviewer reads. The binary is taken from the inherited
+PATH on trust: a repository able to change that PATH (through an allowed direnv .envrc, say) can
+already run arbitrary code in the caller's shell, so pinning the binary would add no boundary. A
+failed or empty catalogue read (no binary, a non-zero exit, a timeout, blank output) is refused as catalogue-failed
+and writes
+nothing. It prints the two paths, diff first. A diff with nothing in it is refused as empty-diff
+and writes nothing. Other refusals: invalid-base, unsafe-path, diff-failed, out-not-empty,
+write-failed, git-timeout. The diff and catalogue calls go through the runner.
 
 advisory renders the review report's "## Test value (advisory)" section from normalized findings
 (--findings, the output of findings), using only each finding's structured fields: never its
@@ -81,17 +102,6 @@ re-run phrase; an unsafe one is refused as invalid-code), and --no-tests-changed
 line. --candidate prints the one session-candidate body instead: a fixed header and one data line
 per finding, nothing at all when there are no findings. A findings file that is not normalized
 output, or is truncated, is refused as invalid-findings-file.
-
-snapshot reads git diff -M --name-status output and writes the base version of every test
-file the change touched under <out>/<HEAD-side path>: modified files, deleted files (under
-their own path) and renamed or copied files (under the new path, from the old path's base),
-whether the old or the new path is the test file. A file new in the change writes nothing, and a
-change that touches no existing test file leaves an empty <out>, so a missing <out> means snapshot
-never ran.
-It is all or nothing: the files are written to a staging directory beside <out> and renamed
-onto <out> only when every one was read, so a failure leaves no <out> and no staging
-directory behind and exits 2, and an <out> that already holds files is refused rather than
-merged into. Failures: invalid-base, unsafe-path, base-read-failed, snapshot-write-failed, git-timeout.
 
 resolutions reads the executor's resolution reply, one fenced json block:
 
@@ -105,8 +115,7 @@ finding with a delete verdict is resolved as collapsed or kept (rewritten is ref
 delete-verdict-rewritten). --pre-resolution is the
 commit the resolution started from: 40 lowercase hex digits, validated before use, then resolved
 with "git rev-parse --verify --end-of-options <sha>^{commit}" in --repo; the resolved id is used
-for every later git call. --base-snapshot is the directory snapshot wrote; its files are read
-for the base tests the resolution must not lose, and a directory that does not exist holds none.
+for every later git call.
 
 A kept resolution needs a non-empty one-line reason, and the finding's test must still be defined
 at HEAD under --repo (kept-test-missing).
@@ -124,9 +133,11 @@ A changed path that is neither the file of some finding nor a test-shaped caught
 accepted collapsed resolution is refused as outside-findings (an edit may reach that covering
 test's file). A file that exists at a revision yet cannot be read there (a failed "git show"
 whose "git ls-tree" lists the path) is refused as pre-resolution-read-failed, not skipped. For
-every test file the diff touched, and every snapshot file, a test name that exists at the
+every test file the diff touched and every finding's file, a test name that exists at the
 pre-resolution commit but not at HEAD is refused as base-test-lost, whether it is a base test or
-one the change added: no test vanishes except through its own finding's resolution. The
+one the change added: no test vanishes except through its own finding's resolution. Only the
+pre-resolution commit and HEAD are compared, so a test a build task removed before the resolution
+began is not charged to it. The
 exceptions are a name whose finding is collapsed or rewritten and accepted; a refused resolution
 excuses nothing; a kept finding's test, and any other name, is never excused.
 
@@ -448,6 +459,83 @@ def cmd_enabled(args, stdin, runner) -> int:
     return 0
 
 
+_MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
+MATRIX_NONE_LINE = "none — no tests added or changed"
+_MATRIX_NONE_LINES = (MATRIX_NONE_LINE, MATRIX_NONE_LINE.replace("—", "-"))
+_NODE_ID_RE = re.compile(r"\A[\w./:\[\]=@+-]{1,200}\Z")
+_MUTATION_ID_RE = re.compile(r"\AM[0-9]+\Z")
+_MATRIX_CELLS = ("x", ".")
+
+
+def _table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if not (stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1):
+        return None
+    return [c.strip() for c in stripped[1:-1].split("|")]
+
+
+def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
+    """The mutation ids and the row signatures (one x/. string per test) of a matrix section."""
+    lines = [ln for ln in section.splitlines() if ln.strip()]
+    if not lines:
+        raise _Refusal("malformed-matrix", "the matrix section is empty")
+    rows = [_table_cells(ln) for ln in lines]
+    if any(r is None for r in rows) or len(rows) < 3:
+        raise _Refusal("malformed-matrix", "the matrix is not a table with a header, a separator and a row per test")
+    header, separator, body = rows[0], rows[1], rows[2:]
+    mutations = header[1:]
+    if not mutations or not all(_MUTATION_ID_RE.match(m) for m in mutations) or len(set(mutations)) != len(mutations):
+        raise _Refusal("malformed-matrix", "the header needs one distinct mutation id (M1, M2, ...) per column")
+    if len(separator) != len(header) or not all(re.fullmatch(r":?-+:?", c) for c in separator):
+        raise _Refusal("malformed-matrix", "the second line must be the table's separator row")
+    signatures: dict[str, str] = {}
+    for position, row in enumerate(body, start=1):
+        if len(row) != len(header):
+            raise _Refusal("malformed-matrix", "a row has a different number of cells than the header")
+        name = row[0]
+        if not _NODE_ID_RE.match(name):
+            raise _Refusal("invalid-test-name", f"row {position}: the test name is outside the node-id grammar")
+        path, sep, node = name.partition("::")
+        if not _credential_free(path.replace("/", " ")) or not _credential_free(node):
+            raise _Refusal("invalid-test-name", f"row {position}: the test name looks like a credential")
+        if name in signatures:
+            raise _Refusal("malformed-matrix", f"row {position}: the test already appears in an earlier row")
+        if any(c not in _MATRIX_CELLS for c in row[1:]):
+            raise _Refusal("invalid-cell", f"row {position}: a cell is neither x nor .")
+        signatures[name] = "".join(row[1:])
+    return mutations, signatures
+
+
+def cmd_matrix(args, stdin, runner) -> int:
+    text = _read_stdin(stdin, "input-too-large")
+    sections = _extract_sections(text, _MATRIX_HEADING_RE)
+    if not sections:
+        raise _Refusal("missing-matrix", "no '## Test-by-mutation matrix' section")
+    if len(sections) > 1:
+        raise _Refusal("malformed-matrix", "the '## Test-by-mutation matrix' section appears more than once")
+    section = sections[0]
+    if any(line in section for line in _MATRIX_NONE_LINES):
+        if _normalize_ws(section) not in _MATRIX_NONE_LINES:
+            raise _Refusal("malformed-matrix", "the none line must be the section's only content")
+        print("matrix: none")
+        return 0
+    mutations, signatures = _parse_matrix(section)
+    inert = [n for n, s in signatures.items() if "x" not in s]
+    groups: dict[str, list[str]] = {}
+    if len(mutations) >= 2:
+        for name, sig in signatures.items():
+            if "x" in sig:
+                groups.setdefault(sig, []).append(name)
+    duplicates = [names for names in groups.values() if len(names) > 1]
+    for names in duplicates:
+        print("duplicate: " + " ".join(names))
+    if not duplicates:
+        print("matrix: no duplicate groups")
+    for name in inert:
+        print(f"inert: {name}")
+    return 0
+
+
 def cmd_findings(args, stdin, runner) -> int:
     changed = _load_changed(args.changed)
     obj = _reply_object(_read_stdin(stdin, "review-too-large"), "findings")
@@ -469,6 +557,31 @@ def cmd_findings(args, stdin, runner) -> int:
 CATALOGUE_COMMAND = ["trailhead", "core", "show", "adr/a-test-pins-behaviour-no-other-test-pins"]
 
 
+def _read_catalogue(runner) -> bytes:
+    """The catalogue text, read from a fresh empty directory so nothing in the repository under
+    review (a camp group config, a vault list) is resolved from the working directory. A failed
+    or empty read is refused, never reviewed around."""
+    binary = shutil.which(CATALOGUE_COMMAND[0])
+    if binary is None:
+        raise _Refusal("catalogue-failed", f"{CATALOGUE_COMMAND[0]} is not on the PATH; the catalogue cannot be read")
+    try:
+        workdir = tempfile.mkdtemp(prefix="review-catalogue-")
+    except OSError as e:
+        raise _Refusal("catalogue-failed", f"no working directory for the catalogue read: {e.strerror}") from e
+    try:
+        try:
+            data = _git_bytes(runner, [binary, *CATALOGUE_COMMAND[1:]], workdir, "catalogue-failed", "the catalogue")
+        except _Refusal as refusal:
+            if refusal.code != "git-timeout":
+                raise
+            raise _Refusal("catalogue-failed", "the catalogue read did not answer in time") from refusal
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    if data is None or not data.strip():
+        raise _Refusal("catalogue-failed", "the catalogue could not be read or was empty")
+    return data
+
+
 def cmd_review_inputs(args, stdin, runner) -> int:
     for label, rev in (("base", args.base), ("head", args.head)):
         if not rev or rev.startswith("-"):
@@ -486,10 +599,7 @@ def cmd_review_inputs(args, stdin, runner) -> int:
         raise _Refusal("diff-failed", "git could not diff the base and head revisions")
     if not diff.strip():
         raise _Refusal("empty-diff", "the judged files have no changes between the base and head")
-    try:
-        catalogue = _git_bytes(runner, CATALOGUE_COMMAND, args.repo, "catalogue-failed", "the catalogue") or b""
-    except _Refusal:
-        catalogue = b""
+    catalogue = _read_catalogue(runner)
     out = Path(args.out)
     try:
         out.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -521,6 +631,14 @@ DID_NOT_RUN_PHRASES = {
     "ambiguous-declaration": (
         "The Test-Value Review section of the agent-instruction file is ambiguous, so the review was "
         "treated as off; fix the section and re-run the review."
+    ),
+    "invalid-base": "A revision given to the review was not usable; re-run the review with valid revisions.",
+    "diff-failed": "Git could not produce the diff of the judged files; re-run the review once the revisions resolve.",
+    "out-not-empty": "The review's output directory already held files; re-run the review with an empty directory.",
+    "write-failed": "The review inputs could not be written to disk; re-run the review once the location is writable.",
+    "catalogue-failed": (
+        "The catalogue of low-value test kinds could not be read, so the review was not run; "
+        "re-run the review once trailhead can show it."
     ),
     "off": "The test-value review is switched off for this repo; no re-run needed.",
 }
@@ -620,24 +738,6 @@ def cmd_advisory(args, stdin, runner) -> int:
     return 0
 
 
-def _snapshot_jobs(renames: str) -> list[tuple[str, str]]:
-    jobs: list[tuple[str, str]] = []
-    for line in _read_file(renames).splitlines():
-        parts = line.split("\t")
-        status = parts[0][:1]
-        if status in ("M", "T", "D") and len(parts) >= 2:
-            base_path = head_path = parts[1]
-        elif status in ("R", "C") and len(parts) >= 3:
-            base_path, head_path = parts[1], parts[2]
-        else:
-            continue
-        if not (_safe_path(base_path) and _safe_path(head_path)):
-            raise _Refusal("unsafe-path", f"unsafe path in the change list: {_clean_text(head_path)}")
-        if is_test_path(base_path) or is_test_path(head_path):
-            jobs.append((base_path, head_path))
-    return jobs
-
-
 def _git_bytes(runner, argv: list[str], cwd, code: str, what: str) -> bytes | None:
     try:
         rc, data = runner(argv, cwd)
@@ -646,41 +746,6 @@ def _git_bytes(runner, argv: list[str], cwd, code: str, what: str) -> bytes | No
     except OSError as e:
         raise _Refusal(code, f"cannot read {what}: {e.strerror}") from e
     return data if rc == 0 else None
-
-
-def cmd_snapshot(args, stdin, runner) -> int:
-    base = args.base
-    if not base or base.startswith("-"):
-        raise _Refusal("invalid-base", "the base revision must not start with '-'")
-    jobs = _snapshot_jobs(args.renames)
-    out = Path(args.out)
-    if not jobs:
-        try:
-            out.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            raise _Refusal("snapshot-write-failed", f"cannot create {out}: {e.strerror}") from e
-        return 0
-    try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
-    except OSError as e:
-        raise _Refusal("snapshot-write-failed", f"cannot stage the snapshot beside {out}: {e.strerror}") from e
-    try:
-        for base_path, head_path in jobs:
-            what = f"{base_path} at {base}"
-            data = _git_bytes(runner, ["git", "show", f"{base}:{base_path}", "--"], args.repo, "base-read-failed", what)
-            if data is None:
-                raise _Refusal("base-read-failed", f"cannot read {what}")
-            dest = stage / head_path
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
-        os.rename(stage, out)
-    except BaseException as e:
-        shutil.rmtree(stage, ignore_errors=True)
-        if isinstance(e, OSError):
-            raise _Refusal("snapshot-write-failed", f"cannot write the snapshot to {out}: {e.strerror}") from e
-        raise
-    return 0
 
 
 class _TestIndex(NamedTuple):
@@ -835,21 +900,6 @@ def _judge(finding, res, ctx) -> str | None:
     return _judge_rewrite(finding, ctx)
 
 
-def _snapshot_index(snap: Path) -> dict[str, _TestIndex]:
-    """The test names of every readable snapshot file."""
-    index: dict[str, _TestIndex] = {}
-    if not snap.is_dir():
-        return index
-    for p in sorted(snap.rglob("*")):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(snap).as_posix()
-        text = _read_source(snap, rel)
-        if text is not None:
-            index[rel] = _test_index(text, rel)
-    return index
-
-
 def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
     """The test names of rel at rev, or None when rel does not exist there. A file that exists but
     cannot be read is refused: a failed git show alone cannot tell the two apart."""
@@ -865,9 +915,9 @@ def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
     return _test_index(data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace"), rel).names
 
 
-def _resolution_damage(args, runner, findings, snap_index):
-    """What the resolution commits did to the test files: the test names each touched test file,
-    snapshot file or finding file had at the pre-resolution commit and lacks at HEAD, how many
+def _resolution_damage(args, runner, findings):
+    """What the resolution commits did to the test files: the test names each touched test file or
+    finding file had at the pre-resolution commit and lacks at HEAD, how many
     names it had before and after, and every path the commits changed."""
     pre = args.pre_resolution
     raw = _git_bytes(
@@ -882,7 +932,7 @@ def _resolution_damage(args, runner, findings, snap_index):
     changed = [p for p in raw.decode("utf-8", errors="replace").split("\0") if p]
     lost: dict[str, frozenset[str]] = {}
     counts: dict[str, tuple[int, int]] = {}
-    for rel in dict.fromkeys([*snap_index, *changed, *(f["test"].partition("::")[0] for f in findings)]):
+    for rel in dict.fromkeys([*changed, *(f["test"].partition("::")[0] for f in findings)]):
         if not _safe_path(rel):
             continue
         before = _names_at(runner, args.repo, pre, rel)
@@ -947,9 +997,8 @@ def cmd_resolutions(args, stdin, runner) -> int:
     findings = _load_findings_file(args.findings)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
     args.pre_resolution = _resolve_pre_resolution(args, runner)
-    snap_index = _snapshot_index(Path(args.base_snapshot))
     ctx = {"repo": Path(args.repo)}
-    lost, ctx["counts"], changed = _resolution_damage(args, runner, findings, snap_index)
+    lost, ctx["counts"], changed = _resolution_damage(args, runner, findings)
     codes = {f["id"]: _judge(f, by_id.get(f["id"]), ctx) for f in findings}
     allowed = {f["test"].partition("::")[0] for f in findings} | _allowed_cover_paths(findings, by_id, codes)
     outside = [p for p in changed if p not in allowed]
@@ -991,6 +1040,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--changed", required=True)
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
+    sub.add_parser("matrix").set_defaults(fn=cmd_matrix)
     p = sub.add_parser("review-inputs")
     p.add_argument("--base", required=True)
     p.add_argument("--head", required=True)
@@ -1005,14 +1055,8 @@ def _build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--no-tests-changed", action="store_true")
     p.add_argument("--candidate", action="store_true")
     p.set_defaults(fn=cmd_advisory)
-    p = sub.add_parser("snapshot")
-    p.add_argument("--base", required=True)
-    p.add_argument("--renames", required=True)
-    p.add_argument("--out", required=True)
-    p.add_argument("--repo", default=".")
-    p.set_defaults(fn=cmd_snapshot)
     p = sub.add_parser("resolutions")
-    for flag in ("--findings", "--base-snapshot", "--repo", "--pre-resolution"):
+    for flag in ("--findings", "--repo", "--pre-resolution"):
         p.add_argument(flag, required=True)
     p.set_defaults(fn=cmd_resolutions)
     return parser

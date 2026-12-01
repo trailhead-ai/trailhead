@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: executor-adds-a-row-to-the-existing-parametrised-test
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

@@ -38,14 +38,17 @@ Security-surface: file:line — one-line description
 Rules:
 - `PASS` — the diff delivers the task's plan section (or, for a standalone leaf, the task's
   payload), the executor's status claim holds, the commit body carries a mutation transcript for
-  every test-contract item, the observation-point enumeration is present and reproduces, and nothing
-  blocks the next task (N/A on a standalone leaf — there is no next task, so that clause cannot
-  withhold a `PASS`).
+  every test-contract item, the test-by-mutation matrix section is present when the test contract
+  carries an `Extends:` line, the observation-point enumeration is present and reproduces, and
+  nothing blocks the next task (N/A on a standalone leaf — there is no next task, so that clause
+  cannot withhold a `PASS`).
 - `DRIFT` — the diff diverges from the plan section — or, for a standalone leaf, the task's payload
   — or the executor's status claim doesn't hold (e.g. claimed DONE but a delivered item is missing,
   or a test-contract item isn't actually met) — or the commit body carries no mutation transcript
-  for a test-contract item, regardless of the claimed status — or an enumerated observation point
-  does not carry the property it was enumerated for. Name what drifted and from what.
+  for a test-contract item, regardless of the claimed status — or a task whose test contract carries
+  an `Extends:` line has no `## Test-by-mutation matrix` section in its commit body — or an
+  enumerated observation point does not carry the property it was enumerated for. Name what drifted
+  and from what.
 - `BLOCKED` — the divergence is severe enough that building the next task on this one would be
   unsafe or nonsensical (e.g. an expected file doesn't exist, or the claimed tests don't actually
   run). On a standalone leaf, read the same severity bar against the change itself: the work cannot
@@ -97,6 +100,14 @@ the cited protections removed together.
 
 `observation-points: none` is a legitimate answer when the task asserts no cross-site property. A
 report with the field missing entirely is DRIFT: the step was skipped, not answered.
+
+7. **Test-by-mutation matrix** — when the intent document's `**Test contract:**` carries an
+   `Extends:` line, the commit body must carry a `## Test-by-mutation matrix` section, either a
+   table or the line `none — no tests added or changed`. A missing section is DRIFT, whatever the
+   claimed status. You check only that the section is there: do not judge the cells, whether any
+   tests duplicate each other or how a duplicate was resolved. When the test contract carries no
+   `Extends:` line (a plan written before the line existed, or a standalone task), the check does
+   not apply: say `matrix: none recorded` and let it pass.
 
 ## What you do NOT check
 
