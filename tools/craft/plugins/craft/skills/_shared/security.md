@@ -24,8 +24,10 @@ capturing it:
   keyword anchored straight to `[=:]` walks past every compound name. The optional quote before the
   separator catches a JSON-quoted key (`"password": "…"`), and the quoted-value alternatives take a
   value containing spaces whole rather than stopping at the first one.
+- **Vendor fixed-prefix tokens, wrapped and short-lived forms** — `(?i)\b(xoxe(?:\.xox[a-z])?-[A-Za-z0-9-]{20,}|(?:sk|rk)_test_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{24,}|(?-i:ASIA[0-9A-Z]{16}))(?:\b|(?<=\.))` — further issuer prefixes (Slack refresh, Stripe test and
+  webhook, AWS temporary key IDs), listed before the pattern below because a Slack refresh token can wrap a user token (`xoxe.xoxp-…`), and the inner prefix must not match first
 - **Vendor fixed-prefix tokens** —
-  `(?i)\b(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|gho_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]+|xoxe(?:\.xox[a-z])?-[A-Za-z0-9-]{20,}|(?:sk|rk)_live_[A-Za-z0-9]+|(?:sk|rk)_test_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{24,}|(?-i:ASIA[0-9A-Z]{16})|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{32,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}|gh[sur]_[A-Za-z0-9]{36}|np[m]_[A-Za-z0-9]{36}|xapp-[0-9]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)(?:\b|(?<=\.))`
+  `(?i)\b(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|gho_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]+|(?:sk|rk)_live_[A-Za-z0-9]+|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{32,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}|gh[sur]_[A-Za-z0-9]{36}|np[m]_[A-Za-z0-9]{36}|xapp-[0-9]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)(?:\b|(?<=\.))`
   — issuer-shaped credentials identifiable on their own, with no `key=` preamble to trip the pattern
   above
 - **URL userinfo** — `[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@` — a password carried in a remote or
