@@ -1436,8 +1436,15 @@ class TestDocketWorkspaces:
 
 class TestWorkspaceNew:
     ARGV = ("workspace", "new", "--group", "grp-a", "--slug", "fresh")
-    REFUSALS = ("invalid_request", "group_outside_account", "workspace_cap_reached", "setup_not_confined")
-    SETUP_FAILURES = ("camp_new_failed", "camp_new_timed_out")
+    REFUSALS = (
+        "invalid_request",
+        "group_outside_account",
+        "workspace_cap_reached",
+        "setup_not_confined",
+        "group_unknown",
+        "account_has_no_hub",
+    )
+    SETUP_FAILURES = ("camp_new_failed", "camp_new_timed_out", "camp_status_unknown")
 
     @pytest.mark.parametrize("shape", ["created", "existing"])
     def test_prints_the_path_outpost_answered_with_and_exits_zero(self, shape, cli):
@@ -1543,7 +1550,7 @@ class TestWorkspaceNew:
         with StubOutpost(workspace_reply=(answer["status"], answer["body"])) as stub:
             cli(stub.port, *self.ARGV)
         (timeout,) = [t for p, t in seen if p == "/gateway/workspaces"]
-        assert timeout > 300
+        assert timeout > 480
 
     def test_an_outpost_that_does_not_answer_in_time_is_reported_with_where_to_look(self, cli, monkeypatch):
         monkeypatch.setattr(command, "WORKSPACE_NEW_TIMEOUT_SECONDS", 0.5)

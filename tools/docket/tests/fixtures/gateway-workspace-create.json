@@ -67,5 +67,28 @@
       "path": "/camp/grp-a/worktrees/slow",
       "message": "camp new failed (camp new timed out); the workspace folder does not exist at that path."
     }
+  },
+  "group_unknown": {
+    "status": 400,
+    "body": {
+      "reason": "group_unknown",
+      "message": "Group typo-group is not a camp group on this host; a session creates workspaces only in camp groups that exist."
+    }
+  },
+  "account_has_no_hub": {
+    "status": 503,
+    "body": {
+      "reason": "account_has_no_hub",
+      "message": "This host has no Ranger hub for account A, so Outpost cannot confine the new workspace's setup and did not create it; the operator can run `! camp new fresh --group grp-a` themselves."
+    }
+  },
+  "camp_status_unknown": {
+    "status": 502,
+    "body": {
+      "reason": "camp_status_unknown",
+      "workspace_exists": false,
+      "path": "/camp/grp-a/worktrees/late",
+      "message": "Creating the workspace ran out of its overall time before camp new started, so nothing was created; try again."
+    }
   }
 }

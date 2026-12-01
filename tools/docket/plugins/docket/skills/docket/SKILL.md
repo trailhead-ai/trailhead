@@ -150,13 +150,20 @@ to until step 1 succeeds, so run no `docket attach`. Tell the operator the cause
   gateway. Create nothing and attach nothing. Give the operator `! camp new <slug> --group <group>` (with the checked slug and
   group) to run themselves, then `docket attach -- <REF> <group>/<slug>` once the workspace exists.
 - `group_outside_account`: the group is not one of this session's account. Ask which of the account's groups to use.
+- `group_unknown`: the group is not a camp group on this host, so nothing was created. Relay Outpost's message and ask which
+  existing camp group to use.
+- `account_has_no_hub`: this host has no Ranger hub for the account, so Outpost cannot confine setup and did not create the
+  workspace. Relay Outpost's message, which tells the operator to run `! camp new <slug> --group <group>` themselves, then
+  `docket attach -- <REF> <group>/<slug>` once the workspace exists.
 - `invalid_request`: Outpost rejected the slug or group; relay its message and ask for a different one.
 - `workspace_cap_reached`: this account has made as many workspaces through the gateway as it may. The operator removes one
   with `camp` before another is made, or runs `! camp new <slug> --group <group>` themselves.
 - The line says Outpost is too old to create workspaces: the operator updates Outpost, or runs
   `! camp new <slug> --group <group>` themselves.
-- `setup_not_confined`: camp is too old on that host to confine setup, so nothing was created. The operator updates camp and
-  asks again.
+- `setup_not_confined`: Outpost cannot confine setup on that host, so nothing was created. Relay Outpost's message: it says
+  to update camp only when camp is too old to confine setup; otherwise follow what it says.
+- `camp_status_unknown`: the create ran out of its overall time before `camp new` started, so nothing was created. The operator
+  can ask again.
 - `camp_new_failed`, `camp_new_timed_out`: setup did not finish. When the line ends `path: <path>` the folder exists there:
   tell the operator, who can look at it or remove it with `camp` before asking again. Without a path nothing exists.
 - Outpost did not answer in time: the workspace may still be being created. Tell the operator to read the docket again before

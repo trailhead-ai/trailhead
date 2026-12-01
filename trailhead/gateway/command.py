@@ -59,9 +59,9 @@ CANNOT_READ = "Outpost answered with a reply this command cannot read"
 # Outpost answers a cancel once the run's stop is signalled; removing its containers goes on in
 # the background. A cancel that gets no answer in this long is reported as requested, not as lost.
 CANCEL_TIMEOUT_SECONDS = 10.0
-# Outpost gives `camp new` and its setup 300 seconds; the shim waits longer so Outpost's own answer, not a cut
-# connection, ends the wait.
-WORKSPACE_NEW_TIMEOUT_SECONDS = 330.0
+# Outpost gives the whole create (`camp new` and its setup) one 480-second deadline; the shim waits longer so
+# Outpost's own answer, not a cut connection, ends the wait.
+WORKSPACE_NEW_TIMEOUT_SECONDS = 540.0
 # Outpost's rules for what it passes to `camp new`; a name outside them is refused here before any request.
 GROUP_SHAPE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 SLUG_SHAPE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
