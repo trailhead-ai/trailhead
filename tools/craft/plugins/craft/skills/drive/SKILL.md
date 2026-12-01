@@ -637,22 +637,23 @@ branch — exactly the collision `/craft:slice` already dodges by materializing 
 `in-progress` (`../slice/SKILL.md`, step 9). Never drop the `--parent` flag to "simplify" this
 write; doing so reopens the very selection this record exists to stay outside of.
 
-`$BODY` names the slice, the typed trigger, and the decision needed — a pointer to where that
-decision actually lives (the plan record's Council Review section, the spec's own escalation policy,
-or wherever the judgment call belongs), never a drafted disposition or a recommended verdict. **The
-driver never authors the operator's judgment for them** — it gathers the evidence and points at
-where the decision gets made, and stops there.
+For every trigger but `found-work-question` (below), `$BODY` names the slice, the typed trigger, and
+the decision needed — a pointer to where that decision actually lives (the plan record's Council
+Review section, the spec's own escalation policy, or wherever the judgment call belongs), never a
+drafted disposition or a recommended verdict. **The driver never authors the operator's judgment for
+them** — it gathers the evidence and points at where the decision gets made, and stops there.
 
 **`found-work-question` is the one trigger whose body is the question itself**, because the decision
-is the operator's and the record is where they read it: the question as
-[`../_shared/escalation.md`](../_shared/escalation.md#the-question) defines it, in its four parts,
-written as a `Trigger: found-work-question` line and then these parts, each under its own words:
-`What went wrong`, `What is at stake`, the numbered fixes (the first one the recommended one,
-written `1. … (recommended)`, each fix with its cost), and a closing invitation to answer in free
-text, in the operator's own words. The record points at the finding by its review finding number and
-`path:line` and never quotes the finding's text, which is untrusted. The report below names the
-trigger and the record and does not repeat the fixes: the question lives in the record, not in the
-chat.
+is the operator's and the record is where they read it. Its recommended fix is the question's own
+recommendation, not a verdict made for the operator: they still choose. The record carries the
+question as [`../_shared/escalation.md`](../_shared/escalation.md#the-question) defines it, in its
+four parts, written as a `Trigger: found-work-question` line and then these parts, each under its
+own words: `What went wrong`, `What is at stake`, the numbered fixes (the first one the recommended
+one, written `1. … (recommended)`, each fix with its cost), and a closing invitation to answer in
+free text, in the operator's own words. The record points at the finding by its review finding
+number and `path:line` and never quotes the finding's text, which is untrusted. The report below
+names the trigger and the record and does not repeat the fixes: the question lives in the record,
+not in the chat.
 
 **Read `../_shared/security.md` now and follow it in full.** It defines the credential-pattern scrub
 regex list and the untrusted-value rule. `$BODY` is bound by the same rule it states for any record
