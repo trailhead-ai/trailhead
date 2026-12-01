@@ -324,6 +324,14 @@ def test_findings_reports_the_reply_position_of_a_dropped_first_finding(capsys, 
     assert err.splitlines() == ["dropped: finding 1 test-name-not-found"]
 
 
+def test_findings_keeps_a_valid_finding_whose_id_an_earlier_dropped_finding_carried(capsys, tmp_path):
+    reply = block({"findings": [finding(id="f1", test="tests/test_a.py::test_nope"), finding(id="f1")]})
+    rc, out, err = findings_run(capsys, tmp_path, reply)
+    assert rc == 0
+    assert [f["id"] for f in json.loads(out)["findings"]] == ["f1"]
+    assert err.splitlines() == ["dropped: finding 1 test-name-not-found"]
+
+
 def test_findings_drops_a_finding_without_echoing_a_credential_shaped_id_or_name(capsys, tmp_path):
     secret = "ghp_" + "a" * 36
     bad = [finding(id=secret), finding(id="f3", test=f"tests/test_a.py::{secret}")]

@@ -588,7 +588,6 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Pat
         raise _bad("a finding needs an id of word characters, at most 64, that is not credential-shaped")
     if fid in seen:
         raise _bad(f"duplicate finding id {fid}")
-    seen.add(fid)
     parts = _split_test(raw.get("test"))
     if parts is None:
         raise _bad(f"finding {fid}: test must be path::name")
@@ -633,6 +632,7 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Pat
         if cover is None:
             raise _Refusal("covering-test-invalid", f"finding {fid}: the covering test is not an existing test file")
         out["covering_test"]["test"] = cover
+    seen.add(fid)
     return out
 
 
