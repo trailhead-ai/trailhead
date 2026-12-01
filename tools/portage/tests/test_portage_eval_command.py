@@ -631,6 +631,91 @@ class TestWorker:
         assert (req / "results" / "c1.json").exists() and not (req / "results" / "c2.json").exists()
 
 
+class TestWaitModelAndReducedRuns:
+    """wait names each case's model and, for a reduced case, the runs used and the pass bar left untested."""
+
+    def _reduced_mapping(self, ws):
+        runner = {"model": "opus", "push_model": "haiku", "allow_tools": ["Read"], "max_cost_usd": 2.0,
+                  "build_session_runs": 1}
+        case = {"measures": ["skills"], "runs": 3, "pass_at": 2}
+        doc = {"schema_version": 1, "runner": runner, "cases": {"c1": case, "c2": case}}
+        (ws.repo / "plugins" / "p" / "evals" / "eval-gate.json").write_text(json.dumps(doc))
+
+    @staticmethod
+    def _block(out, case):
+        return re.search(rf"^case {case}: .*\n(?:  .*\n?)*", out, re.M).group(0)
+
+    def test_a_reduced_passing_case_names_the_push_model_the_runs_used_and_the_pass_bar_not_tested(self, ws):
+        self._reduced_mapping(ws)
+        rc, out, _ = ws.wait(ws.started("c1"))
+        block = self._block(out, "c1")
+        assert rc == 0 and block.startswith("case c1: pass\n")
+        assert "  model: haiku\n" in block
+        assert "  runs: 1 of the mapping's 3\n" in block
+        assert "  pass bar not tested: 2 of 3\n" in block
+
+    def test_a_full_bar_case_names_its_model_and_has_no_runs_line(self, ws):
+        self._reduced_mapping(ws)
+        rc, out, _ = ws.wait(ws.started_with(("--full-bar",), "c1"))
+        block = self._block(out, "c1")
+        assert rc == 0 and "  model: haiku\n" in block
+        assert not re.search(r"^  (runs|pass bar not tested):", block, re.M)
+
+    def test_a_not_run_case_names_its_model(self, ws):
+        self._reduced_mapping(ws)
+        ws.set("mode-c2", "err")
+        rc, out, _ = ws.wait(ws.started("c1", "c2"))
+        block = self._block(out, "c2")
+        assert rc == 3 and "  model: haiku\n" in block and "not run: runs-errored" in block
+
+    def test_a_request_written_before_the_mapping_fields_renders_its_verdicts_plus_the_model_line(self, ws):
+        request_id = ws.started("c1")
+        ws.wait(request_id)
+        path = ws.req(request_id)
+        legacy = {"cases": [{"case": "c1", "runs": 2, "pass_at": 1, "runner": {"model": "opus"}}]}
+        (path / "request.json").write_text(json.dumps(legacy))
+        run = {"passed": True, "score": 1}
+        (path / "result.json").write_text(json.dumps(
+            {"cases": [{"case": "c1", "verdict": "pass", "runs": [run, run]}]}))
+        rc, out, _ = ws.wait(request_id)
+        assert rc == 0
+        assert out == (f"request: {request_id}\nsummary: 1 passed\ncase c1: pass\n  model: opus\n"
+                       "  run 1: score 1 passed\n  run 2: score 1 passed\n")
+
+    @pytest.mark.parametrize("fields", [
+        {"mapping_runs": True, "mapping_pass_at": 1}, {"mapping_runs": "3", "mapping_pass_at": 2},
+        {"mapping_runs": 3.0, "mapping_pass_at": 2}, {"mapping_runs": 3, "mapping_pass_at": False},
+        {"mapping_runs": 3, "mapping_pass_at": 0}, {"mapping_runs": 3, "mapping_pass_at": 4},
+        {"mapping_runs": 3}, {"mapping_runs": None, "mapping_pass_at": None}])
+    def test_off_shape_mapping_fields_print_no_runs_lines_and_do_not_crash_the_report(self, ws, fields):
+        request_id = ws.started("c1")
+        path = ws.req(request_id) / "request.json"
+        doc = json.loads(path.read_text())
+        doc["cases"][0].update(fields)
+        path.write_text(json.dumps(doc))
+        rc, out, _ = ws.wait(request_id)
+        assert rc == 0 and "  model: " in out
+        assert not re.search(r"^  (runs|pass bar not tested):", out, re.M)
+
+    def test_a_valid_mapping_pair_does_print_the_runs_lines(self, ws):
+        request_id = ws.started("c1")
+        path = ws.req(request_id) / "request.json"
+        doc = json.loads(path.read_text())
+        doc["cases"][0].update(mapping_runs=5, mapping_pass_at=5)
+        path.write_text(json.dumps(doc))
+        out = ws.wait(request_id)[1]
+        assert f"  runs: {doc['cases'][0]['runs']} of the mapping's 5\n" in out
+        assert f"  pass bar not tested: {5 - doc['cases'][0]['runs']} of 5\n" in out
+
+    @pytest.mark.parametrize("extra", [{}, {"mapping_runs": 3, "mapping_pass_at": 2}], ids=["plain", "extra"])
+    @pytest.mark.parametrize("verdict, ok", [("pass", True), ("fail", True), ("not-run", True), ("skipped", False)])
+    def test_a_case_result_is_valid_for_exactly_the_three_verdicts_with_or_without_extra_fields(
+            self, extra, verdict, ok):
+        doc = {"case": "c1", "verdict": verdict, "runs": [], **extra}
+        assert request.valid_case_result(doc) is ok
+        assert request.valid_result({"cases": [doc]}) is ok
+
+
 class TestWait:
     def test_wait_prints_each_cases_verdict_and_each_runs_score_with_a_summary_first(self, ws):
         ws.set("mode-c1", "fail")

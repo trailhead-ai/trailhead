@@ -234,12 +234,35 @@ def _score(run: dict) -> str:
     return f"score {run.get('score')} {status}"
 
 
-def _render(request_id: str, cases: list[dict], out) -> int:
+def _reduction(case: dict) -> tuple[int, int] | None:
+    """The mapping's (runs, pass_at) for a case whose runs were reduced, or None when absent or off-shape."""
+    m_runs, m_pass = case.get("mapping_runs"), case.get("mapping_pass_at")
+    if any(not isinstance(v, int) or isinstance(v, bool) for v in (m_runs, m_pass)):
+        return None
+    return (m_runs, m_pass) if 1 <= m_pass <= m_runs else None
+
+
+def _request_lines(request_case: dict | None) -> list[str]:
+    if not isinstance(request_case, dict):
+        return []
+    runner = request_case.get("runner")
+    lines = [f"  model: {runner['model']}"] if isinstance(runner, dict) and "model" in runner else []
+    reduction = _reduction(request_case)
+    if reduction and isinstance(request_case.get("runs"), int):
+        used, mapped = request_case["runs"], reduction[0]
+        lines += [f"  runs: {used} of the mapping's {mapped}", f"  pass bar not tested: {mapped - used} of {mapped}"]
+    return lines
+
+
+def _render(request_id: str, cases: list[dict], out, request_cases: list[dict]) -> int:
+    asked = {c.get("case"): c for c in request_cases if isinstance(c, dict)}
     print(f"request: {request_id}", file=out)
     print(f"summary: {_summary(cases)}", file=out)
     for c in cases:
         label = {"pass": "pass", "fail": "fail", "not-run": "not run"}[c["verdict"]]
         print(f"case {c['case']}: {label}", file=out)
+        for line in _request_lines(asked.get(c["case"])):
+            print(line, file=out)
         if c["verdict"] == "not-run":
             req.print_not_run_block(c.get("reason") or req.RUNNER_BROKEN, indent="  ", out=out,
                                     next_step=c.get("next_step"), cause=c.get("cause"))
@@ -266,12 +289,12 @@ def wait(request_id: str, timeout_seconds: int) -> int:
         if gone:
             finished = _finished(path)
         if finished is not None:
-            return _render(request_id, finished, out)
+            return _render(request_id, finished, out, cases)
         have = _case_files(path, cases)
         if gone:
             lost = _lost_reason(doc)
             return _render(request_id, [have.get(c["case"]) or req.not_run_case(
-                c["case"], c["runs"], lost) for c in cases], out)
+                c["case"], c["runs"], lost) for c in cases], out, cases)
         if CLOCK() >= deadline:
             names = ", ".join(c["case"] for c in cases if c["case"] in have)
             print(f"request: {request_id}", file=out)
