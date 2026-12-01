@@ -154,7 +154,7 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
         re.compile(
             r"(?i)\b(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|gho_[A-Za-z0-9]{36}"
             r"|glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]+|(?:sk|rk)_live_[A-Za-z0-9]+"
-            r"|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{32,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}|gh[sur]_[A-Za-z0-9]{36}|npm_[A-Za-z0-9]{36}|xapp-[0-9]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)(?:\b|(?<=\.))"
+            r"|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{32,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}|gh[sur]_[A-Za-z0-9]{36}|np[m]_[A-Za-z0-9]{36}|xapp-[0-9]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)(?:\b|(?<=\.))"
         ),
     ),
     (
