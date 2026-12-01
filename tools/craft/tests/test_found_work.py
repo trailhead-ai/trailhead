@@ -1101,13 +1101,15 @@ def test_the_report_gives_no_discard_note_when_no_attempt_failed(capsys, tmp_pat
 SPEC_BODY_HEAD = "# Spec\n\nintro\n\n## Follow-ups\n\n"
 
 
-def entry_md(n, title="Tidy the parser", status="open", where=("src/a.py",), what="it is slow", found="while building"):
+def entry_md(n, title="Tidy the parser", status="open", where=("src/a.py",), what="it is slow", found="while building",
+             extra=""):
     return (
         f"- **F{n}.** {title}\n"
         f"  - status: {status}\n"
         f"  - what: {what}\n"
         f"  - where: {', '.join(f'`{w}`' for w in where)}\n"
         f"  - found: {found}\n"
+        f"{extra}"
     )
 
 
@@ -1485,6 +1487,43 @@ def test_each_transition_changes_exactly_the_named_entries_status_lines(
     assert [y for _, y in diff] == [line, line]
     assert statuses(spec_now(lore)) == {"F1": expected, "F2": ("open", None), "F3": expected}
     assert [ln.split(" | ")[0] for ln in bodies(lore, "found-work")] == [f"found-work: {decision_kind}"] * 2
+
+
+CHECK_LINES = "  - verdict: keep\n  - verdict: drop: moot\n  - severity: high\n  - category: secrets\n"
+
+
+@pytest.mark.parametrize("kind,prior,expected,line,decision_kind", TRANSITIONS)
+def test_a_transition_on_an_entry_with_check_lines_lands_and_leaves_them_byte_identical(
+    capsys, kind, prior, expected, line, decision_kind, tmp_path
+):
+    body = spec_body(entry_md(1, title="First", status=prior, extra=CHECK_LINES), entry_md(2, title="Bystander"))
+    lore = spec_lore(tmp_path, body, tasks=BUILT, task_bodies={"c1": task_body("Resolves spec/s#F1: First")})
+    code, out, err = run_entry(transition(kind), lore, capsys)
+    assert code == 0, err
+    now = spec_now(lore)
+    assert [y for _, y in changed_lines(body, now)] == [line]
+    assert CHECK_LINES in now
+    import followups as fu
+    first = fu.parse_followups(now)[0]
+    assert (first.verdicts, first.severity, first.category) == (
+        (("keep", None), ("drop", "moot")), "high", "secrets")
+
+
+def test_a_drop_on_an_entry_with_check_lines_lands_and_leaves_them_byte_identical(capsys, tmp_path):
+    body = spec_body(entry_md(1, title="First", extra=CHECK_LINES), entry_md(2, title="Bystander"))
+    lore = spec_lore(tmp_path, body, statuses=TARGETS)
+    code, out, err = run_entry(transition("drop", reason=DROP_REASON), lore, capsys)
+    assert code == 0, err
+    now = spec_now(lore)
+    assert [y for _, y in changed_lines(body, now)] == [f"  - status: dropped: {DROP_REASON}"]
+    assert CHECK_LINES in now
+
+
+def test_the_gate_reports_a_changed_check_line_under_its_own_code_not_gate_refused():
+    prior = spec_body(entry_md(1, extra="  - severity: high\n"))
+    proposed = spec_body(entry_md(1, extra="  - severity: low\n"))
+    prior_json = json.dumps({"kind": "spec", "name": "s", "body": prior, "revision": "a" * 64, "layer": "personal"})
+    assert fw._run_gate(prior_json, proposed) == (None, "entry-check-changed")
 
 
 def test_a_batch_of_two_writes_once_and_logs_two_decision_lines_and_two_result_lines(capsys, tmp_path):

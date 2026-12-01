@@ -27,6 +27,9 @@ gate refuses a proposed body that:
     - drops an entry without a reason
     - changes an entry already `done by` or `dropped`
     - changes the `found:` or `from:` of an existing entry
+    - changes a check line of an existing entry: its prior `verdict:` lines must be a
+      prefix of the proposed ones (a later call is a new line appended after them), and a
+      `severity:` or `category:` it already had must stay equal; a missing one may be added
     - carries a malformed entry, a task target that is not `task/<id>`, or a
       `where:` path that is not repository-relative
     - differs from the prior anywhere outside `## Follow-ups`
@@ -48,7 +51,7 @@ Exit codes:
     1  violation — `reason:` names the entry id or section and the fix. Stable
        `reason-code:` tokens: removed-entry, duplicate-entry-id,
        drop-without-reason, settled-entry-changed, entry-origin-changed,
-       malformed-entry, malformed-task-id, path-outside-repository,
+       entry-check-changed, malformed-entry, malformed-task-id, path-outside-repository,
        duplicate-followups-heading, change-outside-followups, section-not-at-end.
     2  could not certify — empty-stdin, non-utf8-stdin, stdin-too-large,
        unterminated-masked-region (the proposed body ends inside an open fence
@@ -138,6 +141,17 @@ def _certify(prior_body: str, proposed: str) -> None:
                 f"entry {old.id} has a changed 'found:' or 'from:' — an entry's origin is "
                 "fixed; restore the prior lines",
                 "entry-origin-changed",
+                1,
+            )
+        if (
+            new.verdicts[: len(old.verdicts)] != old.verdicts
+            or (old.severity is not None and new.severity != old.severity)
+            or (old.category is not None and new.category != old.category)
+        ):
+            raise Refusal(
+                f"entry {old.id} has a changed 'verdict:', 'severity:' or 'category:' line — "
+                "restore the prior lines, and add a new verdict line to record a later call",
+                "entry-check-changed",
                 1,
             )
 

@@ -262,6 +262,7 @@ GATE_CODES = frozenset(
         "drop-without-reason",
         "settled-entry-changed",
         "entry-origin-changed",
+        "entry-check-changed",
         "malformed-entry",
         "malformed-task-id",
         "path-outside-repository",
