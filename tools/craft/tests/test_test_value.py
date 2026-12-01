@@ -1930,7 +1930,7 @@ def test_findings_does_not_index_names_past_the_index_cap(capsys, tmp_path):
     assert (rc, reason_codes(err)) == (2, ["test-name-not-found"]), out
 
 
-@pytest.mark.usefixtures("hermetic_git_env")
+@pytest.mark.usefixtures("hermetic_git_env", "trailhead_on_path")
 def test_review_inputs_reads_a_pathspec_shaped_file_name_as_a_literal_path(capsys, tmp_path):
     magic = ":(exclude,glob)**/test_*.py"
     repo, base = make_repo(tmp_path, {magic: "a = 1\n", "tests/test_a.py": "def test_x():\n    assert 1\n"})
