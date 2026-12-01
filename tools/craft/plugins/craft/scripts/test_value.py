@@ -31,7 +31,8 @@ follows a path it names outside the directories it was given. Stdin is capped at
 input at the 2 MB source cap (over it: unreadable-input). A path from a reply must be relative, hold no
 ".." segment, no backslash and no leading "-", and a finding's path must be one of the
 changed test files. Free text is flattened, stripped of control characters, run through
-the credential scrub (over a bounded window, so scrub time does not grow with the input) and capped at MAX_TEXT_CHARS. Text
+the credential scrub (over a bounded window, so scrub time does not grow with the input) and capped at MAX_TEXT_CHARS.
+Text
 that lands in a record (a table cell or a body) goes through record_text, which also neutralises Markdown links,
 images and bare URLs, and angle brackets, so the record reader shows it as text. Git runs through an injectable
 runner, with "--" ending the argument list, and never receives a reply's text; a git call that
@@ -250,7 +251,8 @@ match ^[a-z0-9-]+$ (else unsafe-label, exit 2). "executor" prints "kind:lesson l
 "test-value" needs --repo, checked by checked_repo (unsafe-repo), and without one is refused as repo-required, so
 a merge across repos cannot be issued; it prints the same query "lessons load" runs, without the tier term.
 
-lessons write --record <parent body file> --task task/<parent-id> --vault <vault> [--kept <file>] [--repo <dir>] turns a run's findings into
+lessons write --record <parent body file> --task task/<parent-id> --vault <vault> [--kept <file>] [--repo <dir>] turns
+a run's findings into
 lessons for the next test written in the repo. It reads the record's "## Test-Value Findings" rows (_section_rows),
 ignoring run-total and fallback rows, and selects patterns: each kind (the four categories, and "duplicate matrix"
 for matrix rows) with two or more rows gives one recurring lesson, and each row named in --kept, a JSON list of
@@ -258,13 +260,15 @@ for matrix rows) with two or more rows gives one recurring lesson, and each row 
 index counts every data row of the section. A --kept entry is refused (invalid-kept) when its row is not a kept
 finding, is out of range or named twice, or when its property is not one line of at most 200 characters or looks
 like a credential; the property is then written through record_text. Every entry is validated before the first
-create, so one bad entry writes nothing. --vault must be a plain vault name (invalid-vault). --task is the parent's record id, matched against
+create, so one bad entry writes nothing. --vault must be a plain vault name (invalid-vault). --task is the parent's
+record id, matched against
 task/<letters, digits, dot, underscore, hyphen> (invalid-task) and used whole, never derived from the record's
 heading, in the title and as the "Parent task" pointer.
 
 A lesson's title is kebab-case and deterministic on kind (or kept row), repo and the full parent task id, so
 lore's slug of it is the title. A slug over 120 characters is cut to 100 and given a 12-character hash of the
-full key, which keeps it under lore's filesystem name limit and the 200-character lesson-id check. Before each create the script runs "lore record show lesson/<title> --json" and
+full key, which keeps it under lore's filesystem name limit and the 200-character lesson-id check. Before each create
+the script runs "lore record show lesson/<title> --json" and
 skips the lesson when that exact record carries this repo's labels (lessons-skipped counts them); "record not
 found" means absent, any other failure is write-failed. The body is a fixed template filled only from structured
 fields: kind, row count, resolution and verdict tallies, repo, the parent task id, the catalogue's one-line
@@ -523,13 +527,16 @@ def record_text(value: str) -> str:
     neutralised, then cut to MAX_TEXT_CHARS with a trailing ellipsis. The record reader renders
     Markdown links, images, reference links and bare http(s):// or www. URLs as live, fetching
     elements, so "[" and "]" become "(" and ")", the scrub's own "[redacted]" marker is kept (with a space after it when
-    a "(", "[" or ":" would follow, which would turn it into a link), "<" and ">" become "‹" and "›", "http(s)://" becomes
-    "hxxp(s)://" and "www." becomes "www·", the "@" of an email address becomes "＠" so it is no mailto autolink; "|" and a backtick are swapped so a cell stays one
+    a "(", "[" or ":" would follow, which would turn it into a link), "<" and ">" become "‹" and "›", "http(s)://"
+    becomes
+    "hxxp(s)://" and "www." becomes "www·", the "@" of an email address becomes "＠" so it is no mailto autolink; "|"
+    and a backtick are swapped so a cell stays one
     cell. The result stays readable as the text it was.
     """
     scrubbed = _scrubbed_text(value)
     flat = _REDACTED.join(
-        _EMAIL_AT_RE.sub("＠", _BARE_URL_RE.sub(_defang_url, part)).translate(_NEUTRALISED) for part in scrubbed.split(_REDACTED)
+        _EMAIL_AT_RE.sub("＠", _BARE_URL_RE.sub(_defang_url, part)).translate(_NEUTRALISED)
+        for part in scrubbed.split(_REDACTED)
     )
     flat = _LINK_OPENER_RE.sub(r"\1 ", flat)
     if len(flat) > MAX_TEXT_CHARS:
@@ -841,7 +848,8 @@ def cmd_lessons_repos(args, stdin, runner) -> int:
     counts: dict[str, int] = {}
     skipped = seen = offset = 0
     while True:
-        page = _lore_json(args.lore, ["search", query, "--json", "--limit", str(REPOS_PAGE_SIZE), "--offset", str(offset)])
+        query_args = ["search", query, "--json", "--limit", str(REPOS_PAGE_SIZE), "--offset", str(offset)]
+        page = _lore_json(args.lore, query_args)
         hits, total = page.get("hits"), page.get("total")
         if not isinstance(hits, list) or not isinstance(total, int) or isinstance(total, bool):
             raise _Refusal("lore-failed", "lore did not answer")
@@ -1835,7 +1843,8 @@ def _read_kept(path: str, rows: list[list[str]]) -> list[tuple[int, str]]:
             raise invalid("names a row that is not a kept finding")
         if any(r == row for r, _ in kept):
             raise invalid("names a row twice")
-        if not isinstance(prop, str) or not prop.strip() or len(prop) > MAX_PROPERTY_CHARS or "\n" in prop or "\r" in prop:
+        one_line = isinstance(prop, str) and "\n" not in prop and "\r" not in prop
+        if not isinstance(prop, str) or not prop.strip() or len(prop) > MAX_PROPERTY_CHARS or not one_line:
             raise invalid(f"holds a property that is not one line of 1 to {MAX_PROPERTY_CHARS} characters")
         if not _credential_free(prop):
             raise invalid("holds a property that looks like a credential")
@@ -1962,7 +1971,9 @@ def _create_lesson(lore, vault: str, pattern: _Pattern, repo: str, body: str) ->
 
 def cmd_lessons_write(args, stdin, runner) -> int:
     if not LESSON_TASK_RE.match(args.task):
-        raise _Refusal("invalid-task", "--task must be task/<id> with an id of letters, digits, dot, underscore or hyphen")
+        raise _Refusal(
+            "invalid-task", "--task must be task/<id> with an id of letters, digits, dot, underscore or hyphen"
+        )
     if not LESSON_VAULT_RE.match(args.vault):
         raise _Refusal("invalid-vault", "the vault name is not a plain vault name")
     record = _read_file(args.record)
@@ -1980,7 +1991,8 @@ def cmd_lessons_write(args, stdin, runner) -> int:
         return 0
     task = args.task
     patterns = _lesson_patterns(recurring, findings, kept, repo, task)
-    summaries = _catalogue_summaries(runner) if any(p.tier == "recurring" and p.kind in KIND_LABELS for p in patterns) else {}
+    needs_summaries = any(p.tier == "recurring" and p.kind in KIND_LABELS for p in patterns)
+    summaries = _catalogue_summaries(runner) if needs_summaries else {}
     written: list[str] = []
     skipped = 0
     try:
@@ -1989,7 +2001,8 @@ def cmd_lessons_write(args, stdin, runner) -> int:
                 skipped += 1
                 continue
             summary = summaries.get(pattern.kind) if pattern.tier == "recurring" else None
-            written.append(_create_lesson(args.lore, args.vault, pattern, repo, _lesson_body(pattern, repo, task, summary)))
+            body = _lesson_body(pattern, repo, task, summary)
+            written.append(_create_lesson(args.lore, args.vault, pattern, repo, body))
     except _WriteFailed:
         print("lessons-written: write-failed")
         print(f"written-before-failure: {len(written)}")
