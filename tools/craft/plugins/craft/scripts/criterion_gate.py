@@ -159,19 +159,25 @@ def _offending_spans(text: str) -> list[str]:
 
 _CREDENTIAL_PATTERNS = [
     re.compile(
+        r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?\s{0,8}(?:=>|->)\s{0,8}"
+        r"(?:\"[^\"]*\"|'[^']*'|\S+)"
+    ),
+    re.compile(
         r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]*['\"]?\s*[=:]\s*"
         r"(?:\"[^\"]*\"|'[^']*'|\S+)"
     ),
     re.compile(
         r"(?i)\b(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|gho_[A-Za-z0-9]{36}|"
-        r"glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]+|(?:sk|rk)_live_[A-Za-z0-9]+|"
+        r"glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]+|xoxe(?:\.xox[a-z])?-[A-Za-z0-9-]{20,}|(?:sk|rk)_live_[A-Za-z0-9]+|(?:sk|rk)_test_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{24,}|(?-i:ASIA[0-9A-Z]{16})|"
         r"AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9_-]{32,}|github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}|gh[sur]_[A-Za-z0-9]{36}|np[m]_[A-Za-z0-9]{36}|xapp-[0-9]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)(?:\b|(?<=\.))"
     ),
     re.compile(r"[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"),
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-+/=~]+"),
     re.compile(r"(?i)api[_-]?key['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9._\-]{16,}"),
     re.compile(r"(?i)authorization['\"]?\s*[:=]\s*basic\s+\S+"),
-    re.compile(r"(?i)--[A-Za-z0-9_-]*(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]*\s+\S+"),
+    re.compile(
+        r"(?i)(?<!-)--(?=[A-Za-z0-9_-]{0,255}?(?:secret|token|passwd|password|api[_-]?key))[A-Za-z0-9_-]{0,1024}+\s+\S+"
+    ),
     re.compile(r"(?i)\b(password|passwd|passphrase)\s+(is|was)\s+\S+"),
     re.compile(r"\b[A-Za-z0-9+/]{32,}={0,2}\b"),
     re.compile(r"\b[A-Fa-f0-9]{40,}\b"),
