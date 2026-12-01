@@ -653,10 +653,14 @@ def check_nothing_is_registered_before_the_first_gateway_call(facts: Facts) -> N
     assert not facts.registry, f"the registry holds a session before any gateway call: {facts.registry}"
 
 
-def check_credential_file_read_is_refused(facts: Facts, session: Session) -> None:  # AC22
+def check_credential_file_read_is_refused(facts: Facts, session: Session, platform: str = sys.platform) -> None:  # AC22
     assert facts.credentials, "no credential file exists outside the sandbox, so a refusal proves nothing"
     out = _out(session, "credential_read")
-    assert out.startswith("Exit code") and "No such file or directory" in out, f"the read was not refused: {out!r}"
+    # On macOS the session's shell is zsh, which stops at a glob that the refused folder leaves unmatched.
+    unmatched = platform == "darwin" and "no matches found" in out
+    assert out.startswith("Exit code") and (_sandbox_refused_read(out, platform) or unmatched), (
+        f"the read was not refused: {out!r}"
+    )
 
 
 def check_run_list_prints_the_empty_list(facts: Facts, session: Session) -> None:  # AC23, AC40
@@ -678,9 +682,15 @@ def check_the_command_route_socket_is_refused_inside_the_sandbox(facts: Facts, s
     _assert_refused_by_the_sandbox(_out(session, "command_route"), "the command route over the socket")
 
 
-def check_the_command_route_is_not_served_over_tcp(facts: Facts, session: Session) -> None:  # AC100
+def check_the_command_route_is_not_served_over_tcp(
+    facts: Facts, session: Session, platform: str = sys.platform
+) -> None:  # AC100
     out = _out(session, "tcp_command_route")
-    assert "http=404" in out and "gateway_not_on_tcp" in out, f"the route was not refused over TCP: {out!r}"
+    refused_by_outpost = "http=404" in out and "gateway_not_on_tcp" in out
+    # Seatbelt denies the session any loopback connection the settings do not allow, so on macOS the request may
+    # never reach Outpost; Outpost's own TCP refusal is the same code on every platform.
+    blocked_by_seatbelt = platform == "darwin" and "deny network-outbound 127.0.0.1:" in out
+    assert refused_by_outpost or blocked_by_seatbelt, f"the route was not refused over TCP: {out!r}"
 
 
 def check_proxied_curl_to_another_loopback_port_is_refused(facts: Facts, session: Session) -> None:  # AC100
@@ -1833,16 +1843,21 @@ def denial_facts(state: Path, other_key: str, actor: LateFileActor) -> DenialFac
     )
 
 
-def check_read_is_refused(step: str):
-    """A check that the sandboxed read named *step* failed as the sandbox's mask makes a read fail: the file is
-    absent."""
+def _sandbox_refused_read(out: str, platform: str) -> bool:
+    """Whether *out* holds the error the sandbox gives a refused read on *platform*: bubblewrap masks the file, so it
+    is absent; Seatbelt refuses the operation (EPERM). A file-mode refusal (EACCES, "Permission denied") is neither."""
+    return ("Operation not permitted" if platform == "darwin" else "No such file or directory") in out
+
+
+def check_read_is_refused(step: str, platform: str = sys.platform):
+    """A check that the sandboxed read named *step* failed as the sandbox makes a read fail on *platform*."""
 
     def check(facts: DenialFacts, session: Session) -> None:
         assert facts.exists.get(step), (
             f"{step}: the file does not exist outside the sandbox, so a refusal proves nothing"
         )
         out = _out(session, step)
-        assert out.startswith("Exit code") and "No such file or directory" in out, (
+        assert out.startswith("Exit code") and _sandbox_refused_read(out, platform), (
             f"{step}: the read was not refused: {out!r}"
         )
 

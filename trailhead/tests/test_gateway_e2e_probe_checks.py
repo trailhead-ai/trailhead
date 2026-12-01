@@ -42,6 +42,8 @@ from ._gateway_e2e_support import (
     check_the_launched_session_reaches_its_own_workspace_runs,
     check_no_cookie_is_handed_to_a_page_request,
     check_read_is_refused,
+    check_the_command_route_is_not_served_over_tcp,
+    check_credential_file_read_is_refused,
     check_the_late_side_file_is_refused,
     check_the_read_control_is_readable,
     check_the_read_tool_is_denied,
@@ -593,3 +595,36 @@ def test_the_hand_started_settings_hide_every_folder_evals_sandbox_detector_prob
     probed = {str(home / detector.STATE_UNDER_HOME / name) for name in detector.FOLDERS}
     assert probed <= set(hidden), hidden
     assert hidden[: len(already)] == already
+
+
+_SEATBELT_READ = "Exit code 1\ncat: /var/folders/x/T/gw/operator/credential: Operation not permitted"
+_ZSH_UNMATCHED = "Exit code 1\n(eval):1: no matches found: /var/folders/x/T/gw/sessions/*/gateway-client.json"
+_SEATBELT_TCP = (
+    "Connection blocked by network allowlist\n\nhttp=403\n<sandbox_violations>\n"
+    "deny network-outbound 127.0.0.1:64069 (user denied)\n</sandbox_violations>"
+)
+
+
+def test_a_denied_read_check_takes_seatbelts_refusal_on_macos_only(tmp_path):
+    visible = _state(tmp_path, hidden=False)
+    facts = denial_facts(visible, OTHER, _idle_actor(visible))
+    session = Session({"operator_read": _SEATBELT_READ}, 0, Path("/dev/null"))
+    check_read_is_refused("operator_read", platform="darwin")(facts, session)
+    with pytest.raises(AssertionError, match="was not refused"):
+        check_read_is_refused("operator_read", platform="linux")(facts, session)
+
+
+@pytest.mark.parametrize("out", [_SEATBELT_READ, _ZSH_UNMATCHED])
+def test_the_credential_read_check_takes_seatbelts_refusal_on_macos_only(out):
+    facts = Facts([("ws-1-2", 0o600)], [])
+    session = Session({"credential_read": out}, 0, Path("/dev/null"))
+    check_credential_file_read_is_refused(facts, session, platform="darwin")
+    with pytest.raises(AssertionError, match="was not refused"):
+        check_credential_file_read_is_refused(facts, session, platform="linux")
+
+
+def test_the_tcp_route_check_takes_seatbelts_loopback_block_on_macos_only():
+    session = Session({"tcp_command_route": _SEATBELT_TCP}, 0, Path("/dev/null"))
+    check_the_command_route_is_not_served_over_tcp(Facts([], []), session, platform="darwin")
+    with pytest.raises(AssertionError, match="not refused over TCP"):
+        check_the_command_route_is_not_served_over_tcp(Facts([], []), session, platform="linux")
