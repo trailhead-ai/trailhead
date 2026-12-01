@@ -3231,3 +3231,289 @@ def test_lessons_load_reads_the_off_switch_from_the_named_instruction_file(capsy
     other.write_text("## Test-Value Review\n\noff\n")
     rc, out, err = load(capsys, tmp_path, lore_runner, extra=["--agent-instruction-file", str(other)])
     assert reason_codes(err) == ["off"] and searches(lore_runner) == []
+
+
+# --- lessons write ------------------------------------------------------------------
+
+ADR_TEXT = (
+    "# A test pins behaviour\n\n### The four kinds of low-value test\n\n"
+    "**Redundant.** Every way the test can fail, another test already catches. Patterns:\n\n- same setup\n\n"
+    "**Change receipt.** The test proves an edit was made, not that the system works. Patterns:\n\n"
+    "**Incidental.** The test pins something that is not our behaviour. Patterns:\n\n"
+    "**Inert (parser-detectable).** The test runs nothing, or only restates a constant. A parser catches it.\n"
+)
+FINDINGS_HEADER = "| Test | Source | Category | Verdict | Confidence | Resolution | Reason |\n|---|---|---|---|---|---|---|"
+
+
+def frow(test="tests/unit/test_a.py::test_one", source="reviewer", category="redundant", verdict="delete",
+         confidence="high", resolution="collapsed", reason="same assertion"):
+    cells = (test, source, category, verdict, confidence, resolution, reason)
+    return "| " + " | ".join(cells) + " |"
+
+
+def mrow(test, resolution="collapsed", reason="task:build-it merged"):
+    return frow(test, "duplicate matrix", "", "", "", resolution, reason)
+
+
+FALLBACK_MATRIX_ROW = frow("(not recorded)", "duplicate matrix", "", "", "", "unresolved", "task:build-it rows not recorded (git-failed)")
+TOTAL_ROW = frow("(run total)", "run total", "", "", "", "collapsed=2 rewritten=0 kept=0 unresolved=0", "added=0 extended=0 model=opus state=ran")
+FALLBACK_ROW = frow("(not recorded)", "reviewer", "", "", "", "unresolved", "rows not recorded (git-failed)")
+
+
+def lesson_record(*rows, title="Parent plan task"):
+    head = f"# {title}\n\nSome prose.\n\n" if title else "Some prose.\n\n"
+    return head + "## Test-Value Findings\n\n" + FINDINGS_HEADER + "\n" + "\n".join(rows) + "\n\n## Next\n\ntext\n"
+
+
+def write_runner(url=f"git@github.com:{THIS_REPO}.git", catalogue=(0, ADR_TEXT.encode())):
+    origin = origin_runner(url)
+
+    def runner(argv, cwd):
+        if Path(argv[0]).name == "trailhead":
+            return catalogue
+        return origin(argv, cwd)
+
+    return runner
+
+
+def lessons_write(capsys, tmp_path, lore, record, kept=None, vault="default", **runner_kw):
+    rec = tmp_path / "record.md"
+    rec.write_text(record)
+    argv = ["lessons", "write", "--record", str(rec), "--vault", vault, "--repo", str(tmp_path)]
+    if kept is not None:
+        path = tmp_path / "kept.json"
+        path.write_text(kept if isinstance(kept, str) else json.dumps(kept))
+        argv += ["--kept", str(path)]
+    return run(capsys, argv, runner=write_runner(**runner_kw), lore=lore)
+
+
+def creates(lore):
+    return [argv for argv, _ in lore.calls if argv[:2] == ["record", "create"]]
+
+
+def lesson_ids(out):
+    return re.findall(r"^lesson: (\S+)$", out, re.MULTILINE)
+
+
+def show_lesson(lore, record_id, vault="default"):
+    done = lore(["record", "show", record_id, "--vault", vault, "--json"])
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+TWO_REDUNDANT = (frow(test="tests/unit/test_a.py::test_one"), frow(test="tests/unit/test_a.py::test_two"))
+
+
+def test_lessons_write_writes_nothing_for_a_single_redundant_row(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(frow()))
+    assert (rc, out) == (0, "lessons-written: 0\n") and creates(lore_runner) == []
+
+
+def test_lessons_write_writes_one_lesson_for_two_rows_of_one_kind(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT))
+    assert rc == 0 and out.startswith("lessons-written: 1\n") and "lessons-skipped: 0" in out
+    (rid,) = lesson_ids(out)
+    body = show_lesson(lore_runner, rid)["body"]
+    assert "redundant" in body and "Rows: 2" in body
+
+
+def test_lessons_write_writes_one_lesson_per_recurring_kind(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rows = (*TWO_REDUNDANT, frow(category="incidental"), frow(category="incidental", test="tests/unit/test_b.py::t"))
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    assert out.startswith("lessons-written: 2\n") and len(lesson_ids(out)) == 2
+
+
+def test_lessons_write_counts_duplicate_matrix_rows_as_their_own_kind(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rows = (frow(), mrow("tests/unit/test_a.py::test_x"), mrow("tests/unit/test_a.py::test_y"))
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    assert out.startswith("lessons-written: 1\n")
+    assert "duplicate matrix" in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+
+
+def test_lessons_write_counts_neither_the_run_total_row_nor_a_fallback_row_toward_a_kind(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    rows = (frow(), mrow("tests/unit/test_a.py::test_m"), TOTAL_ROW, FALLBACK_ROW, FALLBACK_ROW, FALLBACK_MATRIX_ROW)
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    assert (rc, out) == (0, "lessons-written: 0\n") and creates(lore_runner) == []
+
+
+def test_lessons_write_prints_zero_for_a_record_without_a_findings_section(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, "# Parent\n\nno section\n")
+    assert (rc, out) == (0, "lessons-written: 0\n") and creates(lore_runner) == []
+
+
+def test_lessons_write_writes_a_kept_lesson_carrying_the_property_line(capsys, tmp_path, lore_runner, trailhead_on_path):
+    record = lesson_record(frow(), frow(category="inert", verdict="rewrite", resolution="kept", reason="r"))
+    kept = [{"row": 2, "property": "the gateway answers only on localhost"}]
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, record, kept=kept)
+    assert out.startswith("lessons-written: 1\n")
+    shown = show_lesson(lore_runner, lesson_ids(out)[0])
+    assert "the gateway answers only on localhost" in shown["body"]
+    assert shown["sidecar"]["labels"]["craft/test-value-lesson"] == "kept"
+
+
+KEPT_RECORD = lesson_record(frow(resolution="collapsed"), frow(resolution="kept", reason="why"), TOTAL_ROW)
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        pytest.param([{"row": 1, "property": "p"}], id="row-not-kept"),
+        pytest.param([{"row": 3, "property": "p"}], id="run-total-row"),
+        pytest.param([{"row": 4, "property": "p"}], id="index-past-the-end"),
+        pytest.param([{"row": 0, "property": "p"}], id="index-zero"),
+        pytest.param([{"row": 2, "property": "line one\nline two"}], id="multi-line-property"),
+        pytest.param([{"row": 2, "property": "x" * 201}], id="property-over-200-chars"),
+        pytest.param([{"row": 2, "property": "token " + LG_SECRET}], id="credential-shaped-property"),
+        pytest.param([{"row": 2, "property": "p"}, {"row": 2, "property": "q"}], id="row-named-twice"),
+        pytest.param({"row": 2, "property": "p"}, id="not-a-list"),
+        pytest.param("not json", id="not-json"),
+    ],
+)
+def test_lessons_write_refuses_an_invalid_kept_entry_and_writes_nothing(
+    capsys, tmp_path, lore_runner, trailhead_on_path, kept
+):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, KEPT_RECORD, kept=kept)
+    assert (rc, out, reason_codes(err)) == (2, "", ["invalid-kept"]) and creates(lore_runner) == []
+
+
+def test_lessons_write_writes_nothing_when_one_kept_entry_is_valid_and_one_is_not(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    kept = [{"row": 2, "property": "valid"}, {"row": 1, "property": "row one is not kept"}]
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, KEPT_RECORD, kept=kept)
+    assert (rc, reason_codes(err)) == (2, ["invalid-kept"]) and creates(lore_runner) == []
+
+
+def test_lessons_write_labels_every_lesson_and_lessons_load_finds_it(capsys, tmp_path, lore_runner, trailhead_on_path):
+    record = lesson_record(*TWO_REDUNDANT, frow(category="inert", resolution="kept", reason="why"))
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, record, kept=[{"row": 3, "property": "a repo property"}])
+    ids = lesson_ids(out)
+    assert out.startswith("lessons-written: 2\n") and len(ids) == 2
+    tiers = set()
+    for rid in ids:
+        labels = show_lesson(lore_runner, rid)["sidecar"]["labels"]
+        assert labels["craft/dispatch-lesson"] == "test-value" and labels["craft/repo"] == THIS_REPO
+        tiers.add(labels["craft/test-value-lesson"])
+    assert tiers == {"recurring", "kept"}
+    rc, loaded, err = load(capsys, tmp_path, lore_runner)
+    assert loaded.rstrip().endswith("lessons-loaded: 2") and all(rid.split("/", 1)[1] in loaded for rid in ids)
+
+
+def test_lessons_write_puts_no_test_or_reason_cell_text_in_a_lesson(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rows = (
+        frow(test="tests/unit/test_a.py::TESTMARKER_one", reason="REASONMARKER_one"),
+        frow(test="tests/unit/test_a.py::TESTMARKER_two", reason="REASONMARKER_two"),
+        frow(test="tests/unit/test_a.py::TESTMARKER_three", resolution="kept", reason="REASONMARKER_three"),
+    )
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows), kept=[{"row": 3, "property": "a property"}])
+    ids = lesson_ids(out)
+    assert len(ids) == 2
+    for rid in ids:
+        body = show_lesson(lore_runner, rid)["body"]
+        assert "TESTMARKER" not in body and "REASONMARKER" not in body
+
+
+def test_lessons_write_skips_every_lesson_already_written_for_the_record(capsys, tmp_path, lore_runner, trailhead_on_path):
+    record = lesson_record(*TWO_REDUNDANT, frow(category="incidental"), frow(category="incidental", test="t/x.py::y"))
+    first = lessons_write(capsys, tmp_path, lore_runner, record)
+    second = lessons_write(capsys, tmp_path, lore_runner, record)
+    assert first[1].startswith("lessons-written: 2\n") and "lessons-skipped: 0" in first[1]
+    assert second[1] == "lessons-written: 0\nlessons-skipped: 2\n"
+    assert len(creates(lore_runner)) == 2
+
+
+def test_lessons_write_writes_a_new_lesson_for_a_different_parent_task(capsys, tmp_path, lore_runner, trailhead_on_path):
+    first = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT, title="Plan one"))
+    second = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT, title="Plan two"))
+    assert first[1].startswith("lessons-written: 1\n") and second[1].startswith("lessons-written: 1\n")
+
+
+def test_lessons_write_does_not_take_another_repos_lesson_of_the_same_title_for_its_own(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    title = "test-value-redundant-recurring-acme-widgets-parent-plan-task"
+    write_lesson(lore_runner, title, repo="acme/other", tier="recurring")
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT))
+    assert out.startswith("lessons-written: 1\n")
+    assert show_lesson(lore_runner, lesson_ids(out)[0])["sidecar"]["labels"]["craft/repo"] == THIS_REPO
+
+
+@pytest.mark.parametrize(
+    "summary",
+    ["Every way the test can fail, another test already catches.", "Another sentence the ADR could say instead."],
+)
+def test_lessons_write_carries_the_catalogues_own_summary_of_the_kind(
+    capsys, tmp_path, lore_runner, trailhead_on_path, summary
+):
+    adr = f"### Kinds\n\n**Redundant.** {summary} Patterns:\n\n- x\n"
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), catalogue=(0, adr.encode()))
+    body = show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+    assert f"Summary: {summary}" in body and "Patterns" not in body
+
+
+def test_lessons_write_still_writes_the_lesson_without_a_summary_when_the_catalogue_cannot_be_read(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), catalogue=(1, b""))
+    assert out.startswith("lessons-written: 1\n")
+    assert "Summary:" not in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+
+
+def test_lessons_write_writes_a_duplicate_matrix_lesson_without_a_summary(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rows = (mrow("tests/unit/test_a.py::x"), mrow("tests/unit/test_a.py::y"))
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    assert out.startswith("lessons-written: 1\n")
+    assert "Summary:" not in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+
+
+def test_lessons_write_lists_the_judged_directories_and_drops_one_with_an_unsafe_segment(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    rows = (
+        frow(test="tests/unit/test_a.py::t1"),
+        frow(test="tests/unit/test_b.py::t2"),
+        frow(test="tests/my dir/test_c.py::t3"),
+        frow(test="tests/../etc/test_d.py::t4"),
+        frow(test="tests/api/test_e.py::t5"),
+    )
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    body = show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+    assert "Judged directories: tests/api, tests/unit\n" in body
+    assert "my dir" not in body and ".." not in body
+
+
+def test_lessons_write_stops_at_a_failed_create_and_keeps_the_lesson_already_written(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    seen = []
+
+    def second_create(argv, stdin):
+        if argv[:2] != ["record", "create"]:
+            return False
+        seen.append(argv)
+        return len(seen) == 2
+
+    lore_runner.inject(second_create, returncode=1, stderr="boom")
+    rows = (*TWO_REDUNDANT, frow(category="incidental"), frow(category="incidental", test="t/x.py::y"))
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    assert out.splitlines()[0] == "lessons-written: write-failed" and "written-before-failure: 1" in out
+    assert reason_codes(err) == ["write-failed"] and len(lesson_ids(out)) == 1
+    assert show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+
+
+def test_lessons_write_without_an_origin_writes_nothing_and_says_no_origin(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), url=None)
+    assert (rc, out, reason_codes(err)) == (0, "lessons-written: 0\n", ["no-origin"]) and creates(lore_runner) == []
+
+
+def test_lessons_write_refuses_a_pattern_in_a_record_with_no_task_heading(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT, title=None))
+    assert (rc, out, reason_codes(err)) == (2, "", ["invalid-record"]) and creates(lore_runner) == []
+
+
+@pytest.mark.parametrize("vault", ["two words", "a/b", "../vault"])
+def test_lessons_write_refuses_a_vault_name_that_is_not_a_plain_name(capsys, tmp_path, lore_runner, trailhead_on_path, vault):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), vault=vault)
+    assert (rc, reason_codes(err)) == (2, ["invalid-vault"]) and creates(lore_runner) == []

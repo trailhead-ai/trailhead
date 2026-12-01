@@ -243,6 +243,33 @@ cannot push kept ones out of the window. It prints each render that has hits ver
 after its banner). A failed search, or a render without that line, prints "lessons-loaded: 0" with
 reason-code lore-failed.
 
+lessons write --record <parent body file> --vault <vault> [--kept <file>] [--repo <dir>] turns a run's findings into
+lessons for the next test written in the repo. It reads the record's "## Test-Value Findings" rows (_section_rows),
+ignoring run-total and fallback rows, and selects patterns: each kind (the four categories, and "duplicate matrix"
+for matrix rows) with two or more rows gives one recurring lesson, and each row named in --kept, a JSON list of
+{"row": <1-based data-row index>, "property": "<one line>"} the controller writes, gives one kept lesson. The
+index counts every data row of the section. A --kept entry is refused (invalid-kept) when its row is not a kept
+finding, is out of range or named twice, or when its property is not one line of at most 200 characters or looks
+like a credential; the property is then written through record_text. Every entry is validated before the first
+create, so one bad entry writes nothing. --vault must be a plain vault name (invalid-vault); a record with a pattern
+but no heading to name its task is refused (invalid-record).
+
+A lesson's title is kebab-case and deterministic on kind (or kept row), repo and the parent task's heading slug, so
+lore's slug of it is the title. Before each create the script runs "lore record show lesson/<title> --json" and
+skips the lesson when that exact record carries this repo's labels (lessons-skipped counts them); "record not
+found" means absent, any other failure is write-failed. The body is a fixed template filled only from structured
+fields: kind, row count, resolution and verdict tallies, repo, the parent task slug, the catalogue's one-line
+summary of the kind (read through _read_catalogue, omitted when the read fails or the kind has no entry) and the
+directories of the judged test files (a directory with any segment outside the safe shape is dropped). A Test or
+Reason cell, or any reviewer or executor text, never reaches a lesson.
+
+Each lesson is created with the labels craft/dispatch-lesson=test-value, craft/repo=<owner>/<name> and
+craft/test-value-lesson=recurring|kept, which "lessons load" (and its repo-filtered lessons query) read. It
+prints "lessons-written: <n>", one "lesson: <record id>" per new lesson, then "lessons-skipped: <m>". No origin
+prints "lessons-written: 0" with reason-code no-origin; no pattern prints "lessons-written: 0". A failed create stops
+the writes and prints "lessons-written: write-failed" and "written-before-failure: <n>" (the lessons already written
+stay), with reason-code write-failed.
+
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
 
@@ -723,7 +750,7 @@ def _lessons_load(args, runner) -> int:
 
 
 def cmd_lessons(args, stdin, runner) -> int:
-    return {"load": _lessons_load}[args.mode](args, runner)
+    return {"load": _lessons_load, "write": _lessons_write}[args.mode](args, runner)
 
 
 _MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
@@ -1618,6 +1645,221 @@ def cmd_log(args, stdin, runner) -> int:
     return 0
 
 
+LESSON_VAULT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+MAX_PROPERTY_CHARS = 200
+MAX_TASK_SLUG = 60
+MAX_LESSON_DIRS = 10
+KIND_DUPLICATE_MATRIX = "duplicate matrix"
+KIND_LABELS = {
+    "redundant": "Redundant",
+    "change-receipt": "Change receipt",
+    "incidental": "Incidental",
+    "inert": "Inert (parser-detectable)",
+}
+_DIR_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
+_TASK_HEADING_RE = re.compile(r"^#\s+(\S.*?)\s*$", re.MULTILINE)
+_LESSON_ID_RE = re.compile(r"\Alesson/[a-z0-9][a-z0-9-]{0,199}\Z")
+
+
+class _WriteFailed(Exception):
+    pass
+
+
+class _Pattern(NamedTuple):
+    title: str
+    tier: str
+    kind: str
+    rows: list
+    detail: str | None
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _row_kind(cells: list[str]) -> str | None:
+    if cells[1] == SOURCE_MATRIX:
+        return KIND_DUPLICATE_MATRIX
+    if cells[1] == SOURCE_REVIEWER and cells[2] in CATEGORIES:
+        return cells[2]
+    return None
+
+
+def _read_kept(path: str, rows: list[list[str]]) -> list[tuple[int, str]]:
+    def invalid(why: str) -> _Refusal:
+        return _Refusal("invalid-kept", "the --kept file " + why)
+
+    try:
+        entries = json.loads(_read_file(path))
+    except ValueError as e:
+        raise invalid("is not JSON") from e
+    if not isinstance(entries, list):
+        raise invalid("must be a JSON list of {row, property}")
+    kept: list[tuple[int, str]] = []
+    for entry in entries:
+        if not (isinstance(entry, dict) and set(entry) == {"row", "property"}):
+            raise invalid("holds an entry that is not {row, property}")
+        row, prop = entry["row"], entry["property"]
+        if not (isinstance(row, int) and not isinstance(row, bool) and 1 <= row <= len(rows)):
+            raise invalid("names a row that is not in the findings section")
+        cells = rows[row - 1]
+        if cells[5] != "kept" or _row_kind(cells) is None or _is_fallback_row(cells):
+            raise invalid("names a row that is not a kept finding")
+        if any(r == row for r, _ in kept):
+            raise invalid("names a row twice")
+        if not isinstance(prop, str) or not prop.strip() or len(prop) > MAX_PROPERTY_CHARS or "\n" in prop or "\r" in prop:
+            raise invalid(f"holds a property that is not one line of 1 to {MAX_PROPERTY_CHARS} characters")
+        if not _credential_free(prop):
+            raise invalid("holds a property that looks like a credential")
+        kept.append((row, record_text(prop)))
+    return kept
+
+
+def _task_slug(record: str) -> str:
+    m = _TASK_HEADING_RE.search(record)
+    task = _slug(m.group(1))[:MAX_TASK_SLUG].strip("-") if m else ""
+    if not task:
+        raise _Refusal("invalid-record", "the record has no heading to name its task")
+    return task
+
+
+def _catalogue_summaries(runner) -> dict[str, str]:
+    try:
+        text = _read_catalogue(runner).decode("utf-8", errors="replace")
+    except _Refusal:
+        return {}
+    found = {}
+    for kind, label in KIND_LABELS.items():
+        m = re.search(r"^\*\*" + re.escape(label) + r"\.\*\*\s+(.+?[.!?])(?=\s|$)", text, re.MULTILINE)
+        if m:
+            found[kind] = record_text(m.group(1))
+    return found
+
+
+def _judged_dirs(rows: list[list[str]]) -> list[str]:
+    dirs = set()
+    for cells in rows:
+        directory = cells[0].split("::", 1)[0].rpartition("/")[0]
+        segments = directory.split("/")
+        if directory and all(_DIR_SEGMENT_RE.match(s) and ".." not in s and s != "." for s in segments):
+            dirs.add(directory)
+    return sorted(dirs)[:MAX_LESSON_DIRS]
+
+
+def _tally(values, names) -> str:
+    return " ".join(f"{n}={sum(1 for v in values if v == n)}" for n in names)
+
+
+def _lesson_body(pattern: _Pattern, repo: str, task: str, summary: str | None) -> str:
+    rows = pattern.rows
+    lines = [f"# {pattern.title}", ""]
+    if pattern.tier == "kept":
+        lines.append("- Pattern: kept for a repo property")
+    else:
+        lines.append("- Pattern: recurring kind")
+    lines += [f"- Kind: {pattern.kind}", f"- Repo: {repo}", f"- Parent task: {task}", f"- Rows: {len(rows)}"]
+    lines.append("- Resolutions: " + _tally([c[5] for c in rows], COUNTED_RESOLUTIONS))
+    if any(c[3] for c in rows):
+        lines.append("- Verdicts: " + _tally([c[3] for c in rows], VERDICTS))
+    if pattern.detail is not None:
+        lines.append(f"- Property: {pattern.detail}")
+    if summary:
+        lines.append(f"- Summary: {summary}")
+    dirs = _judged_dirs(rows)
+    if dirs:
+        lines.append("- Judged directories: " + ", ".join(dirs))
+    return "\n".join(lines) + "\n"
+
+
+def _lesson_patterns(findings, kept, repo: str, task: str) -> list[_Pattern]:
+    by_kind: dict[str, list] = {}
+    for _, cells in findings:
+        by_kind.setdefault(_row_kind(cells), []).append(cells)
+    patterns = [
+        _Pattern("test-value-" + _slug(kind) + f"-recurring-{_slug(repo)}-{task}", "recurring", kind, rows, None)
+        for kind, rows in by_kind.items()
+        if len(rows) >= 2
+    ]
+    for row_no, prop in kept:
+        cells = dict(findings)[row_no]
+        kind = _row_kind(cells)
+        title = f"test-value-{_slug(kind)}-kept-row-{row_no}-{_slug(repo)}-{task}"
+        patterns.append(_Pattern(title, "kept", kind, [cells], prop))
+    return patterns
+
+
+def _existing_lesson(lore, vault: str, pattern: _Pattern, repo: str) -> bool:
+    try:
+        done = lore(["record", "show", f"lesson/{pattern.title}", "--vault", vault, "--json"], None)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _WriteFailed from e
+    if done.returncode != 0:
+        if "record not found" in done.stderr:
+            return False
+        raise _WriteFailed
+    try:
+        labels = json.loads(done.stdout)["sidecar"]["labels"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise _WriteFailed from e
+    return labels.get("craft/dispatch-lesson") == "test-value" and labels.get("craft/repo") == repo
+
+
+def _create_lesson(lore, vault: str, pattern: _Pattern, repo: str, body: str) -> str:
+    argv = ["record", "create", "--kind", "lesson", "--title", pattern.title, "--vault", vault]
+    for label in ("craft/dispatch-lesson=test-value", f"craft/repo={repo}", f"craft/test-value-lesson={pattern.tier}"):
+        argv += ["--label", label]
+    try:
+        done = lore(argv, body)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _WriteFailed from e
+    lines = done.stdout.strip().splitlines()
+    if done.returncode != 0 or not lines or not _LESSON_ID_RE.match(lines[0]):
+        raise _WriteFailed
+    return lines[0]
+
+
+def _lessons_write(args, runner) -> int:
+    if not LESSON_VAULT_RE.match(args.vault):
+        raise _Refusal("invalid-vault", "the vault name is not a plain vault name")
+    record = _read_file(args.record)
+    rows = _section_rows(record)
+    findings = [(i, c) for i, c in enumerate(rows, 1) if _row_kind(c) is not None and not _is_fallback_row(c)]
+    kept = _read_kept(args.kept, rows) if args.kept else []
+    kinds = [_row_kind(c) for _, c in findings]
+    if not kept and not any(kinds.count(k) >= 2 for k in set(kinds)):
+        print("lessons-written: 0")
+        return 0
+    repo = origin_repo(runner, args.repo)
+    if repo is None:
+        print("lessons-written: 0")
+        print("reason-code: no-origin", file=sys.stderr)
+        return 0
+    task = _task_slug(record)
+    patterns = _lesson_patterns(findings, kept, repo, task)
+    summaries = _catalogue_summaries(runner) if any(p.tier == "recurring" and p.kind in KIND_LABELS for p in patterns) else {}
+    written: list[str] = []
+    skipped = 0
+    try:
+        for pattern in patterns:
+            if _existing_lesson(args.lore, args.vault, pattern, repo):
+                skipped += 1
+                continue
+            summary = summaries.get(pattern.kind) if pattern.tier == "recurring" else None
+            written.append(_create_lesson(args.lore, args.vault, pattern, repo, _lesson_body(pattern, repo, task, summary)))
+    except _WriteFailed:
+        print("lessons-written: write-failed")
+        print(f"written-before-failure: {len(written)}")
+        for rid in written:
+            print(f"lesson: {rid}")
+        print("reason-code: write-failed", file=sys.stderr)
+        return 0
+    print(f"lessons-written: {len(written)}")
+    for rid in written:
+        print(f"lesson: {rid}")
+    print(f"lessons-skipped: {skipped}")
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="test_value.py")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -1637,6 +1879,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p = lessons.add_parser("load")
     p.add_argument("--repo", default=".")
     p.add_argument("--agent-instruction-file")
+    p.set_defaults(fn=cmd_lessons)
+    p = lessons.add_parser("write")
+    p.add_argument("--record", required=True)
+    p.add_argument("--vault", required=True)
+    p.add_argument("--kept")
+    p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_lessons)
     for name, fn, extra in (("review-inputs", cmd_review_inputs, ("--out",)), ("growth", cmd_growth, ())):
         p = sub.add_parser(name)
