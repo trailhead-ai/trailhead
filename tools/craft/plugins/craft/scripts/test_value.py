@@ -195,9 +195,13 @@ line of total), one line per row, each beginning "| ", and prints nothing on a r
     "resolution": "collapsed" | "kept" | "unresolved", "reason": "..."}]} (no other key; reason optional
     except for kept), and prints one row per test per group: source "duplicate matrix", category, verdict
     and confidence blank. The task name rides in the Reason cell as a leading "task:<name>" token (a
-    lore-slug name, else invalid-task), followed by the group's reason; that token is how a later read finds
-    a task's rows. With --record (the parent body, read fresh) it prints nothing, exits 0 and says
-    "rows: already recorded" on stderr when the record's section already holds rows of that task.
+    lore-slug name, else invalid-task), followed by "group:<n>" (n counts the block's groups from 1) and
+    the group's reason; the task token is how a later read finds a task's rows, and the lesson writer
+    counts each distinct (task, group) pair as one duplicate-matrix occurrence (rows without a group
+    token are counted by adjacency). Group numbers are unique per task only because --record prints
+    nothing for a task already recorded, so a second block for one task is never appended. With
+    --record (the parent body, read fresh) it prints nothing, exits 0 and says "rows: already
+    recorded" on stderr when the record's section already holds rows of that task.
     {"groups": []} prints nothing. Refusals: no-groups-block, multiple-groups-blocks, invalid-json,
     empty-review, invalid-groups (not the documented shape), invalid-test-name, kept-without-reason,
     input-too-large, invalid-task, unreadable-input, malformed-record.
@@ -367,6 +371,10 @@ class _Refusal(Exception):
 
 
 class _Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
     def error(self, message: str):
         raise _Refusal("usage", message)
 
@@ -1612,6 +1620,7 @@ _REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
 _GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
 
 
+_GROUP_TOKEN_RE = re.compile(r"\Atask:(\S+) group:([0-9]+)(?: |\Z)")
 _FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]+\)\Z")
 
 
@@ -1665,7 +1674,7 @@ def _log_matrix(args, stdin) -> list[str]:
     if len(groups) > MAX_FINDINGS:
         raise _Refusal("invalid-groups", f"the block holds {len(groups)} groups; the cap is {MAX_FINDINGS}")
     rows = []
-    for group in groups:
+    for number, group in enumerate(groups, 1):
         ok = (
             isinstance(group, dict)
             and {"tests", "resolution"} <= set(group) <= {"tests", "resolution", "reason"}
@@ -1689,7 +1698,7 @@ def _log_matrix(args, stdin) -> list[str]:
                     "",
                     "",
                     group["resolution"],
-                    f"task:{args.task} {reason}".rstrip(),
+                    f"task:{args.task} group:{number} {reason}".rstrip(),
                 )
             )
     return rows
@@ -1922,18 +1931,26 @@ def _recurring_kinds(findings) -> dict[str, list]:
 def _occurrences(kind: str, findings) -> int:
     """How many times a kind came up: one per row, except a duplicate-matrix group counts once.
 
-    The matrix writes one row per test of a duplicate group, adjacent and sharing a resolution and
-    reason, so a run of such rows is one group.
+    The matrix writes one row per test of a duplicate group. A row whose Reason cell starts
+    "task:<task> group:<n>" belongs to the group (task, n), and each distinct pair counts once. A row
+    without that token keeps the older reading: a run of adjacent rows sharing a resolution and reason is
+    one group. An older row whose free-text reason happens to begin "task:<task> group:<digits>" followed by
+    a space or the end reads exactly like a token row, and counts as that (task, group) pair, not by adjacency.
     """
     rows = [(i, c) for i, c in findings if _row_kind(c) == kind]
     if kind != KIND_DUPLICATE_MATRIX:
         return len(rows)
+    tokens: set[tuple[str, str]] = set()
     groups, last = 0, None
     for i, cells in rows:
+        token = _GROUP_TOKEN_RE.match(cells[6])
+        if token:
+            tokens.add(token.groups())
+            continue
         if last is None or last[0] != i - 1 or last[1][5:] != cells[5:]:
             groups += 1
         last = (i, cells)
-    return groups
+    return groups + len(tokens)
 
 
 def _lesson_patterns(recurring, findings, kept, repo: str, task: str) -> list[_Pattern]:
