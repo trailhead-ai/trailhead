@@ -14,12 +14,13 @@ the text through this credential-pattern scrub regex list and drop/redact any ma
 capturing it:
 
 - **Key-like tokens with an arrow separator** —
-  `(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['"]?\s{0,8}(?:=>|->)\s{0,8}(?:"[^"]*"|'[^']*'|(?=\S{6})(?=[^\s\d]{0,63}\d)\S+)`;
-  the key-like pattern's keyword list with `=>` or `->` as the separator. An unquoted value counts
-  only when it is at least six characters with a digit in its first 64, so `def get_token -> str`
-  and `rename refresh_token -> access_token` pass untouched. It is its own pattern and sits first so
-  it runs before the key-like one, which would otherwise redact only up to the `=` of `=>` and leave
-  the value behind; the key-like separator class stays `[=:]`
+  `(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['"]?(?:\s*=>\s*(?:"[^"]*"|'[^']*'|\S+)|\s{0,8}->\s{0,8}(?:"[^"]*"|'[^']*'|(?=\S{6})(?=[^\s\d]{0,63}\d)\S+))`;
+  the key-like pattern's keyword list with `=>` or `->` as the separator. A `=>` takes any unquoted
+  value, with any whitespace around it. A `->` value counts only when it is at least six characters
+  with a digit in its first 64, so `def get_token -> str` and `rename refresh_token -> access_token`
+  pass untouched. It is its own pattern and sits first so the arrow runs first: the key-like one
+  would otherwise redact only up to the `=` of `=>` and leave the value behind, so the value is
+  never left behind; the key-like separator class stays `[=:]`
 - **Key-like tokens** —
   `(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['"]?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)`;
   the trailing character class, bounded at 64 characters so matching stays linear on repeated

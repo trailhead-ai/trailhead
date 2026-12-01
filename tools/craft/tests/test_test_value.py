@@ -2578,15 +2578,35 @@ def test_log_matrix_records_a_task_whose_only_fallback_row_belongs_to_another_ta
     assert (code, len(out.splitlines())) == (0, 1)
 
 
-@pytest.mark.parametrize("source", [tv.SOURCE_MATRIX, tv.SOURCE_REVIEWER])
-def test_log_total_counts_no_finding_for_a_rows_not_recorded_fallback_row(capsys, tmp_path, source):
+def test_log_total_counts_no_finding_for_a_rows_not_recorded_fallback_row(capsys, tmp_path):
     real = matrix_rows(capsys, "task-b", ([LG_A], "kept", "why"))
-    fallback = fallback_row(source)
-    record, review = (record_with(real, fallback), "") if source == tv.SOURCE_MATRIX else (record_with(real), fallback + "\n")
-    code, out, err = total_log(capsys, tmp_path, record, review)
+    code, out, err = total_log(capsys, tmp_path, record_with(real, fallback_row(tv.SOURCE_MATRIX)))
     total, label = out.splitlines()
     assert (code, err) == (0, "")
     assert row_cells(total)[5] == "collapsed=0 rewritten=0 kept=1 unresolved=0"
+    assert label == "label: craft/test-value=1"
+
+
+def test_log_total_refuses_a_record_that_already_holds_the_run_total_fallback_row(capsys, tmp_path):
+    fallback = "| (run total) | run total | | | | unresolved | rows not recorded (script-error) |"
+    code, out, err = total_log(capsys, tmp_path, record_with(fallback))
+    assert (code, out, reason_codes(err)) == (2, "", ["total-already-recorded"])
+
+
+@pytest.mark.parametrize(
+    ("category", "resolution", "reason", "counted"),
+    [
+        ("", "kept", "rows not recorded (x)", "kept=1 unresolved=0"),
+        ("redundant", "unresolved", "rows not recorded (x)", "kept=0 unresolved=1"),
+    ],
+    ids=["kept-row-with-fallback-reason", "unresolved-row-with-a-category-and-fallback-reason"],
+)
+def test_log_total_still_counts_a_matrix_row_that_only_borrows_the_fallback_reason(capsys, tmp_path, category, resolution, reason, counted):
+    row = f"| {LG_A} | duplicate matrix | {category} | | | {resolution} | task:task-b {reason} |"
+    code, out, err = total_log(capsys, tmp_path, record_with(row))
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    assert row_cells(total)[5] == f"collapsed=0 rewritten=0 {counted}"
     assert label == "label: craft/test-value=1"
 
 
@@ -2598,6 +2618,45 @@ def test_log_matrix_cell_scrub_never_sees_more_than_a_bounded_multiple_of_the_te
     reason = row_cells(out)[6]
     assert (code, len(reason) - len("task:t "), reason[-1]) == (0, tv.MAX_TEXT_CHARS, "…")
     assert seen and max(seen) <= 4 * tv.MAX_TEXT_CHARS
+
+
+PRETRIM_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+PRETRIM_INPUTS = {
+    "token-after-1190-spaces": " " * 1190 + PRETRIM_TOKEN,
+    "token-after-1100-spaces-and-40-pairs": " " * 1100 + "a " * 40 + PRETRIM_TOKEN,
+    "token-straddling-char-1200-of-the-collapsed-text": "password=" + "f" * 1000 + " " + "w " * 80 + PRETRIM_TOKEN,
+    "token-straddling-char-1200-of-the-raw-text": "password=" + "f" * 1000 + " " * 185 + PRETRIM_TOKEN,
+}
+
+
+@pytest.mark.parametrize("reason", PRETRIM_INPUTS.values(), ids=list(PRETRIM_INPUTS))
+def test_log_matrix_cell_never_shows_any_part_of_a_credential_the_trim_would_have_cut(capsys, reason):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", reason)], task="t")
+    cell = row_cells(out)[6]
+    assert code == 0
+    assert "ghp_" not in cell and "A1b2C3d4" not in cell
+
+
+def test_log_matrix_cell_keeps_the_leading_words_when_it_drops_a_cut_trailing_word(capsys):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", "word " * 400)], task="t")
+    cell = row_cells(out)[6]
+    assert code == 0 and cell.startswith("task:t word word") and cell.endswith("…")
+
+
+INVISIBLE_CHARS = {
+    "tags": "".join(chr(c) for c in (0xE0041, 0xE0042, 0xE007F)),
+    "arabic-letter-mark": "\N{ARABIC LETTER MARK}",
+    "mongolian-vowel-separator": "\N{MONGOLIAN VOWEL SEPARATOR}",
+    "combining-grapheme-joiner": "\N{COMBINING GRAPHEME JOINER}",
+}
+
+
+@pytest.mark.parametrize("invisible", INVISIBLE_CHARS.values(), ids=list(INVISIBLE_CHARS))
+def test_log_matrix_cell_strips_invisible_characters_so_a_credential_they_split_is_redacted(capsys, invisible):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", f"ok{invisible} done ghp_{invisible}{'a' * 36}")], task="t")
+    cell = row_cells(out)[6]
+    assert code == 0
+    assert cell == "task:t ok done [redacted]"
 
 
 def test_hostile_credential_in_a_free_text_cell_comes_out_scrubbed(hostile):
@@ -2630,6 +2689,41 @@ def test_hostile_line_start_content_stays_inside_its_one_row(hostile, lead, shap
     assert len(lines) == line_count
     assert_one_intact_row(lines[0])
     assert lines[1:] == ["label: craft/test-value=0"] * (line_count - 1)
+
+
+def _index_time(text, path, repeats=3):
+    best = float("inf")
+    for _ in range(repeats):
+        started = time.perf_counter()
+        tv._test_index(text, path)
+        tv._pattern_spans(text)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize(
+    ("unit", "path"),
+    [("#[test ", "a.rs"), ("func (", "a.go"), ("#[test]#[x]", "a.rs"), ("it.each(", "a.js")],
+    ids=["rust-attribute-never-closed", "go-receiver-never-closed", "rust-attribute-chain", "each-table-never-closed"],
+)
+def test_test_name_patterns_scale_linearly_in_the_size_of_a_file_that_never_completes_a_match(unit, path):
+    n = 1500
+    small = max(_index_time(unit * n, path), 0.003)
+    large = _index_time(unit * 4 * n, path)
+    assert large / small < 8
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "names"),
+    [
+        ("a.rs", "#[test]\n#[ignore]\nasync fn first() {}\n#[tokio::test(flavor = \"x\")]\npub fn second() {}\n", {"first", "second"}),
+        ("a.go", "func (s *S) TestRecv() {}\nfunc TestPlain() {}\n", {"TestRecv", "TestPlain"}),
+        ("a.js", "it.each([[1, 2]])('works', () => {})\n", {"works"}),
+    ],
+    ids=["rust-attribute-chain", "go-receiver", "each-table"],
+)
+def test_bounded_test_name_patterns_still_find_every_name_they_found(path, text, names):
+    assert tv._test_index(text, path).names == names
 
 
 def test_log_matrix_caps_a_reason_to_the_text_cap_exactly(capsys):

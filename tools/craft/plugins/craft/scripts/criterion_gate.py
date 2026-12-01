@@ -170,8 +170,9 @@ def _offending_spans(text: str) -> list[str]:
 # (AWS_SECRET_ACCESS_KEY, API_KEY_ID, SECRET_KEY) is far inside it.
 _CREDENTIAL_PATTERNS = [
     re.compile(
-        r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?\s{0,8}(?:=>|->)\s{0,8}"
-        r"(?:\"[^\"]*\"|'[^']*'|(?=\S{6})(?=[^\s\d]{0,63}\d)\S+)"
+        r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?"
+        r"(?:\s*=>\s*(?:\"[^\"]*\"|'[^']*'|\S+)"
+        r"|\s{0,8}->\s{0,8}(?:\"[^\"]*\"|'[^']*'|(?=\S{6})(?=[^\s\d]{0,63}\d)\S+))"
     ),
     re.compile(
         r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?\s*[=:]\s*"

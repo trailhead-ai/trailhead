@@ -1350,10 +1350,13 @@ Any non-zero exit, empty output or missing subcommand from `log` or `growth` (th
 predate them) writes the one row
 `| (run total) | run total | | | | unresolved | rows not recorded (<code>) |`, with `script-error`
 when no code was printed, in place of the rows it would have written. When `growth` or `log total`
-is what failed, the review rows `log review` already produced are still written beside that row. The
-label is then `craft/test-value=<findings count from the findings document, 0 when none>`. When the
-combined write fails, retry it once with the parent read fresh; when it fails again, write the tick
-and the label alone together with the row
+is what failed, the review rows `log review` already produced are still written beside that row.
+When `log review` is what failed, `log total` is skipped: the fallback row is then the one run-total
+row, so the record never holds two. The label is then
+`craft/test-value=<findings count from the findings document, 0 when none>` taken from the findings
+document alone, since `log total` printed no label when it was skipped. When the combined write
+fails, retry it once with the parent read fresh; when it fails again, write the tick and the label
+alone together with the row
 `| (run total) | run total | | | | unresolved | rows not recorded (write-failed) |` (the same cells
 as the fallback above, so it is not counted as a matrix finding), so the phase is never left
 unticked by its own logging (an unticked phase would dispatch the reviewer again on resume).

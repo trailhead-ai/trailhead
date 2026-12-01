@@ -235,6 +235,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
@@ -259,11 +260,11 @@ _TEST_DIRS = {"test", "tests", "__tests__"}
 _TEST_NAME_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*Test.java", "*.test.*", "*.spec.*")
 _ID_RE = re.compile(r"\A[\w.:-]{1,64}\Z")
 _SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+_FORMAT_CHARS = "".join(chr(c) for c in range(sys.maxunicode + 1) if unicodedata.category(chr(c)) == "Cf")
 _CONTROL_RE = re.compile(
-    "[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}\N{SOFT HYPHEN}"
-    "\N{ZERO WIDTH SPACE}-\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT EMBEDDING}-\N{RIGHT-TO-LEFT OVERRIDE}"
-    "\N{WORD JOINER}-\N{INVISIBLE PLUS}\N{LEFT-TO-RIGHT ISOLATE}-\N{POP DIRECTIONAL ISOLATE}"
-    "\N{ZERO WIDTH NO-BREAK SPACE}]"
+    "[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}\N{COMBINING GRAPHEME JOINER}"
+    + re.escape(_FORMAT_CHARS)
+    + "]"
 )
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$")
@@ -271,17 +272,17 @@ _REVIEW_HEADING_RE = re.compile(r"^##\s+Test-Value Review\s*$", re.IGNORECASE)
 
 _NAME_PATTERNS = (
     re.compile(r"\bdef\s+([A-Za-z_]\w*)\s*\("),
-    re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"),
+    re.compile(r"\bfunc\s+(?:\([^)]{0,512}\)\s*)?([A-Za-z_]\w*)"),
     re.compile(r"\bfn\s+([A-Za-z_]\w*)"),
     re.compile(r"\bfunction\s+([A-Za-z_$][\w$]*)"),
 )
 _TEST_FN_PREFIX_RE = re.compile(r"[Tt]est")
 _RUST_TEST_RE = re.compile(
-    r"#\[(?:\w+::)*test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"
+    r"#\[(?:\w+::){0,8}test\b[^\]]{0,512}\]\s*(?:#\[[^\]]{0,512}\]\s*){0,16}(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"
 )
 _SCOPE_RE = re.compile(r"\b(?:class|mod)\s+([A-Za-z_]\w*)")
 _CALL_NAME_RE = re.compile(
-    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w{1,20}){0,8}(?:\.each\([^)]*\))?\s*\(\s*"
+    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w{1,20}){0,8}(?:\.each\([^)]{0,512}\))?\s*\(\s*"
     r"(?:'(?P<sq>(?:[^'\\\n]|\\.){0,300})'|\"(?P<dq>(?:[^\"\\\n]|\\.){0,300})\"|`(?P<bq>(?:[^`\\\n]|\\.){0,300})`)"
 )
 _GROUP_KINDS = ("describe", "context")
@@ -1251,12 +1252,21 @@ _FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]
 
 
 def _is_fallback_row(cells: list[str]) -> bool:
-    return _FALLBACK_REASON_RE.match(cells[6]) is not None
+    return (
+        not any(cells[2:5]) and cells[5] == "unresolved" and _FALLBACK_REASON_RE.match(cells[6]) is not None
+    )
+
+
+def _scrub_window(flat: str) -> str:
+    limit = _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS
+    if len(flat) <= limit:
+        return flat
+    cut = flat.rfind(" ", 0, limit + 1)
+    return flat[:cut] if cut > 0 else flat[:limit]
 
 
 def _cell(value: str) -> str:
-    value = value[: _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS]
-    flat = scrub_credential_shaped(_CONTROL_RE.sub("", _normalize_ws(value)))
+    flat = scrub_credential_shaped(_scrub_window(_CONTROL_RE.sub("", _normalize_ws(value))))
     if len(flat) > MAX_TEXT_CHARS:
         flat = flat[: MAX_TEXT_CHARS - 1] + "…"
     return flat.replace("|", "¦").replace("`", "'")

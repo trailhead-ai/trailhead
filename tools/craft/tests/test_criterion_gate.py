@@ -619,6 +619,10 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ("config password -> hunter2 loaded", "hunter2"),
         ("API_KEY_ID => hunter2", "hunter2"),
         ("secret => 's3 cr3t pw' seen", "cr3t"),
+        ("config password => letmeinnow now", "letmeinnow"),
+        ("config password" + " " * 20 + "=> letmeinnow now", "letmeinnow"),
+        ("config password =>" + " " * 20 + "letmeinnow now", "letmeinnow"),
+        ("config password=>letmeinnow now", "letmeinnow"),
         ("map token -> abc123def456", "abc123def456"),
         ("ran --password" + "-" * 800 + " hunter2 again", "hunter2"),
         ("AWS_SECRET_ACCESS_KEY=hunter2 set", "hunter2"),
@@ -629,7 +633,8 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
     ],
     ids=[
         "url-userinfo", "json-quoted-key", "cli-flag", "prose-password-is", "quoted-spaces", "basic", "bearer-punct",
-        "fat-arrow", "thin-arrow", "fat-arrow-compound-key", "fat-arrow-quoted-value", "thin-arrow-unquoted-value-with-digit", "cli-flag-after-long-dash-run",
+        "fat-arrow", "thin-arrow", "fat-arrow-compound-key", "fat-arrow-quoted-value",
+        "fat-arrow-letters-only-value", "fat-arrow-after-wide-gap", "fat-arrow-before-wide-gap", "fat-arrow-no-spaces", "thin-arrow-unquoted-value-with-digit", "cli-flag-after-long-dash-run",
         "aws-compound-key", "key-qualifier-at-64-char-bound", "json-quoted-compound-key-spaced-value",
         "bearer-repeated-linear", "token-repeated-linear",
     ],
@@ -638,6 +643,16 @@ def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
     out = criterion_gate.scrub_credential_shaped(text)
     assert secret not in out
     assert "[redacted]" in out
+
+
+def test_a_fat_arrow_value_is_redacted_whole_with_the_text_after_it_kept():
+    assert criterion_gate.scrub_credential_shaped("config password => letmeinnow now") == "config [redacted] now"
+
+
+@pytest.mark.parametrize("gap", [0, 1, 8, 9, 40])
+def test_a_fat_arrow_never_leaves_its_value_next_to_a_partial_redaction(gap):
+    out = criterion_gate.scrub_credential_shaped("token" + " " * gap + "=>" + " " * gap + "hunter")
+    assert "hunter" not in out
 
 
 SCRUB_TIME_BOUND_SECONDS = 2.0
@@ -654,7 +669,10 @@ def _best_time(pattern, text, repeats=3):
 
 @pytest.mark.parametrize(
     "unit,tail",
-    [("token", ""), ("--token-", ""), ("token->", ""), ("token => ", ""), ("api_key", ""), ("--a", "password")],
+    [
+        ("token", ""), ("--token-", ""), ("token->", ""), ("token => ", ""), ("api_key", ""), ("--a", "password"),
+        ("token" + " " * 12 + "=>" + " " * 12, ""), ("token =>", " "),
+    ],
 )
 @pytest.mark.parametrize("which", ["arrow", "key-like", "flag"])
 def test_the_key_like_arrow_and_flag_patterns_scale_linearly_in_the_input_length(which, unit, tail):
