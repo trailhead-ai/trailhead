@@ -502,6 +502,15 @@ def _load_changed(path: str) -> set[str]:
     return set(lines)
 
 
+def _load_safe_paths(path: str, what: str) -> list[str]:
+    """The sorted paths of a changed-file list, refused as unsafe-path when any one is not safe."""
+    paths = sorted(_load_changed(path))
+    for p in paths:
+        if not _safe_path(p):
+            raise _Refusal("unsafe-path", f"unsafe path in {what}: {_clean_text(p)}")
+    return paths
+
+
 def cmd_changed_tests(args, stdin, runner) -> int:
     paths = [ln.strip() for ln in _read_stdin(stdin, "input-too-large").splitlines() if ln.strip()]
     tests = [p for p in paths if is_test_path(p)]
@@ -533,6 +542,7 @@ _MATRIX_NONE_LINES = (MATRIX_NONE_LINE, MATRIX_NONE_LINE.replace("—", "-"))
 _NODE_ID_RE = re.compile(r"\A[\w./:\[\]=@+-]{1,200}\Z")
 _MUTATION_ID_RE = re.compile(r"\AM[0-9]+\Z")
 _MATRIX_CELLS = ("x", ".")
+_SEPARATOR_CELL_RE = re.compile(r"\A:?-+:?\Z")
 
 
 def _table_cells(line: str) -> list[str] | None:
@@ -563,7 +573,7 @@ def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
     mutations = header[1:]
     if not mutations or not all(_MUTATION_ID_RE.match(m) for m in mutations) or len(set(mutations)) != len(mutations):
         raise _Refusal("malformed-matrix", "the header needs one distinct mutation id (M1, M2, ...) per column")
-    if len(separator) != len(header) or not all(re.fullmatch(r":?-+:?", c) for c in separator):
+    if len(separator) != len(header) or not all(_SEPARATOR_CELL_RE.match(c) for c in separator):
         raise _Refusal("malformed-matrix", "the second line must be the table's separator row")
     signatures: dict[str, str] = {}
     for position, row in enumerate(body, start=1):
@@ -661,10 +671,7 @@ def cmd_review_inputs(args, stdin, runner) -> int:
     for label, rev in (("base", args.base), ("head", args.head)):
         if not rev or rev.startswith("-"):
             raise _Refusal("invalid-base", f"the {label} revision must not start with '-'")
-    paths = sorted(_load_changed(args.changed))
-    for path in paths:
-        if not _safe_path(path):
-            raise _Refusal("unsafe-path", f"unsafe path in the judged files: {_clean_text(path)}")
+    paths = _load_safe_paths(args.changed, "the judged files")
     if not paths:
         raise _Refusal("empty-diff", "no judged files, so nothing to diff")
     argv = ["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color"]
@@ -829,35 +836,6 @@ class _TestIndex(NamedTuple):
     qualified: frozenset[tuple[str, ...]] | None
 
 
-def _python_tests(text: str) -> frozenset[tuple[str, ...]] | None:
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return None
-    found: set[tuple[str, ...]] = set()
-
-    def walk(body: list, scope: tuple[str, ...]) -> None:
-        for node in body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name.startswith("test"):
-                    found.add(scope + (node.name,))
-            elif isinstance(node, ast.ClassDef):
-                walk(node.body, scope + (node.name,))
-            else:
-                for field in ("body", "orelse", "finalbody"):
-                    inner = getattr(node, field, None)
-                    if isinstance(inner, list):
-                        walk(inner, scope)
-                for handler in getattr(node, "handlers", None) or []:
-                    walk(handler.body, scope)
-
-    try:
-        walk(tree.body, ())
-    except RecursionError:
-        return None
-    return frozenset(found)
-
-
 def _test_index(text: str, path: str) -> _TestIndex:
     """The test-shaped names a file defines. A Python file is read with ast, so a method keeps its
     class path; any other file, or a Python file that does not parse, is read by pattern, where a
@@ -865,8 +843,9 @@ def _test_index(text: str, path: str) -> _TestIndex:
     or a describe/it-style call names it."""
     text = text[:_MAX_INDEX_BYTES]
     if path.endswith(".py"):
-        qualified = _python_tests(text)
-        if qualified is not None:
+        spans = _python_spans(text)
+        if spans is not None:
+            qualified = frozenset(spans)
             scope = {seg for q in qualified for seg in q[:-1]}
             return _TestIndex(frozenset(q[-1] for q in qualified), frozenset(scope), qualified)
     names: set[str] = set()
@@ -875,9 +854,12 @@ def _test_index(text: str, path: str) -> _TestIndex:
         names.update(n for n in pattern.findall(text) if _TEST_FN_PREFIX_RE.match(n))
     names.update(_RUST_TEST_RE.findall(text))
     for m in _CALL_NAME_RE.finditer(text):
-        name = next(g for g in (m.group("sq"), m.group("dq"), m.group("bq")) if g is not None)
-        (scope if m.group("kind") in _GROUP_KINDS else names).add(name)
+        (scope if m.group("kind") in _GROUP_KINDS else names).add(_call_name(m))
     return _TestIndex(frozenset(names), frozenset(scope), None)
+
+
+def _call_name(m: re.Match) -> str:
+    return next(g for g in (m.group("sq"), m.group("dq"), m.group("bq")) if g is not None)
 
 
 def _names_test(index: _TestIndex, segments: list[str]) -> bool:
@@ -946,7 +928,7 @@ def _pattern_spans(text: str) -> dict[tuple[str, ...], list[_Span]]:
                 starts.append((m.start(), m.group(1)))
     for m in _CALL_NAME_RE.finditer(text):
         if m.group("kind") not in _GROUP_KINDS:
-            starts.append((m.start(), next(g for g in (m.group("sq"), m.group("dq"), m.group("bq")) if g is not None)))
+            starts.append((m.start(), _call_name(m)))
     starts.sort()
     newlines = [i for i, ch in enumerate(text) if ch == "\n"]
     last_line = text.count("\n") + 1
@@ -971,30 +953,27 @@ def _test_spans(text: str, path: str) -> dict[tuple[str, ...], list[_Span]]:
     return _pattern_spans(text)
 
 
-def _source_at(runner, repo: str, rev: str, rel: str) -> str | None:
+def _source_at(runner, repo: str, rev: str, rel: str, code: str = "git-failed") -> str | None:
     """The text of rel at rev, or None when rel does not exist there. A file that exists but cannot be
-    read is refused: a failed git show alone cannot tell the two apart."""
+    read is refused with code: a failed git show alone cannot tell the two apart."""
     what = f"{rel} at {rev}"
-    data = _git_bytes(runner, ["git", "show", f"{rev}:{rel}", "--"], repo, "git-failed", what)
+    data = _git_bytes(runner, ["git", "show", f"{rev}:{rel}", "--"], repo, code, what)
     if data is None:
-        listed = _git_bytes(
-            runner, ["git", "ls-tree", "-z", "--name-only", rev, "--", rel], repo, "git-failed", what
-        )
+        listed = _git_bytes(runner, ["git", "ls-tree", "-z", "--name-only", rev, "--", rel], repo, code, what)
         if listed is None or listed.strip(b"\0"):
-            raise _Refusal("git-failed", f"cannot read {what}")
+            raise _Refusal(code, f"cannot read {what}")
         return None
     return data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace")
 
 
-def _resolve_commit(runner, repo: str, rev: str, label: str) -> str:
+def _resolve_commit(runner, repo: str, rev: str, code: str, what: str) -> str:
+    """The full SHA of the commit rev names; refused with code when it starts with "-" or names none."""
     if not rev or rev.startswith("-"):
-        raise _Refusal(f"invalid-{label}", f"the {label} revision must not start with '-'")
-    data = _git_bytes(
-        runner, ["git", "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"], repo, f"invalid-{label}", f"the {label} revision"
-    )
+        raise _Refusal(code, f"{what} must not start with '-'")
+    data = _git_bytes(runner, ["git", "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"], repo, code, what)
     resolved = (data or b"").decode("utf-8", errors="replace").strip()
     if not _SHA_RE.match(resolved):
-        raise _Refusal(f"invalid-{label}", f"the {label} revision is not a commit in the repository")
+        raise _Refusal(code, f"{what} is not a commit in the repository")
     return resolved
 
 
@@ -1041,13 +1020,9 @@ def _touches(spans: list[_Span], hunk: _Span | None) -> bool:
 
 
 def cmd_growth(args, stdin, runner) -> int:
-    base = _resolve_commit(runner, args.repo, args.base, "base")
-    head = _resolve_commit(runner, args.repo, args.head, "head")
-    paths = sorted(_load_changed(args.changed))
-    for path in paths:
-        if not _safe_path(path):
-            raise _Refusal("unsafe-path", f"unsafe path in the changed files: {_clean_text(path)}")
-    paths = [p for p in paths if is_test_path(p)]
+    base = _resolve_commit(runner, args.repo, args.base, "invalid-base", "the base revision")
+    head = _resolve_commit(runner, args.repo, args.head, "invalid-head", "the head revision")
+    paths = [p for p in _load_safe_paths(args.changed, "the changed files") if is_test_path(p)]
     renames = _renames(runner, args.repo, base, head) if paths else {}
     added = extended = 0
     for path in paths:
@@ -1150,18 +1125,9 @@ def _judge(finding, res, ctx) -> str | None:
 
 
 def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
-    """The test names of rel at rev, or None when rel does not exist there. A file that exists but
-    cannot be read is refused: a failed git show alone cannot tell the two apart."""
-    what = f"{rel} at {rev}"
-    data = _git_bytes(runner, ["git", "show", f"{rev}:{rel}", "--"], repo, "pre-resolution-read-failed", what)
-    if data is None:
-        listed = _git_bytes(
-            runner, ["git", "ls-tree", "-z", "--name-only", rev, "--", rel], repo, "pre-resolution-read-failed", what
-        )
-        if listed is None or listed.strip(b"\0"):
-            raise _Refusal("pre-resolution-read-failed", f"cannot read {what}")
-        return None
-    return _test_index(data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace"), rel).names
+    """The test names of rel at rev, or None when rel does not exist there."""
+    text = _source_at(runner, repo, rev, rel, "pre-resolution-read-failed")
+    return None if text is None else _test_index(text, rel).names
 
 
 def _resolution_damage(args, runner, findings):
@@ -1214,20 +1180,6 @@ def _lost_owners(findings, by_id, codes, lost) -> dict[str, str]:
     return owners
 
 
-def _resolve_pre_resolution(args, runner) -> str:
-    data = _git_bytes(
-        runner,
-        ["git", "rev-parse", "--verify", "--end-of-options", f"{args.pre_resolution}^{{commit}}"],
-        args.repo,
-        "pre-resolution-read-failed",
-        "the pre-resolution commit",
-    )
-    resolved = (data or b"").decode("utf-8", errors="replace").strip()
-    if not _SHA_RE.match(resolved):
-        raise _Refusal("pre-resolution-read-failed", f"{args.pre_resolution} is not a commit in the repository")
-    return resolved
-
-
 def _allowed_cover_paths(findings, by_id, codes) -> set[str]:
     paths: set[str] = set()
     for f in findings:
@@ -1245,7 +1197,9 @@ def cmd_resolutions(args, stdin, runner) -> int:
         raise _Refusal("invalid-pre-resolution", "the pre-resolution SHA must be 40 lowercase hex digits")
     findings = _load_findings_file(args.findings)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
-    args.pre_resolution = _resolve_pre_resolution(args, runner)
+    args.pre_resolution = _resolve_commit(
+        runner, args.repo, args.pre_resolution, "pre-resolution-read-failed", "the pre-resolution commit"
+    )
     ctx = {"repo": Path(args.repo)}
     lost, ctx["counts"], changed = _resolution_damage(args, runner, findings)
     codes = {f["id"]: _judge(f, by_id.get(f["id"]), ctx) for f in findings}
@@ -1290,7 +1244,6 @@ LOG_STATES = ("ran", "found-nothing", "did-not-run", "off", "rolled-back")
 _TASK_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,199}\Z")
 _REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
 _GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
-_SEPARATOR_CELL_RE = re.compile(r"\A:?-+:?\Z")
 
 
 def _cell(value: str) -> str:
@@ -1327,8 +1280,7 @@ def _section_rows(record: str) -> list[list[str]]:
 
 
 def _log_header(args, stdin) -> list[str]:
-    heading = [FINDINGS_HEADING, "", _row(*FINDINGS_COLUMNS), _row(*["---"] * len(FINDINGS_COLUMNS))]
-    return heading
+    return [FINDINGS_HEADING, "", _row(*FINDINGS_COLUMNS), _row(*["---"] * len(FINDINGS_COLUMNS))]
 
 
 def _log_matrix(args, stdin) -> list[str]:
@@ -1436,7 +1388,6 @@ def cmd_log(args, stdin, runner) -> int:
     return 0
 
 
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="test_value.py")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -1449,18 +1400,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
     sub.add_parser("matrix").set_defaults(fn=cmd_matrix)
-    p = sub.add_parser("review-inputs")
-    p.add_argument("--base", required=True)
-    p.add_argument("--head", required=True)
-    p.add_argument("--changed", required=True)
-    p.add_argument("--out", required=True)
-    p.add_argument("--repo", default=".")
-    p.set_defaults(fn=cmd_review_inputs)
-    p = sub.add_parser("growth")
-    for flag in ("--base", "--head", "--changed"):
-        p.add_argument(flag, required=True)
-    p.add_argument("--repo", default=".")
-    p.set_defaults(fn=cmd_growth)
+    for name, fn, extra in (("review-inputs", cmd_review_inputs, ("--out",)), ("growth", cmd_growth, ())):
+        p = sub.add_parser(name)
+        for flag in ("--base", "--head", "--changed", *extra):
+            p.add_argument(flag, required=True)
+        p.add_argument("--repo", default=".")
+        p.set_defaults(fn=fn)
     p = sub.add_parser("advisory")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--findings")

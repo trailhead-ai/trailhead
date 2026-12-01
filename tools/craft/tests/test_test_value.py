@@ -2238,41 +2238,13 @@ def test_growth_counts_a_new_parametrised_row_as_extended_and_an_untouched_sibli
     assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
 
 
-def test_growth_counts_a_deleted_body_line_as_extending_that_test_only(capsys, tmp_path, hermetic_git_env):
-    path = "tests/test_growth.py"
-    base_src = PY_GROWTH_BASE.replace("def test_sibling():\n    assert True\n", "def test_sibling():\n    x = 1\n    assert x\n")
-    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace("    x = 1\n", "")})
-    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
-
-
 def test_growth_prints_zero_for_both_when_no_test_file_changed(capsys, tmp_path, hermetic_git_env):
     path = "tests/test_growth.py"
     _, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
     assert growth(capsys, tmp_path, base, head, []) == (0, "added: 0\nextended: 0\n", "")
 
 
-def test_growth_counts_a_renamed_test_as_added(capsys, tmp_path, hermetic_git_env):
-    path = "tests/test_growth.py"
-    _, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE.replace("test_sibling", "test_renamed")})
-    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 1\nextended: 0\n", "")
-
-
-MOVE_BASE = "".join(f"def test_case_{i}():\n    assert {i} == {i}\n\n" for i in range(6))
-
-
-def test_growth_counts_neither_for_a_file_that_only_moved(capsys, tmp_path, hermetic_git_env):
-    old, new = "tests/test_old.py", "tests/unit/test_new.py"
-    _, base, head = grown(tmp_path, {old: MOVE_BASE}, {}, move=[(old, new)])
-    assert growth(capsys, tmp_path, base, head, [new]) == (0, "added: 0\nextended: 0\n", "")
-
-
-def test_growth_counts_the_one_edited_test_of_a_moved_file_as_extended(capsys, tmp_path, hermetic_git_env):
-    old, new = "tests/test_old.py", "tests/unit/test_new.py"
-    edited = MOVE_BASE.replace("assert 3 == 3", "assert 3 == 3\n    assert True")
-    _, base, head = grown(tmp_path, {old: MOVE_BASE}, {new: edited}, move=[(old, new)])
-    assert growth(capsys, tmp_path, base, head, [new]) == (0, "added: 0\nextended: 1\n", "")
-
-
+TWO_LINE_SIBLING = PY_GROWTH_BASE.replace("def test_sibling():\n    assert True\n", "def test_sibling():\n    x = 1\n    assert x\n")
 GO_SPAN_BASE = (
     "package p\n\nfunc TestA(t *testing.T) {\n\ta := 1\n}\n\n"
     "func TestB(t *testing.T) {\n\tb := 2\n}\n\nfunc TestC(t *testing.T) {\n\tc := 3\n}\n"
@@ -2285,18 +2257,40 @@ RS_SPAN_BASE = (
 
 
 @pytest.mark.parametrize(
-    "path,base_src,old_line,new_line",
+    "path,base_src,old_text,new_text,expected",
     [
-        ("pkg/span_test.go", GO_SPAN_BASE, "b := 2", "b := 22"),
-        ("tests/span.rs", RS_SPAN_BASE, "let b = 2;", "let b = 22;"),
+        ("tests/test_growth.py", TWO_LINE_SIBLING, "    x = 1\n", "", "added: 0\nextended: 1\n"),
+        ("tests/test_growth.py", PY_GROWTH_BASE, "test_sibling", "test_renamed", "added: 1\nextended: 0\n"),
+        ("pkg/span_test.go", GO_SPAN_BASE, "b := 2", "b := 22", "added: 0\nextended: 1\n"),
+        ("tests/span.rs", RS_SPAN_BASE, "let b = 2;", "let b = 22;", "added: 0\nextended: 1\n"),
     ],
-    ids=["go", "rust"],
+    ids=[
+        "deleted-body-line-extends-that-test-only",
+        "renamed-test-is-added",
+        "go-extends-only-the-test-whose-span-holds-the-hunk",
+        "rust-extends-only-the-test-whose-span-holds-the-hunk",
+    ],
 )
-def test_growth_extends_only_the_test_whose_span_holds_the_hunk_in_go_and_rust(
-    capsys, tmp_path, hermetic_git_env, path, base_src, old_line, new_line
-):
-    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_line, new_line)})
-    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
+def test_growth_counts_an_edit_to_one_test_file(capsys, tmp_path, hermetic_git_env, path, base_src, old_text, new_text, expected):
+    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_text, new_text)})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, expected, "")
+
+
+MOVE_BASE = "".join(f"def test_case_{i}():\n    assert {i} == {i}\n\n" for i in range(6))
+
+
+@pytest.mark.parametrize(
+    "edited,expected",
+    [
+        (None, "added: 0\nextended: 0\n"),
+        (MOVE_BASE.replace("assert 3 == 3", "assert 3 == 3\n    assert True"), "added: 0\nextended: 1\n"),
+    ],
+    ids=["only-moved-counts-neither", "one-edited-test-of-a-moved-file-is-extended"],
+)
+def test_growth_follows_a_moved_test_file(capsys, tmp_path, hermetic_git_env, edited, expected):
+    old, new = "tests/test_old.py", "tests/unit/test_new.py"
+    _, base, head = grown(tmp_path, {old: MOVE_BASE}, {new: edited} if edited else {}, move=[(old, new)])
+    assert growth(capsys, tmp_path, base, head, [new]) == (0, expected, "")
 
 
 @pytest.mark.parametrize("bad_base", ["f" * 40, "--output=x", "no-such-ref"])
@@ -2536,16 +2530,17 @@ def test_log_matrix_prints_nothing_when_the_record_already_holds_that_tasks_rows
     assert (code, out, err.strip()) == (0, "", "rows: already recorded")
 
 
-def test_log_matrix_records_a_task_whose_name_only_prefixes_a_recorded_one(capsys, tmp_path):
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        record_with("| " + LG_A + " | duplicate matrix |  |  |  | kept | task:task-a-long r |"),
+        "## Notes\n| " + LG_A + " | duplicate matrix |  |  |  | kept | task:task-a |\n\n" + record_with(""),
+    ],
+    ids=["another-task-whose-name-it-prefixes", "its-own-row-outside-the-findings-section"],
+)
+def test_log_matrix_records_a_task_whose_rows_the_findings_section_does_not_hold(capsys, tmp_path, recorded):
     record = tmp_path / "record.md"
-    record.write_text(record_with(matrix_rows(capsys, "task-a-long", ([LG_A], "kept", "r"))))
-    code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
-    assert (code, len(out.splitlines())) == (0, 1)
-
-
-def test_log_matrix_ignores_that_task_name_appearing_outside_the_findings_section(capsys, tmp_path):
-    record = tmp_path / "record.md"
-    record.write_text("## Notes\n| " + LG_A + " | duplicate matrix |  |  |  | kept | task:task-a |\n\n" + record_with(""))
+    record.write_text(recorded)
     code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
     assert (code, len(out.splitlines())) == (0, 1)
 
