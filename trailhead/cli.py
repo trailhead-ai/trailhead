@@ -34,6 +34,8 @@ from trailhead.install_config import ConfigResolveError
 from trailhead.launch_profile import (
     BROKER_SCOPE,
     BROKER_SERVER,
+    BUILD_PROFILE,
+    BUILD_ROLE,
     DRIVE_GROUPS_OUTPUT_KEYS,
     HUB_PROFILE,
     RITUAL_PROFILE,
@@ -60,7 +62,15 @@ from trailhead.paths import PathResolutionError
 from trailhead.ranger import read_outcome
 from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, HubConfig, HubConfigError, read_hub_config
 from trailhead.ranger.drive_groups import DriveGroupsError, drive_groups
-from trailhead.ranger.forge_identity import ForgeIdentityError, bot_runner
+from trailhead.ranger.forge_identity import (
+    AMBIENT_GH_TOKEN_VARS,
+    GH_HOSTS_FILE,
+    ForgeIdentityError,
+    bot_runner,
+    gh_hosts_yml,
+    read_forge_identity,
+    session_forge_env,
+)
 from trailhead.vcs.github import ForgeReadError, forge_rules, pr_state
 from trailhead.uninstall import run_uninstall
 from trailhead.update import (
@@ -91,6 +101,7 @@ _TRAILHEAD_ERRORS = (
     HubConfigError,
     LaunchProfileError,
     DriveGroupsError,
+    ForgeIdentityError,
 )
 
 _CURATED_HELP = """\
@@ -269,19 +280,19 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     if not args.json:
         print("trailhead: session-start prints JSON; pass --json", file=sys.stderr)
         return 1
-    ritual = args.role == RITUAL_ROLE
+    ritual = args.role in (RITUAL_ROLE, BUILD_ROLE)
     if args.setup_sandbox_only:
-        return _session_start_setup_sandbox_only(args, ritual)
+        return _session_start_setup_sandbox_only(args, args.role == RITUAL_ROLE)
     if ritual and args.broker_session is not None:
         print(
-            "trailhead: --broker-session is not accepted for the ritual role; "
-            "a ritual session has no broker",
+            f"trailhead: --broker-session is not accepted for the {args.role} role; "
+            f"a {args.role} session has no broker",
             file=sys.stderr,
         )
         return 1
     if ritual != (args.workspace is not None):
         print(
-            "trailhead: --workspace is required for the ritual role and refused for the hub"
+            f"trailhead: --workspace is required for the {args.role} role and refused for the hub"
             if ritual
             else "trailhead: --workspace belongs to the ritual role; a hub starts in its own home",
             file=sys.stderr,
@@ -289,7 +300,7 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         return 1
     if ritual != (args.session is not None):
         print(
-            "trailhead: --session is required for the ritual role and refused for the hub"
+            f"trailhead: --session is required for the {args.role} role and refused for the hub"
             if ritual
             else "trailhead: --session belongs to the ritual role; a hub names its session with --broker-session",
             file=sys.stderr,
@@ -305,9 +316,11 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     launch = broker_launch(args.broker_session, env=env) if args.broker_session is not None else None
     session_dir = broker_mcp_config_path(args.session, env=env).parent if ritual else None
     config = read_hub_config(args.account, env=env)
+    identity = read_forge_identity(args.account, env=env) if args.role == BUILD_ROLE else None
     if ritual:
         profile = resolve_profile(
-            RITUAL_PROFILE, args.account, env=env, workspace=args.workspace, vault=args.vault
+            RITUAL_PROFILE if args.role == RITUAL_ROLE else BUILD_PROFILE,
+            args.account, env=env, workspace=args.workspace, vault=args.vault,
         )
         directory = profile.paths[ROLE_WORKSPACE]
     else:
@@ -347,6 +360,10 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         "directory": str(directory),
     }
     files = [{"path": f.path, "content": f.content, "mode": f.mode} for f in start.files]
+    if identity is not None:
+        output["env_set"] = {**start.env_set, **session_forge_env(session_dir)}
+        output["env_unset"] = [*start.env_unset, *AMBIENT_GH_TOKEN_VARS]
+        files.append({"path": str(session_dir / GH_HOSTS_FILE), "content": gh_hosts_yml(identity), "mode": "0600"})
     if ritual:
         output["files"] = files
         output["setup_sandbox"] = start.setup_sandbox
@@ -677,9 +694,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "session-start",
         help="Print the argv and env to start a confined session for a role (never execs).",
     )
-    session_p.add_argument("--role", required=True, choices=["hub", RITUAL_ROLE], help="Role to start.")
     session_p.add_argument(
-        "--workspace", metavar="W", default=None, help="Camp workspace directory (ritual role only)."
+        "--role",
+        required=True,
+        choices=["hub", RITUAL_ROLE, BUILD_ROLE],
+        help="Role to start; build is the ritual plus git write access in each member and the bot's forge identity.",
+    )
+    session_p.add_argument(
+        "--workspace", metavar="W", default=None, help="Camp workspace directory (ritual and build roles only)."
     )
     session_p.add_argument("--account", required=True, help="Account short name.")
     session_p.add_argument("--prompt-file", metavar="P", default=None, help="File holding the first prompt.")

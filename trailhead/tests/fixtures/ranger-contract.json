@@ -18,6 +18,8 @@
   "drive_tool": "drive_spec",
   "release_tool": "release_drive",
   "ritual_role": "ritual",
+  "build_role": "build",
+  "build_network_hosts": ["github.com", "api.github.com"],
   "sessions_tmux_socket": "outpost-sessions",
   "ritual_session_pattern": "ritual-<hex>",
   "task_wrapper_env": "CAMP_TASK_WRAPPER",
@@ -33,7 +35,8 @@
     "ritual_vault_flag": "--vault",
     "prompts": {
       "slice": "/craft:slice spec/<spec> --unattended",
-      "plan": "/craft:plan task/<parent> --unattended"
+      "plan": "/craft:plan task/<parent> --unattended",
+      "execute": "/craft:execute task/<parent> --unattended --then-pr"
     },
     "reason_codes": {
       "no-outcome": "Read the session's captured output; the ritual ended without printing an outcome line, so release the drive and re-drive.",

@@ -29,10 +29,11 @@ from trailhead.vcs import runner as rp
 FORGE_IDENTITY_DIR = "forge-identity"
 IDENTITY_FILE = "identity.json"
 GH_HOST = "github.com"
+GH_HOSTS_FILE = "hosts.yml"
 
 _LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]+")
-_AMBIENT_GH_TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+AMBIENT_GH_TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 
 
 class ForgeIdentityError(Exception):
@@ -137,17 +138,42 @@ def read_forge_identity(
     return ForgeIdentity(login=data["login"], token=data["token"])
 
 
+def gh_hosts_yml(identity: ForgeIdentity) -> str:
+    """The ``hosts.yml`` text that authenticates gh as *identity* on github.com."""
+    return (
+        f'{GH_HOST}:\n    user: "{identity.login}"\n    oauth_token: "{identity.token}"\n'
+        "    git_protocol: https\n"
+    )
+
+
 def write_gh_config(directory: Path, identity: ForgeIdentity) -> Path:
     """Write the gh config that authenticates as *identity* into *directory* (0600 hosts.yml)."""
-    hosts = directory / "hosts.yml"
+    hosts = directory / GH_HOSTS_FILE
     fd = os.open(hosts, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as handle:
-        handle.write(
-            f'{GH_HOST}:\n    user: "{identity.login}"\n    oauth_token: "{identity.token}"\n'
-            "    git_protocol: https\n"
-        )
+        handle.write(gh_hosts_yml(identity))
     hosts.chmod(0o600)
     return hosts
+
+
+def session_forge_env(config_dir: Path) -> dict[str, str]:
+    """The environment that points gh at *config_dir* and git's credentials at gh; no secret in it.
+
+    git reads ``GIT_CONFIG_*``: an empty ``credential.helper`` first, so a helper the account's own git
+    config names cannot answer before gh does, then gh for github.com alone.
+    """
+    return {
+        "GH_CONFIG_DIR": str(config_dir),
+        "GH_TELEMETRY": "false",
+        "GH_NO_UPDATE_NOTIFIER": "1",
+        "GH_PROMPT_DISABLED": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "credential.helper",
+        "GIT_CONFIG_VALUE_0": "",
+        "GIT_CONFIG_KEY_1": f"credential.https://{GH_HOST}.helper",
+        "GIT_CONFIG_VALUE_1": "!gh auth git-credential",
+    }
 
 
 @contextmanager
@@ -156,7 +182,7 @@ def bot_runner(
 ) -> Iterator[tuple[rp.Runner, ForgeIdentity]]:
     """A runner whose every call authenticates as *account*'s bot, through a private gh config."""
     identity = read_forge_identity(account, env=env)
-    base = {k: v for k, v in env.items() if k not in _AMBIENT_GH_TOKEN_VARS}
+    base = {k: v for k, v in env.items() if k not in AMBIENT_GH_TOKEN_VARS}
     inner = runner if runner is not None else rp._default_runner
     with tempfile.TemporaryDirectory(prefix="trailhead-gh-") as config_dir:
         write_gh_config(Path(config_dir), identity)

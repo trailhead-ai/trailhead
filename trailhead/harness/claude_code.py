@@ -115,7 +115,13 @@ from trailhead.harness.base import (
     SessionTranscript,
 )
 from trailhead.paths import state_dir as _state_dir
-from trailhead.launch_profile import BROKER_SERVER, ROLE_OTHER_ACCOUNT_CONFIGS, ROLE_WORKSPACE
+from trailhead.launch_profile import (
+    BROKER_SERVER,
+    ROLE_OTHER_ACCOUNT_CONFIGS,
+    ROLE_WORKSPACE,
+    common_dir_of,
+    git_dir_of,
+)
 from trailhead.launch_profile import scratch_dirs as _scratch_dirs
 
 if TYPE_CHECKING:
@@ -1486,47 +1492,6 @@ def _refuse_helper_code_under_write_roots(
 
 _GIT_ADMIN_NAMES = ("config", "hooks", "info")
 _GIT_SCAN_DEPTH = 3
-_GITDIR_POINTER_LIMIT = 4096
-
-
-def _gitdir_of(dot_git: Path) -> Path | None:
-    """The git directory a vault's ``.git`` entry stands for, or ``None``.
-
-    A directory is itself the git directory; a symlink resolves to its target; a file is
-    a ``gitdir: <path>`` pointer (relative paths resolve against the file's directory).
-    Anything else, including a pointer that does not parse, is not a repository.
-    """
-    if dot_git.is_symlink():
-        resolved = Path(os.path.realpath(dot_git))
-        return resolved if resolved.is_dir() else None
-    if dot_git.is_dir():
-        return dot_git
-    if not dot_git.is_file():
-        return None
-    try:
-        with dot_git.open("rb") as f:
-            line = f.read(_GITDIR_POINTER_LIMIT).decode("utf-8", "replace").splitlines()
-    except OSError:
-        return None
-    if not line or not line[0].startswith("gitdir:"):
-        return None
-    target = line[0][len("gitdir:"):].strip()
-    if not target:
-        return None
-    resolved = Path(os.path.realpath(dot_git.parent / target))
-    return resolved if resolved.is_dir() else None
-
-
-def _common_dir_of(git_dir: Path) -> Path | None:
-    pointer = git_dir / "commondir"
-    try:
-        target = pointer.read_text().strip()
-    except OSError:
-        return None
-    if not target:
-        return None
-    resolved = Path(os.path.realpath(git_dir / target))
-    return resolved if resolved.is_dir() else None
 
 
 def _git_admin_denials(guarded: list[Path], writable: list[Path]) -> list[str]:
@@ -1560,12 +1525,12 @@ def _git_admin_denials(guarded: list[Path], writable: list[Path]) -> list[str]:
             here = Path(current)
             depth = len(here.relative_to(root).parts)
             dot_git = here / ".git"
-            git_dir = _gitdir_of(dot_git) if os.path.lexists(dot_git) else None
+            git_dir = git_dir_of(dot_git) if os.path.lexists(dot_git) else None
             if git_dir is not None:
                 if git_dir != dot_git:
                     add(dot_git)
                 add_admin(git_dir)
-                common = _common_dir_of(git_dir)
+                common = common_dir_of(git_dir)
                 if common is not None:
                     add_admin(common)
             dirnames[:] = [] if depth >= _GIT_SCAN_DEPTH else [d for d in dirnames if d != ".git"]
@@ -2591,6 +2556,10 @@ class ClaudeCodeHarness(Harness):
         (``mcp__<server>__<tool>``) so ``dontAsk`` does not refuse them. A profile naming
         the server without a *broker* is refused.
 
+        A profile with ``session_dir_readable`` adds the session directory to
+        ``sandbox.filesystem.allowRead``, which re-allows it inside the read denial of Outpost's state
+        directory, so a tool run in the sandbox (gh) can read the config the launch placed there.
+
         Network narrowing: ``sandbox.network.deniedDomains`` accumulates across settings
         scopes and narrows an allow-list, so every user-level allowed domain the profile
         neither names nor covers a named host with is denied. A user wildcard that covers
@@ -2727,6 +2696,10 @@ class ClaudeCodeHarness(Harness):
             deny = settings["permissions"]["deny"]
             for p in deny_write:
                 deny += [rule for rule in (f"Edit(/{p})", f"Edit(/{p}/**)") if rule not in deny]
+        if profile.profile.session_dir_readable:
+            if session_dir is None:
+                raise HarnessError("a profile that reads its session directory needs the session directory")
+            settings["sandbox"]["filesystem"]["allowRead"] = [os.path.realpath(session_dir)]
         network: dict = {}
         if hosts:
             network["allowedDomains"] = list(hosts)

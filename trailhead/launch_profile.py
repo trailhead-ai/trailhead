@@ -48,6 +48,22 @@ which holds every workspace's activation queue. Each holds every workspace of th
 a session that may write one may write a sibling's lock or queue; another group's are
 never named.
 
+``member-git-writes`` and ``member-git-admin`` are set roles derived from the workspace, read from disk
+when the profile resolves. A member whose ``.git`` is a pointer to a linked worktree's git directory
+contributes, as writable, that git directory (``<common>/worktrees/<slug>``, not its siblings) and the
+common directory's ``objects``, ``refs`` and ``logs``: enough to stage, commit, switch branches, fetch and
+push a named branch, and no more (``git push -u``, ``gc`` and deleting a packed branch need the common
+directory's config or packed-refs and are refused). As write-denied it contributes the common directory's
+``config``, ``hooks`` and ``info`` and the worktree git directory's ``commondir``, ``gitdir`` and
+``config.worktree``: a planted config, hook or repointed ``commondir`` would later run unsandboxed in whatever
+tool next touches the repository. A member created after launch, or whose ``.git`` is a directory (already
+inside the workspace and write-denied by ``workspace-guards``), is not named. These roles lie outside camp's
+state folder, so ``session_write_roots`` does not list them: they sit under a source repository's ``.git``,
+which never holds a helper's code.
+
+``session_dir_readable`` lets the session read its own session directory although Outpost's whole state directory
+is read-denied: the build role's gh config lives there.
+
 ``readable_roles`` names directories the session may read although they lie outside its
 write roots; the harness grants read access and no write there.
 
@@ -61,7 +77,7 @@ import re
 import shlex
 import tempfile
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from trailhead.paths import cache_dir, cache_home, config_dir, state_dir
@@ -81,7 +97,10 @@ ROLE_WORKSPACE_GUARDS = "workspace-guards"
 ROLE_UNNAMED_VAULTS = "unnamed-vaults"
 ROLE_CAMP_LOCKS = "camp-locks"
 ROLE_INJECT_QUEUES = "inject-queues"
+ROLE_MEMBER_GIT_WRITES = "member-git-writes"
+ROLE_MEMBER_GIT_ADMIN = "member-git-admin"
 _WORKSPACE_DERIVED_ROLES = (ROLE_CAMP_LOCKS, ROLE_INJECT_QUEUES)
+_MEMBER_GIT_ROLES = (ROLE_MEMBER_GIT_WRITES, ROLE_MEMBER_GIT_ADMIN)
 
 #: Credential stores under the account's home that a session may neither read nor send to an
 #: allowed domain, named relative to the home. ``~/.npmrc`` is deliberately absent: installs
@@ -103,6 +122,8 @@ CREDENTIAL_DIRS = (
 #: (whose target's config can run commands unsandboxed), harness settings and MCP servers.
 MEMBER_GUARDED_NAMES = (".git", ".claude", ".mcp.json")
 
+_GITDIR_POINTER_LIMIT = 4096
+
 _ACCOUNT_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 BROKER_SESSION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
@@ -113,6 +134,8 @@ DRIVE_TOOL = "drive_spec"
 RELEASE_TOOL = "release_drive"
 BROKER_TOOLS = ("timeline_since", DRIVE_TOOL, RELEASE_TOOL)
 RITUAL_ROLE = "ritual"
+BUILD_ROLE = "build"
+GITHUB_HOSTS = ("github.com", "api.github.com")
 SESSIONS_SOCKET = "outpost-sessions"
 RITUAL_SESSION_PATTERN = "ritual-<hex>"
 TASK_WRAPPER_ENV = "CAMP_TASK_WRAPPER"
@@ -363,6 +386,47 @@ def validate_vault(
     return real
 
 
+def git_dir_of(dot_git: Path) -> Path | None:
+    """The git directory a ``.git`` entry stands for, or ``None``.
+
+    A directory is itself the git directory; a symlink resolves to its target; a file is
+    a ``gitdir: <path>`` pointer (relative paths resolve against the file's directory).
+    Anything else, including a pointer that does not parse, is not a repository.
+    """
+    if dot_git.is_symlink():
+        resolved = Path(os.path.realpath(dot_git))
+        return resolved if resolved.is_dir() else None
+    if dot_git.is_dir():
+        return dot_git
+    if not dot_git.is_file():
+        return None
+    try:
+        with dot_git.open("rb") as f:
+            line = f.read(_GITDIR_POINTER_LIMIT).decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    if not line or not line[0].startswith("gitdir:"):
+        return None
+    target = line[0][len("gitdir:"):].strip()
+    if not target:
+        return None
+    resolved = Path(os.path.realpath(dot_git.parent / target))
+    return resolved if resolved.is_dir() else None
+
+
+def common_dir_of(git_dir: Path) -> Path | None:
+    """The common directory of a linked worktree's git directory, or ``None`` for any other."""
+    pointer = git_dir / "commondir"
+    try:
+        target = pointer.read_text().strip()
+    except OSError:
+        return None
+    if not target:
+        return None
+    resolved = Path(os.path.realpath(git_dir / target))
+    return resolved if resolved.is_dir() else None
+
+
 def _unnamed_vaults(vault: Path, env, platform) -> tuple[Path, ...]:
     root = _vaults_root(env, platform)
     if not root.is_dir():
@@ -464,6 +528,37 @@ def _workspace_guards(workspace: Path) -> tuple[Path, ...]:
     return tuple(guarded)
 
 
+def _member_worktrees(workspace: Path) -> tuple[tuple[Path, Path], ...]:
+    """``(git directory, common directory)`` of each member whose ``.git`` points at a linked worktree."""
+    found = []
+    for member in sorted(p for p in workspace.iterdir() if p.is_dir()):
+        dot_git = member / ".git"
+        if dot_git.is_symlink() or not dot_git.is_file():
+            continue
+        git_dir = git_dir_of(dot_git)
+        common = common_dir_of(git_dir) if git_dir is not None else None
+        if git_dir is not None and common is not None:
+            found.append((git_dir, common))
+    return tuple(found)
+
+
+def _member_git_writes(workspace: Path) -> tuple[Path, ...]:
+    paths = []
+    for git_dir, common in _member_worktrees(workspace):
+        paths += [git_dir, *(common / name for name in ("objects", "refs", "logs"))]
+    return tuple(dict.fromkeys(paths))
+
+
+def _member_git_admin(workspace: Path) -> tuple[Path, ...]:
+    paths = []
+    for git_dir, common in _member_worktrees(workspace):
+        paths += [*(common / name for name in ("config", "hooks", "info"))]
+        paths += [git_dir / name for name in ("commondir", "gitdir", "config.worktree")]
+    return tuple(dict.fromkeys(paths))
+
+
+_MEMBER_GIT_RESOLVERS = {ROLE_MEMBER_GIT_WRITES: _member_git_writes, ROLE_MEMBER_GIT_ADMIN: _member_git_admin}
+
 _ROLE_SET_RESOLVERS = {
     ROLE_CREDENTIAL_DIRS: _credential_dirs,
     ROLE_OTHER_HUB_HOMES: lambda a, e, p: tuple(
@@ -494,6 +589,7 @@ class LaunchProfile:
     readable_roles: tuple[str, ...] = ()
     user_granted_roles: tuple[str, ...] = ()
     network_allowed_hosts: tuple[str, ...] = ()
+    session_dir_readable: bool = False
     mcp_servers: tuple[str, ...] = ()
     # Plugin skills the session may not invoke, by their qualified names (``plugin:skill``).
     denied_skills: tuple[str, ...] = ()
@@ -509,7 +605,7 @@ class LaunchProfile:
     def __post_init__(self) -> None:
         known = (
             *_ROLE_RESOLVERS, *_ROLE_SET_RESOLVERS, ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, ROLE_UNNAMED_VAULTS,
-            *_WORKSPACE_DERIVED_ROLES,
+            *_WORKSPACE_DERIVED_ROLES, *_MEMBER_GIT_ROLES,
         )
         for role in (
             *self.writable_roles,
@@ -532,7 +628,7 @@ class ResolvedProfile:
 
     @property
     def writable(self) -> tuple[Path, ...]:
-        return tuple(self.paths[r] for r in self.profile.writable_roles)
+        return self._paths_of(self.profile.writable_roles)
 
     @property
     def user_granted(self) -> tuple[Path, ...]:
@@ -612,6 +708,15 @@ RITUAL_PROFILE = LaunchProfile(
 )
 
 
+BUILD_PROFILE = replace(
+    RITUAL_PROFILE,
+    writable_roles=(*RITUAL_PROFILE.writable_roles, ROLE_MEMBER_GIT_WRITES),
+    write_denied_roles=(*RITUAL_PROFILE.write_denied_roles, ROLE_MEMBER_GIT_ADMIN),
+    network_allowed_hosts=GITHUB_HOSTS,
+    session_dir_readable=True,
+)
+
+
 def scratch_dirs() -> set[Path]:
     """System temp, symlink-free: ``/tmp``, ``/private/tmp`` and the platform temp dir."""
     return {Path(os.path.realpath(p)) for p in ("/tmp", "/private/tmp", tempfile.gettempdir())}
@@ -667,7 +772,9 @@ def resolve_profile(
             *profile.user_granted_roles,
         )
     )
-    wants_workspace = any(r in roles for r in (ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, *_WORKSPACE_DERIVED_ROLES))
+    wants_workspace = any(
+        r in roles for r in (ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, *_WORKSPACE_DERIVED_ROLES, *_MEMBER_GIT_ROLES)
+    )
     if without_workspace and workspace is not None:
         raise WorkspaceError("without_workspace and a workspace were both given")
     if wants_workspace and workspace is None and not without_workspace:
@@ -700,6 +807,10 @@ def resolve_profile(
             if without_workspace:
                 continue
             path_sets[role] = _workspace_guards(validate_workspace(workspace, env=env, platform=platform))
+        elif role in _MEMBER_GIT_ROLES:
+            if without_workspace:
+                continue
+            path_sets[role] = _MEMBER_GIT_RESOLVERS[role](validate_workspace(workspace, env=env, platform=platform))
         elif role in _ROLE_SET_RESOLVERS:
             path_sets[role] = _ROLE_SET_RESOLVERS[role](account, env, platform)
         else:
