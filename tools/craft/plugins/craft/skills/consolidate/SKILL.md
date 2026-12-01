@@ -169,14 +169,28 @@ the pass. Use the printed line, unchanged, as `<query>` below.
 from two repos would carry no one repo label for the load to filter on. The script refuses `test-value`
 without `--repo` (`repo-required`), so a cross-repo merge cannot be issued. Before the first pass, list the
 repo labels that hold test-value lessons, once, so the operator can choose the repo for this pass and see
-which remain:
+which remain. A search hit carries no labels (its keys are `id`, `kind`, `shared`, `snippet`, `status`,
+`title`, `vault`), so the list is a walk of the whole set followed by one read per hit:
 
 ```bash
-lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 50
+lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 1
+lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 50 --offset 0
+lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 50 --offset 50
 ```
 
-Read each hit's `craft/repo` label; report the distinct values with their counts, then run one pass per
-repo, each with its own prediction and report. Inside one repo's corpus, a lesson labelled
+Read `total` from the first call, then page until the hits collected equal `total` (the ordering is total, so
+pages neither skip nor repeat). For each hit, the record id is the last two segments of its `id` path
+(`<kind>/<name>`) and the vault is the one the operator is listing, named by its configured name (a hit's
+`vault` field is a filesystem path, not a name). Read the label from the record:
+
+```bash
+lore record show <kind>/<name> --vault <vault> --json    # .sidecar.labels["craft/repo"]
+```
+
+Validate each `craft/repo` value before using it, by running `test_value.py lessons query --label test-value
+--repo <value>`; a value it refuses (`unsafe-repo`) is skipped and reported as skipped, never quoted into a
+query or into the report as a repo to pass over. Report the distinct valid values with their counts, then run
+one pass per repo, each with its own prediction and report. Inside one repo's corpus, a lesson labelled
 `craft/test-value-lesson=kept` records a finding kept for a repo property and a `recurring` one records a
 kind of finding that recurred; they prevent different failures, so never fold a kept lesson into a
 recurring one or the reverse.
