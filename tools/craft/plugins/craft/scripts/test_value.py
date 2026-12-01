@@ -438,6 +438,7 @@ def _clean_text(value: str) -> str:
 
 _BARE_URL_RE = re.compile(r"(?i)\b(?:(https?)://|www\.)")
 _NEUTRALISED = str.maketrans({"<": "‹", ">": "›", "[": "(", "]": ")", "|": "¦", "`": "'"})
+_EMAIL_AT_RE = re.compile(r"(?<=[\w.+-])@(?=[\w-]+\.[\w-])")
 _REDACTED = "[redacted]"
 _LINK_OPENER_RE = re.compile(r"(\[redacted\])(?=[(\[:])")
 
@@ -455,12 +456,12 @@ def record_text(value: str) -> str:
     Markdown links, images, reference links and bare http(s):// or www. URLs as live, fetching
     elements, so "[" and "]" become "(" and ")", the scrub's own "[redacted]" marker is kept (with a space after it when
     a "(", "[" or ":" would follow, which would turn it into a link), "<" and ">" become "‹" and "›", "http(s)://" becomes
-    "hxxp(s)://" and "www." becomes "www·"; "|" and a backtick are swapped so a cell stays one
+    "hxxp(s)://" and "www." becomes "www·", the "@" of an email address becomes "＠" so it is no mailto autolink; "|" and a backtick are swapped so a cell stays one
     cell. The result stays readable as the text it was.
     """
     scrubbed = _scrubbed_text(value)
     flat = _REDACTED.join(
-        _BARE_URL_RE.sub(_defang_url, part).translate(_NEUTRALISED) for part in scrubbed.split(_REDACTED)
+        _EMAIL_AT_RE.sub("＠", _BARE_URL_RE.sub(_defang_url, part)).translate(_NEUTRALISED) for part in scrubbed.split(_REDACTED)
     )
     flat = _LINK_OPENER_RE.sub(r"\1 ", flat)
     if len(flat) > MAX_TEXT_CHARS:

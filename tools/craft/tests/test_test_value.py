@@ -2748,6 +2748,7 @@ MARKUP_REASONS = {
     "bare-http-autolink": "see http://e/x now",
     "bare-https-autolink": "see HTTPS://e/x now",
     "www-autolink": "see www.e.com now",
+    "email-autolink": "mail me at a@b.co now",
     "angle-autolink": "see <http://e> now",
     "credential-then-link-target": "see " + FINDINGS_TOKEN + "(http://e) now",
 }
@@ -2767,6 +2768,7 @@ def test_log_review_reason_cell_holds_no_live_markup_and_keeps_a_parametrised_te
     assert "](" not in cells[6]
     shown = cells[6].lower().replace("[redacted]", "")
     assert not any(m in shown for m in LIVE_MARKUP)
+    assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", shown)
     assert re.search(r"script|img|x|e", shown) and len(shown) > 3
 
 
