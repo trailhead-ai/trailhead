@@ -1711,17 +1711,16 @@ def _slug(text: str) -> str:
 def _lesson_title(tier: str, kind: str, row_no: int | None, repo: str, task: str) -> str:
     """The lesson's title: kebab-case, at most _TITLE_BUDGET characters, deterministic on the full key.
 
-    A slug over the budget is cut to _TITLE_CUT characters and given a hash of the full key
-    (tier, kind, row, repo, task id), so a long repo or parent id never reaches lore's
-    filesystem name limit or the lesson-id check, and two keys differing only past the cut
-    still get different titles. The title is already lore's own slug of itself.
+    The readable slug is cut to _TITLE_CUT characters and given a hash of the full key (tier, kind,
+    row, repo, task id). The hash keeps two keys whose slugs coincide (the slug maps "/" and "."
+    to "-", so "acme/my.repo" and "acme/my-repo" read alike) or differ only past the cut apart,
+    and the cut keeps a long repo or parent id from reaching lore's filesystem name limit or the
+    lesson-id check. The title is already lore's own slug of itself.
     """
     if tier == "kept":
         slug = f"test-value-{_slug(kind)}-kept-row-{row_no}-{_slug(repo)}-{_slug(task)}"
     else:
         slug = f"test-value-{_slug(kind)}-recurring-{_slug(repo)}-{_slug(task)}"
-    if len(slug) <= _TITLE_BUDGET:
-        return slug
     key = "\0".join([tier, kind, str(row_no), repo, task])
     digest = hashlib.sha256(key.encode()).hexdigest()[:_TITLE_HASH_CHARS]
     return f"{slug[:_TITLE_CUT].rstrip('-')}-{digest}"
@@ -1794,19 +1793,20 @@ def _tally(values, names) -> str:
 
 def _lesson_body(pattern: _Pattern, repo: str, task: str, summary: str | None) -> str:
     rows = pattern.rows
-    lines = [f"# {pattern.title}", ""]
-    if pattern.tier == "kept":
-        lines.append("- Pattern: kept for a repo property")
-    else:
-        lines.append("- Pattern: recurring kind")
-    lines += [f"- Kind: {pattern.kind}", f"- Repo: {repo}", f"- Parent task: {task}", f"- Rows: {len(rows)}"]
-    lines.append("- Resolutions: " + _tally([c[5] for c in rows], COUNTED_RESOLUTIONS))
-    if any(c[3] for c in rows):
-        lines.append("- Verdicts: " + _tally([c[3] for c in rows], VERDICTS))
+    lines = []
     if pattern.detail is not None:
         lines.append(f"- Property: {pattern.detail}")
     if summary:
         lines.append(f"- Summary: {summary}")
+    lines.append(f"- Kind: {pattern.kind}")
+    if pattern.tier == "kept":
+        lines.append("- Pattern: kept for a repo property")
+    else:
+        lines.append("- Pattern: recurring kind")
+    lines += [f"- Repo: {repo}", f"- Parent task: {task}", f"- Rows: {len(rows)}"]
+    lines.append("- Resolutions: " + _tally([c[5] for c in rows], COUNTED_RESOLUTIONS))
+    if any(c[3] for c in rows):
+        lines.append("- Verdicts: " + _tally([c[3] for c in rows], VERDICTS))
     dirs = _judged_dirs(rows)
     if dirs:
         lines.append("- Judged directories: " + ", ".join(dirs))
@@ -1818,7 +1818,24 @@ def _recurring_kinds(findings) -> dict[str, list]:
     by_kind: dict[str, list] = {}
     for _, cells in findings:
         by_kind.setdefault(_row_kind(cells), []).append(cells)
-    return {kind: rows for kind, rows in by_kind.items() if len(rows) >= 2}
+    return {kind: rows for kind, rows in by_kind.items() if _occurrences(kind, findings) >= 2}
+
+
+def _occurrences(kind: str, findings) -> int:
+    """How many times a kind came up: one per row, except a duplicate-matrix group counts once.
+
+    The matrix writes one row per test of a duplicate group, adjacent and sharing a resolution and
+    reason, so a run of such rows is one group.
+    """
+    rows = [(i, c) for i, c in findings if _row_kind(c) == kind]
+    if kind != KIND_DUPLICATE_MATRIX:
+        return len(rows)
+    groups, last = 0, None
+    for i, cells in rows:
+        if last is None or last[0] != i - 1 or last[1][5:] != cells[5:]:
+            groups += 1
+        last = (i, cells)
+    return groups
 
 
 def _lesson_patterns(recurring, findings, kept, repo: str, task: str) -> list[_Pattern]:

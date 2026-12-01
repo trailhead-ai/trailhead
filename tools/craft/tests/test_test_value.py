@@ -2732,13 +2732,14 @@ def test_resolutions_refusal_echo_never_shows_any_part_of_a_credential_in_an_unk
     assert FINDINGS_TOKEN[:8] not in out
 
 
-def test_findings_reason_cleaning_is_bounded_on_a_flag_shaped_input_at_the_stdin_cap(capsys, tmp_path):
+def test_findings_reason_scrub_never_sees_more_than_a_bounded_multiple_of_the_text_cap(capsys, tmp_path, monkeypatch):
+    seen = []
+    real_scrub = tv.scrub_credential_shaped
+    monkeypatch.setattr(tv, "scrub_credential_shaped", lambda text: (seen.append(len(text)), real_scrub(text))[1])
     reply = block({"findings": [finding(reason="--" + "a" * 200000 + " token x")]})
-    started = time.monotonic()
     code, out, _ = findings_run(capsys, tmp_path, reply)
-    elapsed = time.monotonic() - started
     assert code == 0 and len(json.loads(out)["findings"][0]["reason"]) <= 300
-    assert elapsed < 3, f"cleaning took {elapsed:.1f}s; the scrub window should bound it well under a second"
+    assert seen and max(seen) <= 4 * tv.MAX_TEXT_CHARS
 
 
 MARKUP_REASONS = {
@@ -3370,8 +3371,30 @@ def test_lessons_write_writes_one_lesson_per_recurring_kind(capsys, tmp_path, lo
     assert out.startswith("lessons-written: 2\n") and len(lesson_ids(out)) == 2
 
 
-def test_lessons_write_counts_duplicate_matrix_rows_as_their_own_kind(capsys, tmp_path, lore_runner, trailhead_on_path):
-    rows = (frow(), mrow("tests/unit/test_a.py::test_x"), mrow("tests/unit/test_a.py::test_y"))
+def test_lessons_write_counts_one_duplicate_group_once_however_many_tests_it_holds(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    rows = (frow(), mrow("tests/unit/test_a.py::test_x"), mrow("tests/unit/test_a.py::test_y"), mrow("tests/unit/test_a.py::test_z"))
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    assert (rc, out) == (0, "lessons-written: 0\n") and creates(lore_runner) == []
+
+
+def test_lessons_write_counts_matrix_rows_separated_by_another_row_as_separate_groups(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    rows = (mrow("tests/unit/test_a.py::test_x"), frow(), mrow("tests/unit/test_b.py::test_y"))
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
+    assert out.startswith("lessons-written: 1\n")
+
+
+def test_lessons_write_counts_two_duplicate_groups_as_a_recurring_kind(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rows = (
+        frow(),
+        mrow("tests/unit/test_a.py::test_x", reason="task:build-it first"),
+        mrow("tests/unit/test_a.py::test_y", reason="task:build-it first"),
+        mrow("tests/unit/test_b.py::test_x", reason="task:build-it second"),
+        mrow("tests/unit/test_b.py::test_y", reason="task:build-it second"),
+    )
     rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
     assert out.startswith("lessons-written: 1\n")
     assert "duplicate matrix" in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
@@ -3477,6 +3500,15 @@ def test_lessons_write_writes_a_new_lesson_for_a_different_parent_task(capsys, t
     assert first[1].startswith("lessons-written: 1\n") and second[1].startswith("lessons-written: 1\n")
 
 
+def test_lessons_load_forwards_the_kinds_summary_and_a_kept_lessons_property(capsys, tmp_path, lore_runner, trailhead_on_path):
+    record = lesson_record(*TWO_REDUNDANT, frow(category="inert", resolution="kept", reason="why"))
+    kept = [{"row": 3, "property": "the gateway answers only on localhost"}]
+    lessons_write(capsys, tmp_path, lore_runner, record, kept=kept)
+    rc, loaded, err = load(capsys, tmp_path, lore_runner)
+    assert "Every way the test can fail, another test already catches." in loaded
+    assert "the gateway answers only on localhost" in loaded
+
+
 LONG_PARENT = "task/" + "recurring-test-value-findings-become-repo-scoped-lessons-that-reach-the-next-test-written-there"
 
 
@@ -3498,9 +3530,24 @@ def test_lessons_write_gives_parents_sharing_a_long_prefix_distinct_lessons(caps
     assert len({a[a.index("--title") + 1] for a in creates(lore_runner)}) == 2
 
 
+@pytest.mark.parametrize(("first", "second"), [("acme/my.repo", "acme/my-repo"), ("a-b/c", "a/b-c")])
+def test_lessons_write_gives_repos_whose_slugs_coincide_distinct_titles(
+    capsys, tmp_path, lore_runner, trailhead_on_path, first, second
+):
+    for repo in (first, second):
+        lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), url=f"git@github.com:{repo}.git")
+    titles = [a[a.index("--title") + 1] for a in creates(lore_runner)]
+    assert len(titles) == 2 and len(set(titles)) == 2 and all(len(t) <= 120 for t in titles)
+
+
 LONGEST_REPO = "o" * 100 + "/" + "n" * 100
 LONGEST_REPO_URL = f"git@github.com:{LONGEST_REPO}.git"
-DUPLICATE_MATRIX_ROWS = (mrow("tests/unit/test_a.py::test_one"), mrow("tests/unit/test_a.py::test_two"))
+DUPLICATE_MATRIX_ROWS = (
+    mrow("tests/unit/test_a.py::test_one", reason="task:build-it first"),
+    mrow("tests/unit/test_a.py::test_two", reason="task:build-it first"),
+    mrow("tests/unit/test_b.py::test_one", reason="task:build-it second"),
+    mrow("tests/unit/test_b.py::test_two", reason="task:build-it second"),
+)
 
 
 def test_lessons_write_writes_then_skips_a_lesson_for_the_longest_repo_and_a_long_parent_id(
@@ -3538,7 +3585,7 @@ def test_lessons_write_requires_a_task_id(capsys, tmp_path, lore_runner, trailhe
 def test_lessons_write_does_not_take_another_repos_lesson_of_the_same_title_for_its_own(
     capsys, tmp_path, lore_runner, trailhead_on_path
 ):
-    title = "test-value-redundant-recurring-acme-widgets-task-parent-plan-task"
+    title = tv._lesson_title("recurring", "redundant", None, THIS_REPO, PARENT_TASK)
     write_lesson(lore_runner, title, repo="acme/other", tier="recurring")
     rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT))
     assert out.startswith("lessons-written: 1\n")
@@ -3567,7 +3614,7 @@ def test_lessons_write_still_writes_the_lesson_without_a_summary_when_the_catalo
 
 
 def test_lessons_write_writes_a_duplicate_matrix_lesson_without_a_summary(capsys, tmp_path, lore_runner, trailhead_on_path):
-    rows = (mrow("tests/unit/test_a.py::x"), mrow("tests/unit/test_a.py::y"))
+    rows = (mrow("tests/unit/test_a.py::x", reason="a"), mrow("tests/unit/test_a.py::y", reason="a"), mrow("tests/unit/test_b.py::x", reason="b"))
     rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*rows))
     assert out.startswith("lessons-written: 1\n")
     assert "Summary:" not in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
