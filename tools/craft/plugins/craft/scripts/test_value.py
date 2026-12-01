@@ -243,7 +243,7 @@ cannot push kept ones out of the window. It prints each render that has hits ver
 after its banner). A failed search, or a render without that line, prints "lessons-loaded: 0" with
 reason-code lore-failed.
 
-lessons write --record <parent body file> --vault <vault> [--kept <file>] [--repo <dir>] turns a run's findings into
+lessons write --record <parent body file> --task task/<parent-id> --vault <vault> [--kept <file>] [--repo <dir>] turns a run's findings into
 lessons for the next test written in the repo. It reads the record's "## Test-Value Findings" rows (_section_rows),
 ignoring run-total and fallback rows, and selects patterns: each kind (the four categories, and "duplicate matrix"
 for matrix rows) with two or more rows gives one recurring lesson, and each row named in --kept, a JSON list of
@@ -251,14 +251,15 @@ for matrix rows) with two or more rows gives one recurring lesson, and each row 
 index counts every data row of the section. A --kept entry is refused (invalid-kept) when its row is not a kept
 finding, is out of range or named twice, or when its property is not one line of at most 200 characters or looks
 like a credential; the property is then written through record_text. Every entry is validated before the first
-create, so one bad entry writes nothing. --vault must be a plain vault name (invalid-vault); a record with a pattern
-but no heading to name its task is refused (invalid-record).
+create, so one bad entry writes nothing. --vault must be a plain vault name (invalid-vault). --task is the parent's record id, matched against
+task/<letters, digits, dot, underscore, hyphen> (invalid-task) and used whole, never derived from the record's
+heading, in the title and as the "Parent task" pointer.
 
-A lesson's title is kebab-case and deterministic on kind (or kept row), repo and the parent task's heading slug, so
+A lesson's title is kebab-case and deterministic on kind (or kept row), repo and the full parent task id, so
 lore's slug of it is the title. Before each create the script runs "lore record show lesson/<title> --json" and
 skips the lesson when that exact record carries this repo's labels (lessons-skipped counts them); "record not
 found" means absent, any other failure is write-failed. The body is a fixed template filled only from structured
-fields: kind, row count, resolution and verdict tallies, repo, the parent task slug, the catalogue's one-line
+fields: kind, row count, resolution and verdict tallies, repo, the parent task id, the catalogue's one-line
 summary of the kind (read through _read_catalogue, omitted when the read fails or the kind has no entry) and the
 directories of the judged test files (a directory with any segment outside the safe shape is dropped). A Test or
 Reason cell, or any reviewer or executor text, never reaches a lesson.
@@ -1647,7 +1648,7 @@ def cmd_log(args, stdin, runner) -> int:
 
 LESSON_VAULT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 MAX_PROPERTY_CHARS = 200
-MAX_TASK_SLUG = 60
+LESSON_TASK_RE = re.compile(r"\Atask/[A-Za-z0-9._-]+\Z")
 MAX_LESSON_DIRS = 10
 KIND_DUPLICATE_MATRIX = "duplicate matrix"
 KIND_LABELS = {
@@ -1657,7 +1658,6 @@ KIND_LABELS = {
     "inert": "Inert (parser-detectable)",
 }
 _DIR_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
-_TASK_HEADING_RE = re.compile(r"^#\s+(\S.*?)\s*$", re.MULTILINE)
 _LESSON_ID_RE = re.compile(r"\Alesson/[a-z0-9][a-z0-9-]{0,199}\Z")
 
 
@@ -1715,14 +1715,6 @@ def _read_kept(path: str, rows: list[list[str]]) -> list[tuple[int, str]]:
     return kept
 
 
-def _task_slug(record: str) -> str:
-    m = _TASK_HEADING_RE.search(record)
-    task = _slug(m.group(1))[:MAX_TASK_SLUG].strip("-") if m else ""
-    if not task:
-        raise _Refusal("invalid-record", "the record has no heading to name its task")
-    return task
-
-
 def _catalogue_summaries(runner) -> dict[str, str]:
     try:
         text = _read_catalogue(runner).decode("utf-8", errors="replace")
@@ -1776,14 +1768,14 @@ def _lesson_patterns(findings, kept, repo: str, task: str) -> list[_Pattern]:
     for _, cells in findings:
         by_kind.setdefault(_row_kind(cells), []).append(cells)
     patterns = [
-        _Pattern("test-value-" + _slug(kind) + f"-recurring-{_slug(repo)}-{task}", "recurring", kind, rows, None)
+        _Pattern("test-value-" + _slug(kind) + f"-recurring-{_slug(repo)}-{_slug(task)}", "recurring", kind, rows, None)
         for kind, rows in by_kind.items()
         if len(rows) >= 2
     ]
     for row_no, prop in kept:
         cells = dict(findings)[row_no]
         kind = _row_kind(cells)
-        title = f"test-value-{_slug(kind)}-kept-row-{row_no}-{_slug(repo)}-{task}"
+        title = f"test-value-{_slug(kind)}-kept-row-{row_no}-{_slug(repo)}-{_slug(task)}"
         patterns.append(_Pattern(title, "kept", kind, [cells], prop))
     return patterns
 
@@ -1819,6 +1811,8 @@ def _create_lesson(lore, vault: str, pattern: _Pattern, repo: str, body: str) ->
 
 
 def _lessons_write(args, runner) -> int:
+    if not LESSON_TASK_RE.match(args.task):
+        raise _Refusal("invalid-task", "--task must be task/<id> with an id of letters, digits, dot, underscore or hyphen")
     if not LESSON_VAULT_RE.match(args.vault):
         raise _Refusal("invalid-vault", "the vault name is not a plain vault name")
     record = _read_file(args.record)
@@ -1834,7 +1828,7 @@ def _lessons_write(args, runner) -> int:
         print("lessons-written: 0")
         print("reason-code: no-origin", file=sys.stderr)
         return 0
-    task = _task_slug(record)
+    task = args.task
     patterns = _lesson_patterns(findings, kept, repo, task)
     summaries = _catalogue_summaries(runner) if any(p.tier == "recurring" and p.kind in KIND_LABELS for p in patterns) else {}
     written: list[str] = []
@@ -1882,6 +1876,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_lessons)
     p = lessons.add_parser("write")
     p.add_argument("--record", required=True)
+    p.add_argument("--task", required=True)
     p.add_argument("--vault", required=True)
     p.add_argument("--kept")
     p.add_argument("--repo", default=".")

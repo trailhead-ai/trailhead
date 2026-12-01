@@ -3276,10 +3276,15 @@ def write_runner(url=f"git@github.com:{THIS_REPO}.git", catalogue=(0, ADR_TEXT.e
     return runner
 
 
-def lessons_write(capsys, tmp_path, lore, record, kept=None, vault="default", **runner_kw):
+PARENT_TASK = "task/parent-plan-task"
+
+
+def lessons_write(capsys, tmp_path, lore, record, kept=None, vault="default", task=PARENT_TASK, **runner_kw):
     rec = tmp_path / "record.md"
     rec.write_text(record)
     argv = ["lessons", "write", "--record", str(rec), "--vault", vault, "--repo", str(tmp_path)]
+    if task is not None:
+        argv += ["--task", task]
     if kept is not None:
         path = tmp_path / "kept.json"
         path.write_text(kept if isinstance(kept, str) else json.dumps(kept))
@@ -3425,15 +3430,47 @@ def test_lessons_write_skips_every_lesson_already_written_for_the_record(capsys,
 
 
 def test_lessons_write_writes_a_new_lesson_for_a_different_parent_task(capsys, tmp_path, lore_runner, trailhead_on_path):
-    first = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT, title="Plan one"))
-    second = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT, title="Plan two"))
+    first = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), task="task/plan-one")
+    second = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), task="task/plan-two")
     assert first[1].startswith("lessons-written: 1\n") and second[1].startswith("lessons-written: 1\n")
+
+
+LONG_PARENT = "task/" + "recurring-test-value-findings-become-repo-scoped-lessons-that-reach-the-next-test-written-there"
+
+
+def test_lessons_write_points_at_exactly_the_task_id_given_not_the_records_heading(
+    capsys, tmp_path, lore_runner, trailhead_on_path
+):
+    assert len(LONG_PARENT) > 60
+    record = lesson_record(*TWO_REDUNDANT, title="Recurring ... Implementation Plan")
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, record, task=LONG_PARENT)
+    body = show_lesson(lore_runner, lesson_ids(out)[0])["body"]
+    assert f"- Parent task: {LONG_PARENT}\n" in body and "Implementation Plan" not in body
+
+
+def test_lessons_write_gives_parents_sharing_a_long_prefix_distinct_lessons(capsys, tmp_path, lore_runner, trailhead_on_path):
+    first = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), task=LONG_PARENT + "-first")
+    second = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), task=LONG_PARENT + "-second")
+    assert first[1].startswith("lessons-written: 1\n") and second[1].startswith("lessons-written: 1\n")
+    assert "lessons-skipped: 0" in second[1]
+    assert len({a[a.index("--title") + 1] for a in creates(lore_runner)}) == 2
+
+
+@pytest.mark.parametrize("task", ["parent-plan-task", "task/", "task/a b", "task/../x", "task/a/b", "plan/x", "task/x\ny"])
+def test_lessons_write_refuses_a_malformed_task_id_and_writes_nothing(capsys, tmp_path, lore_runner, trailhead_on_path, task):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), task=task)
+    assert (rc, out, reason_codes(err)) == (2, "", ["invalid-task"]) and creates(lore_runner) == []
+
+
+def test_lessons_write_requires_a_task_id(capsys, tmp_path, lore_runner, trailhead_on_path):
+    rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT), task=None)
+    assert rc == 2 and out == "" and creates(lore_runner) == []
 
 
 def test_lessons_write_does_not_take_another_repos_lesson_of_the_same_title_for_its_own(
     capsys, tmp_path, lore_runner, trailhead_on_path
 ):
-    title = "test-value-redundant-recurring-acme-widgets-parent-plan-task"
+    title = "test-value-redundant-recurring-acme-widgets-task-parent-plan-task"
     write_lesson(lore_runner, title, repo="acme/other", tier="recurring")
     rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT))
     assert out.startswith("lessons-written: 1\n")
@@ -3508,9 +3545,10 @@ def test_lessons_write_without_an_origin_writes_nothing_and_says_no_origin(capsy
     assert (rc, out, reason_codes(err)) == (0, "lessons-written: 0\n", ["no-origin"]) and creates(lore_runner) == []
 
 
-def test_lessons_write_refuses_a_pattern_in_a_record_with_no_task_heading(capsys, tmp_path, lore_runner, trailhead_on_path):
+def test_lessons_write_names_the_task_for_a_record_with_no_heading(capsys, tmp_path, lore_runner, trailhead_on_path):
     rc, out, err = lessons_write(capsys, tmp_path, lore_runner, lesson_record(*TWO_REDUNDANT, title=None))
-    assert (rc, out, reason_codes(err)) == (2, "", ["invalid-record"]) and creates(lore_runner) == []
+    assert out.startswith("lessons-written: 1\n")
+    assert f"- Parent task: {PARENT_TASK}\n" in show_lesson(lore_runner, lesson_ids(out)[0])["body"]
 
 
 @pytest.mark.parametrize("vault", ["two words", "a/b", "../vault"])
