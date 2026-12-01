@@ -1,6 +1,7 @@
 """Test entry for the registration step: ``_register_runner.py <cli argv...>``.
 
-Runs the real ``trailhead`` CLI ``main``. Refuses any subprocess, so the step can only find the harness through /proc.
+Runs the real ``trailhead`` CLI ``main``. On Linux it refuses any subprocess, so the step can only find the harness
+through /proc; macOS has no /proc, and the harness lookup there runs ``ps`` and ``lsof``.
 """
 
 import os
@@ -12,7 +13,8 @@ def _no_subprocess(*args, **kwargs):
     raise AssertionError("the registration step started a subprocess")
 
 
-subprocess.Popen = _no_subprocess
+if sys.platform.startswith("linux"):
+    subprocess.Popen = _no_subprocess
 
 import trailhead.harness  # noqa: E402
 
