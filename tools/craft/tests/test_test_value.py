@@ -2313,3 +2313,412 @@ def test_growth_refuses_an_unreadable_changed_list(capsys, tmp_path, hermetic_gi
     argv = ["growth", f"--base={base}", f"--head={head}", "--changed", str(tmp_path / "missing.txt"), "--repo", str(repo)]
     code, out, err = run(capsys, argv)
     assert (code, out, reason_codes(err)) == (2, "", ["unreadable-input"])
+
+
+# --- log ---------------------------------------------------------------------------
+
+LG_A = "tests/test_a.py::test_one"
+LG_B = "tests/test_b.py::TestKlass::test_two[x-1]"
+LG_C = "tests/test_c.py::test_three"
+LG_SECRET = "ghp_" + "a" * 36
+LG_COLUMNS = ["Test", "Source", "Category", "Verdict", "Confidence", "Resolution", "Reason"]
+
+
+def log_run(capsys, argv, stdin=""):
+    return run(capsys, ["log", *argv], stdin)
+
+
+def row_cells(line):
+    return [c.strip() for c in line.strip()[1:-1].split("|")]
+
+
+def groups_reply(*groups):
+    return block({"groups": [{"tests": t, "resolution": r, **({"reason": why} if why is not None else {})} for t, r, why in groups]})
+
+
+def matrix_log(capsys, groups, task="task-a", record=None, raw=None):
+    argv = ["matrix", f"--task={task}"] + (["--record", str(record)] if record else [])
+    return log_run(capsys, argv, raw if raw is not None else groups_reply(*groups))
+
+
+def findings_doc(tmp_path, *findings_, name="findings.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"findings": list(findings_)}) if findings_ else "findings: none")
+    return str(path)
+
+
+def resolutions_reply(*items):
+    return block({"resolutions": list(items)})
+
+
+def review_log(capsys, tmp_path, findings_, reply="", outcome="accepted", refused=None):
+    argv = ["review", "--findings", findings_doc(tmp_path, *findings_), "--outcome", outcome]
+    if refused is not None:
+        path = tmp_path / "refused.txt"
+        path.write_text(refused)
+        argv += ["--refused", str(path)]
+    return log_run(capsys, argv, reply)
+
+
+def total_log(capsys, tmp_path, record="", review_rows="", growth_text="added: 0\nextended: 0\n", model="opus", state="ran", code=None):
+    paths = {}
+    for key, text in (("record", record), ("review-rows", review_rows), ("growth", growth_text)):
+        paths[key] = tmp_path / f"{key}.txt"
+        paths[key].write_text(text)
+    argv = ["total", "--record", str(paths["record"]), "--review-rows", str(paths["review-rows"]), "--growth", str(paths["growth"])]
+    argv += ["--model", model, "--state", state] + (["--code", code] if code else [])
+    return log_run(capsys, argv)
+
+
+def record_with(*row_blocks):
+    return "# Parent task\n\nSome prose.\n\n## Test-Value Findings\n\n" + "\n".join(row_blocks) + "\n\n## Next section\n\ntext\n"
+
+
+def matrix_rows(capsys, task, *groups):
+    code, out, err = matrix_log(capsys, groups, task=task)
+    assert (code, err) == (0, "")
+    return out
+
+
+def review_rows_text(capsys, tmp_path, *ids_and_resolutions):
+    items = [finding(id=i, test=f"tests/test_a.py::test_r{i}") for i, _ in ids_and_resolutions]
+    reply = resolutions_reply(*[{"id": i, "resolution": r, "reason": "ok"} for i, r in ids_and_resolutions])
+    code, out, err = review_log(capsys, tmp_path, items, reply)
+    assert (code, err) == (0, "")
+    return out
+
+
+# the same hostile free-text cell, injected through each mode's one free-text input
+def _hostile_matrix(capsys, tmp_path, text):
+    return matrix_log(capsys, [([LG_A], "kept", text)])
+
+
+def _hostile_review(capsys, tmp_path, text):
+    reply = resolutions_reply({"id": "f1", "resolution": "kept", "reason": text})
+    return review_log(capsys, tmp_path, [finding()], reply)
+
+
+def _hostile_total(capsys, tmp_path, text):
+    return total_log(capsys, tmp_path, model=text)
+
+
+HOSTILE_MODES = {
+    "matrix": (_hostile_matrix, 1),
+    "review": (_hostile_review, 1),
+    "total": (_hostile_total, 2),
+}
+
+
+@pytest.fixture(params=sorted(HOSTILE_MODES))
+def hostile(request, capsys, tmp_path):
+    fn, line_count = HOSTILE_MODES[request.param]
+    return lambda text: (*fn(capsys, tmp_path, text), line_count)
+
+
+def test_log_matrix_renders_each_group_kind_with_blank_finding_columns(capsys):
+    groups = [([LG_A, LG_B], "collapsed", None), ([LG_C], "kept", "pins the retry path"), (["tests/test_d.py::test_four"], "unresolved", "")]
+    code, out, err = matrix_log(capsys, groups, task="task-a")
+    assert (code, err) == (0, "")
+    assert [row_cells(line) for line in out.splitlines()] == [
+        [LG_A, "duplicate matrix", "", "", "", "collapsed", "task:task-a"],
+        [LG_B, "duplicate matrix", "", "", "", "collapsed", "task:task-a"],
+        [LG_C, "duplicate matrix", "", "", "", "kept", "task:task-a pins the retry path"],
+        ["tests/test_d.py::test_four", "duplicate matrix", "", "", "", "unresolved", "task:task-a"],
+    ]
+
+
+def test_log_matrix_prints_no_rows_for_an_empty_groups_list(capsys):
+    assert matrix_log(capsys, []) == (0, "", "")
+
+
+def test_log_header_prints_the_section_heading_and_the_table_header(capsys):
+    code, out, err = log_run(capsys, ["header"])
+    lines = out.splitlines()
+    assert (code, err, lines[0]) == (0, "", "## Test-Value Findings")
+    assert row_cells(lines[2]) == LG_COLUMNS
+    assert re.fullmatch(r"\|(?: *-+ *\|){7}", lines[3])
+
+
+def test_log_review_renders_each_accepted_resolution_with_the_findings_own_columns(capsys, tmp_path):
+    findings_ = [
+        finding(id="f1", test="tests/test_a.py::test_x", category="redundant", verdict="collapse", confidence="high"),
+        finding(id="f2", test="tests/test_a.py::TestK::test_y", category="inert", verdict="rewrite", confidence="low"),
+        finding(id="f3", test="tests/test_a.py::test_z", category="incidental", verdict="delete", confidence="medium"),
+    ]
+    reply = resolutions_reply(
+        {"id": "f1", "resolution": "collapsed", "reason": "same call", "caught_by": "tests/test_a.py::test_w"},
+        {"id": "f2", "resolution": "rewritten", "reason": "now runs the subject"},
+        {"id": "f3", "resolution": "kept", "reason": "vacuity guard"},
+    )
+    code, out, err = review_log(capsys, tmp_path, findings_, reply)
+    assert (code, err) == (0, "")
+    assert [row_cells(line) for line in out.splitlines()] == [
+        ["tests/test_a.py::test_x", "reviewer", "redundant", "collapse", "high", "collapsed", "same call"],
+        ["tests/test_a.py::TestK::test_y", "reviewer", "inert", "rewrite", "low", "rewritten", "now runs the subject"],
+        ["tests/test_a.py::test_z", "reviewer", "incidental", "delete", "medium", "kept", "vacuity guard"],
+    ]
+
+
+def test_log_review_renders_every_finding_unresolved_with_its_refusal_code_on_a_rollback(capsys, tmp_path):
+    findings_ = [finding(id="f1", test="tests/test_a.py::test_x"), finding(id="f2", test="tests/test_a.py::test_y")]
+    refused = "accepted: f2\nrefused: f1 base-test-lost\nrefused: * outside-findings\n"
+    code, out, err = review_log(capsys, tmp_path, findings_, outcome="rolled-back", refused=refused)
+    assert (code, err) == (0, "")
+    assert [(row_cells(line)[5], row_cells(line)[6]) for line in out.splitlines()] == [
+        ("unresolved", "refused: base-test-lost"),
+        ("unresolved", "refused: rolled-back"),
+    ]
+
+
+def test_log_total_counts_by_resolution_and_takes_added_and_extended_from_the_growth_file(capsys, tmp_path):
+    rows = matrix_rows(capsys, "task-a", ([LG_A, LG_B], "collapsed", None), ([LG_C], "kept", "why"))
+    review = review_rows_text(capsys, tmp_path, ("f1", "rewritten"), ("f2", "kept"))
+    code, out, err = total_log(capsys, tmp_path, record_with(rows), review, "added: 7\nextended: 3\n", model="opus-x")
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    cells = row_cells(total)
+    assert cells[1] == "run total" and cells[2:5] == ["", "", ""]
+    assert cells[5] == "collapsed=2 rewritten=1 kept=2 unresolved=0"
+    assert cells[6] == "added=7 extended=3 model=opus-x state=ran"
+    assert label == "label: craft/test-value=5"
+
+
+@pytest.mark.parametrize(
+    "state,code_flag,suffix",
+    [
+        ("ran", None, "state=ran"),
+        ("found-nothing", None, "state=found-nothing"),
+        ("did-not-run", "git-timeout", "state=did-not-run code=git-timeout"),
+        ("off", None, "state=off"),
+        ("rolled-back", "base-test-lost", "state=rolled-back code=base-test-lost"),
+    ],
+)
+def test_log_total_renders_each_state_and_prints_the_label_line(capsys, tmp_path, state, code_flag, suffix):
+    code, out, err = total_log(capsys, tmp_path, state=state, code=code_flag)
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    assert row_cells(total)[6] == "added=0 extended=0 model=opus " + suffix
+    assert label == "label: craft/test-value=0"
+
+
+def test_log_total_counts_two_earlier_tasks_matrix_rows_plus_this_phases_review_rows(capsys, tmp_path):
+    first = matrix_rows(capsys, "task-a", ([LG_A], "kept", "r"))
+    second = matrix_rows(capsys, "task-b", ([LG_B, LG_C], "unresolved", None))
+    review = review_rows_text(capsys, tmp_path, ("f1", "collapsed"))
+    header = log_run(capsys, ["header"])[1]
+    record = "# Parent\n\n" + header + first + second + "\n## After\n"
+    code, out, _ = total_log(capsys, tmp_path, record, review)
+    total, label = out.splitlines()
+    assert row_cells(total)[5] == "collapsed=1 rewritten=0 kept=1 unresolved=2"
+    assert label == "label: craft/test-value=4"
+
+
+def test_log_total_prints_label_zero_when_the_section_holds_no_findings_rows(capsys, tmp_path):
+    record = "# Parent\n\n" + log_run(capsys, ["header"])[1] + "\n## After\nmore\n"
+    assert total_log(capsys, tmp_path, record)[1].splitlines()[1] == "label: craft/test-value=0"
+
+
+def test_log_total_refuses_when_the_section_already_holds_a_total_row(capsys, tmp_path):
+    first = total_log(capsys, tmp_path, record_with(matrix_rows(capsys, "task-a", ([LG_A], "kept", "r"))))[1]
+    code, out, err = total_log(capsys, tmp_path, record_with(first.splitlines()[0]))
+    assert (code, out, reason_codes(err)) == (2, "", ["total-already-recorded"])
+
+
+def test_log_matrix_prints_nothing_when_the_record_already_holds_that_tasks_rows(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text(record_with(matrix_rows(capsys, "task-a", ([LG_A], "kept", "r"))))
+    code, out, err = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, out, err.strip()) == (0, "", "rows: already recorded")
+
+
+def test_log_matrix_records_a_task_whose_name_only_prefixes_a_recorded_one(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text(record_with(matrix_rows(capsys, "task-a-long", ([LG_A], "kept", "r"))))
+    code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, len(out.splitlines())) == (0, 1)
+
+
+def test_log_matrix_ignores_that_task_name_appearing_outside_the_findings_section(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text("## Notes\n| " + LG_A + " | duplicate matrix |  |  |  | kept | task:task-a |\n\n" + record_with(""))
+    code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, len(out.splitlines())) == (0, 1)
+
+
+def test_hostile_credential_in_a_free_text_cell_comes_out_scrubbed(hostile):
+    code, out, err, _ = hostile(f"leaked {LG_SECRET} here")
+    assert code == 0, err
+    assert LG_SECRET not in out and "[redacted]" in out
+
+
+def test_hostile_pipe_or_newline_in_a_cell_keeps_one_row_with_the_same_cell_count(hostile):
+    code, out, err, line_count = hostile("a | b\nc ` d")
+    assert code == 0, err
+    lines = out.splitlines()
+    assert len(lines) == line_count
+    assert len(row_cells(lines[0])) == 7
+    assert "a" in lines[0] and "d" in lines[0] and "` d" not in lines[0]
+
+
+def test_hostile_over_long_text_is_cut_with_a_visible_ellipsis(hostile):
+    code, out, err, _ = hostile("word " * 200)
+    assert code == 0, err
+    assert "…" in out and len(out) < 700
+
+
+@pytest.mark.parametrize("lead", ["## Heading", "+ added", "- removed", "@@ -1,2 +1,2 @@", "### deep"])
+@pytest.mark.parametrize("shape", ["{}", "ok\n{}", "ok\r\n{}", "ok\N{LINE SEPARATOR}{}", "ok\n\n{}"])
+def test_hostile_line_start_content_stays_inside_its_one_row(hostile, lead, shape):
+    code, out, err, line_count = hostile(shape.format(lead))
+    assert code == 0, err
+    lines = out.splitlines()
+    assert len(lines) == line_count
+    assert all(line.startswith("| ") or line.startswith("label: ") for line in lines)
+
+
+def test_log_matrix_caps_a_reason_to_the_text_cap_exactly(capsys):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", "w " * 500)], task="t")
+    reason = row_cells(out)[6]
+    assert (code, len(reason) - len("task:t "), reason[-1]) == (0, tv.MAX_TEXT_CHARS, "…")
+
+
+BAD_NAMES = [
+    "tests/test a.py::test_a",
+    "tests/test_a.py::test_x` y",
+    "tests/test_a.py::test_x[token=" + "ab12" * 10 + "]",
+    "tests/test_a.py::test_x[" + "0123456789abcdef" * 3 + "]",
+    "tests/test_a.py::test_x[ghp_" + "a" * 36 + "]",
+    "tests/test_a.py::test_x|y",
+]
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_log_matrix_refuses_a_bad_test_name_and_prints_no_rows(capsys, name):
+    code, out, err = matrix_log(capsys, [([LG_A, name], "collapsed", None)])
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_log_review_refuses_a_bad_test_name_and_prints_no_rows(capsys, tmp_path, name):
+    reply = resolutions_reply({"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "f2", "resolution": "kept", "reason": "r"})
+    code, out, err = review_log(capsys, tmp_path, [finding(id="f1"), finding(id="f2", test=name)], reply)
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
+
+
+@pytest.mark.parametrize("reason", [None, "", "   ", "\n"])
+def test_log_matrix_refuses_a_kept_group_without_a_reason(capsys, reason):
+    code, out, err = matrix_log(capsys, [([LG_A], "collapsed", None), ([LG_B], "kept", reason)])
+    assert (code, out, reason_codes(err)) == (2, "", ["kept-without-reason"])
+
+
+@pytest.mark.parametrize("reason", [None, "", "  "])
+def test_log_review_refuses_a_kept_resolution_without_a_reason(capsys, tmp_path, reason):
+    item = {"id": "f1", "resolution": "kept"} | ({} if reason is None else {"reason": reason})
+    code, out, err = review_log(capsys, tmp_path, [finding()], resolutions_reply(item))
+    assert (code, out, reason_codes(err)) == (2, "", ["kept-without-reason"])
+
+
+GROUP_OK = {"tests": [LG_A], "resolution": "collapsed"}
+BAD_GROUP_REPLIES = [
+    pytest.param(block({"groups": [GROUP_OK | {"extra": 1}]}), "invalid-groups", id="extra-group-key"),
+    pytest.param(block({"groups": [GROUP_OK], "extra": 1}), "invalid-groups", id="extra-top-key"),
+    pytest.param(block({"groups": [{"resolution": "collapsed"}]}), "invalid-groups", id="missing-tests"),
+    pytest.param(block({"groups": [{"tests": [LG_A]}]}), "invalid-groups", id="missing-resolution"),
+    pytest.param(block({"groups": [GROUP_OK | {"resolution": "deleted"}]}), "invalid-groups", id="unknown-resolution"),
+    pytest.param(block({"groups": [GROUP_OK | {"resolution": "rewritten"}]}), "invalid-groups", id="rewritten-is-not-a-group-resolution"),
+    pytest.param(block({"groups": [GROUP_OK | {"tests": []}]}), "invalid-groups", id="empty-tests"),
+    pytest.param(block({"groups": [GROUP_OK | {"tests": [1]}]}), "invalid-groups", id="non-string-test"),
+    pytest.param(block({"groups": [GROUP_OK | {"reason": 5}]}), "invalid-groups", id="non-string-reason"),
+    pytest.param(block({"groups": {"tests": [LG_A]}}), "invalid-groups", id="groups-not-a-list"),
+    pytest.param(block([GROUP_OK]), "invalid-groups", id="top-level-list"),
+    pytest.param("```json\n{not json\n```\n", "invalid-json", id="unparseable"),
+    pytest.param("no block at all", "no-groups-block", id="no-block"),
+    pytest.param(block({"groups": []}) + block({"groups": []}), "multiple-groups-blocks", id="two-blocks"),
+]
+
+
+@pytest.mark.parametrize("raw,code_name", BAD_GROUP_REPLIES)
+def test_log_matrix_refuses_a_block_that_is_not_the_documented_shape_and_prints_nothing(capsys, raw, code_name):
+    code, out, err = matrix_log(capsys, None, raw=raw)
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+
+
+@pytest.mark.parametrize(
+    "reply,items,code_name",
+    [
+        (resolutions_reply({"id": "f1", "resolution": "deleted"}), [finding()], "invalid-resolution"),
+        (resolutions_reply(), [finding()], "missing-resolution"),
+        (
+            resolutions_reply({"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "zz", "resolution": "kept", "reason": "r"}),
+            [finding()],
+            "unknown-finding",
+        ),
+        ("not a block", [finding()], "no-resolutions-block"),
+    ],
+)
+def test_log_review_refuses_a_reply_that_does_not_match_the_findings_and_prints_nothing(capsys, tmp_path, reply, items, code_name):
+    code, out, err = review_log(capsys, tmp_path, items, reply)
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+
+
+@pytest.mark.parametrize("task", ["", "has space", "x|y", "`t`", "-lead", "a\nb", "t" * 201])
+def test_log_matrix_refuses_a_task_name_that_is_not_a_slug(capsys, task):
+    code, out, err = matrix_log(capsys, [([LG_A], "collapsed", None)], task=task)
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-task"])
+
+
+@pytest.mark.parametrize(
+    "kwargs,code_name",
+    [
+        ({"growth_text": "added: 1\n"}, "invalid-growth"),
+        ({"growth_text": "added: x\nextended: 1\n"}, "invalid-growth"),
+        ({"review_rows": "| not | a | row |\n"}, "invalid-review-rows"),
+        ({"code": "Bad Code"}, "invalid-code"),
+        ({"record": "## Test-Value Findings\n\n## Test-Value Findings\n"}, "malformed-record"),
+    ],
+)
+def test_log_total_refuses_an_input_that_is_not_what_the_other_modes_print(capsys, tmp_path, kwargs, code_name):
+    code, out, err = total_log(capsys, tmp_path, **kwargs)
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bogus"],
+        [],
+        ["matrix"],
+        ["review", "--findings", "f", "--outcome", "maybe"],
+        ["total", "--record", "r", "--review-rows", "x", "--growth", "g", "--model", "m", "--state", "nope"],
+        ["matrix", "--task", "t", "--unknown-flag"],
+    ],
+)
+def test_log_refuses_an_unknown_mode_or_unparseable_arguments_with_the_usage_code(capsys, argv):
+    code, out, err = log_run(capsys, argv)
+    assert (code, out, reason_codes(err)) == (2, "", ["usage"])
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_the_real_cli_prints_the_total_row_for_the_growth_it_printed_on_a_real_change(
+    tmp_path,
+):  # inert-gate: allow seam smoke of growth feeding log total through the process entry point
+    path = "tests/test_growth.py"
+    new = PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"
+    repo, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: new})
+    listing = tmp_path / "changed.txt"
+    listing.write_text(path + "\n")
+
+    def cli(*argv):
+        return subprocess.run([sys.executable, str(_SCRIPT), *argv], capture_output=True, text=True)
+
+    grew = cli("growth", f"--base={base}", f"--head={head}", "--changed", str(listing), "--repo", str(repo))
+    growth_file, empty = tmp_path / "growth.txt", tmp_path / "empty.txt"
+    growth_file.write_text(grew.stdout)
+    empty.write_text("")
+    proc = cli(
+        "log", "total", "--record", str(empty), "--review-rows", str(empty), "--growth", str(growth_file),
+        "--model", "opus", "--state", "ran",
+    )
+    cells = row_cells(proc.stdout.splitlines()[0])
+    assert (grew.stdout, proc.returncode) == ("added: 1\nextended: 0\n", 0)
+    assert cells[6] == "added=1 extended=0 model=opus state=ran"

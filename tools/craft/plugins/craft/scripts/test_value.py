@@ -16,6 +16,11 @@ Usage:
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
     test_value.py resolutions --findings <file> \
         --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
+    test_value.py log header
+    test_value.py log matrix --task <name> [--record <file>] < duplicate-resolution-reply
+    test_value.py log review --findings <file> --outcome accepted|rolled-back [--refused <file>] < resolution-reply
+    test_value.py log total --record <file> --review-rows <file> --growth <file> --model <name> \
+        --state ran|found-nothing|did-not-run|off|rolled-back [--code <reason-code>]
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
 model output that read repository text. Nothing here executes an input, evaluates it, or
@@ -173,6 +178,46 @@ file is read at most at the 500 KB index cap. growth is read-only: it runs git r
 ls-tree through the runner. It refuses (exit 2, "reason-code:" on stderr, no count) with invalid-base,
 invalid-head (not a commit, or starting with "-"), unreadable-input (the --changed list), unsafe-path,
 git-failed and git-timeout.
+
+log renders the parent task's "## Test-Value Findings" section as markdown table rows with the columns
+Test | Source | Category | Verdict | Confidence | Resolution | Reason. Every mode prints only rows (and the label
+line of total), one line per row, each beginning "| ", and prints nothing on a refusal.
+
+  header prints the heading, a blank line, the column row and the separator row: what the controller writes
+    when the section does not exist yet.
+  matrix reads the executor's duplicate-resolution block on stdin, {"groups": [{"tests": [node ids],
+    "resolution": "collapsed" | "kept" | "unresolved", "reason": "..."}]} (no other key; reason optional
+    except for kept), and prints one row per test per group: source "duplicate matrix", category, verdict
+    and confidence blank. The task name rides in the Reason cell as a leading "task:<name>" token (a
+    lore-slug name, else invalid-task), followed by the group's reason; that token is how a later read finds
+    a task's rows. With --record (the parent body, read fresh) it prints nothing, exits 0 and says
+    "rows: already recorded" on stderr when the record's section already holds rows of that task.
+    {"groups": []} prints nothing. Refusals: no-groups-block, multiple-groups-blocks, invalid-json,
+    empty-review, invalid-groups (not the documented shape), invalid-test-name, kept-without-reason,
+    input-too-large, invalid-task, unreadable-input, malformed-record.
+  review reads the resolutions reply on stdin (the shape resolutions reads) against --findings and prints
+    one row per finding: source "reviewer", the finding's category, verdict and confidence, and the reply's
+    resolution with its reason. With --outcome rolled-back stdin is not read: every finding is
+    "unresolved" and its Reason is "refused: <code>", the code from the "refused: <id> <code>" lines of
+    --refused (the output of resolutions) or "rolled-back" when the finding has none. Refusals: those of the
+    resolutions reply (no-resolutions-block, invalid-resolution, ...), missing-resolution,
+    unknown-finding, kept-without-reason, invalid-test-name, invalid-findings-file.
+  total reads --record (the parent body), --review-rows (this phase's review output, empty when no review
+    ran) and --growth (the two lines growth prints), and prints the run-total row (Test "(run total)",
+    source "run total", Resolution "collapsed=<n> rewritten=<n> kept=<n> unresolved=<n>" counted over the
+    section's "duplicate matrix" rows plus the review rows, Reason "added=<n> extended=<n> model=<name>
+    state=<state>" and " code=<code>" when --code is given), then "label: craft/test-value=<n>", n being the
+    number of those findings rows, zero included. A section already holding a run-total row refuses
+    total-already-recorded. Other refusals: invalid-growth, invalid-review-rows, invalid-code,
+    malformed-record (the section heading appears twice), unreadable-input.
+
+Findings-row security posture. A free-text cell is flattened, stripped of control characters, run through
+the credential scrub, cut to MAX_TEXT_CHARS with a trailing "…" when longer, then has "|" replaced by "¦"
+and a backtick by "'", so a cell can never add a column, end its row or start a line: no content can open a
+heading or a diff hunk when the rows ride a unified diff. A test name must match the node-id grammar and be
+unchanged by the scrub, else invalid-test-name. A record is read only inside its Test-Value Findings
+section, and only lines of exactly seven cells count as rows. An unknown mode or unparseable arguments are
+refused as usage.
 
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
@@ -497,6 +542,15 @@ def _table_cells(line: str) -> list[str] | None:
     return [c.strip() for c in stripped[1:-1].split("|")]
 
 
+def _node_id_problem(name: str) -> str | None:
+    if not _NODE_ID_RE.match(name):
+        return "is outside the node-id grammar"
+    path, _, node = name.partition("::")
+    if not _credential_free(path.replace("/", " ")) or not _credential_free(node):
+        return "looks like a credential"
+    return None
+
+
 def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
     """The mutation ids and the row signatures (one x/. string per test) of a matrix section."""
     lines = [ln for ln in section.splitlines() if ln.strip()]
@@ -516,11 +570,9 @@ def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
         if len(row) != len(header):
             raise _Refusal("malformed-matrix", "a row has a different number of cells than the header")
         name = row[0]
-        if not _NODE_ID_RE.match(name):
-            raise _Refusal("invalid-test-name", f"row {position}: the test name is outside the node-id grammar")
-        path, sep, node = name.partition("::")
-        if not _credential_free(path.replace("/", " ")) or not _credential_free(node):
-            raise _Refusal("invalid-test-name", f"row {position}: the test name looks like a credential")
+        problem = _node_id_problem(name)
+        if problem:
+            raise _Refusal("invalid-test-name", f"row {position}: the test name {problem}")
         if name in signatures:
             raise _Refusal("malformed-matrix", f"row {position}: the test already appears in an earlier row")
         if any(c not in _MATRIX_CELLS for c in row[1:]):
@@ -1226,6 +1278,165 @@ def cmd_resolutions(args, stdin, runner) -> int:
     return 1 if refused else 0
 
 
+FINDINGS_HEADING = "## Test-Value Findings"
+FINDINGS_COLUMNS = ("Test", "Source", "Category", "Verdict", "Confidence", "Resolution", "Reason")
+_FINDINGS_HEADING_RE = re.compile(r"^##\s+Test-Value Findings\s*$", re.IGNORECASE)
+SOURCE_MATRIX = "duplicate matrix"
+SOURCE_REVIEWER = "reviewer"
+SOURCE_TOTAL = "run total"
+GROUP_RESOLUTIONS = ("collapsed", "kept", "unresolved")
+COUNTED_RESOLUTIONS = ("collapsed", "rewritten", "kept", "unresolved")
+LOG_STATES = ("ran", "found-nothing", "did-not-run", "off", "rolled-back")
+_TASK_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,199}\Z")
+_REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
+_GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
+_SEPARATOR_CELL_RE = re.compile(r"\A:?-+:?\Z")
+
+
+def _cell(value: str) -> str:
+    flat = scrub_credential_shaped(_CONTROL_RE.sub("", _normalize_ws(value)))
+    if len(flat) > MAX_TEXT_CHARS:
+        flat = flat[: MAX_TEXT_CHARS - 1] + "…"
+    return flat.replace("|", "¦").replace("`", "'")
+
+
+def _row(*cells: str) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _checked_test_name(name: str) -> str:
+    problem = _node_id_problem(name)
+    if problem:
+        raise _Refusal("invalid-test-name", "a test name " + problem)
+    return name
+
+
+def _section_rows(record: str) -> list[list[str]]:
+    sections = _extract_sections(record, _FINDINGS_HEADING_RE)
+    if len(sections) > 1:
+        raise _Refusal("malformed-record", "the '## Test-Value Findings' section appears more than once")
+    rows = []
+    for line in (sections[0] if sections else "").splitlines():
+        cells = _table_cells(line)
+        if cells is None or len(cells) != len(FINDINGS_COLUMNS):
+            continue
+        if cells[0] == FINDINGS_COLUMNS[0] or all(_SEPARATOR_CELL_RE.match(c) for c in cells):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def _log_header(args, stdin) -> list[str]:
+    heading = [FINDINGS_HEADING, "", _row(*FINDINGS_COLUMNS), _row(*["---"] * len(FINDINGS_COLUMNS))]
+    return heading
+
+
+def _log_matrix(args, stdin) -> list[str]:
+    if not _TASK_RE.match(args.task):
+        raise _Refusal("invalid-task", "the task name is not a lore slug")
+    if args.record is not None:
+        for cells in _section_rows(_read_file(args.record)):
+            if cells[1] == SOURCE_MATRIX and cells[6].split(" ", 1)[0] == "task:" + args.task:
+                print("rows: already recorded", file=sys.stderr)
+                return []
+    obj = _reply_object(_read_stdin(stdin, "input-too-large"), "groups")
+    groups = obj.get("groups") if isinstance(obj, dict) and set(obj) == {"groups"} else None
+    if not isinstance(groups, list):
+        raise _Refusal("invalid-groups", 'the block must be {"groups": [...]}')
+    if len(groups) > MAX_FINDINGS:
+        raise _Refusal("invalid-groups", f"the block holds {len(groups)} groups; the cap is {MAX_FINDINGS}")
+    rows = []
+    for group in groups:
+        ok = (
+            isinstance(group, dict)
+            and {"tests", "resolution"} <= set(group) <= {"tests", "resolution", "reason"}
+            and group["resolution"] in GROUP_RESOLUTIONS
+            and isinstance(group["tests"], list)
+            and group["tests"]
+            and all(isinstance(t, str) for t in group["tests"])
+            and isinstance(group.get("reason", ""), str)
+        )
+        if not ok:
+            raise _Refusal("invalid-groups", "a group is not {tests, resolution, reason} in the documented shape")
+        reason = _cell(group.get("reason", ""))
+        if group["resolution"] == "kept" and not reason:
+            raise _Refusal("kept-without-reason", "a kept group needs a one-line reason")
+        for test in group["tests"]:
+            rows.append(
+                _row(_checked_test_name(test), SOURCE_MATRIX, "", "", "", group["resolution"], f"task:{args.task} {reason}".rstrip())
+            )
+    return rows
+
+
+def _log_review(args, stdin) -> list[str]:
+    findings = _load_findings_file(args.findings)
+    for f in findings:
+        if f.get("category") not in CATEGORIES or f.get("verdict") not in VERDICTS or f.get("confidence") not in CONFIDENCES:
+            raise _Refusal("invalid-findings-file", "a finding lacks a known category, verdict and confidence")
+    rolled_back = args.outcome == "rolled-back"
+    refusals: dict[str, str] = {}
+    by_id: dict[str, dict] = {}
+    if rolled_back:
+        if args.refused is not None:
+            for line in _read_file(args.refused).splitlines():
+                m = _REFUSED_LINE_RE.match(line.strip())
+                if m:
+                    refusals.setdefault(m.group(1), m.group(2))
+    else:
+        by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
+        known = {f["id"] for f in findings}
+        if any(rid not in known for rid in by_id):
+            raise _Refusal("unknown-finding", "the reply resolves a finding the findings file does not hold")
+    rows = []
+    for f in findings:
+        name = _checked_test_name(f["test"])
+        if rolled_back:
+            resolution, reason = "unresolved", "refused: " + refusals.get(f["id"], "rolled-back")
+        else:
+            res = by_id.get(f["id"])
+            if res is None:
+                raise _Refusal("missing-resolution", "a finding has no resolution in the reply")
+            resolution, reason = res["resolution"], _cell(res.get("reason") or "")
+            if resolution == "kept" and not reason:
+                raise _Refusal("kept-without-reason", "a kept resolution needs a one-line reason")
+        rows.append(_row(name, SOURCE_REVIEWER, f["category"], f["verdict"], f["confidence"], resolution, reason))
+    return rows
+
+
+def _log_total(args, stdin) -> list[str]:
+    if args.code is not None and not _CODE_RE.match(args.code):
+        raise _Refusal("invalid-code", "the reason code is not a lowercase hyphenated code")
+    growth = _GROWTH_RE.match(_read_file(args.growth))
+    if growth is None:
+        raise _Refusal("invalid-growth", "the growth file is not the two lines growth prints")
+    recorded = _section_rows(_read_file(args.record))
+    if any(cells[1] == SOURCE_TOTAL for cells in recorded):
+        raise _Refusal("total-already-recorded", "the section already holds a run-total row")
+    review = []
+    for line in _read_file(args.review_rows).splitlines():
+        if not line.strip():
+            continue
+        cells = _table_cells(line)
+        if cells is None or len(cells) != len(FINDINGS_COLUMNS) or cells[1] != SOURCE_REVIEWER:
+            raise _Refusal("invalid-review-rows", "the review-rows file holds a line that is not a reviewer row")
+        review.append(cells)
+    findings = [c for c in recorded if c[1] == SOURCE_MATRIX] + review
+    counts = {kind: sum(1 for c in findings if c[5] == kind) for kind in COUNTED_RESOLUTIONS}
+    detail = f"added={growth.group(1)} extended={growth.group(2)} model={_cell(args.model)} state={args.state}"
+    if args.code is not None:
+        detail += f" code={args.code}"
+    total = _row("(run total)", SOURCE_TOTAL, "", "", "", " ".join(f"{k}={v}" for k, v in counts.items()), detail)
+    return [total, f"label: craft/test-value={len(findings)}"]
+
+
+def cmd_log(args, stdin, runner) -> int:
+    lines = {"header": _log_header, "matrix": _log_matrix, "review": _log_review, "total": _log_total}[args.mode](args, stdin)
+    for line in lines:
+        print(line)
+    return 0
+
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="test_value.py")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -1261,6 +1472,23 @@ def _build_parser() -> argparse.ArgumentParser:
     for flag in ("--findings", "--repo", "--pre-resolution"):
         p.add_argument(flag, required=True)
     p.set_defaults(fn=cmd_resolutions)
+    log = sub.add_parser("log").add_subparsers(dest="mode", required=True)
+    log.add_parser("header").set_defaults(fn=cmd_log)
+    p = log.add_parser("matrix")
+    p.add_argument("--task", required=True)
+    p.add_argument("--record")
+    p.set_defaults(fn=cmd_log)
+    p = log.add_parser("review")
+    p.add_argument("--findings", required=True)
+    p.add_argument("--outcome", required=True, choices=("accepted", "rolled-back"))
+    p.add_argument("--refused")
+    p.set_defaults(fn=cmd_log)
+    p = log.add_parser("total")
+    for flag in ("--record", "--review-rows", "--growth", "--model"):
+        p.add_argument(flag, required=True)
+    p.add_argument("--state", required=True, choices=LOG_STATES)
+    p.add_argument("--code")
+    p.set_defaults(fn=cmd_log)
     return parser
 
 
