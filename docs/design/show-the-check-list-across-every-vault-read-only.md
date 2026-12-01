@@ -173,8 +173,8 @@ shown as nothing waiting.
 - `spec-not-found`: no configured vault holds the spec.
 - `lore-failed`: lore failed to show the spec in some vault in a way that is not record-not-found,
   so the spec's absence there cannot be assumed.
-- `spec-ambiguous`: more than one does. The check list reports it and does not guess; a `vault/spec`
-  form is not offered.
+- `spec-ambiguous`: more than one configured vault holds the spec. The check list reports it and does
+  not guess; a `vault/spec` form is not offered.
 The skill reports the code with a remedy, as it does for the codes above.
 
 **The scoped empty line.** When the spec was read and nothing waits, including a spec that exists but
