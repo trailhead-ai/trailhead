@@ -4,9 +4,11 @@ description: >
   Show the operator every manual check and set-aside criterion waiting on them, across every vault,
   then walk them through the pending checks one at a time and save each answer (passed, failed, or
   skip) to its spec as it is given: run the check-list gather script, repeat its output word for
-  word, then offer each pending check.
+  word, then offer each pending check. Name a spec after the command to narrow the list to that one
+  spec.
   TRIGGER when: user says "what checks are waiting on me", "show my check list", "what's waiting on
-  me", "answer my checks", "mark this check passed or failed", or invokes /craft:checks explicitly.
+  me", "answer my checks", "mark this check passed or failed", "what checks are waiting on <spec-name>", or
+  invokes /craft:checks explicitly, with or without a spec name after it.
   DO NOT TRIGGER when: the ask is to release or reopen a set-aside criterion (not available yet), or
   to choose or build a slice (use `/craft:slice` or `/craft:plan`).
 ---
@@ -21,20 +23,29 @@ one is not available yet.
 
 ## Step 1: Gather
 
+**The spec.** The operator may name one spec after `/craft:checks`, as its bare name (the part after
+`spec/`). Check the value against `^[A-Za-z0-9._/-]+$`, with no leading `-` and no `..` segment,
+before it enters any command. A value that fails is never put in a command: reply that it is not a
+spec name and stop. A value that passes is `<spec-name>` below. With no spec named, leave `--spec`
+out of every command and every step reads as written.
+
 Run this one command, with nothing before it, after it or around it:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/checklist_gather.py
 ```
 
-It takes no arguments. Run it once.
+With a spec, add `--spec <spec-name>` to it. It takes no other arguments. Run it once.
 
-On exit 0, unless stdout is `Nothing is waiting on you.`, run this once, alone, with nothing before
-it, after it or around it, before you reply:
+On exit 0, unless stdout is `Nothing is waiting on you.` or the one line the gather printed that
+begins `Nothing is waiting on you in `, run this once, alone, with nothing before it, after it or
+around it, before you reply:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/checklist_gather.py --json
 ```
+
+With a spec, add `--spec <spec-name>` to it as well.
 
 Stdout is one JSON document. Its `entries` are in the view's order; each has `vault`, `spec`,
 `criterion`, `building_slice`, `kind`, `revision` and `block`, the entry's lines as the view printed
@@ -46,14 +57,21 @@ them.
 in the same order, with nothing added, dropped, reworded, summarised, reordered or merged. Print it
 as your own message text, because a tool result alone is collapsed in the terminal and the operator
 would not see it. Then, in that same message, go on to Step 3 and print its first output after the
-view. When the view is `Nothing is waiting on you.`, stop there.
+view. When the view is `Nothing is waiting on you.` or the one line that begins
+`Nothing is waiting on you in `, stop there.
 
 **Exit 2.** Stdout is empty and stderr carries one line, `reason-code: <code>`. There is no list to
 show. Reply that the check list could not be gathered, name the code, and give its remedy:
 
 - `lore-missing`: lore is not installed or not on the path; install or update lore with
   `trailhead update`.
-- `lore-failed`: lore could not list its vaults; check `lore vault ls` by hand.
+- `lore-failed`: lore failed, either listing its vaults or, with a spec, showing it; check
+  `lore vault ls` and `lore record show spec/<spec-name>` by hand.
+- `invalid-spec-name`: the spec was not given as a bare name; give the spec's name, the part after
+  `spec/`.
+- `spec-not-found`: no configured vault holds that spec; check the name with `lore search`.
+- `spec-ambiguous`: more than one vault holds a spec of that name, and the check list cannot choose
+  between them.
 - any other code: name the code as printed and say the check list could not be gathered. Give no
   remedy of your own.
 
@@ -119,8 +137,9 @@ stderr; Results below says what to do with each.
 
 Nothing was saved on any refusal. Say so.
 
-**`stale`.** The spec changed after the list was read. Run the `--json` gather again and find the
-same entry by its `vault`, `spec`, `criterion` and `building_slice`.
+**`stale`.** The spec changed after the list was read. Run the `--json` gather again, with the same
+`--spec <spec-name>` when a spec was named, and find the same entry by its `vault`, `spec`,
+`criterion` and `building_slice`.
 
 - Found as a `pending-check`: say `Not saved: <vault>/<spec> changed after the list was read.`,
   point out any `check`, `how` or criterion wording that differs from what the operator was shown,
