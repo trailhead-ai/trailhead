@@ -2477,6 +2477,53 @@ def test_ritual_launch_writes_only_the_workspace_the_lore_state_and_the_cache(tm
     assert other_fs["allowWrite"][0] == str(other)
 
 
+def _camp_shared(ws) -> tuple[Path, Path]:
+    """The group folders camp writes for any of its workspaces: the slug lock folder beside the
+    workspaces and the group's inject queues."""
+    return ws.parent / ".locks", ws.parent.parent / "inject_queues"
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_ritual_writes_its_groups_lock_folder_and_inject_queues_where_the_user_allows_them(tmp_path, platform):
+    env, ws = _ritual_ready(tmp_path)
+    locks, queues = _camp_shared(ws)
+    _, lore, cache = _ritual_roots(env, ws)
+    _write_user_settings(env, _user_sandbox(
+        allowWrite=[".", cache, lore, str(locks), str(queues)], allowedDomains=["api.anthropic.com"]))
+    settings = _settings_of(_ritual_start(env, ws, platform=platform))
+    fs = settings["sandbox"]["filesystem"]
+    assert str(locks) in fs["allowWrite"] and str(queues) in fs["allowWrite"]
+    assert not _covered_by(fs["denyWrite"], locks / "ws1.lock")
+    assert not _covered_by(fs["denyWrite"], queues / "ws1" / "q")
+    assert f"Edit(/{locks}/**)" in settings["permissions"]["allow"]
+
+
+def test_a_ritual_never_writes_another_groups_lock_folder_or_inject_queues(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    other = _make_workspace(env, group="other", slug="w")
+    _, lore, cache = _ritual_roots(env, ws)
+    own, theirs = _camp_shared(ws), _camp_shared(other)
+    _write_user_settings(env, _user_sandbox(
+        allowWrite=[".", cache, lore, *map(str, own), *map(str, theirs)], allowedDomains=["api.anthropic.com"]))
+    fs = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+    for path in theirs:
+        assert str(path) not in fs["allowWrite"] and str(path) in fs["denyWrite"]
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_a_ritual_whose_user_does_not_allow_the_lock_folder_still_starts_without_it(tmp_path, inside):
+    env, ws = _ritual_ready(tmp_path)
+    if inside:
+        # a folder inside each one is allowed, which is not the folder itself
+        _, lore, cache = _ritual_roots(env, ws)
+        _write_user_settings(env, _user_sandbox(
+            allowWrite=[".", cache, lore, *(str(p / "only") for p in _camp_shared(ws))],
+            allowedDomains=["api.anthropic.com"]))
+    fs = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+    for path in _camp_shared(ws):
+        assert str(path) not in fs["allowWrite"]
+
+
 def test_ritual_launch_has_no_broker_allow_rules_and_an_empty_strict_mcp_config(tmp_path):
     env, ws = _ritual_ready(tmp_path)
     start = _ritual_start(env, ws)

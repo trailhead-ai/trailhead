@@ -932,6 +932,11 @@ def _covers(parent: Path, child: Path) -> bool:
     return child == parent or parent in child.parents
 
 
+def _user_allows_write(user: _UserSettings, path: Path) -> bool:
+    """True when an entry of *user*'s write list is *path* or a folder above it."""
+    return any(_covers(_resolve_settings_path(e, user.home, user.launch_dir), path) for e, _ in user.allow_write or [])
+
+
 def _host_allowed(host: str, allowed: list[str]) -> bool:
     for entry in allowed:
         if entry == host:
@@ -2649,6 +2654,7 @@ class ClaudeCodeHarness(Harness):
         launch_dir = Path(os.path.realpath(directory))
         user = _effective_user_settings(config_dir, home, launch_dir, platform)
         roots = [Path(os.path.realpath(p)) for p in profile.writable]
+        roots += [p for p in map(Path, map(os.path.realpath, profile.user_granted)) if _user_allows_write(user, p)]
         if wants_broker:
             _refuse_helper_code_under_write_roots(
                 broker.header_command, source, [*roots, launch_dir, *sorted(_scratch_dirs())]
