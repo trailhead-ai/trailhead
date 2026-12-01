@@ -31,6 +31,17 @@ def _child_cmd(tmp_path: Path) -> str:
 
 
 
+def test_the_real_lookup_finds_a_fake_harness_as_the_harness_on_this_host(tmp_path):
+    launcher = make_fake_harness(tmp_path)
+    script = tmp_path / "lookup.py"
+    script.write_text(
+        f"import sys\nsys.path.insert(0, {str(REPO_ROOT)!r})\n"
+        "from trailhead.harness.process import harness_process\nprint(harness_process())\n"
+    )
+    proc, fake_pid = run_under_fake_harness(launcher, f"{sys.executable} {script}")
+    assert proc.stdout.strip().startswith(f"({fake_pid}, "), (proc.stdout, proc.stderr)
+
+
 def test_a_fake_harness_runs_the_script_it_is_given_on_this_host(tmp_path):
     launcher = make_fake_harness(tmp_path)
     proc = subprocess.run([str(launcher), "-c", "echo ran"], capture_output=True, text=True, timeout=30)
