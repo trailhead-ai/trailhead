@@ -2178,3 +2178,138 @@ def test_matrix_refusal_names_the_row_position_and_never_repeats_the_row_text(ca
 def test_matrix_refuses_input_over_the_stdin_cap(capsys):
     code, out, err = run(capsys, ["matrix"], "x" * (tv.MAX_STDIN_BYTES + 1))
     assert (code, reason_codes(err)) == (2, ["input-too-large"])
+
+
+# --- growth -----------------------------------------------------------------------
+
+PY_GROWTH_BASE = (
+    "import pytest\n\n"
+    '@pytest.mark.parametrize("v", [1, 2])\n'
+    "def test_values(v):\n    assert v\n\n"
+    "def test_sibling():\n    assert True\n"
+)
+JS_GROWTH_BASE = (
+    "describe('suite', () => {\n"
+    "  it.each([1, 2])('values %i', (v) => {\n    expect(v).toBeTruthy();\n  });\n\n"
+    "  it('sibling', () => {\n    expect(1).toBe(1);\n  });\n});\n"
+)
+GROWTH_LANGS = {
+    "pytest": ("tests/test_growth.py", PY_GROWTH_BASE, "[1, 2]", "[1, 2, 3]", "\ndef test_fresh():\n    assert 1\n"),
+    "describe-it": (
+        "web/growth.test.js",
+        JS_GROWTH_BASE,
+        "[1, 2]",
+        "[1, 2, 3]",
+        "it('fresh', () => {});\n",
+    ),
+}
+
+
+def growth(capsys, tmp_path, base, head, changed, repo=None):
+    listing = tmp_path / "changed.txt"
+    listing.write_text("".join(p + "\n" for p in changed))
+    argv = ["growth", f"--base={base}", f"--head={head}", "--changed", str(listing), "--repo", str(repo or tmp_path / "repo")]
+    return run(capsys, argv)
+
+
+def grown(tmp_path, base_files, head_files, move=()):
+    repo, base = make_repo(tmp_path, base_files)
+    for old, new in move:
+        (repo / new).parent.mkdir(parents=True, exist_ok=True)
+        git(repo, "mv", old, new)
+    write_files(repo, head_files)
+    return repo, base, commit_all(repo, "head")
+
+
+@pytest.mark.parametrize("lang", GROWTH_LANGS)
+def test_growth_counts_a_new_test_function_as_added(capsys, tmp_path, hermetic_git_env, lang):
+    path, base_src, _, _, new_test = GROWTH_LANGS[lang]
+    grown_src = new_test + base_src if lang == "describe-it" else base_src + new_test
+    _, base, head = grown(tmp_path, {path: base_src}, {path: grown_src})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 1\nextended: 0\n", "")
+
+
+@pytest.mark.parametrize("lang", GROWTH_LANGS)
+def test_growth_counts_a_new_parametrised_row_as_extended_and_an_untouched_sibling_as_neither(
+    capsys, tmp_path, hermetic_git_env, lang
+):
+    path, base_src, old_row, new_row, _ = GROWTH_LANGS[lang]
+    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_row, new_row)})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
+
+
+def test_growth_counts_a_deleted_body_line_as_extending_that_test_only(capsys, tmp_path, hermetic_git_env):
+    path = "tests/test_growth.py"
+    base_src = PY_GROWTH_BASE.replace("def test_sibling():\n    assert True\n", "def test_sibling():\n    x = 1\n    assert x\n")
+    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace("    x = 1\n", "")})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
+
+
+def test_growth_prints_zero_for_both_when_no_test_file_changed(capsys, tmp_path, hermetic_git_env):
+    path = "tests/test_growth.py"
+    _, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
+    assert growth(capsys, tmp_path, base, head, []) == (0, "added: 0\nextended: 0\n", "")
+
+
+def test_growth_counts_a_renamed_test_as_added(capsys, tmp_path, hermetic_git_env):
+    path = "tests/test_growth.py"
+    _, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE.replace("test_sibling", "test_renamed")})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 1\nextended: 0\n", "")
+
+
+MOVE_BASE = "".join(f"def test_case_{i}():\n    assert {i} == {i}\n\n" for i in range(6))
+
+
+def test_growth_counts_neither_for_a_file_that_only_moved(capsys, tmp_path, hermetic_git_env):
+    old, new = "tests/test_old.py", "tests/unit/test_new.py"
+    _, base, head = grown(tmp_path, {old: MOVE_BASE}, {}, move=[(old, new)])
+    assert growth(capsys, tmp_path, base, head, [new]) == (0, "added: 0\nextended: 0\n", "")
+
+
+def test_growth_counts_the_one_edited_test_of_a_moved_file_as_extended(capsys, tmp_path, hermetic_git_env):
+    old, new = "tests/test_old.py", "tests/unit/test_new.py"
+    edited = MOVE_BASE.replace("assert 3 == 3", "assert 3 == 3\n    assert True")
+    _, base, head = grown(tmp_path, {old: MOVE_BASE}, {new: edited}, move=[(old, new)])
+    assert growth(capsys, tmp_path, base, head, [new]) == (0, "added: 0\nextended: 1\n", "")
+
+
+GO_SPAN_BASE = (
+    "package p\n\nfunc TestA(t *testing.T) {\n\ta := 1\n}\n\n"
+    "func TestB(t *testing.T) {\n\tb := 2\n}\n\nfunc TestC(t *testing.T) {\n\tc := 3\n}\n"
+)
+RS_SPAN_BASE = (
+    "#[test]\nfn parses_a() {\n    let a = 1;\n}\n\n"
+    "#[test]\nfn parses_b() {\n    let b = 2;\n}\n\n"
+    "#[test]\nfn parses_c() {\n    let c = 3;\n}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "path,base_src,old_line,new_line",
+    [
+        ("pkg/span_test.go", GO_SPAN_BASE, "b := 2", "b := 22"),
+        ("tests/span.rs", RS_SPAN_BASE, "let b = 2;", "let b = 22;"),
+    ],
+    ids=["go", "rust"],
+)
+def test_growth_extends_only_the_test_whose_span_holds_the_hunk_in_go_and_rust(
+    capsys, tmp_path, hermetic_git_env, path, base_src, old_line, new_line
+):
+    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_line, new_line)})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
+
+
+@pytest.mark.parametrize("bad_base", ["f" * 40, "--output=x", "no-such-ref"])
+def test_growth_refuses_an_invalid_base_and_prints_no_count(capsys, tmp_path, hermetic_git_env, bad_base):
+    path = "tests/test_growth.py"
+    _, _, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
+    code, out, err = growth(capsys, tmp_path, bad_base, head, [path])
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-base"])
+
+
+def test_growth_refuses_an_unreadable_changed_list(capsys, tmp_path, hermetic_git_env):
+    path = "tests/test_growth.py"
+    repo, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
+    argv = ["growth", f"--base={base}", f"--head={head}", "--changed", str(tmp_path / "missing.txt"), "--repo", str(repo)]
+    code, out, err = run(capsys, argv)
+    assert (code, out, reason_codes(err)) == (2, "", ["unreadable-input"])

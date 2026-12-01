@@ -12,6 +12,7 @@ Usage:
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
     test_value.py matrix < commit-body
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
+    test_value.py growth --base <rev> --head <rev> --changed <file> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
     test_value.py resolutions --findings <file> \
         --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
@@ -152,6 +153,27 @@ exits 2: empty-review, no-resolutions-block, multiple-resolutions-blocks, invali
 invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed,
 git-timeout, unreadable-input.
 
+growth counts, over the changed test files named in --changed, the tests a change added and the tests
+it extended, and prints two lines, "added: <n>" then "extended: <n>". A test name defined at head and not
+at base is added (a renamed test is added: its new name was not defined at base). A test defined at both
+whose definition lines the base..head diff touched, a new case or parametrised row inside it included, is
+extended; a test the diff did not touch counts in neither. Renames are followed ("git diff -M"): a file
+that only moved, its definitions unchanged, counts nothing, and a moved file with one edited test counts
+that test extended. A file whose rename git does not detect (heavily rewritten as it moved) reads as a new
+file, so all its tests count as added. A test file deleted at head counts nothing.
+A test's span is a definition range. Python files read it from ast, from the first decorator through
+end_lineno, so a row added to a parametrise decorator falls inside it, and a method keeps its class
+path. Any other language (and a Python file that does not parse) reads it from the test's start line to
+the line before the next test start, or to the end of the file for the last one. That rule is conservative:
+an edit to code after the last test's body, or between tests, counts as extending the test before it.
+A describe/it test is known by its leaf name, so the same it name under two describe blocks collapses into
+one test. A hunk touches a test when its old-side lines meet the test's span at base or its new-side lines
+meet the span at head, so a deletion-only hunk counts when the deleted lines were inside the test. Each
+file is read at most at the 500 KB index cap. growth is read-only: it runs git rev-parse, diff, show and
+ls-tree through the runner. It refuses (exit 2, "reason-code:" on stderr, no count) with invalid-base,
+invalid-head (not a commit, or starting with "-"), unreadable-input (the --changed list), unsafe-path,
+git-failed and git-timeout.
+
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
 
@@ -159,6 +181,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import bisect
 import fnmatch
 import json
 import os
@@ -824,6 +847,180 @@ def _read_source(root: Path, rel: str) -> str | None:
         return None
 
 
+class _Span(NamedTuple):
+    start: int
+    end: int
+
+
+def _python_spans(text: str) -> dict[tuple[str, ...], list[_Span]] | None:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    found: dict[tuple[str, ...], list[_Span]] = {}
+
+    def walk(body: list, scope: tuple[str, ...]) -> None:
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith("test"):
+                    start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                    found.setdefault(scope + (node.name,), []).append(_Span(start, node.end_lineno or node.lineno))
+            elif isinstance(node, ast.ClassDef):
+                walk(node.body, scope + (node.name,))
+            else:
+                for field in ("body", "orelse", "finalbody"):
+                    inner = getattr(node, field, None)
+                    if isinstance(inner, list):
+                        walk(inner, scope)
+                for handler in getattr(node, "handlers", None) or []:
+                    walk(handler.body, scope)
+
+    try:
+        walk(tree.body, ())
+    except RecursionError:
+        return None
+    return found
+
+
+def _pattern_spans(text: str) -> dict[tuple[str, ...], list[_Span]]:
+    starts: list[tuple[int, str]] = []
+    rust_names: set[int] = set()
+    for m in _RUST_TEST_RE.finditer(text):
+        rust_names.add(m.start(1))
+        starts.append((m.start(), m.group(1)))
+    for pattern in _NAME_PATTERNS:
+        for m in pattern.finditer(text):
+            if _TEST_FN_PREFIX_RE.match(m.group(1)) and m.start(1) not in rust_names:
+                starts.append((m.start(), m.group(1)))
+    for m in _CALL_NAME_RE.finditer(text):
+        if m.group("kind") not in _GROUP_KINDS:
+            starts.append((m.start(), next(g for g in (m.group("sq"), m.group("dq"), m.group("bq")) if g is not None)))
+    starts.sort()
+    newlines = [i for i, ch in enumerate(text) if ch == "\n"]
+    last_line = text.count("\n") + 1
+    found: dict[tuple[str, ...], list[_Span]] = {}
+    for i, (pos, name) in enumerate(starts):
+        first = bisect.bisect_left(newlines, pos) + 1
+        nxt = bisect.bisect_left(newlines, starts[i + 1][0]) + 1 if i + 1 < len(starts) else last_line + 1
+        found.setdefault((name,), []).append(_Span(first, max(first, nxt - 1)))
+    return found
+
+
+def _test_spans(text: str, path: str) -> dict[tuple[str, ...], list[_Span]]:
+    """Each test a file defines, keyed like _test_index (a Python test keeps its class path), with the
+    line spans of its definition. Python spans come from ast, from the first decorator through
+    end_lineno; any other file, or a Python file that does not parse, runs each test from its start
+    line to the line before the next test start, the last one to the end of the file."""
+    text = text[:_MAX_INDEX_BYTES]
+    if path.endswith(".py"):
+        spans = _python_spans(text)
+        if spans is not None:
+            return spans
+    return _pattern_spans(text)
+
+
+def _source_at(runner, repo: str, rev: str, rel: str) -> str | None:
+    """The text of rel at rev, or None when rel does not exist there. A file that exists but cannot be
+    read is refused: a failed git show alone cannot tell the two apart."""
+    what = f"{rel} at {rev}"
+    data = _git_bytes(runner, ["git", "show", f"{rev}:{rel}", "--"], repo, "git-failed", what)
+    if data is None:
+        listed = _git_bytes(
+            runner, ["git", "ls-tree", "-z", "--name-only", rev, "--", rel], repo, "git-failed", what
+        )
+        if listed is None or listed.strip(b"\0"):
+            raise _Refusal("git-failed", f"cannot read {what}")
+        return None
+    return data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace")
+
+
+def _resolve_commit(runner, repo: str, rev: str, label: str) -> str:
+    if not rev or rev.startswith("-"):
+        raise _Refusal(f"invalid-{label}", f"the {label} revision must not start with '-'")
+    data = _git_bytes(
+        runner, ["git", "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"], repo, f"invalid-{label}", f"the {label} revision"
+    )
+    resolved = (data or b"").decode("utf-8", errors="replace").strip()
+    if not _SHA_RE.match(resolved):
+        raise _Refusal(f"invalid-{label}", f"the {label} revision is not a commit in the repository")
+    return resolved
+
+
+def _renames(runner, repo: str, base: str, head: str) -> dict[str, str]:
+    data = _git_bytes(
+        runner,
+        ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "--name-status", "-z", "--diff-filter=R", base, head],
+        repo,
+        "git-failed",
+        "the renames",
+    )
+    if data is None:
+        raise _Refusal("git-failed", "git could not list the renames between the base and head revisions")
+    fields = data.decode("utf-8", errors="replace").split("\0")
+    return {fields[i + 2]: fields[i + 1] for i in range(0, len(fields) - 2, 3) if fields[i].startswith("R")}
+
+
+_HUNK_RE = re.compile(r"^@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@", re.MULTILINE)
+
+
+def _hunks(runner, repo: str, base: str, old_path: str, head: str, new_path: str):
+    """The (old range, new range) of every hunk between a file at base and at head; a side with no lines
+    is None."""
+    data = _git_bytes(
+        runner,
+        ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", f"{base}:{old_path}", f"{head}:{new_path}", "--"],
+        repo,
+        "git-failed",
+        f"the diff of {new_path}",
+    )
+    if data is None:
+        raise _Refusal("git-failed", f"git could not diff {_clean_text(new_path)} between the base and head revisions")
+    out = []
+    for m in _HUNK_RE.finditer(data.decode("utf-8", errors="replace")):
+        old_start, old_count, new_start, new_count = (int(g) if g is not None else 1 for g in m.groups())
+        old = _Span(old_start, old_start + old_count - 1) if old_count else None
+        new = _Span(new_start, new_start + new_count - 1) if new_count else None
+        out.append((old, new))
+    return out
+
+
+def _touches(spans: list[_Span], hunk: _Span | None) -> bool:
+    return hunk is not None and any(s.start <= hunk.end and hunk.start <= s.end for s in spans)
+
+
+def cmd_growth(args, stdin, runner) -> int:
+    base = _resolve_commit(runner, args.repo, args.base, "base")
+    head = _resolve_commit(runner, args.repo, args.head, "head")
+    paths = sorted(_load_changed(args.changed))
+    for path in paths:
+        if not _safe_path(path):
+            raise _Refusal("unsafe-path", f"unsafe path in the changed files: {_clean_text(path)}")
+    paths = [p for p in paths if is_test_path(p)]
+    renames = _renames(runner, args.repo, base, head) if paths else {}
+    added = extended = 0
+    for path in paths:
+        new_text = _source_at(runner, args.repo, head, path)
+        if new_text is None:
+            continue
+        old_path = renames.get(path, path)
+        old_text = _source_at(runner, args.repo, base, old_path)
+        new_spans = _test_spans(new_text, path)
+        old_spans = _test_spans(old_text, old_path) if old_text is not None else {}
+        added += sum(1 for key in new_spans if key not in old_spans)
+        shared = [key for key in new_spans if key in old_spans]
+        if not shared or old_text is None:
+            continue
+        hunks = _hunks(runner, args.repo, base, old_path, head, path)
+        extended += sum(
+            1
+            for key in shared
+            if any(_touches(old_spans[key], old) or _touches(new_spans[key], new) for old, new in hunks)
+        )
+    print(f"added: {added}")
+    print(f"extended: {extended}")
+    return 0
+
+
 def _load_findings_file(path: str) -> list[dict]:
     text = _read_file(path)
     if text.strip() == "findings: none":
@@ -1048,6 +1245,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", required=True)
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_review_inputs)
+    p = sub.add_parser("growth")
+    for flag in ("--base", "--head", "--changed"):
+        p.add_argument(flag, required=True)
+    p.add_argument("--repo", default=".")
+    p.set_defaults(fn=cmd_growth)
     p = sub.add_parser("advisory")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--findings")
