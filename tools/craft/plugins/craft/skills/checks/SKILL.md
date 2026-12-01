@@ -37,8 +37,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/checklist_gather.py
 
 With a spec, add `--spec <spec>` to it. It takes no other arguments. Run it once.
 
-On exit 0, unless stdout is `Nothing is waiting on you.` or `Nothing is waiting on you in <vault>/<spec>.`,
-run this once, alone, with nothing before it, after it or around it, before you reply:
+On exit 0, unless stdout is `Nothing is waiting on you.` or
+`Nothing is waiting on you in <vault>/<spec>.`, run this once, alone, with nothing before it, after
+it or around it, before you reply:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/checklist_gather.py --json
@@ -56,7 +57,8 @@ them.
 in the same order, with nothing added, dropped, reworded, summarised, reordered or merged. Print it
 as your own message text, because a tool result alone is collapsed in the terminal and the operator
 would not see it. Then, in that same message, go on to Step 3 and print its first output after the
-view. When the view is `Nothing is waiting on you.` or `Nothing is waiting on you in <vault>/<spec>.`, stop there.
+view. When the view is `Nothing is waiting on you.` or
+`Nothing is waiting on you in <vault>/<spec>.`, stop there.
 
 **Exit 2.** Stdout is empty and stderr carries one line, `reason-code: <code>`. There is no list to
 show. Reply that the check list could not be gathered, name the code, and give its remedy:
@@ -134,8 +136,9 @@ stderr; Results below says what to do with each.
 
 Nothing was saved on any refusal. Say so.
 
-**`stale`.** The spec changed after the list was read. Run the `--json` gather again, with the same `--spec <spec>` when a
-spec was named, and find the same entry by its `vault`, `spec`, `criterion` and `building_slice`.
+**`stale`.** The spec changed after the list was read. Run the `--json` gather again, with the same
+`--spec <spec>` when a spec was named, and find the same entry by its `vault`, `spec`, `criterion`
+and `building_slice`.
 
 - Found as a `pending-check`: say `Not saved: <vault>/<spec> changed after the list was read.`,
   point out any `check`, `how` or criterion wording that differs from what the operator was shown,
