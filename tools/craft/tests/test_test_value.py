@@ -2178,3 +2178,789 @@ def test_matrix_refusal_names_the_row_position_and_never_repeats_the_row_text(ca
 def test_matrix_refuses_input_over_the_stdin_cap(capsys):
     code, out, err = run(capsys, ["matrix"], "x" * (tv.MAX_STDIN_BYTES + 1))
     assert (code, reason_codes(err)) == (2, ["input-too-large"])
+
+
+# --- growth -----------------------------------------------------------------------
+
+PY_GROWTH_BASE = (
+    "import pytest\n\n"
+    '@pytest.mark.parametrize("v", [1, 2])\n'
+    "def test_values(v):\n    assert v\n\n"
+    "def test_sibling():\n    assert True\n"
+)
+JS_GROWTH_BASE = (
+    "describe('suite', () => {\n"
+    "  it.each([1, 2])('values %i', (v) => {\n    expect(v).toBeTruthy();\n  });\n\n"
+    "  it('sibling', () => {\n    expect(1).toBe(1);\n  });\n});\n"
+)
+GROWTH_LANGS = {
+    "pytest": ("tests/test_growth.py", PY_GROWTH_BASE, "[1, 2]", "[1, 2, 3]", "\ndef test_fresh():\n    assert 1\n"),
+    "describe-it": (
+        "web/growth.test.js",
+        JS_GROWTH_BASE,
+        "[1, 2]",
+        "[1, 2, 3]",
+        "it('fresh', () => {});\n",
+    ),
+}
+
+
+def growth(capsys, tmp_path, base, head, changed, repo=None):
+    listing = tmp_path / "changed.txt"
+    listing.write_text("".join(p + "\n" for p in changed))
+    argv = [
+        "growth",
+        f"--base={base}",
+        f"--head={head}",
+        "--changed",
+        str(listing),
+        "--repo",
+        str(repo or tmp_path / "repo"),
+    ]
+    return run(capsys, argv)
+
+
+def grown(tmp_path, base_files, head_files, move=()):
+    repo, base = make_repo(tmp_path, base_files)
+    for old, new in move:
+        (repo / new).parent.mkdir(parents=True, exist_ok=True)
+        git(repo, "mv", old, new)
+    write_files(repo, head_files)
+    return repo, base, commit_all(repo, "head")
+
+
+@pytest.mark.parametrize("lang", GROWTH_LANGS)
+def test_growth_counts_a_new_test_function_as_added(capsys, tmp_path, hermetic_git_env, lang):  # noqa: F811  (requests the imported fixture)
+    path, base_src, _, _, new_test = GROWTH_LANGS[lang]
+    grown_src = new_test + base_src if lang == "describe-it" else base_src + new_test
+    _, base, head = grown(tmp_path, {path: base_src}, {path: grown_src})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 1\nextended: 0\n", "")
+
+
+@pytest.mark.parametrize("lang", GROWTH_LANGS)
+def test_growth_counts_a_new_parametrised_row_as_extended_and_an_untouched_sibling_as_neither(
+    capsys, tmp_path, hermetic_git_env, lang  # noqa: F811  (requests the imported fixture)
+):
+    path, base_src, old_row, new_row, _ = GROWTH_LANGS[lang]
+    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_row, new_row)})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, "added: 0\nextended: 1\n", "")
+
+
+def test_growth_prints_zero_for_both_when_no_test_file_changed(capsys, tmp_path, hermetic_git_env):  # noqa: F811  (requests the imported fixture)
+    path = "tests/test_growth.py"
+    _, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
+    assert growth(capsys, tmp_path, base, head, []) == (0, "added: 0\nextended: 0\n", "")
+
+
+TWO_LINE_SIBLING = PY_GROWTH_BASE.replace(
+    "def test_sibling():\n    assert True\n", "def test_sibling():\n    x = 1\n    assert x\n"
+)
+GO_SPAN_BASE = (
+    "package p\n\nfunc TestA(t *testing.T) {\n\ta := 1\n}\n\n"
+    "func TestB(t *testing.T) {\n\tb := 2\n}\n\nfunc TestC(t *testing.T) {\n\tc := 3\n}\n"
+)
+RS_SPAN_BASE = (
+    "#[test]\nfn parses_a() {\n    let a = 1;\n}\n\n"
+    "#[test]\nfn parses_b() {\n    let b = 2;\n}\n\n"
+    "#[test]\nfn parses_c() {\n    let c = 3;\n}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "path,base_src,old_text,new_text,expected",
+    [
+        ("tests/test_growth.py", TWO_LINE_SIBLING, "    x = 1\n", "", "added: 0\nextended: 1\n"),
+        ("tests/test_growth.py", PY_GROWTH_BASE, "test_sibling", "test_renamed", "added: 1\nextended: 0\n"),
+        ("pkg/span_test.go", GO_SPAN_BASE, "b := 2", "b := 22", "added: 0\nextended: 1\n"),
+        ("tests/span.rs", RS_SPAN_BASE, "let b = 2;", "let b = 22;", "added: 0\nextended: 1\n"),
+    ],
+    ids=[
+        "deleted-body-line-extends-that-test-only",
+        "renamed-test-is-added",
+        "go-extends-only-the-test-whose-span-holds-the-hunk",
+        "rust-extends-only-the-test-whose-span-holds-the-hunk",
+    ],
+)
+def test_growth_counts_an_edit_to_one_test_file(
+    capsys, tmp_path, hermetic_git_env, path, base_src, old_text, new_text, expected  # noqa: F811  (requests the imported fixture)
+):
+    _, base, head = grown(tmp_path, {path: base_src}, {path: base_src.replace(old_text, new_text)})
+    assert growth(capsys, tmp_path, base, head, [path]) == (0, expected, "")
+
+
+MOVE_BASE = "".join(f"def test_case_{i}():\n    assert {i} == {i}\n\n" for i in range(6))
+
+
+@pytest.mark.parametrize(
+    "edited,expected",
+    [
+        (None, "added: 0\nextended: 0\n"),
+        (MOVE_BASE.replace("assert 3 == 3", "assert 3 == 3\n    assert True"), "added: 0\nextended: 1\n"),
+    ],
+    ids=["only-moved-counts-neither", "one-edited-test-of-a-moved-file-is-extended"],
+)
+def test_growth_follows_a_moved_test_file(capsys, tmp_path, hermetic_git_env, edited, expected):  # noqa: F811  (requests the imported fixture)
+    old, new = "tests/test_old.py", "tests/unit/test_new.py"
+    _, base, head = grown(tmp_path, {old: MOVE_BASE}, {new: edited} if edited else {}, move=[(old, new)])
+    assert growth(capsys, tmp_path, base, head, [new]) == (0, expected, "")
+
+
+@pytest.mark.parametrize("bad_base", ["f" * 40, "--output=x", "no-such-ref"])
+def test_growth_refuses_an_invalid_base_and_prints_no_count(capsys, tmp_path, hermetic_git_env, bad_base):  # noqa: F811  (requests the imported fixture)
+    path = "tests/test_growth.py"
+    _, _, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"})
+    code, out, err = growth(capsys, tmp_path, bad_base, head, [path])
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-base"])
+
+
+def test_growth_refuses_an_unreadable_changed_list(capsys, tmp_path, hermetic_git_env):  # noqa: F811  (requests the imported fixture)
+    path = "tests/test_growth.py"
+    repo, base, head = grown(
+        tmp_path, {path: PY_GROWTH_BASE}, {path: PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"}
+    )
+    argv = [
+        "growth",
+        f"--base={base}",
+        f"--head={head}",
+        "--changed",
+        str(tmp_path / "missing.txt"),
+        "--repo",
+        str(repo),
+    ]
+    code, out, err = run(capsys, argv)
+    assert (code, out, reason_codes(err)) == (2, "", ["unreadable-input"])
+
+
+# --- log ---------------------------------------------------------------------------
+
+LG_A = "tests/test_a.py::test_one"
+LG_B = "tests/test_b.py::TestKlass::test_two[x-1]"
+LG_C = "tests/test_c.py::test_three"
+LG_SECRET = "ghp_" + "a" * 36
+LG_COLUMNS = ["Test", "Source", "Category", "Verdict", "Confidence", "Resolution", "Reason"]
+
+
+def log_run(capsys, argv, stdin=""):
+    return run(capsys, ["log", *argv], stdin)
+
+
+def row_cells(line):
+    return [c.strip() for c in line.strip()[1:-1].split("|")]
+
+
+def groups_reply(*groups):
+    return block(
+        {
+            "groups": [
+                {"tests": t, "resolution": r, **({"reason": why} if why is not None else {})} for t, r, why in groups
+            ]
+        }
+    )
+
+
+def matrix_log(capsys, groups, task="task-a", record=None, raw=None):
+    argv = ["matrix", f"--task={task}"] + (["--record", str(record)] if record else [])
+    return log_run(capsys, argv, raw if raw is not None else groups_reply(*groups))
+
+
+def findings_doc(tmp_path, *findings_, name="findings.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"findings": list(findings_)}) if findings_ else "findings: none")
+    return str(path)
+
+
+def resolutions_reply(*items):
+    return block({"resolutions": list(items)})
+
+
+def review_log(capsys, tmp_path, findings_, reply="", outcome="accepted", refused=None):
+    argv = ["review", "--findings", findings_doc(tmp_path, *findings_), "--outcome", outcome]
+    if refused is not None:
+        path = tmp_path / "refused.txt"
+        path.write_text(refused)
+        argv += ["--refused", str(path)]
+    return log_run(capsys, argv, reply)
+
+
+def total_log(
+    capsys,
+    tmp_path,
+    record="",
+    review_rows="",
+    growth_text="added: 0\nextended: 0\n",
+    model="opus",
+    state="ran",
+    code=None,
+):
+    paths = {}
+    for key, text in (("record", record), ("review-rows", review_rows), ("growth", growth_text)):
+        paths[key] = tmp_path / f"{key}.txt"
+        paths[key].write_text(text)
+    argv = [
+        "total",
+        "--record",
+        str(paths["record"]),
+        "--review-rows",
+        str(paths["review-rows"]),
+        "--growth",
+        str(paths["growth"]),
+    ]
+    argv += ["--model", model, "--state", state] + (["--code", code] if code else [])
+    return log_run(capsys, argv)
+
+
+def record_with(*row_blocks):
+    return (
+        "# Parent task\n\nSome prose.\n\n## Test-Value Findings\n\n"
+        + "\n".join(row_blocks)
+        + "\n\n## Next section\n\ntext\n"
+    )
+
+
+def matrix_rows(capsys, task, *groups):
+    code, out, err = matrix_log(capsys, groups, task=task)
+    assert (code, err) == (0, "")
+    return out
+
+
+def review_rows_text(capsys, tmp_path, *ids_and_resolutions):
+    items = [finding(id=i, test=f"tests/test_a.py::test_r{i}") for i, _ in ids_and_resolutions]
+    reply = resolutions_reply(*[{"id": i, "resolution": r, "reason": "ok"} for i, r in ids_and_resolutions])
+    code, out, err = review_log(capsys, tmp_path, items, reply)
+    assert (code, err) == (0, "")
+    return out
+
+
+# the same hostile free-text cell, injected through each mode's one free-text input
+def _hostile_matrix(capsys, tmp_path, text):
+    return matrix_log(capsys, [([LG_A], "kept", text)])
+
+
+def _hostile_review(capsys, tmp_path, text):
+    reply = resolutions_reply({"id": "f1", "resolution": "kept", "reason": text})
+    return review_log(capsys, tmp_path, [finding()], reply)
+
+
+def _hostile_total(capsys, tmp_path, text):
+    return total_log(capsys, tmp_path, model=text)
+
+
+HOSTILE_MODES = {
+    "matrix": (_hostile_matrix, 1),
+    "review": (_hostile_review, 1),
+    "total": (_hostile_total, 2),
+}
+
+
+@pytest.fixture(params=sorted(HOSTILE_MODES))
+def hostile(request, capsys, tmp_path):
+    fn, line_count = HOSTILE_MODES[request.param]
+    return lambda text: (*fn(capsys, tmp_path, text), line_count)
+
+
+def assert_one_intact_row(line):
+    assert line.startswith("| ") and line.endswith(" |"), line
+    assert len(row_cells(line)) == len(LG_COLUMNS), line
+
+
+def test_log_matrix_renders_each_group_kind_with_blank_finding_columns(capsys):
+    groups = [
+        ([LG_A, LG_B], "collapsed", None),
+        ([LG_C], "kept", "pins the retry path"),
+        (["tests/test_d.py::test_four"], "unresolved", ""),
+    ]
+    code, out, err = matrix_log(capsys, groups, task="task-a")
+    assert (code, err) == (0, "")
+    assert [row_cells(line) for line in out.splitlines()] == [
+        [LG_A, "duplicate matrix", "", "", "", "collapsed", "task:task-a"],
+        [LG_B, "duplicate matrix", "", "", "", "collapsed", "task:task-a"],
+        [LG_C, "duplicate matrix", "", "", "", "kept", "task:task-a pins the retry path"],
+        ["tests/test_d.py::test_four", "duplicate matrix", "", "", "", "unresolved", "task:task-a"],
+    ]
+
+
+def test_log_matrix_prints_no_rows_for_an_empty_groups_list(capsys):
+    assert matrix_log(capsys, []) == (0, "", "")
+
+
+def test_log_header_prints_the_section_heading_and_the_table_header(
+    capsys,
+):  # inert-gate: allow seam smoke for log header
+    code, out, err = log_run(capsys, ["header"])
+    lines = out.splitlines()
+    assert (code, err, lines[0]) == (0, "", "## Test-Value Findings")
+    assert row_cells(lines[2]) == LG_COLUMNS
+    assert re.fullmatch(r"\|(?: *-+ *\|){7}", lines[3])
+
+
+def test_log_review_renders_each_accepted_resolution_with_the_findings_own_columns(capsys, tmp_path):
+    findings_ = [
+        finding(id="f1", test="tests/test_a.py::test_x", category="redundant", verdict="collapse", confidence="high"),
+        finding(id="f2", test="tests/test_a.py::TestK::test_y", category="inert", verdict="rewrite", confidence="low"),
+        finding(id="f3", test="tests/test_a.py::test_z", category="incidental", verdict="delete", confidence="medium"),
+    ]
+    reply = resolutions_reply(
+        {"id": "f1", "resolution": "collapsed", "reason": "same call", "caught_by": "tests/test_a.py::test_w"},
+        {"id": "f2", "resolution": "rewritten", "reason": "now runs the subject"},
+        {"id": "f3", "resolution": "kept", "reason": "vacuity guard"},
+    )
+    code, out, err = review_log(capsys, tmp_path, findings_, reply)
+    assert (code, err) == (0, "")
+    assert [row_cells(line) for line in out.splitlines()] == [
+        ["tests/test_a.py::test_x", "reviewer", "redundant", "collapse", "high", "collapsed", "same call"],
+        ["tests/test_a.py::TestK::test_y", "reviewer", "inert", "rewrite", "low", "rewritten", "now runs the subject"],
+        ["tests/test_a.py::test_z", "reviewer", "incidental", "delete", "medium", "kept", "vacuity guard"],
+    ]
+
+
+def test_log_review_renders_every_finding_unresolved_with_its_refusal_code_on_a_rollback(capsys, tmp_path):
+    findings_ = [finding(id="f1", test="tests/test_a.py::test_x"), finding(id="f2", test="tests/test_a.py::test_y")]
+    refused = "accepted: f2\nrefused: f1 base-test-lost\nrefused: * outside-findings\n"
+    code, out, err = review_log(capsys, tmp_path, findings_, outcome="rolled-back", refused=refused)
+    assert (code, err) == (0, "")
+    assert [(row_cells(line)[5], row_cells(line)[6]) for line in out.splitlines()] == [
+        ("unresolved", "refused: base-test-lost"),
+        ("unresolved", "refused: outside-findings"),
+    ]
+
+
+def test_log_review_gives_a_finding_with_no_refusal_line_the_rolled_back_reason(capsys, tmp_path):
+    findings_ = [finding(id="f1", test="tests/test_a.py::test_x")]
+    code, out, err = review_log(capsys, tmp_path, findings_, outcome="rolled-back", refused="accepted: f9\n")
+    assert (code, err) == (0, "")
+    assert [row_cells(line)[6] for line in out.splitlines()] == ["refused: rolled-back"]
+
+
+def test_log_review_uses_the_star_refusal_for_findings_without_their_own_on_a_rollback(capsys, tmp_path):
+    findings_ = [finding(id="f1", test="tests/test_a.py::test_x"), finding(id="f2", test="tests/test_a.py::test_y")]
+    code, out, err = review_log(
+        capsys,
+        tmp_path,
+        findings_,
+        outcome="rolled-back",
+        refused="refused: * base-test-lost\nrefused: f1 kept-test-missing\n",
+    )
+    assert (code, err) == (0, "")
+    assert [row_cells(line)[6] for line in out.splitlines()] == [
+        "refused: kept-test-missing",
+        "refused: base-test-lost",
+    ]
+
+
+def test_log_total_counts_by_resolution_and_takes_added_and_extended_from_the_growth_file(capsys, tmp_path):
+    rows = matrix_rows(capsys, "task-a", ([LG_A, LG_B], "collapsed", None), ([LG_C], "kept", "why"))
+    review = review_rows_text(capsys, tmp_path, ("f1", "rewritten"), ("f2", "kept"))
+    code, out, err = total_log(capsys, tmp_path, record_with(rows), review, "added: 7\nextended: 3\n", model="opus-x")
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    cells = row_cells(total)
+    assert cells[1] == "run total" and cells[2:5] == ["", "", ""]
+    assert cells[5] == "collapsed=2 rewritten=1 kept=2 unresolved=0"
+    assert cells[6] == "added=7 extended=3 model=opus-x state=ran"
+    assert label == "label: craft/test-value=5"
+
+
+@pytest.mark.parametrize(
+    "state,code_flag,suffix",
+    [
+        ("ran", None, "state=ran"),
+        ("found-nothing", None, "state=found-nothing"),
+        ("did-not-run", "git-timeout", "state=did-not-run code=git-timeout"),
+        ("off", None, "state=off"),
+        ("rolled-back", "base-test-lost", "state=rolled-back code=base-test-lost"),
+    ],
+)
+def test_log_total_renders_each_state_and_prints_the_label_line(capsys, tmp_path, state, code_flag, suffix):
+    code, out, err = total_log(capsys, tmp_path, state=state, code=code_flag)
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    assert row_cells(total)[6] == "added=0 extended=0 model=opus " + suffix
+    assert label == "label: craft/test-value=0"
+
+
+def test_log_total_counts_two_earlier_tasks_matrix_rows_plus_this_phases_review_rows(capsys, tmp_path):
+    first = matrix_rows(capsys, "task-a", ([LG_A], "kept", "r"))
+    second = matrix_rows(capsys, "task-b", ([LG_B, LG_C], "unresolved", None))
+    review = review_rows_text(capsys, tmp_path, ("f1", "collapsed"))
+    header = log_run(capsys, ["header"])[1]
+    record = "# Parent\n\n" + header + first + second + "\n## After\n"
+    code, out, _ = total_log(capsys, tmp_path, record, review)
+    total, label = out.splitlines()
+    assert row_cells(total)[5] == "collapsed=1 rewritten=0 kept=1 unresolved=2"
+    assert label == "label: craft/test-value=4"
+
+
+def test_log_total_prints_label_zero_when_the_section_holds_no_findings_rows(capsys, tmp_path):
+    record = "# Parent\n\n" + log_run(capsys, ["header"])[1] + "\n## After\nmore\n"
+    assert total_log(capsys, tmp_path, record)[1].splitlines()[1] == "label: craft/test-value=0"
+
+
+def test_log_total_refuses_when_the_section_already_holds_a_total_row(capsys, tmp_path):
+    first = total_log(capsys, tmp_path, record_with(matrix_rows(capsys, "task-a", ([LG_A], "kept", "r"))))[1]
+    code, out, err = total_log(capsys, tmp_path, record_with(first.splitlines()[0]))
+    assert (code, out, reason_codes(err)) == (2, "", ["total-already-recorded"])
+
+
+def test_log_matrix_prints_nothing_when_the_record_already_holds_that_tasks_rows(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text(record_with(matrix_rows(capsys, "task-a", ([LG_A], "kept", "r"))))
+    code, out, err = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, out, err.strip()) == (0, "", "rows: already recorded")
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        record_with("| " + LG_A + " | duplicate matrix |  |  |  | kept | task:task-a-long r |"),
+        "## Notes\n| " + LG_A + " | duplicate matrix |  |  |  | kept | task:task-a |\n\n" + record_with(""),
+    ],
+    ids=["another-task-whose-name-it-prefixes", "its-own-row-outside-the-findings-section"],
+)
+def test_log_matrix_records_a_task_whose_rows_the_findings_section_does_not_hold(capsys, tmp_path, recorded):
+    record = tmp_path / "record.md"
+    record.write_text(recorded)
+    code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, len(out.splitlines())) == (0, 1)
+
+
+def fallback_row(source, task="task-a", code="script-error"):
+    reason = f"task:{task} rows not recorded ({code})" if source == tv.SOURCE_MATRIX else f"rows not recorded ({code})"
+    return f"| {task} | {source} | | | | unresolved | {reason} |"
+
+
+def test_log_matrix_prints_nothing_when_the_record_holds_that_tasks_fallback_row(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text(record_with(fallback_row(tv.SOURCE_MATRIX)))
+    code, out, err = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, out, err.strip()) == (0, "", "rows: already recorded")
+
+
+def test_log_matrix_records_a_task_whose_only_fallback_row_belongs_to_another_task(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text(record_with(fallback_row(tv.SOURCE_MATRIX, task="task-b")))
+    code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, len(out.splitlines())) == (0, 1)
+
+
+def test_log_total_counts_no_finding_for_a_rows_not_recorded_fallback_row(capsys, tmp_path):
+    real = matrix_rows(capsys, "task-b", ([LG_A], "kept", "why"))
+    code, out, err = total_log(capsys, tmp_path, record_with(real, fallback_row(tv.SOURCE_MATRIX)))
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    assert row_cells(total)[5] == "collapsed=0 rewritten=0 kept=1 unresolved=0"
+    assert label == "label: craft/test-value=1"
+
+
+def test_log_total_refuses_a_record_that_already_holds_the_run_total_fallback_row(capsys, tmp_path):
+    fallback = "| (run total) | run total | | | | unresolved | rows not recorded (script-error) |"
+    code, out, err = total_log(capsys, tmp_path, record_with(fallback))
+    assert (code, out, reason_codes(err)) == (2, "", ["total-already-recorded"])
+
+
+@pytest.mark.parametrize(
+    ("category", "resolution", "reason", "counted"),
+    [
+        ("", "kept", "rows not recorded (x)", "kept=1 unresolved=0"),
+        ("redundant", "unresolved", "rows not recorded (x)", "kept=0 unresolved=1"),
+    ],
+    ids=["kept-row-with-fallback-reason", "unresolved-row-with-a-category-and-fallback-reason"],
+)
+def test_log_total_still_counts_a_matrix_row_that_only_borrows_the_fallback_reason(
+    capsys, tmp_path, category, resolution, reason, counted
+):
+    row = f"| {LG_A} | duplicate matrix | {category} | | | {resolution} | task:task-b {reason} |"
+    code, out, err = total_log(capsys, tmp_path, record_with(row))
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    assert row_cells(total)[5] == f"collapsed=0 rewritten=0 {counted}"
+    assert label == "label: craft/test-value=1"
+
+
+def test_log_matrix_cell_scrub_never_sees_more_than_a_bounded_multiple_of_the_text_cap(capsys, monkeypatch):
+    seen = []
+    real_scrub = tv.scrub_credential_shaped
+    monkeypatch.setattr(tv, "scrub_credential_shaped", lambda text: (seen.append(len(text)), real_scrub(text))[1])
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", "w " * 120000)], task="t")
+    reason = row_cells(out)[6]
+    assert (code, len(reason) - len("task:t "), reason[-1]) == (0, tv.MAX_TEXT_CHARS, "…")
+    assert seen and max(seen) <= 4 * tv.MAX_TEXT_CHARS
+
+
+PRETRIM_TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+PRETRIM_INPUTS = {
+    "token-after-1190-spaces": " " * 1190 + PRETRIM_TOKEN,
+    "token-after-1100-spaces-and-40-pairs": " " * 1100 + "a " * 40 + PRETRIM_TOKEN,
+    "token-straddling-char-1200-of-the-collapsed-text": "password=" + "f" * 1000 + " " + "w " * 80 + PRETRIM_TOKEN,
+    "token-straddling-char-1200-of-the-raw-text": "password=" + "f" * 1000 + " " * 185 + PRETRIM_TOKEN,
+}
+
+
+@pytest.mark.parametrize("reason", PRETRIM_INPUTS.values(), ids=list(PRETRIM_INPUTS))
+def test_log_matrix_cell_never_shows_any_part_of_a_credential_the_trim_would_have_cut(capsys, reason):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", reason)], task="t")
+    cell = row_cells(out)[6]
+    assert code == 0
+    assert "ghp_" not in cell and "A1b2C3d4" not in cell
+
+
+def test_log_matrix_cell_keeps_the_leading_words_when_it_drops_a_cut_trailing_word(capsys):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", "word " * 400)], task="t")
+    cell = row_cells(out)[6]
+    assert code == 0 and cell.startswith("task:t word word") and cell.endswith("…")
+
+
+INVISIBLE_CHARS = {
+    "tags": "".join(chr(c) for c in (0xE0041, 0xE0042, 0xE007F)),
+    "arabic-letter-mark": "\N{ARABIC LETTER MARK}",
+    "mongolian-vowel-separator": "\N{MONGOLIAN VOWEL SEPARATOR}",
+    "combining-grapheme-joiner": "\N{COMBINING GRAPHEME JOINER}",
+}
+
+
+@pytest.mark.parametrize("invisible", INVISIBLE_CHARS.values(), ids=list(INVISIBLE_CHARS))
+def test_log_matrix_cell_strips_invisible_characters_so_a_credential_they_split_is_redacted(capsys, invisible):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", f"ok{invisible} done ghp_{invisible}{'a' * 36}")], task="t")
+    cell = row_cells(out)[6]
+    assert code == 0
+    assert cell == "task:t ok done [redacted]"
+
+
+def test_hostile_credential_in_a_free_text_cell_comes_out_scrubbed(hostile):
+    code, out, err, _ = hostile(f"leaked {LG_SECRET} here")
+    assert code == 0, err
+    assert LG_SECRET not in out and "[redacted]" in out
+
+
+def test_hostile_pipe_or_newline_in_a_cell_keeps_one_row_with_the_same_cell_count(hostile):
+    code, out, err, line_count = hostile("a | b\nc ` d")
+    assert code == 0, err
+    lines = out.splitlines()
+    assert len(lines) == line_count
+    assert_one_intact_row(lines[0])
+    assert "a" in lines[0] and "d" in lines[0] and "` d" not in lines[0]
+
+
+def test_hostile_over_long_text_is_cut_with_a_visible_ellipsis(hostile):
+    code, out, err, _ = hostile("word " * 200)
+    assert code == 0, err
+    assert "…" in out and len(out) < 700
+
+
+@pytest.mark.parametrize("lead", ["## Heading"])
+@pytest.mark.parametrize(
+    "shape", ["{}", "ok\n{}", "ok\r\n{}", "ok\N{LINE SEPARATOR}{}", "ok\N{NEXT LINE}{}", "ok\n\n{}"]
+)
+def test_hostile_line_start_content_stays_inside_its_one_row(hostile, lead, shape):
+    code, out, err, line_count = hostile(shape.format(lead))
+    assert code == 0, err
+    lines = out.splitlines()
+    assert len(lines) == line_count
+    assert_one_intact_row(lines[0])
+    assert lines[1:] == ["label: craft/test-value=0"] * (line_count - 1)
+
+
+def _index_time(text, path, repeats=3):
+    best = float("inf")
+    for _ in range(repeats):
+        started = time.perf_counter()
+        tv._test_index(text, path)
+        tv._pattern_spans(text)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize(
+    ("unit", "path"),
+    [("#[test ", "a.rs"), ("func (", "a.go"), ("#[test]#[x]", "a.rs"), ("it.each(", "a.js")],
+    ids=["rust-attribute-never-closed", "go-receiver-never-closed", "rust-attribute-chain", "each-table-never-closed"],
+)
+def test_test_name_patterns_scale_linearly_in_the_size_of_a_file_that_never_completes_a_match(unit, path):
+    n = 1500
+    small = max(_index_time(unit * n, path), 0.003)
+    large = _index_time(unit * 4 * n, path)
+    assert large / small < 8
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "names"),
+    [
+        (
+            "a.rs",
+            '#[test]\n#[ignore]\nasync fn first() {}\n#[tokio::test(flavor = "x")]\npub fn second() {}\n',
+            {"first", "second"},
+        ),
+        ("a.go", "func (s *S) TestRecv() {}\nfunc TestPlain() {}\n", {"TestRecv", "TestPlain"}),
+        ("a.js", "it.each([[1, 2]])('works', () => {})\n", {"works"}),
+    ],
+    ids=["rust-attribute-chain", "go-receiver", "each-table"],
+)
+def test_bounded_test_name_patterns_still_find_every_name_they_found(path, text, names):
+    assert tv._test_index(text, path).names == names
+
+
+def test_log_matrix_caps_a_reason_to_the_text_cap_exactly(capsys):
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", "w " * 500)], task="t")
+    reason = row_cells(out)[6]
+    assert (code, len(reason) - len("task:t "), reason[-1]) == (0, tv.MAX_TEXT_CHARS, "…")
+
+
+BAD_NAMES = [
+    "tests/test a.py::test_a",
+    "tests/test_a.py::test_x` y",
+    "tests/test_a.py::test_x[token=" + "ab12" * 10 + "]",
+    "tests/test_a.py::test_x[" + "0123456789abcdef" * 3 + "]",
+    "tests/test_a.py::test_x[ghp_" + "a" * 36 + "]",
+    "tests/test_a.py::test_x|y",
+]
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_log_matrix_refuses_a_bad_test_name_and_prints_no_rows(capsys, name):
+    code, out, err = matrix_log(capsys, [([LG_A, name], "collapsed", None)])
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_log_review_refuses_a_bad_test_name_and_prints_no_rows(capsys, tmp_path, name):
+    reply = resolutions_reply(
+        {"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "f2", "resolution": "kept", "reason": "r"}
+    )
+    code, out, err = review_log(capsys, tmp_path, [finding(id="f1"), finding(id="f2", test=name)], reply)
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-test-name"])
+
+
+@pytest.mark.parametrize("reason", [None, "", "   ", "\n"])
+def test_log_matrix_refuses_a_kept_group_without_a_reason(capsys, reason):
+    code, out, err = matrix_log(capsys, [([LG_A], "collapsed", None), ([LG_B], "kept", reason)])
+    assert (code, out, reason_codes(err)) == (2, "", ["kept-without-reason"])
+
+
+@pytest.mark.parametrize("reason", [None, "", "  "])
+def test_log_review_refuses_a_kept_resolution_without_a_reason(capsys, tmp_path, reason):
+    item = {"id": "f1", "resolution": "kept"} | ({} if reason is None else {"reason": reason})
+    code, out, err = review_log(capsys, tmp_path, [finding()], resolutions_reply(item))
+    assert (code, out, reason_codes(err)) == (2, "", ["kept-without-reason"])
+
+
+GROUP_OK = {"tests": [LG_A], "resolution": "collapsed"}
+BAD_GROUP_REPLIES = [
+    pytest.param(block({"groups": [GROUP_OK | {"extra": 1}]}), "invalid-groups", id="extra-group-key"),
+    pytest.param(block({"groups": [GROUP_OK], "extra": 1}), "invalid-groups", id="extra-top-key"),
+    pytest.param(block({"groups": [{"resolution": "collapsed"}]}), "invalid-groups", id="missing-tests"),
+    pytest.param(block({"groups": [{"tests": [LG_A]}]}), "invalid-groups", id="missing-resolution"),
+    pytest.param(block({"groups": [GROUP_OK | {"resolution": "deleted"}]}), "invalid-groups", id="unknown-resolution"),
+    pytest.param(
+        block({"groups": [GROUP_OK | {"resolution": "rewritten"}]}),
+        "invalid-groups",
+        id="rewritten-is-not-a-group-resolution",
+    ),
+    pytest.param(block({"groups": [GROUP_OK | {"tests": []}]}), "invalid-groups", id="empty-tests"),
+    pytest.param(block({"groups": [GROUP_OK | {"tests": [1]}]}), "invalid-groups", id="non-string-test"),
+    pytest.param(block({"groups": [GROUP_OK | {"reason": 5}]}), "invalid-groups", id="non-string-reason"),
+    pytest.param(block({"groups": {"tests": [LG_A]}}), "invalid-groups", id="groups-not-a-list"),
+    pytest.param(block([GROUP_OK]), "invalid-groups", id="top-level-list"),
+    pytest.param("```json\n{not json\n```\n", "invalid-json", id="unparseable"),
+    pytest.param("no block at all", "no-groups-block", id="no-block"),
+    pytest.param(block({"groups": []}) + block({"groups": []}), "multiple-groups-blocks", id="two-blocks"),
+]
+
+
+@pytest.mark.parametrize("raw,code_name", BAD_GROUP_REPLIES)
+def test_log_matrix_refuses_a_block_that_is_not_the_documented_shape_and_prints_nothing(capsys, raw, code_name):
+    code, out, err = matrix_log(capsys, None, raw=raw)
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+
+
+@pytest.mark.parametrize(
+    "reply,items,code_name",
+    [
+        (resolutions_reply({"id": "f1", "resolution": "deleted"}), [finding()], "invalid-resolution"),
+        (resolutions_reply(), [finding()], "missing-resolution"),
+        (
+            resolutions_reply(
+                {"id": "f1", "resolution": "kept", "reason": "r"}, {"id": "zz", "resolution": "kept", "reason": "r"}
+            ),
+            [finding()],
+            "unknown-finding",
+        ),
+        ("not a block", [finding()], "no-resolutions-block"),
+    ],
+)
+def test_log_review_refuses_a_reply_that_does_not_match_the_findings_and_prints_nothing(
+    capsys, tmp_path, reply, items, code_name
+):
+    code, out, err = review_log(capsys, tmp_path, items, reply)
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+
+
+@pytest.mark.parametrize("task", ["", "has space", "x|y", "`t`", "-lead", "a\nb", "t" * 201])
+def test_log_matrix_refuses_a_task_name_that_is_not_a_slug(capsys, task):
+    code, out, err = matrix_log(capsys, [([LG_A], "collapsed", None)], task=task)
+    assert (code, out, reason_codes(err)) == (2, "", ["invalid-task"])
+
+
+@pytest.mark.parametrize(
+    "kwargs,code_name",
+    [
+        ({"growth_text": "added: 1\n"}, "invalid-growth"),
+        ({"growth_text": "added: x\nextended: 1\n"}, "invalid-growth"),
+        ({"review_rows": "| not | a | row |\n"}, "invalid-review-rows"),
+        ({"code": "Bad Code"}, "invalid-code"),
+        ({"record": "## Test-Value Findings\n\n## Test-Value Findings\n"}, "malformed-record"),
+    ],
+)
+def test_log_total_refuses_an_input_that_is_not_what_the_other_modes_print(capsys, tmp_path, kwargs, code_name):
+    code, out, err = total_log(capsys, tmp_path, **kwargs)
+    assert (code, out, reason_codes(err)) == (2, "", [code_name])
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bogus"],
+        [],
+        ["matrix"],
+        ["review", "--findings", "f", "--outcome", "maybe"],
+        ["total", "--record", "r", "--review-rows", "x", "--growth", "g", "--model", "m", "--state", "nope"],
+        ["matrix", "--task", "t", "--unknown-flag"],
+    ],
+)
+def test_log_refuses_an_unknown_mode_or_unparseable_arguments_with_the_usage_code(capsys, argv):
+    code, out, err = log_run(capsys, argv)
+    assert (code, out, reason_codes(err)) == (2, "", ["usage"])
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_the_real_cli_prints_the_total_row_for_the_growth_it_printed_on_a_real_change(
+    tmp_path,
+):  # inert-gate: allow seam smoke of growth feeding log total through the process entry point
+    path = "tests/test_growth.py"
+    new = PY_GROWTH_BASE + "\ndef test_fresh():\n    pass\n"
+    repo, base, head = grown(tmp_path, {path: PY_GROWTH_BASE}, {path: new})
+    listing = tmp_path / "changed.txt"
+    listing.write_text(path + "\n")
+
+    def cli(*argv):
+        return subprocess.run([sys.executable, str(_SCRIPT), *argv], capture_output=True, text=True)
+
+    grew = cli("growth", f"--base={base}", f"--head={head}", "--changed", str(listing), "--repo", str(repo))
+    growth_file, empty = tmp_path / "growth.txt", tmp_path / "empty.txt"
+    growth_file.write_text(grew.stdout)
+    empty.write_text("")
+    proc = cli(
+        "log",
+        "total",
+        "--record",
+        str(empty),
+        "--review-rows",
+        str(empty),
+        "--growth",
+        str(growth_file),
+        "--model",
+        "opus",
+        "--state",
+        "ran",
+    )
+    cells = row_cells(proc.stdout.splitlines()[0])
+    assert (grew.stdout, proc.returncode) == ("added: 1\nextended: 0\n", 0)
+    assert cells[6] == "added=1 extended=0 model=opus state=ran"

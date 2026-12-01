@@ -12,9 +12,15 @@ Usage:
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
     test_value.py matrix < commit-body
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
+    test_value.py growth --base <rev> --head <rev> --changed <file> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
     test_value.py resolutions --findings <file> \
         --repo <dir> --pre-resolution <40-hex-sha> < resolution-reply
+    test_value.py log header
+    test_value.py log matrix --task <name> [--record <file>] < duplicate-resolution-reply
+    test_value.py log review --findings <file> --outcome accepted|rolled-back [--refused <file>] < resolution-reply
+    test_value.py log total --record <file> --review-rows <file> --growth <file> --model <name> \
+        --state ran|found-nothing|did-not-run|off|rolled-back [--code <reason-code>]
 
 Security posture. Every input is untrusted: the reviewer's and the executor's replies are
 model output that read repository text. Nothing here executes an input, evaluates it, or
@@ -152,6 +158,67 @@ exits 2: empty-review, no-resolutions-block, multiple-resolutions-blocks, invali
 invalid-findings-file, invalid-pre-resolution, pre-resolution-read-failed,
 git-timeout, unreadable-input.
 
+growth counts, over the changed test files named in --changed, the tests a change added and the tests
+it extended, and prints two lines, "added: <n>" then "extended: <n>". A test name defined at head and not
+at base is added (a renamed test is added: its new name was not defined at base). A test defined at both
+whose definition lines the base..head diff touched, a new case or parametrised row inside it included, is
+extended; a test the diff did not touch counts in neither. Renames are followed ("git diff -M"): a file
+that only moved, its definitions unchanged, counts nothing, and a moved file with one edited test counts
+that test extended. A file whose rename git does not detect (heavily rewritten as it moved) reads as a new
+file, so all its tests count as added. A test file deleted at head counts nothing.
+A test's span is a definition range. Python files read it from ast, from the first decorator through
+end_lineno, so a row added to a parametrise decorator falls inside it, and a method keeps its class
+path. Any other language (and a Python file that does not parse) reads it from the test's start line to
+the line before the next test start, or to the end of the file for the last one. That rule is conservative:
+an edit to code after the last test's body, or between tests, counts as extending the test before it.
+A describe/it test is known by its leaf name, so the same it name under two describe blocks collapses into
+one test. A hunk touches a test when its old-side lines meet the test's span at base or its new-side lines
+meet the span at head, so a deletion-only hunk counts when the deleted lines were inside the test. Each
+file is read at most at the 500 KB index cap. growth is read-only: it runs git rev-parse, diff, show and
+ls-tree through the runner. It refuses (exit 2, "reason-code:" on stderr, no count) with invalid-base,
+invalid-head (not a commit, or starting with "-"), unreadable-input (the --changed list), unsafe-path,
+git-failed and git-timeout.
+
+log renders the parent task's "## Test-Value Findings" section as markdown table rows with the columns
+Test | Source | Category | Verdict | Confidence | Resolution | Reason. Every mode prints only rows (and the label
+line of total), one line per row, each beginning "| ", and prints nothing on a refusal.
+
+  header prints the heading, a blank line, the column row and the separator row: what the controller writes
+    when the section does not exist yet.
+  matrix reads the executor's duplicate-resolution block on stdin, {"groups": [{"tests": [node ids],
+    "resolution": "collapsed" | "kept" | "unresolved", "reason": "..."}]} (no other key; reason optional
+    except for kept), and prints one row per test per group: source "duplicate matrix", category, verdict
+    and confidence blank. The task name rides in the Reason cell as a leading "task:<name>" token (a
+    lore-slug name, else invalid-task), followed by the group's reason; that token is how a later read finds
+    a task's rows. With --record (the parent body, read fresh) it prints nothing, exits 0 and says
+    "rows: already recorded" on stderr when the record's section already holds rows of that task.
+    {"groups": []} prints nothing. Refusals: no-groups-block, multiple-groups-blocks, invalid-json,
+    empty-review, invalid-groups (not the documented shape), invalid-test-name, kept-without-reason,
+    input-too-large, invalid-task, unreadable-input, malformed-record.
+  review reads the resolutions reply on stdin (the shape resolutions reads) against --findings and prints
+    one row per finding: source "reviewer", the finding's category, verdict and confidence, and the reply's
+    resolution with its reason. With --outcome rolled-back stdin is not read: every finding is
+    "unresolved" and its Reason is "refused: <code>", the code from the "refused: <id> <code>" lines of
+    --refused (the output of resolutions) or "rolled-back" when the finding has none. Refusals: those of the
+    resolutions reply (no-resolutions-block, invalid-resolution, ...), missing-resolution,
+    unknown-finding, kept-without-reason, invalid-test-name, invalid-findings-file.
+  total reads --record (the parent body), --review-rows (this phase's review output, empty when no review
+    ran) and --growth (the two lines growth prints), and prints the run-total row (Test "(run total)",
+    source "run total", Resolution "collapsed=<n> rewritten=<n> kept=<n> unresolved=<n>" counted over the
+    section's "duplicate matrix" rows plus the review rows, Reason "added=<n> extended=<n> model=<name>
+    state=<state>" and " code=<code>" when --code is given), then "label: craft/test-value=<n>", n being the
+    number of those findings rows, zero included. A section already holding a run-total row refuses
+    total-already-recorded. Other refusals: invalid-growth, invalid-review-rows, invalid-code,
+    malformed-record (the section heading appears twice), unreadable-input.
+
+Findings-row security posture. A free-text cell is flattened, stripped of control characters, run through
+the credential scrub, cut to MAX_TEXT_CHARS with a trailing "…" when longer, then has "|" replaced by "¦"
+and a backtick by "'", so a cell can never add a column, end its row or start a line: no content can open a
+heading or a diff hunk when the rows ride a unified diff. A test name must match the node-id grammar and be
+unchanged by the scrub, else invalid-test-name. A record is read only inside its Test-Value Findings
+section, and only lines of exactly seven cells count as rows. An unknown mode or unparseable arguments are
+refused as usage.
+
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
 
@@ -159,6 +226,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import bisect
 import fnmatch
 import json
 import os
@@ -167,6 +235,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
@@ -191,11 +260,11 @@ _TEST_DIRS = {"test", "tests", "__tests__"}
 _TEST_NAME_GLOBS = ("test_*.py", "*_test.py", "*_test.go", "*Test.java", "*.test.*", "*.spec.*")
 _ID_RE = re.compile(r"\A[\w.:-]{1,64}\Z")
 _SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
+_FORMAT_CHARS = "".join(chr(c) for c in range(sys.maxunicode + 1) if unicodedata.category(chr(c)) == "Cf")
 _CONTROL_RE = re.compile(
-    "[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}\N{SOFT HYPHEN}"
-    "\N{ZERO WIDTH SPACE}-\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT EMBEDDING}-\N{RIGHT-TO-LEFT OVERRIDE}"
-    "\N{WORD JOINER}-\N{INVISIBLE PLUS}\N{LEFT-TO-RIGHT ISOLATE}-\N{POP DIRECTIONAL ISOLATE}"
-    "\N{ZERO WIDTH NO-BREAK SPACE}]"
+    "[\x00-\x1f\x7f-\x9f\N{LINE SEPARATOR}\N{PARAGRAPH SEPARATOR}\N{COMBINING GRAPHEME JOINER}"
+    + re.escape(_FORMAT_CHARS)
+    + "]"
 )
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)\s*$")
@@ -203,17 +272,17 @@ _REVIEW_HEADING_RE = re.compile(r"^##\s+Test-Value Review\s*$", re.IGNORECASE)
 
 _NAME_PATTERNS = (
     re.compile(r"\bdef\s+([A-Za-z_]\w*)\s*\("),
-    re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"),
+    re.compile(r"\bfunc\s+(?:\([^)]{0,512}\)\s*)?([A-Za-z_]\w*)"),
     re.compile(r"\bfn\s+([A-Za-z_]\w*)"),
     re.compile(r"\bfunction\s+([A-Za-z_$][\w$]*)"),
 )
 _TEST_FN_PREFIX_RE = re.compile(r"[Tt]est")
 _RUST_TEST_RE = re.compile(
-    r"#\[(?:\w+::)*test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"
+    r"#\[(?:\w+::){0,8}test\b[^\]]{0,512}\]\s*(?:#\[[^\]]{0,512}\]\s*){0,16}(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)"
 )
 _SCOPE_RE = re.compile(r"\b(?:class|mod)\s+([A-Za-z_]\w*)")
 _CALL_NAME_RE = re.compile(
-    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w{1,20}){0,8}(?:\.each\([^)]*\))?\s*\(\s*"
+    r"\b(?P<kind>describe|context|it|test|specify|scenario)(?:\.\w{1,20}){0,8}(?:\.each\([^)]{0,512}\))?\s*\(\s*"
     r"(?:'(?P<sq>(?:[^'\\\n]|\\.){0,300})'|\"(?P<dq>(?:[^\"\\\n]|\\.){0,300})\"|`(?P<bq>(?:[^`\\\n]|\\.){0,300})`)"
 )
 _GROUP_KINDS = ("describe", "context")
@@ -434,6 +503,15 @@ def _load_changed(path: str) -> set[str]:
     return set(lines)
 
 
+def _load_safe_paths(path: str, what: str) -> list[str]:
+    """The sorted paths of a changed-file list, refused as unsafe-path when any one is not safe."""
+    paths = sorted(_load_changed(path))
+    for p in paths:
+        if not _safe_path(p):
+            raise _Refusal("unsafe-path", f"unsafe path in {what}: {_clean_text(p)}")
+    return paths
+
+
 def cmd_changed_tests(args, stdin, runner) -> int:
     paths = [ln.strip() for ln in _read_stdin(stdin, "input-too-large").splitlines() if ln.strip()]
     tests = [p for p in paths if is_test_path(p)]
@@ -465,6 +543,7 @@ _MATRIX_NONE_LINES = (MATRIX_NONE_LINE, MATRIX_NONE_LINE.replace("—", "-"))
 _NODE_ID_RE = re.compile(r"\A[\w./:\[\]=@+-]{1,200}\Z")
 _MUTATION_ID_RE = re.compile(r"\AM[0-9]+\Z")
 _MATRIX_CELLS = ("x", ".")
+_SEPARATOR_CELL_RE = re.compile(r"\A:?-+:?\Z")
 
 
 def _table_cells(line: str) -> list[str] | None:
@@ -472,6 +551,15 @@ def _table_cells(line: str) -> list[str] | None:
     if not (stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1):
         return None
     return [c.strip() for c in stripped[1:-1].split("|")]
+
+
+def _node_id_problem(name: str) -> str | None:
+    if not _NODE_ID_RE.match(name):
+        return "is outside the node-id grammar"
+    path, _, node = name.partition("::")
+    if not _credential_free(path.replace("/", " ")) or not _credential_free(node):
+        return "looks like a credential"
+    return None
 
 
 def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
@@ -486,18 +574,16 @@ def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
     mutations = header[1:]
     if not mutations or not all(_MUTATION_ID_RE.match(m) for m in mutations) or len(set(mutations)) != len(mutations):
         raise _Refusal("malformed-matrix", "the header needs one distinct mutation id (M1, M2, ...) per column")
-    if len(separator) != len(header) or not all(re.fullmatch(r":?-+:?", c) for c in separator):
+    if len(separator) != len(header) or not all(_SEPARATOR_CELL_RE.match(c) for c in separator):
         raise _Refusal("malformed-matrix", "the second line must be the table's separator row")
     signatures: dict[str, str] = {}
     for position, row in enumerate(body, start=1):
         if len(row) != len(header):
             raise _Refusal("malformed-matrix", "a row has a different number of cells than the header")
         name = row[0]
-        if not _NODE_ID_RE.match(name):
-            raise _Refusal("invalid-test-name", f"row {position}: the test name is outside the node-id grammar")
-        path, sep, node = name.partition("::")
-        if not _credential_free(path.replace("/", " ")) or not _credential_free(node):
-            raise _Refusal("invalid-test-name", f"row {position}: the test name looks like a credential")
+        problem = _node_id_problem(name)
+        if problem:
+            raise _Refusal("invalid-test-name", f"row {position}: the test name {problem}")
         if name in signatures:
             raise _Refusal("malformed-matrix", f"row {position}: the test already appears in an earlier row")
         if any(c not in _MATRIX_CELLS for c in row[1:]):
@@ -586,10 +672,7 @@ def cmd_review_inputs(args, stdin, runner) -> int:
     for label, rev in (("base", args.base), ("head", args.head)):
         if not rev or rev.startswith("-"):
             raise _Refusal("invalid-base", f"the {label} revision must not start with '-'")
-    paths = sorted(_load_changed(args.changed))
-    for path in paths:
-        if not _safe_path(path):
-            raise _Refusal("unsafe-path", f"unsafe path in the judged files: {_clean_text(path)}")
+    paths = _load_safe_paths(args.changed, "the judged files")
     if not paths:
         raise _Refusal("empty-diff", "no judged files, so nothing to diff")
     argv = ["git", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color"]
@@ -754,35 +837,6 @@ class _TestIndex(NamedTuple):
     qualified: frozenset[tuple[str, ...]] | None
 
 
-def _python_tests(text: str) -> frozenset[tuple[str, ...]] | None:
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return None
-    found: set[tuple[str, ...]] = set()
-
-    def walk(body: list, scope: tuple[str, ...]) -> None:
-        for node in body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name.startswith("test"):
-                    found.add(scope + (node.name,))
-            elif isinstance(node, ast.ClassDef):
-                walk(node.body, scope + (node.name,))
-            else:
-                for field in ("body", "orelse", "finalbody"):
-                    inner = getattr(node, field, None)
-                    if isinstance(inner, list):
-                        walk(inner, scope)
-                for handler in getattr(node, "handlers", None) or []:
-                    walk(handler.body, scope)
-
-    try:
-        walk(tree.body, ())
-    except RecursionError:
-        return None
-    return frozenset(found)
-
-
 def _test_index(text: str, path: str) -> _TestIndex:
     """The test-shaped names a file defines. A Python file is read with ast, so a method keeps its
     class path; any other file, or a Python file that does not parse, is read by pattern, where a
@@ -790,8 +844,9 @@ def _test_index(text: str, path: str) -> _TestIndex:
     or a describe/it-style call names it."""
     text = text[:_MAX_INDEX_BYTES]
     if path.endswith(".py"):
-        qualified = _python_tests(text)
-        if qualified is not None:
+        spans = _python_spans(text)
+        if spans is not None:
+            qualified = frozenset(spans)
             scope = {seg for q in qualified for seg in q[:-1]}
             return _TestIndex(frozenset(q[-1] for q in qualified), frozenset(scope), qualified)
     names: set[str] = set()
@@ -800,9 +855,12 @@ def _test_index(text: str, path: str) -> _TestIndex:
         names.update(n for n in pattern.findall(text) if _TEST_FN_PREFIX_RE.match(n))
     names.update(_RUST_TEST_RE.findall(text))
     for m in _CALL_NAME_RE.finditer(text):
-        name = next(g for g in (m.group("sq"), m.group("dq"), m.group("bq")) if g is not None)
-        (scope if m.group("kind") in _GROUP_KINDS else names).add(name)
+        (scope if m.group("kind") in _GROUP_KINDS else names).add(_call_name(m))
     return _TestIndex(frozenset(names), frozenset(scope), None)
+
+
+def _call_name(m: re.Match) -> str:
+    return next(g for g in (m.group("sq"), m.group("dq"), m.group("bq")) if g is not None)
 
 
 def _names_test(index: _TestIndex, segments: list[str]) -> bool:
@@ -822,6 +880,196 @@ def _read_source(root: Path, rel: str) -> str | None:
         return path.read_bytes()[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace")
     except OSError:
         return None
+
+
+class _Span(NamedTuple):
+    start: int
+    end: int
+
+
+def _python_spans(text: str) -> dict[tuple[str, ...], list[_Span]] | None:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    found: dict[tuple[str, ...], list[_Span]] = {}
+
+    def walk(body: list, scope: tuple[str, ...]) -> None:
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith("test"):
+                    start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                    found.setdefault(scope + (node.name,), []).append(_Span(start, node.end_lineno or node.lineno))
+            elif isinstance(node, ast.ClassDef):
+                walk(node.body, scope + (node.name,))
+            else:
+                for field in ("body", "orelse", "finalbody"):
+                    inner = getattr(node, field, None)
+                    if isinstance(inner, list):
+                        walk(inner, scope)
+                for handler in getattr(node, "handlers", None) or []:
+                    walk(handler.body, scope)
+
+    try:
+        walk(tree.body, ())
+    except RecursionError:
+        return None
+    return found
+
+
+def _pattern_spans(text: str) -> dict[tuple[str, ...], list[_Span]]:
+    starts: list[tuple[int, str]] = []
+    rust_names: set[int] = set()
+    for m in _RUST_TEST_RE.finditer(text):
+        rust_names.add(m.start(1))
+        starts.append((m.start(), m.group(1)))
+    for pattern in _NAME_PATTERNS:
+        for m in pattern.finditer(text):
+            if _TEST_FN_PREFIX_RE.match(m.group(1)) and m.start(1) not in rust_names:
+                starts.append((m.start(), m.group(1)))
+    for m in _CALL_NAME_RE.finditer(text):
+        if m.group("kind") not in _GROUP_KINDS:
+            starts.append((m.start(), _call_name(m)))
+    starts.sort()
+    newlines = [i for i, ch in enumerate(text) if ch == "\n"]
+    last_line = text.count("\n") + 1
+    found: dict[tuple[str, ...], list[_Span]] = {}
+    for i, (pos, name) in enumerate(starts):
+        first = bisect.bisect_left(newlines, pos) + 1
+        nxt = bisect.bisect_left(newlines, starts[i + 1][0]) + 1 if i + 1 < len(starts) else last_line + 1
+        found.setdefault((name,), []).append(_Span(first, max(first, nxt - 1)))
+    return found
+
+
+def _test_spans(text: str, path: str) -> dict[tuple[str, ...], list[_Span]]:
+    """Each test a file defines, keyed like _test_index (a Python test keeps its class path), with the
+    line spans of its definition. Python spans come from ast, from the first decorator through
+    end_lineno; any other file, or a Python file that does not parse, runs each test from its start
+    line to the line before the next test start, the last one to the end of the file."""
+    text = text[:_MAX_INDEX_BYTES]
+    if path.endswith(".py"):
+        spans = _python_spans(text)
+        if spans is not None:
+            return spans
+    return _pattern_spans(text)
+
+
+def _source_at(runner, repo: str, rev: str, rel: str, code: str = "git-failed") -> str | None:
+    """The text of rel at rev, or None when rel does not exist there. A file that exists but cannot be
+    read is refused with code: a failed git show alone cannot tell the two apart."""
+    what = f"{rel} at {rev}"
+    data = _git_bytes(runner, ["git", "show", f"{rev}:{rel}", "--"], repo, code, what)
+    if data is None:
+        listed = _git_bytes(runner, ["git", "ls-tree", "-z", "--name-only", rev, "--", rel], repo, code, what)
+        if listed is None or listed.strip(b"\0"):
+            raise _Refusal(code, f"cannot read {what}")
+        return None
+    return data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace")
+
+
+def _resolve_commit(runner, repo: str, rev: str, code: str, what: str) -> str:
+    """The full SHA of the commit rev names; refused with code when it starts with "-" or names none."""
+    if not rev or rev.startswith("-"):
+        raise _Refusal(code, f"{what} must not start with '-'")
+    argv = ["git", "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}"]
+    data = _git_bytes(runner, argv, repo, code, what)
+    resolved = (data or b"").decode("utf-8", errors="replace").strip()
+    if not _SHA_RE.match(resolved):
+        raise _Refusal(code, f"{what} is not a commit in the repository")
+    return resolved
+
+
+def _renames(runner, repo: str, base: str, head: str) -> dict[str, str]:
+    data = _git_bytes(
+        runner,
+        [
+            "git",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-M",
+            "--name-status",
+            "-z",
+            "--diff-filter=R",
+            base,
+            head,
+        ],
+        repo,
+        "git-failed",
+        "the renames",
+    )
+    if data is None:
+        raise _Refusal("git-failed", "git could not list the renames between the base and head revisions")
+    fields = data.decode("utf-8", errors="replace").split("\0")
+    return {fields[i + 2]: fields[i + 1] for i in range(0, len(fields) - 2, 3) if fields[i].startswith("R")}
+
+
+_HUNK_RE = re.compile(r"^@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@", re.MULTILINE)
+
+
+def _hunks(runner, repo: str, base: str, old_path: str, head: str, new_path: str):
+    """The (old range, new range) of every hunk between a file at base and at head; a side with no lines
+    is None."""
+    data = _git_bytes(
+        runner,
+        [
+            "git",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-U0",
+            f"{base}:{old_path}",
+            f"{head}:{new_path}",
+            "--",
+        ],
+        repo,
+        "git-failed",
+        f"the diff of {new_path}",
+    )
+    if data is None:
+        raise _Refusal("git-failed", f"git could not diff {_clean_text(new_path)} between the base and head revisions")
+    out = []
+    for m in _HUNK_RE.finditer(data.decode("utf-8", errors="replace")):
+        old_start, old_count, new_start, new_count = (int(g) if g is not None else 1 for g in m.groups())
+        old = _Span(old_start, old_start + old_count - 1) if old_count else None
+        new = _Span(new_start, new_start + new_count - 1) if new_count else None
+        out.append((old, new))
+    return out
+
+
+def _touches(spans: list[_Span], hunk: _Span | None) -> bool:
+    return hunk is not None and any(s.start <= hunk.end and hunk.start <= s.end for s in spans)
+
+
+def cmd_growth(args, stdin, runner) -> int:
+    base = _resolve_commit(runner, args.repo, args.base, "invalid-base", "the base revision")
+    head = _resolve_commit(runner, args.repo, args.head, "invalid-head", "the head revision")
+    paths = [p for p in _load_safe_paths(args.changed, "the changed files") if is_test_path(p)]
+    renames = _renames(runner, args.repo, base, head) if paths else {}
+    added = extended = 0
+    for path in paths:
+        new_text = _source_at(runner, args.repo, head, path)
+        if new_text is None:
+            continue
+        old_path = renames.get(path, path)
+        old_text = _source_at(runner, args.repo, base, old_path)
+        new_spans = _test_spans(new_text, path)
+        old_spans = _test_spans(old_text, old_path) if old_text is not None else {}
+        added += sum(1 for key in new_spans if key not in old_spans)
+        shared = [key for key in new_spans if key in old_spans]
+        if not shared or old_text is None:
+            continue
+        hunks = _hunks(runner, args.repo, base, old_path, head, path)
+        extended += sum(
+            1
+            for key in shared
+            if any(_touches(old_spans[key], old) or _touches(new_spans[key], new) for old, new in hunks)
+        )
+    print(f"added: {added}")
+    print(f"extended: {extended}")
+    return 0
 
 
 def _load_findings_file(path: str) -> list[dict]:
@@ -901,18 +1149,9 @@ def _judge(finding, res, ctx) -> str | None:
 
 
 def _names_at(runner, repo: str, rev: str, rel: str) -> frozenset[str] | None:
-    """The test names of rel at rev, or None when rel does not exist there. A file that exists but
-    cannot be read is refused: a failed git show alone cannot tell the two apart."""
-    what = f"{rel} at {rev}"
-    data = _git_bytes(runner, ["git", "show", f"{rev}:{rel}", "--"], repo, "pre-resolution-read-failed", what)
-    if data is None:
-        listed = _git_bytes(
-            runner, ["git", "ls-tree", "-z", "--name-only", rev, "--", rel], repo, "pre-resolution-read-failed", what
-        )
-        if listed is None or listed.strip(b"\0"):
-            raise _Refusal("pre-resolution-read-failed", f"cannot read {what}")
-        return None
-    return _test_index(data[:_MAX_SOURCE_BYTES].decode("utf-8", errors="replace"), rel).names
+    """The test names of rel at rev, or None when rel does not exist there."""
+    text = _source_at(runner, repo, rev, rel, "pre-resolution-read-failed")
+    return None if text is None else _test_index(text, rel).names
 
 
 def _resolution_damage(args, runner, findings):
@@ -965,20 +1204,6 @@ def _lost_owners(findings, by_id, codes, lost) -> dict[str, str]:
     return owners
 
 
-def _resolve_pre_resolution(args, runner) -> str:
-    data = _git_bytes(
-        runner,
-        ["git", "rev-parse", "--verify", "--end-of-options", f"{args.pre_resolution}^{{commit}}"],
-        args.repo,
-        "pre-resolution-read-failed",
-        "the pre-resolution commit",
-    )
-    resolved = (data or b"").decode("utf-8", errors="replace").strip()
-    if not _SHA_RE.match(resolved):
-        raise _Refusal("pre-resolution-read-failed", f"{args.pre_resolution} is not a commit in the repository")
-    return resolved
-
-
 def _allowed_cover_paths(findings, by_id, codes) -> set[str]:
     paths: set[str] = set()
     for f in findings:
@@ -996,7 +1221,9 @@ def cmd_resolutions(args, stdin, runner) -> int:
         raise _Refusal("invalid-pre-resolution", "the pre-resolution SHA must be 40 lowercase hex digits")
     findings = _load_findings_file(args.findings)
     by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
-    args.pre_resolution = _resolve_pre_resolution(args, runner)
+    args.pre_resolution = _resolve_commit(
+        runner, args.repo, args.pre_resolution, "pre-resolution-read-failed", "the pre-resolution commit"
+    )
     ctx = {"repo": Path(args.repo)}
     lost, ctx["counts"], changed = _resolution_damage(args, runner, findings)
     codes = {f["id"]: _judge(f, by_id.get(f["id"]), ctx) for f in findings}
@@ -1029,6 +1256,192 @@ def cmd_resolutions(args, stdin, runner) -> int:
     return 1 if refused else 0
 
 
+FINDINGS_HEADING = "## Test-Value Findings"
+FINDINGS_COLUMNS = ("Test", "Source", "Category", "Verdict", "Confidence", "Resolution", "Reason")
+_FINDINGS_HEADING_RE = re.compile(r"^##\s+Test-Value Findings\s*$", re.IGNORECASE)
+SOURCE_MATRIX = "duplicate matrix"
+SOURCE_REVIEWER = "reviewer"
+SOURCE_TOTAL = "run total"
+GROUP_RESOLUTIONS = ("collapsed", "kept", "unresolved")
+COUNTED_RESOLUTIONS = ("collapsed", "rewritten", "kept", "unresolved")
+LOG_STATES = ("ran", "found-nothing", "did-not-run", "off", "rolled-back")
+_TASK_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,199}\Z")
+_REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
+_GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
+
+
+_CELL_PRETRIM_FACTOR = 4
+_FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]+\)\Z")
+
+
+def _is_fallback_row(cells: list[str]) -> bool:
+    return not any(cells[2:5]) and cells[5] == "unresolved" and _FALLBACK_REASON_RE.match(cells[6]) is not None
+
+
+def _scrub_window(flat: str) -> str:
+    limit = _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS
+    if len(flat) <= limit:
+        return flat
+    cut = flat.rfind(" ", 0, limit + 1)
+    return flat[:cut] if cut > 0 else flat[:limit]
+
+
+def _cell(value: str) -> str:
+    flat = scrub_credential_shaped(_scrub_window(_CONTROL_RE.sub("", _normalize_ws(value))))
+    if len(flat) > MAX_TEXT_CHARS:
+        flat = flat[: MAX_TEXT_CHARS - 1] + "…"
+    return flat.replace("|", "¦").replace("`", "'")
+
+
+def _row(*cells: str) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _checked_test_name(name: str) -> str:
+    problem = _node_id_problem(name)
+    if problem:
+        raise _Refusal("invalid-test-name", "a test name " + problem)
+    return name
+
+
+def _section_rows(record: str) -> list[list[str]]:
+    sections = _extract_sections(record, _FINDINGS_HEADING_RE)
+    if len(sections) > 1:
+        raise _Refusal("malformed-record", "the '## Test-Value Findings' section appears more than once")
+    rows = []
+    for line in (sections[0] if sections else "").splitlines():
+        cells = _table_cells(line)
+        if cells is None or len(cells) != len(FINDINGS_COLUMNS):
+            continue
+        if cells[0] == FINDINGS_COLUMNS[0] or all(_SEPARATOR_CELL_RE.match(c) for c in cells):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def _log_header(args, stdin) -> list[str]:
+    return [FINDINGS_HEADING, "", _row(*FINDINGS_COLUMNS), _row(*["---"] * len(FINDINGS_COLUMNS))]
+
+
+def _log_matrix(args, stdin) -> list[str]:
+    if not _TASK_RE.match(args.task):
+        raise _Refusal("invalid-task", "the task name is not a lore slug")
+    if args.record is not None:
+        for cells in _section_rows(_read_file(args.record)):
+            if cells[1] == SOURCE_MATRIX and cells[6].split(" ", 1)[0] == "task:" + args.task:
+                print("rows: already recorded", file=sys.stderr)
+                return []
+    obj = _reply_object(_read_stdin(stdin, "input-too-large"), "groups")
+    groups = obj.get("groups") if isinstance(obj, dict) and set(obj) == {"groups"} else None
+    if not isinstance(groups, list):
+        raise _Refusal("invalid-groups", 'the block must be {"groups": [...]}')
+    if len(groups) > MAX_FINDINGS:
+        raise _Refusal("invalid-groups", f"the block holds {len(groups)} groups; the cap is {MAX_FINDINGS}")
+    rows = []
+    for group in groups:
+        ok = (
+            isinstance(group, dict)
+            and {"tests", "resolution"} <= set(group) <= {"tests", "resolution", "reason"}
+            and group["resolution"] in GROUP_RESOLUTIONS
+            and isinstance(group["tests"], list)
+            and group["tests"]
+            and all(isinstance(t, str) for t in group["tests"])
+            and isinstance(group.get("reason", ""), str)
+        )
+        if not ok:
+            raise _Refusal("invalid-groups", "a group is not {tests, resolution, reason} in the documented shape")
+        reason = _cell(group.get("reason", ""))
+        if group["resolution"] == "kept" and not reason:
+            raise _Refusal("kept-without-reason", "a kept group needs a one-line reason")
+        for test in group["tests"]:
+            rows.append(
+                _row(
+                    _checked_test_name(test),
+                    SOURCE_MATRIX,
+                    "",
+                    "",
+                    "",
+                    group["resolution"],
+                    f"task:{args.task} {reason}".rstrip(),
+                )
+            )
+    return rows
+
+
+def _log_review(args, stdin) -> list[str]:
+    findings = _load_findings_file(args.findings)
+    for f in findings:
+        if (
+            f.get("category") not in CATEGORIES
+            or f.get("verdict") not in VERDICTS
+            or f.get("confidence") not in CONFIDENCES
+        ):
+            raise _Refusal("invalid-findings-file", "a finding lacks a known category, verdict and confidence")
+    rolled_back = args.outcome == "rolled-back"
+    refusals: dict[str, str] = {}
+    by_id: dict[str, dict] = {}
+    if rolled_back:
+        if args.refused is not None:
+            for line in _read_file(args.refused).splitlines():
+                m = _REFUSED_LINE_RE.match(line.strip())
+                if m:
+                    refusals.setdefault(m.group(1), m.group(2))
+    else:
+        by_id = _load_resolutions(_read_stdin(stdin, "review-too-large"))
+        known = {f["id"] for f in findings}
+        if any(rid not in known for rid in by_id):
+            raise _Refusal("unknown-finding", "the reply resolves a finding the findings file does not hold")
+    rows = []
+    for f in findings:
+        name = _checked_test_name(f["test"])
+        if rolled_back:
+            resolution, reason = "unresolved", "refused: " + refusals.get(f["id"], refusals.get("*", "rolled-back"))
+        else:
+            res = by_id.get(f["id"])
+            if res is None:
+                raise _Refusal("missing-resolution", "a finding has no resolution in the reply")
+            resolution, reason = res["resolution"], _cell(res.get("reason") or "")
+            if resolution == "kept" and not reason:
+                raise _Refusal("kept-without-reason", "a kept resolution needs a one-line reason")
+        rows.append(_row(name, SOURCE_REVIEWER, f["category"], f["verdict"], f["confidence"], resolution, reason))
+    return rows
+
+
+def _log_total(args, stdin) -> list[str]:
+    if args.code is not None and not _CODE_RE.match(args.code):
+        raise _Refusal("invalid-code", "the reason code is not a lowercase hyphenated code")
+    growth = _GROWTH_RE.match(_read_file(args.growth))
+    if growth is None:
+        raise _Refusal("invalid-growth", "the growth file is not the two lines growth prints")
+    recorded = _section_rows(_read_file(args.record))
+    if any(cells[1] == SOURCE_TOTAL for cells in recorded):
+        raise _Refusal("total-already-recorded", "the section already holds a run-total row")
+    review = []
+    for line in _read_file(args.review_rows).splitlines():
+        if not line.strip():
+            continue
+        cells = _table_cells(line)
+        if cells is None or len(cells) != len(FINDINGS_COLUMNS) or cells[1] != SOURCE_REVIEWER:
+            raise _Refusal("invalid-review-rows", "the review-rows file holds a line that is not a reviewer row")
+        review.append(cells)
+    findings = [c for c in [*(c for c in recorded if c[1] == SOURCE_MATRIX), *review] if not _is_fallback_row(c)]
+    counts = {kind: sum(1 for c in findings if c[5] == kind) for kind in COUNTED_RESOLUTIONS}
+    detail = f"added={growth.group(1)} extended={growth.group(2)} model={_cell(args.model)} state={args.state}"
+    if args.code is not None:
+        detail += f" code={args.code}"
+    total = _row("(run total)", SOURCE_TOTAL, "", "", "", " ".join(f"{k}={v}" for k, v in counts.items()), detail)
+    return [total, f"label: craft/test-value={len(findings)}"]
+
+
+def cmd_log(args, stdin, runner) -> int:
+    lines = {"header": _log_header, "matrix": _log_matrix, "review": _log_review, "total": _log_total}[args.mode](
+        args, stdin
+    )
+    for line in lines:
+        print(line)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="test_value.py")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -1041,13 +1454,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
     sub.add_parser("matrix").set_defaults(fn=cmd_matrix)
-    p = sub.add_parser("review-inputs")
-    p.add_argument("--base", required=True)
-    p.add_argument("--head", required=True)
-    p.add_argument("--changed", required=True)
-    p.add_argument("--out", required=True)
-    p.add_argument("--repo", default=".")
-    p.set_defaults(fn=cmd_review_inputs)
+    for name, fn, extra in (("review-inputs", cmd_review_inputs, ("--out",)), ("growth", cmd_growth, ())):
+        p = sub.add_parser(name)
+        for flag in ("--base", "--head", "--changed", *extra):
+            p.add_argument(flag, required=True)
+        p.add_argument("--repo", default=".")
+        p.set_defaults(fn=fn)
     p = sub.add_parser("advisory")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--findings")
@@ -1059,6 +1471,23 @@ def _build_parser() -> argparse.ArgumentParser:
     for flag in ("--findings", "--repo", "--pre-resolution"):
         p.add_argument(flag, required=True)
     p.set_defaults(fn=cmd_resolutions)
+    log = sub.add_parser("log").add_subparsers(dest="mode", required=True)
+    log.add_parser("header").set_defaults(fn=cmd_log)
+    p = log.add_parser("matrix")
+    p.add_argument("--task", required=True)
+    p.add_argument("--record")
+    p.set_defaults(fn=cmd_log)
+    p = log.add_parser("review")
+    p.add_argument("--findings", required=True)
+    p.add_argument("--outcome", required=True, choices=("accepted", "rolled-back"))
+    p.add_argument("--refused")
+    p.set_defaults(fn=cmd_log)
+    p = log.add_parser("total")
+    for flag in ("--record", "--review-rows", "--growth", "--model"):
+        p.add_argument(flag, required=True)
+    p.add_argument("--state", required=True, choices=LOG_STATES)
+    p.add_argument("--code")
+    p.set_defaults(fn=cmd_log)
     return parser
 
 

@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -614,13 +615,101 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ('password = "S3cr3t Pw x" seen', "Pw x"),
         ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
         ("Authorization: Bearer ab12.cd+ef/gh==", "ef/gh"),
+        ("config token => hunter2 loaded", "hunter2"),
+        ("config password -> hunter2 loaded", "hunter2"),
+        ("API_KEY_ID => hunter2", "hunter2"),
+        ("secret => 's3 cr3t pw' seen", "cr3t"),
+        ("config password => letmeinnow now", "letmeinnow"),
+        ("config password" + " " * 20 + "=> letmeinnow now", "letmeinnow"),
+        ("config password =>" + " " * 20 + "letmeinnow now", "letmeinnow"),
+        ("config password=>letmeinnow now", "letmeinnow"),
+        ("map token -> abc123def456", "abc123def456"),
+        ("ran --password" + "-" * 800 + " hunter2 again", "hunter2"),
+        ("AWS_SECRET_ACCESS_KEY=hunter2 set", "hunter2"),
+        ("secret" + "A" * 64 + "=hunter2 set", "hunter2"),
+        ('{"api_key_id": "hunter2 more"}', "hunter2"),
+        ("bearer " * 7000, "bearer"),
+        ("token" * 5000, "token"),
     ],
-    ids=["url-userinfo", "json-quoted-key", "cli-flag", "prose-password-is", "quoted-spaces", "basic", "bearer-punct"],
+    ids=[
+        "url-userinfo",
+        "json-quoted-key",
+        "cli-flag",
+        "prose-password-is",
+        "quoted-spaces",
+        "basic",
+        "bearer-punct",
+        "fat-arrow",
+        "thin-arrow",
+        "fat-arrow-compound-key",
+        "fat-arrow-quoted-value",
+        "fat-arrow-letters-only-value",
+        "fat-arrow-after-wide-gap",
+        "fat-arrow-before-wide-gap",
+        "fat-arrow-no-spaces",
+        "thin-arrow-unquoted-value-with-digit",
+        "cli-flag-after-long-dash-run",
+        "aws-compound-key",
+        "key-qualifier-at-64-char-bound",
+        "json-quoted-compound-key-spaced-value",
+        "bearer-repeated-linear",
+        "token-repeated-linear",
+    ],
 )
 def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
     out = criterion_gate.scrub_credential_shaped(text)
     assert secret not in out
     assert "[redacted]" in out
+
+
+def test_a_fat_arrow_value_is_redacted_whole_with_the_text_after_it_kept():
+    assert criterion_gate.scrub_credential_shaped("config password => letmeinnow now") == "config [redacted] now"
+
+
+@pytest.mark.parametrize("gap", [0, 1, 8, 9, 40])
+def test_a_fat_arrow_never_leaves_its_value_next_to_a_partial_redaction(gap):
+    out = criterion_gate.scrub_credential_shaped("token" + " " * gap + "=>" + " " * gap + "hunter")
+    assert "hunter" not in out
+
+
+# A ceiling for catastrophic backtracking, which costs tens of seconds on these rows; growth
+# with input length is pinned machine-independently by the n-versus-4n ratio test below.
+SCRUB_TIME_BOUND_SECONDS = 10.0
+
+
+def _best_time(pattern, text, repeats=3):
+    best = float("inf")
+    for _ in range(repeats):
+        started = time.perf_counter()
+        pattern.sub("[redacted]", text)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize(
+    "unit,tail",
+    [
+        ("token", ""),
+        ("--token-", ""),
+        ("token->", ""),
+        ("token => ", ""),
+        ("api_key", ""),
+        ("--a", "password"),
+        ("token" + " " * 12 + "=>" + " " * 12, ""),
+        ("token =>", " "),
+    ],
+)
+@pytest.mark.parametrize("which", ["arrow", "key-like", "flag"])
+def test_the_key_like_arrow_and_flag_patterns_scale_linearly_in_the_input_length(which, unit, tail):
+    pattern = {
+        "arrow": criterion_gate._CREDENTIAL_PATTERNS[0],
+        "key-like": criterion_gate._CREDENTIAL_PATTERNS[1],
+        "flag": next(p for p in criterion_gate._CREDENTIAL_PATTERNS if p.pattern.startswith("(?i)(?<!-)--")),
+    }[which]
+    n = 1500
+    small = max(_best_time(pattern, unit * n + tail), 0.002)
+    large = _best_time(pattern, unit * 4 * n + tail)
+    assert large / small < 8
 
 
 PAT_HEAD = "11ABCDEFG0A1b2C3d4E5f6"
@@ -642,6 +731,12 @@ VENDOR_TOKENS = {
     "jwt": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQ",
     "openai-exactly-32": "sk-" + "A1b2C3d4" * 4,
     "jwt-unsigned": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.",
+    "stripe-secret-test": "sk_" + "test_4eC39HqLyjWDarjtT1zdp7dc",
+    "stripe-restricted-test": "rk_" + "test_4eC39HqLyjWDarjtT1zdp7dc",
+    "stripe-webhook": "whsec_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "slack-refresh": "xoxe-" + "1-A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "slack-refresh-wrapping-user-token": "xoxe." + "xoxp-1-A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "aws-temporary-key-id": "ASIA" + "IOSFODNN7EXAMPLE",
 }
 
 
@@ -662,10 +757,27 @@ def test_scrub_function_redacts_the_whole_of_each_vendor_prefixed_token(token):
         "github_pat_scopes_are_checked_per_installation",
         "tests/github_pat_parsing_and_validation_rules.py",
         "tests/test_x.py::test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code",
+        "asia-pacific-region-routing-table",
+        "AsiaPacificRegionsEU",
+        "sk_test_runner",
+        "whsec_rotation_is_documented_in_the_runbook",
+        "xoxe-notes-for-the-team",
     ],
     ids=[
-        "sk-learn", "ask-prefix-hyphenated", "sk-one-short-of-long-enough", "live-feed", "live-mode",
-        "live-status", "github-pat-prose", "github-pat-path", "long-snake-case-node",
+        "sk-learn",
+        "ask-prefix-hyphenated",
+        "sk-one-short-of-long-enough",
+        "live-feed",
+        "live-mode",
+        "live-status",
+        "github-pat-prose",
+        "github-pat-path",
+        "long-snake-case-node",
+        "asia-prefix-hyphenated",
+        "asia-prefix-mixed-case",
+        "stripe-test-prefix-short",
+        "whsec-prose",
+        "xoxe-prose",
     ],
 )
 def test_scrub_function_leaves_look_alikes_of_vendor_tokens_unchanged(text):
@@ -678,11 +790,27 @@ NEAR_LENGTH = [
     "ghu_" + BODY_36[:-1],
     "ghr_" + BODY_36[:-1],
     "npm_" + BODY_36[:-1],
+    "ASIA" + "IOSFODNN7EXAMPL",
+    "whsec_" + "A1b2C3d4E5f6G7h8I9j0K1l",
+    "sk_" + "test_A1b2C3d4E5f6G7h",
+    "xoxe-" + "1-A1b2C3d4E5f6G7h8I",
 ]
 
 
 @pytest.mark.parametrize(
-    "text", NEAR_LENGTH, ids=["github-pat-tail-58", "ghs-35", "ghu-35", "ghr-35", "npm-35"]
+    "text",
+    NEAR_LENGTH,
+    ids=[
+        "github-pat-tail-58",
+        "ghs-35",
+        "ghu-35",
+        "ghr-35",
+        "npm-35",
+        "asia-15",
+        "whsec-23",
+        "stripe-test-15",
+        "xoxe-19",
+    ],
 )
 def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_unchanged(text):
     assert criterion_gate.scrub_credential_shaped(text) == text
@@ -690,7 +818,52 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
 
 @pytest.mark.parametrize(
     "text",
-    ["Handle the empty export case", "the basic usage of the token bucket", "see https://example.com/a:b/c for docs"],
+    [
+        "Handle the empty export case",
+        "the basic usage of the token bucket",
+        "see https://example.com/a:b/c for docs",
+        "the token bucket maps input -> output and the secret store maps key => value",
+        "tokens and secrets are rotated quarterly; the password policy -> see the runbook",
+        "tests/test_x.py::test_token_refresh[expired -> renewed]",
+        "tests/test_x.py::test_scrub[token-arrow-password-rows]",
+        "a.very.long.dotted.identifier.naming.the.token.handler.module.for.the.service-and-its-long-hyphenated-suffix",
+        "ran --long-hyphenated-flag-name-without-a-keyword value",
+        "ran --password" + "-" * 400000,
+        "--a" * 16000 + "password",
+        "--token-" * 3500,
+        "api_key" * 7000,
+        "password " * 6000,
+        "authorization:" * 3500,
+        "def get_token -> str",
+        "the token -> session mapping",
+        "rename refresh_token -> access_token",
+        "the token -> v2 alias",
+    ],
+    ids=[
+        "empty-export",
+        "token-bucket",
+        "url-with-colon",
+        "arrows-in-prose",
+        "tokens-and-secrets-talk",
+        "node-id-with-arrow",
+        "node-id-keywords",
+        "long-dotted-identifier",
+        "flag-without-keyword",
+        "flag-then-long-dash-run-no-value",
+        "repeated-flag-starts-keyword-last",
+        "flag-token-repeated",
+        "api-key-repeated",
+        "password-word-repeated",
+        "authorization-colon-repeated",
+        "type-annotation-arrow",
+        "keyword-arrow-prose-word",
+        "rename-arrow-identifier",
+        "arrow-value-too-short-to-be-a-credential",
+    ],
 )
 def test_scrub_function_leaves_ordinary_prose_unchanged(text):
-    assert criterion_gate.scrub_credential_shaped(text) == text
+    started = time.perf_counter()
+    out = criterion_gate.scrub_credential_shaped(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < SCRUB_TIME_BOUND_SECONDS
+    assert out == text
