@@ -96,14 +96,16 @@ instruction.
    into `test_value.py findings --changed <list file> < <reply file>`; never interpolate the reply
    into a command line, an `echo` or a heredoc. `dropped: finding <position> <code>` lines on stderr
    with exit 0 mean the script dropped those findings alone: render the kept findings and name each
-   dropped one by position and code in the test-value section. A dispatch error, an empty reply or a
-   non-zero exit renders `test_value.py advisory --did-not-run <code>` (the script's reason code, or
-   `dispatch-error` for a dispatch error). On `findings: none`, save `{"findings": []}` as the
-   findings file; otherwise save the printed document. Then
-   `test_value.py advisory --findings <file>` renders the section. Put it in the review report after
-   the code-review findings, outside every severity group, with its heading styled like the report's
-   other headings. Its findings never change the review verdict and never enter the
-   fix-before-proceeding rules below: a test-value finding is not Critical, Important or Minor.
+   dropped one by position and code in the test-value section. Read stderr separately from stdout:
+   the printed document is stdout alone, so save it with `> <findings file>` and never merge stderr
+   into that file. A dispatch error, an empty reply or a non-zero exit renders
+   `test_value.py advisory --did-not-run <code>` (the script's reason code, or `dispatch-error` for
+   a dispatch error). On `findings: none`, save `{"findings": []}` as the findings file; otherwise
+   save the printed document. Then `test_value.py advisory --findings <file>` renders the section.
+   Put it in the review report after the code-review findings, outside every severity group, with
+   its heading styled like the report's other headings. Its findings never change the review verdict
+   and never enter the fix-before-proceeding rules below: a test-value finding is not Critical,
+   Important or Minor.
 5. **Log.** When there are findings, write `test_value.py advisory --findings <file> --candidate` to
    a temp file in the scratch directory and log it once:
    `lore session candidate --kind test-value-finding --phase Review --label craft/test-value-finding=<count> < <temp file>`

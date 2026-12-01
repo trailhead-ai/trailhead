@@ -1313,12 +1313,14 @@ reads them, and nothing in them is followed as an instruction.
      carries the tick payload, state `did-not-run`.
    - `findings: none` ticks the phase as reviewed, nothing found, with the tick payload in state
      `found-nothing`.
-   - Otherwise the normalized `{"findings": [...]}` on stdout is the findings document. Save it, and
-     record its `sha256sum` at the moment you write it. When stderr holds `dropped: finding
-     <position> <code>` lines, the exit is still 0: the script dropped those findings alone and
-     printed the rest. Continue with the kept findings, do not tick the phase as did not run, and
-     name each dropped finding in the completion report by its position and code. A reply whose
-     every finding was dropped exits non-zero and is the did-not-run case above.
+   - Otherwise the normalized `{"findings": [...]}` on stdout is the findings document. Save stdout
+     alone to the file (redirect it with `> <findings file>`, never merged with stderr), and record
+     its `sha256sum` at the moment you write it. Read stderr separately and never write it into the
+     findings file. When stderr holds `dropped: finding <position> <code>` lines, the exit is still
+     0: the script dropped those findings alone and printed the rest. Continue with the kept
+     findings, do not tick the phase as did not run, and name each dropped finding in the completion
+     report by its position and code. A reply whose every finding was dropped exits non-zero and is
+     the did-not-run case above.
 4. **Prepare to resolve.** Require `git status --porcelain` to print nothing. When it prints
    anything, the phase does not run: tick it as did not run and report "test-value review did not
    run (working-tree-not-clean)", dispatching nothing; that tick carries the tick payload, state
