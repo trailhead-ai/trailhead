@@ -38,6 +38,16 @@ member created later is not named.
 under the lore state's ``vaults`` root except that vault (and any entry that resolves to it).
 It is read from disk when the profile resolves.
 
+``user_granted_roles`` names directories the session may write only where the user-level
+settings already allow them: the harness adds each one the user's write list covers to the
+session's write roots and leaves out the rest, so a user who never allowed one keeps a
+working launch rather than a never-widen refusal. ``camp-locks`` and ``inject-queues`` are
+derived from the workspace: its group's ``worktrees/.locks`` folder, which holds the slug
+lockfile camp takes on every activation and setup, and the group's ``inject_queues`` folder,
+which holds every workspace's activation queue. Each holds every workspace of the group, so
+a session that may write one may write a sibling's lock or queue; another group's are
+never named.
+
 ``readable_roles`` names directories the session may read although they lie outside its
 write roots; the harness grants read access and no write there.
 
@@ -69,6 +79,9 @@ ROLE_OTHER_ACCOUNT_CONFIGS = "other-account-configs"
 ROLE_CREDENTIAL_DIRS = "credential-dirs"
 ROLE_WORKSPACE_GUARDS = "workspace-guards"
 ROLE_UNNAMED_VAULTS = "unnamed-vaults"
+ROLE_CAMP_LOCKS = "camp-locks"
+ROLE_INJECT_QUEUES = "inject-queues"
+_WORKSPACE_DERIVED_ROLES = (ROLE_CAMP_LOCKS, ROLE_INJECT_QUEUES)
 
 #: Credential stores under the account's home that a session may neither read nor send to an
 #: allowed domain, named relative to the home. ``~/.npmrc`` is deliberately absent: installs
@@ -479,6 +492,7 @@ class LaunchProfile:
     read_denied_roles: tuple[str, ...] = ()
     write_denied_roles: tuple[str, ...] = ()
     readable_roles: tuple[str, ...] = ()
+    user_granted_roles: tuple[str, ...] = ()
     network_allowed_hosts: tuple[str, ...] = ()
     mcp_servers: tuple[str, ...] = ()
     # Plugin skills the session may not invoke, by their qualified names (``plugin:skill``).
@@ -493,13 +507,17 @@ class LaunchProfile:
     effort: str | None = None
 
     def __post_init__(self) -> None:
-        known = (*_ROLE_RESOLVERS, *_ROLE_SET_RESOLVERS, ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, ROLE_UNNAMED_VAULTS)
+        known = (
+            *_ROLE_RESOLVERS, *_ROLE_SET_RESOLVERS, ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, ROLE_UNNAMED_VAULTS,
+            *_WORKSPACE_DERIVED_ROLES,
+        )
         for role in (
             *self.writable_roles,
             *self.git_guarded_roles,
             *self.read_denied_roles,
             *self.write_denied_roles,
             *self.readable_roles,
+            *self.user_granted_roles,
         ):
             if role not in known:
                 raise UnknownRoleError(f"unknown directory role {role!r} in launch profile")
@@ -515,6 +533,10 @@ class ResolvedProfile:
     @property
     def writable(self) -> tuple[Path, ...]:
         return tuple(self.paths[r] for r in self.profile.writable_roles)
+
+    @property
+    def user_granted(self) -> tuple[Path, ...]:
+        return tuple(self.paths[r] for r in self.profile.user_granted_roles if r in self.paths)
 
     @property
     def readable(self) -> tuple[Path, ...]:
@@ -581,6 +603,7 @@ RITUAL_PROFILE = LaunchProfile(
     ),
     write_denied_roles=(ROLE_OTHER_MIRRORS, ROLE_OTHER_VAULTS, ROLE_WORKSPACE_GUARDS, ROLE_UNNAMED_VAULTS),
     readable_roles=(ROLE_PLUGIN_TREE,),
+    user_granted_roles=(ROLE_CAMP_LOCKS, ROLE_INJECT_QUEUES),
     network_allowed_hosts=(),
     mcp_servers=(),
     never_prompt=True,
@@ -641,9 +664,10 @@ def resolve_profile(
             *profile.read_denied_roles,
             *profile.write_denied_roles,
             *profile.readable_roles,
+            *profile.user_granted_roles,
         )
     )
-    wants_workspace = ROLE_WORKSPACE in roles or ROLE_WORKSPACE_GUARDS in roles
+    wants_workspace = any(r in roles for r in (ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, *_WORKSPACE_DERIVED_ROLES))
     if without_workspace and workspace is not None:
         raise WorkspaceError("without_workspace and a workspace were both given")
     if wants_workspace and workspace is None and not without_workspace:
@@ -667,6 +691,11 @@ def resolve_profile(
             if without_workspace:
                 continue
             paths[role] = validate_workspace(workspace, env=env, platform=platform)
+        elif role in _WORKSPACE_DERIVED_ROLES:
+            if without_workspace:
+                continue
+            ws = validate_workspace(workspace, env=env, platform=platform)
+            paths[role] = ws.parent / ".locks" if role == ROLE_CAMP_LOCKS else ws.parent.parent / "inject_queues"
         elif role == ROLE_WORKSPACE_GUARDS:
             if without_workspace:
                 continue
