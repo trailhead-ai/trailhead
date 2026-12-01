@@ -148,7 +148,8 @@ class StubOutpost:
     likewise gives each successive view request its own body; ``log_chunked`` sends the log chunked,
     and a ``Cut`` step ends it mid-chunk. ``log_reply`` answers the log route wholesale (a refusal).
     ``GET /gateway/docket/workspaces`` answers ``docket_workspaces`` (or ``docket_reply``), after
-    ``docket_delay`` seconds.
+    ``docket_delay`` seconds. ``POST /gateway/workspaces`` answers ``workspace_reply`` to an authorised caller, after
+    ``workspace_delay`` seconds, and is a route Outpost does not have (404) when no reply is set.
     ``POST /gateway/runs/<id>/cancel`` answers 202 ``completed``/``cancelled`` (or ``cancel_reply``),
     after ``cancel_delay`` seconds.
     ``on_register`` is called with the session key a successful registration answers for (a real Outpost
@@ -190,6 +191,8 @@ class StubOutpost:
     )
     docket_reply: tuple[int, object] | None = None
     docket_delay: float = 0.0
+    workspace_reply: tuple[int, object] | None = None
+    workspace_delay: float = 0.0
     requests: list[Seen] = field(default_factory=list)
     issued: list[str] = field(default_factory=list)
     uses: dict[str, int] = field(default_factory=dict)
@@ -275,6 +278,11 @@ class StubOutpost:
                 raw = self.rfile.read(length)
                 body = raw.decode(errors="replace")
                 self._record(raw)
+                if urlsplit(self.path).path == "/gateway/workspaces" and stub.workspace_reply is not None:
+                    if self._authorised():
+                        stub.release.wait(stub.workspace_delay)
+                        self._send(*stub.workspace_reply)
+                    return
                 if urlsplit(self.path).path == "/gateway/runs":
                     if stub.start_reply is not None:
                         return self._send(*stub.start_reply)

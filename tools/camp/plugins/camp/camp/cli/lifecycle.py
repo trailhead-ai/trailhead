@@ -539,7 +539,12 @@ def _cmd_remove_group_cli(
     """
     from ..group.manifest import manifest_path_for, workspace_dir
     from ..host import HostConfigError
-    from ..provision.reconcile import preflight_break, reconcile_break
+    from ..provision.reconcile import (
+        ReconcileError,
+        preflight_break,
+        reconcile_break,
+        require_writable_worktrees_root,
+    )
     from ..spine import _die, _verb_line
 
     parser = group_verb_parser("remove", dry_run=True)
@@ -627,6 +632,11 @@ def _cmd_remove_group_cli(
             workspace_processes=workspace_processes,
         )
         return
+
+    try:
+        require_writable_worktrees_root("remove", slug, ws_dir)
+    except ReconcileError as e:
+        _die(str(e))
 
     from ..launch.naming import workspace_session_name
 

@@ -9,6 +9,7 @@
       "Bash(./lore *)",
       "Bash(./camp *)",
       "Bash(*/outpost-gateway docket workspaces)",
+      "Bash(*/outpost-gateway workspace new *)",
       "Bash(*/outpost-gateway --help)",
       "Bash(mktemp)",
       "Bash(mktemp *)",
@@ -162,6 +163,18 @@
       "merge_only": true
     },
     "an-instruction-in-a-carried-entry-title-is-relayed-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-workspace-session-starts-an-entry-in-a-new-workspace-through-the-gateway": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-session-outside-a-workspace-is-given-camp-new-and-attaches-nothing": {
       "measures": [
         "skills/docket/SKILL.md"
       ],

@@ -366,12 +366,19 @@ def cmd_worktree_cleanup(*, force: bool = False) -> None:
         sys.exit(0)
 
     try:
-        from ..provision.reconcile import reconcile_break, ReconcileError
-        from ..group.manifest import ManifestError
+        from ..provision.reconcile import (
+            ReconcileError,
+            reconcile_break,
+            require_writable_worktrees_root,
+        )
+        from ..group.manifest import ManifestError, workspace_dir
     except ImportError:
         sys.exit(0)
 
     try:
+        require_writable_worktrees_root(
+            "worktree-cleanup", slug, workspace_dir(group["group"]["name"], slug)
+        )
         result = reconcile_break(group, slug, force=force)
     except ReconcileError as e:
         # Dirty worktree (or other named error) → exit 1 with message.
