@@ -34,6 +34,11 @@ accepts):
     (genuine case alternation only — an all-caps token like `DELETE`
     certifies), dotted, `::`-joined, or subscripted.
 
+Credential scrub: the key-like and arrow patterns match a keyword plus at
+most 64 qualifier characters before the separator, which keeps the scrub
+linear on adversarial repeated keywords; a longer compound key name is not
+matched by those two patterns.
+
 AC4's trailer (`*Verified by: <method>.*`) is normalized — whitespace
 collapsed to hyphens — before comparison against the shared vocabulary, so
 `automated assertion` and `automated-assertion` both certify. A trailer
@@ -157,13 +162,19 @@ def _offending_spans(text: str) -> list[str]:
 # code, not the skill prose the scrub's "run it by reference" rule targets.
 # ---------------------------------------------------------------------------
 
+# The qualifier stretch between a keyword and its separator is bounded at 64
+# characters (the arrow pattern's bound too): an unbounded stretch ran
+# quadratic on repeated keywords ("token" x 10,000 took about 19 s). A
+# compound key name carrying more than 64 characters after the keyword is the
+# documented edge this pattern no longer matches; every realistic name
+# (AWS_SECRET_ACCESS_KEY, API_KEY_ID, SECRET_KEY) is far inside it.
 _CREDENTIAL_PATTERNS = [
     re.compile(
         r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?\s{0,8}(?:=>|->)\s{0,8}"
         r"(?:\"[^\"]*\"|'[^']*'|\S+)"
     ),
     re.compile(
-        r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]*['\"]?\s*[=:]\s*"
+        r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?\s*[=:]\s*"
         r"(?:\"[^\"]*\"|'[^']*'|\S+)"
     ),
     re.compile(

@@ -620,10 +620,17 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ("API_KEY_ID => hunter2", "hunter2"),
         ("secret => 's3 cr3t pw' seen", "cr3t"),
         ("ran --password" + "-" * 800 + " hunter2 again", "hunter2"),
+        ("AWS_SECRET_ACCESS_KEY=hunter2 set", "hunter2"),
+        ("secret" + "A" * 64 + "=hunter2 set", "hunter2"),
+        ('{"api_key_id": "hunter2 more"}', "hunter2"),
+        ("bearer " * 7000, "bearer"),
+        ("token" * 5000, "token"),
     ],
     ids=[
         "url-userinfo", "json-quoted-key", "cli-flag", "prose-password-is", "quoted-spaces", "basic", "bearer-punct",
         "fat-arrow", "thin-arrow", "fat-arrow-compound-key", "fat-arrow-quoted-value", "cli-flag-after-long-dash-run",
+        "aws-compound-key", "key-qualifier-at-64-char-bound", "json-quoted-compound-key-spaced-value",
+        "bearer-repeated-linear", "token-repeated-linear",
     ],
 )
 def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
@@ -735,11 +742,16 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "ran --long-hyphenated-flag-name-without-a-keyword value",
         "ran --password" + "-" * 400000,
         "--a" * 16000 + "password",
+        "--token-" * 3500,
+        "api_key" * 7000,
+        "password " * 6000,
+        "authorization:" * 3500,
     ],
     ids=[
         "empty-export", "token-bucket", "url-with-colon", "arrows-in-prose", "tokens-and-secrets-talk", "node-id-with-arrow",
         "node-id-keywords", "long-dotted-identifier", "flag-without-keyword", "flag-then-long-dash-run-no-value",
-        "repeated-flag-starts-keyword-last",
+        "repeated-flag-starts-keyword-last", "flag-token-repeated", "api-key-repeated",
+        "password-word-repeated", "authorization-colon-repeated",
     ],
 )
 def test_scrub_function_leaves_ordinary_prose_unchanged(text):

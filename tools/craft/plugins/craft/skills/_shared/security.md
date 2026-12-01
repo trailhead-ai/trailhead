@@ -18,8 +18,8 @@ capturing it:
   pattern and sits first so it runs before the key-like one, which would otherwise redact only up to
   the `=` of `=>` and leave the value behind; the key-like separator class stays `[=:]`
 - **Key-like tokens** —
-  `(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]*['"]?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)`;
-  the trailing character class is load-bearing: it lets the keyword carry qualifier text before the
+  `(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['"]?\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)`;
+  the trailing character class, bounded at 64 characters so matching stays linear on repeated keywords (a longer compound name is the documented edge), is load-bearing: it lets the keyword carry qualifier text before the
   separator, which is what catches `SECRET_KEY=`, `AWS_SECRET_ACCESS_KEY=`, and `API_KEY_ID=`. A
   keyword anchored straight to `[=:]` walks past every compound name. The optional quote before the
   separator catches a JSON-quoted key (`"password": "…"`), and the quoted-value alternatives take a
