@@ -1246,7 +1246,16 @@ _REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
 _GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
 
 
+_CELL_PRETRIM_FACTOR = 4
+_FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]+\)\Z")
+
+
+def _is_fallback_row(cells: list[str]) -> bool:
+    return _FALLBACK_REASON_RE.match(cells[6]) is not None
+
+
 def _cell(value: str) -> str:
+    value = value[: _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS]
     flat = scrub_credential_shaped(_CONTROL_RE.sub("", _normalize_ws(value)))
     if len(flat) > MAX_TEXT_CHARS:
         flat = flat[: MAX_TEXT_CHARS - 1] + "…"
@@ -1343,7 +1352,7 @@ def _log_review(args, stdin) -> list[str]:
     for f in findings:
         name = _checked_test_name(f["test"])
         if rolled_back:
-            resolution, reason = "unresolved", "refused: " + refusals.get(f["id"], "rolled-back")
+            resolution, reason = "unresolved", "refused: " + refusals.get(f["id"], refusals.get("*", "rolled-back"))
         else:
             res = by_id.get(f["id"])
             if res is None:
@@ -1372,7 +1381,7 @@ def _log_total(args, stdin) -> list[str]:
         if cells is None or len(cells) != len(FINDINGS_COLUMNS) or cells[1] != SOURCE_REVIEWER:
             raise _Refusal("invalid-review-rows", "the review-rows file holds a line that is not a reviewer row")
         review.append(cells)
-    findings = [c for c in recorded if c[1] == SOURCE_MATRIX] + review
+    findings = [c for c in [*(c for c in recorded if c[1] == SOURCE_MATRIX), *review] if not _is_fallback_row(c)]
     counts = {kind: sum(1 for c in findings if c[5] == kind) for kind in COUNTED_RESOLUTIONS}
     detail = f"added={growth.group(1)} extended={growth.group(2)} model={_cell(args.model)} state={args.state}"
     if args.code is not None:

@@ -125,6 +125,20 @@ def test_the_fallback_run_total_row_matches_the_test_and_source_cells_log_total_
     assert fallback_source_cell_is_the_script_total(_EXECUTE_MD.read_text())
 
 
+def test_the_documented_matrix_fallback_row_is_recognised_as_that_tasks_rows_already_recorded(capsys, tmp_path):
+    text = _EXECUTE_MD.read_text()
+    spans = re.findall(r"`(\|[^`]*rows not recorded \(<code>\) \|)`", text)
+    documented = [s for s in spans if tv._table_cells(s)[1] == tv.SOURCE_MATRIX]
+    assert len(documented) == 1, spans
+    row = documented[0].replace("<task>", "task-a").replace("<code>", "script-error")
+    record = tmp_path / "record.md"
+    record.write_text("## Test-Value Findings\n\n" + row + "\n")
+    groups = '```json\n{"groups": [{"tests": ["tests/test_a.py::test_one"], "resolution": "collapsed"}]}\n```\n'
+    assert tv.main(["log", "matrix", "--task", "task-a", "--record", str(record)], stdin=groups) == 0
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err.strip()) == ("", "rows: already recorded")
+
+
 def test_a_fallback_row_whose_source_cell_is_not_the_script_total_is_reported():
     text = _EXECUTE_MD.read_text()
     mutated = text.replace("| run total | | | | unresolved", "| total | | | | unresolved")

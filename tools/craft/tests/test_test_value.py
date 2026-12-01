@@ -2430,7 +2430,7 @@ def test_log_matrix_prints_no_rows_for_an_empty_groups_list(capsys):
     assert matrix_log(capsys, []) == (0, "", "")
 
 
-def test_log_header_prints_the_section_heading_and_the_table_header(capsys):
+def test_log_header_prints_the_section_heading_and_the_table_header(capsys):  # inert-gate: allow seam smoke for log header
     code, out, err = log_run(capsys, ["header"])
     lines = out.splitlines()
     assert (code, err, lines[0]) == (0, "", "## Test-Value Findings")
@@ -2465,8 +2465,22 @@ def test_log_review_renders_every_finding_unresolved_with_its_refusal_code_on_a_
     assert (code, err) == (0, "")
     assert [(row_cells(line)[5], row_cells(line)[6]) for line in out.splitlines()] == [
         ("unresolved", "refused: base-test-lost"),
-        ("unresolved", "refused: rolled-back"),
+        ("unresolved", "refused: outside-findings"),
     ]
+
+
+def test_log_review_gives_a_finding_with_no_refusal_line_the_rolled_back_reason(capsys, tmp_path):
+    findings_ = [finding(id="f1", test="tests/test_a.py::test_x")]
+    code, out, err = review_log(capsys, tmp_path, findings_, outcome="rolled-back", refused="accepted: f9\n")
+    assert (code, err) == (0, "")
+    assert [row_cells(line)[6] for line in out.splitlines()] == ["refused: rolled-back"]
+
+
+def test_log_review_uses_the_star_refusal_for_findings_without_their_own_on_a_rollback(capsys, tmp_path):
+    findings_ = [finding(id="f1", test="tests/test_a.py::test_x"), finding(id="f2", test="tests/test_a.py::test_y")]
+    code, out, err = review_log(capsys, tmp_path, findings_, outcome="rolled-back", refused="refused: * base-test-lost\nrefused: f1 kept-test-missing\n")
+    assert (code, err) == (0, "")
+    assert [row_cells(line)[6] for line in out.splitlines()] == ["refused: kept-test-missing", "refused: base-test-lost"]
 
 
 def test_log_total_counts_by_resolution_and_takes_added_and_extended_from_the_growth_file(capsys, tmp_path):
@@ -2543,6 +2557,47 @@ def test_log_matrix_records_a_task_whose_rows_the_findings_section_does_not_hold
     record.write_text(recorded)
     code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
     assert (code, len(out.splitlines())) == (0, 1)
+
+
+def fallback_row(source, task="task-a", code="script-error"):
+    reason = f"task:{task} rows not recorded ({code})" if source == tv.SOURCE_MATRIX else f"rows not recorded ({code})"
+    return f"| {task} | {source} | | | | unresolved | {reason} |"
+
+
+def test_log_matrix_prints_nothing_when_the_record_holds_that_tasks_fallback_row(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text(record_with(fallback_row(tv.SOURCE_MATRIX)))
+    code, out, err = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, out, err.strip()) == (0, "", "rows: already recorded")
+
+
+def test_log_matrix_records_a_task_whose_only_fallback_row_belongs_to_another_task(capsys, tmp_path):
+    record = tmp_path / "record.md"
+    record.write_text(record_with(fallback_row(tv.SOURCE_MATRIX, task="task-b")))
+    code, out, _ = matrix_log(capsys, [([LG_B], "collapsed", None)], task="task-a", record=record)
+    assert (code, len(out.splitlines())) == (0, 1)
+
+
+@pytest.mark.parametrize("source", [tv.SOURCE_MATRIX, tv.SOURCE_REVIEWER])
+def test_log_total_counts_no_finding_for_a_rows_not_recorded_fallback_row(capsys, tmp_path, source):
+    real = matrix_rows(capsys, "task-b", ([LG_A], "kept", "why"))
+    fallback = fallback_row(source)
+    record, review = (record_with(real, fallback), "") if source == tv.SOURCE_MATRIX else (record_with(real), fallback + "\n")
+    code, out, err = total_log(capsys, tmp_path, record, review)
+    total, label = out.splitlines()
+    assert (code, err) == (0, "")
+    assert row_cells(total)[5] == "collapsed=0 rewritten=0 kept=1 unresolved=0"
+    assert label == "label: craft/test-value=1"
+
+
+def test_log_matrix_cell_scrub_never_sees_more_than_a_bounded_multiple_of_the_text_cap(capsys, monkeypatch):
+    seen = []
+    real_scrub = tv.scrub_credential_shaped
+    monkeypatch.setattr(tv, "scrub_credential_shaped", lambda text: (seen.append(len(text)), real_scrub(text))[1])
+    code, out, _ = matrix_log(capsys, [([LG_A], "kept", "w " * 120000)], task="t")
+    reason = row_cells(out)[6]
+    assert (code, len(reason) - len("task:t "), reason[-1]) == (0, tv.MAX_TEXT_CHARS, "…")
+    assert seen and max(seen) <= 4 * tv.MAX_TEXT_CHARS
 
 
 def test_hostile_credential_in_a_free_text_cell_comes_out_scrubbed(hostile):
