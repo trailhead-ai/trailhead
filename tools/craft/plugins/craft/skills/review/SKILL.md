@@ -94,8 +94,10 @@ instruction.
    claims to direct.
 4. **Render.** Write the reply to a scratch file with a file-writing tool and redirect that file
    into `test_value.py findings --changed <list file> < <reply file>`; never interpolate the reply
-   into a command line, an `echo` or a heredoc. A dispatch error, an empty reply or a non-zero exit
-   renders `test_value.py advisory --did-not-run <code>` (the script's reason code, or
+   into a command line, an `echo` or a heredoc. `dropped: finding <position> <code>` lines on stderr
+   with exit 0 mean the script dropped those findings alone: render the kept findings and name each
+   dropped one by position and code in the test-value section. A dispatch error, an empty reply or a
+   non-zero exit renders `test_value.py advisory --did-not-run <code>` (the script's reason code, or
    `dispatch-error` for a dispatch error). On `findings: none`, save `{"findings": []}` as the
    findings file; otherwise save the printed document. Then
    `test_value.py advisory --findings <file>` renders the section. Put it in the review report after

@@ -71,10 +71,16 @@ last "::" segment) is not a test its judged file defines under --repo (default "
 (test-name-not-found), when its covering test is not an existing test file under --repo, a symlink
 out of it included, or does not name a test that file defines (covering-test-invalid), or when the reply holds
 more than MAX_FINDINGS findings (too-many-findings), so text the reviewer read cannot ride out in a name.
-Refusals exit 2
-with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json,
-invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
-too-many-findings, unreadable-input.
+A finding that fails
+its own checks (invalid-finding, unsafe-path, test-name-not-found, covering-test-invalid) is dropped
+alone: the rest are printed, stderr gets one "dropped: finding <position> <code>" line per drop (the
+1-based position in the reply, never the id, name or reason), and the exit is 0. A reply whose every
+finding is dropped is refused with the first dropped finding's code, so a reviewer that reported
+something never reads as "findings: none". Reply-level failures refuse the whole reply, exit 2 with a
+reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json, invalid-finding
+(a findings value that is not a list, or every finding dropped for it), review-too-large,
+too-many-findings, unreadable-input, and the code of the first dropped finding when all are dropped
+(unsafe-path, test-name-not-found, covering-test-invalid).
 
 matrix reads a commit body on stdin and judges its "## Test-by-mutation matrix" section: either the
 single line "none — no tests added or changed" (an ASCII hyphen is accepted too; prints "matrix: none") or one
@@ -982,7 +988,16 @@ def cmd_findings(args, stdin, runner) -> int:
         raise _Refusal("too-many-findings", f"the reply holds {len(items)} findings; the cap is {MAX_FINDINGS}")
     seen: set[str] = set()
     repo = Path(args.repo)
-    findings = [_normalize_finding(item, changed, seen, repo) for item in items]
+    findings: list[dict] = []
+    dropped: list[_Refusal] = []
+    for position, item in enumerate(items, 1):
+        try:
+            findings.append(_normalize_finding(item, changed, seen, repo))
+        except _Refusal as refusal:
+            dropped.append(refusal)
+            print(f"dropped: finding {position} {refusal.code}", file=sys.stderr)
+    if items and not findings:
+        raise dropped[0]
     if not findings:
         print("findings: none")
     else:
