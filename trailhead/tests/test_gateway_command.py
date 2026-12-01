@@ -1524,13 +1524,17 @@ class TestWorkspaceNew:
 
     def test_a_session_with_no_gateway_credential_is_told_the_command_runs_only_inside_a_workspace(self, unregistered):
         refusal = {"reason": "not_in_workspace", "message": "The process was not started in a camp workspace."}
-        with StubOutpost(register_reply=(422, refusal), workspace_reply=(200, WORKSPACE_FIXTURE["created"]["body"])) as stub:
+        created = WORKSPACE_FIXTURE["created"]["body"]
+        with StubOutpost(register_reply=(422, refusal), workspace_reply=(200, created)) as stub:
             rc, out, err = unregistered(stub.port, *self.ARGV)
             assert [q for q in stub.requests if q.path == "/gateway/workspaces"] == []
         assert (rc, out) == (2, "")
         assert err == "outpost-gateway: workspace new runs only inside a camp workspace; this session is not in one\n"
 
-    @pytest.mark.parametrize("reply", ["<<not json>>", "[1, 2]", {"created": True}, {"path": "", "created": True}, {"path": "/x", "created": "yes"}])
+    @pytest.mark.parametrize(
+        "reply",
+        ["<<not json>>", "[1, 2]", {"created": True}, {"path": "", "created": True}, {"path": "/x", "created": "yes"}],
+    )
     def test_a_reply_of_the_wrong_shape_is_reported_as_unreadable(self, reply, cli):
         with StubOutpost(workspace_reply=(200, reply)) as stub:
             rc, out, err = cli(stub.port, *self.ARGV)

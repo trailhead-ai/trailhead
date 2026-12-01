@@ -374,7 +374,7 @@ def test_worktree_cleanup_refuses_before_changing_anything_when_the_root_is_read
 
 
 def test_worktree_cleanup_still_tears_a_workspace_down_when_the_root_is_writable(sc):
-    root = _workspace_with_a_wrapper(sc)
+    _workspace_with_a_wrapper(sc)
     ws = sc.ws_dir()
 
     r = subprocess.run(

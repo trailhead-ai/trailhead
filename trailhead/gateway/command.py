@@ -65,8 +65,14 @@ WORKSPACE_NEW_TIMEOUT_SECONDS = 540.0
 # Outpost's rules for what it passes to `camp new`; a name outside them is refused here before any request.
 GROUP_SHAPE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 SLUG_SHAPE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-GROUP_RULE = "group must be a camp group name: lowercase letters, digits and '-', not starting or ending with '-', and at most 64 characters."
-SLUG_RULE = "slug must be lowercase letters, digits and '-', not starting or ending with '-', and at most 63 characters."
+GROUP_RULE = (
+    "group must be a camp group name: lowercase letters, digits and '-', "
+    "not starting or ending with '-', and at most 64 characters."
+)
+SLUG_RULE = (
+    "slug must be lowercase letters, digits and '-', "
+    "not starting or ending with '-', and at most 63 characters."
+)
 SANDBOXED = "outpost-gateway is running inside the sandbox; run it on its own, not piped or chained"
 
 
@@ -502,7 +508,10 @@ def _workspace_new(group: str, slug: str, port: int) -> int:
         raise _fail("workspace new runs only inside a camp workspace; this session is not in one") from None
     try:
         reply = gateway.request(
-            "POST", "/gateway/workspaces", json_body={"group": group, "slug": slug}, timeout=WORKSPACE_NEW_TIMEOUT_SECONDS
+            "POST",
+            "/gateway/workspaces",
+            json_body={"group": group, "slug": slug},
+            timeout=WORKSPACE_NEW_TIMEOUT_SECONDS,
         )
     except outpost_http.ReplyTimedOut:
         raise _fail(
