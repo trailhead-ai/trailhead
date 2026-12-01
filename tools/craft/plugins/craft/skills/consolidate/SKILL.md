@@ -180,8 +180,9 @@ lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 
 
 Read `total` from the first call, then page until the hits collected equal `total` (the ordering is total, so
 pages neither skip nor repeat). For each hit, the record id is the last two segments of its `id` path
-(`<kind>/<name>`) and the vault is the one the operator is listing, named by its configured name (a hit's
-`vault` field is a filesystem path, not a name). Read the label from the record:
+(`<kind>/<name>`) and the vault is the configured vault whose path in `lore vault ls` equals the hit's `vault` field
+(that field is a filesystem path, not a name; search spans every configured vault, so each hit is
+mapped on its own, and a hit whose path matches no configured vault is skipped and reported). Read the label from the record:
 
 ```bash
 lore record show <kind>/<name> --vault <vault> --json    # .sidecar.labels["craft/repo"]
