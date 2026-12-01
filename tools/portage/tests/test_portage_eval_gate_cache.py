@@ -414,18 +414,19 @@ class TestNeverCachedOrServed:
 
 
 class TestCrossModelReuse:
-    def _entries(self, tmp_path, capsys):
+    def _entries(self, tmp_path, capsys, runner_extra=None, name="xrepo"):
         import json as _json
         import subprocess
         from portage.cli import dispatch
-        repo = tmp_path / "xrepo"
+        repo = tmp_path / name
         (repo / "p" / "evals" / "c").mkdir(parents=True)
         (repo / "p" / "skills").mkdir()
         (repo / "p" / "skills" / "a.md").write_text("x\n")
         (repo / "p" / "evals" / "c" / "case.yaml").write_text("name: c\n")
         (repo / "p" / "evals" / "eval-gate.json").write_text(_json.dumps({
             "schema_version": 1,
-            "runner": {"model": "opus", "push_model": "sonnet", "allow_tools": ["Read"], "max_cost_usd": 2.0},
+            "runner": {"model": "opus", "push_model": "sonnet", "allow_tools": ["Read"], "max_cost_usd": 2.0,
+                       **(runner_extra or {})},
             "cases": {"c": {"measures": ["skills/a.md"]}}}))
 
         def git(*a):
@@ -446,6 +447,12 @@ class TestCrossModelReuse:
             state = next(ln for ln in out.splitlines() if ln.startswith("state: "))[len("state: "):]
             entries[tier] = _json.loads((Path(state) / "plan.json").read_text())["cases"][0]
         return repo / "p", entries
+
+    def test_build_session_runs_leaves_both_tiers_pass_cache_keys_unchanged(self, tmp_path, capsys):
+        plain, plain_entries = self._entries(tmp_path, capsys)
+        counted, counted_entries = self._entries(tmp_path, capsys, {"build_session_runs": 4}, "yrepo")
+        for tier in ("push", "merge"):
+            assert cache.fingerprint(counted, counted_entries[tier]) == cache.fingerprint(plain, plain_entries[tier])
 
     @pytest.mark.parametrize("stored,looked_up", [("push", "merge"), ("merge", "push")])
     def test_a_pass_stored_for_one_tier_is_not_found_for_the_other(self, tmp_path, monkeypatch, capsys,
