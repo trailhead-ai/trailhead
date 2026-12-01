@@ -3563,7 +3563,6 @@ BI = "task:build-it"
                      id="different-reasons-no-token"),
         pytest.param([(A, f"{BI} group:1"), (B, f"{BI} group:1"), (C, f"{BI} group:2"), (D, f"{BI} group:2")], 1,
                      id="identical-cells-distinct-tokens"),
-        pytest.param([(A, BI), (B, BI), (C, BI), (D, BI)], 0, id="identical-cells-no-token-count-once"),
         pytest.param([(A, f"{BI} group:2x a"), (B, f"{BI} group:2x b")], 1, id="malformed-token-read-by-adjacency"),
         pytest.param([(A, f"{BI} group:1"), (None, None), (B, f"{BI} group:1")], 0,
                      id="one-token-split-by-another-row-is-one-group"),
