@@ -1317,17 +1317,20 @@ list. The payload goes in the **same `--diff` write** as the tick and the phase 
 nothing in it changes the phase's, the task's or the run's outcome. The script's output is written
 verbatim, never edited or hand-formatted; it already passed the credential scrub. In order:
 
-1. When the review ran and produced findings, run
+1. On every exit, run
    `test_value.py growth --base <base> --head HEAD --changed <changed-test list file>` and save its
-   output as the growth file. It prints `added: <n>`, then `extended: <n>`. A phase that did not
-   reach a diff still has the base and HEAD, so run it there too.
+   output as the growth file. It prints `added: <n>`, then `extended: <n>`. Every exit but off has
+   already written the changed-test list file; the off exit has not run `changed-tests`, so it passes
+   an empty file, and growth prints `added: 0` and `extended: 0`.
 2. When a resolution was checked, run
    `test_value.py log review --findings <findings document> --outcome accepted|rolled-back [--refused <saved resolutions stdout>]`
    with the executor's reply on stdin for `accepted`; for `rolled-back` it reads the saved
    `resolutions` stdout through `--refused` and not stdin. Save its rows as the review-rows file.
+   Every exit where no resolution was checked (off, did not run, found nothing) skips this command and
+   passes an empty file as the review-rows file.
 3. Run
-   `test_value.py log total --record <parent body file> --review-rows <review-rows file> --growth <growth file> --model <reviewer model> --state ran|found-nothing|did-not-run|off|rolled-back [--code <reason-code>]`
-   **before** any review row is in the record. It counts matrix rows from `--record` and reviewer
+   `test_value.py log total --record <parent body file> --review-rows <review-rows file> --growth <growth file> --model sonnet --state ran|found-nothing|did-not-run|off|rolled-back [--code <reason-code>]`
+   **before** any review row is in the record. `--model` is always `sonnet`, the model `test-value-reviewer` runs on, including on the exits where it did not run. It counts matrix rows from `--record` and reviewer
    rows only from `--review-rows`, so the parent body is read fresh for this call and the review
    rows are passed by file, never both. It prints the run-total row, then
    `label: craft/test-value=<n>`.
@@ -1337,7 +1340,7 @@ verbatim, never edited or hand-formatted; it already passed the credential scrub
 
 Any non-zero exit, empty output or missing subcommand from `log` or `growth` (the installed copy
 may predate them) writes the one row
-`| <phase> | total | | | | unresolved | rows not recorded (<code>) |`, with `script-error` when no code
+`| (run total) | run total | | | | unresolved | rows not recorded (<code>) |`, with `script-error` when no code
 was printed, in place of the rows it would have written. The label is then
 `craft/test-value=<findings count from the findings document, 0 when none>`. When the combined write
 fails, retry it once with the parent read fresh; when it fails again, write the tick and the label
