@@ -64,6 +64,14 @@ def _containers_or_none(engine_socket):
         return None
 
 
+
+def _new_containers(engine_socket, already):
+    """The act containers the engine holds that were not there when the scenario began (another scenario's job can
+    still be tearing its own down), or None when the engine would not say."""
+    names = _containers_or_none(engine_socket)
+    return None if names is None else [n for n in names if n not in already]
+
+
 @dataclass
 class CancelWorld:
     hold_id: int
@@ -159,6 +167,7 @@ def cancel_world(tmp_path_factory):
             def row(run_id):
                 return next(((r[3], r[4]) for r in outpost.runs() if r[0] == run_id), (None, None))
 
+            already = set(_containers_or_none(host.engine_socket) or [])
             hold_id = start("cancel_hold")
             logged = _wait(120, lambda: HOLD_MARKER in gw(w1, "run", "view", str(hold_id), "--log"))
             control_processes = runner_act_processes()
@@ -197,7 +206,7 @@ def cancel_world(tmp_path_factory):
                 seconds,
                 hold_final,
                 runner_act_processes(),
-                _containers_or_none(host.engine_socket),
+                _new_containers(host.engine_socket, already),
                 gw(w1, "run", "view", str(hold_id), "--log"),
                 gw(w1, "run", "list", "--json"),
                 outpost.log.read_text()[-3000:],
