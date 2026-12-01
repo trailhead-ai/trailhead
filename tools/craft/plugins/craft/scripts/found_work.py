@@ -1283,14 +1283,6 @@ def _restored_found(entry: followups.Entry) -> str:
     return f"{SECURITY_REPLACEMENT}; {note}" if _is_marked(entry) else note
 
 
-def _restored_fields(move: Move, entry: followups.Entry) -> tuple[str, str, tuple[str, ...]]:
-    """(title, what, where) of the entry a restore appends: the document's narrower text where it gave any, else the
-    dropped entry's. A marked entry keeps its own title whatever was supplied."""
-    title = entry.title if _is_marked(entry) or move.title is None else move.title
-    what = _clean(entry.what) if move.what is None else move.what
-    return title, what, entry.where if move.where is None else move.where
-
-
 def _generic_drop_reason(reason: str) -> str:
     """`reason` for a security finding's drop: the `nowhere:` marker or the `task/<id>` targets it names, and nothing
     else of it."""
@@ -1313,7 +1305,12 @@ class Planned:
 
     @property
     def _restored(self) -> tuple[str, str, tuple[str, ...]]:
-        return _restored_fields(self.move, self.entry)
+        """(title, what, where) of the entry a restore appends: the document's narrower text where it gave any, else
+        the dropped entry's. A marked entry keeps its own title whatever was supplied."""
+        move, entry = self.move, self.entry
+        title = entry.title if _is_marked(entry) or move.title is None else move.title
+        what = _clean(entry.what) if move.what is None else move.what
+        return title, what, entry.where if move.where is None else move.where
 
     @property
     def consumed_confirmation(self) -> bool:
@@ -1321,16 +1318,14 @@ class Planned:
 
     @property
     def decision(self) -> Decision:
+        title, _, where = self._restored if self.move.kind == "restore" else (self.entry.title, "", self.entry.where)
         return Decision(
             kind=TRANSITIONS[self.move.kind],
             parent=self.move.parent,
             spec="",
-            title=_clean(self._restored[0] if self.move.kind == "restore" else self.entry.title),
+            title=_clean(title),
             what="",
-            where=tuple(
-                _redact_where(w)
-                for w in (self._restored[2] if self.move.kind == "restore" else self.entry.where)
-            ),
+            where=tuple(_redact_where(w) for w in where),
             found="",
             security=False,
             reason=self.move.reason + (CONFIRMED_NOTE if self.consumed_confirmation else ""),
@@ -1556,13 +1551,14 @@ def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -
         raise Refusal(
             f"{entry.id} is a security finding; dropping it needs the operator's confirmation", "drop-needs-operator"
         )
-    if move.reason.startswith(NOWHERE_PREFIX):
-        return
     _check_targets(move.reason, runner, vault)
 
 
 def _check_targets(reason: str, runner, vault: str | None) -> None:
-    """Refuse a drop reason that names no readable task, or names one that is done, dropped or superseded."""
+    """Refuse a drop reason that does not begin `nowhere:` and names no readable task, or names one that is done,
+    dropped or superseded."""
+    if reason.startswith(NOWHERE_PREFIX):
+        return
     named = list(dict.fromkeys(_NAMED_TASK_RE.findall(reason)))
     if not named or any(_DOT_ID_RE.fullmatch(task) or not _TASK_RECORD_RE.fullmatch(task) for task in named):
         raise Refusal("a drop's reason must begin 'nowhere:' or name an existing task/<id>", "drop-target-missing")
@@ -1641,7 +1637,7 @@ def _landed_ok(landed: dict[str, followups.Entry], p: Planned) -> bool:
 def _recheck_drop_targets(changing: list[Planned], runner, vault: str | None) -> str | None:
     """`drop-target-closed` when a task a drop names ended after `_plan` read it, read again just before the write."""
     for p in changing:
-        if p.move.kind == "drop" and not p.move.reason.startswith(NOWHERE_PREFIX):
+        if p.move.kind == "drop":
             try:
                 _check_targets(p.move.reason, runner, vault)
             except Refusal as r:

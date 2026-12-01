@@ -126,10 +126,11 @@ def typed_status(directory: Path | None, session_id: str, code: str, issued_at_n
     return "not-typed" if seen else "no-record"
 
 
-def _skip(env: Mapping[str, str], reason: str, clock: Callable[[], int]) -> None:
+def _done(env: Mapping[str, str], reason: str, clock: Callable[[], int]) -> int:
+    """Log `reason` as a skip and return the hook's exit code, 0: a hook must never block the prompt."""
     path = skipped_log(env)
     if path is None:
-        return
+        return 0
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
@@ -139,6 +140,7 @@ def _skip(env: Mapping[str, str], reason: str, clock: Callable[[], int]) -> None
             os.close(fd)
     except OSError:
         pass
+    return 0
 
 
 def main(argv=None, *, stdin: str | None = None, env: Mapping[str, str] | None = None, clock=None) -> int:
@@ -168,11 +170,6 @@ def main(argv=None, *, stdin: str | None = None, env: Mapping[str, str] | None =
             return _done(env, f"the record could not be written ({type(e).__name__})", clock)
     except Exception as e:  # a hook must never block the prompt
         return _done(env, f"unexpected {type(e).__name__}", clock)
-    return 0
-
-
-def _done(env, reason: str, clock) -> int:
-    _skip(env, reason, clock)
     return 0
 
 
