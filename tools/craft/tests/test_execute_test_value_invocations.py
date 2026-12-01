@@ -35,6 +35,7 @@ REQUIRED_KINDS = {
     ("repo",),
     ("lessons", "load"),
     ("lessons", "query"),
+    ("lessons", "repos"),
     ("lessons", "write"),
     ("log", "header"),
     ("log", "matrix"),

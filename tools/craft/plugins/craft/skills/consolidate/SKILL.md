@@ -168,32 +168,22 @@ stops the pass. Use the printed line, unchanged, as `<query>` below.
 **`test-value` is walked one repo per pass.** Those lessons carry a `craft/repo` label, and a lesson
 merged from two repos would carry no one repo label for the load to filter on. The script refuses
 `test-value` without `--repo` (`repo-required`), so a cross-repo merge cannot be issued. Before the
-first pass, list the repo labels that hold test-value lessons, once, so the operator can choose the
-repo for this pass and see which remain. A search hit carries no labels (its keys are `id`, `kind`,
-`shared`, `snippet`, `status`, `title`, `vault`), so the list is a walk of the whole set followed by
-one read per hit:
+first pass, list the repos that hold test-value lessons, once, so the operator can choose the repo
+for this pass and see which remain:
 
 ```bash
-lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 1
-lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 50 --offset 0
-lore search 'kind:lesson label.craft.dispatch-lesson:test-value' --json --limit 50 --offset 50
+test_value.py lessons repos
 ```
 
-Read `total` from the first call, then page until the hits collected equal `total` (the ordering is
-total, so pages neither skip nor repeat). For each hit, the record id is the last two segments of
-its `id` path (`<kind>/<name>`) and the vault is the configured vault whose path in `lore vault ls`
-equals the hit's `vault` field (that field is a filesystem path, not a name; search spans every
-configured vault, so each hit is mapped on its own, and a hit whose path matches no configured vault
-is skipped and reported). Read the label from the record:
+The script walks every page of the test-value lessons across every configured vault, reads each
+lesson's `craft/repo` label itself, and checks it against the repo shape before printing. It prints
+one `repo: <owner>/<name> <count>` line per distinct valid repo and a final `skipped: <n>` counting
+the lessons it could not attribute (an unsafe or missing label, a vault that is not configured, an
+unreadable record). A lesson label is writable by any teammate, so use only the repos the script
+printed: never read a label yourself or put one on a command line. A `lore-failed` reason code stops
+the pass. Report the printed repos with their counts and the skipped count, then run one pass per
+repo, each with its own prediction and report.
 
-```bash
-lore record show <kind>/<name> --vault <vault> --json    # .sidecar.labels["craft/repo"]
-```
-
-Validate each `craft/repo` value before using it, by running `test_value.py lessons query --label
-test-value --repo <value>`; a value it refuses (`unsafe-repo`) is skipped and reported as skipped,
-never quoted into a query or into the report as a repo to pass over. Report the distinct valid
-values with their counts, then run one pass per repo, each with its own prediction and report.
 Inside one repo's corpus, a lesson labelled `craft/test-value-lesson=kept` records a finding kept
 for a repo property and a `recurring` one records a kind of finding that recurred; they prevent
 different failures, so never fold a kept lesson into a recurring one or the reverse.
