@@ -18,6 +18,17 @@ Entry grammar:
       - where: `path/a.py`, `path/b.py`
       - found: where it was found
       - from: task/<id>            (optional)
+      - verdict: keep | drop: <reason> | merge into F<n>: <reason>
+                 | kept by operator | restored by operator
+                                   (optional, repeatable: document order is
+                                   history and the last line governs; none
+                                   reads as unchecked. A merge target must be
+                                   another entry of this section; a reason is
+                                   one line of at most 500 characters with no
+                                   control character and may contain colons)
+      - severity: critical | high | medium | low | informational   (optional, once)
+      - category: authentication | authorization | injection | secrets
+                  | data exposure | integrity | availability | other  (optional, once)
 
 Public API:
     parse_followups(body) -> list[Entry]   entries in document order
@@ -84,7 +95,18 @@ _TASK_ID_RE = re.compile(r"^task/[A-Za-z0-9._-]+$")
 _PATH_CHARS_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _WHERE_RE = re.compile(r"^`[^`]*`(?:, `[^`]*`)*$")
 _REQUIRED_FIELDS = ("status", "what", "where", "found")
-_ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from")
+_ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from", "verdict", "severity", "category")
+SEVERITIES = ("critical", "high", "medium", "low", "informational")
+CATEGORIES = (
+    "authentication", "authorization", "injection", "secrets",
+    "data exposure", "integrity", "availability", "other",
+)
+_VERDICT_FORMS = (
+    "keep", "drop: <reason>", "merge into F<n>: <reason>", "kept by operator", "restored by operator",
+)
+_REASON_MAX = 500
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_MERGE_TARGET_RE = re.compile(r"^F[1-9][0-9]*$")
 
 
 class FollowupsError(ValueError):
@@ -106,6 +128,14 @@ class Entry:
     where: tuple[str, ...]
     found: str
     from_: str | None
+    verdicts: tuple[tuple[str, str | None], ...] = ()  # (kind, detail) in document order
+    severity: str | None = None
+    category: str | None = None
+
+    @property
+    def governing_verdict(self) -> tuple[str, str | None] | None:
+        """The last verdict line; None means the entry is unchecked."""
+        return self.verdicts[-1] if self.verdicts else None
 
 
 excise_section = partial(
@@ -153,6 +183,66 @@ def _parse_status(value: str, entry_id: str) -> tuple[str, str | None]:
     )
 
 
+def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
+    """(kind, detail): kind is keep | drop | merge | kept by operator | restored by operator;
+    detail is the reason for drop, "F<n>: <reason>" for merge, None otherwise."""
+    if value in ("keep", "kept by operator", "restored by operator"):
+        return value, None
+    kind = reason = None
+    if value == "drop" or value.startswith("drop:"):
+        kind, reason = "drop", value[len("drop:"):].strip()
+    elif value.startswith("merge into "):
+        target, colon, reason = value[len("merge into "):].partition(":")
+        if colon and _MERGE_TARGET_RE.match(target):
+            kind, reason = "merge", reason.strip()
+            if reason:
+                _check_reason(reason, entry_id)
+                return kind, f"{target}: {reason}"
+    if kind is None or not reason:
+        raise FollowupsError(
+            f"entry {entry_id}: verdict {_echo(value)} is not recognised — use one of "
+            + ", ".join(f"'{f}'" for f in _VERDICT_FORMS)
+            + (", each drop and merge with a reason" if kind else ""),
+            MALFORMED_ENTRY,
+        )
+    _check_reason(reason, entry_id)
+    return kind, reason
+
+
+def _check_reason(reason: str, entry_id: str) -> None:
+    if len(reason) > _REASON_MAX or _CONTROL_RE.search(reason):
+        raise FollowupsError(
+            f"entry {entry_id}: a verdict reason must be one line of at most {_REASON_MAX} "
+            "characters with no control character",
+            MALFORMED_ENTRY,
+        )
+
+
+def _check_closed_set(key: str, value: str, allowed: tuple[str, ...], entry_id: str) -> str:
+    if value not in allowed:
+        raise FollowupsError(
+            f"entry {entry_id}: {key} {_echo(value)} is not recognised — use one of "
+            + ", ".join(f"'{a}'" for a in allowed),
+            MALFORMED_ENTRY,
+        )
+    return value
+
+
+def _check_merge_targets(entries: list[Entry]) -> None:
+    ids = {e.id for e in entries}
+    for e in entries:
+        for kind, detail in e.verdicts:
+            if kind != "merge":
+                continue
+            target = detail.partition(":")[0]
+            if target == e.id or target not in ids:
+                raise FollowupsError(
+                    f"entry {e.id}: merge target {target} must be another entry of the "
+                    f"'{HEADING}' section",
+                    MALFORMED_ENTRY,
+                )
+
+
 def _check_path(path: str, entry_id: str) -> None:
     bad = (
         path.startswith("-")
@@ -168,7 +258,9 @@ def _check_path(path: str, entry_id: str) -> None:
         )
 
 
-def _build_entry(entry_id: str, title: str, fields: dict[str, str]) -> Entry:
+def _build_entry(
+    entry_id: str, title: str, fields: dict[str, str], verdict_lines: Sequence[str] = ()
+) -> Entry:
     for key in _REQUIRED_FIELDS:
         if key not in fields:
             raise FollowupsError(
@@ -195,7 +287,16 @@ def _build_entry(entry_id: str, title: str, fields: dict[str, str]) -> Entry:
     origin = fields.get("from")
     if origin is not None:
         _check_task_id(origin, entry_id, "from")
-    return Entry(entry_id, title, kind, detail, fields["what"], paths, fields["found"], origin)
+    verdicts = tuple(_parse_verdict(v, entry_id) for v in verdict_lines)
+    severity = fields.get("severity")
+    if severity is not None:
+        _check_closed_set("severity", severity, SEVERITIES, entry_id)
+    category = fields.get("category")
+    if category is not None:
+        _check_closed_set("category", category, CATEGORIES, entry_id)
+    return Entry(
+        entry_id, title, kind, detail, fields["what"], paths, fields["found"], origin, verdicts, severity, category
+    )
 
 
 def parse_followups(body: str) -> list[Entry]:
@@ -210,6 +311,7 @@ def parse_followups(body: str) -> list[Entry]:
     entries: list[Entry] = []
     current: tuple[str, str] | None = None
     fields: dict[str, str] = {}
+    verdict_lines: list[str] = []
 
     for i in range(start + 1, end):
         if masked[i] or not lines[i].strip():
@@ -224,8 +326,8 @@ def parse_followups(body: str) -> list[Entry]:
                     MALFORMED_ENTRY,
                 )
             if current is not None:
-                entries.append(_build_entry(current[0], current[1], fields))
-            current, fields = (m.group(1), m.group(2).strip()), {}
+                entries.append(_build_entry(current[0], current[1], fields, verdict_lines))
+            current, fields, verdict_lines = (m.group(1), m.group(2).strip()), {}, []
             continue
         m = _FIELD_RE.match(line)
         if current is None or not m or m.group(1) not in _ALLOWED_FIELDS:
@@ -235,6 +337,9 @@ def parse_followups(body: str) -> list[Entry]:
                 MALFORMED_ENTRY,
             )
         key = m.group(1)
+        if key == "verdict":
+            verdict_lines.append(m.group(2).strip(" \t"))
+            continue
         if key in fields:
             raise FollowupsError(
                 f"entry {current[0]}: '{key}:' appears twice — keep one",
@@ -242,7 +347,8 @@ def parse_followups(body: str) -> list[Entry]:
             )
         fields[key] = m.group(2).strip(" \t")
     if current is not None:
-        entries.append(_build_entry(current[0], current[1], fields))
+        entries.append(_build_entry(current[0], current[1], fields, verdict_lines))
+    _check_merge_targets(entries)
     return entries
 
 

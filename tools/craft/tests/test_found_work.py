@@ -1185,6 +1185,13 @@ def test_open_lists_exactly_the_open_entries_in_the_same_shape_without_named_by(
     assert "  where: x/y.py" in block(out, "F5")
 
 
+def test_open_lists_an_entry_carrying_verdict_severity_and_category_lines(capsys, tmp_path):
+    carrying = entry_md(1) + "  - verdict: keep\n  - severity: high\n  - category: data exposure\n"
+    code, out, err = run_entries(spec_lore(tmp_path, spec=spec_body(carrying)), capsys, "--open")
+    assert code == 0, err
+    assert entry_ids(out) == ["F1"]
+
+
 def test_open_with_no_open_entries_says_so_in_one_line(capsys, tmp_path):
     body = spec_body(entry_md(1, status="folded into task/p"))
     code, out, err = run_entries(spec_lore(tmp_path, spec=body), capsys, "--open")
