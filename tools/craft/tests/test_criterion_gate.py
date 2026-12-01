@@ -619,6 +619,7 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ("config password -> hunter2 loaded", "hunter2"),
         ("API_KEY_ID => hunter2", "hunter2"),
         ("secret => 's3 cr3t pw' seen", "cr3t"),
+        ("map token -> abc123def456", "abc123def456"),
         ("ran --password" + "-" * 800 + " hunter2 again", "hunter2"),
         ("AWS_SECRET_ACCESS_KEY=hunter2 set", "hunter2"),
         ("secret" + "A" * 64 + "=hunter2 set", "hunter2"),
@@ -628,21 +629,44 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
     ],
     ids=[
         "url-userinfo", "json-quoted-key", "cli-flag", "prose-password-is", "quoted-spaces", "basic", "bearer-punct",
-        "fat-arrow", "thin-arrow", "fat-arrow-compound-key", "fat-arrow-quoted-value", "cli-flag-after-long-dash-run",
+        "fat-arrow", "thin-arrow", "fat-arrow-compound-key", "fat-arrow-quoted-value", "thin-arrow-unquoted-value-with-digit", "cli-flag-after-long-dash-run",
         "aws-compound-key", "key-qualifier-at-64-char-bound", "json-quoted-compound-key-spaced-value",
         "bearer-repeated-linear", "token-repeated-linear",
     ],
 )
 def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
-    started = time.perf_counter()
     out = criterion_gate.scrub_credential_shaped(text)
-    elapsed = time.perf_counter() - started
-    assert elapsed < SCRUB_TIME_BOUND_SECONDS
     assert secret not in out
     assert "[redacted]" in out
 
 
 SCRUB_TIME_BOUND_SECONDS = 2.0
+
+
+def _best_time(pattern, text, repeats=3):
+    best = float("inf")
+    for _ in range(repeats):
+        started = time.perf_counter()
+        pattern.sub("[redacted]", text)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize(
+    "unit,tail",
+    [("token", ""), ("--token-", ""), ("token->", ""), ("token => ", ""), ("api_key", ""), ("--a", "password")],
+)
+@pytest.mark.parametrize("which", ["arrow", "key-like", "flag"])
+def test_the_key_like_arrow_and_flag_patterns_scale_linearly_in_the_input_length(which, unit, tail):
+    pattern = {
+        "arrow": criterion_gate._CREDENTIAL_PATTERNS[0],
+        "key-like": criterion_gate._CREDENTIAL_PATTERNS[1],
+        "flag": next(p for p in criterion_gate._CREDENTIAL_PATTERNS if p.pattern.startswith("(?i)(?<!-)--")),
+    }[which]
+    n = 1500
+    small = max(_best_time(pattern, unit * n + tail), 0.002)
+    large = _best_time(pattern, unit * 4 * n + tail)
+    assert large / small < 8
 
 PAT_HEAD = "11ABCDEFG0A1b2C3d4E5f6"
 PAT_TAIL = ("A1b2C3d4E5" * 6)[:59]
@@ -746,12 +770,17 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "api_key" * 7000,
         "password " * 6000,
         "authorization:" * 3500,
+        "def get_token -> str",
+        "the token -> session mapping",
+        "rename refresh_token -> access_token",
+        "the token -> v2 alias",
     ],
     ids=[
         "empty-export", "token-bucket", "url-with-colon", "arrows-in-prose", "tokens-and-secrets-talk", "node-id-with-arrow",
         "node-id-keywords", "long-dotted-identifier", "flag-without-keyword", "flag-then-long-dash-run-no-value",
         "repeated-flag-starts-keyword-last", "flag-token-repeated", "api-key-repeated",
         "password-word-repeated", "authorization-colon-repeated",
+        "type-annotation-arrow", "keyword-arrow-prose-word", "rename-arrow-identifier", "arrow-value-too-short-to-be-a-credential",
     ],
 )
 def test_scrub_function_leaves_ordinary_prose_unchanged(text):

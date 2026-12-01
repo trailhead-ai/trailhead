@@ -171,7 +171,7 @@ def _offending_spans(text: str) -> list[str]:
 _CREDENTIAL_PATTERNS = [
     re.compile(
         r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?\s{0,8}(?:=>|->)\s{0,8}"
-        r"(?:\"[^\"]*\"|'[^']*'|\S+)"
+        r"(?:\"[^\"]*\"|'[^']*'|(?=\S{6})(?=[^\s\d]{0,63}\d)\S+)"
     ),
     re.compile(
         r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?\s*[=:]\s*"
