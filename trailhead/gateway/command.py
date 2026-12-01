@@ -515,7 +515,7 @@ def _workspace_new(group: str, slug: str, port: int) -> int:
         refusal = _refusal(reply)
         path = reply.body.get("path")
         if reply.body.get("workspace_exists") is True and isinstance(path, str) and path:
-            raise _fail(f"{str(refusal).removeprefix('outpost-gateway: ')} path: {_clean(path)}")
+            raise CommandError(f"{refusal} path: {_clean(path)}")
         raise refusal
     path, created = reply.body.get("path"), reply.body.get("created")
     if not isinstance(path, str) or not path or not isinstance(created, bool):
