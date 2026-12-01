@@ -90,7 +90,11 @@ def test_every_invocation_in_the_skill_documents_parses_under_the_script_parser(
     ("anchor", "replacement", "reported_flag"),
     [
         ("test_value.py resolutions ", "test_value.py resolutions --transcripts x ", "--transcripts"),
-        ("test_value.py enabled --agent-instruction-file ", "test_value.py enabled --agent-instruction ", "--agent-instruction "),
+        (
+            "test_value.py enabled --agent-instruction-file ",
+            "test_value.py enabled --agent-instruction ",
+            "--agent-instruction ",
+        ),
         ("[--kept <kept file>]", "[--kep <kept file>]", "--kep"),
     ],
     ids=["unknown-flag", "abbreviated-top-level-flag", "abbreviated-nested-flag"],
