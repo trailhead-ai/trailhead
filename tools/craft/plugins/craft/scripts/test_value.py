@@ -504,7 +504,7 @@ def _clean_text(value: str) -> str:
     return _scrubbed_text(value)[:MAX_TEXT_CHARS]
 
 
-_BARE_URL_RE = re.compile(r"(?i)\b(?:(https?)://|www\.)")
+_BARE_URL_RE = re.compile(r"(?i)(?:(https?)://|www\.)")
 _NEUTRALISED = str.maketrans({"<": "‹", ">": "›", "[": "(", "]": ")", "|": "¦", "`": "'"})
 _EMAIL_AT_RE = re.compile(r"(?<=[\w.+-])@(?=[\w-]+\.[\w-])")
 _REDACTED = "[redacted]"
@@ -781,6 +781,83 @@ def cmd_lessons_load(args, stdin, runner) -> int:
 
 def cmd_lessons_query(args, stdin, runner) -> int:
     print(lesson_query(args.label, args.repo))
+    return 0
+
+
+REPOS_PAGE_SIZE = 50
+_HIT_ID_RE = re.compile(r"(?:\A|/)([a-z0-9-]+/[A-Za-z0-9._-]+)\Z")
+
+
+def _lore_json(lore, argv: list[str]) -> dict:
+    try:
+        done = lore(argv, None)
+        data = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise _Refusal("lore-failed", "lore did not answer")
+    return data
+
+
+def _vault_names_by_path(lore) -> dict[str, str]:
+    try:
+        done = lore(["vault", "ls"], None)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _Refusal("lore-failed", "lore did not answer") from e
+    if done.returncode != 0:
+        raise _Refusal("lore-failed", "lore did not answer")
+    names = {}
+    for line in done.stdout.splitlines():
+        cells = line.split("\t")
+        if len(cells) >= 3 and LESSON_VAULT_RE.match(cells[0]):
+            names[cells[2]] = cells[0]
+    return names
+
+
+def _lesson_repo_label(lore, hit, vaults: dict[str, str]) -> str | None:
+    """The checked craft/repo label of one search hit, or None when it cannot be read or is unsafe."""
+    if not isinstance(hit, dict):
+        return None
+    ident, vault = hit.get("id"), vaults.get(hit.get("vault"))
+    m = _HIT_ID_RE.search(ident) if isinstance(ident, str) else None
+    if m is None or vault is None:
+        return None
+    try:
+        done = lore(["record", "show", m.group(1), "--vault", vault, "--json"], None)
+        value = json.loads(done.stdout)["sidecar"]["labels"]["craft/repo"] if done.returncode == 0 else None
+        return checked_repo(value) if isinstance(value, str) else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, RecursionError, _Refusal):
+        return None
+
+
+def cmd_lessons_repos(args, stdin, runner) -> int:
+    """Print each repo holding test-value lessons with its lesson count, then how many lessons were skipped.
+
+    The craft/repo label is teammate-writable, so the walk reads it here, checks it with
+    checked_repo, and prints only values that pass; a refused value is counted, never echoed.
+    """
+    query = "kind:lesson label.craft.dispatch-lesson:test-value"
+    vaults = _vault_names_by_path(args.lore)
+    counts: dict[str, int] = {}
+    skipped = seen = offset = 0
+    while True:
+        page = _lore_json(args.lore, ["search", query, "--json", "--limit", str(REPOS_PAGE_SIZE), "--offset", str(offset)])
+        hits, total = page.get("hits"), page.get("total")
+        if not isinstance(hits, list) or not isinstance(total, int) or isinstance(total, bool):
+            raise _Refusal("lore-failed", "lore did not answer")
+        for hit in hits:
+            repo = _lesson_repo_label(args.lore, hit, vaults)
+            if repo is None:
+                skipped += 1
+            else:
+                counts[repo] = counts.get(repo, 0) + 1
+        seen += len(hits)
+        offset += REPOS_PAGE_SIZE
+        if not hits or seen >= total:
+            break
+    for repo in sorted(counts):
+        print(f"repo: {repo} {counts[repo]}")
+    print(f"skipped: {skipped}")
     return 0
 
 
@@ -1677,7 +1754,9 @@ def cmd_log(args, stdin, runner) -> int:
 LESSON_VAULT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 MAX_PROPERTY_CHARS = 200
 LESSON_TASK_RE = re.compile(r"\Atask/[A-Za-z0-9._-]+\Z")
-MAX_LESSON_DIRS = 10
+MAX_LESSON_DIRS = 5
+MAX_LESSON_DIR_SEGMENTS = 3
+MAX_LESSON_DIRS_LINE = 200
 KIND_DUPLICATE_MATRIX = "duplicate matrix"
 KIND_LABELS = {
     "redundant": "Redundant",
@@ -1740,7 +1819,7 @@ def _read_kept(path: str, rows: list[list[str]]) -> list[tuple[int, str]]:
 
     try:
         entries = json.loads(_read_file(path))
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise invalid("is not JSON") from e
     if not isinstance(entries, list):
         raise invalid("must be a JSON list of {row, property}")
@@ -1783,7 +1862,7 @@ def _judged_dirs(rows: list[list[str]]) -> list[str]:
         directory = cells[0].split("::", 1)[0].rpartition("/")[0]
         segments = directory.split("/")
         if directory and all(_DIR_SEGMENT_RE.match(s) and ".." not in s and s != "." for s in segments):
-            dirs.add(directory)
+            dirs.add("/".join(segments[:MAX_LESSON_DIR_SEGMENTS]))
     return sorted(dirs)[:MAX_LESSON_DIRS]
 
 
@@ -1809,7 +1888,7 @@ def _lesson_body(pattern: _Pattern, repo: str, task: str, summary: str | None) -
         lines.append("- Verdicts: " + _tally([c[3] for c in rows], VERDICTS))
     dirs = _judged_dirs(rows)
     if dirs:
-        lines.append("- Judged directories: " + ", ".join(dirs))
+        lines.append(("- Judged directories: " + ", ".join(dirs))[:MAX_LESSON_DIRS_LINE])
     return "\n".join(lines) + "\n"
 
 
@@ -1949,6 +2028,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--label", required=True)
     p.add_argument("--repo")
     p.set_defaults(fn=cmd_lessons_query)
+    lessons.add_parser("repos").set_defaults(fn=cmd_lessons_repos)
     p = lessons.add_parser("write")
     p.add_argument("--record", required=True)
     p.add_argument("--task", required=True)
