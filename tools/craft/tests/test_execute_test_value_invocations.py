@@ -30,6 +30,9 @@ _SHELL_STOP = re.compile(r"^(\d*[<>].*|\|\|?|&&|;)$")
 REQUIRED_KINDS = {
     ("resolutions",),
     ("growth",),
+    ("repo",),
+    ("lessons", "load"),
+    ("lessons", "write"),
     ("log", "header"),
     ("log", "matrix"),
     ("log", "review"),
@@ -59,7 +62,7 @@ def extract_invocations(text: str) -> list[list[str]]:
 
 
 def kind(argv: list[str]) -> tuple[str, ...]:
-    return tuple(argv[:2]) if argv[0] == "log" else tuple(argv[:1])
+    return tuple(argv[:2]) if argv[0] in ("log", "lessons") else tuple(argv[:1])
 
 
 def unparsable(text: str) -> list[str]:
