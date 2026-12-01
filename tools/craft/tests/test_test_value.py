@@ -1982,6 +1982,7 @@ def matrix_run(capsys, section, **kw):
 A = "tests/test_a.py::test_a"
 B = "tests/test_a.py::test_b"
 C = "tests/test_a.py::test_c[row-1]"
+D = "tests/test_a.py::test_d"
 
 GROUPING_CASES = [
     pytest.param([(A, "x", ".", "x"), (B, "x", "x", "x")], [], id="distinct-signatures-do-not-group"),
@@ -3552,7 +3553,6 @@ def _matrix_rows(spec):
     return tuple(frow(category="incidental") if reason is None else mrow(test, reason=reason) for test, reason in spec)
 
 
-A, B, C, D = (f"tests/unit/test_{n}.py::test_x" for n in "abcd")
 BI = "task:build-it"
 
 
