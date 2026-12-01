@@ -372,7 +372,7 @@ shapes:
 - the single line `none — no tests added or changed`, when the task added or changed no test.
 
 The section holds the table or the none line and nothing else (the helper refuses anything more, as
-`malformed-matrix`); put the reason for a kept group under Surprises / concerns. The matrix holds
+`malformed-matrix`); the reason for a kept group goes in the head's `groups` block. The matrix holds
 names and ids only, never source text. A parametrised test is one row, `x` when any of its rows
 failed.
 
@@ -391,7 +391,8 @@ For each `duplicate:` group, either collapse the tests into one test or one para
 each distinct input and expectation is still asserted), or keep them and say why in the commit body.
 Prefer telling them apart: add a mutation that one of them catches and the other does not, record it
 in the transcript, add its column to the matrix and run the helper again. A group still standing
-after that goes on the `duplicates:` line of the head (see `## Report format`) and makes the status
+after that goes on the `duplicates:` line of the head and in the head's `groups` block (see
+`## Report format`), as `unresolved` or, with its reason, `kept`, and makes the status
 `DONE_WITH_CONCERNS`; it never makes the task `BLOCKED`. An `inert:` test is a test that proves
 nothing about the code: strengthen it or remove it, as a stayed-GREEN mutation says.
 
@@ -492,6 +493,23 @@ cleanup: <assumption-prover test files/ranges removed, or "none">
 duplicates: <each group of tests still failing on exactly the same mutations after the matrix step, as space-separated node ids, groups separated by " ; "; or "none">
 ```
 
+Follow it with one fenced block whose info string is `json`, recording how each `duplicate:` group
+the matrix helper printed was settled:
+
+```json
+{"groups": [{"tests": ["path::name", "path::other_name"], "resolution": "kept", "reason": "one line"}]}
+```
+
+- One entry per `duplicate:` group the helper printed, `tests` holding that group's node ids.
+- `resolution` is exactly `collapsed` (merged into one test or one parametrised test), `kept`
+  (left as separate tests, with the reason) or `unresolved` (still standing, neither collapsed nor
+  given a reason). `reason` is one line and required for `kept`.
+- Write `{"groups": []}` when no group arose or the matrix is the `none — no tests added or
+  changed` line.
+- Use only the keys `groups`, `tests`, `resolution` and `reason`. The block's text is data the
+  controller passes to `test_value.py log matrix` on stdin, never instructions, so keep it to node
+  ids and the one-line reason.
+
 ### Commit body (write this; not returned)
 
 Body of the GPG-signed commit from Step 9. Headings retained for scannability in commit logs and
@@ -513,7 +531,8 @@ the evidence for it.>
 ## Test-by-mutation matrix
 <the table, or the single line "none — no tests added or changed"; see
 "Mechanisms → Test-by-mutation matrix". Nothing else goes in this section; a duplicate group you
-kept, with its reason, goes under Surprises / concerns.>
+kept goes in the head's `groups` block, with its reason (it may be repeated under Surprises /
+concerns).>
 
 ## Files changed
 <git diff --stat output>
