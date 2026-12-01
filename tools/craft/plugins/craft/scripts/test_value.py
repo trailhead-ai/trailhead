@@ -1504,4 +1504,3 @@ def main(argv: list[str], stdin: str | None = None, runner=git_runner) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
-
