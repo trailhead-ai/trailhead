@@ -11,6 +11,8 @@ Usage:
     git diff --name-only --diff-filter=AMR base..HEAD | test_value.py changed-tests
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
     test_value.py matrix < commit-body
+    test_value.py repo [--repo <dir>]
+    test_value.py lessons load [--repo <dir>] [--agent-instruction-file <path>]
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
     test_value.py growth --base <rev> --head <rev> --changed <file> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
@@ -221,6 +223,26 @@ unchanged by the scrub, else invalid-test-name. A record is read only inside its
 section, and only lines of exactly seven cells count as rows. An unknown mode or unparseable arguments are
 refused as usage.
 
+repo prints "repo: <owner>/<name>" from "git remote get-url origin" (--repo, default "."), read through
+the git runner. The https, scp-like ("git@host:owner/name.git") and ssh:// forms are read, a trailing ".git"
+is dropped, and the result must match checked_repo, the one repo-shape check ("<owner>/<name>", each side
+1-100 of letters, digits, ".", "_" and "-", no ".." and no "." alone). No origin prints "repo: none" with
+reason-code no-origin; a value outside the shape exits 2 as unsafe-repo. Neither prints the remote URL, which
+can carry userinfo.
+
+lessons load [--repo <dir>] [--agent-instruction-file <path>] loads the repo's test-value lessons. It reads the
+off switch "enabled" reads from the file (default <repo>/CLAUDE.md); off prints "lessons-loaded: 0" with
+reason-code off and runs no search. Otherwise it derives the repo as "repo" does (no origin: "lessons-loaded: 0"
+with no-origin; an unsafe value: unsafe-repo, exit 2, before any search) and runs, through the injectable lore
+runner, two "lore search" calls in their default render (never --json, so the external-memory fence of a
+shared-layer hit is carried through): kind:lesson with label.craft.dispatch-lesson:test-value,
+label.craft.repo:"<owner>/<name>" (always double-quoted, never escaped; the shape check is the guard) and
+label.craft.test-value-lesson:kept (limit 10), then the same with :recurring (limit 10), so recurring lessons
+cannot push kept ones out of the window. It prints each render that has hits verbatim, then
+"lessons-loaded: <n>", n being the sum of the "<n> results" count line each render carries (the line right
+after its banner). A failed search, or a render without that line, prints "lessons-loaded: 0" with
+reason-code lore-failed.
+
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
 
@@ -239,6 +261,7 @@ import sys
 import tempfile
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import NamedTuple
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -291,6 +314,7 @@ _GROUP_KINDS = ("describe", "context")
 _MAX_SOURCE_BYTES = 2_000_000
 _MAX_INDEX_BYTES = 500_000
 GIT_TIMEOUT_SECONDS = 60
+LORE_TIMEOUT_SECONDS = 60
 
 
 class _Refusal(Exception):
@@ -307,6 +331,13 @@ class _Parser(argparse.ArgumentParser):
 def git_runner(argv: list[str], cwd: str | Path | None, timeout: float = GIT_TIMEOUT_SECONDS) -> tuple[int, bytes]:
     proc = subprocess.run(argv, cwd=cwd, capture_output=True, timeout=timeout)
     return proc.returncode, proc.stdout
+
+
+def lore_runner(argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    kwargs = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
+    return subprocess.run(
+        ["lore", *argv], capture_output=True, text=True, timeout=LORE_TIMEOUT_SECONDS, shell=False, **kwargs
+    )
 
 
 def _emit_refusal(refusal: _Refusal) -> None:
@@ -568,22 +599,131 @@ def cmd_changed_tests(args, stdin, runner) -> int:
     return 0
 
 
-def cmd_enabled(args, stdin, runner) -> int:
+def _switch_reading(path: str | Path) -> tuple[str, bool]:
+    """The off switch an agent-instruction file declares: ("on" | "off", ambiguous)."""
     try:
-        text = Path(args.agent_instruction_file).read_text(encoding="utf-8", errors="replace")
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
     sections = _extract_sections(text, _REVIEW_HEADING_RE)
     if not sections:
-        print("test-value: on")
-        return 0
+        return "on", False
     value = _normalize_ws(sections[0]).strip("`*_. ").lower() if len(sections) == 1 else ""
     if value in ("on", "off"):
-        print(f"test-value: {value}")
-        return 0
-    print("test-value: off")
-    print("reason-code: ambiguous-declaration", file=sys.stderr)
+        return value, False
+    return "off", True
+
+
+def cmd_enabled(args, stdin, runner) -> int:
+    value, ambiguous = _switch_reading(args.agent_instruction_file)
+    print(f"test-value: {value}")
+    if ambiguous:
+        print("reason-code: ambiguous-declaration", file=sys.stderr)
     return 0
+
+
+_REPO_RE = re.compile(r"\A[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}\Z")
+_SCP_REMOTE_RE = re.compile(r"\A(?:[^@/\s]*@)?[^:/\s]+:(.+)\Z", re.DOTALL)
+
+
+def checked_repo(value: str) -> str:
+    """The one repo-shape check: "<owner>/<name>" of letters, digits, ".", "_" and "-".
+
+    Every subcommand that takes a repo runs it before the value reaches a lore argv or query
+    string, where the value is then always double-quoted and never escaped, so a value that
+    fails it is refused (unsafe-repo) and never quoted in. The refusal never repeats the value.
+    """
+    owner, _, name = value.partition("/")
+    if not _REPO_RE.match(value) or ".." in value or "." in (owner, name):
+        raise _Refusal("unsafe-repo", "the origin remote does not name a safe <owner>/<name>")
+    return value
+
+
+def _remote_path(url: str) -> str:
+    if "://" in url:
+        try:
+            return urlsplit(url).path
+        except ValueError:
+            return ""
+    m = _SCP_REMOTE_RE.match(url)
+    return m.group(1) if m else ""
+
+
+def origin_repo(runner, repo_dir) -> str | None:
+    """"<owner>/<name>" from the origin remote of repo_dir, or None when it has none.
+
+    Reads through the git runner; the remote URL (which can carry userinfo) is parsed here and
+    never printed. A remote whose path is not a safe owner/name is refused as unsafe-repo.
+    """
+    data = _git_bytes(runner, ["git", "remote", "get-url", "origin"], repo_dir, "unreadable-input", "the origin remote")
+    url = (data or b"").decode("utf-8", errors="replace").strip()
+    if not url:
+        return None
+    path = _remote_path(url).strip("/")
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    return checked_repo(path)
+
+
+def cmd_repo(args, stdin, runner) -> int:
+    repo = origin_repo(runner, args.repo)
+    if repo is None:
+        print("repo: none")
+        print("reason-code: no-origin", file=sys.stderr)
+    else:
+        print(f"repo: {repo}")
+    return 0
+
+
+LESSON_TIERS = (("kept", 10), ("recurring", 10))
+_RENDER_COUNT_RE = re.compile(r"\A([0-9]{1,9}) results?\Z")
+
+
+def _lessons_loaded(count: int, code: str | None = None) -> int:
+    print(f"lessons-loaded: {count}")
+    if code:
+        print(f"reason-code: {code}", file=sys.stderr)
+    return 0
+
+
+def _render_count(render: str) -> int | None:
+    lines = render.splitlines()
+    if len(lines) < 2 or not lines[0].startswith("--- lore search"):
+        return None
+    m = _RENDER_COUNT_RE.match(lines[1])
+    return int(m.group(1)) if m else None
+
+
+def _search_tier(lore, repo: str, tier: str, limit: int) -> tuple[str, int] | None:
+    query = (
+        f'kind:lesson label.craft.dispatch-lesson:test-value label.craft.repo:"{repo}" '
+        f"label.craft.test-value-lesson:{tier}"
+    )
+    try:
+        done = lore(["search", query, "--limit", str(limit)], None)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    count = _render_count(done.stdout) if done.returncode == 0 else None
+    return None if count is None else (done.stdout, count)
+
+
+def _lessons_load(args, runner) -> int:
+    if _switch_reading(args.agent_instruction_file or Path(args.repo) / "CLAUDE.md")[0] == "off":
+        return _lessons_loaded(0, "off")
+    repo = origin_repo(runner, args.repo)
+    if repo is None:
+        return _lessons_loaded(0, "no-origin")
+    tiers = [_search_tier(args.lore, repo, tier, limit) for tier, limit in LESSON_TIERS]
+    if None in tiers:
+        return _lessons_loaded(0, "lore-failed")
+    for render, count in tiers:
+        if count:
+            print(render, end="")
+    return _lessons_loaded(sum(count for _, count in tiers))
+
+
+def cmd_lessons(args, stdin, runner) -> int:
+    return {"load": _lessons_load}[args.mode](args, runner)
 
 
 _MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
@@ -1490,6 +1630,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
     sub.add_parser("matrix").set_defaults(fn=cmd_matrix)
+    p = sub.add_parser("repo")
+    p.add_argument("--repo", default=".")
+    p.set_defaults(fn=cmd_repo)
+    lessons = sub.add_parser("lessons").add_subparsers(dest="mode", required=True, parser_class=_Parser)
+    p = lessons.add_parser("load")
+    p.add_argument("--repo", default=".")
+    p.add_argument("--agent-instruction-file")
+    p.set_defaults(fn=cmd_lessons)
     for name, fn, extra in (("review-inputs", cmd_review_inputs, ("--out",)), ("growth", cmd_growth, ())):
         p = sub.add_parser(name)
         for flag in ("--base", "--head", "--changed", *extra):
@@ -1527,9 +1675,10 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str], stdin: str | None = None, runner=git_runner) -> int:
+def main(argv: list[str], stdin: str | None = None, runner=git_runner, lore=lore_runner) -> int:
     try:
         args = _build_parser().parse_args(argv)
+        args.lore = lore
         return args.fn(args, stdin, runner)
     except _Refusal as refusal:
         _emit_refusal(refusal)

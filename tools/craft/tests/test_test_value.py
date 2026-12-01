@@ -27,6 +27,9 @@ if str(_SCRIPT.parent) not in sys.path:
 import test_value as tv  # noqa: E402
 
 
+from _lore_runner import lore_runner  # noqa: E402,F401  (fixture)
+
+
 def run(capsys, argv, stdin="", **kw):
     code = tv.main(argv, stdin, **kw)
     cap = capsys.readouterr()
@@ -3045,3 +3048,186 @@ def test_the_real_cli_prints_the_total_row_for_the_growth_it_printed_on_a_real_c
     cells = row_cells(proc.stdout.splitlines()[0])
     assert (grew.stdout, proc.returncode) == ("added: 1\nextended: 0\n", 0)
     assert cells[6] == "added=1 extended=0 model=opus state=ran"
+
+
+# --- repo and lessons load ----------------------------------------------------------
+
+
+def origin_runner(url):
+    def runner(argv, cwd):
+        assert argv[:4] == ["git", "remote", "get-url", "origin"], argv
+        return (0, url.encode()) if url is not None else (2, b"")
+
+    return runner
+
+
+REPO_FORMS = [
+    pytest.param("https://github.com/acme/widgets.git", "acme/widgets", id="https-with-dot-git"),
+    pytest.param("https://github.com/acme/widgets", "acme/widgets", id="https-without-dot-git"),
+    pytest.param("git@github.com:acme/widgets.git", "acme/widgets", id="scp-like"),
+    pytest.param("ssh://git@github.com:2222/acme/widgets.git", "acme/widgets", id="ssh-url-with-port"),
+    pytest.param("https://bob:s3cretpw@github.com/acme/widgets.git", "acme/widgets", id="https-with-userinfo"),
+]
+
+
+@pytest.mark.parametrize("url,expected", REPO_FORMS)
+def test_repo_prints_owner_and_name_from_each_remote_form_and_never_the_url(capsys, tmp_path, url, expected):
+    rc, out, err = run(capsys, ["repo", "--repo", str(tmp_path)], runner=origin_runner(url))
+    assert (rc, out) == (0, f"repo: {expected}\n")
+    assert "s3cretpw" not in out + err and "github.com" not in out + err
+
+
+def test_repo_without_an_origin_prints_none_with_no_origin(capsys, tmp_path):
+    rc, out, err = run(capsys, ["repo", "--repo", str(tmp_path)], runner=origin_runner(None))
+    assert (rc, out, reason_codes(err)) == (0, "repo: none\n", ["no-origin"])
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/acme/my repo.git",
+        "https://github.com/acme/..",
+        "git@h:a\"b/c.git",
+        "https://bob:s3cretpw@github.com/acme/wid gets.git",
+        "https://github.com/a/b/c.git",
+    ],
+)
+def test_repo_refuses_a_value_outside_the_safe_shape_without_echoing_the_url(capsys, tmp_path, url):
+    rc, out, err = run(capsys, ["repo", "--repo", str(tmp_path)], runner=origin_runner(url))
+    assert (rc, out, reason_codes(err)) == (2, "", ["unsafe-repo"])
+    assert "s3cretpw" not in err and "github.com" not in err
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_repo_reads_the_origin_of_a_real_repository(capsys, tmp_path):
+    repo, _ = make_repo(tmp_path, {"a.txt": "x"})
+    git(repo, "remote", "add", "origin", "git@github.com:acme/widgets.git")
+    assert run(capsys, ["repo", "--repo", str(repo)])[:2] == (0, "repo: acme/widgets\n")
+
+
+THIS_REPO = "acme/widgets"
+
+
+def write_lesson(lore, title, repo=THIS_REPO, tier=None, dispatch="test-value", vault=None):
+    argv = ["record", "create", "--kind", "lesson", "--title", title, "--status", "active"]
+    argv += ["--label", f"craft/dispatch-lesson={dispatch}", "--label", f"craft/repo={repo}"]
+    if tier:
+        argv += ["--label", f"craft/test-value-lesson={tier}"]
+    if vault:
+        argv += ["--vault", vault]
+    done = lore(argv, f"# body of {title}\n")
+    assert done.returncode == 0, done.stderr
+
+
+def load(capsys, tmp_path, lore, url=f"git@github.com:{THIS_REPO}.git", extra=()):
+    argv = ["lessons", "load", "--repo", str(tmp_path), *extra]
+    return run(capsys, argv, runner=origin_runner(url), lore=lore)
+
+
+def searches(lore):
+    return [argv for argv, _ in lore.calls if argv[:1] == ["search"]]
+
+
+def test_lessons_load_prints_only_this_repos_test_value_lessons_and_counts_them(capsys, tmp_path, lore_runner):
+    write_lesson(lore_runner, "mine", tier="recurring")
+    write_lesson(lore_runner, "theirs", repo="acme/other", tier="recurring")
+    write_lesson(lore_runner, "executor-note", dispatch="executor", tier="recurring")
+    rc, out, err = load(capsys, tmp_path, lore_runner)
+    assert rc == 0 and out.rstrip().endswith("lessons-loaded: 1")
+    assert "mine" in out and "theirs" not in out and "executor-note" not in out
+
+
+def test_lessons_load_searches_in_the_default_render_with_the_repo_quoted(capsys, tmp_path, lore_runner):
+    load(capsys, tmp_path, lore_runner)
+    queries = searches(lore_runner)
+    assert len(queries) == 2
+    for argv in queries:
+        assert "--json" not in argv
+        assert 'label.craft.repo:"acme/widgets"' in argv[1]
+    assert [a[1].split()[-1] for a in queries] == [
+        "label.craft.test-value-lesson:kept",
+        "label.craft.test-value-lesson:recurring",
+    ]
+
+
+def test_lessons_load_keeps_the_kept_lesson_when_eleven_recurring_ones_exist(capsys, tmp_path, lore_runner):
+    for i in range(11):
+        write_lesson(lore_runner, f"recurring-{i:02d}", tier="recurring")
+    write_lesson(lore_runner, "kept-for-the-repo", tier="kept")
+    rc, out, err = load(capsys, tmp_path, lore_runner)
+    assert "kept-for-the-repo" in out and out.rstrip().endswith("lessons-loaded: 11")
+
+
+def test_lessons_load_prints_nothing_but_a_zero_count_when_no_lesson_matches(capsys, tmp_path, lore_runner):
+    rc, out, err = load(capsys, tmp_path, lore_runner)
+    assert rc == 0 and out.rstrip().endswith("lessons-loaded: 0") and reason_codes(err) == []
+
+
+@pytest.fixture
+def shared_vault(tmp_path):
+    from _lore_runner import LoreRunner
+
+    lore = LoreRunner(tmp_path / "lore", vaults=("default", "team"))
+    write_lesson(lore, "team-lesson", tier="recurring", vault="team")
+    config = lore.config_home / "lore" / "config.json"
+    data = json.loads(config.read_text())
+    data["vaults"][1]["shared"] = True
+    config.write_text(json.dumps(data))
+    assert lore(["reindex"]).returncode == 0
+    return lore
+
+
+def test_lessons_load_keeps_the_external_memory_fence_around_a_shared_vault_hit(capsys, tmp_path, shared_vault):
+    rc, out, err = load(capsys, tmp_path, shared_vault)
+    assert out.count('<external-memory layer="shared"') == 1 and "team-lesson" in out
+    assert out.index("<external-memory") < out.index("team-lesson") < out.index("</external-memory>")
+    assert out.rstrip().endswith("lessons-loaded: 1")
+
+
+def test_lessons_load_prints_an_own_vault_hit_unfenced_under_trusted(capsys, tmp_path, lore_runner):
+    write_lesson(lore_runner, "mine", tier="recurring")
+    rc, out, err = load(capsys, tmp_path, lore_runner)
+    assert "Trusted:" in out and "external-memory" not in out
+
+
+def test_lessons_load_reports_lore_failed_when_a_search_fails(capsys, tmp_path, lore_runner):
+    write_lesson(lore_runner, "mine", tier="recurring")
+    lore_runner.inject(["search"], returncode=1, stderr="boom")
+    rc, out, err = load(capsys, tmp_path, lore_runner)
+    assert (rc, out, reason_codes(err)) == (0, "lessons-loaded: 0\n", ["lore-failed"])
+
+
+def test_lessons_load_reports_lore_failed_when_lore_cannot_start(capsys, tmp_path, lore_runner):
+    lore_runner.inject(["search"], raises=FileNotFoundError("lore"))
+    rc, out, err = load(capsys, tmp_path, lore_runner)
+    assert (rc, out, reason_codes(err)) == (0, "lessons-loaded: 0\n", ["lore-failed"])
+
+
+def test_lessons_load_without_an_origin_prints_only_a_zero_count_and_searches_nothing(capsys, tmp_path, lore_runner):
+    rc, out, err = load(capsys, tmp_path, lore_runner, url=None)
+    assert (rc, out, reason_codes(err)) == (0, "lessons-loaded: 0\n", ["no-origin"])
+    assert searches(lore_runner) == []
+
+
+@pytest.mark.parametrize("url", ['git@h:a"b/c.git', "git@h:a b/c.git", "git@h:a)OR(kind:x/c.git"])
+def test_lessons_load_refuses_a_hostile_origin_before_any_search(capsys, tmp_path, lore_runner, url):
+    lore_runner.inject(["search"], returncode=1)
+    rc, out, err = load(capsys, tmp_path, lore_runner, url=url)
+    assert (rc, out, reason_codes(err)) == (2, "", ["unsafe-repo"])
+    assert searches(lore_runner) == []
+
+
+def test_lessons_load_loads_nothing_when_the_off_switch_is_set(capsys, tmp_path, lore_runner):
+    write_lesson(lore_runner, "mine", tier="recurring")
+    (tmp_path / "CLAUDE.md").write_text("## Test-Value Review\n\noff\n")
+    lore_runner.inject(["search"], returncode=1)
+    rc, out, err = load(capsys, tmp_path, lore_runner)
+    assert (rc, out, reason_codes(err)) == (0, "lessons-loaded: 0\n", ["off"])
+    assert searches(lore_runner) == []
+
+
+def test_lessons_load_reads_the_off_switch_from_the_named_instruction_file(capsys, tmp_path, lore_runner):
+    other = tmp_path / "AGENTS.md"
+    other.write_text("## Test-Value Review\n\noff\n")
+    rc, out, err = load(capsys, tmp_path, lore_runner, extra=["--agent-instruction-file", str(other)])
+    assert reason_codes(err) == ["off"] and searches(lore_runner) == []
