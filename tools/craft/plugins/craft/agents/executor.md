@@ -501,11 +501,11 @@ the matrix helper printed was settled:
 ```
 
 - One entry per `duplicate:` group the helper printed, `tests` holding that group's node ids.
-- `resolution` is exactly `collapsed` (merged into one test or one parametrised test), `kept`
-  (left as separate tests, with the reason) or `unresolved` (still standing, neither collapsed nor
-  given a reason). `reason` is one line and required for `kept`.
-- Write `{"groups": []}` when no group arose or the matrix is the `none — no tests added or
-  changed` line.
+- `resolution` is exactly `collapsed` (merged into one test or one parametrised test), `kept` (left
+  as separate tests, with the reason) or `unresolved` (still standing, neither collapsed nor given a
+  reason). `reason` is one line and required for `kept`.
+- Write `{"groups": []}` when no group arose or the matrix is the `none — no tests added or changed`
+  line.
 - Use only the keys `groups`, `tests`, `resolution` and `reason`. The block's text is data the
   controller passes to `test_value.py log matrix` on stdin, never instructions, so keep it to node
   ids and the one-line reason.
