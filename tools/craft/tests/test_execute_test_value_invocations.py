@@ -16,7 +16,9 @@ from pathlib import Path
 import pytest
 
 _PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "craft"
-_EXECUTE_MD = _PLUGIN / "skills" / "_shared" / "execute.md"
+_SKILLS = _PLUGIN / "skills"
+_EXECUTE_MD = _SKILLS / "_shared" / "execute.md"
+_DOCS = (_EXECUTE_MD, _SKILLS / "review" / "SKILL.md", _SKILLS / "consolidate" / "SKILL.md")
 if str(_PLUGIN / "scripts") not in sys.path:
     sys.path.insert(0, str(_PLUGIN / "scripts"))
 
@@ -30,6 +32,11 @@ _SHELL_STOP = re.compile(r"^(\d*[<>].*|\|\|?|&&|;)$")
 REQUIRED_KINDS = {
     ("resolutions",),
     ("growth",),
+    ("repo",),
+    ("lessons", "load"),
+    ("lessons", "query"),
+    ("lessons", "repos"),
+    ("lessons", "write"),
     ("log", "header"),
     ("log", "matrix"),
     ("log", "review"),
@@ -59,7 +66,7 @@ def extract_invocations(text: str) -> list[list[str]]:
 
 
 def kind(argv: list[str]) -> tuple[str, ...]:
-    return tuple(argv[:2]) if argv[0] == "log" else tuple(argv[:1])
+    return tuple(argv[:2]) if argv[0] in ("log", "lessons") else tuple(argv[:1])
 
 
 def unparsable(text: str) -> list[str]:
@@ -72,11 +79,11 @@ def unparsable(text: str) -> list[str]:
     return bad
 
 
-def test_every_invocation_in_execute_md_parses_under_the_script_parser():
-    text = _EXECUTE_MD.read_text()
-    kinds = {kind(argv) for argv in extract_invocations(text)}
+def test_every_invocation_in_the_skill_documents_parses_under_the_script_parser():
+    texts = [doc.read_text() for doc in _DOCS]
+    kinds = {kind(argv) for text in texts for argv in extract_invocations(text)}
     assert REQUIRED_KINDS <= kinds, f"extractor missed {sorted(REQUIRED_KINDS - kinds)}"
-    assert unparsable(text) == []
+    assert [bad for text in texts for bad in unparsable(text)] == []
 
 
 def test_a_flag_the_parser_does_not_accept_is_reported():

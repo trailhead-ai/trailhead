@@ -11,6 +11,9 @@ Usage:
     git diff --name-only --diff-filter=AMR base..HEAD | test_value.py changed-tests
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
     test_value.py matrix < commit-body
+    test_value.py repo [--repo <dir>]
+    test_value.py lessons load [--repo <dir>] [--agent-instruction-file <path>]
+    test_value.py lessons query --label <dispatch-lesson label> [--repo <owner>/<name>]
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
     test_value.py growth --base <rev> --head <rev> --changed <file> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
@@ -28,7 +31,10 @@ follows a path it names outside the directories it was given. Stdin is capped at
 input at the 2 MB source cap (over it: unreadable-input). A path from a reply must be relative, hold no
 ".." segment, no backslash and no leading "-", and a finding's path must be one of the
 changed test files. Free text is flattened, stripped of control characters, run through
-the credential scrub and capped at MAX_TEXT_CHARS. Git runs through an injectable
+the credential scrub (over a bounded window, so scrub time does not grow with the input) and capped at MAX_TEXT_CHARS.
+Text
+that lands in a record (a table cell or a body) goes through record_text, which also neutralises Markdown links,
+images and bare URLs, and angle brackets, so the record reader shows it as text. Git runs through an injectable
 runner, with "--" ending the argument list, and never receives a reply's text; a git call that
 outlives GIT_TIMEOUT_SECONDS (60) is refused as git-timeout. An id or path echoed into a refusal
 goes through the same free-text clean-up.
@@ -219,6 +225,64 @@ unchanged by the scrub, else invalid-test-name. A record is read only inside its
 section, and only lines of exactly seven cells count as rows. An unknown mode or unparseable arguments are
 refused as usage.
 
+repo prints "repo: <owner>/<name>" from "git remote get-url origin" (--repo, default "."), read through
+the git runner. The https, scp-like ("git@host:owner/name.git") and ssh:// forms are read, a trailing ".git"
+is dropped, and the result must match checked_repo, the one repo-shape check ("<owner>/<name>", each side
+1-100 of letters, digits, ".", "_" and "-", no ".." and no "." alone). No origin prints "repo: none" with
+reason-code no-origin; a value outside the shape exits 2 as unsafe-repo. Neither prints the remote URL, which
+can carry userinfo.
+
+lessons load [--repo <dir>] [--agent-instruction-file <path>] loads the repo's test-value lessons. It reads the
+off switch "enabled" reads from the file (default <repo>/CLAUDE.md); off prints "lessons-loaded: 0" with
+reason-code off and runs no search. Otherwise it derives the repo as "repo" does (no origin: "lessons-loaded: 0"
+with no-origin; an unsafe value: unsafe-repo, exit 2, before any search) and runs, through the injectable lore
+runner, two "lore search" calls in their default render (never --json, so the external-memory fence of a
+shared-layer hit is carried through): kind:lesson with label.craft.dispatch-lesson:test-value,
+label.craft.repo:"<owner>/<name>" (always double-quoted, never escaped; the shape check is the guard) and
+label.craft.test-value-lesson:kept (limit 10), then the same with :recurring (limit 10), so recurring lessons
+cannot push kept ones out of the window. It prints each render that has hits verbatim, then
+"lessons-loaded: <n>", n being the sum of the "<n> results" count line each render carries (the line right
+after its banner). A failed search, or a render without that line, prints "lessons-loaded: 0" with
+reason-code lore-failed.
+
+lessons query --label <value> [--repo <owner>/<name>] prints the "lore search" query for the corpus of dispatch
+lessons labelled craft/dispatch-lesson=<value>, so a consolidation pass never builds one in prose. The label must
+match ^[a-z0-9-]+$ (else unsafe-label, exit 2). "executor" prints "kind:lesson label.craft.dispatch-lesson:executor".
+"test-value" needs --repo, checked by checked_repo (unsafe-repo), and without one is refused as repo-required, so
+a merge across repos cannot be issued; it prints the same query "lessons load" runs, without the tier term.
+
+lessons write --record <parent body file> --task task/<parent-id> --vault <vault> [--kept <file>] [--repo <dir>] turns
+a run's findings into
+lessons for the next test written in the repo. It reads the record's "## Test-Value Findings" rows (_section_rows),
+ignoring run-total and fallback rows, and selects patterns: each kind (the four categories, and "duplicate matrix"
+for matrix rows) with two or more rows gives one recurring lesson, and each row named in --kept, a JSON list of
+{"row": <1-based data-row index>, "property": "<one line>"} the controller writes, gives one kept lesson. The
+index counts every data row of the section. A --kept entry is refused (invalid-kept) when its row is not a kept
+finding, is out of range or named twice, or when its property is not one line of at most 200 characters or looks
+like a credential; the property is then written through record_text. Every entry is validated before the first
+create, so one bad entry writes nothing. --vault must be a plain vault name (invalid-vault). --task is the parent's
+record id, matched against
+task/<letters, digits, dot, underscore, hyphen> (invalid-task) and used whole, never derived from the record's
+heading, in the title and as the "Parent task" pointer.
+
+A lesson's title is kebab-case and deterministic on kind (or kept row), repo and the full parent task id, so
+lore's slug of it is the title. A slug over 120 characters is cut to 100 and given a 12-character hash of the
+full key, which keeps it under lore's filesystem name limit and the 200-character lesson-id check. Before each create
+the script runs "lore record show lesson/<title> --json" and
+skips the lesson when that exact record carries this repo's labels (lessons-skipped counts them); "record not
+found" means absent, any other failure is write-failed. The body is a fixed template filled only from structured
+fields: kind, row count, resolution and verdict tallies, repo, the parent task id, the catalogue's one-line
+summary of the kind (read through _read_catalogue, omitted when the read fails or the kind has no entry) and the
+directories of the judged test files (a directory with any segment outside the safe shape is dropped). A Test or
+Reason cell, or any reviewer or executor text, never reaches a lesson.
+
+Each lesson is created with the labels craft/dispatch-lesson=test-value, craft/repo=<owner>/<name> and
+craft/test-value-lesson=recurring|kept, which "lessons load" (and its repo-filtered lessons query) read. It
+prints "lessons-written: <n>", one "lesson: <record id>" per new lesson, then "lessons-skipped: <m>". No origin
+prints "lessons-written: 0" with reason-code no-origin; no pattern prints "lessons-written: 0". A failed create stops
+the writes and prints "lessons-written: write-failed" and "written-before-failure: <n>" (the lessons already written
+stay), with reason-code write-failed.
+
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
 
@@ -228,6 +292,7 @@ import argparse
 import ast
 import bisect
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -237,6 +302,7 @@ import sys
 import tempfile
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import NamedTuple
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -289,6 +355,7 @@ _GROUP_KINDS = ("describe", "context")
 _MAX_SOURCE_BYTES = 2_000_000
 _MAX_INDEX_BYTES = 500_000
 GIT_TIMEOUT_SECONDS = 60
+LORE_TIMEOUT_SECONDS = 60
 
 
 class _Refusal(Exception):
@@ -305,6 +372,13 @@ class _Parser(argparse.ArgumentParser):
 def git_runner(argv: list[str], cwd: str | Path | None, timeout: float = GIT_TIMEOUT_SECONDS) -> tuple[int, bytes]:
     proc = subprocess.run(argv, cwd=cwd, capture_output=True, timeout=timeout)
     return proc.returncode, proc.stdout
+
+
+def lore_runner(argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    kwargs = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
+    return subprocess.run(
+        ["lore", *argv], capture_output=True, text=True, timeout=LORE_TIMEOUT_SECONDS, shell=False, **kwargs
+    )
 
 
 def _emit_refusal(refusal: _Refusal) -> None:
@@ -415,9 +489,59 @@ def _normalize_ws(text: str) -> str:
     return " ".join(text.split())
 
 
+_CELL_PRETRIM_FACTOR = 4
+
+
+def _scrub_window(flat: str) -> str:
+    limit = _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS
+    if len(flat) <= limit:
+        return flat
+    cut = flat.rfind(" ", 0, limit + 1)
+    return flat[:cut] if cut > 0 else flat[:limit]
+
+
+def _scrubbed_text(value: str) -> str:
+    return scrub_credential_shaped(_scrub_window(_CONTROL_RE.sub("", _normalize_ws(value))))
+
+
 def _clean_text(value: str) -> str:
-    flat = _CONTROL_RE.sub("", _normalize_ws(value))
-    return scrub_credential_shaped(flat)[:MAX_TEXT_CHARS]
+    return _scrubbed_text(value)[:MAX_TEXT_CHARS]
+
+
+_BARE_URL_RE = re.compile(r"(?i)(?:(https?)://|www\.)")
+_NEUTRALISED = str.maketrans({"<": "‹", ">": "›", "[": "(", "]": ")", "|": "¦", "`": "'"})
+_EMAIL_AT_RE = re.compile(r"(?<=[\w.+-])@(?=[\w-]+\.[\w-])")
+_REDACTED = "[redacted]"
+_LINK_OPENER_RE = re.compile(r"(\[redacted\])(?=[(\[:])")
+
+
+def _defang_url(m: re.Match) -> str:
+    return "hxxp" + ("s" if m.group(1) and m.group(1).lower() == "https" else "") + "://" if m.group(1) else "www·"
+
+
+def record_text(value: str) -> str:
+    """Free text made safe to write into a record body, a table cell included.
+
+    The text is whitespace-flattened, stripped of control and format characters, cut to a
+    window before the credential scrub (so scrub time is bounded on any input), scrubbed,
+    neutralised, then cut to MAX_TEXT_CHARS with a trailing ellipsis. The record reader renders
+    Markdown links, images, reference links and bare http(s):// or www. URLs as live, fetching
+    elements, so "[" and "]" become "(" and ")", the scrub's own "[redacted]" marker is kept (with a space after it when
+    a "(", "[" or ":" would follow, which would turn it into a link), "<" and ">" become "‹" and "›", "http(s)://"
+    becomes
+    "hxxp(s)://" and "www." becomes "www·", the "@" of an email address becomes "＠" so it is no mailto autolink; "|"
+    and a backtick are swapped so a cell stays one
+    cell. The result stays readable as the text it was.
+    """
+    scrubbed = _scrubbed_text(value)
+    flat = _REDACTED.join(
+        _EMAIL_AT_RE.sub("＠", _BARE_URL_RE.sub(_defang_url, part)).translate(_NEUTRALISED)
+        for part in scrubbed.split(_REDACTED)
+    )
+    flat = _LINK_OPENER_RE.sub(r"\1 ", flat)
+    if len(flat) > MAX_TEXT_CHARS:
+        flat = flat[: MAX_TEXT_CHARS - 1] + "…"
+    return flat
 
 
 def _bad(message: str) -> _Refusal:
@@ -519,21 +643,229 @@ def cmd_changed_tests(args, stdin, runner) -> int:
     return 0
 
 
-def cmd_enabled(args, stdin, runner) -> int:
+def _switch_reading(path: str | Path) -> tuple[str, bool]:
+    """The off switch an agent-instruction file declares: ("on" | "off", ambiguous)."""
     try:
-        text = Path(args.agent_instruction_file).read_text(encoding="utf-8", errors="replace")
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
     sections = _extract_sections(text, _REVIEW_HEADING_RE)
     if not sections:
-        print("test-value: on")
-        return 0
+        return "on", False
     value = _normalize_ws(sections[0]).strip("`*_. ").lower() if len(sections) == 1 else ""
     if value in ("on", "off"):
-        print(f"test-value: {value}")
-        return 0
-    print("test-value: off")
-    print("reason-code: ambiguous-declaration", file=sys.stderr)
+        return value, False
+    return "off", True
+
+
+def cmd_enabled(args, stdin, runner) -> int:
+    value, ambiguous = _switch_reading(args.agent_instruction_file)
+    print(f"test-value: {value}")
+    if ambiguous:
+        print("reason-code: ambiguous-declaration", file=sys.stderr)
+    return 0
+
+
+_REPO_RE = re.compile(r"\A[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}\Z")
+_SCP_REMOTE_RE = re.compile(r"\A(?:[^@/\s]*@)?[^:/\s]+:(.+)\Z", re.DOTALL)
+
+
+def checked_repo(value: str) -> str:
+    """The one repo-shape check: "<owner>/<name>" of letters, digits, ".", "_" and "-".
+
+    Every subcommand that takes a repo runs it before the value reaches a lore argv or query
+    string, where the value is then always double-quoted and never escaped, so a value that
+    fails it is refused (unsafe-repo) and never quoted in. The refusal never repeats the value.
+    """
+    owner, _, name = value.partition("/")
+    if not _REPO_RE.match(value) or ".." in value or "." in (owner, name):
+        raise _Refusal("unsafe-repo", "the origin remote does not name a safe <owner>/<name>")
+    return value
+
+
+def _remote_path(url: str) -> str:
+    if "://" in url:
+        try:
+            return urlsplit(url).path
+        except ValueError:
+            return ""
+    m = _SCP_REMOTE_RE.match(url)
+    return m.group(1) if m else ""
+
+
+def origin_repo(runner, repo_dir) -> str | None:
+    """"<owner>/<name>" from the origin remote of repo_dir, or None when it has none.
+
+    Reads through the git runner; the remote URL (which can carry userinfo) is parsed here and
+    never printed. A remote whose path is not a safe owner/name is refused as unsafe-repo.
+    """
+    data = _git_bytes(runner, ["git", "remote", "get-url", "origin"], repo_dir, "unreadable-input", "the origin remote")
+    url = (data or b"").decode("utf-8", errors="replace").strip()
+    if not url:
+        return None
+    path = _remote_path(url).strip("/")
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    return checked_repo(path)
+
+
+def cmd_repo(args, stdin, runner) -> int:
+    repo = origin_repo(runner, args.repo)
+    if repo is None:
+        print("repo: none")
+        print("reason-code: no-origin", file=sys.stderr)
+    else:
+        print(f"repo: {repo}")
+    return 0
+
+
+LESSON_TIERS = (("kept", 10), ("recurring", 10))
+_RENDER_COUNT_RE = re.compile(r"\A([0-9]{1,9}) results?\Z")
+
+
+def _lessons_loaded(count: int, code: str | None = None) -> int:
+    print(f"lessons-loaded: {count}")
+    if code:
+        print(f"reason-code: {code}", file=sys.stderr)
+    return 0
+
+
+def _render_count(render: str) -> int | None:
+    lines = render.splitlines()
+    if len(lines) < 2 or not lines[0].startswith("--- lore search"):
+        return None
+    m = _RENDER_COUNT_RE.match(lines[1])
+    return int(m.group(1)) if m else None
+
+
+_LABEL_RE = re.compile(r"\A[a-z0-9-]+\Z")
+
+
+def lesson_query(label: str, repo: str | None = None, tier: str | None = None) -> str:
+    """The lore query for the dispatch lessons labelled `label`: the one builder "lessons load" and
+    "lessons query" share, so the corpus a consolidation pass walks is the one a load reads.
+
+    The label is shape-checked and the repo goes through checked_repo before either reaches the
+    string, where the repo is always double-quoted and never escaped. test-value lessons are
+    scoped to one repo, so that label without one is refused (repo-required).
+    """
+    if not _LABEL_RE.match(label):
+        raise _Refusal("unsafe-label", "the label must match ^[a-z0-9-]+$")
+    if label == "test-value" and repo is None:
+        raise _Refusal("repo-required", "test-value lessons are walked one repo at a time: pass --repo <owner>/<name>")
+    query = f"kind:lesson label.craft.dispatch-lesson:{label}"
+    if repo is not None:
+        query += f' label.craft.repo:"{checked_repo(repo)}"'
+    if tier is not None:
+        query += f" label.craft.test-value-lesson:{tier}"
+    return query
+
+
+def _search_tier(lore, repo: str, tier: str, limit: int) -> tuple[str, int] | None:
+    query = lesson_query("test-value", repo, tier)
+    try:
+        done = lore(["search", query, "--limit", str(limit)], None)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    count = _render_count(done.stdout) if done.returncode == 0 else None
+    return None if count is None else (done.stdout, count)
+
+
+def cmd_lessons_load(args, stdin, runner) -> int:
+    if _switch_reading(args.agent_instruction_file or Path(args.repo) / "CLAUDE.md")[0] == "off":
+        return _lessons_loaded(0, "off")
+    repo = origin_repo(runner, args.repo)
+    if repo is None:
+        return _lessons_loaded(0, "no-origin")
+    tiers = [_search_tier(args.lore, repo, tier, limit) for tier, limit in LESSON_TIERS]
+    if None in tiers:
+        return _lessons_loaded(0, "lore-failed")
+    for render, count in tiers:
+        if count:
+            print(render, end="")
+    return _lessons_loaded(sum(count for _, count in tiers))
+
+
+def cmd_lessons_query(args, stdin, runner) -> int:
+    print(lesson_query(args.label, args.repo))
+    return 0
+
+
+REPOS_PAGE_SIZE = 50
+_HIT_ID_RE = re.compile(r"(?:\A|/)([a-z0-9-]+/[A-Za-z0-9._-]+)\Z")
+
+
+def _lore_json(lore, argv: list[str]) -> dict:
+    try:
+        done = lore(argv, None)
+        data = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict):
+        raise _Refusal("lore-failed", "lore did not answer")
+    return data
+
+
+def _vault_names_by_path(lore) -> dict[str, str]:
+    try:
+        done = lore(["vault", "ls"], None)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _Refusal("lore-failed", "lore did not answer") from e
+    if done.returncode != 0:
+        raise _Refusal("lore-failed", "lore did not answer")
+    names = {}
+    for line in done.stdout.splitlines():
+        cells = line.split("\t")
+        if len(cells) >= 3 and LESSON_VAULT_RE.match(cells[0]):
+            names[cells[2]] = cells[0]
+    return names
+
+
+def _lesson_repo_label(lore, hit, vaults: dict[str, str]) -> str | None:
+    """The checked craft/repo label of one search hit, or None when it cannot be read or is unsafe."""
+    if not isinstance(hit, dict):
+        return None
+    ident, vault = hit.get("id"), vaults.get(hit.get("vault"))
+    m = _HIT_ID_RE.search(ident) if isinstance(ident, str) else None
+    if m is None or vault is None:
+        return None
+    try:
+        done = lore(["record", "show", m.group(1), "--vault", vault, "--json"], None)
+        value = json.loads(done.stdout)["sidecar"]["labels"]["craft/repo"] if done.returncode == 0 else None
+        return checked_repo(value) if isinstance(value, str) else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, RecursionError, _Refusal):
+        return None
+
+
+def cmd_lessons_repos(args, stdin, runner) -> int:
+    """Print each repo holding test-value lessons with its lesson count, then how many lessons were skipped.
+
+    The craft/repo label is teammate-writable, so the walk reads it here, checks it with
+    checked_repo, and prints only values that pass; a refused value is counted, never echoed.
+    """
+    query = "kind:lesson label.craft.dispatch-lesson:test-value"
+    vaults = _vault_names_by_path(args.lore)
+    counts: dict[str, int] = {}
+    skipped = seen = offset = 0
+    while True:
+        query_args = ["search", query, "--json", "--limit", str(REPOS_PAGE_SIZE), "--offset", str(offset)]
+        page = _lore_json(args.lore, query_args)
+        hits, total = page.get("hits"), page.get("total")
+        if not isinstance(hits, list) or not isinstance(total, int) or isinstance(total, bool):
+            raise _Refusal("lore-failed", "lore did not answer")
+        for hit in hits:
+            repo = _lesson_repo_label(args.lore, hit, vaults)
+            if repo is None:
+                skipped += 1
+            else:
+                counts[repo] = counts.get(repo, 0) + 1
+        seen += len(hits)
+        offset += REPOS_PAGE_SIZE
+        if not hits or seen >= total:
+            break
+    for repo in sorted(counts):
+        print(f"repo: {repo} {counts[repo]}")
+    print(f"skipped: {skipped}")
     return 0
 
 
@@ -1270,27 +1602,12 @@ _REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
 _GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
 
 
-_CELL_PRETRIM_FACTOR = 4
 _FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]+\)\Z")
 
 
 def _is_fallback_row(cells: list[str]) -> bool:
     return not any(cells[2:5]) and cells[5] == "unresolved" and _FALLBACK_REASON_RE.match(cells[6]) is not None
 
-
-def _scrub_window(flat: str) -> str:
-    limit = _CELL_PRETRIM_FACTOR * MAX_TEXT_CHARS
-    if len(flat) <= limit:
-        return flat
-    cut = flat.rfind(" ", 0, limit + 1)
-    return flat[:cut] if cut > 0 else flat[:limit]
-
-
-def _cell(value: str) -> str:
-    flat = scrub_credential_shaped(_scrub_window(_CONTROL_RE.sub("", _normalize_ws(value))))
-    if len(flat) > MAX_TEXT_CHARS:
-        flat = flat[: MAX_TEXT_CHARS - 1] + "…"
-    return flat.replace("|", "¦").replace("`", "'")
 
 
 def _row(*cells: str) -> str:
@@ -1350,7 +1667,7 @@ def _log_matrix(args, stdin) -> list[str]:
         )
         if not ok:
             raise _Refusal("invalid-groups", "a group is not {tests, resolution, reason} in the documented shape")
-        reason = _cell(group.get("reason", ""))
+        reason = record_text(group.get("reason", ""))
         if group["resolution"] == "kept" and not reason:
             raise _Refusal("kept-without-reason", "a kept group needs a one-line reason")
         for test in group["tests"]:
@@ -1400,7 +1717,7 @@ def _log_review(args, stdin) -> list[str]:
             res = by_id.get(f["id"])
             if res is None:
                 raise _Refusal("missing-resolution", "a finding has no resolution in the reply")
-            resolution, reason = res["resolution"], _cell(res.get("reason") or "")
+            resolution, reason = res["resolution"], record_text(res.get("reason") or "")
             if resolution == "kept" and not reason:
                 raise _Refusal("kept-without-reason", "a kept resolution needs a one-line reason")
         rows.append(_row(name, SOURCE_REVIEWER, f["category"], f["verdict"], f["confidence"], resolution, reason))
@@ -1426,7 +1743,7 @@ def _log_total(args, stdin) -> list[str]:
         review.append(cells)
     findings = [c for c in [*(c for c in recorded if c[1] == SOURCE_MATRIX), *review] if not _is_fallback_row(c)]
     counts = {kind: sum(1 for c in findings if c[5] == kind) for kind in COUNTED_RESOLUTIONS}
-    detail = f"added={growth.group(1)} extended={growth.group(2)} model={_cell(args.model)} state={args.state}"
+    detail = f"added={growth.group(1)} extended={growth.group(2)} model={record_text(args.model)} state={args.state}"
     if args.code is not None:
         detail += f" code={args.code}"
     total = _row("(run total)", SOURCE_TOTAL, "", "", "", " ".join(f"{k}={v}" for k, v in counts.items()), detail)
@@ -1442,6 +1759,264 @@ def cmd_log(args, stdin, runner) -> int:
     return 0
 
 
+LESSON_VAULT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+MAX_PROPERTY_CHARS = 200
+LESSON_TASK_RE = re.compile(r"\Atask/[A-Za-z0-9._-]+\Z")
+MAX_LESSON_DIRS = 5
+MAX_LESSON_DIR_SEGMENTS = 3
+MAX_LESSON_DIRS_LINE = 200
+KIND_DUPLICATE_MATRIX = "duplicate matrix"
+KIND_LABELS = {
+    "redundant": "Redundant",
+    "change-receipt": "Change receipt",
+    "incidental": "Incidental",
+    "inert": "Inert (parser-detectable)",
+}
+_DIR_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9_.-]{1,64}\Z")
+_LESSON_ID_RE = re.compile(r"\Alesson/[a-z0-9][a-z0-9-]{0,199}\Z")
+_TITLE_BUDGET = 120
+_TITLE_CUT = 100
+_TITLE_HASH_CHARS = 12
+
+
+class _WriteFailed(Exception):
+    pass
+
+
+class _Pattern(NamedTuple):
+    title: str
+    tier: str
+    kind: str
+    rows: list
+    detail: str | None
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _lesson_title(tier: str, kind: str, row_no: int | None, repo: str, task: str) -> str:
+    """The lesson's title: kebab-case, at most _TITLE_BUDGET characters, deterministic on the full key.
+
+    The readable slug is cut to _TITLE_CUT characters and given a hash of the full key (tier, kind,
+    row, repo, task id). The hash keeps two keys whose slugs coincide (the slug maps "/" and "."
+    to "-", so "acme/my.repo" and "acme/my-repo" read alike) or differ only past the cut apart,
+    and the cut keeps a long repo or parent id from reaching lore's filesystem name limit or the
+    lesson-id check. The title is already lore's own slug of itself.
+    """
+    if tier == "kept":
+        slug = f"test-value-{_slug(kind)}-kept-row-{row_no}-{_slug(repo)}-{_slug(task)}"
+    else:
+        slug = f"test-value-{_slug(kind)}-recurring-{_slug(repo)}-{_slug(task)}"
+    key = "\0".join([tier, kind, str(row_no), repo, task])
+    digest = hashlib.sha256(key.encode()).hexdigest()[:_TITLE_HASH_CHARS]
+    return f"{slug[:_TITLE_CUT].rstrip('-')}-{digest}"
+
+
+def _row_kind(cells: list[str]) -> str | None:
+    if cells[1] == SOURCE_MATRIX:
+        return KIND_DUPLICATE_MATRIX
+    if cells[1] == SOURCE_REVIEWER and cells[2] in CATEGORIES:
+        return cells[2]
+    return None
+
+
+def _read_kept(path: str, rows: list[list[str]]) -> list[tuple[int, str]]:
+    def invalid(why: str) -> _Refusal:
+        return _Refusal("invalid-kept", "the --kept file " + why)
+
+    try:
+        entries = json.loads(_read_file(path))
+    except (ValueError, RecursionError) as e:
+        raise invalid("is not JSON") from e
+    if not isinstance(entries, list):
+        raise invalid("must be a JSON list of {row, property}")
+    kept: list[tuple[int, str]] = []
+    for entry in entries:
+        if not (isinstance(entry, dict) and set(entry) == {"row", "property"}):
+            raise invalid("holds an entry that is not {row, property}")
+        row, prop = entry["row"], entry["property"]
+        if not (isinstance(row, int) and not isinstance(row, bool) and 1 <= row <= len(rows)):
+            raise invalid("names a row that is not in the findings section")
+        cells = rows[row - 1]
+        if cells[5] != "kept" or _row_kind(cells) is None or _is_fallback_row(cells):
+            raise invalid("names a row that is not a kept finding")
+        if any(r == row for r, _ in kept):
+            raise invalid("names a row twice")
+        one_line = isinstance(prop, str) and "\n" not in prop and "\r" not in prop
+        if not isinstance(prop, str) or not prop.strip() or len(prop) > MAX_PROPERTY_CHARS or not one_line:
+            raise invalid(f"holds a property that is not one line of 1 to {MAX_PROPERTY_CHARS} characters")
+        if not _credential_free(prop):
+            raise invalid("holds a property that looks like a credential")
+        kept.append((row, record_text(prop)))
+    return kept
+
+
+def _catalogue_summaries(runner) -> dict[str, str]:
+    try:
+        text = _read_catalogue(runner).decode("utf-8", errors="replace")
+    except _Refusal:
+        return {}
+    found = {}
+    for kind, label in KIND_LABELS.items():
+        m = re.search(r"^\*\*" + re.escape(label) + r"\.\*\*\s+(.+?[.!?])(?=\s|$)", text, re.MULTILINE)
+        if m:
+            found[kind] = record_text(m.group(1))
+    return found
+
+
+def _judged_dirs(rows: list[list[str]]) -> list[str]:
+    dirs = set()
+    for cells in rows:
+        directory = cells[0].split("::", 1)[0].rpartition("/")[0]
+        segments = directory.split("/")
+        if directory and all(_DIR_SEGMENT_RE.match(s) and ".." not in s and s != "." for s in segments):
+            dirs.add("/".join(segments[:MAX_LESSON_DIR_SEGMENTS]))
+    return sorted(dirs)[:MAX_LESSON_DIRS]
+
+
+def _tally(values, names) -> str:
+    return " ".join(f"{n}={sum(1 for v in values if v == n)}" for n in names)
+
+
+def _lesson_body(pattern: _Pattern, repo: str, task: str, summary: str | None) -> str:
+    rows = pattern.rows
+    lines = []
+    if pattern.detail is not None:
+        lines.append(f"- Property: {pattern.detail}")
+    if summary:
+        lines.append(f"- Summary: {summary}")
+    lines.append(f"- Kind: {pattern.kind}")
+    if pattern.tier == "kept":
+        lines.append("- Pattern: kept for a repo property")
+    else:
+        lines.append("- Pattern: recurring kind")
+    lines += [f"- Repo: {repo}", f"- Parent task: {task}", f"- Rows: {len(rows)}"]
+    lines.append("- Resolutions: " + _tally([c[5] for c in rows], COUNTED_RESOLUTIONS))
+    if any(c[3] for c in rows):
+        lines.append("- Verdicts: " + _tally([c[3] for c in rows], VERDICTS))
+    dirs = _judged_dirs(rows)
+    if dirs:
+        lines.append(("- Judged directories: " + ", ".join(dirs))[:MAX_LESSON_DIRS_LINE])
+    return "\n".join(lines) + "\n"
+
+
+def _recurring_kinds(findings) -> dict[str, list]:
+    """The findings rows grouped by kind, keeping only the kinds with two or more rows."""
+    by_kind: dict[str, list] = {}
+    for _, cells in findings:
+        by_kind.setdefault(_row_kind(cells), []).append(cells)
+    return {kind: rows for kind, rows in by_kind.items() if _occurrences(kind, findings) >= 2}
+
+
+def _occurrences(kind: str, findings) -> int:
+    """How many times a kind came up: one per row, except a duplicate-matrix group counts once.
+
+    The matrix writes one row per test of a duplicate group, adjacent and sharing a resolution and
+    reason, so a run of such rows is one group.
+    """
+    rows = [(i, c) for i, c in findings if _row_kind(c) == kind]
+    if kind != KIND_DUPLICATE_MATRIX:
+        return len(rows)
+    groups, last = 0, None
+    for i, cells in rows:
+        if last is None or last[0] != i - 1 or last[1][5:] != cells[5:]:
+            groups += 1
+        last = (i, cells)
+    return groups
+
+
+def _lesson_patterns(recurring, findings, kept, repo: str, task: str) -> list[_Pattern]:
+    patterns = [
+        _Pattern(_lesson_title("recurring", kind, None, repo, task), "recurring", kind, rows, None)
+        for kind, rows in recurring.items()
+    ]
+    for row_no, prop in kept:
+        cells = dict(findings)[row_no]
+        kind = _row_kind(cells)
+        title = _lesson_title("kept", kind, row_no, repo, task)
+        patterns.append(_Pattern(title, "kept", kind, [cells], prop))
+    return patterns
+
+
+def _existing_lesson(lore, vault: str, pattern: _Pattern, repo: str) -> bool:
+    try:
+        done = lore(["record", "show", f"lesson/{pattern.title}", "--vault", vault, "--json"], None)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _WriteFailed from e
+    if done.returncode != 0:
+        if "record not found" in done.stderr:
+            return False
+        raise _WriteFailed
+    try:
+        labels = json.loads(done.stdout)["sidecar"]["labels"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise _WriteFailed from e
+    return labels.get("craft/dispatch-lesson") == "test-value" and labels.get("craft/repo") == repo
+
+
+def _create_lesson(lore, vault: str, pattern: _Pattern, repo: str, body: str) -> str:
+    argv = ["record", "create", "--kind", "lesson", "--title", pattern.title, "--vault", vault]
+    for label in ("craft/dispatch-lesson=test-value", f"craft/repo={repo}", f"craft/test-value-lesson={pattern.tier}"):
+        argv += ["--label", label]
+    try:
+        done = lore(argv, body)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _WriteFailed from e
+    lines = done.stdout.strip().splitlines()
+    if done.returncode != 0 or not lines or not _LESSON_ID_RE.match(lines[0]):
+        raise _WriteFailed
+    return lines[0]
+
+
+def cmd_lessons_write(args, stdin, runner) -> int:
+    if not LESSON_TASK_RE.match(args.task):
+        raise _Refusal(
+            "invalid-task", "--task must be task/<id> with an id of letters, digits, dot, underscore or hyphen"
+        )
+    if not LESSON_VAULT_RE.match(args.vault):
+        raise _Refusal("invalid-vault", "the vault name is not a plain vault name")
+    record = _read_file(args.record)
+    rows = _section_rows(record)
+    findings = [(i, c) for i, c in enumerate(rows, 1) if _row_kind(c) is not None and not _is_fallback_row(c)]
+    kept = _read_kept(args.kept, rows) if args.kept else []
+    recurring = _recurring_kinds(findings)
+    if not kept and not recurring:
+        print("lessons-written: 0")
+        return 0
+    repo = origin_repo(runner, args.repo)
+    if repo is None:
+        print("lessons-written: 0")
+        print("reason-code: no-origin", file=sys.stderr)
+        return 0
+    task = args.task
+    patterns = _lesson_patterns(recurring, findings, kept, repo, task)
+    needs_summaries = any(p.tier == "recurring" and p.kind in KIND_LABELS for p in patterns)
+    summaries = _catalogue_summaries(runner) if needs_summaries else {}
+    written: list[str] = []
+    skipped = 0
+    try:
+        for pattern in patterns:
+            if _existing_lesson(args.lore, args.vault, pattern, repo):
+                skipped += 1
+                continue
+            summary = summaries.get(pattern.kind) if pattern.tier == "recurring" else None
+            body = _lesson_body(pattern, repo, task, summary)
+            written.append(_create_lesson(args.lore, args.vault, pattern, repo, body))
+    except _WriteFailed:
+        print("lessons-written: write-failed")
+        print(f"written-before-failure: {len(written)}")
+        for rid in written:
+            print(f"lesson: {rid}")
+        print("reason-code: write-failed", file=sys.stderr)
+        return 0
+    print(f"lessons-written: {len(written)}")
+    for rid in written:
+        print(f"lesson: {rid}")
+    print(f"lessons-skipped: {skipped}")
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="test_value.py")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -1454,6 +2029,26 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.set_defaults(fn=cmd_findings)
     sub.add_parser("matrix").set_defaults(fn=cmd_matrix)
+    p = sub.add_parser("repo")
+    p.add_argument("--repo", default=".")
+    p.set_defaults(fn=cmd_repo)
+    lessons = sub.add_parser("lessons").add_subparsers(dest="mode", required=True, parser_class=_Parser)
+    p = lessons.add_parser("load")
+    p.add_argument("--repo", default=".")
+    p.add_argument("--agent-instruction-file")
+    p.set_defaults(fn=cmd_lessons_load)
+    p = lessons.add_parser("query")
+    p.add_argument("--label", required=True)
+    p.add_argument("--repo")
+    p.set_defaults(fn=cmd_lessons_query)
+    lessons.add_parser("repos").set_defaults(fn=cmd_lessons_repos)
+    p = lessons.add_parser("write")
+    p.add_argument("--record", required=True)
+    p.add_argument("--task", required=True)
+    p.add_argument("--vault", required=True)
+    p.add_argument("--kept")
+    p.add_argument("--repo", default=".")
+    p.set_defaults(fn=cmd_lessons_write)
     for name, fn, extra in (("review-inputs", cmd_review_inputs, ("--out",)), ("growth", cmd_growth, ())):
         p = sub.add_parser(name)
         for flag in ("--base", "--head", "--changed", *extra):
@@ -1491,9 +2086,10 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str], stdin: str | None = None, runner=git_runner) -> int:
+def main(argv: list[str], stdin: str | None = None, runner=git_runner, lore=lore_runner) -> int:
     try:
         args = _build_parser().parse_args(argv)
+        args.lore = lore
         return args.fn(args, stdin, runner)
     except _Refusal as refusal:
         _emit_refusal(refusal)
