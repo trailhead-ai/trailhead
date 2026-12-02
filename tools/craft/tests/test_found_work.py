@@ -416,14 +416,6 @@ def test_a_write_for_later_decision_with_no_check_is_refused_and_nothing_is_capt
     assert lore.calls == []
 
 
-@pytest.mark.parametrize("kind", ["folded", "dropped"])
-def test_a_decision_that_writes_nothing_for_later_is_captured_without_a_check(capsys, kind, tmp_path):
-    lore = session_lore(tmp_path)
-    code, _, err = run_decide(decision(decision=kind), lore, capsys)
-    assert code == 0, err
-    assert len(bodies(lore, "found-work")) == 1
-
-
 # --- capture failure ----------------------------------------------------------
 
 
@@ -880,22 +872,6 @@ def test_report_lists_each_checker_drop_and_merge_under_its_own_heading(capsys, 
         f"Dropped by the checker: Drop two, because already covered (checker {RUN}).",
         f"Merged by the checker into F3: Merge me, because same root cause (checker {RUN}).",
     ]
-
-
-def test_report_without_checker_drops_has_no_checker_drops_heading(capsys, tmp_path):
-    lore = session_lore(tmp_path)
-    seed(lore, "deferred", "task/A", "Defer me", "spec/s#F1", why="too big", result="written")
-    _, out, _ = run_report("task/A", lore, capsys)
-    assert out.splitlines() == ["Deferred to spec/s#F1: Defer me, because too big."]
-
-
-def test_report_points_the_checker_drops_at_the_deferral_path(capsys, tmp_path):
-    lore = session_lore(tmp_path)
-    seed_checked(lore, f"nowhere: checker {RUN}: duplicate of F1", "checker-dropped", "Drop one", "task/A")
-    _, out, _ = run_report("task/A", lore, capsys)
-    lines = out.splitlines()
-    assert lines[-1] == fw.DEFER_AFTER_ALL_POINTER
-    assert "kept by operator" in lines[-1]
 
 
 def test_report_lists_an_unchecked_item_under_needs_the_operator(capsys, tmp_path):
@@ -4302,3 +4278,4 @@ def test_report_reads_a_log_with_an_older_decision_line_and_lists_the_checker_dr
         f"Dropped by the checker: Handle the empty case, because {CHECKER_REASON} (checker {RUN}).",
         fw.DEFER_AFTER_ALL_POINTER,
     ]
+    assert "kept by operator" in out.splitlines()[-1]

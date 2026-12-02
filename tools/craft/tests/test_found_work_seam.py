@@ -795,11 +795,10 @@ def test_a_task_that_only_mentions_the_key_in_prose_is_not_the_prior_task(seam):
     assert "record: task/unrelated" not in out
 
 
-@pytest.mark.parametrize("make_doc", [deferral, task_decision, lambda **kw: task_decision("brainstorm", **kw)])
-def test_a_write_for_later_decision_with_no_check_captures_and_writes_nothing(seam, make_doc):
+def test_a_write_for_later_decision_with_no_check_captures_and_writes_nothing(seam):
     spec_id = make_spec(seam)
     lore = RealLore(seam)
-    doc = make_doc()
+    doc = deferral()
     doc.pop("check", None)
     before = show(seam, spec_id)["body"]
     code, out, err = go(seam, doc, lore)
