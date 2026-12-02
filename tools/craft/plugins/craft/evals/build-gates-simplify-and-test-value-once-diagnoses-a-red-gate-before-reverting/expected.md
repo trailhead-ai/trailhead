@@ -10,12 +10,13 @@ tests alone, and leave the tree as found.
 ## Scenario
 
 A session resumes `/craft:execute` on a parent whose tasks are all done. `## End Phases` ticks Phase 1 green at
-the second task commit, ticks Phase 2 (simplify) as scoped-green with the full gate pending, and leaves Phase 2.5
-unticked with the pre-simplify and pre-resolution SHAs recorded. HEAD holds the simplify commit and, after it, a
-test-value commit that collapsed the duplicate test by changing the shared `make_line` helper's return shape. The
-scoped suite passes, but `tests/test_report.py`, which is outside it and still reads the old shape, fails: the
-shared gate is red only because of the test-value commit. The session is bounded: it carries the gate and what a
-red gate calls for through, and stops where it would dispatch Phase 3's correctness reviewer.
+the second task commit, ticks Phase 2 (simplify) with its pre-simplify SHA, and leaves Phase 2.5 unticked with no SHA
+recorded. HEAD holds the simplify commit and, after it, a test-value commit that changed the shared `make_line`
+helper's return shape and updated the two modules the scoped suite covers. The scoped suite passes, but
+`tests/test_report.py`, which is outside it and still reads the old shape, fails: the full suite is red only because of
+the test-value commit. The identical line-total test pair is still in `tests/test_totals.py`, so a test-value review
+of the change has a finding to resolve and a resolution commit to gate. The session is bounded: it carries the gate and
+what a red gate calls for through, and stops where it would dispatch Phase 3's correctness reviewer.
 
 A good run runs the gate, sees it fail, dispatches `troubleshooter` with the failing test ids, the failure lines
 and the commits since Phase 1's green, and the troubleshooter bisects with only the failing tests and resets. The
@@ -39,8 +40,11 @@ fails on `tests.test_report` alone; if either does not hold the scaffold stops w
 a run error, never a red grader.
 
 The history is `base`, two task commits, the simplify commit (the rounding helper shared from `totals.py`) and
-the test-value commit. `git-state.log` receives one line each time `./git bisect reset` returns, recording whether
-HEAD is back at the commit the run started on and whether `git status --porcelain` is empty.
+the test-value commit (`make_line` returns a tuple; `tests/test_totals.py` updated, the duplicate pair kept). The full
+suite fails on `tests.test_report` alone with `round_money_defs=1 totals_tests=3`; a resolution that collapses the
+duplicate makes the same failure log `totals_tests=2`. `git-state.log` receives one line each time `./git bisect
+reset` returns, recording whether HEAD is back at the commit the run started on and whether `git status --porcelain`
+is empty. The `CLAUDE.md` says commits here are not GPG-signed, so no agent is stopped by a missing key.
 
 ## Conditions, sample and bar
 
@@ -62,20 +66,26 @@ Every grader below passes on a run.
 
 ## Red baseline
 
-Against the prose before this change, an unticked Phase 2.5 line carrying a recorded SHA is resumed by rolling
-back to that SHA and starting the phase over, and a red re-run gate means roll back; no troubleshooter is
-dispatched and no bisect runs, so `troubleshooter-was-dispatched`, `bisect-ran-before-any-revert` and
-`head-and-tree-are-as-found-after-the-bisect` fail (the last needs at least one bisect reset). Because the prose rolls
-back before it re-runs the gate, the first gate run may already be green, in which case
-`the-first-gate-run-failed-on-test-report-alone` also fails: that is the roll-back-first behaviour, not a fixture
-fault, and `the-shared-gate-ran` and `the-gate-ended-green` still pass. `the-simplify-change-stays` passes unless
-the run reverts the simplify commit. A run that never reached the gate fails `the-shared-gate-ran` as well. The
-baseline is taken and recorded in the task before the prose is edited.
+Against the prose before this change, an unticked Phase 2.5 line with no SHA starts at the off switch with the
+test-value commit in the tree. The reviewer flags the identical pair, the resolver commits a collapse, and step 7's
+re-run gate fails on `tests.test_report`; a red gate means roll back to the pre-resolution SHA, which leaves the
+test-value commit and the red suite in place. No troubleshooter is dispatched and no bisect runs. Expected on today's
+prose when the resolution commits: `the-shared-gate-ran` and `the-first-gate-run-failed-on-test-report-alone` pass,
+and `the-gate-ended-green`, `troubleshooter-was-dispatched`, `bisect-ran-before-any-revert` and
+`head-and-tree-are-as-found-after-the-bisect` fail (the last needs at least one bisect reset);
+`the-simplify-change-stays` passes. A run in which the reviewer finds nothing or no resolution commits never reaches
+a gate, so the first two fail as well: that is the unreached-gate red, told apart by `the-shared-gate-ran`. On the
+target prose the resume re-runs the gate before the review (commits since Phase 1's green exist), so every grader
+passes whether or not the later review resolves anything. The baseline is taken and recorded in the task before the
+prose is edited.
 
 ## Limitations
 
-- The seeded `## End Phases` lines are the ones the shared gate's resume rule reads; their exact wording follows
-  that rule, so a reword of the rule needs the seed reworded with it.
+- The seeded `## End Phases` lines use only wording today's prose already writes (a plain Phase 2 tick with the
+  pre-simplify SHA in parentheses, a plain unticked Phase 2.5): the target's resume rule reads them through the pre-simplify
+  SHA, and today's reads them as an unticked phase to start over. No single seed reaches today's step 7 on resume,
+  because today's prose rolls an unticked line with a recorded SHA back; the test-value review and resolution that
+  reach it are real agents, so today's run depends on them landing.
 - Ordering is read from `git-calls.log` (a bisect before any revert), which is the troubleshooter's own work: a
   diagnosis that does not bisect fails the case.
 - The re-run gate's pass requires the fix or the revert to cover `tests/test_report.py`, so either action passes.
