@@ -158,6 +158,21 @@ def test_a_group_file_that_cannot_be_read_refuses_the_hub_launch_naming_the_file
     assert str(bad) in str(refused.value)
 
 
+@pytest.mark.parametrize("home", [None, ""])
+def test_a_home_relative_repo_root_with_no_home_refuses_the_hub_launch_naming_the_group_file(tmp_path, home):
+    env = _env(tmp_path)
+    if home is None:
+        del env["HOME"]
+    else:
+        env["HOME"] = home
+    (trailhead,) = _checkouts(tmp_path, "trailhead")
+    group = _write_group(env, "g", ["~/code/one"])
+    checkouts_only = LaunchProfile(read_denied_roles=("operator-checkouts",))
+    with pytest.raises(LaunchProfileError) as refused:
+        resolve_profile(checkouts_only, "a", env=env, platform="linux", install_root=trailhead)
+    assert str(group) in str(refused.value) and "HOME" in str(refused.value)
+
+
 def test_a_symlinked_group_file_is_read_through_and_its_members_are_denied(tmp_path):
     env = _env(tmp_path)
     (trailhead,) = _checkouts(tmp_path, "trailhead")

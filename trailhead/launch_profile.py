@@ -554,6 +554,7 @@ def _group_member_checkouts(env, platform) -> list[tuple[Path, Path]]:
     groups = config_dir("camp", env=env, platform=platform) / "groups"
     if not groups.is_dir():
         return []
+    home = (env if env is not None else os.environ).get("HOME")
     found: list[tuple[Path, Path]] = []
     for toml_file in sorted(groups.glob("*.toml")):
         try:
@@ -567,6 +568,12 @@ def _group_member_checkouts(env, platform) -> list[tuple[Path, Path]]:
         members = group.get("members", [])
         for member in members if isinstance(members, list) else []:
             root = member.get("repo_root") if isinstance(member, dict) else None
+            if isinstance(root, str) and (root == "~" or root.startswith("~/")) and not home:
+                raise CheckoutError(
+                    f"{toml_file}: a [[members]] entry's repo_root {root!r} is relative to the home directory, "
+                    f"and HOME is unset or empty, so its checkout cannot be located. Set HOME, or set repo_root "
+                    f"to the member's absolute path in {toml_file}; refusing the launch"
+                )
             expanded = _expand_home(root, env) if isinstance(root, str) else ""
             if not os.path.isabs(expanded):
                 raise CheckoutError(

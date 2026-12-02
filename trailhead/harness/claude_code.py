@@ -89,6 +89,7 @@ from __future__ import annotations
 
 import errno
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -929,6 +930,32 @@ def _resolve_settings_path(entry: str, home: Path, launch_dir: Path) -> Path:
     return Path(os.path.realpath(path))
 
 
+def _allow_read_anchor(entry: str, home: Path, launch_dir: Path) -> Path:
+    """The directory an ``allowRead`` entry re-allows at most: the entry resolved, or for a glob entry the
+    literal segments before its first glob, since the glob may match anything beneath them."""
+    parts = entry.split("/")
+    literal = next((i for i, part in enumerate(parts) if _GLOB_RE.search(part)), len(parts))
+    prefix = "/".join(parts[:literal]) or ("/" if entry.startswith("/") else ".")
+    return _resolve_settings_path(prefix, home, launch_dir)
+
+
+def _refuse_reopened_reads(user: _UserSettings, denied_reads: list[Path]) -> None:
+    """Refuse an ``allowRead`` entry, from any settings scope, that equals, contains or lies inside a path
+    the profile denies reading: the sandbox re-allows reads inside a ``denyRead`` region, so the entry would
+    reopen that path to Bash."""
+    norm = _folded if user.fold else (lambda p: p)
+    for entry, anchor, (source_path, kind) in user.allow_read:
+        hit = next(
+            (d for d in denied_reads if _covers(norm(anchor), norm(d)) or _covers(norm(d), norm(anchor))), None
+        )
+        if hit is not None:
+            raise HarnessError(
+                f"{source_path}: the {kind} sandbox.filesystem.allowRead entry {entry!r} overlaps {hit}, which "
+                f"this profile denies reading, and would re-allow reading it. Remove or narrow it in {source_path}; "
+                "refusing the launch"
+            )
+
+
 def _folded(path: Path) -> Path:
     return Path(*(_fold(part) for part in path.parts))
 
@@ -1180,6 +1207,11 @@ class _UserSettings:
         self.excluded_commands = (
             self._strings(path, sandbox, "excludedCommands", "sandbox.excludedCommands") or []
         )
+        self.allow_read: list[tuple[str, Path, _Source]] = [
+            (e, _allow_read_anchor(e, home, launch_dir), source)
+            for e in self._strings(path, fs, "allowRead", "sandbox.filesystem.allowRead") or []
+        ]
+        self.fold = fold
         deny_read = self._strings(path, fs, "denyRead", "sandbox.filesystem.denyRead") or []
         rules = self._strings(path, permissions, "deny", "permissions.deny") or []
         self.deny_read: list[tuple[str, Callable[[Path], bool], _Source]] = []
@@ -1220,6 +1252,7 @@ class _UserSettings:
         self.unix_sockets += other.unix_sockets
         self.file_grants += other.file_grants
         self.deny_read += other.deny_read
+        self.allow_read += other.allow_read
         self.read_denial_paths += other.read_denial_paths
         self.excluded_commands += [c for c in other.excluded_commands if c not in self.excluded_commands]
         if other.kind == "managed":
@@ -1352,6 +1385,23 @@ def _gitdir_redirect_denials(entry: Path) -> list[str]:
     ]
 
 
+def _with_glob_matches(deny_write: list[str]) -> list[str]:
+    """*deny_write* with every path that a glob entry of it matches now added as a literal entry.
+
+    Claude Code's sandbox on Linux skips every glob in ``denyWrite`` (and ``allowWrite``); on macOS it
+    matches them. Each glob therefore stays, so macOS still covers a path created after launch, and
+    each existing match follows it (symlinks resolved, sorted, each path named once), so Linux denies
+    what exists at launch. A path a glob would match that is created after launch, such as a new
+    linked worktree's ``commondir`` or a new vault's ``.git/config``, is write-denied on macOS but not on Linux.
+    """
+    expanded: list[str] = []
+    for entry in deny_write:
+        found = glob.glob(entry, include_hidden=True) if _GLOB_RE.search(entry) else []
+        matches = sorted({os.path.realpath(m) for m in found})
+        expanded += [e for e in (entry, *matches) if e not in expanded]
+    return expanded
+
+
 def _derive_write_confinement(
     user: _UserSettings,
     roots: list[Path],
@@ -1390,6 +1440,12 @@ def _derive_write_confinement(
     ``commondir``, ``gitdir``, ``config.worktree`` and ``modules``), plus the redirecting paths
     this function adds to the returned denial (:func:`_gitdir_redirect_denials`): ``modules``,
     ``commondir`` and ``config.worktree`` of the clone and of every one of its linked worktrees.
+
+    Part of that accepted risk: the in-progress state of a rebase or cherry-pick (``rebase-merge/``,
+    ``rebase-apply/`` and ``sequencer/`` under the clone's or a worktree's git directory) stays writable,
+    and its todo files can carry ``exec`` lines that git runs with the operator's access when the operator
+    next continues that rebase or cherry-pick. Nothing here denies them; before continuing a rebase or
+    cherry-pick a confined session could have touched, the operator reviews the todo file or aborts it.
     """
     for entry, (source_path, kind) in user.deny_write:
         denied = _resolve_settings_path(entry, user.home, user.launch_dir)
@@ -2693,6 +2749,13 @@ class ClaudeCodeHarness(Harness):
         (``mcp__<server>__<tool>``) so ``dontAsk`` does not refuse them. A profile naming
         the server without a *broker* is refused.
 
+        A ``sandbox.filesystem.allowRead`` entry in any settings scope (user, managed, project or local)
+        that equals, contains or lies inside a path the profile denies reading refuses the launch (see
+        :func:`_refuse_reopened_reads`), since the sandbox re-allows reads inside a read denial.
+
+        Every glob entry of the rendered ``denyWrite`` is followed by the paths it matches at launch, as
+        literals (see :func:`_with_glob_matches`): the sandbox drops write globs on Linux.
+
         A profile with ``session_dir_readable`` adds the session directory to
         ``sandbox.filesystem.allowRead``, which re-allows it inside the read denial of Outpost's state
         directory, so a tool run in the sandbox (gh) can read the config the launch placed there.
@@ -2790,10 +2853,13 @@ class ClaudeCodeHarness(Harness):
         deny_write += [str(g) for g in granted]
         deny_write += [str(p) for p in write_denied if str(p) not in deny_write]
 
+        deny_write = _with_glob_matches(deny_write)
+
         gateway_commands, gateway_allowed, gateway_denied = (
             _gateway_shim_rules(user, source) if ROLE_WORKSPACE in profile.paths else (set(), [], [])
         )
         denied_reads = _profile_denied_reads(profile, config_dir, home)
+        _refuse_reopened_reads(user, denied_reads)
         # A ritual never prompts, so under dontAsk its file tools write only where an allow rule
         # names: the roots its sandbox already lets Bash write.
         file_tool_roots = roots if ROLE_WORKSPACE in profile.paths else []

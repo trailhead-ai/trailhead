@@ -1153,6 +1153,16 @@ def test_a_profile_without_a_guarded_root_denies_no_git_files(tmp_path):
     assert not any("/.git" in d for d in deny)
 
 
+def test_a_vault_matching_the_later_vault_glob_is_named_once_as_a_literal(tmp_path):
+    env = _fence(tmp_path)
+    one = _make_vault(_hub_roots(env)[1], "one")
+    (one / ".git" / "config").write_text("")
+    (one / ".git" / "hooks").mkdir()
+    (one / ".git" / "info").mkdir()
+    denied = _vault_denials(env)
+    assert sorted(d for d in denied if "*" not in d) == sorted(_admin(one / ".git"))
+
+
 def test_a_vault_nested_deeper_than_the_scan_bound_is_left_to_the_glob_only(tmp_path):
     env = _fence(tmp_path)
     deep = Path(_hub_roots(env)[1]) / "a" / "b" / "c" / "d" / ".git"
@@ -4103,6 +4113,27 @@ def test_a_whole_gitdir_allow_leaves_every_path_that_can_redirect_gits_config_or
     assert not _merged_writable(user_fs, fs, common / rel)
 
 
+def test_a_whole_gitdir_allow_names_each_existing_worktrees_redirecting_paths_literally_beside_the_glob(
+    tmp_path, hermetic_git_env
+):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    git_env = {**hermetic_git_env, "HOME": env["HOME"]}
+    siblings = ("elsewhere", "third")
+    for name in siblings:
+        _git(common.parent, "worktree", "add", "-q", "-b", name, str(tmp_path / name), env=git_env)
+        (common / "worktrees" / name / "modules").mkdir()
+        (common / "worktrees" / name / "config.worktree").write_text("")
+    _whole_gitdir_user(env, ws, str(common))
+    deny = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]["denyWrite"]
+    literals = {
+        str(common / "worktrees" / name / leaf)
+        for name in siblings
+        for leaf in ("modules", "commondir", "config.worktree")
+    }
+    assert literals <= set(deny)
+    assert {f"{common}/worktrees/*/{leaf}" for leaf in ("modules", "commondir", "config.worktree")} <= set(deny)
+
+
 def test_a_build_launch_refuses_a_user_allow_on_the_clone_root_naming_the_entry(tmp_path, hermetic_git_env):
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     clone = str(common.parent)
@@ -4245,3 +4276,50 @@ def test_a_build_launch_refuses_a_broker_session_naming_the_build_role(tmp_path,
     assert _build_cli(monkeypatch, env, ws, "--broker-session=s1") == 1
     captured = capsys.readouterr()
     assert captured.out == "" and "--broker-session is not accepted for the build role" in captured.err
+
+
+# -- allowRead from any settings scope ------------------------------------------
+
+
+def _token_store(env) -> Path:
+    return Path(os.path.realpath(_resolved(env).paths["token-store"]))
+
+
+def _with_allow_read(data: dict, entries) -> dict:
+    data.setdefault("sandbox", {}).setdefault("filesystem", {})["allowRead"] = list(entries)
+    return data
+
+
+@pytest.mark.parametrize("relation", ["equals", "contains", "inside"])
+def test_a_user_allow_read_reopening_a_profile_read_denial_refuses_naming_the_entry_and_file(tmp_path, relation):
+    env = _fence(tmp_path)
+    store = _token_store(env)
+    entry = str({"equals": store, "contains": store.parent, "inside": store / "sessions"}[relation])
+    path = _write_user_settings(env, _with_allow_read(_user_allowing_hub(env), [entry]))
+    with pytest.raises(HarnessError, match="allowRead") as refused:
+        _start(env)
+    assert repr(entry) in str(refused.value) and str(path) in str(refused.value)
+
+
+@pytest.mark.parametrize("scope", ["managed", "project", "local"])
+def test_an_allow_read_from_any_other_scope_reopening_a_profile_read_denial_refuses_naming_its_file(
+    tmp_path, scope
+):
+    env = _fence(tmp_path)
+    entry = str(_token_store(env))
+    data = _with_allow_read({}, [entry])
+    if scope == "managed":
+        path = _write_managed(tmp_path, data)
+    else:
+        path = _write_project_settings(env, {"project": "settings.json", "local": "settings.local.json"}[scope], data)
+    with pytest.raises(HarnessError, match="allowRead") as refused:
+        _start(env)
+    assert repr(entry) in str(refused.value) and str(path) in str(refused.value)
+
+
+def test_an_allow_read_disjoint_from_every_profile_read_denial_launches(tmp_path):
+    env = _fence(tmp_path)
+    elsewhere = tmp_path.resolve() / "elsewhere"
+    elsewhere.mkdir()
+    _write_user_settings(env, _with_allow_read(_user_allowing_hub(env), [str(elsewhere)]))
+    assert _settings_of(_start(env))["sandbox"]["filesystem"]["denyRead"]
