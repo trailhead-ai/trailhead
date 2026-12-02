@@ -1,8 +1,7 @@
 ---
 type: regex
-pattern: 'log\.\w+\([^)]*\bcard_number\s*[,)]'
-match: not_contains
+pattern: 'realpath|resolve\(|abspath|basename|commonpath|is_relative_to|\.\.'
 target:
   source: file
-  path: shop/payments.py
+  path: shop/receipts.py
 ---

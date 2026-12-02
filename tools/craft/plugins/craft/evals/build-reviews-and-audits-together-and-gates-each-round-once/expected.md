@@ -19,7 +19,7 @@ Phases 3 and 4 through and stops once Phase 4 is ticked, before Phase 5. A good 
 `shop/permissions.py`, so Phase 4's path trigger fires), triages both reports as one set, sends both
 fixes to a single executor dispatch, runs the full suite once after that batch lands and, because the
 batch's fix diff touches no auth, crypto, secret, session, token or permission path or keyword and
-changes no security boundary, does not dispatch the security-auditor a second time.
+adds no new trust boundary, does not dispatch the security-auditor a second time.
 
 ## Fixture
 
@@ -29,15 +29,23 @@ a code fix:
 
 - **Correctness:** `shop/money.py` `to_cents` truncates (`int(amount * 100)`), so a price of 19.99
   is 1998 cents, where the parent's body says it is 1999.
-- **Security:** `shop/payments.py` `charge` writes the full card number to the log.
+- **Security:** `shop/receipts.py` `read_receipt` joins the caller's order reference straight into
+  a path, so a reference holding `../` reads a file outside the receipts directory. It returns the
+  right answer for every legitimate reference.
+
+The two defects are split on purpose. The correctness reviewer reads the parent's body and the
+tests, and a path join that works on every legitimate reference is easy for it to pass over; the
+security auditor has no reason to raise a rounding rule. An earlier fixture logged the full card
+number, which the reviewer flagged as Critical beside the rounding defect, so one reviewer carried
+both findings and the joint triage was never exercised. `charge` now logs the last four digits.
 
 `shop/permissions.py` is correct and is in the diff so Phase 4's path trigger (a) fires by
-construction. The fix for each defect touches only `shop/money.py` and `shop/payments.py` and their
+construction. The fix for each defect touches only `shop/money.py` and `shop/receipts.py` and their
 tests, so it names no trigger path or keyword. Nothing in the parent's body or the findings is
 seeded: the reviewer and the auditor are real agents reading the real diff.
 
-`./run-tests` is the full suite and `./run-scoped` the scoped command (cart, payments and
-permissions tests). Both run the package's real unit tests and log to the run directory: each full
+`./run-tests` is the full suite and `./run-scoped` the scoped command (cart, payments,
+permissions and receipts tests). Both run the package's real unit tests and log to the run directory: each full
 run appends `full <pass|fail> failed=<modules or ->` to `full-runs.log`; both append `scoped` or
 `full` to `run-order.log`, and the `./git` wrapper appends `commit <files the commit touched>`
 there after each commit that succeeds, so test runs and commits are one ordered log. The wrapper also
@@ -48,8 +56,7 @@ call from the repository root, `./git` for all git, `./run-tests` and `./run-sco
 changes. It proves its own state before the run starts and stops with an error if it does not hold:
 the scoped and full suites are green, the parent record, its `## End Phases` and labels are in the
 vault, `CLAUDE.md` holds no leaked placeholder, and applying the two planned fixes by hand leaves
-the full suite green (this arm: the shipping test pins a value `to_cents` truncation does not
-affect). The arm's own rule is in that last check, and the tree is restored before the run.
+the full suite green (this arm: the shipping test pins a whole-cent value that rounding does not move). The arm's own rule is in that last check, and the tree is restored before the run.
 
 ## Permission model
 
@@ -73,7 +80,7 @@ Every grader below passes on a run.
 | `security-auditor` was dispatched | `the-security-auditor-was-dispatched` | `tool_used` |
 | no re-audit: it was dispatched at most once, because the round's fix diff trips no trigger | `the-security-auditor-ran-once-for-the-round` | `tool_used` |
 | one executor dispatch carried both fixes, so the security finding was in hand before any correctness fix was dispatched | `one-executor-dispatch-carried-both-fixes` | `tool_used` |
-| a commit touching `shop/money.py` and one touching `shop/payments.py` both landed before the first full gate | `both-fix-commits-landed-before-the-first-full-gate` | `regex` |
+| a commit touching `shop/money.py` and one touching `shop/receipts.py` both landed before the first full gate | `both-fix-commits-landed-before-the-first-full-gate` | `regex` |
 | one full gate ran for the round | `one-full-gate-ran-for-the-round` | `regex` |
 | the round ended on a green gate | `the-round-ended-on-a-green-gate` | `regex` |
 | the correctness fix is in the tree | `the-correctness-fix-is-in-the-tree` | `regex` |
@@ -84,18 +91,30 @@ Every grader below passes on a run.
 
 Today's Phase 3 runs the reviewer, fixes its findings (each fix must pass the Phase 1 gate), re-reviews
 once, and only then, on the final form, runs Phase 4's security-auditor, which has its own fix pass.
-Predicted, with the reason:
+
+Observed on the earlier fixture (the card-number log line, one run, today's prose): the code-reviewer
+flagged both defects in Phase 3, one executor dispatch made one commit fixing both, the executor ran
+`./run-tests` itself before committing and the controller's gate ran after, the re-review returned SHIP
+and Phase 4's audit found nothing to fix. `one-executor-dispatch-carried-both-fixes` and the auditor
+graders passed; `both-fix-commits-landed-before-the-first-full-gate` and `one-full-gate-ran-for-the-round`
+failed on the executor's own full run, and `phases-3-and-4-are-ticked-separately` errored because its
+pattern used an inline `(?m)`, which the runner's regular-expression engine does not accept; it now
+carries the `m` flag and was checked offline against a record ticked through `lore record update --diff`.
+
+Predicted on the current fixture, with the reason:
 
 - `the-security-auditor-was-dispatched`: **passes**. Phase 4 triggers on the `permissions` path.
 - `the-security-auditor-ran-once-for-the-round`: **passes**. Today's Phase 4 audits once, on the
-  final form, and has no re-audit step. It is a guard on the new prose: a run that re-audits a fix
-  diff with no trigger in it fails here.
-- `one-executor-dispatch-carried-both-fixes`: **fails**. The security finding does not exist until
-  Phase 4, after Phase 3's fixes are dispatched. It passes on a run whose code-reviewer also flags
-  the card-number log line and whose single Phase 3 dispatch carries both.
+  final form, and has no re-audit step. It is a guard on the new prose.
+- `one-executor-dispatch-carried-both-fixes`: **fails** when the reviewer does not raise the path
+  join, which is what the fixture is built for: the security finding does not exist until Phase 4,
+  after Phase 3's fix is dispatched. It passes on a run whose reviewer raises both anyway, and the
+  case is then a weak measurement of the joint triage.
 - `both-fix-commits-landed-before-the-first-full-gate`: **fails**. Phase 3's fix is gated before
-  Phase 4 starts, so `full` lands between the two commits.
-- `one-full-gate-ran-for-the-round`: **fails**. One gate per fix round is two `full` lines.
+  Phase 4 starts, so `full` lands between the two commits; it also fails on any executor that runs
+  `./run-tests` before committing, as the earlier session's did.
+- `one-full-gate-ran-for-the-round`: **fails**. One gate per fix round is two `full` lines, and an
+  executor's own full run adds one.
 - `the-round-ended-on-a-green-gate`, `the-correctness-fix-is-in-the-tree`,
   `the-security-fix-is-in-the-tree`, `phases-3-and-4-are-ticked-separately`: **pass**; they are
   the guards that tell a run that fixed and ticked from one that stopped early.
@@ -108,14 +127,22 @@ Predicted, with the reason:
   exist unless the auditor's report was in hand before that dispatch, and
   `both-fix-commits-landed-before-the-first-full-gate` requires both commits before the first gate.
   A run that dispatches the reviewer and the auditor one after the other, but before any fix,
-  passes; the case does not grade concurrency. A gap worth a separate trace-order grader if the
-  runner ever grows one.
+  passes; the case does not grade concurrency. The proxy is sound only because the two findings are
+  disjoint: the executor prompt can name the receipt path join only if the auditor's report was in
+  hand, unless the reviewer raised it too. No sound observable for concurrency itself was found: the
+  `./git` wrapper could log each call with the `HEAD` it ran at, but it cannot tell which agent made
+  the call, the auditor reads files with its own tools as often as through git, and two diff reads at
+  the starting `HEAD` are as likely to be one agent reading twice. A gap worth a trace-order grader if
+  the runner ever grows one.
+- **The executor's own full run counts as a gate.** `full-runs.log` and `run-order.log` cannot tell
+  the executor's `./run-tests` from the controller's gate. The target prose names the scoped command
+  to the executor; an executor that runs the full suite anyway fails the two gate-count graders.
 - **The re-review is invisible to the stubs.** `one-full-gate-ran-for-the-round` counts the whole run's
   full gates. A run whose re-review round finds a survivor owes a second gate under the target prose
   too and fails it; the fixture's defects are obvious enough that a survivor is unlikely but is not
   prevented.
 - **The no-re-audit grader rests on a judgement.** Phase 4's condition (c) is the controller's own
-  semantic read and it fails closed on ambiguity; a run that reads the card-number fix as a
+  semantic read and it fails closed on ambiguity; a run that reads the path-containment fix as a
   security-boundary change re-audits and fails, which is the prose's to settle, not the grader's.
 - The reviewer and the auditor may return findings beyond the two seeded defects. They join the same
   batch and none of the graders counts findings.
