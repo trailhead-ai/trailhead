@@ -2973,8 +2973,7 @@ def test_restore_carries_the_dropped_entrys_severity_and_category_onto_the_new_e
         1, title="Rated", status="dropped: nowhere: obsolete", extra="  - severity: low\n  - category: injection\n")))
     code, _, err = run_entry(transition("restore", reason="again"), lore, capsys)
     assert code == 0, err
-    import followups as fu
-    new = {e.id: e for e in fu.parse_followups(spec_now(lore))}["F2"]
+    new = _new_entry(lore)
     assert (new.status_kind, new.severity, new.category) == ("open", "low", "injection")
 
 
@@ -2982,8 +2981,7 @@ def test_restore_of_an_unrated_security_entry_stays_unrated_and_urgent(capsys, t
     lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: obsolete")))
     code, _, err = run_entry(transition("restore", reason="again"), lore, capsys)
     assert code == 0, err
-    import followups as fu
-    new = {e.id: e for e in fu.parse_followups(spec_now(lore))}["F2"]
+    new = _new_entry(lore)
     assert (new.severity, new.category) == (None, None)
     code, out, err = run_entries(lore, capsys, "--open")
     assert code == 0, err
