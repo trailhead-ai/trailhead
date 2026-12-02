@@ -23,6 +23,8 @@
       "Bash(*/scripts/checklist_gather.py *)",
       "Bash(*/scripts/checklist_answer.py *)",
       "Bash(*/scripts/found_work.py *)",
+      "Bash(*/scripts/gap_task.py *)",
+      "Bash(*/scripts/human_only.py *)",
       "Bash(*/scripts/covers_gate.py *)",
       "Bash(printf *)",
       "Bash(*/scripts/migration_bar.py)",
