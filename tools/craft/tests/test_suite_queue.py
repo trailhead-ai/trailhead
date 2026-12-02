@@ -172,8 +172,7 @@ def test_wait_reports_head_and_cleanliness_of_the_repo_the_suite_ran_in(tmp_path
 def test_commit_made_mid_run_shows_as_different_start_and_end_head(tmp_path, env, repo):
     job = _job(tmp_path, "j")
     start = _git(repo, "rev-parse", "HEAD")
-    commit = COMMIT_MID
-    _run(job, [sys.executable, "-c", commit], env, cwd=repo)
+    _run(job, [sys.executable, "-c", COMMIT_MID], env, cwd=repo)
     rec = json.loads((job / "exit").read_text())
     assert rec["head"] == start
     assert rec["end_head"] == _git(repo, "rev-parse", "HEAD") != start
@@ -181,8 +180,7 @@ def test_commit_made_mid_run_shows_as_different_start_and_end_head(tmp_path, env
 
 def test_commit_made_mid_run_is_not_reported_clean(tmp_path, env, repo):
     job = _job(tmp_path, "j")
-    commit = COMMIT_MID
-    _run(job, [sys.executable, "-c", commit], env, cwd=repo)
+    _run(job, [sys.executable, "-c", COMMIT_MID], env, cwd=repo)
     assert _wait(job, 5, env).stdout.strip().endswith("clean=false")
 
 

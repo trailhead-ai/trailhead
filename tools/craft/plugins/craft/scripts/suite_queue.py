@@ -120,10 +120,6 @@ def _job_dir(opts: dict[str, str]) -> Path:
     return Path(raw)
 
 
-def _now() -> float:
-    return time.time()
-
-
 def _git_state(cwd: Path | None = None) -> tuple[str | None, bool]:
     try:
         head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=cwd)
@@ -192,7 +188,7 @@ def cmd_run(argv: list[str], env, getuid) -> int:
     if any(job.iterdir()):
         raise Refusal("job-dir-used", "Use a new empty job directory; a reused one could replay an old result.")
     _write_private(job / "pid", str(os.getpid()))
-    _write_private(job / "queued-at", repr(_now()))
+    _write_private(job / "queued-at", repr(time.time()))
 
     lock_fd = None
     if _queue_off(env):
@@ -201,9 +197,9 @@ def cmd_run(argv: list[str], env, getuid) -> int:
         lock_fd = _open_lock(env, getuid)
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         os.ftruncate(lock_fd, 0)
-        os.write(lock_fd, json.dumps({"job": str(job), "pid": os.getpid(), "started": _now()}).encode())
+        os.write(lock_fd, json.dumps({"job": str(job), "pid": os.getpid(), "started": time.time()}).encode())
     try:
-        _write_private(job / "started-at", repr(_now()))
+        _write_private(job / "started-at", repr(time.time()))
         head, clean = _git_state()
         log_fd = os.open(job / "output.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         timed_out = False
@@ -248,7 +244,7 @@ def _pid_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        pass
     return True
 
 
@@ -261,7 +257,7 @@ def _read_float(path: Path) -> float | None:
 
 def _minutes_since(path: Path) -> int:
     ts = _read_float(path)
-    return 0 if ts is None else max(0, int((_now() - ts) // 60))
+    return 0 if ts is None else max(0, int((time.time() - ts) // 60))
 
 
 def _holder(env) -> str:
@@ -281,7 +277,7 @@ def _holder(env) -> str:
         os.close(fd)
 
 
-def _state(job: Path, env) -> tuple[str, int] | None:
+def _state(job: Path) -> tuple[str, int] | None:
     exit_file = job / "exit"
     if exit_file.exists():
         rec = json.loads(exit_file.read_text())
@@ -295,14 +291,14 @@ def _state(job: Path, env) -> tuple[str, int] | None:
 
 
 def cmd_wait(argv: list[str], env, getuid) -> int:
-    opts, extra = _parse(argv, {"--job", "--timeout"})
+    opts, _ = _parse(argv, {"--job", "--timeout"})
     timeout = _positive_number(opts.get("--timeout"), allow_zero=True)
     job = _job_dir(opts)
     if _queue_off(env):
         print("queue: off")
     deadline = time.monotonic() + timeout
     while True:
-        state = _state(job, env)
+        state = _state(job)
         if state:
             print(state[0])
             return state[1]
