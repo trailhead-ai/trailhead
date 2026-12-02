@@ -36,8 +36,9 @@ and dies with run, though only the command itself, not processes it spawned.
 On macOS there is no such facility, so a SIGKILLed run leaves its suite
 running; this is a current limitation.
 
-When the command ends in the foreground, run prints exactly what wait prints
-for the finished job and exits with the same code.
+When the command ends in the foreground, run prints the suite's own output (the
+full contents of output.log, which stays on disk as the record), then the line
+wait prints for the finished job, and exits with the same code.
 
 Lock dir: $CRAFT_SUITE_QUEUE_DIR, else $XDG_CACHE_HOME/craft, else
 ~/.cache/craft. Created 0700 only when absent (an existing dir's mode is left
@@ -70,6 +71,7 @@ import errno
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -312,12 +314,20 @@ def cmd_run(argv: list[str], env, getuid) -> int:
                 "timed_out": timed_out,
             },
         )
+        _echo_log(job)
         print(_state(job)[0], flush=True)
         return code
     finally:
         if lock_fd is not None:
             os.close(lock_fd)
         os.close(liveness_fd)
+
+
+def _echo_log(job: Path) -> None:
+    sys.stdout.flush()
+    with open(job / "output.log", "rb") as log:
+        shutil.copyfileobj(log, sys.stdout.buffer)
+    sys.stdout.buffer.flush()
 
 
 def _run_is_dead(job: Path, getuid) -> bool:

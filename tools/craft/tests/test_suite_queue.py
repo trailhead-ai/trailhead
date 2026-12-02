@@ -335,12 +335,13 @@ def test_a_signalled_run_kills_the_suites_whole_process_group(tmp_path, env, sig
         _reap(pidfile)
 
 
-def test_run_prints_what_wait_prints_for_a_finished_red_job(tmp_path, env, repo):
+def test_run_prints_the_suite_output_then_what_wait_prints_for_a_finished_red_job(tmp_path, env, repo):
     job = _job(tmp_path, "j")
     r = _run(job, [sys.executable, "-c", "print('FAILED x');raise SystemExit(3)"], env, cwd=repo)
     w = _wait(job, 5, env)
     assert r.returncode == w.returncode == 3
-    assert r.stdout == w.stdout == f"done 3 head={_git(repo, 'rev-parse', 'HEAD')} clean=true\n"
+    assert w.stdout == f"done 3 head={_git(repo, 'rev-parse', 'HEAD')} clean=true\n"
+    assert r.stdout == "FAILED x\n" + w.stdout
 
 
 def test_a_command_outliving_the_hold_bound_is_killed_with_its_grandchild(tmp_path, env):
