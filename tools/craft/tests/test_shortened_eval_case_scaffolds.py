@@ -1,0 +1,108 @@
+"""Shortened plugin eval cases stage a run at the step under test.
+
+A shortened case's scaffold copies the step it tests out of the working tree's own
+procedure, so an edit to that step reaches the run directory and a renamed step is a
+scaffold error, never a stale pass. Each test builds a throwaway copy of the plugin tree,
+edits the procedure there, runs the case's real `fixtures/scaffold.sh` in an empty run
+directory and reads what the scaffold wrote.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PLUGIN_REL = Path("tools/craft/plugins/craft")
+PLUGIN = REPO_ROOT / PLUGIN_REL
+
+# Slice-choice cases: the scaffold extracts slice step 7 up to step 9 and copies the shared definitions.
+SLICE_CASES = ["slice-takes-all-four-operations-on-one-surface-as-one-slice"]
+
+STEP_7 = "### 7. Choose the next slice"
+STEP_8 = "### 8. State the claim before writing anything"
+STEP_9 = "### 9. Materialize the parent task"
+MARKER = "EDITED-MARKER-LINE-4f1c"
+
+
+def _tree(tmp_path: Path, case: str) -> Path:
+    """A copy of the parts of the plugin tree a scaffold reads, at the same depth as the real one."""
+    root = tmp_path / "repo"
+    plugin = root / PLUGIN_REL
+    for rel in ("skills/slice/SKILL.md", "skills/_shared/slice.md"):
+        (plugin / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(PLUGIN / rel, plugin / rel)
+    ignore = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(PLUGIN / "scripts", plugin / "scripts", ignore=ignore)
+    shutil.copytree(PLUGIN / "evals/_lib", plugin / "evals/_lib", ignore=ignore)
+    shutil.copytree(PLUGIN / "evals" / case / "fixtures", plugin / "evals" / case / "fixtures", ignore=ignore)
+    return plugin
+
+
+def _edit(path: Path, old: str, new: str) -> None:
+    text = path.read_text()
+    assert old in text, f"{path.name} has no {old!r}"
+    path.write_text(text.replace(old, new, 1))
+
+
+def _scaffold(plugin: Path, case: str, run_dir: Path) -> subprocess.CompletedProcess:
+    run_dir.mkdir()
+    return subprocess.run(
+        ["bash", str(plugin / "evals" / case / "fixtures" / "scaffold.sh")],
+        cwd=run_dir, capture_output=True, text=True, timeout=60,
+    )
+
+
+@pytest.mark.parametrize("case", SLICE_CASES)
+@pytest.mark.parametrize(
+    ("heading", "reaches_run_dir"),
+    [(STEP_7, True), (STEP_8, True), (STEP_9, False)],
+    ids=["step-7", "step-8", "step-9-is-past-the-stop-heading"],
+)
+def test_the_run_directory_holds_steps_7_and_8_of_the_working_trees_procedure(
+    tmp_path, case, heading, reaches_run_dir
+):
+    plugin = _tree(tmp_path, case)
+    _edit(plugin / "skills/slice/SKILL.md", heading, f"{heading}\n\n{MARKER}")
+    run = tmp_path / "run"
+    done = _scaffold(plugin, case, run)
+    assert done.returncode == 0, done.stderr
+    assert (MARKER in (run / "procedure.md").read_text()) is reaches_run_dir
+
+
+@pytest.mark.parametrize("case", SLICE_CASES)
+def test_the_run_directory_holds_the_shared_definitions_whole(tmp_path, case):
+    plugin = _tree(tmp_path, case)
+    shared = plugin / "skills/_shared/slice.md"
+    shared.write_text(shared.read_text() + f"\n{MARKER}\n")
+    run = tmp_path / "run"
+    done = _scaffold(plugin, case, run)
+    assert done.returncode == 0, done.stderr
+    assert (run / "definitions.md").read_text() == shared.read_text()
+
+
+@pytest.mark.parametrize("case", SLICE_CASES)
+def test_the_run_directory_holds_the_spec_and_the_candidate_set_the_branchs_gate_renders(tmp_path, case):
+    plugin = _tree(tmp_path, case)
+    run = tmp_path / "run"
+    done = _scaffold(plugin, case, run)
+    assert done.returncode == 0, done.stderr
+    assert "- **AC4.**" in (run / "spec.md").read_text()
+    gate = {k: v for k, v in (ln.split(": ", 1) for ln in (run / "candidate-set.txt").read_text().splitlines())}
+    assert gate["candidates"] == "AC1, AC2, AC3, AC4"
+
+
+@pytest.mark.parametrize("case", SLICE_CASES)
+@pytest.mark.parametrize("missing", [STEP_7, STEP_9], ids=["start-heading", "stop-heading"])
+def test_a_renamed_step_heading_stops_the_scaffold_and_leaves_no_procedure(tmp_path, case, missing):
+    plugin = _tree(tmp_path, case)
+    _edit(plugin / "skills/slice/SKILL.md", missing, missing.replace("### ", "## "))
+    run = tmp_path / "run"
+    done = _scaffold(plugin, case, run)
+    assert done.returncode != 0
+    assert missing[:6] in done.stderr
+    assert "SKILL.md" in done.stderr
+    assert not (run / "procedure.md").exists()

@@ -49,10 +49,15 @@ def _check_runner_shape(root: Path) -> list[str]:
     violations = []
     for evals in sorted(root.glob("tools/*/plugins/*/evals")):
         tool = evals.parent.parent.parent.name
-        for case in sorted(d for d in evals.iterdir() if d.is_dir()):
+        for case in _case_dirs(evals):
             if not (case / "case.yaml").is_file():
                 violations.append(f"{tool}:{case.name} has no case.yaml; {_RUNNER_GUIDANCE}")
     return violations
+
+
+def _case_dirs(evals: Path) -> list[Path]:
+    """The case directories of a corpus; a `_`-prefixed directory (`_lib`) holds helpers shared by cases."""
+    return sorted(d for d in evals.iterdir() if d.is_dir() and not d.name.startswith("_"))
 
 
 def _corpus(tool: str) -> Path:
@@ -63,7 +68,7 @@ def _cases(tool: str) -> list[Path]:
     corpus = _corpus(tool)
     if not corpus.is_dir():
         return []
-    return sorted(d for d in corpus.iterdir() if d.is_dir())
+    return _case_dirs(corpus)
 
 
 _CASES = [(tool, case) for tool in _TOOLS for case in _cases(tool)]
@@ -141,6 +146,16 @@ def test_runner_shaped_case_is_allowed(tmp_path: Path):
 
 def test_only_the_hand_shaped_case_beside_a_runner_case_is_reported(tmp_path: Path):
     _case(tmp_path, "craft", "runner-case", runner=True)
+    _case(tmp_path, "craft", "hand-case", runner=False)
+    violations = _check_runner_shape(tmp_path)
+    assert len(violations) == 1
+    assert "craft:hand-case" in violations[0]
+
+
+def test_an_underscore_directory_of_shared_helpers_is_skipped_but_a_hand_case_beside_it_is_reported(tmp_path: Path):
+    evals = tmp_path / "tools" / "craft" / "plugins" / "craft" / "evals"
+    (evals / "_lib").mkdir(parents=True)
+    (evals / "_lib" / "extract_step.sh").write_text("#!/bin/sh")
     _case(tmp_path, "craft", "hand-case", runner=False)
     violations = _check_runner_shape(tmp_path)
     assert len(violations) == 1

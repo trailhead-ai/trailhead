@@ -364,3 +364,36 @@ class TestRealCoreSelection:
         assert (status, got) == ("cases-selected", sorted(f"{rel.as_posix()}:{c}" for c in core))
         _, merged = _selected(repo, capsys, "--tier", "merge")
         assert merged == sorted(f"{rel.as_posix()}:{c}" for c in measuring)
+
+    # (case, merge_only, has a needs_merge_model mark, measured prose): what a shortened case keeps from its long form.
+    @pytest.mark.parametrize(
+        ("case", "merge_only", "needs_merge_model", "measures"),
+        [
+            (
+                "slice-takes-all-four-operations-on-one-surface-as-one-slice",
+                False, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+        ],
+    )
+    def test_a_shortened_case_keeps_its_marks_and_is_selected_by_an_edit_to_each_file_it_measures(
+        self, case, merge_only, needs_merge_model, measures, tmp_path_factory, capsys
+    ):
+        corpus = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
+        root = _plugin_root(corpus)
+        rel = root.relative_to(REPO_ROOT)
+        entry = _mapping(corpus).cases[case]
+        assert entry.merge_only is merge_only
+        assert (entry.needs_merge_model is not None) is needs_merge_model
+        assert set(entry.measures) == measures
+        repo = tmp_path_factory.mktemp("craft-shortened")
+        shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
+        _git(repo, "init", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "base")
+        want = f"{rel.as_posix()}:{case}"
+        for prose in entry.measures:
+            _edit(repo, f"{rel.as_posix()}/{prose}")
+            _, on_push = _selected(repo, capsys)
+            assert (want in on_push) is (not merge_only), prose
+            _, on_merge = _selected(repo, capsys, "--tier", "merge")
+            assert want in on_merge, prose
