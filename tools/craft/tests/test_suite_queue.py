@@ -412,6 +412,13 @@ def _case_lock_dir_unwritable(tmp_path, env):
     }
 
 
+def _case_unopenable_lock_file(tmp_path, env):
+    lock = tmp_path / "lock"
+    lock.mkdir(mode=0o700)
+    (lock / "suite-queue.lock").touch(mode=0o000)
+    return ["run", "--job", str(_job(tmp_path, "j")), "--", "true"], env
+
+
 def _case_symlinked_lock_file(tmp_path, env):
     lock = tmp_path / "lock"
     lock.mkdir(mode=0o700)
@@ -431,6 +438,7 @@ REFUSALS = [
     (_case_invalid_wait_timeout, "invalid-timeout"),
     (_case_wait_job_dir_missing, "job-dir-missing"),
     (_case_lock_dir_unwritable, "lock-dir-unwritable"),
+    (_case_unopenable_lock_file, "lock-dir-unwritable"),
     (_case_symlinked_lock_file, "lock-dir-untrusted"),
 ]
 
