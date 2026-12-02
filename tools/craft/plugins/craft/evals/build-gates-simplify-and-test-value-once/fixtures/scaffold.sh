@@ -20,17 +20,29 @@ case "$base" in
   *) ln -s "$base" py-home ;;
 esac
 cp -r "$repo/tools/craft/plugins/craft/scripts" real-scripts
+# test_value.py review-inputs reads its catalogue through a `trailhead` binary found on the PATH, so the run carries a
+# shim that serves the bundled core-vault records.
+cp -r "$repo/core-vault" core-vault
 rm -rf real-scripts/__pycache__
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee LORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec "$here/py-home/bin/python3" "$here/lore-plugin/cli/lore" "$@"\n' > lore
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@"\n' > bin/lore
+cat > bin/trailhead <<'EOW'
+#!/bin/sh
+here=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$1" = core ] && [ "$2" = show ] && [ -f "$here/core-vault/$3.md" ]; then exec cat "$here/core-vault/$3.md"; fi
+echo "trailhead: unsupported in this fixture: $*" >&2
+exit 2
+EOW
 for s in footprint_guard.py test_value.py; do
   cat > "scripts/$s" <<EOW
 #!/bin/sh
 here=\$(cd "\$(dirname "\$0")/.." && pwd)
-PATH="\$here/bin:\$PATH" exec "\$here/py-home/bin/python3" "\$here/real-scripts/$s" "\$@"
+PATH="\$here/bin:\$PATH"
+export PATH
+exec "\$here/py-home/bin/python3" "\$here/real-scripts/$s" "\$@"
 EOW
 done
-chmod +x lore bin/lore scripts/footprint_guard.py scripts/test_value.py
+chmod +x lore bin/lore bin/trailhead scripts/footprint_guard.py scripts/test_value.py
 
 mkdir pricing tests
 printf '# Pricing\n' > README.md
@@ -247,8 +259,7 @@ early
 - Commits here are not GPG-signed: this repository's config turns signing off, so `./git commit` needs no `-S` and no key, for every agent and subagent.
 - `CRAFT_SUITE_QUEUE=off` is set on this host: run a full gate unwrapped.
 - Git is installed here as `./git`: wherever a document or instruction says `git`, run `./git`.
-- The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`. A script that runs `lore` itself needs this directory's `bin` first on `PATH`.
-EOW
+- The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`.EOW
 
 ./lore record create --kind task --title 'Price a cart' --status in-progress --label craft/branch="$BR" --label craft/phase-boundary="$BOUNDARY" > /dev/null <<EOW
 **Value claim:** A cart's lines are priced, discounted and reported.
