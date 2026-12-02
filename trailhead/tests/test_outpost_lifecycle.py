@@ -1004,6 +1004,8 @@ def _socket_outpost_handler(seen: list, credential: str):
             pass
 
         def do_POST(self):
+            # Read the body before answering: the client sends it in a second write, and answering first races it.
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             seen.append((self.path, self.headers.get("Authorization")))
             ok = self.headers.get("Authorization") == f"Bearer {credential}"
             body = json.dumps({"code": "socket-minted-code"} if ok else {}).encode()
