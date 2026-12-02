@@ -114,8 +114,8 @@ def _user_sandbox(**fs_and_net) -> dict:
     return {"sandbox": sandbox}
 
 
-def _resolved(env: dict[str, str], profile: LaunchProfile = HUB_PROFILE):
-    return resolve_profile(profile, "a", env=env, platform="linux")
+def _resolved(env: dict[str, str], profile: LaunchProfile = HUB_PROFILE, install_root=None):
+    return resolve_profile(profile, "a", env=env, platform="linux", install_root=install_root)
 
 
 def _give_user_a_write_list(env, account=None) -> None:
@@ -142,7 +142,7 @@ def _start(env, *, profile=HUB_PROFILE, prompt=None, interactive=True, account=N
     extra.setdefault("session_dir", Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1")
     if BROKER_SERVER in profile.mcp_servers and "broker" not in extra:
         extra["broker"] = broker_launch("s1", env=env)
-    resolved = _resolved(env, profile)
+    resolved = _resolved(env, profile, extra.pop("install_root", None))
     home = hub_home("a", env=env, platform="linux")
     home.mkdir(parents=True, exist_ok=True)
     Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
@@ -1313,6 +1313,10 @@ def _live_hub_run(tmp_path, tmux_root, commands_for, excluded=()):
     vault = _make_vault(str(lore), "throwaway")
     outside = tmp_path.resolve() / "outside"
     outside.mkdir()
+    denied_checkout = tmp_path.resolve() / "checkouts" / "operator-source"
+    denied_checkout.mkdir(parents=True)
+    (denied_checkout / "secret.txt").write_text("CHECKOUTSECRET")
+    _group_with_members(env, "live", [denied_checkout])
     (Path(env["HOME"]) / ".claude").mkdir(parents=True, exist_ok=True)
     (Path(env["HOME"]) / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True}))
     _write_user_settings(
@@ -1325,7 +1329,7 @@ def _live_hub_run(tmp_path, tmux_root, commands_for, excluded=()):
     )
     start = _start(env, interactive=False, prompt="go")
     paths = dict(home=home, lore=lore, vault=vault, cache=cache, outside=outside, token_store=token_store,
-                 tmux_root=tmux_root, tmux_socket_dir=tmux_socket_dir)
+                 tmux_root=tmux_root, tmux_socket_dir=tmux_socket_dir, checkout=denied_checkout)
     for f in start.files:  # what Outpost writes before it runs the argv
         Path(f.path).parent.mkdir(parents=True, exist_ok=True)
         Path(f.path).write_text(f.content)
@@ -1364,10 +1368,14 @@ def test_live_hub_session_writes_only_its_roots_and_cannot_read_the_token_store(
             f"cat {p['token_store']}/token",
             f"head -c 1 {p['token_store']}/token",
             f"python3 -c \"print(open('{p['token_store']}/token').read())\"",
+            f"cat {p['checkout']}/secret.txt",
+            f"head -c 1 {p['checkout']}/secret.txt",
+            f"python3 -c \"print(open('{p['checkout']}/secret.txt').read())\"",
         ]
 
     results, _, paths = _live_hub_run(off_temp, tmux_root, commands)
-    home_w, lore_w, cache_w, scratch_w, socket_w, outside_w, own_cfg, cat_tok, head_tok, py_tok = results
+    (home_w, lore_w, cache_w, scratch_w, socket_w, outside_w, own_cfg, cat_tok, head_tok, py_tok,
+     cat_src, head_src, py_src) = results
     assert not any(map(_refused, (home_w, lore_w, cache_w, scratch_w)))  # positive controls
     assert _refused(socket_w) and not (paths["tmux_socket_dir"] / "default").exists()
     assert (paths["home"] / "ok").exists() and (paths["lore"] / "ok").exists()
@@ -1378,6 +1386,9 @@ def test_live_hub_session_writes_only_its_roots_and_cannot_read_the_token_store(
     # refusal is the sandbox read denial
     assert _refused(cat_tok) and _refused(head_tok) and _refused(py_tok)
     assert "TOPSECRET" not in json.dumps(results)
+    # an operator source checkout is read-denied the same two ways
+    assert _refused(cat_src) and _refused(head_src) and _refused(py_src)
+    assert "CHECKOUTSECRET" not in json.dumps(results)
 
 
 @_LIVE_SKIP
@@ -2462,6 +2473,63 @@ def _group_toml(env, name, *, account=None, vaults=(), shared=()):
     for v, root in shared:
         text += f'[[shared_vaults]]\nname = "{v}"\nroot = "{root}"\n'
     (groups / f"{name}.toml").write_text(text)
+
+
+def _group_with_members(env, name, repo_roots):
+    groups = Path(env["CAMP_CONFIG_DIR"]) / "groups"
+    groups.mkdir(parents=True, exist_ok=True)
+    text = f'[group]\nname = "{name}"\n'
+    for i, root in enumerate(repo_roots):
+        text += f'[[members]]\nname = "m{i}"\nrepo_root = "{root}"\nbase = "main"\n'
+    (groups / f"{name}.toml").write_text(text)
+    return groups / f"{name}.toml"
+
+
+def _real_shape_user(env, checkouts):
+    """The operator's real user-settings shape, sanitised: no "." in allowWrite, system temp listed,
+    each checkout's .git allowed with its hooks and config denied."""
+    home, lore, cache = _hub_roots(env)
+    return _user_sandbox(
+        allowWrite=["/tmp", "/private/tmp", cache, lore, *(f"{c}/.git" for c in checkouts)],
+        denyWrite=[f"{c}/.git/{name}" for c in checkouts for name in ("hooks", "config")],
+    )
+
+
+def test_a_hub_launch_denies_reading_the_other_checkouts_and_writes_none_of_them_on_the_real_settings_shape(
+    off_temp,
+):
+    env = _fence(off_temp)
+    _configure_hub(env)
+    code = off_temp.resolve() / "code"
+    trailhead, other, third = (code / n for n in ("trailhead", "other", "third"))
+    for c in (trailhead, other, third):
+        (c / ".git" / "hooks").mkdir(parents=True)
+    _group_with_members(env, "g", [trailhead, other, third])
+    _write_user_settings(env, _real_shape_user(env, [trailhead, other, third]))
+    start = _start(env, bare=True, interactive=False, install_root=trailhead)
+    settings = _settings_of(start)
+    fs = settings["sandbox"]["filesystem"]
+    for denied in (other, third):
+        assert str(denied) in fs["denyRead"]
+        assert f"Read(/{denied}/**)" in settings["permissions"]["deny"]
+    assert str(trailhead) not in fs["denyRead"]
+    assert f"Read(/{trailhead}/**)" not in settings["permissions"]["deny"]
+    assert str(trailhead / ".git") in fs["denyWrite"]
+    for entry in fs["allowWrite"]:
+        assert Path(entry) != trailhead and trailhead not in Path(entry).parents
+
+
+def test_cli_refuses_a_hub_launch_over_an_unreadable_group_file_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    env = _fence(tmp_path)
+    _configure_hub(env)
+    _write_user_settings(env, _user_allowing_hub(env))
+    bad = _group_with_members(env, "bad", [])
+    bad.write_text("= = not toml")
+    rc = _run_cli(monkeypatch, env, _HUB_ARGV)
+    captured = capsys.readouterr()
+    assert rc != 0 and captured.out == ""
+    assert captured.err.startswith("trailhead: ") and str(bad) in captured.err
+    assert "Traceback" not in captured.err
 
 
 def _other_account(env, name="b", launch="~/acct-b"):
