@@ -94,10 +94,13 @@ would have guarded**. A decision that is not about found work keeps the route it
 ### An urgent follow-up entry would be dropped or moved out
 
 A follow-up entry is **urgent** when it is a security finding, shows that an earlier slice shipped
-something broken, or blocks a remaining criterion from being built properly. **Before dropping an
-urgent entry, or moving it out of the spec's loop (a drop whose reason names a `task/<id>`), the
-session asks.** The question is put before any further drop of that pass is written, and no drop is
-written until the operator's answer arrives.
+something broken, or blocks a remaining criterion from being built properly. For slice ordering a
+security finding is urgent only when it is rated medium or above, or has no recorded severity (the
+listing's `security-urgent:` line); for this trigger it is urgent at any severity, so a security
+entry that does not jump the slice order is still never dropped or moved out without the question.
+**Before dropping an urgent entry, or moving it out of the spec's loop (a drop whose reason names a
+`task/<id>`), the session asks.** The question is put before any further drop of that pass is
+written, and no drop is written until the operator's answer arrives.
 
 The fixes this trigger offers, in the order the session judges them, are these. A move applies once
 per task the searches find; the other three always apply, so every one of them is in the question,

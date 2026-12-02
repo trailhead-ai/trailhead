@@ -2312,18 +2312,25 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py decide --session build < decision.js
 ```
 
 The document is `{"decision", "parent", "spec", "finding": {"title", "what", "where", "found",
-"security"}, "reason"}`, where `decision` is one of the five names in the table, `parent` and `spec`
-are `task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line`
-where a line is known; a follow-up entry stores the bare path and the decision log keeps the line),
-and `reason` says why. Set `security` to true for a security finding and give its `path:line` in
+"security", "severity", "category"},
+"reason"}`, where `decision` is one of the five names in the table, `parent` and `spec` are
+`task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line` where
+a line is known; a follow-up entry stores the bare path and the decision log keeps the line), and
+`reason` says why. Set `security` to true for a security finding and give its `path:line` in
 `where`: the script then records the location only, never the finding's detail. Leave `what` and
 `found` out of that document and give a security finding a generic `title` and `reason` too (the
-script replaces them anyway), so a quoted credential or exploit string never reaches a command.
-Write the document with a file-write tool to a temporary file outside the repository, never with a
-shell heredoc or `echo`. A `folded` or `dropped` decision writes nothing beyond the log; make the
-fix only after the script exits 0. A retry after an error sends the same document again; the script
-returns an earlier `written` result instead of writing twice, and runs the write again after a
-`failed` one.
+script replaces them anyway), so a quoted credential or exploit string never reaches a command. For
+a security finding, give the security auditor's severity, lowercased, as `severity` and its category
+as `category`; a security finding with no reviewer severity leaves both out, and a category outside
+the auditor's list is sent as `other`. Neither goes on a finding with `security` false. If the
+script refuses the severity with `reason-code: malformed-input`, send the document again without it:
+the entry is then written unrated and stays urgent. If it refuses the category the same way, send
+the document again with category `other` (and without severity if that is refused too), so the
+deferral still lands and the entry stays urgent. Write the document with a file-write tool to a
+temporary file outside the repository, never with a shell heredoc or `echo`. A `folded` or `dropped`
+decision writes nothing beyond the log; make the fix only after the script exits 0. A retry after an
+error sends the same document again; the script returns an earlier `written` result instead of
+writing twice, and runs the write again after a `failed` one.
 
 Exit codes: `0` done, the result line is printed. `1` the input was refused; the `reason-code:` line
 on stderr says why (`reason-code: no-spec` when the parent has no spec link, `reason-code:

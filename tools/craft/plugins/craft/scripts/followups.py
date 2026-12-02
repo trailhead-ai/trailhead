@@ -35,13 +35,16 @@ Public API:
     excise_section(body) -> str            the body without the section
     has_section(body) -> bool              whether the section heading is present
     section_is_last(body) -> bool          whether only blank lines follow the section
-    compose_entry(id, title, what, where, found) -> str
+    compose_entry(id, title, what, where, found, severity=None, category=None) -> str
                                            one `status: open` entry in the grammar
                                            above, the only place it is written;
                                            raises FollowupsError when parsing
                                            the result would not read back the
                                            same fields (a line break in a field,
-                                           an empty field, a bad id or path)
+                                           an empty field, a bad id or path, a
+                                           verdict reason that renders blank); severity and category are
+                                           written as their own lines only when
+                                           given
     append_entry(body, entry_text) -> str  the body with the entry added: the
                                            section is created at the end when
                                            absent, otherwise the entry lands
@@ -98,6 +101,7 @@ _WHERE_RE = re.compile(r"^`[^`]*`(?:, `[^`]*`)*$")
 _REQUIRED_FIELDS = ("status", "what", "where", "found")
 _ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from", "verdict", "severity", "category")
 SEVERITIES = ("critical", "high", "medium", "low", "informational")
+URGENT_SEVERITIES = ("critical", "high", "medium")
 CATEGORIES = (
     "authentication", "authorization", "injection", "secrets",
     "data exposure", "integrity", "availability", "other",
@@ -108,6 +112,18 @@ _VERDICT_FORMS = (
 _REASON_MAX = 500
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _CONTROL_UNICODE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
+_BLANK_RENDERING = frozenset(
+    {0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x17B5}
+    | set(range(0x180B, 0x1810))
+    | set(range(0xFE00, 0xFE10))
+    | set(range(0xE0100, 0xE01F0))
+)
+
+
+def _is_blank_rendering(ch: str) -> bool:
+    return ord(ch) in _BLANK_RENDERING or (ch != " " and unicodedata.category(ch) == "Zs")
+
+
 _MERGE_TARGET_RE = re.compile(r"^F[1-9][0-9]*$")
 
 
@@ -211,6 +227,13 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
 
 
 def _check_reason(reason: str, entry_id: str) -> None:
+    blank = next((ch for ch in reason if _is_blank_rendering(ch)), None)
+    if blank is not None:
+        raise FollowupsError(
+            f"entry {entry_id}: a verdict reason must not hold a character that renders blank "
+            f"(U+{ord(blank):04X}); use plain spaces and visible characters",
+            MALFORMED_ENTRY,
+        )
     if (
         len(reason.strip()) > _REASON_MAX
         or _CONTROL_RE.search(reason)
@@ -357,27 +380,39 @@ def parse_followups(body: str) -> list[Entry]:
 
 
 def compose_entry(
-    entry_id: str, title: str, what: str, where: Sequence[str], found: str
+    entry_id: str,
+    title: str,
+    what: str,
+    where: Sequence[str],
+    found: str,
+    severity: str | None = None,
+    category: str | None = None,
 ) -> str:
     """One `status: open` entry in the section grammar, no trailing newline.
 
     The text is parsed back before it is returned; any input the parser would
     read differently (or reject) raises FollowupsError instead of producing
     an entry that is not the one asked for."""
-    text = "\n".join(
-        [
-            f"- **{entry_id}.** {title}",
-            "  - status: open",
-            f"  - what: {what}",
-            "  - where: " + ", ".join(f"`{w}`" for w in where),
-            f"  - found: {found}",
-        ]
-    )
-    expected = (entry_id, title, what, tuple(where), found)
+    lines = [
+        f"- **{entry_id}.** {title}",
+        "  - status: open",
+        f"  - what: {what}",
+        "  - where: " + ", ".join(f"`{w}`" for w in where),
+        f"  - found: {found}",
+    ]
+    if severity is not None:
+        lines.append(f"  - severity: {severity}")
+    if category is not None:
+        lines.append(f"  - category: {category}")
+    text = "\n".join(lines)
+    expected = (entry_id, title, what, tuple(where), found, severity, category)
     parsed = parse_followups(f"{HEADING}\n\n{text}\n")
     if (
         len(parsed) != 1
-        or (parsed[0].id, parsed[0].title, parsed[0].what, parsed[0].where, parsed[0].found)
+        or (
+            parsed[0].id, parsed[0].title, parsed[0].what, parsed[0].where, parsed[0].found,
+            parsed[0].severity, parsed[0].category,
+        )
         != expected
     ):
         raise FollowupsError(
