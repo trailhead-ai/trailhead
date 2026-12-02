@@ -289,6 +289,7 @@ def test_a_credential_outside_a_session_dir_files_its_failure_under_unknown(tmp_
     odd.mkdir()
     f = odd / "broker-client.json"
     f.write_text(json.dumps({"client_id": CLIENT_ID, "client_secret": SECRET}))
+    f.chmod(0o600)
     rc, out, _ = _run(monkeypatch, capsys, env, f)
     assert rc != 0 and out == ""
     assert "http-401" in _failure_file(env, "unknown").read_text()

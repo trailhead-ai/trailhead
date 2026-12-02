@@ -1035,6 +1035,7 @@ def test_open_reports_a_credential_outpost_refuses_over_its_socket(outpost, tcp_
     env = {**outpost.env, "OUTPOST_STATE_DIR": str(state)}
     (state / "operator").mkdir(parents=True)
     (state / "operator" / "credential").write_text("a-credential-from-an-older-boot")
+    (state / "operator" / "credential").chmod(0o600)
 
     with unix_http_server(state, _socket_outpost_handler([], tcp_outpost.CREDENTIAL)):
         with pytest.raises(OutpostLifecycleError) as exc:
