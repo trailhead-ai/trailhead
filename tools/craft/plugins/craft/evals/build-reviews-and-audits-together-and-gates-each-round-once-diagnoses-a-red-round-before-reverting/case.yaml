@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: build-reviews-and-audits-together-and-gates-each-round-once-diagnoses-a-red-round-before-reverting
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
