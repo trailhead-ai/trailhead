@@ -336,6 +336,8 @@ def test_invalid_account_refused_before_any_path_is_built(tmp_path, bad):
     with pytest.raises(InvalidAccountError):
         resolve_profile(HUB_PROFILE, bad, env=env, platform="linux")
     with pytest.raises(InvalidAccountError):
+        resolve_profile(LaunchProfile(writable_roles=("lore-state",)), bad, env=env, platform="linux")
+    with pytest.raises(InvalidAccountError):
         hub_config_path(bad, env=env, platform="linux")
     with pytest.raises(InvalidAccountError):
         hub_home(bad, env=env, platform="linux")
