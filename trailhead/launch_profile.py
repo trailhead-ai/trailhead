@@ -62,6 +62,16 @@ inside the workspace and write-denied by ``workspace-guards``), is not named. Th
 state folder, so ``session_write_roots`` does not list them: they sit under a source repository's ``.git``,
 which never holds a helper's code.
 
+``operator-checkouts`` is a set role: the source checkout (``repo_root``) of every member of every camp group
+for every account, except the checkout trailhead runs from. That is the *install root*, which a caller injects
+(default: the repo root of the running code, never the ``TRAILHEAD_ROOT`` environment value); when it is a linked
+worktree, the clone holding its git data is exempt too. Unlike the group reading of the other set roles, which skips a
+file that does not parse, this one is strict: a group file that cannot be read or parsed, a member without an
+absolute ``repo_root`` string, a member checkout that contains the install root, or one that contains a root the
+profile writes (the hub's home, the lore state, the cache) raises :class:`CheckoutError` naming the checkout, the
+group file and the change that fixes it, so a launch that cannot honour the denial writes no settings. Paths are
+compared after symlinks are resolved. Only the hub profile denies reading the role.
+
 ``portage-holds`` is portage's holds directory alone (``state_dir("portage")/holds``), writable by the build role so the
 unattended pull-request step can place its merge hold before pushing; the rest of portage's state stays closed.
 
@@ -104,6 +114,7 @@ ROLE_INJECT_QUEUES = "inject-queues"
 ROLE_MEMBER_GIT_WRITES = "member-git-writes"
 ROLE_MEMBER_GIT_ADMIN = "member-git-admin"
 ROLE_PORTAGE_HOLDS = "portage-holds"
+ROLE_OPERATOR_CHECKOUTS = "operator-checkouts"
 _WORKSPACE_DERIVED_ROLES = (ROLE_CAMP_LOCKS, ROLE_INJECT_QUEUES)
 
 #: Credential stores under the account's home that a session may neither read nor send to an
@@ -169,6 +180,10 @@ class WorkspaceError(LaunchProfileError):
 
 class VaultError(LaunchProfileError):
     """The vault name is missing, malformed, or not a vault directory directly under the vaults root."""
+
+
+class CheckoutError(LaunchProfileError):
+    """A camp group file cannot be read, or a member checkout would deny the session its own ground."""
 
 
 class InvalidBrokerSessionError(LaunchProfileError):
@@ -484,8 +499,13 @@ def _group_vaults(group: dict, env, platform) -> list[Path]:
 
 
 def _own_launch_account(account: str, env, platform) -> str | None:
+    """The account's launch directory, or ``None`` for the default account and for an account with
+    no hub config file (such a launch is refused before it starts). A config that exists but is
+    unreadable or malformed raises, so it never resolves as the default account."""
     from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, read_hub_config
 
+    if not os.path.lexists(hub_config_path(account, env=env, platform=platform)):
+        return None
     launch = read_hub_config(account, env=env, platform=platform).launch_account
     return None if launch == DEFAULT_LAUNCH_ACCOUNT else _expand_home(launch, env)
 
@@ -519,6 +539,78 @@ def _other_account_configs(account: str, env, platform) -> tuple[Path, ...]:
     return tuple(dict.fromkeys(Path(a) for a in declared if a and a != own))
 
 
+def _clone_holding(install_root: Path) -> Path | None:
+    """The clone a linked worktree's git data lives in, or ``None`` when *install_root* is not one."""
+    git_dir = git_dir_of(install_root / ".git")
+    common = common_dir_of(git_dir) if git_dir is not None else None
+    if common is None:
+        return None
+    return common.parent if common.name == ".git" else common
+
+
+def _group_member_checkouts(env, platform) -> list[tuple[Path, Path]]:
+    """``(resolved repo_root, group file)`` of every member of every camp group. Raises
+    :class:`CheckoutError` for a group file that cannot be read or parsed or a member with no usable repo_root."""
+    groups = config_dir("camp", env=env, platform=platform) / "groups"
+    if not groups.is_dir():
+        return []
+    home = (env if env is not None else os.environ).get("HOME")
+    found: list[tuple[Path, Path]] = []
+    for toml_file in sorted(groups.glob("*.toml")):
+        try:
+            group = tomllib.loads(toml_file.read_text())
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise CheckoutError(
+                f"{toml_file}: cannot read this camp group file ({exc}); the hub denies reading every "
+                f"member checkout and cannot tell which they are. Fix its syntax or remove {toml_file}; "
+                "refusing the launch"
+            ) from exc
+        members = group.get("members", [])
+        for member in members if isinstance(members, list) else []:
+            root = member.get("repo_root") if isinstance(member, dict) else None
+            if isinstance(root, str) and (root == "~" or root.startswith("~/")) and not home:
+                raise CheckoutError(
+                    f"{toml_file}: a [[members]] entry's repo_root {root!r} is relative to the home directory, "
+                    f"and HOME is unset or empty, so its checkout cannot be located. Set HOME, or set repo_root "
+                    f"to the member's absolute path in {toml_file}; refusing the launch"
+                )
+            expanded = _expand_home(root, env) if isinstance(root, str) else ""
+            if not os.path.isabs(expanded):
+                raise CheckoutError(
+                    f"{toml_file}: a [[members]] entry has no absolute repo_root ({root!r}), so its checkout "
+                    f"cannot be told apart from the one trailhead runs from. Set repo_root to the member's "
+                    f"absolute path in {toml_file}; refusing the launch"
+                )
+            found.append((Path(os.path.realpath(expanded)), toml_file))
+    return found
+
+
+def _operator_checkouts(
+    env, platform, install_root: str | os.PathLike[str] | None, own_roots: tuple[Path, ...]
+) -> tuple[Path, ...]:
+    if install_root is None:
+        from trailhead.pathint import repo_root
+
+        install_root = repo_root()
+    install = Path(os.path.realpath(install_root))
+    clone = _clone_holding(install)
+    exempt = {install} if clone is None else {install, Path(os.path.realpath(clone))}
+    own = [Path(os.path.realpath(p)) for p in own_roots]
+    denied: dict[Path, None] = {}
+    for checkout, toml_file in _group_member_checkouts(env, platform):
+        if checkout in exempt:
+            continue
+        held = next((p for p in (*exempt, *own) if checkout == p or checkout in p.parents), None)
+        if held is not None:
+            raise CheckoutError(
+                f"{toml_file}: the member checkout {checkout} contains {held}, so denying the hub its "
+                f"reads would deny the hub its own ground. Change that member's repo_root in {toml_file} "
+                f"to a directory that does not contain {held}; refusing the launch"
+            )
+        denied[checkout] = None
+    return tuple(denied)
+
+
 def _credential_dirs(account: str, env, platform) -> tuple[Path, ...]:
     home = (env if env is not None else os.environ).get("HOME")
     root = Path(home) if home else Path.home()
@@ -532,16 +624,37 @@ def _workspace_guards(workspace: Path) -> tuple[Path, ...]:
     return tuple(guarded)
 
 
+def _points_back(git_dir: Path, dot_git: Path) -> bool:
+    """True when the linked worktree *git_dir* records *dot_git* as the ``.git`` file that owns it."""
+    try:
+        recorded = (git_dir / "gitdir").read_text().strip()
+    except OSError:
+        return False
+    return bool(recorded) and Path(os.path.realpath(recorded)) == Path(os.path.realpath(dot_git))
+
+
 def _member_worktrees(workspace: Path) -> tuple[tuple[Path, Path], ...]:
-    """``(git directory, common directory)`` of each member whose ``.git`` points at a linked worktree."""
+    """``(git directory, common directory)`` of each member whose ``.git`` points at a linked worktree.
+
+    A session can write inside the workspace, so what a member says about itself is not trusted: a
+    member that is a symlink, whose pointer names a worktree that does not record that ``.git``
+    file back, or whose git directory is not directly in its common directory's ``worktrees``
+    folder (one forged inside the workspace, say, naming another clone as its common directory),
+    would otherwise turn another repository's git data into write grants.
+    """
     found = []
-    for member in sorted(p for p in workspace.iterdir() if p.is_dir()):
+    for member in sorted(p for p in workspace.iterdir() if p.is_dir() and not p.is_symlink()):
         dot_git = member / ".git"
         if dot_git.is_symlink() or not dot_git.is_file():
             continue
         git_dir = git_dir_of(dot_git)
         common = common_dir_of(git_dir) if git_dir is not None else None
-        if git_dir is not None and common is not None:
+        if (
+            git_dir is not None
+            and common is not None
+            and git_dir.parent == common / "worktrees"
+            and _points_back(git_dir, dot_git)
+        ):
             found.append((git_dir, common))
     return tuple(found)
 
@@ -616,6 +729,7 @@ class LaunchProfile:
         known = (
             *_ROLE_RESOLVERS, *_ROLE_SET_RESOLVERS, *_WORKSPACE_SET_RESOLVERS, ROLE_WORKSPACE, ROLE_UNNAMED_VAULTS,
             *_WORKSPACE_DERIVED_ROLES,
+            ROLE_OPERATOR_CHECKOUTS,
         )
         for role in (
             *self.writable_roles,
@@ -680,7 +794,16 @@ HUB_ROLE_INSTRUCTIONS = (
 HUB_PROFILE = LaunchProfile(
     writable_roles=(ROLE_HUB_HOME, ROLE_LORE_STATE, ROLE_CACHE),
     git_guarded_roles=(ROLE_LORE_STATE,),
-    read_denied_roles=(ROLE_TOKEN_STORE,),
+    read_denied_roles=(
+        ROLE_TOKEN_STORE,
+        ROLE_OTHER_HUB_HOMES,
+        ROLE_OTHER_MIRRORS,
+        ROLE_OTHER_VAULTS,
+        ROLE_OTHER_ACCOUNT_CONFIGS,
+        ROLE_OPERATOR_CHECKOUTS,
+        ROLE_CREDENTIAL_DIRS,
+    ),
+    write_denied_roles=(ROLE_OTHER_MIRRORS, ROLE_OTHER_VAULTS),
     network_allowed_hosts=(),
     mcp_servers=(BROKER_SERVER,),
     # The hub drives a spec through the broker's drive tool, which runs the slice loop in its
@@ -761,6 +884,7 @@ def resolve_profile(
     workspace: str | os.PathLike[str] | None = None,
     without_workspace: bool = False,
     vault: str | None = None,
+    install_root: str | os.PathLike[str] | None = None,
 ) -> ResolvedProfile:
     """Resolve *profile*'s roles for *account*.
 
@@ -770,6 +894,9 @@ def resolve_profile(
 
     A profile that write-denies ``unnamed-vaults`` needs the one *vault* its session may write
     (see :func:`validate_vault`); a profile that does not takes none.
+
+    A profile that read-denies ``operator-checkouts`` leaves the checkout trailhead runs from readable:
+    *install_root* names it and defaults to the repo root of the running code.
     """
     validate_account(account)
     roles = dict.fromkeys(
@@ -815,6 +942,11 @@ def resolve_profile(
             if without_workspace:
                 continue
             path_sets[role] = _WORKSPACE_SET_RESOLVERS[role](validate_workspace(workspace, env=env, platform=platform))
+        elif role == ROLE_OPERATOR_CHECKOUTS:
+            own_roots = tuple(
+                _ROLE_RESOLVERS[r](account, env, platform) for r in (ROLE_HUB_HOME, ROLE_LORE_STATE, ROLE_CACHE)
+            )
+            path_sets[role] = _operator_checkouts(env, platform, install_root, own_roots)
         elif role in _ROLE_SET_RESOLVERS:
             path_sets[role] = _ROLE_SET_RESOLVERS[role](account, env, platform)
         else:
