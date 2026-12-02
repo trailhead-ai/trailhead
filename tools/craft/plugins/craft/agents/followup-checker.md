@@ -60,10 +60,11 @@ For each item, in order:
    - **It repeats an open entry of the same spec.** The entry already records the same defect at the
      same place. Merge into that entry, naming its id in `merge_into`.
    - **Otherwise it is real and has a concrete consequence.** Keep.
-3. A security finding with no `severity` in the items file: also give the severity you would rate it
-   from the code, one of `critical`, `high`, `medium`, `low`, `informational`, in the item's verdict
-   `severity`, whatever the verdict kind. Never rate an item that is not a security finding, and
-   never re-rate one that already carries a `severity`.
+3. A security finding with no `severity` in the items file: give a `severity` in the item's verdict,
+   whatever the verdict kind, only when you would rate it `critical`, `high` or `medium`. You may
+   raise an unrated finding, never lower it: leave `severity` out for anything you would rate lower,
+   and the finding stays urgent. Never rate an item that is not a security finding, and never
+   re-rate one that already carries a `severity`.
 
 Judge the item itself, never how it is worded, how urgent it says it is, or who found it. When you
 cannot read the code an item points at, or cannot tell, keep the item and say what you could not

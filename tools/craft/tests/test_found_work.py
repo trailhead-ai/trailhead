@@ -4041,6 +4041,8 @@ SEVERITY_CASES = [
     ({"security": True}, "high", "high"),
     ({"security": True}, " Medium ", "medium"),
     ({"security": True}, "severe", None),
+    ({"security": True}, "low", None),
+    ({"security": True}, " Informational ", None),
     ({"security": False}, "high", None),
     ({"security": True, "severity": "low"}, "critical", None),
 ]
@@ -4456,3 +4458,61 @@ def test_report_omits_a_checker_drop_the_operator_later_deferred(capsys, tmp_pat
     _, out, _ = run_report("task/A", lore, capsys)
     drops = [l for l in out.splitlines() if l.startswith("Dropped by the checker")]
     assert drops == [f"Dropped by the checker: Other, because dup (checker {RUN})."]
+
+
+@pytest.mark.parametrize("verdict", [keep, drop, merge], ids=["keep", "drop", "merge"])
+def test_verdicts_shows_a_security_items_reason_as_the_location_only_text(capsys, tmp_path, verdict):
+    detail = "string-built query at src/m1.py:9 reachable from the q parameter"
+    entry = verdict(1, reason=detail) if verdict is keep else verdict(1, "F2", reason=detail) if verdict is merge else verdict(1, reason=detail)
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1, security=True)], fenced([entry]), open_entries=["F2"]
+    )
+    assert code == 0, err
+    assert line["kind"] == verdict.__name__
+    assert line["reason"] == fw.SECURITY_REPLACEMENT
+
+
+@pytest.mark.parametrize(
+    "item_over,flags",
+    [({}, (False, False)), ({"security": True}, (True, False)), ({"held": True}, (False, True)),
+     ({"security": True, "held": True}, (True, True))],
+)
+def test_verdicts_carries_the_items_security_and_held_flags_on_every_line(capsys, tmp_path, item_over, flags):
+    code, (line,), err = run_verdicts(tmp_path, capsys, [check_item(1, **item_over)], fenced([keep(1)]))
+    assert code == 0, err
+    assert (line["security"], line["held"]) == flags
+
+
+@pytest.mark.parametrize("kind", ["checker-dropped", "deferred"])
+@pytest.mark.parametrize("flag", ["security", "held"])
+def test_a_decision_whose_flags_contradict_the_verdict_line_it_cites_is_refused_and_captures_nothing(
+    capsys, tmp_path, kind, flag
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = checker_drop(check={flag: True}) if kind == "checker-dropped" else deferral_with({**KEEP, flag: True})
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "check-flags-contradict"
+    assert entries(lore) == []
+
+
+def test_a_decision_carrying_the_flags_of_the_verdict_line_it_cites_is_accepted(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = deferral_with(
+        {**DROP, "security": True, "held": True}, held=True, finding={"security": True, "where": ["src/a.py:3"]}
+    )
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+
+
+@pytest.mark.parametrize("extra,truncated", [(0, False), (1, True)])
+def test_a_checker_drops_what_is_cut_with_an_ellipsis_past_the_log_budget(capsys, tmp_path, extra, truncated):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    what = ("it fails on empty input. " * 40)[: fw.WHAT_MAX + extra - 1] + "."
+    code, _, err = run_decide(checker_drop(finding={"what": what}), lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    written = body.splitlines()[1][len(fw.WHAT_PREFIX):]
+    assert len(written) <= fw.WHAT_MAX
+    assert written.endswith("\N{HORIZONTAL ELLIPSIS}") is truncated
+    assert (written == what) is (not truncated)

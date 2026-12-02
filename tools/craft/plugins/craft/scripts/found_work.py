@@ -39,7 +39,12 @@ The check object (required on `deferred`, `separate` and `brainstorm`, refused `
     {"verdict": "merge", "reason": "<why>", "merge_into": "F<n>", "run": "chk-<8 hex>"}   (`checker-dropped` only)
     {"verdict": "kept by operator"}                       (or with the "run" and "reason" of the checker's drop it overruled)
     {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`)
-`run` is the `run_id` `verdicts` printed. The check rides the log's `why:` as a prefix, joined to the session's own
+`run` is the `run_id` `verdicts` printed. `check-required` is a guardrail against a forgotten check, not proof of one: a
+run id is the session's own claim, and nothing here confirms the checker ran or that the verdict is the one it returned.
+A verdict object may also carry the `security` and `held` flags of the verdict line it copies; `decide` refuses
+`check-flags-contradict` a decision that leaves `finding.security` or `held` false where that line sets it, so an item
+the verdict line marks held or security cannot be dropped or written as if it were not. A check that carries neither flag
+is not cross-checked. The check rides the log's `why:` as a prefix, joined to the session's own
 reason by "; " (the six-field line never gains a " | "): `check: keep <run>` (`check: keep <run>: <reason>` when the checker gave one), `check: drop <run>: <reason>`,
 `check: unchecked <code>`, `check: kept by operator`. A "; " inside a checker reason is written ", " on the log line, so the report can split the checker's reason from the session's; a drop's reason that would overflow the parser's 500-character limit once its `checker <run>: ` label is added is cut with an ellipsis. A `deferred` decision writes the matching verdict line on the entry
 it creates (`verdict: keep`, `verdict: drop: checker <run>: <reason>`, `verdict: kept by operator`; none for unchecked);
@@ -269,7 +274,7 @@ parser's own code, or `lookup-failed`) and nothing on stdout; unusable arguments
 exit 1.
 
 `verdicts` turns the follow-up checker's reply into one normalized verdict per item. `--items` is a JSON array of
-`{"id", "title", "what", "where", "found", "security", "severity"?, "category"?}` (ids distinct, `^[A-Za-z0-9._-]+$`;
+`{"id", "title", "what", "where", "found", "security", "held"?, "severity"?, "category"?}` (ids distinct, `^[A-Za-z0-9._-]+$`;
 an empty array is refused `no-items`, an unreadable file or repeated id `malformed-input`, both exit 1);
 `--open-entries` is a JSON array of `{"id": "F<n>", ...}`, the spec's open entries (may be empty). stdin is the
 reply: exactly one fenced ```json block holding `{"verdicts": [{"id", "verdict": "keep"|"drop"|"merge", "reason",
@@ -279,12 +284,19 @@ It mints a run id `chk-<8 hex>`, captures one candidate `found-work-check: run: 
 line each, with these keys always present:
 
     {"id": <item id>, "kind": "keep"|"drop"|"merge"|"unchecked", "reason": <text|null>, "reason_code": <code|null>,
-     "merge_into": <"F<n>"|null>, "severity": <one of followups.SEVERITIES|null>, "run_id": "chk-<8 hex>"}
+     "merge_into": <"F<n>"|null>, "severity": <critical|high|medium|null>, "run_id": "chk-<8 hex>",
+     "security": <bool>, "held": <bool>}
+
+`security` and `held` are the item's own flags from the items file. A security item's `reason` is printed as
+`SECURITY_REPLACEMENT` (the location-only text `decide` gives such a finding), so the checker's detail never reaches the
+operator, a log line or an entry.
 
 `reason` is checked with `followups.check_reason` as received (a control or blank-rendering character, a line
 break or over 500 characters fails), then scrubbed and neutralized; `null` for a keep without one and for an
 unchecked item. `severity` is the checker's rating, carried only for an item with `security: true` and no recorded
-severity and only inside the closed set; otherwise `null`. `merge_into` is set for a merge only. An item with no
+severity and only when it is one of `followups.URGENT_SEVERITIES`: the checker can raise an unrated security finding's
+severity but never lower it, so a `low` or `informational` rating is dropped and the finding stays unrated and urgent.
+Otherwise `null`. `merge_into` is set for a merge only. An item with no
 verdict, two verdicts, an unrecognised kind, a bad reason or a bad merge target is `unchecked` with `reason_code`
 one of `UNCHECKED_CODES` (no-verdict, duplicate-verdict, unreadable-verdict, bad-reason, bad-merge-target); a reply
 that is empty, has no json block, has more than one, or is not `{"verdicts": [...]}` makes every item unchecked
@@ -368,6 +380,7 @@ REASON_CODES = frozenset(
         "drop-needs-operator",
         "drop-check-needs-held",
         "check-required",
+        "check-flags-contradict",
         "confirmed-drop-names-several-entries",
         "no-items",
     }
@@ -403,6 +416,7 @@ NO_DECISIONS_LINES = {name: f"The {name} made no decisions about found work." fo
 NO_DECISIONS_LINE = NO_DECISIONS_LINES["build"]
 NOWHERE_PREFIX = "nowhere:"
 WHAT_PREFIX = "what: "
+WHAT_MAX = 500
 CONFIRMED_NOTE = " (operator confirmed)"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
@@ -778,6 +792,8 @@ class _Check:
     reason: str = ""
     merge_into: str | None = None
     code: str | None = None
+    security: bool = False
+    held: bool = False
 
 
 def _optional_str(raw: dict, name: str) -> str | None:
@@ -816,8 +832,13 @@ def _parse_check(raw, kind: str) -> _Check | None:
         return _Check("unchecked", code=code)
     verdict = raw.get("verdict")
     allowed = ("drop", "merge") if kind == CHECKER_DROPPED else ("keep", "drop", "kept by operator")
-    if set(raw) - {"verdict", "reason", "merge_into", "run"} or verdict not in allowed:
+    if set(raw) - {"verdict", "reason", "merge_into", "run", "security", "held"} or verdict not in allowed:
         raise Refusal(f"check.verdict must be one of {', '.join(allowed)}", "malformed-input")
+    flags = {}
+    for name in ("security", "held"):
+        flags[name] = raw.get(name, False)
+        if not isinstance(flags[name], bool):
+            raise Refusal(f"check.{name} must be a boolean", "malformed-input")
     reason, merge_into, run = (_optional_str(raw, n) for n in ("reason", "merge_into", "run"))
     if verdict == "kept by operator":
         if merge_into is not None or (reason is None) != (run is None):
@@ -830,16 +851,16 @@ def _parse_check(raw, kind: str) -> _Check | None:
         if not _RUN_RE.fullmatch(run) or followups.reason_is_blank(reason):
             raise Refusal("the overruled drop needs the checker's chk-<8 hex> run id and a reason", "malformed-input")
         _require_check_reason(reason)
-        return _Check(verdict, run, reason.strip())
+        return _Check(verdict, run, reason.strip(), **flags)
     if run is None or not _RUN_RE.fullmatch(run):
         raise Refusal("check.run must be the checker's chk-<8 hex> run id", "malformed-input")
     if verdict == "keep":
         if merge_into is not None:
             raise Refusal("a keep check carries no merge_into", "malformed-input")
         if reason is None or followups.reason_is_blank(reason):
-            return _Check(verdict, run)
+            return _Check(verdict, run, **flags)
         _require_check_reason(reason)
-        return _Check(verdict, run, reason.strip())
+        return _Check(verdict, run, reason.strip(), **flags)
     if reason is None or followups.reason_is_blank(reason):
         raise Refusal(f"a {verdict} check needs a reason", "malformed-input")
     _require_check_reason(reason)
@@ -848,11 +869,18 @@ def _parse_check(raw, kind: str) -> _Check | None:
             raise Refusal("a drop check carries no merge_into", "malformed-input")
     elif merge_into is None or not _ENTRY_ID_RE.fullmatch(merge_into):
         raise Refusal("a merge check needs merge_into: an entry id such as F1", "malformed-input")
-    return _Check(verdict, run, reason.strip(), merge_into)
+    return _Check(verdict, run, reason.strip(), merge_into, **flags)
 
 
 _MERGE_PREFIX_RE = re.compile(r"merged into F\d+: ")
 _ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
+
+
+def _cut(text: str, limit: int) -> str:
+    """`text` cut, with an ellipsis, to at most `limit` characters."""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip().rstrip("\\") + _ELLIPSIS
 
 
 def _joinable(reason: str) -> str:
@@ -936,6 +964,11 @@ def build_decision(raw: str) -> Decision:
     if not isinstance(held, bool):
         raise Refusal("held must be a boolean", "malformed-input")
     check = _parse_check(doc.get("check"), kind)
+    if check is not None and ((check.security and not security) or (check.held and not held)):
+        raise Refusal(
+            "the decision's security or held flag is unset where the verdict line it cites sets it",
+            "check-flags-contradict",
+        )
     if kind in WRITE_FOR_LATER and check is not None and check.state == "drop" and not (held or security):
         raise Refusal(
             "a drop check on a write-for-later decision needs held: true or a security finding; the checker drops"
@@ -998,7 +1031,7 @@ def decision_line(d: Decision, record: str) -> str:
         f" | where: {d.where_text} | why: {d.why_text}"
     )
     if d.kind == CHECKER_DROPPED:
-        line += f"\n{WHAT_PREFIX}{d.what or '-'}"
+        line += f"\n{WHAT_PREFIX}{_cut(d.what, WHAT_MAX) or '-'}"
     return line
 
 
@@ -2014,6 +2047,8 @@ def _read_verdict(raw: dict, item: dict, open_ids: set[str]) -> tuple[dict | Non
     reason = _checked_reason(raw.get("reason"), kind)
     if reason is None:
         return None, "bad-reason"
+    if reason and item.get("security") is True:
+        reason = SECURITY_REPLACEMENT
     target = None
     if kind == "merge":
         target = raw.get("merge_into")
@@ -2023,7 +2058,7 @@ def _read_verdict(raw: dict, item: dict, open_ids: set[str]) -> tuple[dict | Non
     given = raw.get("severity")
     if item.get("security") is True and not item.get("severity") and isinstance(given, str):
         given = given.strip().lower()
-        severity = given if given in followups.SEVERITIES else None
+        severity = given if given in followups.URGENT_SEVERITIES else None
     return {"kind": kind, "reason": reason or None, "merge_into": target, "severity": severity}, None
 
 
@@ -2058,7 +2093,8 @@ def read_verdicts(items: list[dict], open_ids: set[str], reply: str, run_id: str
     lines = []
     for item in items:
         row = {"id": item["id"], "kind": "unchecked", "reason": None, "reason_code": None, "merge_into": None,
-               "severity": None, "run_id": run_id}
+               "severity": None, "run_id": run_id, "security": item.get("security") is True,
+               "held": item.get("held") is True}
         given = by_id.get(item["id"], [])
         if why_not:
             row["reason_code"] = why_not

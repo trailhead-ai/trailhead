@@ -2318,28 +2318,33 @@ over all of the pass's items, never one dispatch per item, and nothing is writte
 its verdicts are back or it has failed. The slice and plan sessions write nothing for later through
 this section, so they have nothing to check here.
 
-**The items.** Write the items to a temporary file outside the repository with a file-write tool: a
-JSON array of `{"id", "title", "what", "where", "found", "security"}`, one object per item, ids
-`I1`, `I2`, and so on. A security item carries its `path:line` in `where` and the generic title and
-text the decide document gives it, never the finding's detail; add `severity` and `category` when
-the reviewer rated it. Write the spec's open entries to a second file the same way, a JSON array of
+**The items.** Make one private directory with `mktemp -d` outside the repository; the items file,
+the open-entries file and the checker's reply file all live in it, and it is removed (`rm -r`) once
+`verdicts` has run. Write the items to a file in it with a file-write tool: a JSON array of
+`{"id", "title", "what", "where", "found", "security", "held"}`, one object per item, ids `I1`,
+`I2`, and so on, with `held` true for a held item (as the decisions below define one). A security
+item carries its `path:line` in `where` and the generic title and text the decide document gives it,
+never the finding's detail; add `severity` and `category` when the reviewer rated it. Write the
+spec's open entries to a second file in that directory the same way, a JSON array of
 `{"id": "F<n>", "title", "what", "where"}` read from `found_work.py entries --spec spec/<spec-name>
 --open` (`[]` when there are none).
 
 **The dispatch.** Dispatch `followup-checker` with the two file paths and this session's own
-working-tree root, so it judges the code as the build left it. Write its whole reply to a third
-temporary file with a file-write tool, then run the reply through the script by redirect:
+working-tree root, so it judges the code as the build left it. Write its whole reply to a third file
+in that directory with a file-write tool, then run the reply through the script by redirect:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py verdicts --items <items-path> --open-entries <entries-path> --session build < <reply-path>
 ```
 
 It prints one JSON line per item: `id`, `kind` (`keep`, `drop`, `merge` or `unchecked`), `reason`,
-`reason_code`, `merge_into`, `severity` and `run_id`. It exits `0` whatever the reply was, so a
-checker that errored, returned nothing or returned something unreadable leaves its items `unchecked`
-and the build carries on; when the dispatch itself fails, write an empty reply file and run the same
-command. Exit `2` (`reason-code: capture-failed`) still prints the verdicts and the build carries on
-with them.
+`reason_code`, `merge_into`, `severity`, `run_id`, and the item's own `security` and `held` flags.
+For a security item the script prints `reason` as the same location-only text `decide` gives such a
+finding, never the checker's wording, so any reason shown to the operator is safe to show. It exits
+`0` whatever the reply was, so a checker that errored, returned nothing or returned something
+unreadable leaves its items `unchecked` and the build carries on; when the dispatch itself fails,
+write an empty reply file and run the same command. Exit `2` (`reason-code: capture-failed`) still
+prints the verdicts and the build carries on with them.
 
 **The decisions.** Decide each item from its line, one `decide` document each, with the line's
 result carried in the document's `check` object; the log line carries the verdict and its reason
@@ -2363,12 +2368,20 @@ a `checker-dropped` decision. Attended, it is put to the operator before anythin
 escalation rule's "A held item the checker says to drop" section says; with no one to answer it is
 written as it would have been, carrying that verdict, and listed among what needs the operator.
 
-A `severity` on an unrated security item's line goes in that item's `finding.severity`. When the
-operator tells the session to defer a checker drop after all, the item is written with its own
-decision and `check: {"verdict": "kept by operator"}`, without a second check. When the operator
-keeps a held item the checker said to drop, the check is `{"verdict": "kept by operator", "run":
-<run_id>, "reason": <reason>}`, naming the drop the operator overruled: the entry is written with
-the checker's drop verdict line and then a `kept by operator` line, so its governing verdict is the
+Copy the line's `security` and `held` into the `check` object as `security` and `held`: `decide`
+refuses `reason-code: check-flags-contradict` a decision that leaves `finding.security` or `held`
+false where the line it cites sets it. A `severity` on an unrated security item's line goes in that
+item's `finding.severity`; the checker can only raise an unrated security finding's severity to
+`critical`, `high` or `medium`, and a lower rating is never printed, so the entry stays unrated and
+urgent.
+
+The `check-required` refusal catches a forgotten check; it does not prove one. A run id is the
+session's own claim, and nothing in `decide` confirms that the checker ran. When the operator tells
+the session to defer a checker drop after all, the item is written with its own decision and
+`check: {"verdict": "kept by operator"}`, without a second check. When the operator keeps a held
+item the checker said to drop, the check is `{"verdict": "kept by operator", "run": <run_id>,
+"reason": <reason>}`, naming the drop the operator overruled: the entry is written with the
+checker's drop verdict line and then a `kept by operator` line, so its governing verdict is the
 operator's keep, and the report does not list it as a held drop verdict needing the operator.
 
 **Log first.** Every decision goes through `found_work.py decide` before anything changes. It reads
