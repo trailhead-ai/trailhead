@@ -398,7 +398,8 @@ def compose_entry(
     verdicts: Sequence[tuple[str, str | None]] = (),
 ) -> str:
     """One `status: open` entry in the section grammar, no trailing newline. `verdicts` are (kind, detail) pairs as
-    the parser yields them (`("keep", None)`, `("drop", reason)`, `("kept by operator", None)`), written after severity and category in the order given.
+    the parser yields them (`("keep", None)`, `("drop", reason)`, `("kept by operator", None)`), written after
+    severity and category in the order given.
 
     The text is parsed back before it is returned; any input the parser would
     read differently (or reject) raises FollowupsError instead of producing

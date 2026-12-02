@@ -369,7 +369,9 @@ def test_a_run_that_finishes_between_the_exit_check_and_the_liveness_check_is_do
     job = _job(tmp_path, "j")
 
     def finishes_as_the_lock_is_dropped(_job, _getuid):
-        (job / "exit").write_text(json.dumps({"code": 0, "head": None, "clean": False, "end_head": None, "end_clean": False}))
+        (job / "exit").write_text(
+            json.dumps({"code": 0, "head": None, "clean": False, "end_head": None, "end_clean": False})
+        )
         return True
 
     monkeypatch.setattr(mod, "_run_is_dead", finishes_as_the_lock_is_dropped)
@@ -772,7 +774,9 @@ def test_wait_reports_lost_for_a_malformed_exit_record(tmp_path, env, record):
 
 def test_wait_prints_a_forty_hex_head_from_a_well_formed_exit_record(tmp_path, env):
     head = "ab" * 20
-    job = _dead_run_with_exit(tmp_path, json.dumps({"code": 3, "head": head, "clean": True, "end_head": head, "end_clean": True}))
+    job = _dead_run_with_exit(
+        tmp_path, json.dumps({"code": 3, "head": head, "clean": True, "end_head": head, "end_clean": True})
+    )
     w = _wait(job, 1, env)
     assert (w.returncode, w.stdout.strip()) == (3, f"done 3 head={head} clean=true")
 
@@ -815,7 +819,9 @@ def test_a_job_dir_owned_by_another_user_is_refused_and_the_command_does_not_run
     assert list(job.iterdir()) == []
 
 
-def test_an_output_log_planted_as_a_symlink_after_the_empty_check_is_not_written_through(tmp_path, env, monkeypatch, capsys):
+def test_an_output_log_planted_as_a_symlink_after_the_empty_check_is_not_written_through(
+    tmp_path, env, monkeypatch, capsys
+):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     mod = _load_module()
@@ -908,7 +914,9 @@ def test_a_signal_landing_in_the_timeout_kill_still_kills_the_group_and_records_
         _reap(pidfile)
 
 
-def _run_bounded(job: Path, command: list[str], env: dict, *extra: str, timeout: float = 15) -> subprocess.CompletedProcess:
+def _run_bounded(
+    job: Path, command: list[str], env: dict, *extra: str, timeout: float = 15
+) -> subprocess.CompletedProcess:
     p = _start_run(job, command, env, *extra)
     try:
         out, _ = p.communicate(timeout=timeout)
@@ -946,7 +954,9 @@ def test_the_foreground_done_line_is_the_record_that_was_written_not_the_file_no
 
     def write_then_swap(job, record):
         real_write_exit(job, record)
-        (job / "exit").write_text(json.dumps({"code": 9, "head": None, "clean": True, "end_head": None, "end_clean": True}))
+        (job / "exit").write_text(
+            json.dumps({"code": 9, "head": None, "clean": True, "end_head": None, "end_clean": True})
+        )
 
     monkeypatch.setattr(mod, "_write_exit", write_then_swap)
     rc = mod.main(["run", "--job", str(_job(tmp_path, "j")), "--", sys.executable, "-c", "print('hi')"])
@@ -975,7 +985,9 @@ def test_a_git_that_hangs_is_bounded_and_recorded_as_no_head_and_not_clean(tmp_p
     assert (rec["head"], rec["clean"], rec["end_head"], rec["end_clean"]) == (None, False, None, False)
 
 
-SWAP_LOG = "import os,sys; p,victim,kind=sys.argv[1:4]; os.unlink(p); os.mkfifo(p) if kind=='fifo' else os.symlink(victim,p)"
+SWAP_LOG = (
+    "import os,sys; p,victim,kind=sys.argv[1:4]; os.unlink(p); os.mkfifo(p) if kind=='fifo' else os.symlink(victim,p)"
+)
 
 
 @pytest.mark.parametrize("kind", ["fifo", "symlink"])

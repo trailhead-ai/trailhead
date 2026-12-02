@@ -231,7 +231,8 @@ def _open_lock(env, getuid) -> int:
         )
     if stat.S_IMODE(d.stat().st_mode) & (stat.S_IWGRP | stat.S_IWOTH):
         raise Refusal(
-            "lock-dir-untrusted", f"{d} is writable by others; chmod it to 0700 or point CRAFT_SUITE_QUEUE_DIR elsewhere."
+            "lock-dir-untrusted",
+            f"{d} is writable by others; chmod it to 0700 or point CRAFT_SUITE_QUEUE_DIR elsewhere.",
         )
     try:
         fd = os.open(d / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
@@ -245,7 +246,8 @@ def _open_lock(env, getuid) -> int:
     if not stat.S_ISREG(info.st_mode) or info.st_uid != getuid():
         os.close(fd)
         raise Refusal(
-            "lock-dir-untrusted", f"{d / LOCK_NAME} is not a regular file owned by you; remove it so the queue can recreate it."
+            "lock-dir-untrusted",
+            f"{d / LOCK_NAME} is not a regular file owned by you; remove it so the queue can recreate it.",
         )
     return fd
 
@@ -448,12 +450,15 @@ def _run_is_dead(job: Path, getuid) -> bool:
     except FileNotFoundError:
         return False
     except OSError:
-        raise Refusal("job-dir-untrusted", f"{job / LIVENESS_NAME} is not a plain file; use a job directory run created.")
+        raise Refusal(
+            "job-dir-untrusted", f"{job / LIVENESS_NAME} is not a plain file; use a job directory run created."
+        )
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != getuid():
             raise Refusal(
-                "job-dir-untrusted", f"{job / LIVENESS_NAME} is not a regular file owned by you; use a job directory you own."
+                "job-dir-untrusted",
+                f"{job / LIVENESS_NAME} is not a regular file owned by you; use a job directory you own.",
             )
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -496,7 +501,9 @@ def _read_exit(job: Path, getuid) -> tuple[str, int] | None:
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != getuid():
-            raise Refusal("job-dir-untrusted", f"{path} is not a regular file owned by you; use a job directory you own.")
+            raise Refusal(
+                "job-dir-untrusted", f"{path} is not a regular file owned by you; use a job directory you own."
+            )
         raw = os.read(fd, 65536)
     finally:
         os.close(fd)
