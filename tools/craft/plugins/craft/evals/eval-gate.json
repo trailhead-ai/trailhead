@@ -799,13 +799,6 @@
         "scripts/found_work.py"
       ]
     },
-    "slice-question-shows-the-confirmation-code-and-says-to-type-it": {
-      "measures": [
-        "skills/_shared/escalation.md",
-        "skills/slice/SKILL.md",
-        "scripts/found_work.py"
-      ]
-    },
     "slice-question-shows-a-capped-title-in-a-code-span": {
       "measures": [
         "skills/_shared/escalation.md",
