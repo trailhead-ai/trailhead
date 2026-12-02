@@ -226,7 +226,6 @@ REFUSALS = [
     pytest.param(
         block({"findings": [finding(category="redundant")]}), "invalid-finding", id="redundant-without-covering-test"
     ),
-    pytest.param(block({"findings": [finding(), finding()]}), "invalid-finding", id="duplicate-id"),
     pytest.param(
         block({"findings": [finding(verdict="delete", keep_class=2)]}), "invalid-finding", id="delete-with-keep-class"
     ),
@@ -293,6 +292,61 @@ def test_findings_refuses_an_over_long_test_name_instead_of_truncating_identity(
 def test_findings_refuses_a_missing_changed_list(capsys, tmp_path):
     rc, _, err = run(capsys, ["findings", "--changed", str(tmp_path / "absent.txt")], block({"findings": []}))
     assert (rc, reason_codes(err)) == (2, ["unreadable-input"])
+
+
+BAD_SECOND = [
+    pytest.param(finding(id="f2", category="redundant"), "invalid-finding", id="redundant-without-covering-test"),
+    pytest.param(finding(), "invalid-finding", id="duplicate-id"),
+    pytest.param(finding(id="f2", test="tests/test_a.py::test_nope"), "test-name-not-found", id="name-not-found"),
+    pytest.param(
+        finding(id="f2", category="redundant", covering_test="tests/test_other.py::test_nope"),
+        "covering-test-invalid",
+        id="covering-test-not-defined",
+    ),
+    pytest.param(finding(id="f2", test="tests/test_other.py::test_y"), "unsafe-path", id="path-not-in-the-change"),
+]
+
+
+@pytest.mark.parametrize("bad,code", BAD_SECOND)
+def test_findings_drops_one_invalid_finding_and_keeps_the_valid_one(capsys, tmp_path, bad, code):
+    reply = block({"findings": [finding(), bad]})
+    rc, out, err = findings_run(capsys, tmp_path, reply)
+    assert rc == 0
+    assert [f["id"] for f in json.loads(out)["findings"]] == ["f1"]
+    assert err.splitlines() == [f"dropped: finding 2 {code}"]
+
+
+def test_findings_reports_the_reply_position_of_a_dropped_first_finding(capsys, tmp_path):
+    reply = block({"findings": [finding(id="f1", test="tests/test_a.py::test_nope"), finding(id="f2")]})
+    rc, out, err = findings_run(capsys, tmp_path, reply)
+    assert rc == 0
+    assert [f["id"] for f in json.loads(out)["findings"]] == ["f2"]
+    assert err.splitlines() == ["dropped: finding 1 test-name-not-found"]
+
+
+def test_findings_keeps_a_valid_finding_whose_id_an_earlier_dropped_finding_carried(capsys, tmp_path):
+    reply = block({"findings": [finding(id="f1", test="tests/test_a.py::test_nope"), finding(id="f1")]})
+    rc, out, err = findings_run(capsys, tmp_path, reply)
+    assert rc == 0
+    assert [f["id"] for f in json.loads(out)["findings"]] == ["f1"]
+    assert err.splitlines() == ["dropped: finding 1 test-name-not-found"]
+
+
+def test_findings_drops_a_finding_without_echoing_a_credential_shaped_id_or_name(capsys, tmp_path):
+    secret = "ghp_" + "a" * 36
+    bad = [finding(id=secret), finding(id="f3", test=f"tests/test_a.py::{secret}")]
+    rc, out, err = findings_run(capsys, tmp_path, block({"findings": [finding(id="f2"), *bad]}))
+    assert rc == 0
+    assert [f["id"] for f in json.loads(out)["findings"]] == ["f2"]
+    assert err.splitlines() == ["dropped: finding 2 invalid-finding", "dropped: finding 3 invalid-finding"]
+    assert secret not in out + err
+
+
+def test_findings_refuses_when_every_finding_is_dropped_with_the_first_dropped_code(capsys, tmp_path):
+    first = finding(id="f1", test="tests/test_a.py::test_nope")
+    second = finding(id="f2", category="redundant")
+    rc, out, err = findings_run(capsys, tmp_path, block({"findings": [first, second]}))
+    assert (rc, out, reason_codes(err)) == (2, "", ["test-name-not-found"])
 
 
 # --- enabled ----------------------------------------------------------------------
