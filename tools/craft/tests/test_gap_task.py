@@ -191,9 +191,26 @@ MEANS_TEXT = "an instrument that reads the banner colour"
 CRITERION = "spec/the-spec#AC3"
 
 
+_FILE_FLAGS = {"--means": "--means-file", "--title": "--title-file"}
+
+
+def _as_files(runner, argv):
+    """`--means` / `--title` text, written to a file the command reads: the channel ensure takes it by."""
+    out = []
+    it = iter(argv)
+    for arg in it:
+        if arg in _FILE_FLAGS:
+            path = runner.root / f"input-{len(out)}.txt"
+            path.write_text(next(it), encoding="utf-8")
+            out += [_FILE_FLAGS[arg], str(path)]
+        else:
+            out.append(arg)
+    return out
+
+
 def _cli(runner, capsys, *argv):
     capsys.readouterr()
-    code = gap_task.main(list(argv), runner)
+    code = gap_task.main(_as_files(runner, argv), runner)
     out = capsys.readouterr()
     return code, out.out, out.err
 
@@ -532,6 +549,9 @@ def test_ensure_refuses_a_criterion_that_is_not_a_spec_name_and_id_and_touches_n
 
 
 def test_the_ensure_command_prints_the_link_and_whether_it_was_created_or_reused(hosts, tmp_path):
+    means, title = tmp_path / "means.txt", tmp_path / "title.txt"
+    means.write_text("a hallway sensor\n")
+    title.write_text("Hallway sensor\n")
     argv = [
         sys.executable,
         str(GAP_TASK),
@@ -540,10 +560,10 @@ def test_the_ensure_command_prints_the_link_and_whether_it_was_created_or_reused
         "beta",
         "--create-in",
         "beta",
-        "--means",
-        "a hallway sensor",
-        "--title",
-        "Hallway sensor",
+        "--means-file",
+        str(means),
+        "--title-file",
+        str(title),
         "--criterion",
         CRITERION,
     ]
@@ -552,6 +572,78 @@ def test_the_ensure_command_prints_the_link_and_whether_it_was_created_or_reused
     )
     assert first.returncode == 0 and first.stdout.split()[1:] == ["created"], first.stderr
     assert second.returncode == 0 and second.stdout.split() == [first.stdout.split()[0], "reused"], second.stderr
+
+
+# ---- text arrives by file, never through the agent's shell ------------------
+
+
+def _ensure_with_files(runner, capsys, means_bytes, title_bytes=b"A title"):
+    means = runner.root / "means.txt"
+    title = runner.root / "title.txt"
+    means.write_bytes(means_bytes)
+    title.write_bytes(title_bytes)
+    return _cli(
+        runner,
+        capsys,
+        "ensure",
+        "--vault",
+        "beta",
+        "--create-in",
+        "beta",
+        "--means-file",
+        str(means),
+        "--title-file",
+        str(title),
+        "--criterion",
+        CRITERION,
+    )
+
+
+def test_ensure_creates_a_task_from_text_files_keeping_shell_metacharacters_literal(hosts, capsys):
+    text = "uses $(date) and `ls` then | cat; echo 'hi'"
+    code, out, err = _ensure_with_files(hosts, capsys, (text + "\n").encode(), b"Shell-looking title\n")
+    assert code == 0, err
+    created = out.split()[0]
+    shown = json.loads(hosts(["record", "show", created.split("/", 1)[1], "--vault", "beta", "--json"]).stdout)
+    assert shown["body"] == f"**Means:** {text}\n\n**Criterion:** {CRITERION}\n"
+
+
+@pytest.mark.parametrize(
+    "means_bytes",
+    [b"two\nlines\n", b"", b"\xff\xfe", b"x" * 5000, ("zero" + chr(0x200B) + "width").encode()],
+    ids=["two-lines", "empty", "not-utf-8", "very-long", "format-char"],
+)
+def test_ensure_refuses_a_text_file_that_is_not_one_plain_line_and_touches_nothing(hosts, capsys, means_bytes):
+    before = len(hosts.calls)
+    code, out, err = _ensure_with_files(hosts, capsys, means_bytes)
+    assert (code, out) == (1, "") and "reason-code: invalid-text" in err
+    assert len(hosts.calls) == before
+
+
+def test_ensure_with_a_text_file_that_cannot_be_read_is_could_not_check_and_creates_nothing(hosts, capsys, tmp_path):
+    code, out, err = _cli(
+        hosts,
+        capsys,
+        "ensure",
+        "--vault",
+        "beta",
+        "--create-in",
+        "beta",
+        "--means-file",
+        str(tmp_path / "missing.txt"),
+        "--title-file",
+        str(tmp_path / "missing-too.txt"),
+        "--criterion",
+        CRITERION,
+    )
+    assert (code, out) == (2, "") and "reason-code: unreadable-text" in err
+    assert _creates(hosts) == []
+
+
+def test_a_status_link_with_control_characters_is_not_echoed_raw(world, capsys):
+    code, out, err = _cli(world, capsys, "status", "al" + chr(0x1B) + "[31mpha/task/x")
+    assert code == 2
+    assert chr(0x1B) not in err
 
 
 # ---- bounded listing -------------------------------------------------------
@@ -575,7 +667,28 @@ def test_list_reads_only_the_candidate_tasks_whatever_the_size_of_the_vault(tmp_
     code, out, err = _cli(runner, capsys, "list", "--vault", "beta")
     assert code == 0, err
     assert [line.split()[0] for line in _listed(out)] == ["beta/task/gap-live"]
-    assert len(_record_reads(runner)) == 2
+    assert len(_record_reads(runner)) == 1
+
+
+def test_list_and_ensure_search_once_for_all_vaults(hosts, capsys):
+    code, out, err = _cli(hosts, capsys, "list", "--vault", "beta")
+    assert code == 0, err
+    assert len([argv for argv, _ in hosts.calls if argv[:1] == ["search"]]) == 1
+    hosts.calls.clear()
+    code, out, err = _ensure(hosts, capsys, "a brand new lobby gauge", title="Lobby gauge")
+    assert code == 0, err
+    assert len([argv for argv, _ in hosts.calls if argv[:1] == ["search"]]) == 1
+
+
+def test_a_vault_whose_gap_tasks_sit_past_the_first_search_page_is_still_listed(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(gap_task, "SEARCH_PAGE_SIZE", 2)
+    runner = LoreRunner(tmp_path, vaults=("beta", "trailhead"))
+    for i in range(3):
+        _create(runner, f"Beta gap {i}", body=f"**Means:** beta instrument {i}\n")
+        _create(runner, f"Trail gap {i}", vault="trailhead", body=f"**Means:** trail instrument {i}\n")
+    code, out, err = _cli(runner, capsys, "list", "--vault", "beta")
+    assert code == 0, err
+    assert len(_listed(out)) == 6
 
 
 def test_list_pages_through_every_search_hit(tmp_path, capsys, monkeypatch):
