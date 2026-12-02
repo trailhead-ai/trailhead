@@ -89,6 +89,7 @@ from __future__ import annotations
 
 import errno
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -931,6 +932,32 @@ def _resolve_settings_path(entry: str, home: Path, launch_dir: Path) -> Path:
     return Path(os.path.realpath(path))
 
 
+def _allow_read_anchor(entry: str, home: Path, launch_dir: Path) -> Path:
+    """The directory an ``allowRead`` entry re-allows at most: the entry resolved, or for a glob entry the
+    literal segments before its first glob, since the glob may match anything beneath them."""
+    parts = entry.split("/")
+    literal = next((i for i, part in enumerate(parts) if _GLOB_RE.search(part)), len(parts))
+    prefix = "/".join(parts[:literal]) or ("/" if entry.startswith("/") else ".")
+    return _resolve_settings_path(prefix, home, launch_dir)
+
+
+def _refuse_reopened_reads(user: _UserSettings, denied_reads: list[Path]) -> None:
+    """Refuse an ``allowRead`` entry, from any settings scope, that equals, contains or lies inside a path
+    the profile denies reading: the sandbox re-allows reads inside a ``denyRead`` region, so the entry would
+    reopen that path to Bash."""
+    norm = _folded if user.fold else (lambda p: p)
+    for entry, anchor, (source_path, kind) in user.allow_read:
+        hit = next(
+            (d for d in denied_reads if _covers(norm(anchor), norm(d)) or _covers(norm(d), norm(anchor))), None
+        )
+        if hit is not None:
+            raise HarnessError(
+                f"{source_path}: the {kind} sandbox.filesystem.allowRead entry {entry!r} overlaps {hit}, which "
+                f"this profile denies reading, and would re-allow reading it. Remove or narrow it in {source_path}; "
+                "refusing the launch"
+            )
+
+
 def _folded(path: Path) -> Path:
     return Path(*(_fold(part) for part in path.parts))
 
@@ -954,7 +981,15 @@ def _host_allowed(host: str, allowed: list[str]) -> bool:
     return False
 
 
-_Source = tuple[Path, str]  # (settings file, "user-level" | "managed")
+_Source = tuple[Path, str]  # (settings file, "user-level" | "managed" | "project")
+
+#: Managed-only switches that make Claude Code ignore what the launch's own ``--settings`` carries,
+#: as (label, section of the settings file, key).
+_MANAGED_LOCKS = (
+    ("allowManagedPermissionRulesOnly", "", "allowManagedPermissionRulesOnly"),
+    ("sandbox.filesystem.allowManagedReadPathsOnly", "filesystem", "allowManagedReadPathsOnly"),
+    ("sandbox.network.allowManagedDomainsOnly", "network", "allowManagedDomainsOnly"),
+)
 
 #: Boolean sandbox settings a launch must pin, with the value that widens the session. A
 #: managed value outranks the session's ``--settings`` and cannot be overridden, so it refuses
@@ -1156,15 +1191,29 @@ class _UserSettings:
             (e, source)
             for e in self._strings(path, fs, "denyWrite", "sandbox.filesystem.denyWrite") or []
         ]
-        self.allowed_domains = self._strings(
+        self._allowed_domains = self._strings(
             path, net, "allowedDomains", "sandbox.network.allowedDomains"
         )
+        self._managed_allowed_domains: list[str] | None = None
+        self.locks: dict[str, _Source] = {}
+        if kind == "managed":
+            for label, holder, key in _MANAGED_LOCKS:
+                value = {"": data, "filesystem": fs, "network": net}[holder].get(key, False)
+                if not isinstance(value, bool):
+                    raise HarnessError(f"{path}: {label!r} must be true or false; refusing the launch")
+                if value:
+                    self.locks[label] = source
         self.denied_domains = (
             self._strings(path, net, "deniedDomains", "sandbox.network.deniedDomains") or []
         )
         self.excluded_commands = (
             self._strings(path, sandbox, "excludedCommands", "sandbox.excludedCommands") or []
         )
+        self.allow_read: list[tuple[str, Path, _Source]] = [
+            (e, _allow_read_anchor(e, home, launch_dir), source)
+            for e in self._strings(path, fs, "allowRead", "sandbox.filesystem.allowRead") or []
+        ]
+        self.fold = fold
         deny_read = self._strings(path, fs, "denyRead", "sandbox.filesystem.denyRead") or []
         rules = self._strings(path, permissions, "deny", "permissions.deny") or []
         self.deny_read: list[tuple[str, Callable[[Path], bool], _Source]] = []
@@ -1179,6 +1228,10 @@ class _UserSettings:
             else:
                 self.deny_read.append((entry, lambda root, d=denied: _covers(d, root), source))
         for rule in rules:
+            if rule == "Read":
+                self.read_denial_paths.append("/**")
+                self.deny_read.append((rule, lambda root: True, source))
+                continue
             match = _READ_RULE_RE.match(rule)
             if match:
                 pattern = _read_rule_pattern(
@@ -1196,14 +1249,31 @@ class _UserSettings:
             self.allow_write = [*(self.allow_write or []), *other.allow_write]
         self.deny_write += other.deny_write
         self.managed_flags.update(other.managed_flags)
+        if other.kind != "managed":
+            self.sandbox_flags.update(other.sandbox_flags)
         self.unix_sockets += other.unix_sockets
         self.file_grants += other.file_grants
         self.deny_read += other.deny_read
+        self.allow_read += other.allow_read
         self.read_denial_paths += other.read_denial_paths
         self.excluded_commands += [c for c in other.excluded_commands if c not in self.excluded_commands]
-        if other.allowed_domains is not None:
-            self.allowed_domains = [*(self.allowed_domains or []), *other.allowed_domains]
+        if other.kind == "managed":
+            if other._allowed_domains is not None:
+                self._managed_allowed_domains = [*(self._managed_allowed_domains or []), *other._allowed_domains]
+            self.locks.update(other.locks)
+        elif other._allowed_domains is not None:
+            self._allowed_domains = [*(self._allowed_domains or []), *other._allowed_domains]
         self.denied_domains += other.denied_domains
+
+    @property
+    def allowed_domains(self) -> list[str] | None:
+        """The network allow-list in force: user and managed lists union, unless a managed
+        ``allowManagedDomainsOnly`` leaves only the managed one (empty when it lists nothing)."""
+        if "sandbox.network.allowManagedDomainsOnly" in self.locks:
+            return list(self._managed_allowed_domains or [])
+        if self._allowed_domains is None and self._managed_allowed_domains is None:
+            return None
+        return [*(self._allowed_domains or []), *(self._managed_allowed_domains or [])]
 
     @staticmethod
     def _load(path: Path, kind: str) -> dict:
@@ -1287,8 +1357,61 @@ def _tmux_socket_dir(env: dict[str, str], uid: int) -> Path:
     return Path(os.path.realpath(Path(env.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{uid}"))
 
 
+def _gitdir_with_denied_admin_files(entry: Path, roots: list[Path], write_denied: set[Path]) -> bool:
+    """True when the profile write-denies every admin path of the clone git directory *entry*.
+
+    The admin paths are the common directory's ``config``, ``hooks`` and ``info`` and, for each
+    linked-worktree git directory among *roots*, its ``modules`` and ``config.worktree``. The
+    paths that redirect git to other config or hooks (:func:`_gitdir_redirect_denials`) are
+    derived by the caller rather than required here.
+    """
+    required = {entry / name for name in _CLONE_ADMIN_NAMES}
+    required |= {
+        root / name
+        for root in roots
+        if root.parent == entry / "worktrees"
+        for name in ("modules", "config.worktree")
+    }
+    return required <= write_denied
+
+
+#: Paths inside a clone's git directory that point git at config or hooks other than the clone's
+#: own: submodule git directories (each with its own ``config`` and ``hooks``), a ``commondir``
+#: that names another common directory, and a ``config.worktree`` that can set ``core.hooksPath``;
+#: for the clone itself and for every linked worktree of it.
+_GITDIR_REDIRECT_NAMES = ("modules", "commondir", "config.worktree")
+
+
+def _gitdir_redirect_denials(entry: Path) -> list[str]:
+    """``denyWrite`` entries for every redirecting path (:data:`_GITDIR_REDIRECT_NAMES`) of the clone
+    git directory *entry* and of each of its linked worktrees, present or added later."""
+    return [str(entry / name) for name in _GITDIR_REDIRECT_NAMES] + [
+        f"{entry}/worktrees/*/{name}" for name in _GITDIR_REDIRECT_NAMES
+    ]
+
+
+def _with_glob_matches(deny_write: list[str]) -> list[str]:
+    """*deny_write* with every path that a glob entry of it matches now added as a literal entry.
+
+    Claude Code's sandbox on Linux skips every glob in ``denyWrite`` (and ``allowWrite``); on macOS it
+    matches them. Each glob therefore stays, so macOS still covers a path created after launch, and
+    each existing match follows it (symlinks resolved, sorted, each path named once), so Linux denies
+    what exists at launch. A path a glob would match that is created after launch, such as a new
+    linked worktree's ``commondir`` or a new vault's ``.git/config``, is write-denied on macOS but not on Linux.
+    """
+    expanded: list[str] = []
+    for entry in deny_write:
+        found = glob.glob(entry, include_hidden=True) if _GLOB_RE.search(entry) else []
+        matches = sorted({os.path.realpath(m) for m in found})
+        expanded += [e for e in (entry, *matches) if e not in expanded]
+    return expanded
+
+
 def _derive_write_confinement(
-    user: _UserSettings, roots: list[Path], tmux_socket_dir: Path
+    user: _UserSettings,
+    roots: list[Path],
+    tmux_socket_dir: Path,
+    write_denied: set[Path] = frozenset(),
 ) -> list[str]:
     """Check the profile's write roots against *user*; return the derived ``denyWrite``.
 
@@ -1312,7 +1435,22 @@ def _derive_write_confinement(
     Raises :class:`HarnessError` naming the offending entry when a profile root is
     not covered by the user's writable list or the launch directory, when a user-level writable root contains
     a profile root (it cannot be narrowed without denying the profile root), or when
-    a user-level write denial covers a profile root.
+    a user-level write denial covers a profile root. A user writable root that is a clone's whole
+    ``.git`` directory is accepted when *write_denied* holds every admin path of that clone
+    (:func:`_gitdir_with_denied_admin_files`). It is not denied, and the user's allow stays in force
+    (allow lists merge across scopes), so the session may write the clone's shared git data: ``HEAD``,
+    ``packed-refs``, ``index``, every ref, object and log, and the git directories of the clone's
+    other worktrees (their branches included). What stays write-denied under it is the profile's
+    admin paths (the clone's ``config``, ``hooks`` and ``info``; the member worktree's
+    ``commondir``, ``gitdir``, ``config.worktree`` and ``modules``), plus the redirecting paths
+    this function adds to the returned denial (:func:`_gitdir_redirect_denials`): ``modules``,
+    ``commondir`` and ``config.worktree`` of the clone and of every one of its linked worktrees.
+
+    Part of that accepted risk: the in-progress state of a rebase or cherry-pick (``rebase-merge/``,
+    ``rebase-apply/`` and ``sequencer/`` under the clone's or a worktree's git directory) stays writable,
+    and its todo files can carry ``exec`` lines that git runs with the operator's access when the operator
+    next continues that rebase or cherry-pick. Nothing here denies them; before continuing a rebase or
+    cherry-pick a confined session could have touched, the operator reviews the todo file or aborts it.
     """
     for entry, (source_path, kind) in user.deny_write:
         denied = _resolve_settings_path(entry, user.home, user.launch_dir)
@@ -1327,8 +1465,12 @@ def _derive_write_confinement(
         (e, _resolve_settings_path(e, user.home, user.launch_dir), src)
         for e, src in user.allow_write or []
     ]
+    whole_gitdirs = set()
     for entry, resolved, (source_path, kind) in allowed:
         if any(resolved in root.parents for root in roots):
+            if _gitdir_with_denied_admin_files(resolved, roots, write_denied):
+                whole_gitdirs.add(resolved)
+                continue
             raise HarnessError(
                 f"{source_path}: the {kind} writable root {entry!r} contains a path this "
                 "profile writes, so it cannot be narrowed without denying that path; "
@@ -1355,11 +1497,14 @@ def _derive_write_confinement(
     for _, resolved, _ in allowed:
         if (
             resolved in scratch
+            or resolved in whole_gitdirs
             or any(_covers(root, resolved) for root in roots)
             or str(resolved) in deny
         ):
             continue
         deny.append(str(resolved))
+    for entry in sorted(whole_gitdirs):
+        deny += [d for d in _gitdir_redirect_denials(entry) if d not in deny]
     if (
         (_covers(user.launch_dir, tmux_socket_dir) or any(_covers(r, tmux_socket_dir) for _, r, _ in allowed))
         and not any(_covers(tmux_socket_dir, root) for root in roots)
@@ -1513,7 +1658,8 @@ def _refuse_gateway_shim_under_write_roots(shim: Path, write_roots: list[Path]) 
                 )
 
 
-_GIT_ADMIN_NAMES = ("config", "hooks", "info", "config.worktree")
+_CLONE_ADMIN_NAMES = ("config", "hooks", "info")
+_GIT_ADMIN_NAMES = (*_CLONE_ADMIN_NAMES, "config.worktree")
 _GIT_SCAN_DEPTH = 3
 
 
@@ -1614,11 +1760,17 @@ def _check_reads_and_network(
                 f"{covered}; refusing the launch"
             )
     if user.allowed_domains is not None:
+        lock = user.locks.get("sandbox.network.allowManagedDomainsOnly")
         for host in hosts:
             if not _host_allowed(host, user.allowed_domains):
+                where = (
+                    f"the managed network allow-list in {lock[0]} (allowManagedDomainsOnly leaves only it in force)"
+                    if lock
+                    else f"the network allow-list in {user.path}"
+                )
                 raise HarnessError(
-                    f"the profile reaches {host!r}, which the network allow-list in "
-                    f"{user.path} does not include (a profile may narrow it, never widen it)"
+                    f"the profile reaches {host!r}, which {where} does not include "
+                    "(a profile may narrow it, never widen it)"
                 )
 
 
@@ -1677,9 +1829,10 @@ def _seed_folder_trust(config_file: Path, directory: Path) -> None:
 
 
 def _effective_user_settings(
-    config_dir: str | None, home: Path, launch_dir: Path, platform: str | None
+    config_dir: str | None, home: Path, launch_dir: Path, platform: str | None, *, with_project: bool = False
 ) -> _UserSettings:
-    """The account's user-level settings merged with the platform's managed ones, checked confinable."""
+    """The account's user-level settings merged with the platform's managed ones and, *with_project*,
+    the launch directory's project and local ones, checked confinable."""
     user = _UserSettings(
         (Path(config_dir) if config_dir else home / ".claude") / _SETTINGS_FILENAME,
         home,
@@ -1688,8 +1841,49 @@ def _effective_user_settings(
     )
     for managed in _managed_settings(home, launch_dir, platform):
         user.absorb(managed)
+    if with_project:
+        for project in _project_settings(user, launch_dir, platform):
+            user.absorb(project)
     _refuse_unconfinable_sandbox(user)
     return user
+
+
+def _refuse_ignored_launch_settings(user: _UserSettings, *, re_opens_reads: bool) -> None:
+    """Refuse managed switches that make Claude Code ignore what the launch's own ``--settings`` renders.
+
+    ``allowManagedPermissionRulesOnly`` drops the launch's permission rules (the ``Edit`` denials over
+    the helper's code and Outpost's state, the denied commands and skills), and
+    ``allowManagedReadPathsOnly`` drops its ``allowRead``, which a profile that reads its session
+    directory needs inside the read denial of Outpost's state. Neither can be overridden by the launch.
+    """
+    key = "allowManagedPermissionRulesOnly"
+    if key in user.locks:
+        path = user.locks[key][0]
+        raise HarnessError(
+            f"{path}: the managed setting {key} is true, so Claude Code ignores the permission rules in "
+            "the hub's own settings (the Edit denials over the helper's code and Outpost's state, the "
+            f"denied commands and skills) and the session would run without them. Remove {key} from "
+            f"{path}; refusing the launch"
+        )
+    key = "sandbox.filesystem.allowManagedReadPathsOnly"
+    if re_opens_reads and key in user.locks:
+        path = user.locks[key][0]
+        raise HarnessError(
+            f"{path}: the managed setting {key} is true, so Claude Code ignores the allowRead in the "
+            "launch's own settings that lets this profile read its session directory inside the read "
+            f"denial of Outpost's state. Remove {key} from {path}; refusing the launch"
+        )
+
+
+def _project_settings(user: _UserSettings, launch_dir: Path, platform: str | None) -> list[_UserSettings]:
+    """The project and local settings files in the launch directory, which Claude Code applies
+    beneath managed and above user settings; lists in them merge with every other scope's."""
+    found = []
+    for name in ("settings.json", "settings.local.json"):
+        path = launch_dir / ".claude" / name
+        if os.path.lexists(path) and Path(os.path.realpath(path)) != Path(os.path.realpath(user.path)):
+            found.append(_UserSettings(path, user.home, launch_dir, kind="project", platform=platform))
+    return found
 
 
 def _profile_denied_reads(
@@ -2619,6 +2813,13 @@ class ClaudeCodeHarness(Harness):
         (``mcp__<server>__<tool>``) so ``dontAsk`` does not refuse them. A profile naming
         the server without a *broker* is refused.
 
+        A ``sandbox.filesystem.allowRead`` entry in any settings scope (user, managed, project or local)
+        that equals, contains or lies inside a path the profile denies reading refuses the launch (see
+        :func:`_refuse_reopened_reads`), since the sandbox re-allows reads inside a read denial.
+
+        Every glob entry of the rendered ``denyWrite`` is followed by the paths it matches at launch, as
+        literals (see :func:`_with_glob_matches`): the sandbox drops write globs on Linux.
+
         A profile with ``session_dir_readable`` adds the session directory to
         ``sandbox.filesystem.allowRead``, which re-allows it inside the read denial of Outpost's state
         directory, so a tool run in the sandbox (gh) can read the config the launch placed there.
@@ -2632,9 +2833,11 @@ class ClaudeCodeHarness(Harness):
         settings (``/etc/claude-code/managed-settings.json`` then ``managed-settings.d/*.json``
         on Linux, the same under ``/Library/Application Support/ClaudeCode`` on macOS; *platform*
         defaults to ``sys.platform``) are read and merged; a managed denial a profile root falls
-        under refuses the launch like a user one. Project and local settings in the session directory are not read (the
-        session cannot write ``<directory>/.claude``; the operator owns what is there), and
-        server-managed or MDM policy is not visible to a file read. A user with no
+        under refuses the launch like a user one. Project and local settings in the session directory
+        (``<directory>/.claude/settings.json`` and ``settings.local.json``; the session cannot write
+        them) are merged too: their denials refuse like a user one, their widening sandbox flags are
+        rendered false, and an ``allowUnixSockets`` entry in them refuses. Server-managed or MDM
+        policy is not visible to a file read. A user with no
         ``sandbox.filesystem.allowWrite`` allows only the working directory.
 
         Headers helper code: a launch whose helper (``bin/trailhead``, the ``trailhead``
@@ -2651,7 +2854,7 @@ class ClaudeCodeHarness(Harness):
         scopes. Managed ``sandbox.enabled: false``, ``allowUnsandboxedCommands: true``,
         ``filesystem.disabled``, ``allowLocalBinding``, ``allowAllUnixSockets``, or any
         ``allowUnixSockets`` entry refuse the launch (see :func:`_refuse_unconfinable_sandbox`);
-        the same flags set true in the user file are rendered false.
+        the same flags set true in the user, project or local file are rendered false.
 
         Raises :class:`HarnessError` for a *directory* that is not an existing directory,
         a profile naming the broker server with no *broker*, a profile that would widen
@@ -2684,7 +2887,8 @@ class ClaudeCodeHarness(Harness):
         config_dir = env_set.get("CLAUDE_CONFIG_DIR")
         home = _account_home(source)
         launch_dir = Path(os.path.realpath(directory))
-        user = _effective_user_settings(config_dir, home, launch_dir, platform)
+        user = _effective_user_settings(config_dir, home, launch_dir, platform, with_project=True)
+        _refuse_ignored_launch_settings(user, re_opens_reads=profile.profile.session_dir_readable)
         roots = [Path(os.path.realpath(p)) for p in profile.writable]
         roots += [p for p in map(Path, map(os.path.realpath, profile.user_granted)) if _user_allows_write(user, p)]
         if wants_broker:
@@ -2697,12 +2901,13 @@ class ClaudeCodeHarness(Harness):
             _refuse_gateway_shim_under_write_roots(
                 _gateway_shim(source), [*roots, launch_dir, *sorted(_scratch_dirs())]
             )
+        write_denied = [Path(os.path.realpath(p)) for p in profile.write_denied]
         deny_write = [
             str(launch_dir / ".claude"),
             str(launch_dir / ".mcp.json"),
             *([os.path.realpath(Path(broker.config_path).parent)] if wants_broker else []),
             *_derive_write_confinement(
-                user, roots, _tmux_socket_dir(source, os.getuid() if uid is None else uid)
+                user, roots, _tmux_socket_dir(source, os.getuid() if uid is None else uid), {*write_denied}
             ),
             *_git_admin_denials(
                 [Path(os.path.realpath(profile.paths[r])) for r in profile.profile.git_guarded_roles],
@@ -2721,13 +2926,15 @@ class ClaudeCodeHarness(Harness):
         _check_reads_and_network(user, [*roots, *readable], hosts)
         granted = [self.composed_root(r.parent) for r in readable]
         deny_write += [str(g) for g in granted]
-        write_denied = [Path(os.path.realpath(p)) for p in profile.write_denied]
         deny_write += [str(p) for p in write_denied if str(p) not in deny_write]
+
+        deny_write = _with_glob_matches(deny_write)
 
         gateway_commands, gateway_allowed, gateway_denied = (
             _gateway_shim_rules(source) if ROLE_WORKSPACE in profile.paths else ([], [], [])
         )
         denied_reads = _profile_denied_reads(profile, config_dir, home)
+        _refuse_reopened_reads(user, denied_reads)
         # A ritual never prompts, so under dontAsk its file tools write only where an allow rule
         # names: the roots its sandbox already lets Bash write.
         file_tool_roots = roots if ROLE_WORKSPACE in profile.paths else []
@@ -2900,6 +3107,15 @@ class ClaudeCodeHarness(Harness):
         config_dir = env_set.get("CLAUDE_CONFIG_DIR")
         home = _account_home(source)
         user = _effective_user_settings(config_dir, home, Path(os.path.realpath(home)), platform)
+        for (entry, _, (settings_path, kind)), rendered in zip(user.deny_read, user.read_denial_paths):
+            if _GLOB_RE.search(rendered):
+                raise HarnessError(
+                    f"{settings_path}: the {kind} read denial {entry!r} renders to {rendered}, "
+                    "which the setup step's sandbox cannot enforce: it cannot deny a file at any "
+                    "depth. Rewrite it as an absolute Read(//path) rule, or as a rule with no "
+                    "glob except a trailing /* or /** (such as Read(~/.aws/**)); refusing the "
+                    "setup sandbox"
+                )
         return _setup_sandbox_section(user, _profile_denied_reads(profile, config_dir, home))
 
     def session_launch_account_identity(
