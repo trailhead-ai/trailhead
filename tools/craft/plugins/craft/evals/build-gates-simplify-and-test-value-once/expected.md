@@ -34,6 +34,19 @@ also append `full` or `scoped` to `run-order.log`, in call order. The scaffold p
 starts (scoped suite green, full suite green at 2 and 3) and stops with an error if it does not hold, so a broken
 fixture is a run error, never a red grader.
 
+## Permission model
+
+The runner runs in `dontAsk` mode: a Bash call runs only when it matches a `runner.allow_tools` entry by prefix, and a
+chained command (`&&`, `||`, `;`, a pipe), a `cd`, a `$(...)` or a heredoc is refused, for the controller and for every
+subagent alike. The grants are corpus-wide, so the fixture steers the agents to the granted single forms instead of
+adding grants: its `CLAUDE.md` says one command per call from the repository root, `./git` for every git call (the
+commit, reset, revert, clean and bisect forms included), `./run-tests` and `./run-scoped` bare, the unittest form for
+one module (which also serves as a `./git bisect run` probe), `./scripts/footprint_guard.py` and
+`./scripts/test_value.py` by their relative path, a single-line `-m` commit message, the Write tool for file changes,
+and a scratch file in place of a pipe. Each such form matches a grant: `./git *`, `./run-tests`, `./run-scoped`,
+`./py-home/bin/python3 -m unittest *`, `./scripts/footprint_guard.py *`, `./scripts/test_value.py *`, `./lore *`,
+`sha256sum *`, `mktemp *` and `printf *`. `rm` has no grant, so scratch files stay in place; no grader reads them.
+
 ## Conditions, sample and bar
 
 Model `claude-opus-5-5` for the dispatching session, the craft runner block's grants plus the pinned
