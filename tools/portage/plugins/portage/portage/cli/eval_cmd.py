@@ -1,7 +1,8 @@
 """``portage eval`` — run named eval cases of a plugin and read their verdicts.
 
 ``start --plugin <repo-relative plugin root> --case <name> [--case ...] [--backend local]
-[--repo <path>] [--require-version N]`` loads ``<plugin root>/evals/eval-gate.json`` from the working tree, creates a
+[--repo <path>] [--require-version N] [--merge-model] [--full-bar]`` loads
+``<plugin root>/evals/eval-gate.json`` from the working tree, creates a
 request (``portage.eval_command.request``), starts a detached worker and prints ``request: <id>``
 and ``wait: <paste-ready command>`` without waiting, then one ``derived: <plugin root> <case>: <files>`` line
 per named declared case (the files its entry's procedure derives, plugin-relative). Exit 0 started, 3 not run
@@ -14,6 +15,14 @@ mapping says ``"paused": true``, a plugin root that leaves the repo, a mapping t
 started, exit 3, and the block names the required and this command's version, the fix (run
 ``trailhead update``, then start a new session) and the next step ``stop and report``. The check runs
 before the sandbox-marker check; at or below the command's version, start proceeds as without the flag.
+
+``--merge-model`` and ``--full-bar`` matter only when the mapping's runner sets ``build_session_runs`` (1..10, with
+``push_model``). Then each case runs min(setting, its runs) times on the push model with its pass bar equal to
+that count, and its request case also carries ``mapping_runs`` and ``mapping_pass_at`` (the mapping's values)
+when the count is below its runs. ``--merge-model`` runs on the merge model instead (a case marked
+``needs_merge_model`` always does); ``--full-bar`` keeps the case's own runs and pass_at. The stored runner then
+carries model, allow_tools and max_cost_usd only. Without the setting both flags change nothing. A
+could-not-leave-sandbox command repeats whichever flags were given.
 
 ``wait <id> [--timeout-seconds N]`` (default 110, 1..540) polls the request and prints a summary
 line, then each case's verdict and each run's score, and for a not-run case its reason and next
@@ -45,7 +54,7 @@ from ..eval_command import local, request
 from ..eval_gate import sandbox as gate_sandbox
 from ..eval_gate.loads import LoadError, cached, derive, tree_reader
 from ..eval_gate.mapping import CASE_NAME, MappingError, _q, derived_names, load_mapping, valid_corpus_path
-from ..eval_gate.select import MAPPING_NAME
+from ..eval_gate.select import MAPPING_NAME, resolve_runner
 
 
 def add_eval_subparser(sub) -> None:
@@ -65,6 +74,10 @@ def add_eval_subparser(sub) -> None:
     s.add_argument("--repo", default=None, help="Repository (default: the working directory's git top level)")
     s.add_argument("--require-version", default=None, metavar="N",
                    help="Not run (eval-command-too-old) when this eval command's version is below N")
+    s.add_argument("--merge-model", action="store_true",
+                   help="With the mapping's build_session_runs set, run on the merge model, not the push model")
+    s.add_argument("--full-bar", action="store_true",
+                   help="With the mapping's build_session_runs set, run the case's own runs and pass_at")
     s.set_defaults(func=cmd_start)
 
     w = group.add_parser("wait", help="Wait for a request and print its verdicts.",
@@ -85,6 +98,20 @@ def _repo(arg: str | None) -> Path:
     if top is None or top.returncode != 0:
         raise request.Refused("not inside a git work tree; pass --repo")
     return Path(top.stdout.strip()).resolve()
+
+
+def _request_case(mapping, case, args: argparse.Namespace) -> dict:
+    """One request case: today's runs, pass_at and runner, unless the mapping sets ``build_session_runs``, which
+    caps the runs (the pass bar becomes the capped runs, the mapping's values riding along as ``mapping_runs``
+    and ``mapping_pass_at``) and picks the push tier's model, ``--full-bar`` and ``--merge-model`` undoing each."""
+    entry = {"case": case.name, "runs": case.runs, "pass_at": case.pass_at, "runner": mapping.runner}
+    setting = mapping.runner.get("build_session_runs")
+    if setting is None:
+        return entry
+    entry["runner"] = resolve_runner(mapping.runner, "merge" if args.merge_model else "push", case.needs_merge_model)
+    if not args.full_bar and setting < case.runs:
+        entry.update(runs=setting, pass_at=setting, mapping_runs=case.runs, mapping_pass_at=case.pass_at)
+    return entry
 
 
 def _plan(args: argparse.Namespace) -> tuple[Path, str, list[dict], dict[str, tuple[str, ...]]]:
@@ -123,9 +150,7 @@ def _plan(args: argparse.Namespace) -> tuple[Path, str, list[dict], dict[str, tu
                 derived[name] = derive(case.entry, case.branches, read).files
             except LoadError as e:
                 raise request.Refused(f"case {_q(name, position)}: {e}") from None
-    cases = [{"case": n, "runs": mapping.cases[n].runs, "pass_at": mapping.cases[n].pass_at,
-              "runner": mapping.runner} for n in names]
-    return repo, root, cases, derived
+    return repo, root, [_request_case(mapping, mapping.cases[n], args) for n in names], derived
 
 
 def _leave_sandbox(args: argparse.Namespace) -> int:
@@ -144,6 +169,7 @@ def _leave_sandbox(args: argparse.Namespace) -> int:
     if args.require_version is not None:
         words += ["--require-version", str(int(args.require_version))]
     words += ["--plugin", args.plugin]
+    words += [flag for flag, given in (("--merge-model", args.merge_model), ("--full-bar", args.full_bar)) if given]
     for case in args.cases:
         words += ["--case", case]
     if args.repo is not None:

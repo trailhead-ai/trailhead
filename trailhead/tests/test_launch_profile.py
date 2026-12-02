@@ -3,12 +3,17 @@ and its role path resolver. Every test injects env/platform with tmp roots, so
 nothing reaches the live install.
 """
 
+import os
+import stat
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from trailhead.launch_profile import (
+    BUILD_PROFILE,
     HUB_PROFILE,
+    RITUAL_PROFILE,
     InvalidAccountError,
     LaunchProfile,
     UnknownRoleError,
@@ -20,6 +25,7 @@ from trailhead.launch_profile import (
     validate_account,
 )
 from trailhead.paths import PathResolutionError, cache_home
+from trailhead.ranger.config import HubConfig, write_hub_config
 
 
 def _env(tmp_path: Path, **overrides: str) -> dict[str, str]:
@@ -175,3 +181,133 @@ def test_session_write_roots_are_the_folders_the_profiles_write_and_follow_their
     assert (tmp_path / "moved" / "camp").resolve() in moved and (tmp_path / "xdg/state/camp").resolve() not in moved
     assert (tmp_path / "cold").resolve() in moved and (tmp_path / "xdg/cache").resolve() not in moved
     assert Path("/tmp").resolve() in moved
+
+
+def _member_worktree(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path, Path]:
+    """A real source repository and, in a camp-shaped workspace, a linked worktree of it.
+
+    Returns (workspace, member worktree, source repository's .git directory)."""
+    git_env = {**os.environ, **env}
+
+    def git(cwd: Path, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=cwd, env=git_env, check=True, capture_output=True)
+
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    (source / "a.txt").write_text("a\n")
+    git(source, "add", "a.txt")
+    git(source, "commit", "-q", "-m", "init")
+    workspace = tmp_path / "xdg/state/camp/grp/worktrees/ws1"
+    workspace.mkdir(parents=True)
+    (workspace / "manifest.json").write_text("{}")
+    member = workspace / "source"
+    git(source, "worktree", "add", "-q", "-b", "feature", str(member))
+    return workspace.resolve(), member.resolve(), (source / ".git").resolve()
+
+
+def _vault(env: dict[str, str]) -> None:
+    Path(env["XDG_STATE_HOME"], "lore", "vaults", "work").mkdir(parents=True, exist_ok=True)
+    write_hub_config(HubConfig(name="Hub A", account="a", launch_account="default"), env=env, platform="linux")
+
+
+def _resolved_in(profile, tmp_path, workspace):
+    env = _env(tmp_path)
+    _vault(env)
+    return resolve_profile(profile, "a", env=env, platform="linux", workspace=workspace, vault="work")
+
+
+def test_build_profile_writes_the_member_gitdir_and_the_common_objects_refs_logs_but_no_admin_file(
+    tmp_path, hermetic_git_env
+):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    gitdir = common / "worktrees" / "source"
+    build = _resolved_in(BUILD_PROFILE, tmp_path, workspace)
+    assert {gitdir, common / "objects", common / "refs", common / "logs"} <= set(build.writable)
+    assert not {common, common / "worktrees", common / "config", common / "hooks", common / "info"} & set(
+        build.writable
+    )
+    assert {
+        common / "config", common / "hooks", common / "info",
+        gitdir / "commondir", gitdir / "gitdir", gitdir / "config.worktree", gitdir / "modules",
+    } <= set(build.write_denied)
+
+
+def test_build_profile_writes_exactly_portages_holds_directory_of_portages_state_and_ritual_writes_none(
+    tmp_path, hermetic_git_env
+):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    portage_state = tmp_path / "xdg/state/portage"
+    holds = portage_state / "holds"
+    build = _resolved_in(BUILD_PROFILE, tmp_path, workspace)
+    assert holds in build.writable
+    assert portage_state not in build.writable and holds not in build.write_denied
+    assert holds not in _resolved_in(RITUAL_PROFILE, tmp_path, workspace).writable
+
+
+def test_ritual_profile_grants_no_write_under_the_common_git_directory(tmp_path, hermetic_git_env):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    ritual = _resolved_in(RITUAL_PROFILE, tmp_path, workspace)
+    assert not [p for p in ritual.writable if common in (p, *p.parents)]
+
+
+def _lock_git_to(common: Path, writable: tuple[Path, ...], denied: tuple[Path, ...]) -> None:
+    """Take write permission from the whole source .git, then give it back only where *writable*
+    reaches, minus *denied*: real permissions standing in for the sandbox's write list."""
+    def chmod(path: Path, add: int = 0, remove: int = 0) -> None:
+        if not path.is_symlink():
+            path.chmod((stat.S_IMODE(path.lstat().st_mode) | add) & ~remove)
+
+    def walk(root: Path, add: int = 0, remove: int = 0):
+        chmod(root, add, remove)
+        for current, dirs, files in os.walk(root):
+            for name in (*dirs, *files):
+                chmod(Path(current, name), add, remove)
+
+    walk(common, remove=0o222)
+    for path in writable:
+        if common in path.parents and path.exists():
+            walk(path, add=0o200)
+    for path in denied:
+        if path.exists():
+            walk(path, remove=0o222)
+
+
+def _unlock(common: Path) -> None:
+    for current, dirs, files in os.walk(common):
+        for name in (".", *dirs, *files):
+            path = Path(current, name)
+            if not path.is_symlink():
+                path.chmod(stat.S_IMODE(path.lstat().st_mode) | 0o700)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the permission bits this stands on")
+@pytest.mark.parametrize(
+    ("profile", "committed"), [(BUILD_PROFILE, True), (RITUAL_PROFILE, False)], ids=["build", "ritual"]
+)
+def test_a_real_commit_in_the_member_succeeds_with_the_build_write_set_and_not_the_ritual_one(
+    tmp_path, hermetic_git_env, profile, committed
+):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    resolved = _resolved_in(profile, tmp_path, workspace)
+    _lock_git_to(common, resolved.writable, resolved.write_denied)
+    try:
+        (member / "b.txt").write_text("b\n")
+        stage = subprocess.run(
+            ["git", "add", "b.txt"], cwd=member, env=hermetic_git_env, capture_output=True, text=True
+        )
+        commit = subprocess.run(
+            ["git", "commit", "-q", "-m", "work"], cwd=member, env=hermetic_git_env, capture_output=True, text=True
+        )
+        assert (stage.returncode == 0 and commit.returncode == 0) is committed, stage.stderr + commit.stderr
+        if committed:
+            log = subprocess.run(
+                ["git", "log", "-1", "--format=%s"], cwd=member, env=hermetic_git_env, capture_output=True, text=True
+            )
+            assert log.stdout.strip() == "work"
+            config = subprocess.run(
+                ["git", "config", "x.y", "z"], cwd=member, env=hermetic_git_env, capture_output=True, text=True
+            )
+            assert config.returncode != 0
+    finally:
+        _unlock(common)

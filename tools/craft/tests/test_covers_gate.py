@@ -539,6 +539,13 @@ def test_folds_alone_over_open_entries_exits_0_on_a_spec_with_criteria():
     assert r.returncode == 0, r.stderr + r.stdout
 
 
+def test_folds_accepts_an_open_entry_carrying_verdict_severity_and_category_lines():
+    carrying = _entry("F1") + "  - verdict: keep\n  - severity: high\n  - category: data exposure\n"
+    spec = NINE_CRITERIA_SPEC + "\n## Follow-ups\n\n" + carrying
+    r = _run_folds("F1", spec)
+    assert r.returncode == 0, r.stderr + r.stdout
+
+
 def test_folds_alone_exits_0_on_a_spec_with_zero_criterion_identifiers():
     r = _run_folds("F1, F3", ZERO_CRITERIA_WITH_FOLLOWUPS_SPEC)
     assert r.returncode == 0, r.stderr + r.stdout

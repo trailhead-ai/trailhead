@@ -136,6 +136,14 @@ def test_malformed_followups_section_refuses_rather_than_reading_a_ledger_withou
     assert "reason-code: malformed-followups-section" in r.stderr
 
 
+def test_open_entry_carrying_verdict_severity_and_category_lines_is_read_as_open():
+    carrying = _entry(1, "open") + "  - verdict: keep\n  - severity: high\n  - category: data exposure\n"
+    body = _body([COVERING], carrying)
+    r = _run(GATE, body)
+    assert r.returncode == 0, r.stderr
+    assert dict(ln.split(": ", 1) for ln in r.stdout.splitlines())["entries-open"] == "F1"
+
+
 # Compatibility: with no `## Follow-ups` section the output matches the base gate
 # byte for byte, on shapes the credit touches (token-less, covered, partial, empty).
 @pytest.mark.parametrize(

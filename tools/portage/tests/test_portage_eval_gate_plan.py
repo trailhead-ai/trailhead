@@ -956,6 +956,33 @@ class TestPushModelAndNeedsMergeModel:
         assert runner["push_model"] == "claude-sonnet-4.5"
         assert runner["model"] == "claude-opus-5-5"
 
+    def test_a_build_session_runs_count_loads_and_rides_in_the_runner(self):
+        from portage.eval_gate.mapping import load_mapping
+
+        runner = load_mapping(_mapping_with({"push_model": "sonnet", "build_session_runs": 1}), "f").runner
+        assert runner["build_session_runs"] == 1
+
+    def test_a_runner_without_build_session_runs_carries_no_such_entry(self):
+        from portage.eval_gate.mapping import load_mapping
+
+        runner = load_mapping(_mapping_with({"push_model": "sonnet"}), "f").runner
+        assert "build_session_runs" not in runner
+
+    @pytest.mark.parametrize("bad", [0, 11, "1", 1.5, True], ids=repr)
+    def test_a_build_session_runs_outside_one_to_ten_is_refused_naming_the_field(self, bad):
+        fault = _fault(_mapping_with({"push_model": "sonnet", "build_session_runs": bad}))
+        assert "runner.build_session_runs" in fault
+
+    def test_a_build_session_runs_of_ten_loads(self):
+        from portage.eval_gate.mapping import load_mapping
+
+        runner = load_mapping(_mapping_with({"push_model": "sonnet", "build_session_runs": 10}), "f").runner
+        assert runner["build_session_runs"] == 10
+
+    def test_a_build_session_runs_without_push_model_is_refused_naming_both_keys(self):
+        fault = _fault(_mapping_with({"build_session_runs": 3}))
+        assert "runner.build_session_runs" in fault and "push_model" in fault
+
     @pytest.mark.parametrize("bad", ["a b", "--flag", "a\nb", "x" * 65, 7, None, ["sonnet"]])
     def test_a_malformed_push_model_is_refused_naming_the_field(self, bad):
         assert "runner.push_model" in _fault(_mapping_with({"push_model": bad}))
@@ -1054,6 +1081,21 @@ class TestModelByTier:
         assert entry["runner"]["model"] == "sonnet"
         assert (entry["push_model"], entry["merge_model"]) == ("sonnet", "opus")
         assert entry["needs_merge_model"] is None
+
+    def test_build_session_runs_changes_neither_tiers_plan_entry(self, repo, tmp_path, capsys):
+        other = tmp_path / "other"
+        other.mkdir()
+        _git(other, "init", "-b", "main")
+        entries = {}
+        for r, runner in ((repo, TIERED), (other, {**TIERED, "build_session_runs": 5})):
+            self._base(r, {"alpha": _marked(None)}, runner)
+            _touch_all(r)
+            for tier in ("push", "merge"):
+                _, plan, _ = _plan(r, capsys, "--base", "base", "--tier", tier)
+                entries[r, tier] = _case_entry(plan, "alpha")
+        for tier in ("push", "merge"):
+            assert entries[other, tier] == entries[repo, tier]
+            assert "build_session_runs" not in entries[other, tier]["runner"]
 
     def test_merge_tier_runs_every_case_on_model(self, repo, capsys):
         self._base(repo, {"alpha": _marked(None), "beta": _marked(MARK, ["skills/b.md"])})

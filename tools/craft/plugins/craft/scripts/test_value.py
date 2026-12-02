@@ -71,10 +71,14 @@ last "::" segment) is not a test its judged file defines under --repo (default "
 (test-name-not-found), when its covering test is not an existing test file under --repo, a symlink
 out of it included, or does not name a test that file defines (covering-test-invalid), or when the reply holds
 more than MAX_FINDINGS findings (too-many-findings), so text the reviewer read cannot ride out in a name.
-Refusals exit 2
-with a reason-code: empty-review, no-findings-block, multiple-findings-blocks, invalid-json,
-invalid-finding, review-too-large, unsafe-path, test-name-not-found, covering-test-invalid,
-too-many-findings, unreadable-input.
+A finding that fails its own checks (invalid-finding, unsafe-path, test-name-not-found,
+covering-test-invalid) is dropped alone: the rest are printed, stderr gets one
+"dropped: finding <position> <code>" line per drop (the 1-based position in the reply, never the id,
+name or reason), and the exit is 0. A reply whose every finding is dropped is refused (exit 2) with
+the first dropped finding's code, so a reviewer that reported something never reads as
+"findings: none". Reply-level failures refuse the whole reply, exit 2 with a reason-code:
+empty-review, no-findings-block, multiple-findings-blocks, invalid-json, invalid-finding (a findings
+value that is not a list), review-too-large, too-many-findings, unreadable-input.
 
 matrix reads a commit body on stdin and judges its "## Test-by-mutation matrix" section: either the
 single line "none — no tests added or changed" (an ASCII hyphen is accepted too; prints "matrix: none") or one
@@ -195,9 +199,13 @@ line of total), one line per row, each beginning "| ", and prints nothing on a r
     "resolution": "collapsed" | "kept" | "unresolved", "reason": "..."}]} (no other key; reason optional
     except for kept), and prints one row per test per group: source "duplicate matrix", category, verdict
     and confidence blank. The task name rides in the Reason cell as a leading "task:<name>" token (a
-    lore-slug name, else invalid-task), followed by the group's reason; that token is how a later read finds
-    a task's rows. With --record (the parent body, read fresh) it prints nothing, exits 0 and says
-    "rows: already recorded" on stderr when the record's section already holds rows of that task.
+    lore-slug name, else invalid-task), followed by "group:<n>" (n counts the block's groups from 1) and
+    the group's reason; the task token is how a later read finds a task's rows, and the lesson writer
+    counts each distinct (task, group) pair as one duplicate-matrix occurrence (rows without a group
+    token are counted by adjacency). Group numbers are unique per task only because --record prints
+    nothing for a task already recorded, so a second block for one task is never appended. With
+    --record (the parent body, read fresh) it prints nothing, exits 0 and says "rows: already
+    recorded" on stderr when the record's section already holds rows of that task.
     {"groups": []} prints nothing. Refusals: no-groups-block, multiple-groups-blocks, invalid-json,
     empty-review, invalid-groups (not the documented shape), invalid-test-name, kept-without-reason,
     input-too-large, invalid-task, unreadable-input, malformed-record.
@@ -232,18 +240,19 @@ is dropped, and the result must match checked_repo, the one repo-shape check ("<
 reason-code no-origin; a value outside the shape exits 2 as unsafe-repo. Neither prints the remote URL, which
 can carry userinfo.
 
-lessons load [--repo <dir>] [--agent-instruction-file <path>] loads the repo's test-value lessons. It reads the
-off switch "enabled" reads from the file (default <repo>/CLAUDE.md); off prints "lessons-loaded: 0" with
-reason-code off and runs no search. Otherwise it derives the repo as "repo" does (no origin: "lessons-loaded: 0"
-with no-origin; an unsafe value: unsafe-repo, exit 2, before any search) and runs, through the injectable lore
-runner, two "lore search" calls in their default render (never --json, so the external-memory fence of a
-shared-layer hit is carried through): kind:lesson with label.craft.dispatch-lesson:test-value,
-label.craft.repo:"<owner>/<name>" (always double-quoted, never escaped; the shape check is the guard) and
-label.craft.test-value-lesson:kept (limit 10), then the same with :recurring (limit 10), so recurring lessons
-cannot push kept ones out of the window. It prints each render that has hits verbatim, then
-"lessons-loaded: <n>", n being the sum of the "<n> results" count line each render carries (the line right
-after its banner). A failed search, or a render without that line, prints "lessons-loaded: 0" with
-reason-code lore-failed.
+lessons load [--repo <dir>] [--agent-instruction-file <path>] loads the repo's test-value lessons. It reads the off
+switch "enabled" reads from the file (default <repo>/CLAUDE.md); off prints "lessons-loaded: 0" with reason-code
+off and runs no search. Otherwise it derives the repo as "repo" does (no origin: "lessons-loaded: 0" with
+no-origin; an unsafe value: unsafe-repo, exit 2, before any search) and runs, through the injectable lore runner,
+two "lore search" calls in their default render (never --json): kind:lesson with
+label.craft.dispatch-lesson:test-value, label.craft.repo:"<owner>/<name>" (always double-quoted, never escaped; the
+shape check is the guard) and label.craft.test-value-lesson:kept (limit 10), then the same with :recurring
+(limit 10), so recurring lessons cannot push kept ones out of the window. It prints each render that has hits
+inside one external-memory fence it builds itself, with "&", "<" and ">" escaped across the renders (so no lesson
+text can close or forge the fence), then "lessons-loaded: <n>" after the fence close. The output is already fenced
+and escaped: forward it verbatim and never wrap it again. n is the sum of the "<n> results" count line each render
+carries (the line right after its banner). A failed search, or a render without that line, prints
+"lessons-loaded: 0" with reason-code lore-failed.
 
 lessons query --label <value> [--repo <owner>/<name>] prints the "lore search" query for the corpus of dispatch
 lessons labelled craft/dispatch-lesson=<value>, so a consolidation pass never builds one in prose. The label must
@@ -293,6 +302,7 @@ import ast
 import bisect
 import fnmatch
 import hashlib
+import html
 import json
 import os
 import re
@@ -365,6 +375,10 @@ class _Refusal(Exception):
 
 
 class _Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
     def error(self, message: str):
         raise _Refusal("usage", message)
 
@@ -574,7 +588,6 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Pat
         raise _bad("a finding needs an id of word characters, at most 64, that is not credential-shaped")
     if fid in seen:
         raise _bad(f"duplicate finding id {fid}")
-    seen.add(fid)
     parts = _split_test(raw.get("test"))
     if parts is None:
         raise _bad(f"finding {fid}: test must be path::name")
@@ -619,6 +632,7 @@ def _normalize_finding(raw: object, changed: set[str], seen: set[str], repo: Pat
         if cover is None:
             raise _Refusal("covering-test-invalid", f"finding {fid}: the covering test is not an existing test file")
         out["covering_test"]["test"] = cover
+    seen.add(fid)
     return out
 
 
@@ -771,6 +785,14 @@ def _search_tier(lore, repo: str, tier: str, limit: int) -> tuple[str, int] | No
     return None if count is None else (done.stdout, count)
 
 
+def _print_fenced(renders: list[str]) -> None:
+    text = "".join(renders)
+    text = html.escape(text, quote=False)
+    print('<external-memory layer="shared" source="test-value lessons">')
+    print(text, end="" if text.endswith("\n") else "\n")
+    print("</external-memory>")
+
+
 def cmd_lessons_load(args, stdin, runner) -> int:
     if _switch_reading(args.agent_instruction_file or Path(args.repo) / "CLAUDE.md")[0] == "off":
         return _lessons_loaded(0, "off")
@@ -780,10 +802,10 @@ def cmd_lessons_load(args, stdin, runner) -> int:
     tiers = [_search_tier(args.lore, repo, tier, limit) for tier, limit in LESSON_TIERS]
     if None in tiers:
         return _lessons_loaded(0, "lore-failed")
-    for render, count in tiers:
-        if count:
-            print(render, end="")
-    return _lessons_loaded(sum(count for _, count in tiers))
+    total = sum(count for _, count in tiers)
+    if total:
+        _print_fenced([render for render, count in tiers if count])
+    return _lessons_loaded(total)
 
 
 def cmd_lessons_query(args, stdin, runner) -> int:
@@ -964,7 +986,16 @@ def cmd_findings(args, stdin, runner) -> int:
         raise _Refusal("too-many-findings", f"the reply holds {len(items)} findings; the cap is {MAX_FINDINGS}")
     seen: set[str] = set()
     repo = Path(args.repo)
-    findings = [_normalize_finding(item, changed, seen, repo) for item in items]
+    findings: list[dict] = []
+    dropped: list[_Refusal] = []
+    for position, item in enumerate(items, 1):
+        try:
+            findings.append(_normalize_finding(item, changed, seen, repo))
+        except _Refusal as refusal:
+            dropped.append(refusal)
+            print(f"dropped: finding {position} {refusal.code}", file=sys.stderr)
+    if items and not findings:
+        raise dropped[0]
     if not findings:
         print("findings: none")
     else:
@@ -1602,6 +1633,7 @@ _REFUSED_LINE_RE = re.compile(r"\Arefused: (\S{1,64}) ([a-z][a-z0-9-]{0,63})\Z")
 _GROWTH_RE = re.compile(r"\Aadded: ([0-9]{1,9})\nextended: ([0-9]{1,9})\n?\Z")
 
 
+_GROUP_TOKEN_RE = re.compile(r"\Atask:(\S+) group:([0-9]+)(?: |\Z)")
 _FALLBACK_REASON_RE = re.compile(r"\A(?:task:\S+ )?rows not recorded \([a-z0-9-]+\)\Z")
 
 
@@ -1655,7 +1687,7 @@ def _log_matrix(args, stdin) -> list[str]:
     if len(groups) > MAX_FINDINGS:
         raise _Refusal("invalid-groups", f"the block holds {len(groups)} groups; the cap is {MAX_FINDINGS}")
     rows = []
-    for group in groups:
+    for number, group in enumerate(groups, 1):
         ok = (
             isinstance(group, dict)
             and {"tests", "resolution"} <= set(group) <= {"tests", "resolution", "reason"}
@@ -1679,7 +1711,7 @@ def _log_matrix(args, stdin) -> list[str]:
                     "",
                     "",
                     group["resolution"],
-                    f"task:{args.task} {reason}".rstrip(),
+                    f"task:{args.task} group:{number} {reason}".rstrip(),
                 )
             )
     return rows
@@ -1912,18 +1944,26 @@ def _recurring_kinds(findings) -> dict[str, list]:
 def _occurrences(kind: str, findings) -> int:
     """How many times a kind came up: one per row, except a duplicate-matrix group counts once.
 
-    The matrix writes one row per test of a duplicate group, adjacent and sharing a resolution and
-    reason, so a run of such rows is one group.
+    The matrix writes one row per test of a duplicate group. A row whose Reason cell starts
+    "task:<task> group:<n>" belongs to the group (task, n), and each distinct pair counts once. A row
+    without that token keeps the older reading: a run of adjacent rows sharing a resolution and reason is
+    one group. An older row whose free-text reason happens to begin "task:<task> group:<digits>" followed by
+    a space or the end reads exactly like a token row, and counts as that (task, group) pair, not by adjacency.
     """
     rows = [(i, c) for i, c in findings if _row_kind(c) == kind]
     if kind != KIND_DUPLICATE_MATRIX:
         return len(rows)
+    tokens: set[tuple[str, str]] = set()
     groups, last = 0, None
     for i, cells in rows:
+        token = _GROUP_TOKEN_RE.match(cells[6])
+        if token:
+            tokens.add(token.groups())
+            continue
         if last is None or last[0] != i - 1 or last[1][5:] != cells[5:]:
             groups += 1
         last = (i, cells)
-    return groups
+    return groups + len(tokens)
 
 
 def _lesson_patterns(recurring, findings, kept, repo: str, task: str) -> list[_Pattern]:
