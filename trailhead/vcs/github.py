@@ -2137,15 +2137,56 @@ def _forge_repo(repo_path: str, runner: rp.Runner) -> str:
     return owner_repo
 
 
-def _has_owned_pattern(codeowners_text: str) -> bool:
+_CI_CONFIG_PROBES = (".github/workflows/x.yml", ".github/x")
+
+
+def _codeowners_pattern(pattern: str) -> re.Pattern[str]:
+    """A CODEOWNERS (gitignore-style) pattern as a regex over a whole repo-relative path."""
+    anchored = pattern.startswith("/") or "/" in pattern.rstrip("/")
+    body = pattern.strip("/")
+    out = []
+    i = 0
+    while i < len(body):
+        if body.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif body[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif body[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(body[i]))
+            i += 1
+    return re.compile(("" if anchored else "(?:.*/)?") + "".join(out))
+
+
+def _codeowners_owner_of(rules: list[tuple[re.Pattern[str], bool]], path: str) -> bool:
+    """Whether the last rule matching *path* (or one of its parent directories) names an owner."""
+    parts = path.split("/")
+    candidates = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
+    owned = False
+    for pattern, has_owner in rules:
+        if any(pattern.fullmatch(c) for c in candidates):
+            owned = has_owner
+    return owned
+
+
+def _owns_sensitive_paths(codeowners_text: str, location: str) -> bool:
+    """Whether CODEOWNERS, with last-match-wins, gives an owner to the CI configuration
+    directory (.github/ and everything under it) and to the CODEOWNERS file itself."""
+    rules = []
     for line in codeowners_text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if len(line.split()) >= 2:
-            return True
-    return False
+        fields = line.split("#", 1)[0].split()
+        if fields:
+            rules.append((_codeowners_pattern(fields[0]), len(fields) >= 2))
+    return all(_codeowners_owner_of(rules, p) for p in (*_CI_CONFIG_PROBES, location))
 
 
-def _codeowners_text(owner_repo: str, branch: str, repo_path: str, runner: rp.Runner) -> str | None:
+def _codeowners_text(
+    owner_repo: str, branch: str, repo_path: str, runner: rp.Runner
+) -> tuple[str, str] | None:
     for location in _CODEOWNERS_LOCATIONS:
         found = _gh_api(
             f"repos/{owner_repo}/contents/{location}?ref={quote(branch, safe='')}",
@@ -2155,7 +2196,7 @@ def _codeowners_text(owner_repo: str, branch: str, repo_path: str, runner: rp.Ru
         )
         if isinstance(found, dict) and found.get("encoding") == "base64":
             try:
-                return base64.b64decode(found.get("content", "")).decode("utf-8", "replace")
+                return location, base64.b64decode(found.get("content", "")).decode("utf-8", "replace")
             except ValueError as exc:
                 raise ForgeReadError("gh-failed", f"{location} is not decodable") from exc
     return None
@@ -2198,7 +2239,7 @@ def forge_rules(repo_path: str, *, runner: rp.Runner) -> dict[str, Any]:
         reasons.append(REASON_BOT_CAN_BYPASS)
     review_required = any((p.get("parameters") or {}).get("require_code_owner_review") is True for p in pull_requests)
     codeowners = _codeowners_text(owner_repo, branch, repo_path, runner)
-    owned = codeowners is not None and _has_owned_pattern(codeowners)
+    owned = codeowners is not None and _owns_sensitive_paths(codeowners[1], codeowners[0])
     if (pull_requests and not review_required) or not owned:
         reasons.append(REASON_NO_OWNER_APPROVAL)
     return {"repo": owner_repo, "ok": not reasons, "reasons": reasons}

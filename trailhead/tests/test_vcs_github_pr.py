@@ -3633,7 +3633,41 @@ class TestForgeRules:
 
     @pytest.mark.parametrize("location", [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"])
     def test_codeowners_in_any_of_the_three_locations_counts(self, location):
-        assert _reasons(_Forge(codeowners={location: _codeowners("*.py @someone\n")})) == []
+        assert _reasons(_Forge(codeowners={location: _codeowners("* @someone\n")})) == []
+
+    @pytest.mark.parametrize(
+        "text, location, owned",
+        [
+            ("* @acme/owners\n", ".github/CODEOWNERS", True),
+            ("/.github/ @acme/owners\n", ".github/CODEOWNERS", True),
+            (".github/ @acme/owners\n", ".github/CODEOWNERS", True),
+            ("/.github/** @acme/owners\n", ".github/CODEOWNERS", True),
+            ("* @a\n/.github/ @b\n", ".github/CODEOWNERS", True),
+            ("*.py @someone\n", ".github/CODEOWNERS", False),
+            ("/docs/ @someone\n", ".github/CODEOWNERS", False),
+            ("/src/ @someone\n/.github/workflows/ @someone\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n/.github/\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n.github/workflows/\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n/.github/CODEOWNERS\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n/CODEOWNERS\n", "CODEOWNERS", False),
+            ("* @acme/owners\n/docs/CODEOWNERS\n", "docs/CODEOWNERS", False),
+            ("/.github/ @a\n/CODEOWNERS\n", "CODEOWNERS", False),
+            ("/.github/ @a\n/CODEOWNERS @a\n", "CODEOWNERS", True),
+            ("/.github/ @a\n", "CODEOWNERS", False),
+            ("* @a\n# /.github/\n", ".github/CODEOWNERS", True),
+        ],
+        ids=[
+            "star", "anchored-dir", "unanchored-dir", "double-star", "later-owner-wins", "other-glob", "other-dir",
+            "only-workflows-owned", "later-ownerless-github", "later-ownerless-workflows", "later-ownerless-codeowners-file",
+            "later-ownerless-root-codeowners", "later-ownerless-docs-codeowners", "root-codeowners-unowned-by-github-line",
+            "root-codeowners-owned", "root-codeowners-not-covered-by-github-line", "comment-is-not-a-rule",
+        ],
+    )
+    def test_owner_approval_needs_the_last_matching_rule_to_own_ci_config_and_the_codeowners_file(
+        self, text, location, owned
+    ):
+        got = _reasons(_Forge(codeowners={location: _codeowners(text)}))
+        assert got == ([] if owned else ["no-owner-approval-on-sensitive-paths"])
 
     @pytest.mark.parametrize("bypass", ["always", "pull_requests_only", "exempt", None])
     def test_a_ruleset_the_bot_can_bypass_yields_bot_can_bypass(self, bypass):

@@ -417,6 +417,63 @@ def test_reading_a_hand_edited_identity_a_forge_would_not_issue_refuses_naming_t
     assert stored["token"] not in str(exc.value)
 
 
+def _loosen(path, mode):
+    path.chmod(mode)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda env: _loosen(identity_path("a", env=env), 0o644),
+        lambda env: _loosen(identity_path("a", env=env), 0o660),
+        lambda env: _loosen(identity_dir("a", env=env), 0o755),
+        lambda env: _loosen(identity_dir("a", env=env), 0o770),
+    ],
+    ids=["file-0644", "file-0660", "dir-0755", "dir-0770"],
+)
+def test_reading_an_identity_stored_with_loose_permissions_refuses_naming_the_remedy(tmp_path, tamper):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    tamper(env)
+    with pytest.raises(ForgeIdentityError, match=r"chmod|ranger forge-identity set --account a --login") as exc:
+        read_forge_identity("a", env=env)
+    assert TOKEN not in str(exc.value)
+
+
+def test_reading_an_identity_that_is_a_symlink_refuses_without_following_it(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    real = tmp_path / "elsewhere.json"
+    real.write_text(json.dumps({"login": "acme-bot", "token": TOKEN}))
+    real.chmod(0o600)
+    stored = identity_path("a", env=env)
+    stored.unlink()
+    stored.symlink_to(real)
+    with pytest.raises(ForgeIdentityError, match=r"ranger forge-identity set --account a --login"):
+        read_forge_identity("a", env=env)
+
+
+def test_reading_an_identity_directory_that_is_a_symlink_refuses(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    directory = identity_dir("a", env=env)
+    moved = tmp_path / "moved"
+    directory.rename(moved)
+    directory.symlink_to(moved)
+    with pytest.raises(ForgeIdentityError, match=r"symlink"):
+        read_forge_identity("a", env=env)
+
+
+def test_reading_an_identity_that_is_not_a_regular_file_refuses_without_opening_it(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    stored = identity_path("a", env=env)
+    stored.unlink()
+    os.mkfifo(stored, 0o600)
+    with pytest.raises(ForgeIdentityError, match=r"regular file"):
+        read_forge_identity("a", env=env)
+
+
 def test_reading_a_malformed_identity_file_is_a_named_error_that_does_not_echo_its_content(tmp_path):
     env = _env(tmp_path)
     assert _set_identity(env) == 0

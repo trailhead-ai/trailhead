@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -30,6 +31,7 @@ FORGE_IDENTITY_DIR = "forge-identity"
 IDENTITY_FILE = "identity.json"
 GH_HOST = "github.com"
 GH_HOSTS_FILE = "hosts.yml"
+MAX_IDENTITY_BYTES = 16 * 1024
 
 _LOGIN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]+")
@@ -108,13 +110,41 @@ def write_forge_identity(
     return final
 
 
+def _read_private(path: Path, account: str) -> str:
+    """The identity file's text, read only when it is a private regular file in a private directory.
+
+    Nothing is followed: the directory and the file are lstat'ed first, and the open refuses a
+    symlink and never blocks on a FIFO.
+    """
+    remedy = f"run {set_command(account)} with the token on stdin, or chmod the directory 700 and the file 600"
+    directory = path.parent
+    for node, kind, mode in ((directory, "directory", 0o700), (path, "file", 0o600)):
+        info = node.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ForgeIdentityError(f"{node} is a symlink; refusing to read the identity through it; {remedy}")
+        if kind == "file" and not stat.S_ISREG(info.st_mode):
+            raise ForgeIdentityError(f"{node} is not a regular file; {remedy}")
+        if kind == "directory" and not stat.S_ISDIR(info.st_mode):
+            raise ForgeIdentityError(f"{node} is not a directory; {remedy}")
+        if info.st_uid != os.getuid():
+            raise ForgeIdentityError(f"{node} is not owned by the current user; {remedy}")
+        if stat.S_IMODE(info.st_mode) != mode:
+            raise ForgeIdentityError(f"{node} has mode {stat.S_IMODE(info.st_mode):04o}, not {mode:04o}; {remedy}")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(MAX_IDENTITY_BYTES + 1)
+    if len(data) > MAX_IDENTITY_BYTES:
+        raise ForgeIdentityError(f"{path} is larger than {MAX_IDENTITY_BYTES} bytes; {remedy}")
+    return data.decode("utf-8", "replace")
+
+
 def read_forge_identity(
     account: str, *, env: dict[str, str] | None = None, platform: str | None = None
 ) -> ForgeIdentity:
     """The stored identity for *account*; the plain reader the CLI and the build role share."""
     path = identity_path(account, env=env, platform=platform)
     try:
-        text = path.read_text()
+        text = _read_private(path, account)
     except FileNotFoundError:
         raise ForgeIdentityError(
             f"no forge identity is stored for account {account!r}; run {set_command(account)} "

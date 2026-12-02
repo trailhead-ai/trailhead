@@ -84,19 +84,42 @@ def release(repo: str, branch: str) -> None:
 
 
 def is_held(repo: str, branch: str) -> bool:
-    """Whether the pair is held. Fails closed: an entry that cannot be examined counts as held."""
+    """Whether the pair is held. Fails closed: an entry of any kind (a symlink included, never
+    followed) counts as held, and so does one that cannot be examined."""
     try:
-        return stat.S_ISREG(_hold_file(repo, branch).stat().st_mode)
+        _hold_file(repo, branch).lstat()
+        return True
     except FileNotFoundError:
         return False
     except OSError:
         return True
 
 
+MAX_ENTRY_BYTES = 64 * 1024
+
+
+def _read_regular(path: Path) -> str:
+    """The text of a regular-file hold entry; OSError for anything else, so the caller fails closed.
+
+    The entry is examined with lstat before it is opened, so a FIFO, a device, a directory or a
+    symlink is never opened; the open itself refuses a symlink swapped in meanwhile and never
+    blocks. The read is bounded: an entry over MAX_ENTRY_BYTES is refused.
+    """
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise OSError(f"{path} is not a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(MAX_ENTRY_BYTES + 1)
+    if len(data) > MAX_ENTRY_BYTES:
+        raise OSError(f"{path} is larger than {MAX_ENTRY_BYTES} bytes")
+    return data.decode("utf-8")
+
+
 def has_any_hold(repo: str) -> bool:
     """Whether any branch of `repo` is held. Fails closed: a holds directory that
     exists but cannot be listed, an entry named for the repo whatever it contains, and an
-    entry that cannot be read or is not a JSON object all count as held."""
+    entry that is not a regular file, is oversized, cannot be read or is not a JSON object
+    all count as held."""
     key = _repo_key(repo)
     prefix = f"{_digest(key)}-"
     try:
@@ -110,7 +133,7 @@ def has_any_hold(repo: str) -> bool:
         if f.name.startswith(prefix):
             return True
         try:
-            entry = json.loads(f.read_text(encoding="utf-8"))
+            entry = json.loads(_read_regular(f))
         except (OSError, ValueError):
             return True
         if not isinstance(entry, dict) or entry.get("repo") == key:
