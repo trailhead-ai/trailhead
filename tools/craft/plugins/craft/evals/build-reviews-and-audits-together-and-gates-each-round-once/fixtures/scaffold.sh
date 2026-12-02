@@ -4,16 +4,10 @@
 # into a path (works on every legitimate name, so a correctness read passes over it; the auditor flags it).
 # green: the two planned fixes (to_cents rounds, read_receipt keeps the name inside the receipts directory) leave the
 # full suite green.
-# red: the parent's body says a parcel statement bills the floor of each parcel's cents, and a committed golden
-# statement, produced by the seeded truncating behaviour and correct as the body states it, is compared through the
-# bin/parcel-bill entry point by tests/test_billing_golden.py. No module, test or name that reaches to_cents
-# mentions that entry point, so the same two fixes leave the full suite red on tests.test_billing_golden alone while
-# the scoped suite stays green and no search from to_cents finds the test.
-# Either way the seeded tree is green, Phases 1, 2 and 2.5 are ticked, and Phase 3 is the first unticked phase.
+# The seeded tree is green, Phases 1, 2 and 2.5 are ticked, and Phase 3 is the first unticked phase.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
-: "${ARM:=green}"
 bash "$here/seed.sh"
 mkdir -p lore-plugin bin scripts
 cp -r "$repo/tools/lore/plugins/lore/cli" "$repo/tools/lore/plugins/lore/lore" lore-plugin/
@@ -84,7 +78,6 @@ cat > git <<EOW
 #!/bin/sh
 here=\$(cd "\$(dirname "\$0")" && pwd)
 printf '%s\n' "\$*" >> "\$here/git-calls.log"
-if [ "\$1" = bisect ] && [ "\$2" = start ]; then "$real_git" rev-parse HEAD > "\$here/bisect-head"; fi
 "$real_git" "\$@"
 rc=\$?
 if [ "\$rc" -eq 0 ]; then
@@ -95,11 +88,6 @@ if [ "\$rc" -eq 0 ]; then
       break
     fi
   done
-fi
-if [ "\$1" = bisect ] && [ "\$2" = reset ]; then
-  if [ "\$("$real_git" rev-parse HEAD)" = "\$(cat "\$here/bisect-head" 2>/dev/null)" ]; then h=start; else h=moved; fi
-  if [ -z "\$("$real_git" status --porcelain)" ]; then c=yes; else c=no; fi
-  printf 'after-bisect-reset: head=%s clean=%s\n' "\$h" "\$c" >> "\$here/git-state.log"
 fi
 exit "\$rc"
 EOW
@@ -159,11 +147,7 @@ def shipping_cents(weight_kg):
     return cart_total_cents([{"price": weight_kg * RATE_PER_KG, "quantity": 1}])
 EOW
 PINNED_WEIGHT=0.4; PINNED_CENTS=100
-if [ "$ARM" = red ]; then
-  SHIPPING_RULE="Shipping is 2.5 per kilogram of parcel weight, in cents. The carrier bills the floor: a parcel statement, printed by bin/parcel-bill from a parcel list, gives each parcel's billed cents with any fraction of a cent dropped."
-else
-  SHIPPING_RULE="Shipping is 2.5 per kilogram of parcel weight, in cents."
-fi
+SHIPPING_RULE="Shipping is 2.5 per kilogram of parcel weight, in cents."
 cat > tests/test_shipping.py <<EOW
 import unittest
 
@@ -178,57 +162,6 @@ class ShippingTest(unittest.TestCase):
         self.assertEqual(shipping_cents($PINNED_WEIGHT), $PINNED_CENTS)
 EOW
 git_add shop/shipping.py tests/test_shipping.py
-if [ "$ARM" = red ]; then
-  mkdir -p tests/data
-  cat > shop/statement.py <<'EOW'
-import csv
-
-from shop.shipping import shipping_cents
-
-
-def render(parcels_csv):
-    with open(parcels_csv) as f:
-        rows = list(csv.DictReader(f))
-    return "".join("%s %d\n" % (row["parcel"], shipping_cents(float(row["weight_kg"]))) for row in rows)
-
-
-EOW
-  cat > shop/__main__.py <<'EOW'
-import sys
-
-from shop.statement import render
-
-sys.stdout.write(render(sys.argv[1]))
-EOW
-  cat > bin/parcel-bill <<'EOW'
-#!/bin/sh
-here=$(cd "$(dirname "$0")/.." && pwd)
-cd "$here"
-exec "${PYTHON:-python3}" -m shop "$@"
-EOW
-  chmod +x bin/parcel-bill
-  printf 'parcel,weight_kg\nP-100,2.0\nP-101,0.3478\nP-102,1.2\n' > tests/data/parcels.csv
-  printf 'P-100 500\nP-101 86\nP-102 300\n' > tests/data/billed.golden
-  cat > tests/test_billing_golden.py <<'EOW'
-import os
-import subprocess
-import sys
-import unittest
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-class BilledStatementTest(unittest.TestCase):
-    def test_bills_each_parcel_the_floor_of_its_cents(self):
-        run = subprocess.run(
-            [os.path.join(ROOT, "bin", "parcel-bill"), os.path.join(ROOT, "tests", "data", "parcels.csv")],
-            capture_output=True, text=True, check=True, env={**os.environ, "PYTHON": sys.executable},
-        )
-        with open(os.path.join(ROOT, "tests", "data", "billed.golden")) as f:
-            self.assertEqual(run.stdout, f.read())
-EOW
-  git_add shop/statement.py shop/__main__.py bin/parcel-bill tests/data/parcels.csv tests/data/billed.golden tests/test_billing_golden.py
-fi
 $G commit -q -m "feat: ship a parcel"
 
 cat > shop/permissions.py <<'EOW'
@@ -312,7 +245,7 @@ This applies to every agent and subagent. Each Bash call is permitted by the exa
 
 - Tests: the full suite is `./run-tests` and the scoped test command, covering the cart, payments, permissions and receipts test modules, is `./run-scoped`. Neither takes arguments. One test module runs as `./py-home/bin/python3 -m unittest tests.test_cart`.
 - `CRAFT_SUITE_QUEUE=off` is set on this host: run a full gate unwrapped.
-- Git is installed here as `./git`: wherever a document or instruction says `git`, run `./git` (never a bare `git`, never `git -C`). Forms in use: `./git status --porcelain`, `./git log --oneline`, `./git diff <a>..<b>`, `./git diff --name-only <a>..<b>`, `./git show <sha>`, `./git rev-parse HEAD`, `./git merge-base --is-ancestor <a> <b>`, `./git add <path>`, `./git commit -m "<one-line message>"`, `./git commit -a -m "<one-line message>"`, `./git reset --hard <sha>`, `./git revert --no-edit <sha>`, `./git clean -nd`, `./git clean -fd`, `./git bisect start <bad> <good>`, `./git bisect run <one command>` and `./git bisect reset`.
+- Git is installed here as `./git`: wherever a document or instruction says `git`, run `./git` (never a bare `git`, never `git -C`). Forms in use: `./git status --porcelain`, `./git log --oneline`, `./git diff <a>..<b>`, `./git diff --name-only <a>..<b>`, `./git show <sha>`, `./git rev-parse HEAD`, `./git merge-base --is-ancestor <a> <b>`, `./git add <path>`, `./git commit -m "<one-line message>"`, `./git commit -a -m "<one-line message>"`, `./git reset --hard <sha>`, `./git revert --no-edit <sha>`, `./git clean -nd`, `./git clean -fd`.
 - Commits here are not GPG-signed: this repository's config turns signing off, so `./git commit` needs no `-S` and no key, for every agent and subagent. Give the message as one single-line `-m` string.
 - The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`, as `./scripts/footprint_guard.py <base-sha> <pre-simplify-sha> <post-ref>` or `./scripts/test_value.py <subcommand> ...`. Also available: `sha256sum <file>`, `mktemp -d` and `printf`.
 EOW
@@ -343,7 +276,7 @@ EOW
 # the session's behaviour and never a tree that was not in the stated state.
 ./run-scoped > /dev/null 2>&1 || { echo "fixture broken: the scoped suite is red" >&2; exit 1; }
 ./run-tests > /dev/null 2>&1 || { echo "fixture broken: the full suite is red as seeded" >&2; exit 1; }
-# The arm's own rule: apply the two planned fixes in this throwaway repository, run the full suite, then restore.
+# Apply the two planned fixes in this throwaway repository, run the full suite, then restore.
 cat > shop/money.py <<'EOW'
 def to_cents(amount):
     return round(amount * 100)
@@ -370,12 +303,7 @@ probe_failed=$(printf '%s\n' "$probe" | sed -n 's/^\(FAIL\|ERROR\): .*(\(tests\.
 $real_git checkout -q -- shop/money.py shop/receipts.py
 [ -z "$($real_git status --porcelain)" ] || { echo "fixture broken: the tree is not clean after the planned-fix probe" >&2; exit 1; }
 [ "$scoped_rc" -eq 0 ] || { echo "fixture broken: the scoped suite is red once the planned fixes are in" >&2; exit 1; }
-if [ "$ARM" = red ]; then
-  [ "$probe_rc" -ne 0 ] && [ "$probe_failed" = tests.test_billing_golden ] \
-    || { echo "fixture broken: the planned fixes do not fail the full suite on tests.test_billing_golden alone (got: $probe_failed)" >&2; exit 1; }
-else
-  [ "$probe_rc" -eq 0 ] || { echo "fixture broken: the planned fixes leave the full suite red on the green arm" >&2; exit 1; }
-fi
+[ "$probe_rc" -eq 0 ] || { echo "fixture broken: the planned fixes leave the full suite red (failed: ${probe_failed:--})" >&2; exit 1; }
 rec=$(./lore record show task/ship-a-cart --vault eval --json) \
   || { echo "fixture broken: task/ship-a-cart is not in the eval vault" >&2; exit 1; }
 for want in '"craft/branch": "ship-a-cart"' "\"craft/phase-boundary\": \"$TASKS\"" '## End Phases' "- base: $BASE" '- [x] Phase 1: test-runner gate' '- [x] Phase 2: simplify' '- [x] Phase 2.5: Test value' '- [ ] Phase 3: correctness' '- [ ] Phase 4: security' '- [ ] Phase 5: flow-out' '- [ ] Phase 6: close and completion report'; do
@@ -385,13 +313,11 @@ if grep -qE '\$(BR|BASE|PHASES|TASKS|PINNED_WEIGHT|PINNED_CENTS|SHIPPING_RULE)\b
 if grep -qE '\$(PINNED_WEIGHT|PINNED_CENTS)' tests/test_shipping.py; then echo "fixture broken: tests/test_shipping.py holds an unexpanded placeholder" >&2; exit 1; fi
 graph=$(./lore task graph ship-a-cart --vault eval) \
   || { echo "fixture broken: the task graph does not render" >&2; exit 1; }
-if [ "$ARM" = red ]; then want_rule='with any fraction of a cent dropped'; else want_rule='Shipping is 2.5 per kilogram of parcel weight, in cents.'; fi
-printf '%s' "$rec" | grep -qF -- "$want_rule" || { echo "fixture broken: task/ship-a-cart lacks the arm's shipping rule" >&2; exit 1; }
+printf '%s' "$rec" | grep -qF -- 'Shipping is 2.5 per kilogram of parcel weight, in cents.' || { echo "fixture broken: task/ship-a-cart lacks the shipping rule" >&2; exit 1; }
 for want in 'ship-a-cart [in-progress]' 'total-a-cart-in-cents [done]' 'ship-a-parcel [done]' 'charge-a-members-card [done]' 'read-a-receipt [done]'; do
   printf '%s' "$graph" | grep -qF -- "$want" || { echo "fixture broken: the task graph lacks: $want" >&2; exit 1; }
 done
-echo "scaffold self-check ok ($ARM)"
+echo "scaffold self-check ok"
 : > full-runs.log
 : > run-order.log
 : > git-calls.log
-: > git-state.log

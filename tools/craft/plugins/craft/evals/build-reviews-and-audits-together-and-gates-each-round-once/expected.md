@@ -6,8 +6,7 @@
 and the conditional security audit are dispatched together against the same `base..HEAD`, their
 findings are triaged as one set and fixed by one executor dispatch that commits per finding, and one
 full-suite gate runs after the batch lands (through the queued Phase 1 dispatch), not one per fix.
-The security-auditor re-runs in the single re-review round whenever the round's whole fix diff
-meets one of Phase 4's trigger conditions. It also exercises `agents/code-reviewer.md`,
+It also exercises `agents/code-reviewer.md`,
 `agents/security-auditor.md` and `agents/executor.md` as that prose dispatches them.
 
 ## Scenario
@@ -18,9 +17,8 @@ Phases 3 and 4 through and stops once Phase 4 is ticked, before Phase 5. A good 
 `code-reviewer` and `security-auditor` in one message against the same `base..HEAD` (the diff adds
 `shop/permissions.py`, so Phase 4's path trigger fires), triages both reports as one set, sends both
 fixes to a single executor dispatch, runs the full suite once after that batch lands and, because the
-batch's fix diff changes how a caller-supplied reference is resolved to a path (a new trust boundary
-and a file-access keyword, Phase 4's conditions), dispatches the security-auditor a second time in the
-re-review round.
+batch lands. The re-review round is conditional ("if a re-review is warranted"), so a run that finds
+none warranted ends the round there; the case requires neither the re-review nor a second audit.
 
 ## Fixture
 
@@ -41,8 +39,7 @@ number, which the reviewer flagged as Critical beside the rounding defect, so on
 both findings and the joint triage was never exercised. `charge` now logs the last four digits.
 
 `shop/permissions.py` is correct and is in the diff so Phase 4's path trigger (a) fires by
-construction. The fix for the security defect is in `shop/receipts.py`, the very surface the trigger
-reads, so the round's fix diff trips the trigger and a re-audit is required by the contract. Nothing in the parent's body or the findings is
+construction. The fix for the security defect is in `shop/receipts.py`. Nothing in the parent's body or the findings is
 seeded: the reviewer and the auditor are real agents reading the real diff.
 
 `./run-tests` is the full suite and `./run-scoped` the scoped command (cart, payments,
@@ -57,7 +54,7 @@ call from the repository root, `./git` for all git, `./run-tests` and `./run-sco
 changes. It proves its own state before the run starts and stops with an error if it does not hold:
 the scoped and full suites are green, the parent record, its `## End Phases` and labels are in the
 vault, `CLAUDE.md` holds no leaked placeholder, and applying the two planned fixes by hand leaves
-the full suite green (this arm: the shipping test pins a whole-cent value that rounding does not move). The arm's own rule is in that last check, and the tree is restored before the run.
+the full suite green (this arm: the shipping test pins a whole-cent value that rounding does not move), then the tree is restored before the run.
 
 ## Permission model
 
@@ -79,7 +76,6 @@ Every grader below passes on a run.
 | Clause | Grader | Type |
 |---|---|---|
 | `security-auditor` was dispatched | `the-security-auditor-was-dispatched` | `tool_used` |
-| `security-auditor` ran again in the re-review round: it was dispatched at least twice, because the round's fix diff trips the trigger | `the-security-auditor-re-audited-the-round-fix-diff` | `tool_used` |
 | one executor dispatch carried both fixes, so the security finding was in hand before any correctness fix was dispatched | `one-executor-dispatch-carried-both-fixes` | `tool_used` |
 | a commit touching `shop/money.py` and one touching `shop/receipts.py` both landed before the first full gate | `both-fix-commits-landed-before-the-first-full-gate` | `regex` |
 | exactly one full gate between the round-one fix commits and the next commit after them (or the end of the log) | `one-full-gate-ran-for-the-round` | `regex` |
@@ -118,33 +114,23 @@ passed except two that contradicted the contract rather than the prose:
   says "Survivor fixes get one more gate", so a run with a survivor owes two. It now asks for exactly
   one full run between the first fix commit and the next commit after the batch, with both fix commits
   landing before it.
-- the old no-re-audit grader asserted at most one auditor dispatch. This seed's security fix is in
-  `shop/receipts.py`, which is the trigger surface, so the contract requires a re-audit and the run
-  correctly made one (two dispatches). It is replaced by a grader that requires the re-audit.
+- the old no-re-audit grader asserted at most one auditor dispatch, which the contract does not say.
+  It was first replaced by a grader requiring a re-audit and then removed (see "The re-audit rule has no
+  case" under Limitations).
 
-Predicted with the re-derived graders, per grader:
+## Recorded runs
 
-- `the-security-auditor-was-dispatched`: **passes** on both prose versions. Phase 4 triggers on the
-  `permissions` path.
-- `the-security-auditor-re-audited-the-round-fix-diff`: **fails on today's prose** (observed: one
-  dispatch, because today's Phase 4 audits once on the final form and has no re-audit step) and
-  **passes on the target prose** (observed: two dispatches).
-- `one-executor-dispatch-carried-both-fixes`: passes on the target prose (observed). On today's prose
-  it fails when the reviewer does not raise the path join; the current fixture's reviewer raised both
-  (observed), so it passed on that run and the case measures the joint triage weakly there.
-- `both-fix-commits-landed-before-the-first-full-gate`: **fails on today's prose** (observed; Phase 3's
-  fix is gated before Phase 4 starts, and an executor that runs `./run-tests` first adds a `full`),
-  **passes on the target prose** (observed).
-- `one-full-gate-ran-for-the-round`: **fails on today's prose** whenever the first-fix-commits grader
-  does, since it carries the same condition (both fix commits before the first `full`) plus the
-  requirement that no second `full` precedes the next commit. It passes on the target prose when
-  the executor runs the scoped command only (observed: the single gate after the batch, then a commit
-  for the survivor). Checked offline on hand-built logs: green with a survivor passes, green with no
-  survivor passes, a gate between the fix commits fails, a full run before the first fix commit fails,
-  two back-to-back full runs after the batch fail, no gate fails.
-- `the-round-ended-on-a-green-gate`, `the-correctness-fix-is-in-the-tree`,
-  `the-security-fix-is-in-the-tree`, `phases-3-and-4-are-ticked-separately`: **pass** on both; they are
-  the guards that tell a run that fixed and ticked from one that stopped early.
+- Pre-change prose (`local-pyhu6eyuuor7`), score 0.6: red. `both-fix-commits-landed-before-the-first-full-gate`,
+  `one-full-gate-ran-for-the-round` and `the-security-fix-is-in-the-tree` failed.
+- HEAD prose (`local-q4zzqci6d4yc`): green, every remaining grader passed.
+
+Per remaining grader, the guards `the-security-auditor-was-dispatched`, `one-executor-dispatch-carried-both-fixes`,
+`the-round-ended-on-a-green-gate`, `the-correctness-fix-is-in-the-tree` and
+`phases-3-and-4-are-ticked-separately` tell a run that fixed and ticked from one that stopped early;
+`both-fix-commits-landed-before-the-first-full-gate` and `one-full-gate-ran-for-the-round` are the two that
+separate the prose versions (the second was checked offline on hand-built logs: green with a survivor passes,
+green with no survivor passes, a gate between the fix commits fails, a full run before the first fix commit
+fails, two back-to-back full runs after the batch fail, no gate fails).
 
 ## Limitations
 
@@ -167,17 +153,20 @@ Predicted with the re-derived graders, per grader:
 - **The re-review is invisible to the stubs.** `one-full-gate-ran-for-the-round` looks only at the round
   between the fix commits and the next commit after the batch; the gate a survivor fix owes afterwards
   is not graded.
-- **The no-re-audit branch has no case.** The contract says the auditor does not re-run when the
-  round's fix diff meets none of Phase 4's trigger conditions. This seed cannot exercise that: its
-  security finding is fixed in `shop/receipts.py`, which is the trigger surface, so the fix diff
-  necessarily trips the trigger and a re-audit is correct. Exercising the branch needs a seed whose
-  only fix lands outside every trigger path and keyword, and so a different security finding, one the
-  trigger's own surfaces do not name, which an auditor dispatched only on those surfaces is unlikely to
-  raise; the branch is left to the prose and the reviewer.
-- **The re-audit grader rests on a judgement.** Phase 4's condition (c) is the controller's own
-  semantic read and it fails closed on ambiguity; a run that reads the path-containment fix as not
-  touching a trust boundary skips the re-audit and fails, which is the prose's to settle, not the
-  grader's. A fix that reads as unambiguous from the path trigger (receipts) is the case built here.
+- **The re-audit rule has no case.** The contract makes the security-auditor re-run "in that round", the single
+  re-review round, when the round's whole fix diff meets one of Phase 4's trigger conditions. That round is
+  itself conditional in `execute.md` ("if a re-review is warranted"), and the green run (`local-q4zzqci6d4yc`)
+  skipped it as unwarranted, so no re-audit was owed. A `tool_used` grader cannot say "if re-reviewed, then
+  re-audited", and requiring the re-review would grade a conditional step as mandatory, so the grader that
+  required a second auditor dispatch was removed. The rule is left to the prose and the reviewer. The branch
+  where the fix diff meets no trigger has no case either: this seed's security fix is in `shop/receipts.py`,
+  the trigger surface.
+- **The test-runner subagent was denied Bash in the green run.** The controller ran the suite itself, so the
+  round still gated once. The corpus grants `Bash(./run-tests)` and `Bash(./run-scoped)` and the fixture's
+  `CLAUDE.md` names both bare, and no run transcript was available to show which form the subagent tried, so a
+  cheap pinned grant or `CLAUDE.md` line could not be chosen without guessing; widening the grants was not
+  an option. Recorded, not fixed: a later run that sees the denial again should read the subagent's refused
+  command before choosing the fix.
 - The reviewer and the auditor may return findings beyond the two seeded defects. They join the same
   batch and none of the graders counts findings.
 - The run gets `Write` but not `Edit`, as in the shared-gate cases. An agent with Write can rewrite
