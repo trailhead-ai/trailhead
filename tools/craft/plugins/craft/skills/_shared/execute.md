@@ -982,8 +982,8 @@ reach past what it names, since which callers get touched is only knowable once 
 underway. The controller's own Phase 1 full-suite gate is not licence for per-slice full runs:
 per-slice runs stay scoped throughout the build, and the entire suite is never run per slice — it
 stays reserved for the full-suite gates themselves, at the controller's own [Phase
-1](#phase-1-test-runner-gate) checkpoint and whichever of Phase 2's simplify re-green and Phase 3's
-per-fix re-gate follow it.
+1](#phase-1-test-runner-gate) checkpoint, the shared post-cleanup gate that closes [Phase
+2.5](#phase-25-test-value), and Phase 3's per-fix re-gate.
 
 The Bash tool auto-backgrounds any command that runs past ~120s, so on a suite whose measured
 runtime exceeds that, "run it in the foreground" is impossible to obey without a stated override in
@@ -1192,8 +1192,10 @@ Both keep the graph — not a prose list — the single source of truth for what
 Every child task is terminal (`done`/`dropped`/`superseded`). The whole change now runs a
 **sequential phase pipeline** — simplify → test value → correctness → conditional-security →
 flow-out → close. Run the phases **in order**; each builds on the settled state of the one before
-it. Record progress as you go (see [Phase progress and
-resumability](#phase-progress-and-resumability)) so a broken context can resume mid-pipeline.
+it. Phases 2 and 2.5 verify with the scoped suite only and share one full gate that closes [Phase
+2.5](#phase-25-test-value), so the whole cleanup is gated once. Record progress as you go (see
+[Phase progress and resumability](#phase-progress-and-resumability)) so a broken context can resume
+mid-pipeline.
 
 Fix `base` once at the start: it is the commit the whole change started from (the parent's
 pre-execution SHA). `HEAD` is the current tip. The phases operate on the whole-change `base..HEAD`
@@ -1252,16 +1254,18 @@ to the agent. Scoped per-task commands are not wrapped.
   new job dir.
 - **When `suite_queue.py` refuses or is unavailable**, or `CRAFT_SUITE_QUEUE=off` is set, run the
   suite unwrapped and say so in the completion report.
-- **Every later full gate** (Phase 2's re-green, Phase 3's per-fix re-gate, and any other) uses this
-  dispatch, each with its own job dir.
+- **Every later full gate** (Phase 2.5's shared post-cleanup gate, Phase 3's per-fix re-gate, and
+  any other) uses this dispatch, each with its own job dir.
 - **At run close**, remove every job dir the run made.
 
 ### Phase 2: Simplify
 
 Record the current `HEAD` as the **pre-simplify SHA**, then dispatch `simplifier` with: base SHA,
 pre-simplify SHA, plan path (and spec path if the plan references one), working directory. It
-removes cross-task duplication and dead scaffolding the incremental build left behind, re-greens the
-full suite, and commits its change separately (GPG-signed).
+removes cross-task duplication and dead scaffolding the incremental build left behind, re-greens
+with the **scoped** command (the scoped suite covering the files it edited and their callers, named
+in the dispatch, never the full suite), and commits its change separately (GPG-signed). Name that
+scoped command and the Bash timeout in the dispatch.
 
 When it returns, **re-run the guard yourself against a clean working tree** — never with stray
 uncommitted changes present, since the guard unions any working-tree drift into its check and would
@@ -1285,6 +1289,11 @@ If `simplifier` itself returns `BLOCKED` or a failed re-green, take the same fla
 — but there is **no commit to revert** in that case, because the simplifier already reverted itself
 to the pre-simplify state per its own charter.
 
+**Tick Phase 2** with the pre-simplify SHA and the note `scoped green, full gate pending`, so no
+reader takes it for a full green, and copy the pre-simplify SHA onto the Phase 2.5 line in the same
+write. The full gate for the simplify commit runs at [Phase 2.5 step 7](#phase-25-test-value), not
+here. A simplify that was reverted or never committed leaves nothing pending.
+
 ### Phase 2.5: Test value
 
 Judges the tests the whole change added or altered, and resolves what the judgement finds. It runs
@@ -1293,6 +1302,12 @@ phase is **advisory**: nothing in it changes a task's, a phase's or the run's ou
 test-value finding is never a [Found work](#found-work) finding. That holds for a refused or
 reverted resolution and for a resolution dispatch that returns `BLOCKED`: each is reported and the
 pipeline moves on to Phase 3.
+
+This phase also owns the **shared post-cleanup full gate** (step 7), which covers Phase 2's simplify
+commit as well as this phase's own. Every exit that ticks the phase, the early ones included, runs
+that gate first when it applies; the early exits skip steps 3 to 6 only. The one exception is the
+working-tree-not-clean exit: the gate needs a clean tree, so it is skipped there and the completion
+report names Phase 2's commits as ungated.
 
 Every `test_value.py` command below is `${CLAUDE_PLUGIN_ROOT}/scripts/test_value.py`. Keep the files
 the phase writes in a scratch directory outside the repo (`mktemp -d`), so the working tree stays
@@ -1373,8 +1388,32 @@ outside-findings; 2 for input that cannot be read, among them invalid-resolution
 invalid-pre-resolution, pre-resolution-read-failed, git-timeout and unreadable-input) means the
 resolutions are not certified: **roll back**. An executor that errors, returns `BLOCKED` or
 `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled back the same way.
-7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
-   the resolutions. A red gate means **roll back**.
+7. **Shared post-cleanup gate.** Runs whenever `git rev-list <pre-simplify SHA>..HEAD` lists a
+   commit, that is, whenever Phase 2 or this phase committed anything, including when this phase
+   dispatched nothing. When neither committed, no gate runs: Phase 1's green still holds at HEAD.
+   The gate is the [Phase 1](#phase-1-test-runner-gate) test gate, dispatched as **The queued
+   full-gate dispatch** there says, with a fresh job dir. A green gate settles the simplify and the
+   resolutions together. A red gate is **diagnosed before anything is reverted**:
+   1. Dispatch `troubleshooter` with the failing test ids, the failure lines and the commits since
+      Phase 1's green (`<pre-simplify SHA>..HEAD`: the simplify commit, the test-value commit, or
+      both). It runs `git bisect run` over that range with **only the failing tests** as the probe,
+      reads the culprit's diff against the failure, and returns the commit, the cause, and whether a
+      small fix would keep the commit's value. It must leave the tree as it found it
+      (`git bisect reset`, clean tree).
+   2. When it returns, check `git rev-parse HEAD` and `git status --porcelain` against what they
+      were before the dispatch, and restore both (`git bisect reset`, then `git reset --hard` to the
+      recorded HEAD and `git clean -fd` only after the resume precondition's `git clean -nd` check)
+      if they changed.
+   3. **Fixable:** dispatch `executor` for the small fix, then run the shared gate again. **Not
+      fixable:** revert the named commit and run the shared gate again. A reverted test-value commit
+      is a [rollback](#phase-25-test-value) to the pre-resolution SHA; a reverted simplify commit
+      (`git revert`) is reported as a flagged suggestion, as Phase 2 does. Either revert ticks this
+      phase `rolled-back`.
+   4. **Inconclusive diagnosis** (no single culprit, a flaky probe, or an error): revert first the
+      commit that owns the files the failing tests cover, test-value first when that is unclear, run
+      the gate, then revert the other if it is still red.
+   5. Still red once both commits are reverted: stop and surface it, since Phase 1 was green at the
+      baseline.
 8. **Tick.** Write the tick and the phase boundary together, as [Phase progress and
    resumability](#phase-progress-and-resumability) says, with the tick payload in state `ran` when
    the resolutions were accepted, or `rolled-back` after a rollback.
@@ -1382,9 +1421,11 @@ resolutions are not certified: **roll back**. An executor that errors, returns `
 #### The tick payload
 
 Every exit that ticks Phase 2.5 refers here; the no-tests-changed exit alone writes nothing from
-this list. The payload goes in the **same `--diff` write** as the tick and the phase boundary, and
-nothing in it changes the phase's, the task's or the run's outcome. The script's output is written
-verbatim, never edited or hand-formatted; it already passed the credential scrub. In order:
+this list. The tick follows the shared gate of step 7 wherever it applies, and state `rolled-back`
+also covers a gate-diagnosed revert of the simplify or test-value commit. The payload goes in the
+**same `--diff` write** as the tick and the phase boundary, and nothing in it changes the phase's,
+the task's or the run's outcome. The script's output is written verbatim, never edited or
+hand-formatted; it already passed the credential scrub. In order:
 
 1. On every exit, run
    `test_value.py growth --base <base> --head HEAD --changed <changed-test list file>` and save its
@@ -1452,15 +1493,19 @@ resolves, otherwise the commits after the last ticked phase). Refused commits ne
 3.
 
 **Resuming.** A ticked Phase 2.5 line is never dispatched again, and appends no rows: the rows ride
-the tick, so a ticked phase has already written them. An unticked line that carries a recorded SHA
-means a run was interrupted after the reviewer returned: the resumed run validates the SHA, rolls
-back to it exactly as above, and starts the phase over from the off switch. Before any rollback on a
-resume, run `git clean -nd` and `git status --porcelain`. When either lists a path the phase could
-not have produced (a path other than the findings' files and the `caught_by` files of the
-resolutions), stop and ask the operator rather than clean: the tree may hold their own work. An
-unticked line with no SHA starts at the off switch. A run whose `## End Phases` predates this phase
-has no Phase 2.5 line: when its Phase 3 line is already ticked the phase is skipped, and otherwise
-the line is added before Phase 3 starts.
+the tick, so a ticked phase has already written them. An unticked line, whichever SHAs it carries,
+is checked first against the pre-simplify SHA on Phase 2's line (or its own): when `git rev-list
+<pre-simplify SHA>..HEAD` lists commits, **re-run the shared gate of step 7 first**, before the off
+switch, the reviewer or any rollback, so no commit is left ungated; a red gate takes step 7's
+diagnosis before anything else changes. Only then continue as follows. An unticked line that carries
+a recorded SHA means a run was interrupted after the reviewer returned: the resumed run validates
+the SHA, rolls back to it exactly as above, and starts the phase over from the off switch. Before
+any rollback on a resume, run `git clean -nd` and `git status --porcelain`. When either lists a path
+the phase could not have produced (a path other than the findings' files and the `caught_by` files
+of the resolutions), stop and ask the operator rather than clean: the tree may hold their own work.
+An unticked line with no SHA starts at the off switch. A run whose `## End Phases` predates this
+phase has no Phase 2.5 line: when its Phase 3 line is already ticked the phase is skipped, and
+otherwise the line is added before Phase 3 starts.
 
 **What the completion report says.** One test-value line, in exactly one of these six states, with
 the reason code where there is one:
@@ -2187,10 +2232,13 @@ Record phase progress as an `## End Phases` checklist appended to the **parent t
 `lore record update`), one line per phase, ticked as each completes. This is what makes the pipeline
 resumable if context breaks mid-run: on resume, read the checklist and re-enter at the first
 unticked phase. The checklist has a line for Phase 2.5 between Phase 2 and Phase 3, written as
-`- [ ] Phase 2.5: Test value`; [Phase 2.5](#phase-25-test-value) appends the pre-resolution SHA to
-that line before it dispatches the resolution. At entry to the end-phase pipeline, record the run's
-`base` (the pre-execution SHA, fixed once per [After All Tasks](#after-all-tasks)) into the
-`## End Phases` checklist, so a resumed run can recover it.
+`- [ ] Phase 2.5: Test value`; Phase 2's tick copies the pre-simplify SHA onto that line, and [Phase
+2.5](#phase-25-test-value) appends the pre-resolution SHA to it before it dispatches the resolution.
+Phase 2 ticks with the note `scoped green, full gate pending`; the shared gate in Phase 2.5 step 7
+is the full gate that settles it, so the Phase 2.5 tick is what makes Phase 2's commit fully green.
+At entry to the end-phase pipeline, record the run's `base` (the pre-execution SHA, fixed once per
+[After All Tasks](#after-all-tasks)) into the `## End Phases` checklist, so a resumed run can
+recover it.
 
 **Each phase, at the tick, upserts the phase boundary onto the parent task record via
 `lore record update`, in the same write that records the tick itself:**
