@@ -5,7 +5,7 @@ and declares exactly one sanctioned verification method (AC4), BEFORE the
 spec advances past the gauntlet.
 
 Usage:
-    lore record show spec/<name> | criterion_gate.py
+    lore record show spec/<name> | criterion_gate.py [--ready]
 
 The spec body arrives on stdin; there is no flag — this gate derives its
 answer from the document alone, the same convention `candidate_set.py` uses.
@@ -129,6 +129,7 @@ _EMPTY_STDIN_REASON_CODE = "empty-stdin"
 _NON_UTF8_STDIN_REASON_CODE = "non-utf8-stdin"
 _STDIN_TOO_LARGE_REASON_CODE = "stdin-too-large"
 
+READY_FLAG = "--ready"
 READY_NO_CLASS = "ready-no-class"
 READY_STOPGAP_NO_LINK = "ready-stopgap-no-link"
 READY_STOPGAP_BAD_LINK = "ready-stopgap-malformed-link"
@@ -656,9 +657,16 @@ def _err(msg: str) -> None:
 
 
 def main(argv: list[str], runner=None) -> int:
-    ready = "--ready" in argv
+    if "--help" in argv or "-h" in argv:
+        print(f"usage: criterion_gate.py [{READY_FLAG}]  (spec body on stdin)")
+        return 0
+    return certify(READY_FLAG in argv, sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1), runner)
 
-    raw = sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1)
+
+def certify(ready: bool, raw: bytes, runner=None) -> int:
+    """The gate's whole run over `raw`, the spec body as read from stdin (at most one byte
+    over the cap, so an oversized body is still refused): prints to stdout and stderr and
+    returns the exit code. `ready_flip.py` calls it in-process with its own lore runner."""
     if len(raw) > _MAX_STDIN_BYTES:
         _err(
             f"reason: spec body on stdin exceeds the {_MAX_STDIN_BYTES}-byte "

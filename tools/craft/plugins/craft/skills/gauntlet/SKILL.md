@@ -85,6 +85,36 @@ other exit-2 reason — `reason-code: duplicate-acceptance-criteria-heading`,
 `reason-code: non-utf8-stdin`, or no `## Acceptance Criteria` heading at all (no reason-code of its
 own). None of these is the carve-out above, and none of them proceeds.
 
+**Then run the ready gate once, as advisory output.** Same spec, ready mode:
+
+```sh
+lore record show <spec-id> | ${CLAUDE_PLUGIN_ROOT}/scripts/criterion_gate.py --ready
+```
+
+Whatever its exit, it never stops the run: carry on to step 2 and keep its `ready-refusal:` lines
+(each names a criterion, a reason code and what would clear it) as input to adjudication. Exit 2
+means the gate could not check something, such as a gap task's vault; note it and go on. Nothing is
+written. The reason codes it emits, and what clears each:
+
+- `ready-no-class`: a manual check states no class. Link a gap task as
+  `*Stopgap: <vault>/task/<name>.*`, state
+  `*Human-only: <sense or act> — <why no instrument can stand in>.*` for the operator to approve, or
+  set the criterion aside in `## Waiting`.
+- `ready-stopgap-no-link`, `ready-stopgap-malformed-link`: the Stopgap names no gap task, or a link
+  that is not `<vault>/task/<name>`.
+- `ready-two-classes`: a criterion states both Stopgap and Human-only; keep one.
+- `ready-human-only-no-sense`: Human-only names no sense or act.
+- `ready-human-only-unapproved`, `ready-human-only-stale-approval`: no approval line, or the
+  criterion was reworded since the operator approved it; put it to the operator again.
+- `ready-approval-for-undeclared-criterion`: an approval line for a criterion the spec does not
+  have.
+- `ready-approvals-unreadable`: the approvals section does not parse; repair it with a direct edit.
+- `ready-gap-task-missing`, `ready-gap-task-dropped`, `ready-gap-task-done`,
+  `ready-gap-task-not-a-gap-task`: the linked gap task cannot be leaned on; link a live one or set
+  the criterion aside.
+- `ready-gap-task-unreadable`: the gap task could not be checked (exit 2); retry once the vault is
+  readable.
+
 **Named limits.** The gate inspects inline code spans only — a criterion naming an implementation
 detail in bare prose, with no surrounding backticks, is a false negative it accepts. A spec
 predating the `**ACn.**` convention takes the carve-out above and is never subject to either bar.
@@ -487,11 +517,21 @@ printf '%s' "$EDITS" | lore record update <spec-id> --diff
 **Then, and only once that write has succeeded, check the advance condition.** A Critical sitting at
 `answered` is a request for re-adjudication, not its outcome, so **the advance condition may not be
 evaluated while any Critical remains at `answered`** — re-adjudicate each to `resolved` or `revise`
-first. Once every Critical carries a final disposition, and none is `revise`:
+first. Once every Critical carries a final disposition, and none is `revise`, and every write above
+(the edits, and any gap task or approval the review made) has landed, flip with the script. It reads
+the spec fresh, runs the ready gate on that body, and writes `--status ready` with `--base` only on
+a pass; there is no other way to flip:
 
+```sh
+${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <spec-name> --vault <vault>
 ```
-lore record update <spec-id> --status ready
-```
+
+Exit 0 flipped. Exit 1 is a refusal: the spec stays `draft` and the script writes nothing. Its
+`ready-refusal:` lines on stderr, one per held criterion, are what you relay to the operator: the
+criterion, the condition, what clears it. Exit 2 is "could not check" (an unreadable gap task, an
+unreadable vault) or a spec edited since it was read (`stale-spec`); relay it as such, leave the
+spec `draft`, and do not retry the flip with the gate bypassed. A refusal withholds only the
+advance, as a surviving `revise` does: this round's edits and provenance already landed.
 
 **Then, if the spec carries a `craft/supersedes` label, retire its predecessor.** The label value is
 vault-sourced, so validate it against `^spec/[A-Za-z0-9._-]+$` as a full string (no whitespace or

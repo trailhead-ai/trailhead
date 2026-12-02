@@ -81,7 +81,8 @@ interchangeable.
 **Each revise round runs the full accepted tail**: that round's `resolved` edits and its provenance
 land atomically before the round ends, so **a surviving `revise` withholds only the advance, never
 the writes**. A record mid-round is never behind on the edits it has already earned; only the flip
-to `ready` waits on the advance condition.
+to `ready` waits on the advance condition, and the flip itself (`ready_flip.py`) refuses while a
+criterion states no class, leaving the spec `draft`.
 
 A Critical still sitting at `answered` is **not yet a final disposition** — it is a request for
 re-adjudication, not an outcome of one. **Advancing may not be evaluated while any Critical remains
