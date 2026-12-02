@@ -129,13 +129,20 @@ def stderr_state(stderr: str) -> str:
     return COULD_NOT_CHECK
 
 
-def resolve_vault_path(vault: str, runner) -> tuple[Path | None, str]:
-    """The readable directory of a configured vault, or (None, why not)."""
+def _vault_rows(runner) -> tuple[list[list[str]] | None, str]:
+    """The tab-separated fields of each `lore vault ls` line, or (None, why lore failed)."""
     done = call(runner, ["vault", "ls"])
     if done.returncode != 0:
         return None, f"lore vault ls failed: {done.stderr.strip()[:120]}"
-    for line in done.stdout.splitlines():
-        fields = line.split("\t")
+    return [line.split("\t") for line in done.stdout.splitlines()], ""
+
+
+def resolve_vault_path(vault: str, runner) -> tuple[Path | None, str]:
+    """The readable directory of a configured vault, or (None, why not)."""
+    rows, why = _vault_rows(runner)
+    if rows is None:
+        return None, why
+    for fields in rows:
         if len(fields) >= 3 and fields[0] == vault:
             path = Path(fields[2])
             if path.is_dir():
@@ -217,10 +224,10 @@ def _readable_vault(vault: str, runner) -> None:
 
 
 def _configured(vault: str, runner) -> bool:
-    done = call(runner, ["vault", "ls"])
-    if done.returncode != 0:
-        raise Refused(f"lore vault ls failed: {done.stderr.strip()[:120]}", "could-not-check", 2)
-    return any(line.split("\t")[0] == vault for line in done.stdout.splitlines())
+    rows, why = _vault_rows(runner)
+    if rows is None:
+        raise Refused(why, "could-not-check", 2)
+    return any(fields[0] == vault for fields in rows)
 
 
 def _live_in_vault(vault: str, runner) -> list[GapTask]:
@@ -255,6 +262,11 @@ def live_gap_tasks(vault: str, runner) -> list[GapTask]:
     return found
 
 
+def _breaks_line(ch: str) -> bool:
+    """A control, format or line-separator character: one that could end or hide a line."""
+    return unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp")
+
+
 def _plain_line(label: str, text: str) -> str:
     text = text.strip()
     bad = None
@@ -262,7 +274,7 @@ def _plain_line(label: str, text: str) -> str:
         bad = "is empty"
     elif len(text) > MAX_LINE_CHARS:
         bad = f"is over {MAX_LINE_CHARS} characters"
-    elif any(unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp") for ch in text):
+    elif any(_breaks_line(ch) for ch in text):
         bad = "carries a control, format or line-separator character"
     elif "**" in text or "<" in text:
         bad = "carries '**' or '<'"
@@ -274,10 +286,7 @@ def _plain_line(label: str, text: str) -> str:
 
 
 def _fenced(text: str) -> str:
-    return "".join(
-        f"\\u{ord(ch):04x}" if unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp") else ch
-        for ch in text
-    )
+    return "".join(f"\\u{ord(ch):04x}" if _breaks_line(ch) else ch for ch in text)
 
 
 def _cmd_list(args: argparse.Namespace, runner) -> int:

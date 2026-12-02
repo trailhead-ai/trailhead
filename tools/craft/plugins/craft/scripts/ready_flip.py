@@ -42,7 +42,7 @@ import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "ready-flip"
-_LEGACY_CARVE_OUT = "reason-code: zero-criterion-identifiers"
+_LEGACY_CARVE_OUT = f"reason-code: {criterion_gate._ZERO_CRITERIA_REASON_CODE}"
 
 
 def _run_gate(body: str, runner) -> tuple[int, str]:
