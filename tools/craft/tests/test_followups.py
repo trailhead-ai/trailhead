@@ -228,6 +228,22 @@ def test_a_verdict_reason_with_a_control_character_is_malformed_entry(reason):
     _refused(doc(entry("F1", extra=_line("verdict", f"merge into F2: {reason}")) + entry("F2")), "F1")
 
 
+@pytest.mark.parametrize(
+    "codepoint",
+    [0xA0, 0x2007, 0x202F, 0x3000, 0x34F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x180E, 0xFE0F, 0xE0100],
+)
+def test_a_verdict_reason_with_a_blank_rendering_character_is_malformed_entry_naming_its_code_point(codepoint):
+    named = f"U+{codepoint:04X}"
+    reason = f"looks fine{chr(codepoint)}here"
+    for verdict in (f"drop: {reason}", f"merge into F2: {reason}"):
+        message = _refused(doc(entry("F1", extra=_line("verdict", verdict)) + entry("F2")), "F1")
+        assert named in message
+
+
+def test_a_verdict_reason_with_plain_spaces_and_accented_letters_still_parses():
+    assert _parse_one(_line("verdict", "drop: café ready")).verdicts == (("drop", "café ready"),)
+
+
 @pytest.mark.parametrize("length,ok", [(500, True), (501, False)])
 def test_a_verdict_reason_over_500_characters_is_refused_at_the_boundary(length, ok):
     extra = _line("verdict", "drop: " + "r" * length)

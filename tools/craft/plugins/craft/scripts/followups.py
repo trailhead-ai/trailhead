@@ -109,6 +109,18 @@ _VERDICT_FORMS = (
 _REASON_MAX = 500
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _CONTROL_UNICODE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
+_BLANK_RENDERING = frozenset(
+    {0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x17B5}
+    | set(range(0x180B, 0x1810))
+    | set(range(0xFE00, 0xFE10))
+    | set(range(0xE0100, 0xE01F0))
+)
+
+
+def _is_blank_rendering(ch: str) -> bool:
+    return ord(ch) in _BLANK_RENDERING or (ch != " " and unicodedata.category(ch) == "Zs")
+
+
 _MERGE_TARGET_RE = re.compile(r"^F[1-9][0-9]*$")
 
 
@@ -212,6 +224,13 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
 
 
 def _check_reason(reason: str, entry_id: str) -> None:
+    blank = next((ch for ch in reason if _is_blank_rendering(ch)), None)
+    if blank is not None:
+        raise FollowupsError(
+            f"entry {entry_id}: a verdict reason must not hold a character that renders blank "
+            f"(U+{ord(blank):04X}); use plain spaces and visible characters",
+            MALFORMED_ENTRY,
+        )
     if (
         len(reason.strip()) > _REASON_MAX
         or _CONTROL_RE.search(reason)
