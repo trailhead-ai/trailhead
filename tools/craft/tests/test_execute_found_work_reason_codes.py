@@ -111,6 +111,34 @@ _ANCHORS = {
 }
 
 
+def _check_document(decision: str, **over) -> str:
+    doc = json.loads(_reserved_prefix_document())
+    doc["decision"] = decision
+    doc["finding"]["title"] = "Handle the empty case"
+    doc.update(over)
+    return json.dumps(doc)
+
+
+# The exit-1 refusals the checker's wiring adds to `decide`, each with a document that earns it.
+_CHECK_REFUSALS = {
+    "check-required": _check_document("deferred"),
+    "drop-needs-operator": _check_document(
+        "checker-dropped",
+        held=True,
+        check={"verdict": "drop", "reason": "already fixed at src/a.py:3", "run": "chk-0a1b2c3d"},
+    ),
+}
+
+
+@pytest.mark.parametrize("code_name", sorted(_CHECK_REFUSALS))
+def test_a_check_refusal_decide_prints_is_named_where_decide_is_documented(code_name, capsys):
+    code = found_work.main(["decide", "--session", "build"], stdin=_CHECK_REFUSALS[code_name], runner=None)
+    out = capsys.readouterr()
+    assert code == 1 and f"reason-code: {code_name}" in out.err
+    named = named_reason_codes(_EXECUTE.read_text(encoding="utf-8"), anchor=_ANCHORS["decide"])
+    assert code_name in named, (code_name, named)
+
+
 @pytest.mark.parametrize("code_name", sorted(found_work._EXIT_2_REFUSALS))
 def test_an_exit_2_refusal_that_prints_no_finding_is_named_where_its_subcommand_is_documented(
     code_name, monkeypatch, capsys

@@ -32,8 +32,8 @@ decision line was captured with exit 0 and returns a `WriteResult`. `folded` and
 `runner(argv, stdin=None) -> subprocess.CompletedProcess` running `lore <argv>`;
 tests inject a fake.
 
-The check object (optional in this version; accepted on `deferred`, `separate`, `brainstorm` and `checker-dropped` only,
-refused `malformed-input` anywhere else or when outside this closed vocabulary), exactly one of:
+The check object (required on `deferred`, `separate` and `brainstorm`, refused `check-required` when absent, and on
+`checker-dropped`; refused `malformed-input` on any other decision or when outside this closed vocabulary), exactly one of:
     {"verdict": "keep", "run": "chk-<8 hex>"}            (`reason` / `merge_into` may be null)
     {"verdict": "drop", "reason": "<why>", "run": "chk-<8 hex>"}
     {"verdict": "merge", "reason": "<why>", "merge_into": "F<n>", "run": "chk-<8 hex>"}   (`checker-dropped` only)
@@ -360,6 +360,7 @@ REASON_CODES = frozenset(
         "entry-not-dropped",
         "drop-target-missing",
         "drop-needs-operator",
+        "check-required",
         "confirmed-drop-names-several-entries",
         "no-items",
     }
@@ -373,6 +374,7 @@ EXIT_WRITE_FAILED = 3
 
 CHECKER_DROPPED = "checker-dropped"
 KNOWN_DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped", CHECKER_DROPPED)
+WRITE_FOR_LATER = ("deferred", "separate", "brainstorm")
 CHECKED_DECISIONS = ("deferred", "separate", "brainstorm", CHECKER_DROPPED)
 TRANSITIONS = {
     "fold": "entry-folded",
@@ -784,6 +786,10 @@ def _parse_check(raw, kind: str) -> _Check | None:
     if raw is None:
         if kind == CHECKER_DROPPED:
             raise Refusal("a checker-dropped decision needs a check", "malformed-input")
+        if kind in WRITE_FOR_LATER:
+            raise Refusal(
+                f"a {kind} decision needs a check: the checker's verdict, or an unchecked marker", "check-required"
+            )
         return None
     if kind not in CHECKED_DECISIONS:
         raise Refusal(f"a {kind} decision takes no check", "malformed-input")

@@ -256,6 +256,8 @@ def decision(**over):
     finding_over = over.pop("finding", {})
     doc["finding"] = {**doc["finding"], **finding_over}
     doc.update(over)
+    if doc["decision"] in fw.WRITE_FOR_LATER and "check" not in over:
+        doc["check"] = {"unchecked": "no-verdict"}
     return doc
 
 
@@ -399,6 +401,27 @@ def test_malformed_input_is_refused(capsys, bad, tmp_path):
     assert code == 1
     assert reason_of(err) == "malformed-input"
     assert entries(lore) == []
+
+
+@pytest.mark.parametrize("kind", ["deferred", "separate", "brainstorm"])
+def test_a_write_for_later_decision_with_no_check_is_refused_and_nothing_is_captured_or_written(capsys, kind, tmp_path):
+    lore = session_lore(tmp_path)
+    doc = decision(decision=kind)
+    del doc["check"]
+    code, out, err = run_decide(doc, lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "check-required"
+    assert out == ""
+    assert entries(lore) == []
+    assert lore.calls == []
+
+
+@pytest.mark.parametrize("kind", ["folded", "dropped"])
+def test_a_decision_that_writes_nothing_for_later_is_captured_without_a_check(capsys, kind, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(decision(decision=kind), lore, capsys)
+    assert code == 0, err
+    assert len(bodies(lore, "found-work")) == 1
 
 
 # --- capture failure ----------------------------------------------------------
@@ -1108,7 +1131,7 @@ def test_a_written_result_is_replayed_only_for_the_same_decision_kind(capsys, tm
 def test_the_report_after_a_recovered_retry_shows_the_finding_once_and_not_under_the_operator(capsys, tmp_path):
     lore = session_lore(tmp_path)
     handlers, _ = flaky_handlers([fw.WriteResult("spec/s#F1", "stale-base"), fw.WriteResult("spec/s#F1")])
-    doc = decision(decision="deferred", finding={"title": "Defer me"})
+    doc = decision(decision="deferred", finding={"title": "Defer me"}, check={"verdict": "keep", "run": RUN})
     run_decide(doc, lore, capsys, handlers=handlers)
     run_decide(doc, lore, capsys, handlers=handlers)
     _, out, _ = run_report("task/X", lore, capsys)

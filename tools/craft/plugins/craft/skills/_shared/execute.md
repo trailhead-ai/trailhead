@@ -2304,6 +2304,62 @@ with a reason that begins with the trigger in the words the escalation rule's "N
 section gives. An urgent entry is never dropped. Each such finding is listed first in the completion
 report, among what needs the operator.
 
+**Check before writing for later.** Each sorting pass (an executor's concerns, the drift-gate's
+findings, [Phase 3](#phase-3-correctness), [Phase 4](#phase-4-security-conditional) and the final
+sweep in Phase 5) first decides every finding it holds, then collects the items it would write for
+later: the findings decided `deferred`, `separate` or `brainstorm`. A fix made in this build
+(`folded`) and a drop the session makes itself (`dropped`) are not items and are never sent to the
+checker, and a pass with no item runs no checker. For the rest it dispatches `followup-checker` once
+over all of the pass's items, never one dispatch per item, and nothing is written for later until
+its verdicts are back or it has failed. The slice and plan sessions write nothing for later through
+this section, so they have nothing to check here.
+
+**The items.** Write the items to a temporary file outside the repository with a file-write tool: a
+JSON array of `{"id", "title", "what", "where", "found", "security"}`, one object per item, ids
+`I1`, `I2`, and so on. A security item carries its `path:line` in `where` and the generic title and
+text the decide document gives it, never the finding's detail; add `severity` and `category` when
+the reviewer rated it. Write the spec's open entries to a second file the same way, a JSON array of
+`{"id": "F<n>", "title", "what", "where"}` read from `found_work.py entries --spec spec/<spec-name>
+--open` (`[]` when there are none).
+
+**The dispatch.** Dispatch `followup-checker` with the two file paths and this session's own
+working-tree root, so it judges the code as the build left it. Write its whole reply to a third
+temporary file with a file-write tool, then run the reply through the script by redirect:
+
+```
+${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py verdicts --items <items-path> --open-entries <entries-path> --session build < <reply-path>
+```
+
+It prints one JSON line per item: `id`, `kind` (`keep`, `drop`, `merge` or `unchecked`), `reason`,
+`reason_code`, `merge_into`, `severity` and `run_id`. It exits `0` whatever the reply was, so a
+checker that errored, returned nothing or returned something unreadable leaves its items `unchecked`
+and the build carries on; when the dispatch itself fails, write an empty reply file and run the same
+command. Exit `2` (`reason-code: capture-failed`) still prints the verdicts and the build carries on
+with them.
+
+**The decisions.** Decide each item from its line, one `decide` document each, with the line's
+result carried in the document's `check` object; the log line carries the verdict and its reason
+before the write it decides:
+
+| The item's line | The decision document |
+|-----------------|-----------------------|
+| `drop`, item not held | `decision: "checker-dropped"`, `check: {"verdict": "drop", "reason": <reason>, "run": <run_id>}`. Nothing is written for it and it is not an entry. |
+| `merge`, item not held | the same with `"verdict": "merge"` and `"merge_into": <merge_into>`. Nothing is written. |
+| `drop` or `merge`, item **held** | the item's own decision with `held: true` and a drop check, as the paragraph below says. |
+| `keep` | the item's own decision with `check: {"verdict": "keep", "run": <run_id>}`. |
+| `unchecked` | the item's own decision with `check: {"unchecked": <reason_code>}`. |
+
+A held item is a security finding, an urgent item or an item the operator owns. Its `check` is
+`{"verdict": "drop", "reason": <reason>, "run": <run_id>}` (a merge is carried as a drop whose
+reason names the entry), and `checker-dropped` on it is refused `reason-code: drop-needs-operator`.
+Attended, it is put to the operator before anything is written, as [the escalation
+rule](escalation.md#a-held-item-the-checker-says-to-drop) says; with no one to answer it is written
+as it would have been, carrying that verdict, and listed among what needs the operator.
+
+A `severity` on an unrated security item's line goes in that item's `finding.severity`. When the
+operator tells the session to defer a checker drop after all, the item is written with its own
+decision and `check: {"verdict": "kept by operator"}`, without a second check.
+
 **Log first.** Every decision goes through `found_work.py decide` before anything changes. It reads
 one JSON document on stdin, so no finding text is ever put on a command line:
 
@@ -2313,42 +2369,47 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py decide --session build < decision.js
 
 The document is `{"decision", "parent", "spec", "finding": {"title", "what", "where", "found",
 "security", "severity", "category"},
-"reason"}`, where `decision` is one of the five names in the table, `parent` and `spec` are
-`task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line` where
-a line is known; a follow-up entry stores the bare path and the decision log keeps the line), and
-`reason` says why. Set `security` to true for a security finding and give its `path:line` in
-`where`: the script then records the location only, never the finding's detail. Leave `what` and
-`found` out of that document and give a security finding a generic `title` and `reason` too (the
-script replaces them anyway), so a quoted credential or exploit string never reaches a command. For
-a security finding, give the security auditor's severity, lowercased, as `severity` and its category
-as `category`; a security finding with no reviewer severity leaves both out, and a category outside
-the auditor's list is sent as `other`. Neither goes on a finding with `security` false. If the
-script refuses the severity with `reason-code: malformed-input`, send the document again without it:
-the entry is then written unrated and stays urgent. If it refuses the category the same way, send
-the document again with category `other` (and without severity if that is refused too), so the
-deferral still lands and the entry stays urgent. Write the document with a file-write tool to a
-temporary file outside the repository, never with a shell heredoc or `echo`. A `folded` or `dropped`
-decision writes nothing beyond the log; make the fix only after the script exits 0. A retry after an
-error sends the same document again; the script returns an earlier `written` result instead of
-writing twice, and runs the write again after a `failed` one.
+"reason"}`, where `decision` is one of the five names in the table or `checker-dropped`, `parent` and `spec`
+are `task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line`
+where a line is known; a follow-up entry stores the bare path and the decision log keeps the line),
+and `reason` says why, and, for `deferred`, `separate` and `brainstorm` (and for `checker-dropped`),
+a `check` object as the step above gives it, and `held: true` for a held item. Set `security` to
+true for a security finding and give its `path:line` in `where`: the script then records the
+location only, never the finding's detail. Leave `what` and `found` out of that document and give a
+security finding a generic `title` and `reason` too (the script replaces them anyway), so a quoted
+credential or exploit string never reaches a command. For a security finding, give the security
+auditor's severity, lowercased, as `severity` and its category as `category`; a security finding
+with no reviewer severity leaves both out, and a category outside the auditor's list is sent as
+`other`. Neither goes on a finding with `security` false. If the script refuses the severity with
+`reason-code: malformed-input`, send the document again without it: the entry is then written
+unrated and stays urgent. If it refuses the category the same way, send the document again with
+category `other` (and without severity if that is refused too), so the deferral still lands and the
+entry stays urgent. Write the document with a file-write tool to a temporary file outside the
+repository, never with a shell heredoc or `echo`. A `folded` or `dropped` decision writes nothing
+beyond the log; make the fix only after the script exits 0. A retry after an error sends the same
+document again; the script returns an earlier `written` result instead of writing twice, and runs
+the write again after a `failed` one.
 
 Exit codes: `0` done, the result line is printed. `1` the input was refused; the `reason-code:` line
 on stderr says why (`reason-code: no-spec` when the parent has no spec link, `reason-code:
 drop-without-reason` when a drop gave none, `reason-code: credential-in-path` when a path looks like
 a credential, `reason-code: confirmed-drop-names-several-entries` when a drop the operator confirmed
-lists more than one entry), so correct the document and send it again. `2` the decision line could
-not be logged, nothing was written, and the script prints the scrubbed finding, which the controller
-carries into the completion report; or the document was refused and nothing, no finding, is printed,
-with `reason-code: reserved-security-prefix` (a finding with `security: false` whose `title` or
-`found` starts with the wording that marks a security finding: set `security: true` for a real
-security finding, or reword the `title` or `found` so it does not start with that wording, and send
-it again) or `reason-code: non-utf8-stdin` (the document is not valid UTF-8: rewrite the document
-file as UTF-8 and send it again); or the write ran and only its result line could not be logged, in
-which case the script prints the result line and the write may have landed, so send the same
-document again to settle it. `3` the write failed; the script has logged the failure and captured
-the finding as a task candidate, so it is not lost and flush files it, and the report lists it
-(`reason-code: stale-base` means the spec changed after it was read; send the same document again,
-and if it then writes, discard that task candidate at flush).
+lists more than one entry, `reason-code: check-required` when a `deferred`, `separate` or
+`brainstorm` document carries no `check`: run the check step above and send it again with the
+`check` it gives, `reason-code: drop-needs-operator` when a `checker-dropped` document is for a
+security finding or a held item), so correct the document and send it again. `2` the decision line
+could not be logged, nothing was written, and the script prints the scrubbed finding, which the
+controller carries into the completion report; or the document was refused and nothing, no finding,
+is printed, with `reason-code: reserved-security-prefix` (a finding with `security: false` whose
+`title` or `found` starts with the wording that marks a security finding: set `security: true` for a
+real security finding, or reword the `title` or `found` so it does not start with that wording, and
+send it again) or `reason-code: non-utf8-stdin` (the document is not valid UTF-8: rewrite the
+document file as UTF-8 and send it again); or the write ran and only its result line could not be
+logged, in which case the script prints the result line and the write may have landed, so send the
+same document again to settle it. `3` the write failed; the script has logged the failure and
+captured the finding as a task candidate, so it is not lost and flush files it, and the report lists
+it (`reason-code: stale-base` means the spec changed after it was read; send the same document
+again, and if it then writes, discard that task candidate at flush).
 
 **The final sweep settles the entries folded into the parent.** `/craft:slice` and `/craft:plan` may
 have folded follow-up entries of the spec into this parent, to be built by its children. Before the
@@ -2407,14 +2468,16 @@ deferred under a trigger, one line each with its entry id, then the finding text
 ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --parent task/<parent-name>
 ```
 
-(failed writes, including a folded entry whose transition failed, and the `/craft:brainstorm
-task/<id>` command for each brainstorm task). The phase lines follow that block, and the report
-closes with the decision sentences the same command prints, which include the entries the final
-sweep marked done or returned to open, or its line saying the build made no decisions about found
-work. Carry the script's output as printed. Those decision sentences are the report's last lines:
-next steps, environment notes and anything else the report says go between the needs-the-operator
-block and them, never after them, and a finding's decision is said there and not also in a phase
-line or a table above.
+(failed writes, including a folded entry whose transition failed, the items written unchecked, each
+held item whose verdict was drop, and the `/craft:brainstorm task/<id>` command for each brainstorm
+task). When the checker ran, the command also prints the checker's own drops and merges as a section
+of their own and the line that says how to defer one of them after all; carry both as printed. The
+phase lines follow that block, and the report closes with the decision sentences the same command
+prints, which include the entries the final sweep marked done or returned to open, or its line
+saying the build made no decisions about found work. Carry the script's output as printed. Those
+decision sentences are the report's last lines: next steps, environment notes and anything else the
+report says go between the needs-the-operator block and them, never after them, and a finding's
+decision is said there and not also in a phase line or a table above.
 
 ## Blocked-Path Write
 

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: build-checks-findings-before-deferring
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

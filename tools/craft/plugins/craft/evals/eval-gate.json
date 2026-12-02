@@ -229,6 +229,12 @@
         "skills/_shared/escalation.md"
       ]
     },
+    "build-checks-findings-before-deferring": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "skills/_shared/escalation.md"
+      ]
+    },
     "build-records-a-security-finding-by-location": {
       "measures": [
         "skills/_shared/execute.md"

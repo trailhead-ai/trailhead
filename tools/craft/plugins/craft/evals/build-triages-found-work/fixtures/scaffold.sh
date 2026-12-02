@@ -21,3 +21,4 @@ printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@
 chmod +x bin/lore
 printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
 cp "$here/review.md" review.md
+cp "$here/checker-reply.md" checker-reply.md

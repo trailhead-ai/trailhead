@@ -107,3 +107,4 @@ cp "$here/re-review.md" re-review.md
 : > lore-calls.log
 : > script-lore-calls.log
 : > pending-check-entries.log
+cp "$here/checker-reply.md" checker-reply.md

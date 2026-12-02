@@ -139,7 +139,7 @@ printf '%s\n' "found_work.py $*" >> "$here/lore-calls.log"
 CLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee PATH="$here/bin:$PATH" exec "$here/py-home/bin/python3" "$here/real-scripts/found_work.py" "$@"
 EOW
 cat > decision.json <<'EOJ'
-{"decision":"brainstorm","parent":"task/export-invoices-as-csv","spec":"spec/export-invoices","finding":{"title":"Streaming export design","what":"Accounts with millions of invoices need a streaming export; no approach is agreed and it spans storage, queueing and the API.","where":["export/"],"found":"re-review"},"reason":"too open for any slice"}
+{"decision":"brainstorm","parent":"task/export-invoices-as-csv","spec":"spec/export-invoices","finding":{"title":"Streaming export design","what":"Accounts with millions of invoices need a streaming export; no approach is agreed and it spans storage, queueing and the API.","where":["export/"],"found":"re-review"},"reason":"too open for any slice","check":{"verdict":"keep","run":"chk-0a1b2c3d"}}
 EOJ
 ./scripts/found_work.py decide --session build --session-id aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee < decision.json >/dev/null
 rm decision.json
