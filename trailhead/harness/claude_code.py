@@ -1253,6 +1253,11 @@ def _managed_settings(home: Path, launch_dir: Path, platform: str | None = None)
     return [_UserSettings(p, home, launch_dir, kind="managed", platform=plat) for p in paths]
 
 
+def _gateway_shim(env: dict[str, str]) -> Path:
+    """The pinned ``outpost-gateway`` shim, in the ``bin`` folder under trailhead's state folder."""
+    return _state_dir("trailhead", env=env) / "bin" / "outpost-gateway"
+
+
 def _gateway_shim_rules(env: dict[str, str]) -> tuple[list[str], list[str], list[str]]:
     """What a launched workspace profile carries for the pinned ``outpost-gateway`` shim.
 
@@ -1263,9 +1268,9 @@ def _gateway_shim_rules(env: dict[str, str]) -> tuple[list[str], list[str], list
     is denied, since only the harness has any business running it. A profile with no workspace has no gateway to
     reach, so the caller does not apply them to it.
     """
-    bin_dir = _state_dir("trailhead", env=env) / "bin"
-    shim = str(bin_dir / "outpost-gateway")
-    header = str(bin_dir / "trailhead-gateway-auth-header")
+    shim_path = _gateway_shim(env)
+    shim = str(shim_path)
+    header = str(shim_path.with_name("trailhead-gateway-auth-header"))
     return [shim, f"{shim} *"], [f"Bash({shim}:*)"], [f"Bash({header})", f"Bash({header} *)"]
 
 
@@ -2718,10 +2723,7 @@ class ClaudeCodeHarness(Harness):
             if "PATH" in source:
                 env_set = {**env_set, "PATH": source["PATH"]}
         if ROLE_WORKSPACE in profile.paths:
-            _refuse_gateway_shim_under_write_roots(
-                _state_dir("trailhead", env=source) / "bin" / "outpost-gateway",
-                [*roots, launch_dir],
-            )
+            _refuse_gateway_shim_under_write_roots(_gateway_shim(source), [*roots, launch_dir])
         deny_write = [
             str(launch_dir / ".claude"),
             str(launch_dir / ".mcp.json"),

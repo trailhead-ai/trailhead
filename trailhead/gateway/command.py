@@ -609,9 +609,7 @@ def _dispatch(args: argparse.Namespace, scratch_home: Path | None) -> int:
 def _report(err: Exception) -> None:
     if isinstance(err, CommandError):
         print(err, file=sys.stderr)
-    elif isinstance(err, outpost_http.OutpostUnreachable):
-        print(_fail(err.message), file=sys.stderr)
-    elif isinstance(err, outpost_http.SocketNotReachable):
+    elif isinstance(err, (outpost_http.OutpostUnreachable, outpost_http.SocketNotReachable)):
         print(_fail(err.message), file=sys.stderr)
     else:
         print(f"outpost-gateway: unexpected failure ({type(err).__name__})", file=sys.stderr)

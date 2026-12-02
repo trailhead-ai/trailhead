@@ -119,9 +119,7 @@ def start_hub(
         )
     except outpost_http.ReplyTimedOut:
         raise OutpostRefusal(f"timed out after {timeout:g}s waiting for Outpost to start the hub") from None
-    except outpost_http.OutpostUnreachable as exc:
-        raise OutpostRefusal(exc.message) from None
-    except outpost_http.SocketNotReachable as exc:
+    except (outpost_http.OutpostUnreachable, outpost_http.SocketNotReachable) as exc:
         raise OutpostRefusal(exc.message) from None
     if 200 <= reply.status < 300:
         return

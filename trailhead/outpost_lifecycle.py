@@ -1053,9 +1053,7 @@ def _mint_open_code(env: dict[str, str] | None, timeout: float) -> str:
             timeout=timeout,
             env=env,
         )
-    except outpost_http.OutpostUnreachable as exc:
-        raise OutpostLifecycleError(exc.message) from None
-    except outpost_http.SocketNotReachable as exc:
+    except (outpost_http.OutpostUnreachable, outpost_http.SocketNotReachable) as exc:
         raise OutpostLifecycleError(exc.message) from None
     if reply.status == 200 and isinstance(reply.body.get("code"), str):
         return reply.body["code"]

@@ -248,8 +248,6 @@ def request(
         conn.request(method, path, body=data, headers=send_headers)
         resp = conn.getresponse()
         status, raw = resp.status, _read_body(resp, conn._path)
-    except (SocketNotReachable, OutpostUnreachable):
-        raise
     except TimeoutError as err:
         raise ReplyTimedOut(conn._path) from err
     except (http.client.HTTPException, OSError) as err:
