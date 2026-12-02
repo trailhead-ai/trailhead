@@ -67,9 +67,10 @@ see <where paths, line included>", `title` "Security finding at <where paths> (r
 digits of an HMAC-SHA256 of the location and raw title, keyed by a local secret>)", and a non-empty `reason` that same fixed "security
 finding — see location" sentence (still non-empty, so a dropped security finding keeps
 its reason). Only the `where` paths, the digest and those fixed sentences survive. The
-secret is created by craft's prompt-submit hook (`record_operator_reply.py`) under the craft state directory
-(`found-work-ref-secret`, owner-only, outside every vault and outside `operator-replies/`); `decide` runs sandboxed and
-only reads it, so a security finding is refused `write-failed` until one operator prompt has created it, so the stored title does not confirm a guessed raw title. The digest keeps two
+secret (`found-work-ref-secret`) is created on first use, owner-only (0600, in a 0700 `craft` directory) under
+`$XDG_CACHE_HOME`, else `~/.cache`: a per-user place outside every vault that a sandboxed command can write. It only
+stops a reader of the vault from confirming a guessed raw title against the stored one; it is not a secret from the
+agent. Neither location resolving or being writable refuses the finding `write-failed`. The digest keeps two
 findings at one location apart while a retry of the same finding on the same machine keeps its key; another machine's
 secret gives another digest, so a `deferred` security finding is matched to an open entry by its location, not its ref.
 `decide` and `entry` refuse a JSON document that is malformed, nests past the parser's depth or carries a lone
@@ -165,36 +166,15 @@ or exactly `NO_DECISIONS_LINE`. A session that does not exist yet reads as no
 decisions; any other failure to read it exits 2 `session-unreadable` rather than
 claiming there were none.
 
-The confirmation channel. A security drop is accepted only on what the operator typed. `confirm-code --spec
-spec/<id> --entry F<n> [--session-id <id>]` (the session defaults to `$CLAUDE_CODE_SESSION_ID`) mints a code of
-80 random bits in a fixed shape (`confirm-f<n>-<spec tag>-xxxxx-xxxxx-xxxxx-xxxxx`: the entry, and eight hex
-digits of the spec id's SHA-256, are part of the text the operator types), records the issuance, and prints the code with the instruction to ask the operator to type it as a message. Craft's
-`UserPromptSubmit` hook (`record_operator_reply.py`) records the code-shaped tokens of every prompt the operator
-submits, and craft's PreToolUse guard (`guard_confirmation_record.py`) keeps the agent's own tools from writing
-that record. A drop is accepted when its `confirmation_code` names, in its own text, exactly that entry of that spec and
-was issued in this session,
-the record holds it as a whole token from a prompt submitted after the issue, and it has not been spent; the
-spend is part of the drop's write, so a retry line never carries a confirmation that would pass again. Each
-failure has its own reason-code and a one-line instruction on stderr: `no-operator-prompt-recorded` (nothing is
-recorded for the session: the hook is absent or not firing), `confirmation-code-not-typed`,
-`confirmation-code-spent`, `confirmation-code-mismatch` (never issued, or issued for another entry, spec or session).
-The record is protected by the guard and the sandbox, not by cryptography: issuance and spend state sits in the
-ordinary temporary directory (`$TMPDIR`, which a sandboxed command can write), so neither file is trusted for the
-binding. The entry and spec a code confirms are read from the code the operator typed, never from the issuance
-file; the issuance file supplies only the issue time (typed-after-issue) and tells never-issued from
-not-typed. A rewritten issue time or a deleted spent marker can therefore at most re-confirm the same entry
-of the same spec the operator typed for; it cannot move a typed code to another entry or spec, and a forged
-issuance cannot help because only a code the operator typed matches. State paths and the clock are injectable (`main(env=, clock=)`).
-
 `entry` moves a batch of one spec's follow-up entries through `fold`, `done`, `reopen`, `drop` or `restore`. It
 reads ONE JSON document on stdin:
 
     {"transition": "fold"|"done"|"reopen"|"drop"|"restore", "parent": "task/<id>", "spec": "spec/<id>",
-     "entries": ["F2", ...], "reason": "<why>", "confirmation_code": "<code>"}
+     "entries": ["F2", ...], "reason": "<why>", "operator_answer": "<the operator's reply, in their words>"}
 
-`confirmation_code` (optional string, read by `drop` only) is the operator's confirmation to drop a security
-finding; see "The confirmation channel" below. The retired `operator_confirmed` field is refused
-`operator-confirmed-retired` on any document that carries it.
+`operator_answer` (optional string, read by `drop` only) is what the operator said when asked whether to drop a
+security finding. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
+the answer in each drop's decision line is how the operator, and a reviewer, can see what was recorded.
 
 `--vault NAME` names the vault whose task listing `done` reads (as `entries --folded-into` does); `done`
 without it is refused `malformed-input`. When given, it is also the vault the spec is read from, updated in and
@@ -207,14 +187,13 @@ read back from, in `entries`, `entry` and `reopen-abandoned` alike. `reason` is 
     read back and parse -> capture one result line per changing entry.
 `drop` needs `open` or `folded into` this parent (else `entry-not-open`) and sets `dropped: <reason>`. The reason
 must begin `nowhere:` or name a `task/<id>` that `lore record show` can read (else `drop-target-missing`); an entry
-whose `found:` or title marks a security finding is refused `drop-needs-operator` unless the document carries a
-verified `confirmation_code`, and its decision line's `why` then ends " (operator confirmed)", on this path only. A
-drop document carrying a `confirmation_code` names one entry: more than one is refused
-`confirmed-drop-names-several-entries` with nothing written. The `confirmation_code` is read the way the hook records
-a token (trimmed of surrounding punctuation, lowercased), so a code typed in capitals or wrapped in backticks matches.
-A confirmed drop that fails after its decision line was captured (the code could not be marked spent, or the write
-failed) captures a `failed` result line and exits 3; a `new-code-needed:` line then precedes `retry:`, because the
-code is spent or at least not carried by the retry, and the retry would be refused `drop-needs-operator`.
+whose `found:` or title marks a security finding is refused `drop-needs-operator` unless the document carries an
+`operator_answer`: a string that is not empty once stripped. The refusal says to ask the operator and put their reply
+in `operator_answer`. The answer passes the credential scrub and the neutralizer like any finding text, is cut to
+`OPERATOR_ANSWER_CAP` characters with each backtick printed as a straight quote (as `scrub --cap` prints it), and ends
+the drop's decision line `why` as ` (operator answered: "<answer>")`, on this path only; the stored entry never carries
+it. A drop of any other entry ignores `operator_answer`, whatever it holds. A drop that fails after its decision line
+was captured captures a `failed` result line and exits 3; the `retry:` line carries the scrubbed `operator_answer`.
 An entry already `dropped` with the same reason is a no-op. `restore` needs a `dropped` entry (else
 `entry-not-dropped`) and appends a new `open` entry under the next unused id (dropped ids included) carrying its
 title, `what` and `where`, with `found: restored from F<n>`; the dropped entry is left as it is. Its decision and
@@ -288,7 +267,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import time
 import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -299,7 +277,6 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import followups  # noqa: E402
-import record_operator_reply as replies  # noqa: E402
 from criterion_gate import scrub_credential_shaped  # noqa: E402
 
 GATE_CODES = frozenset(
@@ -351,12 +328,6 @@ REASON_CODES = frozenset(
         "entry-not-dropped",
         "drop-target-missing",
         "drop-needs-operator",
-        "confirmed-drop-names-several-entries",
-        "no-operator-prompt-recorded",
-        "confirmation-code-not-typed",
-        "confirmation-code-spent",
-        "confirmation-code-mismatch",
-        "operator-confirmed-retired",
         "drop-target-closed",
     }
     | GATE_CODES
@@ -383,7 +354,8 @@ PHASE_OF = {name: name.capitalize() for name in SESSIONS}
 NO_DECISIONS_LINES = {name: f"The {name} made no decisions about found work." for name in SESSIONS}
 NO_DECISIONS_LINE = NO_DECISIONS_LINES["build"]
 NOWHERE_PREFIX = "nowhere:"
-CONFIRMED_NOTE = " (operator confirmed)"
+OPERATOR_ANSWER_CAP = 300
+REF_SECRET_NAME = "found-work-ref-secret"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
 SECURITY_TITLE_PREFIX = "Security finding at"
@@ -746,28 +718,48 @@ def _parse_json(raw: str):
     return doc
 
 
-def _ref_secret(env) -> bytes:
-    """The local secret a security ref is keyed with. Craft's prompt-submit hook creates it (owner-only, in the craft
-    state directory, outside every vault and outside the confirmation-record subdirectory); this runs sandboxed, where
-    that directory is not writable, so it only reads."""
-    base = replies.state_dir(env)
-    if base is None:
-        raise Refusal("no state directory resolves, so a security finding's ref cannot be keyed", "write-failed")
+def _cache_dir(env) -> Path | None:
+    """The per-user directory the ref secret lives in: `$XDG_CACHE_HOME/craft` when that is an absolute path, else
+    `~/.cache/craft`."""
+    xdg = env.get("XDG_CACHE_HOME", "")
+    if xdg and os.path.isabs(xdg):
+        return Path(xdg) / "craft"
+    home = env.get("HOME", "")
+    return Path(home) / ".cache" / "craft" if home else None
+
+
+def _create_ref_secret(base: Path, path: Path) -> None:
+    """Stage a private file and link it into place, so concurrent callers end with one secret."""
+    base.mkdir(parents=True, mode=0o700, exist_ok=True)
+    staged = base / f".{REF_SECRET_NAME}.{os.getpid()}.{secrets.token_hex(4)}"
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        secret = (base / replies.REF_SECRET_NAME).read_bytes()
-    except FileNotFoundError:
-        raise Refusal(_NO_SECRET_MESSAGE, "write-failed")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(secrets.token_hex(32).encode("ascii"))
+        try:
+            os.link(staged, path)
+        except FileExistsError:
+            pass
+    finally:
+        staged.unlink()
+
+
+def _ref_secret(env) -> bytes:
+    """The local secret a security ref is keyed with, created on first use. It keeps a reader of the vault from
+    confirming a guessed title against the stored ref; it is not a secret from the agent."""
+    base = _cache_dir(env)
+    if base is None:
+        raise Refusal("no cache directory resolves, so a security finding's ref cannot be keyed", "write-failed")
+    path = base / REF_SECRET_NAME
+    try:
+        if not path.exists():
+            _create_ref_secret(base, path)
+        secret = path.read_bytes()
     except OSError:
-        raise Refusal("the security ref secret could not be read", "write-failed")
+        raise Refusal("the security ref secret could not be created or read", "write-failed")
     if len(secret) < 32:
         raise Refusal("the security ref secret is unusable", "write-failed")
     return secret
-
-
-_NO_SECRET_MESSAGE = (
-    "the security ref secret does not exist yet: it is created by craft's prompt-submit hook, so send one prompt "
-    "in a session where the hook is installed, then run this again"
-)
 
 
 def _security_ref(title: str, where: tuple[str, ...], env) -> str:
@@ -1262,7 +1254,7 @@ class Move:
     parent: str  # task/<id>
     entry_id: str
     reason: str
-    code: str | None = None  # drop only: the document's "confirmation_code"
+    answer: str | None = None  # drop only: the document's "operator_answer", cleaned; None when missing or empty
     title: str | None = None  # restore only: the narrower title, already scrubbed and neutralized
     what: str | None = None  # restore only: the narrower what, already scrubbed and neutralized
     where: tuple[str, ...] | None = None  # restore only: the narrower paths, already validated
@@ -1331,8 +1323,10 @@ class Planned:
         return title, what, entry.where if move.where is None else move.where
 
     @property
-    def consumed_confirmation(self) -> bool:
-        return self.move.kind == "drop" and self.move.code is not None and _is_marked(self.entry)
+    def answered(self) -> bool:
+        """Whether the operator's answer is part of this move: only a drop carries one, and only a marked entry's
+        decision line records it."""
+        return self.move.answer is not None and _is_marked(self.entry)
 
     @property
     def decision(self) -> Decision:
@@ -1346,7 +1340,7 @@ class Planned:
             where=tuple(_redact_where(w) for w in where),
             found="",
             security=False,
-            reason=self.move.reason + (CONFIRMED_NOTE if self.consumed_confirmation else ""),
+            reason=self.move.reason + (f' (operator answered: "{self.move.answer}")' if self.answered else ""),
             assumption=self.move.assumption,
         )
 
@@ -1428,146 +1422,14 @@ def _compose(body: str, planned: list[Planned]) -> str:
     return composed
 
 
-# --- the confirmation channel -------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Confirmations:
-    """Where a session's confirmation state lives: the operator-typed record (read only), and the issuance and spend
-    markers, which sit in the temporary directory so a sandboxed command can write them. A forged issuance or a
-    removed spend marker cannot make a code the operator never typed match."""
-
-    record_dir: Path | None
-    issue_dir: Path
-    session_id: str | None
-
-    def _path(self, code: str, suffix: str) -> Path:
-        return self.issue_dir / f"{self.session_id}.{code}.{suffix}"
-
-    def issued(self, code: str) -> dict | None:
-        if not (self.session_id and replies.CODE_SHAPE.fullmatch(code)):
-            return None
-        try:
-            doc = json.loads(self._path(code, "issued").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        valid = isinstance(doc, dict) and isinstance(doc.get("entry"), str) and isinstance(doc.get("at"), int)
-        return doc if valid else None
-
-    def is_spent(self, code: str) -> bool:
-        return self._path(code, "spent").exists()
-
-    def spend(self, code: str) -> None:
-        try:
-            os.close(os.open(self._path(code, "spent"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        except FileExistsError:
-            raise Refusal(_SPENT_MESSAGE, "confirmation-code-spent")
-        except OSError:
-            raise Refusal("the confirmation code could not be marked spent, so nothing was written", "write-failed")
-
-
-_SPENT_MESSAGE = (
-    "this confirmation code was already used: run found_work.py confirm-code for a new one and ask the operator "
-    "to type it"
-)
-
-
-_NO_RECORD_MESSAGE = (
-    "no operator prompt is recorded for this session: craft's prompt-submit hook is absent or not firing, so do not "
-    "drop this finding here"
-)
-
-
-def _issue_dir(env) -> Path:
-    tmp = env.get("TMPDIR", "")
-    base = Path(tmp) if tmp and os.path.isabs(tmp) else Path("/tmp")
-    return base / f"craft-confirmations-{os.getuid()}"
-
-
-def confirmations_for(env, session_id: str | None) -> Confirmations:
-    session_id = session_id or env.get("CLAUDE_CODE_SESSION_ID") or None
-    if session_id is not None and not _ARG_RE.fullmatch(session_id):
-        session_id = None
-    return Confirmations(replies.record_dir(env), _issue_dir(env), session_id)
-
-
-def _confirm_hint(ref: str) -> str:
-    spec, _, entry = ref.partition("#")
-    return f"run found_work.py confirm-code --spec {spec} --entry {entry} and ask the operator to type the code it prints"
-
-
-def _verify_confirmation(spec: str, move: Move, confirmations: "Confirmations | None") -> None:
-    """Refuse unless `move.code` was issued for exactly this entry in this session, is unspent, and appears in the
-    operator-typed record as a whole token from a prompt submitted after it was issued."""
-    ref = f"{spec}#{move.entry_id}"
-    if confirmations is None or confirmations.session_id is None:
-        raise Refusal(_NO_RECORD_MESSAGE, "no-operator-prompt-recorded")
-    issued = confirmations.issued(move.code)
-    if issued is None or _code_binding(move.code) != _binding(spec, move.entry_id):
-        raise Refusal(f"this confirmation code was not issued for {ref} in this session: {_confirm_hint(ref)}",
-                      "confirmation-code-mismatch")
-    if confirmations.is_spent(move.code):
-        raise Refusal(_SPENT_MESSAGE, "confirmation-code-spent")
-    status = replies.typed_status(confirmations.record_dir, confirmations.session_id, move.code, issued["at"])
-    if status == "no-record":
-        raise Refusal(_NO_RECORD_MESSAGE, "no-operator-prompt-recorded")
-    if status == "not-typed":
-        raise Refusal(
-            f"the operator has not typed this code since it was issued: show it again and ask them to send it as a "
-            f"message ({ref})",
-            "confirmation-code-not-typed",
-        )
-
-
-def _spec_tag(spec: str) -> str:
-    return hashlib.sha256(spec.encode("utf-8")).hexdigest()[:8]
-
-
-def _binding(spec: str, entry_id: str) -> str:
-    return f"{entry_id.lower()}-{_spec_tag(spec)}"
-
-
-def _code_binding(code: str) -> str:
-    """The `f<n>-<spec tag>` a code carries in its own text; the issuance file is not consulted for it."""
-    return code.removeprefix("confirm-")[:-len("-xxxxx-xxxxx-xxxxx-xxxxx")]
-
-
-def issue_confirmation(spec: str, entry_id: str, confirmations: Confirmations, clock) -> str:
-    """Mint a code bound to `spec#entry_id` and this session, record its issuance, and return it."""
-    if confirmations.session_id is None:
-        raise Refusal("a session id is needed: pass --session-id or set CLAUDE_CODE_SESSION_ID", "malformed-input")
-    hexes = secrets.token_hex(10)
-    code = f"confirm-{_binding(spec, entry_id)}-" + "-".join(hexes[i:i + 5] for i in range(0, 20, 5))
-    try:
-        confirmations.issue_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(confirmations._path(code, "issued"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"entry": f"{spec}#{entry_id}", "at": clock()}, f)
-    except OSError:
-        raise Refusal("the confirmation code could not be recorded, so none was issued", "write-failed")
-    return code
-
-
-def _confirm_code_command(args, env, clock) -> int:
-    if not _SPEC_RECORD_RE.fullmatch(args.spec):
-        raise Refusal("spec must be spec/<id>", "unsafe-id")
-    if not _ENTRY_ID_RE.fullmatch(args.entry):
-        raise Refusal("--entry must be F<n>", "unsafe-id")
-    code = issue_confirmation(args.spec, args.entry, confirmations_for(env, args.session_id), clock)
-    print(f"confirmation-code: {code}")
-    print(
-        f"Show this code to the operator and ask them to type it as a message to confirm dropping "
-        f"{args.spec}#{args.entry}; then put it in the drop document as \"confirmation_code\"."
-    )
-    return EXIT_DONE
-
-
 def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -> None:
-    """Refuse a drop of a security finding the operator has not confirmed, and one whose reason does not say where
-    the work went: it begins `nowhere:` or names a `task/<id>` that lore can read."""
-    if _is_marked(entry) and move.code is None:
+    """Refuse a drop of a security finding that carries no answer from the operator, and one whose reason does not
+    say where the work went: it begins `nowhere:` or names a `task/<id>` that lore can read."""
+    if _is_marked(entry) and move.answer is None:
         raise Refusal(
-            f"{entry.id} is a security finding; dropping it needs the operator's confirmation", "drop-needs-operator"
+            f"{entry.id} is a security finding; ask the operator whether to drop it, then put their reply in the "
+            'document as "operator_answer"',
+            "drop-needs-operator",
         )
     _check_targets(move.reason, runner, vault)
 
@@ -1589,9 +1451,7 @@ def _check_targets(reason: str, runner, vault: str | None) -> None:
             raise Refusal(f"{task} is {sidecar['status']}, so work moved there is not tracked", "drop-target-closed")
 
 
-def _plan(
-    spec: str, moves: list[Move], runner, vault: str | None, confirmations: "Confirmations | None" = None
-) -> tuple[list[Planned], dict, str]:
+def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list[Planned], dict, str]:
     if len({m.entry_id for m in moves}) != len(moves):
         raise Refusal("each entry may appear once", "malformed-input")
     parsed, doc, doc_json = _read_entries(runner, spec, vault)
@@ -1606,8 +1466,6 @@ def _plan(
             m = replace(m, assumption=SECURITY_ASSUMPTION)
         if m.kind == "drop" and _is_marked(e):
             m = replace(m, reason=_generic_drop_reason(m.reason))
-            if m.code is not None:
-                _verify_confirmation(spec, m, confirmations)
         changes = _classify(m, e)
         new_id = None
         if m.kind == "restore":
@@ -1665,12 +1523,12 @@ def _recheck_drop_targets(changing: list[Planned], runner, vault: str | None) ->
 
 def apply_moves(
     spec: str, moves: list[Move], runner, session_id: str | None, *, vault: str | None = None,
-    retry_command: str | None = None, phase: str = "Build", confirmations: "Confirmations | None" = None,
+    retry_command: str | None = None, phase: str = "Build",
 ) -> tuple[int, str]:
     """The whole `entry` pipeline over `moves` (any parents, one spec): plan against the spec read, capture
     one decision line per entry that changes, then compose one body, certify it, write it once and read it
     back, then capture one result line per entry. Returns (exit code, stdout text). Refusals raise `Refusal`."""
-    planned, doc, doc_json = _plan(spec, moves, runner, vault, confirmations)
+    planned, doc, doc_json = _plan(spec, moves, runner, vault)
     changing = [p for p in planned if p.changes]
     results: dict[str, str] = {}
 
@@ -1693,13 +1551,6 @@ def apply_moves(
         if not code:
             code = _recheck_drop_targets(changing, runner, vault)
         if not code:
-            try:
-                for p in changing:
-                    if p.consumed_confirmation:
-                        confirmations.spend(p.move.code)
-            except Refusal as r:
-                code = r.reason_code
-        if not code:
             done = _call(
                 runner, ["record", "update", spec, "--base", base, *_vault_args(vault)], proposed
             )
@@ -1713,13 +1564,6 @@ def apply_moves(
         if not _capture(runner, "found-work-result", results[p.entry.id], session_id, phase):
             return EXIT_CAPTURE_FAILED, "\n".join(lines)
     if code:
-        for p in changing:
-            if p.consumed_confirmation:
-                lines.append(
-                    f"new-code-needed: the confirmation for {spec}#{p.move.entry_id} cannot be reused and the retry below "
-                    f"carries none: run found_work.py confirm-code --spec {spec} --entry {p.move.entry_id}, have the "
-                    'operator type the code it prints, and put it in the drop document as "confirmation_code"'
-                )
         if retry_command:
             lines.append(f"retry: {retry_command}")
         return EXIT_WRITE_FAILED, "\n".join(lines)
@@ -1849,17 +1693,19 @@ def _settled_lines(spec: str, moves: list[Move]) -> list[str]:
     return lines
 
 
+def _operator_answer(value) -> str | None:
+    """The operator's reply as a drop records it: credential-scrubbed, on one line, cut to `OPERATOR_ANSWER_CAP` with
+    backticks printed as straight quotes. None when it is not a string or is empty once cleaned."""
+    if not isinstance(value, str):
+        return None
+    return _span_safe(_capped(_clean(value), OPERATOR_ANSWER_CAP)) or None
+
+
 def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     """(spec, moves, the validated document) from the `entry` stdin document."""
     doc = _parse_json(raw)
     if not isinstance(doc, dict):
         raise Refusal("the transition must be a JSON object", "malformed-input")
-    if "operator_confirmed" in doc:
-        raise Refusal(
-            "operator_confirmed is retired: run found_work.py confirm-code --spec spec/<id> --entry F<n>, ask the "
-            'operator to type the code it prints, and put it in the document as "confirmation_code"',
-            "operator-confirmed-retired",
-        )
     kind = doc.get("transition")
     if kind not in TRANSITIONS:
         raise Refusal(f"transition must be one of {', '.join(TRANSITIONS)}", "malformed-input")
@@ -1876,23 +1722,16 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     ids = doc.get("entries")
     if not (isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids)):
         raise Refusal("entries must be a non-empty list of F<n>", "malformed-input")
-    code = doc.get("confirmation_code")
-    if code is not None and not isinstance(code, str):
-        raise Refusal("confirmation_code must be a string", "malformed-input")
-    if code is not None:
-        code = replies.normalize_token(code)
-    if kind == "drop" and code is not None and len(ids) > 1:
-        raise Refusal(
-            "a confirmed drop names one entry: the operator confirmed one, so write one document per entry",
-            "confirmed-drop-names-several-entries",
-        )
+    answer = _operator_answer(doc.get("operator_answer")) if kind == "drop" else None
     text = _restore_text(doc, kind, len(ids))
-    moves = [Move(kind, parent, i, _clean(reason), code, assumption=_clean(assumption), **text) for i in ids]
+    moves = [Move(kind, parent, i, _clean(reason), answer, assumption=_clean(assumption), **text) for i in ids]
     for m in moves:
         _check_move(m)
     retry_doc = {"transition": kind, "parent": parent, "spec": spec, "entries": ids, "reason": _scrub(reason)}
     if assumption:
         retry_doc["assumption"] = _clean(assumption)
+    if answer is not None:
+        retry_doc["operator_answer"] = answer
     for key in ("title", "what"):
         if key in doc:
             retry_doc[key] = _scrub(doc[key])
@@ -1946,7 +1785,6 @@ def _entry_command(args, raw: str, runner, env) -> int:
     retry = retry_command_for(doc, args.session_id, vault, args.session)
     code, text = apply_moves(
         spec, moves, runner, args.session_id, vault=vault, retry_command=retry, phase=PHASE_OF[args.session],
-        confirmations=confirmations_for(env, args.session_id),
     )
     print(text)
     if code == EXIT_CAPTURE_FAILED:
@@ -1991,10 +1829,6 @@ def _parser() -> argparse.ArgumentParser:
     tl = sub.add_parser("task-line")
     tl.add_argument("task")
     tl.add_argument("--vault", default=None)
-    c = sub.add_parser("confirm-code")
-    c.add_argument("--spec", required=True)
-    c.add_argument("--entry", required=True)
-    c.add_argument("--session-id", default=None)
     return p
 
 
@@ -2089,10 +1923,9 @@ def _read_stdin(stdin: str | None) -> str:
 _EXIT_2_REFUSALS = frozenset({"session-unreadable", "reserved-security-prefix", "non-utf8-stdin"})
 
 
-def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env=None, clock=None) -> int:
+def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env=None) -> int:
     runner = runner or lore_runner
     env = os.environ if env is None else env
-    clock = clock or time.time_ns
     handlers = HANDLERS if handlers is None else handlers
     args = None
     try:
@@ -2125,8 +1958,6 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
             return _task_line_command(args, runner)
         if args.command == "entry":
             return _entry_command(args, _read_stdin(stdin), runner, env)
-        if args.command == "confirm-code":
-            return _confirm_code_command(args, env, clock)
         if args.parent is None and args.session == "build":
             raise Refusal("report --session build needs --parent <task id>", "malformed-input")
         if args.parent is not None and not _ID_RE.fullmatch(args.parent):

@@ -308,17 +308,3 @@ class TestNoHooksJson:
         dest = tmp_path / "dest"
         for op in compose_plan(m, {}, {"only": None}, dest).ops:
             assert "hooks" not in str(op.dest.relative_to(dest))
-
-
-# ---------------------------------------------------------------------------
-# craft's hooks survive composition
-# ---------------------------------------------------------------------------
-
-
-def test_real_craft_composes_its_prompt_submit_hook_and_the_scripts_it_runs(tmp_path):  # inert-gate: allow wiring smoke
-    dest = tmp_path / "craft"
-    apply_plan(compose_plan(load_manifest(_REPO_ROOT / "tools" / "craft" / "capabilities.toml"), {}, {}, dest))
-    registered = json.loads((dest / "hooks" / "hooks.json").read_text())["hooks"]
-    assert {"UserPromptSubmit", "PreToolUse"} <= set(registered)
-    for script in ("record_operator_reply.py", "guard_confirmation_record.py"):
-        assert (dest / "scripts" / script).is_file()

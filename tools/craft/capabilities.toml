@@ -1,6 +1,4 @@
-# craft — software-development rituals + agents, plus two hooks: the prompt-submit hook that records the
-# confirmation codes the operator types and the PreToolUse guard that keeps the agent's own tools out of that
-# record (hooks/hooks.json; both scripts ship in scripts/).
+# craft — software-development rituals + agents.
 # Selectable skills are discovered from skills/*/ (those with a SKILL.md);
 # selectable subagents from agents/*.md. No capability groups — install selects
 # subagents/skills by name (see trailhead/install_config.py).
@@ -52,4 +50,3 @@
 name = "craft"
 base = ["skills/_shared", "templates", "scripts"]
 ruleset = "rules.md"
-hooks_json = "hooks/hooks.json"

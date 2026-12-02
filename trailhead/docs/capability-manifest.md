@@ -96,7 +96,7 @@ scripts ship too.
 
 Capability-gating of hooks (e.g. "only fire hook H when subagent/skill S is
 selected") is handled *inside* `hooks.json` via matchers, not by splitting the
-hooks file. Tools without hooks omit `hooks_json` entirely.
+hooks file. Tools without hooks (e.g. craft) omit `hooks_json` entirely.
 
 ---
 
