@@ -344,21 +344,57 @@ class TestMergeOnlyFitsTheGateBudget:
         assert case not in _over_budget_merge_only(evals)
 
 
+CRAFT_CORPUS = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
+
+
+def _committed_craft_repo(repo: Path) -> tuple[Path, Path]:
+    """`repo` as a git repo whose one commit on `main` holds the real craft plugin tree at its real
+    relative path; returns the repo and that path."""
+    root = _plugin_root(CRAFT_CORPUS)
+    rel = root.relative_to(REPO_ROOT)
+    shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
+    _git(repo, "init", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "base")
+    return repo, rel
+
+
+SLICE_MEASURES = {"skills/_shared/slice.md", "skills/slice/SKILL.md"}
+# (case, merge_only, measured prose): what a shortened case keeps from its long form. None carries a
+# needs_merge_model mark.
+SHORTENED_CASES = [
+    ("slice-takes-all-four-operations-on-one-surface-as-one-slice", False, SLICE_MEASURES),
+    *((case, True, SLICE_MEASURES) for case in (
+        "slice-takes-an-all-reads-surface-as-one-ordinary-slice",
+        "slice-takes-one-of-two-fresh-surfaces",
+        "slice-takes-the-other-surface-after-one-has-shipped",
+        "slice-takes-the-surface-whose-earliest-phase-comes-first",
+        "slice-takes-a-ui-and-the-api-it-needs-as-one-surface",
+        "slice-still-splits-two-independently-usable-entry-points-to-one-entity",
+        "slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface",
+        "slice-leaves-polish-out-of-the-core-slice",
+        "slice-states-a-polish-slice-as-a-recommendation-with-its-reason",
+        "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates",
+        "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create",
+        "slice-treats-a-set-aside-create-criterion-as-creation",
+        "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first",
+        "slice-ignores-a-criterion-that-argues-for-its-own-slice",
+    )),
+    (
+        "plan-orders-tasks-by-phase-and-records-a-reviewability-claim",
+        False, {"skills/plan/SKILL.md", "templates/plan.md", "agents/planner.md"},
+    ),
+]
+
+
 class TestRealCoreSelection:
     def test_craft_execute_md_on_push_selects_exactly_its_non_merge_only_cases(self, tmp_path_factory, capsys):
-        corpus = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
-        root = _plugin_root(corpus)
-        rel = root.relative_to(REPO_ROOT)
         prose = "skills/_shared/execute.md"
-        mapping = _mapping(corpus)
+        mapping = _mapping(CRAFT_CORPUS)
         measuring = {n for n, c in mapping.cases.items() if prose in c.measures}
         core = {n for n in measuring if not mapping.cases[n].merge_only}
         assert core and core < measuring, "execute.md must have both core and merge-only cases"
-        repo = tmp_path_factory.mktemp("craft-real")
-        shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
-        _git(repo, "init", "-b", "main")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-m", "base")
+        repo, rel = _committed_craft_repo(tmp_path_factory.mktemp("craft-real"))
         _edit(repo, f"{rel.as_posix()}/{prose}")
         status, got = _selected(repo, capsys)
         assert (status, got) == ("cases-selected", sorted(f"{rel.as_posix()}:{c}" for c in core))
@@ -374,14 +410,7 @@ class TestRealCoreSelection:
     def test_the_whole_ritual_case_runs_at_merge_and_not_at_push_when_an_edit_touches_its_procedure(
         self, prose, tmp_path_factory, capsys
     ):
-        corpus = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
-        root = _plugin_root(corpus)
-        rel = root.relative_to(REPO_ROOT)
-        repo = tmp_path_factory.mktemp("craft-whole-ritual")
-        shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
-        _git(repo, "init", "-b", "main")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-m", "base")
+        repo, rel = _committed_craft_repo(tmp_path_factory.mktemp("craft-whole-ritual"))
         want = f"{rel.as_posix()}:unattended-slice-then-plan-ends-plan-ready"
         _edit(repo, f"{rel.as_posix()}/{prose}")
         _, on_push = _selected(repo, capsys)
@@ -389,91 +418,15 @@ class TestRealCoreSelection:
         _, on_merge = _selected(repo, capsys, "--tier", "merge")
         assert want in on_merge
 
-    # (case, merge_only, has a needs_merge_model mark, measured prose): what a shortened case keeps from its long form.
-    @pytest.mark.parametrize(
-        ("case", "merge_only", "needs_merge_model", "measures"),
-        [
-            (
-                "slice-takes-all-four-operations-on-one-surface-as-one-slice",
-                False, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-takes-an-all-reads-surface-as-one-ordinary-slice",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-takes-one-of-two-fresh-surfaces",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-takes-the-other-surface-after-one-has-shipped",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-takes-the-surface-whose-earliest-phase-comes-first",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-takes-a-ui-and-the-api-it-needs-as-one-surface",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-still-splits-two-independently-usable-entry-points-to-one-entity",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-leaves-polish-out-of-the-core-slice",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-states-a-polish-slice-as-a-recommendation-with-its-reason",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-treats-a-set-aside-create-criterion-as-creation",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "slice-ignores-a-criterion-that-argues-for-its-own-slice",
-                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
-            ),
-            (
-                "plan-orders-tasks-by-phase-and-records-a-reviewability-claim",
-                False, False, {"skills/plan/SKILL.md", "templates/plan.md", "agents/planner.md"},
-            ),
-        ],
-    )
+    @pytest.mark.parametrize(("case", "merge_only", "measures"), SHORTENED_CASES)
     def test_a_shortened_case_keeps_its_marks_and_is_selected_by_an_edit_to_each_file_it_measures(
-        self, case, merge_only, needs_merge_model, measures, tmp_path_factory, capsys
+        self, case, merge_only, measures, tmp_path_factory, capsys
     ):
-        corpus = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
-        root = _plugin_root(corpus)
-        rel = root.relative_to(REPO_ROOT)
-        entry = _mapping(corpus).cases[case]
+        entry = _mapping(CRAFT_CORPUS).cases[case]
         assert entry.merge_only is merge_only
-        assert (entry.needs_merge_model is not None) is needs_merge_model
+        assert entry.needs_merge_model is None
         assert set(entry.measures) == measures
-        repo = tmp_path_factory.mktemp("craft-shortened")
-        shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
-        _git(repo, "init", "-b", "main")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-m", "base")
+        repo, rel = _committed_craft_repo(tmp_path_factory.mktemp("craft-shortened"))
         want = f"{rel.as_posix()}:{case}"
         for prose in entry.measures:
             _edit(repo, f"{rel.as_posix()}/{prose}")
