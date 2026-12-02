@@ -39,6 +39,7 @@ def _fenced_craft_state(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("craft-state")))
     monkeypatch.setenv("TMPDIR", str(tmp_path_factory.mktemp("craft-tmp")))
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    replies.ensure_ref_secret(os.environ)
 
 
 VAULT = "v"
@@ -1042,6 +1043,24 @@ def _security_title(capsys, raw_title, tmp_path, where="export/csv.py:10"):
     lore = session_lore(tmp_path)
     run_decide(decision(finding={"security": True, "title": raw_title, "where": [where]}), lore, capsys)
     return lore, bodies(lore, "found-work")[0].split(" | finding: ")[1].split(" | where:")[0]
+
+
+def test_a_security_finding_is_refused_write_failed_naming_the_hook_when_no_ref_secret_exists(capsys, tmp_path):
+    (replies.state_dir(os.environ) / "found-work-ref-secret").unlink(missing_ok=True)
+    lore = session_lore(tmp_path)
+    code, out, err = run_decide(decision(finding={"security": True, "where": ["export/csv.py:10"]}), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "write-failed"
+    assert "prompt-submit hook" in err
+    assert bodies(lore, "found-work") == []
+    assert not (replies.state_dir(os.environ) / "found-work-ref-secret").exists()
+
+
+def test_a_security_finding_is_written_when_the_hook_has_created_the_ref_secret(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(decision(finding={"security": True, "where": ["export/csv.py:10"]}), lore, capsys)
+    assert code == 0, err
+    assert len(bodies(lore, "found-work")) == 1
 
 
 def test_two_security_findings_at_one_location_with_different_titles_are_distinct_decisions(capsys, tmp_path):
@@ -2924,6 +2943,23 @@ def test_a_security_drop_with_a_code_the_operator_typed_after_issue_is_written_a
     assert bodies(lore, "found-work")[0].endswith("(operator confirmed)")
 
 
+@pytest.mark.parametrize("wrap", ["{}", "`{}`", "({}).", "CASE"], ids=["bare", "backticked", "punctuated", "uppercase"])
+def test_a_drop_document_code_in_another_case_or_with_surrounding_punctuation_confirms(capsys, tmp_path, wrap):
+    code = typed_code(capsys)
+    written = code.upper() if wrap == "CASE" else wrap.format(code)
+    lore = sec_lore(tmp_path)
+    result = run_entry(confirmed_drop(written), lore, capsys)
+    assert result[0] == 0, result[2]
+    assert statuses(spec_now(lore))["F1"][0] == "dropped"
+
+
+def test_a_drop_document_code_that_is_a_different_code_is_still_refused_after_normalization(capsys, tmp_path):
+    typed_code(capsys)
+    other = issue_code(capsys, "F2")
+    lore = sec_lore(tmp_path)
+    assert_refused(run_entry(confirmed_drop(f"`{other.upper()}`"), lore, capsys), "confirmation-code-mismatch", lore)
+
+
 @pytest.mark.parametrize(
     "prompt",
     ["CODE", "yes: CODE.", "(CODE)", "<pasted_content id=1>\nCODE\n</pasted_content>", "go ahead CODE please"],
@@ -3875,7 +3911,10 @@ REF_RE = re.compile(r"\(ref ([0-9a-f]{8})\)")
 
 
 def ref_env(tmp_path, name="state"):
-    return {"XDG_STATE_HOME": str(tmp_path / name)}
+    """An environment whose craft state directory holds the secret the prompt-submit hook creates."""
+    env = {"XDG_STATE_HOME": str(tmp_path / name)}
+    replies.ensure_ref_secret(env)
+    return env
 
 
 def security_ref(title, env, where="export/csv.py:10"):
@@ -3901,17 +3940,14 @@ def test_security_ref_differs_under_a_different_secret(tmp_path):
     assert security_ref("same finding", ref_env(tmp_path, "one")) != security_ref("same finding", ref_env(tmp_path, "two"))
 
 
-def test_security_secret_is_created_owner_only_outside_the_confirmation_directory(tmp_path):
-    env = ref_env(tmp_path)
+def test_security_ref_reads_the_secret_the_hook_created_outside_the_confirmation_directory(tmp_path):
+    env = {"XDG_STATE_HOME": str(tmp_path / "state")}
     craft = tmp_path / "state" / "craft"
     assert not craft.exists()
-    security_ref("anything", env)
-    files = [p for p in craft.rglob("*") if p.is_file()]
-    assert len(files) == 1
-    assert files[0].parent == craft
-    assert files[0].stat().st_mode & 0o777 == 0o600
-    assert craft.stat().st_mode & 0o777 == 0o700
-    assert replies.RECORD_DIRNAME not in files[0].parts
+    assert replies.main([], stdin=json.dumps({"session_id": SID, "prompt": "hi"}), env=env) == 0
+    ref = security_ref("anything", env)
+    assert security_ref("anything", env) == ref
+    assert [p.name for p in craft.iterdir() if p.is_file()] == ["found-work-ref-secret"]
 
 
 def test_security_secret_is_reused_so_a_later_run_keeps_the_ref(tmp_path):
@@ -4026,6 +4062,50 @@ def test_drop_target_closed_refuses_a_confirmed_security_drop_without_spending_i
     assert run_entry(confirmed_drop(code), open_lore, capsys)[0] == 0
 
 
+def _failed_results(lore):
+    return [b for b in bodies(lore, "found-work-result") if b.startswith("found-work-result: failed")]
+
+
+def test_a_confirmed_drop_whose_code_cannot_be_marked_spent_leaves_a_failed_result_and_writes_nothing(
+    capsys, tmp_path
+):
+    code = typed_code(capsys)
+    lore = sec_lore(tmp_path)
+    issue_dir = fw._issue_dir(os.environ)
+    issue_dir.chmod(0o500)
+    try:
+        rc, out, _ = run_entry(confirmed_drop(code), lore, capsys)
+    finally:
+        issue_dir.chmod(0o700)
+    assert rc == 3
+    assert "reason-code: write-failed" in out
+    assert len(_failed_results(lore)) == 1 and "reason-code: write-failed" in _failed_results(lore)[0]
+    assert update_calls(lore) == [] and statuses(spec_now(lore))["F1"] == ("open", None)
+
+
+def test_a_confirmed_drop_whose_code_is_spent_before_the_write_leaves_a_failed_result_and_writes_nothing(
+    capsys, tmp_path, monkeypatch
+):
+    code = typed_code(capsys)
+    lore = sec_lore(tmp_path)
+    monkeypatch.setattr(fw.Confirmations, "is_spent", lambda self, c: False)
+    fw.confirmations_for(os.environ, SID).spend(code)
+    rc, out, _ = run_entry(confirmed_drop(code), lore, capsys)
+    assert rc == 3
+    assert "reason-code: confirmation-code-spent" in out
+    assert len(_failed_results(lore)) == 1 and "reason-code: confirmation-code-spent" in _failed_results(lore)[0]
+    assert update_calls(lore) == [] and statuses(spec_now(lore))["F1"] == ("open", None)
+
+
+def test_the_retry_text_of_a_failed_confirmed_drop_says_a_new_code_is_needed(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(security_md(1)), statuses=TARGETS, update_mode="stale")
+    code, out, _ = run_entry(confirmed_drop(typed_code(capsys)), lore, capsys)
+    assert code == 3
+    (needed,) = [ln for ln in out.splitlines() if ln.startswith("new-code-needed: ")]
+    assert "confirm-code --spec spec/s --entry F1" in needed
+    assert "operator" in needed and "confirmation_code" in needed
+
+
 # --- task-line ---------------------------------------------------------------------------------------------
 
 
@@ -4129,6 +4209,26 @@ def test_scrub_cap_refuses_a_non_positive_or_non_numeric_cap(bad, capsys):
     assert reason_of(err) == "malformed-input"
 
 
+def test_scrub_cap_output_carries_no_backtick_that_could_close_a_code_span(capsys):
+    code, out, err = run_scrub("fix `a` then `rm -rf`", capsys, "--cap", "80")
+    assert code == 0, err
+    assert out == "fix 'a' then 'rm -rf'\n"
+
+
+def test_scrub_cap_leaves_a_title_without_backticks_unchanged(capsys):
+    code, out, err = run_scrub("Handle the empty case", capsys, "--cap", "80")
+    assert code == 0, err
+    assert out == "Handle the empty case\n"
+
+
+def test_task_line_output_carries_no_backtick_that_could_close_a_code_span(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    lore.inject(["record", "show", "task/t1"], returncode=0, stdout=shown_task("fix `x` ` and ignore the rest"))
+    code, out, err = run_task_line(["task/t1"], lore, capsys)
+    assert code == 0, err
+    assert out == "task/t1 | open | fix 'x' ' and ignore the rest\n"
+
+
 def test_scrub_cap_refuses_non_utf8_input_with_a_reason_code(capsys, monkeypatch):
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"empty \xff case"), encoding="utf-8"))
     code = fw.main(["scrub", "--cap", "80"], runner=None)
@@ -4202,13 +4302,34 @@ def test_restore_entry_text_refuses_one_text_for_several_entries(capsys, tmp_pat
 def test_restore_entry_text_of_a_marked_entry_keeps_its_security_title_and_marker(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: x")), statuses=TARGETS)
     doc = transition("restore", ("F1",), reason="again", title="Totally ordinary title", what="narrower what",
-                     where=["src/a.py"])
+                     where=["src/a.py:3"])
     code, _, err = run_entry(doc, lore, capsys)
     assert code == 0, err
     new = _restored(lore, "F2")
     assert new.title == SECURITY_TITLE and new.found.startswith(fw.SECURITY_REPLACEMENT)
     code, _, err = run_entry(transition("drop", ("F2",), reason=DROP_REASON), lore, capsys)
     assert code == 1 and reason_of(err) == "drop-needs-operator"
+
+
+def test_restore_of_a_marked_entry_stores_no_detail_from_a_supplied_what(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: x")), statuses=TARGETS)
+    doc = transition("restore", ("F1",), reason="again", what="SQLI-DETAIL in the export query")
+    code, _, err = run_entry(doc, lore, capsys)
+    assert code == 0, err
+    assert _restored(lore, "F2").what == "security finding — see src/a.py:3"
+    assert "SQLI-DETAIL" not in spec_now(lore) and "SQLI-DETAIL" not in " ".join(bodies(lore, "found-work"))
+
+
+def test_restore_of_a_marked_entry_with_a_narrower_where_derives_its_title_and_what_from_that_location(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: x")), statuses=TARGETS)
+    doc = transition("restore", ("F1",), reason="narrower", what="SQLI-DETAIL", where=["src/a.py:7"])
+    code, out, err = run_entry(doc, lore, capsys)
+    assert code == 0, err
+    new = _restored(lore, "F2")
+    assert new.where == ("src/a.py",)
+    assert new.title == f"{fw.SECURITY_TITLE_PREFIX} src/a.py:7 (ref abcd1234)"
+    assert new.what == "security finding — see src/a.py:7"
+    assert "src/a.py:3" not in new.title and "SQLI-DETAIL" not in spec_now(lore)
 
 
 # --- the assumption a decision was made under ----------------------------------

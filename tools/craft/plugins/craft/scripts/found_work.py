@@ -67,14 +67,18 @@ see <where paths, line included>", `title` "Security finding at <where paths> (r
 digits of an HMAC-SHA256 of the location and raw title, keyed by a local secret>)", and a non-empty `reason` that same fixed "security
 finding — see location" sentence (still non-empty, so a dropped security finding keeps
 its reason). Only the `where` paths, the digest and those fixed sentences survive. The
-secret is created on first use under the craft state directory (`found-work-ref-secret`, owner-only, outside every
-vault and outside `operator-replies/`), so the stored title does not confirm a guessed raw title. The digest keeps two
+secret is created by craft's prompt-submit hook (`record_operator_reply.py`) under the craft state directory
+(`found-work-ref-secret`, owner-only, outside every vault and outside `operator-replies/`); `decide` runs sandboxed and
+only reads it, so a security finding is refused `write-failed` until one operator prompt has created it, so the stored title does not confirm a guessed raw title. The digest keeps two
 findings at one location apart while a retry of the same finding on the same machine keeps its key; another machine's
 secret gives another digest, so a `deferred` security finding is matched to an open entry by its location, not its ref.
 `decide` and `entry` refuse a JSON document that is malformed, nests past the parser's depth or carries a lone
 surrogate escape as `malformed-input`, before anything is captured or written.
+A `restore` of a security entry takes no `what` from the document, and a narrower `where` re-derives its title and
+`what` from that location, as above; a restore of any other entry takes the supplied text.
 `task-line task/<id>` prints `task/<id> | <status> | <title scrubbed, at most 80 characters>`; `scrub --cap N`
-caps its one line (and refuses non-UTF-8 input as `non-utf8-stdin`). A `drop` whose reason names a task that is done,
+caps its one line (and refuses non-UTF-8 input as `non-utf8-stdin`); both print each backtick as a straight quote, so the
+line can sit inside a code span. A `drop` whose reason names a task that is done,
 dropped or superseded is refused as `drop-target-closed`, checked again just before the write.
 
 Scrub: `criterion_gate.scrub_credential_shaped` runs over every text field
@@ -206,7 +210,11 @@ must begin `nowhere:` or name a `task/<id>` that `lore record show` can read (el
 whose `found:` or title marks a security finding is refused `drop-needs-operator` unless the document carries a
 verified `confirmation_code`, and its decision line's `why` then ends " (operator confirmed)", on this path only. A
 drop document carrying a `confirmation_code` names one entry: more than one is refused
-`confirmed-drop-names-several-entries` with nothing written.
+`confirmed-drop-names-several-entries` with nothing written. The `confirmation_code` is read the way the hook records
+a token (trimmed of surrounding punctuation, lowercased), so a code typed in capitals or wrapped in backticks matches.
+A confirmed drop that fails after its decision line was captured (the code could not be marked spent, or the write
+failed) captures a `failed` result line and exits 3; a `new-code-needed:` line then precedes `retry:`, because the
+code is spent or at least not carried by the retry, and the retry would be refused `drop-needs-operator`.
 An entry already `dropped` with the same reason is a no-op. `restore` needs a `dropped` entry (else
 `entry-not-dropped`) and appends a new `open` entry under the next unused id (dropped ids included) carrying its
 title, `what` and `where`, with `found: restored from F<n>`; the dropped entry is left as it is. Its decision and
@@ -380,7 +388,6 @@ SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
 SECURITY_TITLE_PREFIX = "Security finding at"
 SECURITY_ASSUMPTION = "security finding — assumption withheld"
-REF_SECRET_NAME = "found-work-ref-secret"
 TASK_LINE_TITLE_CAP = 80
 LORE_TIMEOUT_SECONDS = 60
 
@@ -740,33 +747,27 @@ def _parse_json(raw: str):
 
 
 def _ref_secret(env) -> bytes:
-    """The local secret a security ref is keyed with, created on first use (owner-only) in the craft state
-    directory, outside every vault and outside the confirmation-record subdirectory."""
+    """The local secret a security ref is keyed with. Craft's prompt-submit hook creates it (owner-only, in the craft
+    state directory, outside every vault and outside the confirmation-record subdirectory); this runs sandboxed, where
+    that directory is not writable, so it only reads."""
     base = replies.state_dir(env)
     if base is None:
         raise Refusal("no state directory resolves, so a security finding's ref cannot be keyed", "write-failed")
-    path = base / REF_SECRET_NAME
     try:
-        try:
-            secret = path.read_bytes()
-        except FileNotFoundError:
-            base.mkdir(parents=True, mode=0o700, exist_ok=True)
-            staged = base / f".{REF_SECRET_NAME}.{os.getpid()}.{secrets.token_hex(4)}"
-            fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(secrets.token_hex(32).encode("ascii"))
-            try:
-                os.link(staged, path)
-            except FileExistsError:
-                pass
-            finally:
-                staged.unlink()
-            secret = path.read_bytes()
+        secret = (base / replies.REF_SECRET_NAME).read_bytes()
+    except FileNotFoundError:
+        raise Refusal(_NO_SECRET_MESSAGE, "write-failed")
     except OSError:
-        raise Refusal("the security ref secret could not be read or created", "write-failed")
+        raise Refusal("the security ref secret could not be read", "write-failed")
     if len(secret) < 32:
         raise Refusal("the security ref secret is unusable", "write-failed")
     return secret
+
+
+_NO_SECRET_MESSAGE = (
+    "the security ref secret does not exist yet: it is created by craft's prompt-submit hook, so send one prompt "
+    "in a session where the hook is installed, then run this again"
+)
 
 
 def _security_ref(title: str, where: tuple[str, ...], env) -> str:
@@ -1283,6 +1284,15 @@ def _restored_found(entry: followups.Entry) -> str:
     return f"{SECURITY_REPLACEMENT}; {note}" if _is_marked(entry) else note
 
 
+_REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
+
+
+def _security_title(entry: followups.Entry, location: tuple[str, ...]) -> str:
+    """The security title for `location`, keeping the `(ref ...)` discriminator `entry`'s own title carries."""
+    ref = _REF_SUFFIX_RE.search(entry.title)
+    return f"{SECURITY_TITLE_PREFIX} {', '.join(location)}{ref.group(0) if ref else ''}"
+
+
 def _generic_drop_reason(reason: str) -> str:
     """`reason` for a security finding's drop: the `nowhere:` marker or the `task/<id>` targets it names, and nothing
     else of it."""
@@ -1306,9 +1316,17 @@ class Planned:
     @property
     def _restored(self) -> tuple[str, str, tuple[str, ...]]:
         """(title, what, where) of the entry a restore appends: the document's narrower text where it gave any, else
-        the dropped entry's. A marked entry keeps its own title whatever was supplied."""
+        the dropped entry's. A marked entry takes no text from the document: its `what` is never the supplied one, and
+        a narrower `where` re-derives its title and `what` from that location, as `decide` writes them."""
         move, entry = self.move, self.entry
-        title = entry.title if _is_marked(entry) or move.title is None else move.title
+        if _is_marked(entry):
+            if move.where is None:
+                title = entry.title if entry.title.startswith(SECURITY_TITLE_PREFIX) else _security_title(entry, entry.where)
+                return title, _clean(entry.what), entry.where
+            where = tuple(dict.fromkeys(_LINE_SUFFIX_RE.sub("", w) for w in move.where))
+            what = f"{SECURITY_REPLACEMENT_PREFIX} {', '.join(move.where)}"
+            return _security_title(entry, move.where), what, where
+        title = entry.title if move.title is None else move.title
         what = _clean(entry.what) if move.what is None else move.what
         return title, what, entry.where if move.where is None else move.where
 
@@ -1675,9 +1693,13 @@ def apply_moves(
         if not code:
             code = _recheck_drop_targets(changing, runner, vault)
         if not code:
-            for p in changing:
-                if p.consumed_confirmation:
-                    confirmations.spend(p.move.code)
+            try:
+                for p in changing:
+                    if p.consumed_confirmation:
+                        confirmations.spend(p.move.code)
+            except Refusal as r:
+                code = r.reason_code
+        if not code:
             done = _call(
                 runner, ["record", "update", spec, "--base", base, *_vault_args(vault)], proposed
             )
@@ -1691,6 +1713,13 @@ def apply_moves(
         if not _capture(runner, "found-work-result", results[p.entry.id], session_id, phase):
             return EXIT_CAPTURE_FAILED, "\n".join(lines)
     if code:
+        for p in changing:
+            if p.consumed_confirmation:
+                lines.append(
+                    f"new-code-needed: the confirmation for {spec}#{p.move.entry_id} cannot be reused and the retry below "
+                    f"carries none: run found_work.py confirm-code --spec {spec} --entry {p.move.entry_id}, have the "
+                    'operator type the code it prints, and put it in the drop document as "confirmation_code"'
+                )
         if retry_command:
             lines.append(f"retry: {retry_command}")
         return EXIT_WRITE_FAILED, "\n".join(lines)
@@ -1850,6 +1879,8 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     code = doc.get("confirmation_code")
     if code is not None and not isinstance(code, str):
         raise Refusal("confirmation_code must be a string", "malformed-input")
+    if code is not None:
+        code = replies.normalize_token(code)
     if kind == "drop" and code is not None and len(ids) > 1:
         raise Refusal(
             "a confirmed drop names one entry: the operator confirmed one, so write one document per entry",
@@ -1999,8 +2030,16 @@ def _capped(line: str, cap: int | None) -> str:
     return line if cap is None else line[:cap].rstrip()
 
 
+def _span_safe(line: str) -> str:
+    """`line` with each backtick made a straight quote: the skills print capped lines inside a code span, which a
+    backtick in the text would close early."""
+    return line.replace("`", "'")
+
+
 def _scrub_command(raw: str, cap: int | None = None) -> int:
     line = _capped(_clean(raw), cap)
+    if cap is not None:
+        line = _span_safe(line)
     if not line:
         raise Refusal("the text is empty once control characters are removed", "malformed-input")
     print(line)
@@ -2017,7 +2056,7 @@ def _task_line_command(args, runner) -> int:
     title = sidecar.get("title") if isinstance(sidecar, dict) else None
     if not (isinstance(status, str) and _STATUS_RE.fullmatch(status) and isinstance(title, str)):
         raise _lookup_failed(task)
-    print(f"{task} | {status} | {_capped(_clean(title), TASK_LINE_TITLE_CAP)}")
+    print(f"{task} | {status} | {_span_safe(_capped(_clean(title), TASK_LINE_TITLE_CAP))}")
     return EXIT_DONE
 
 

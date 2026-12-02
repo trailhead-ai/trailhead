@@ -174,6 +174,42 @@ def test_a_hook_that_cannot_write_its_record_still_exits_zero(env, tmp_path):
     assert run_hook(payload(f"x {CODE}"), env) == 0
 
 
+def ref_secret_file(env):
+    return hook.state_dir(env) / "found-work-ref-secret"
+
+
+def test_the_hook_creates_the_ref_secret_owner_only_in_a_private_directory(env):
+    assert run_hook(payload("hello"), env) == 0
+    assert stat.S_IMODE(ref_secret_file(env).stat().st_mode) == 0o600
+    assert stat.S_IMODE(hook.state_dir(env).stat().st_mode) == 0o700
+    assert len(ref_secret_file(env).read_bytes()) >= 32
+
+
+def test_a_second_prompt_keeps_the_ref_secret_the_first_one_created(env):
+    run_hook(payload("one"), env)
+    first = ref_secret_file(env).read_bytes()
+    run_hook(payload("two"), env)
+    assert ref_secret_file(env).read_bytes() == first
+
+
+def test_a_hook_that_cannot_create_the_ref_secret_still_records_the_prompt_logs_a_skip_and_exits_zero(env, capsys):
+    craft = hook.state_dir(env)
+    run_hook(payload("seed"), env)
+    ref_secret_file(env).unlink(missing_ok=True)
+    skipped = hook.skipped_log(env)
+    skipped.write_text("")
+    craft.chmod(0o500)
+    try:
+        assert run_hook(payload(f"again {CODE}"), env, clock=lambda: 9) == 0
+    finally:
+        craft.chmod(0o700)
+    assert record_lines(env)[-1] == f"9 {CODE}"
+    assert not ref_secret_file(env).exists()
+    assert "skipped" in skipped.read_text(encoding="utf-8")
+    out = capsys.readouterr()
+    assert out.out == "" and out.err == ""
+
+
 def test_an_unresolvable_state_directory_exits_zero_without_recording():
     assert run_hook(payload("x"), {}) == 0
 
