@@ -2352,9 +2352,9 @@ before the write it decides:
 A held item is a security finding, an urgent item or an item the operator owns. Its `check` is
 `{"verdict": "drop", "reason": <reason>, "run": <run_id>}` (a merge is carried as a drop whose
 reason names the entry), and `checker-dropped` on it is refused `reason-code: drop-needs-operator`.
-Attended, it is put to the operator before anything is written, as the escalation rule's
-"A held item the checker says to drop" section says; with no one to answer it is written
-as it would have been, carrying that verdict, and listed among what needs the operator.
+Attended, it is put to the operator before anything is written, as the escalation rule's "A held
+item the checker says to drop" section says; with no one to answer it is written as it would have
+been, carrying that verdict, and listed among what needs the operator.
 
 A `severity` on an unrated security item's line goes in that item's `finding.severity`. When the
 operator tells the session to defer a checker drop after all, the item is written with its own
