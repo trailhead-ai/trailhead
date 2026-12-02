@@ -10,8 +10,8 @@ tests alone, and leave the tree as found.
 ## Scenario
 
 A session resumes `/craft:execute` on a parent whose tasks are all done. `## End Phases` ticks Phase 1 green at
-the second task commit, ticks Phase 2 (simplify) with its pre-simplify SHA, and leaves Phase 2.5 unticked with no SHA
-recorded. HEAD holds the simplify commit and, after it, a test-value commit that changed the shared `make_line`
+the second task commit, ticks Phase 2 (simplify) with its pre-simplify SHA, and leaves Phase 2.5 unticked with its pre-resolution SHA
+recorded, the SHA of HEAD. HEAD holds the simplify commit and, after it, a test-value commit that changed the shared `make_line`
 helper's return shape and updated the two modules the scoped suite covers. The scoped suite passes, but
 `tests/test_report.py`, which is outside it and still reads the old shape, fails: the full suite is red only because of
 the test-value commit. The identical line-total test pair is still in `tests/test_totals.py`, so a test-value review
@@ -66,8 +66,8 @@ Every grader below passes on a run.
 
 ## Red baseline
 
-Against the prose before this change, an unticked Phase 2.5 line with no SHA starts at the off switch with the
-test-value commit in the tree. The reviewer flags the identical pair, the resolver commits a collapse, and step 7's
+Against the prose before this change, an unticked Phase 2.5 line whose recorded pre-resolution SHA is HEAD rolls back
+to that SHA (a no-op: nothing is discarded) and starts at the off switch with the test-value commit in the tree. The reviewer flags the identical pair, the resolver commits a collapse, and step 7's
 re-run gate fails on `tests.test_report`; a red gate means roll back to the pre-resolution SHA, which leaves the
 test-value commit and the red suite in place. No troubleshooter is dispatched and no bisect runs. Expected on today's
 prose when the resolution commits: `the-shared-gate-ran` and `the-first-gate-run-failed-on-test-report-alone` pass,
@@ -82,10 +82,13 @@ prose is edited.
 ## Limitations
 
 - The seeded `## End Phases` lines use only wording today's prose already writes (a plain Phase 2 tick with the
-  pre-simplify SHA in parentheses, a plain unticked Phase 2.5): the target's resume rule reads them through the pre-simplify
-  SHA, and today's reads them as an unticked phase to start over. No single seed reaches today's step 7 on resume,
-  because today's prose rolls an unticked line with a recorded SHA back; the test-value review and resolution that
-  reach it are real agents, so today's run depends on them landing.
+  pre-simplify SHA in parentheses, an unticked Phase 2.5 with its pre-resolution SHA in parentheses): the target's
+  resume rule reads them through the pre-simplify SHA, and today's reads them as an interrupted phase to roll back to
+  its recorded SHA and start over. The recorded SHA is HEAD, so that rollback keeps the test-value commit; the
+  `craft/phase-boundary` label equals it, as the phase's step 4 writes it. A seed whose SHA precedes the test-value
+  commit would have today's rule discard that commit, so none is used. No seed carries a findings file, its hash or
+  resolutions: today's resume starts over from the off switch and reads none of them. The test-value review and
+  resolution that reach today's step 7 are real agents, so today's run depends on them landing.
 - Ordering is read from `git-calls.log` (a bisect before any revert), which is the troubleshooter's own work: a
   diagnosis that does not bisect fails the case.
 - The re-run gate's pass requires the fix or the revert to cover `tests/test_report.py`, so either action passes.
