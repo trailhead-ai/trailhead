@@ -214,8 +214,11 @@
       "measures": [
         "skills/plan/SKILL.md",
         "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md"
-      ]
+        "skills/_shared/unattended.md",
+        "templates/plan.md",
+        "agents/planner.md"
+      ],
+      "merge_only": true
     },
     "unattended-plan-parks-a-spec-change": {
       "measures": [

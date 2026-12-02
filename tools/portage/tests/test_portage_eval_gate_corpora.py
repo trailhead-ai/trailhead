@@ -365,6 +365,30 @@ class TestRealCoreSelection:
         _, merged = _selected(repo, capsys, "--tier", "merge")
         assert merged == sorted(f"{rel.as_posix()}:{c}" for c in measuring)
 
+    @pytest.mark.parametrize("prose", [
+        "skills/slice/SKILL.md",
+        "skills/plan/SKILL.md",
+        "templates/plan.md",
+        "agents/planner.md",
+    ])
+    def test_the_whole_ritual_case_runs_at_merge_and_not_at_push_when_an_edit_touches_its_procedure(
+        self, prose, tmp_path_factory, capsys
+    ):
+        corpus = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
+        root = _plugin_root(corpus)
+        rel = root.relative_to(REPO_ROOT)
+        repo = tmp_path_factory.mktemp("craft-whole-ritual")
+        shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
+        _git(repo, "init", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "base")
+        want = f"{rel.as_posix()}:unattended-slice-then-plan-ends-plan-ready"
+        _edit(repo, f"{rel.as_posix()}/{prose}")
+        _, on_push = _selected(repo, capsys)
+        assert want not in on_push
+        _, on_merge = _selected(repo, capsys, "--tier", "merge")
+        assert want in on_merge
+
     # (case, merge_only, has a needs_merge_model mark, measured prose): what a shortened case keeps from its long form.
     @pytest.mark.parametrize(
         ("case", "merge_only", "needs_merge_model", "measures"),
