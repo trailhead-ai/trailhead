@@ -579,7 +579,7 @@ def _group_member_checkouts(env, platform) -> list[tuple[Path, Path]]:
 
 
 def _operator_checkouts(
-    account: str, env, platform, install_root: Path | None, own_roots: tuple[Path, ...]
+    env, platform, install_root: str | os.PathLike[str] | None, own_roots: tuple[Path, ...]
 ) -> tuple[Path, ...]:
     if install_root is None:
         from trailhead.pathint import repo_root
@@ -932,9 +932,7 @@ def resolve_profile(
             own_roots = tuple(
                 _ROLE_RESOLVERS[r](account, env, platform) for r in (ROLE_HUB_HOME, ROLE_LORE_STATE, ROLE_CACHE)
             )
-            path_sets[role] = _operator_checkouts(
-                account, env, platform, Path(install_root) if install_root is not None else None, own_roots
-            )
+            path_sets[role] = _operator_checkouts(env, platform, install_root, own_roots)
         elif role in _ROLE_SET_RESOLVERS:
             path_sets[role] = _ROLE_SET_RESOLVERS[role](account, env, platform)
         else:

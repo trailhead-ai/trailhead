@@ -1324,7 +1324,7 @@ def _gitdir_with_denied_admin_files(entry: Path, roots: list[Path], write_denied
     linked-worktree git directory among *roots*, its ``modules`` and ``config.worktree``. A user
     allow on such a directory grants nothing beyond the roots the profile writes inside it.
     """
-    required = {entry / name for name in ("config", "hooks", "info")}
+    required = {entry / name for name in _GIT_ADMIN_NAMES}
     required |= {
         root / name
         for root in roots
