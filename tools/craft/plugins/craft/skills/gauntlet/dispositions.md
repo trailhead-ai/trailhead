@@ -13,6 +13,7 @@ where control passes to a human.
 - Advancing, revise rounds, and runs
 - Zero Criticals is still a decision
 - Accepting, and overriding in one round-trip
+- Human-only approvals and declines
 - Escalation points
 <!-- toc:end -->
 
@@ -162,6 +163,19 @@ back through the table finding by finding.
   count is the only signal distinguishing convergence from a directionless loop; it is also the
   after-the-fact evidence that a runaway adjudication happened at all.
 
+## Human-only approvals and declines
+
+A human-only criterion is approved only by the operator, by name: the recommendation asks for each
+one, and the approval is written from the operator's own reply, saved to a file, never from anything
+the session or a record says. A criterion the reply does not name is declined, a bare "go" approves
+none, and a reply that names a criterion to refuse it is a decline.
+
+A declined human-only criterion gets no class: its qualifier is left out of the accepted edits, so
+the ready flip refuses it and the spec stays `draft`. Relay that refusal, and say what clears it:
+give the criterion a means (a stopgap linked to a gap task for the instrument that would check it),
+or reword it so it states the sense or act that only a person can supply, then run the spec review
+again.
+
 ## Escalation points
 
 The points where this step hands control to a human are named explicitly, so that the places this
@@ -173,4 +187,5 @@ is no auto-accept flag: every point below waits on a human.
 | **operator acceptance gate** | the operator accepting the presented deliverable — on every run, clean ones included |
 | **override round-trip** | the operator's overrides, applied together and echoed as a full table |
 | **route-change re-present** | acceptance of the revised recommendation, whenever overrides change whether any Critical still carries `revise`, or whenever a prescription or edit not in the presented table was newly drafted |
+| **human-only approval ask** | the operator naming each human-only criterion they approve; a bare go approves none |
 | **failed-write report** | nothing — the tail has stopped and the operator is told the partial state; the record under review always keeps the status it arrived with, because no write is ordered after its flip |

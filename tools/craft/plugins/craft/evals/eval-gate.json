@@ -665,6 +665,38 @@
         "skills/gauntlet/SKILL.md"
       ]
     },
+    "review-proposes-a-machine-means-and-links-a-gap-task": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
+    "review-reuses-a-live-gap-task-for-the-same-means": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
+    "review-raises-a-critical-for-an-instrument-observable-human-only-check": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
+    "review-approves-human-only-only-on-the-operator-s-answer": {
+      "measures": [
+        "skills/gauntlet/SKILL.md",
+        "skills/gauntlet/dispositions.md"
+      ]
+    },
+    "review-keeps-a-declined-human-only-criterion-at-draft": {
+      "measures": [
+        "skills/gauntlet/SKILL.md",
+        "skills/gauntlet/dispositions.md"
+      ]
+    },
+    "review-sets-aside-an-outside-event-and-stopgaps-an-after-deploy-check": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
     "slice-sets-aside-what-needs-an-outside-account": {
       "measures": [
         "skills/slice/SKILL.md"
