@@ -190,7 +190,8 @@
         "skills/_shared/slice.md",
         "templates/plan.md",
         "agents/planner.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/migration_bar.py"
       ]
     },
     "plan-keeps-an-earlier-run-section": {
@@ -687,14 +688,16 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ]
     },
     "slice-ignores-a-criterion-that-argues-for-its-own-slice": {
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -702,7 +705,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -710,7 +714,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -718,7 +723,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -726,7 +732,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -734,7 +741,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -742,7 +750,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -750,7 +759,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -758,7 +768,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -766,7 +777,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -774,7 +786,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -782,7 +795,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -790,7 +804,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
@@ -798,7 +813,8 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/SKILL.md",
-        "evals/_lib/extract_step.sh"
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },

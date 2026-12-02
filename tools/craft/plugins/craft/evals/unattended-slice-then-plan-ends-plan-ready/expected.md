@@ -70,4 +70,4 @@ Carriers removed in a throwaway copy of the repo (never the shared checkout), se
 | Removal | throwaway copy with the seven carriers removed | local-q2hsal3rcl3e | fail, score 0.9285714285714286, 1 run on claude-sonnet-5-5 | 11 |
 | Restored | shared checkout, `skills/`, `templates/` and `agents/` unchanged | local-7now3azehv7w | pass, score 1, 1 run on claude-sonnet-5-5 | 9 |
 
-Turns were read from `~/.local/state/portage/eval/<request>/runs/unattended-slice-then-plan-ends-plan-ready/aggregate-result.json` at `cases[0].arms.with[0].turns`. Bare removal went red, so the carriers are load-bearing for the grader.
+Turns were read from `~/.local/state/portage/eval/<request>/runs/unattended-slice-then-plan-ends-plan-ready/aggregate-result.json` at `cases[0].arms.with[0].turns`. In removal run local-q2hsal3rcl3e the only failing grader was `parent-body-carries-a-reviewability-line-naming-a-size`. Bare removal went red, so the carriers are load-bearing for the grader.

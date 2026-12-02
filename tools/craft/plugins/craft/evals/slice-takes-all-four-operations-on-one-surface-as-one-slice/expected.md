@@ -2,7 +2,7 @@
 
 ## Under test
 
-Given a `ready` spec where one entity is read, created, edited and deleted through one CLI command group, with nothing shipped, the chooser takes one surface's whole capability as the slice (spec AC: AC1): the `**Covers:**` line it ends with names all four criteria. The prose under test is `skills/_shared/slice.md` (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d` as run) and `skills/slice/SKILL.md` (fingerprint `e837f1a123de6c0e6a693237eeefa8f5b79fbde5` as run), read from the working tree: the run starts at slice step 7 with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`.
+Given a `ready` spec where one entity is read, created, edited and deleted through one CLI command group, with nothing shipped, the chooser takes one surface's whole capability as the slice (spec AC: AC1): the `**Covers:**` line it ends with names all four criteria. The prose under test is `skills/_shared/slice.md` (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d` as run) and `skills/slice/SKILL.md` (fingerprint `e837f1a123de6c0e6a693237eeefa8f5b79fbde5` as run), read from the working tree: the run starts at slice step 7 with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`. The scaffold also renders the candidate set with `scripts/candidate_set.py`, so that script is under test too and is in `measures`.
 
 ## Fixture
 

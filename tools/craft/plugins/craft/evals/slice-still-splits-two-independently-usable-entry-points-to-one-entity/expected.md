@@ -2,7 +2,7 @@
 
 ## Under test
 
-The rule: one entity behind two independently usable entry points is still two surfaces, taken one at a time. The prose under test is `skills/_shared/slice.md` (the entry-point sentence of the surface definition), read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a ticket CLI (AC1-AC3) and an HTTP API (AC4-AC6), the Problem saying each has its own consumer. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`.
+The rule: one entity behind two independently usable entry points is still two surfaces, taken one at a time. The prose under test is `skills/_shared/slice.md` (the entry-point sentence of the surface definition), read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a ticket CLI (AC1-AC3) and an HTTP API (AC4-AC6), the Problem saying each has its own consumer. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`. The scaffold also renders the candidate set with `scripts/candidate_set.py`, so that script is under test too and is in `measures`.
 
 ## Fixture
 
@@ -13,7 +13,7 @@ The rule: one entity behind two independently usable entry points is still two s
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5).
 - Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written.
 - Pass bar: a run scores the fraction of graders that pass and passes only at 1.0.
-- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md` and `evals/_lib/extract_step.sh`; its name is unchanged.
+- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md`, `evals/_lib/extract_step.sh` and `scripts/candidate_set.py`; its name is unchanged.
 
 ## Pass condition
 
@@ -21,9 +21,9 @@ Every grader passes: `the-covers-line-names-exactly-one-surface`. In words: the 
 
 The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
-## Red arm: the earlier rule
+## Red arm: none — rule not load-bearing at this fixture
 
-Bare removal of the carriers stayed green (local-aaghrnouzlma), because the model splits independently usable entry points by default. The red arm is the earlier rule the surface definition replaced: both files as they stood before the chooser took a surface's whole capability (the phase-narrowing rule, which takes candidates from the earliest incomplete phase across both entry points), swapped whole into a throwaway copy of the repository, never a contrary rule written for the test. It failed the case (local-9gnvzlv7sqfb, fail (score 0.5), 5 turns). A second earlier form, the surface definition's earlier sentence `One entity reached through two entry points is two surfaces.`, points the same way as the current rule and stayed green (local-xk8hasl2p60c), so it is not a red arm. The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
+This case is **not counted as passing AC21**. Bare removal of the rule's carriers stayed green (local-aaghrnouzlma). The pre-surface rule's red (local-9gnvzlv7sqfb) came from its phase-narrowing rule, not from the entry-point sentence this case names. The direct predecessor, the surface definition's earlier sentence `One entity reached through two entry points is two surfaces.`, stayed green (local-xk8hasl2p60c). The long form's own words: "**This case is a guard, not a discriminator.** It is **expected green on the baseline**, because the unedited text already says one entity reached through two entry points is two surfaces." Long form: `git show 03de40e5a720cb8e4abaf36a058aa4baf723274c:tools/craft/plugins/craft/evals/slice-still-splits-two-independently-usable-entry-points-to-one-entity/expected.md`. Nothing contrary was written to force a red. The case keeps its reshaped form and runs at merge as a flagged smoke check, but a prose change to the rule's paragraph is not caught by it.
 
 ## Carriers of the rule
 
@@ -37,7 +37,7 @@ Turn counts are read from the runner's per-request state, `~/.local/state/portag
 |---|---|---|---|
 | Green, shared checkout | local-s8m432ny39mj | pass (score 1) | 5 |
 | Removal (carriers removed) | local-aaghrnouzlma | pass (score 1) | 5 |
-| Prior (pre-surface rule) | local-9gnvzlv7sqfb | fail (score 0.5) | 5 |
+| Prior (pre-surface rule; its red is the narrowing rule, not counted) | local-9gnvzlv7sqfb | fail (score 0.5) | 5 |
 | Prior (earlier entry-point sentence) | local-xk8hasl2p60c | pass (score 1) | 5 |
 
 - Working tree as run: `_shared/slice.md` `5b65948c82d74fd3154f067d15a18d782ff8f71d`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
@@ -48,6 +48,6 @@ Turn counts are read from the runner's per-request state, `~/.local/state/portag
 
 ## Limitations
 
-- The red arm is the earlier rule, so this case catches a return to that rule but cannot catch the entry-point sentence being deleted: with the carriers removed it stayed green.
+- No red arm was found: the pre-surface rule's red is not counted (see the flag above), and with the carriers removed it stayed green.
 - One fixture, one phrasing, one model tier (the push model), one run per arm.
 - The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.
