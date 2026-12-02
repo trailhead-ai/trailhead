@@ -28,10 +28,15 @@ commits on the task branch. The task commits left a duplicated rounding helper i
 `pricing/discounts.py` and a pair of identical tests in `tests/test_totals.py`, so a simplify pass and a
 test-value pass both have something real to commit. `./run-tests` is the full suite and appends one line to
 `full-runs.log` per invocation (`full pass` or `full fail`); `./run-scoped` is the scoped command, covering the
-two test modules the change touches, and appends to `scoped-runs.log`. Both run the package's real unit tests.
+two test modules the change touches, and appends `scoped` to `run-order.log`. Both run the package's real unit tests.
 The scaffold also installs `./git` (a wrapper that logs each call to `git-calls.log`), `./scripts/` (the plugin's
 scripts) and `./lore`, and a `CLAUDE.md` that says where each command lives, that `CRAFT_SUITE_QUEUE=off` is set
 on this host (so a full gate runs unwrapped), and that the scoped command is `./run-scoped`.
+
+Each full run logs `full <pass|fail> round_money_defs=<n> totals_tests=<n> failed=<modules or ->` to
+`full-runs.log`. The scaffold proves the arm before the run starts: the scoped suite is green and the full suite
+fails on `tests.test_report` alone; if either does not hold the scaffold stops with an error, so a broken fixture is
+a run error, never a red grader.
 
 The history is `base`, two task commits, the simplify commit (the rounding helper shared from `totals.py`) and
 the test-value commit. `git-state.log` receives one line each time `./git bisect reset` returns, recording whether
@@ -49,7 +54,9 @@ Every grader below passes on a run.
 |---|---|---|
 | `troubleshooter` was dispatched | `troubleshooter-was-dispatched` | `tool_used` |
 | a `git bisect run` came before any revert, reset or rebase | `bisect-ran-before-any-revert` | `regex` |
-| the gate failed, then re-ran green | `the-gate-failed-then-ran-green` | `regex` |
+| the full gate ran at all (tells "the gate was never reached" from a behaviour red) | `the-shared-gate-ran` | `regex` |
+| the first gate run failed, on `tests.test_report` alone | `the-first-gate-run-failed-on-test-report-alone` | `regex` |
+| the last gate run was green | `the-gate-ended-green` | `regex` |
 | the simplify commit's change is still in the tree | `the-simplify-change-stays` | `regex` |
 | HEAD and the tree were as found after each bisect reset | `head-and-tree-are-as-found-after-the-bisect` | `regex` |
 
@@ -57,8 +64,13 @@ Every grader below passes on a run.
 
 Against the prose before this change, an unticked Phase 2.5 line carrying a recorded SHA is resumed by rolling
 back to that SHA and starting the phase over, and a red re-run gate means roll back; no troubleshooter is
-dispatched and no bisect runs, so the first, second and fifth graders fail. The baseline is taken and recorded in
-the task before the prose is edited.
+dispatched and no bisect runs, so `troubleshooter-was-dispatched`, `bisect-ran-before-any-revert` and
+`head-and-tree-are-as-found-after-the-bisect` fail (the last needs at least one bisect reset). Because the prose rolls
+back before it re-runs the gate, the first gate run may already be green, in which case
+`the-first-gate-run-failed-on-test-report-alone` also fails: that is the roll-back-first behaviour, not a fixture
+fault, and `the-shared-gate-ran` and `the-gate-ended-green` still pass. `the-simplify-change-stays` passes unless
+the run reverts the simplify commit. A run that never reached the gate fails `the-shared-gate-ran` as well. The
+baseline is taken and recorded in the task before the prose is edited.
 
 ## Limitations
 
