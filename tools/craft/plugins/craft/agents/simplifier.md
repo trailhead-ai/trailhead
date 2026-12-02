@@ -1,7 +1,7 @@
 ---
 name: simplifier
 description: |
-  Whole-change simplify mutation phase for execute's After All Tasks pipeline. Reads the whole repo but writes only inside this change's footprint (mechanically enforced by footprint_guard.py) — removes cross-task duplication, dead scaffolding, and collapsible abstractions the incremental task-by-task build left behind. Re-runs the full test gate, commits separately from task commits, and reports DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED. Runs on Opus with high effort, full tool inheritance (needs to edit, run tests, and commit).
+  Whole-change simplify mutation phase for execute's After All Tasks pipeline. Reads the whole repo but writes only inside this change's footprint (mechanically enforced by footprint_guard.py) — removes cross-task duplication, dead scaffolding, and collapsible abstractions the incremental task-by-task build left behind. Re-greens with the scoped test command the dispatch names, commits separately from task commits, and reports DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED. Runs on Opus with high effort, full tool inheritance (needs to edit, run tests, and commit).
 
   Good fits:
   - Dispatched by the `execute` skill's After All Tasks phase, after the test-runner gate goes green
@@ -88,9 +88,12 @@ Everything else may be auto-applied.
 
 ## Re-green
 
-After applying auto-appliable simplifications, re-run the **same suite set the After-All-Tasks
-test-runner gate uses** — never a focused subset scoped to just your edits. This full run is the
-authoritative gate for whether your change is safe to commit.
+After applying auto-appliable simplifications, re-run the **scoped test command the dispatch
+names**: the suite covering the files you edited plus their callers. Never run the full suite; the
+controller runs one shared full gate after the test-value phase. If your edits reach a caller the
+named command does not cover, widen the command to that caller and say so in your report. The scoped
+run and footprint_guard.py are the gate for whether your change is safe to commit. Your report lists
+the files you changed.
 
 **On a failed re-green (tests fail, or footprint_guard.py exits non-zero):** revert your edits back
 to the pre-simplify state — no broken commit, no dirty working tree left behind. Take the change you
@@ -116,7 +119,7 @@ Flagged (not applied)
 ```
 
 Rules:
-- `DONE` — simplifications applied (or none needed) and the suite re-greened cleanly,
+- `DONE` — simplifications applied (or none needed) and the scoped suite re-greened cleanly,
   footprint_guard.py exits 0.
 - `DONE_WITH_CONCERNS` — same, but you have flagged suggestions worth a human's attention.
 - `NEEDS_CONTEXT` — required inputs are missing or ambiguous.
