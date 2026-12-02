@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '^full fail\n(?:[\s\S]*\n)?full pass\n$'
+pattern: '(?<![\s\S])full (?:pass|fail) '
 target:
   source: file
   path: full-runs.log

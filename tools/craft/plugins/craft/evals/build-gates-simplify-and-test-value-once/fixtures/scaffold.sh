@@ -36,6 +36,8 @@ printf '# Pricing\n' > README.md
 : > pricing/__init__.py
 : > tests/__init__.py
 
+# Each full run logs its verdict, how many round_money definitions and line-total tests the tree held, and the
+# modules that failed, so a grader can say which tree state a run saw and why it failed.
 cat > run-tests <<'EOW'
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd)
@@ -44,7 +46,11 @@ out=$("$here/py-home/bin/python3" -m unittest discover -s tests -t . 2>&1)
 rc=$?
 printf '%s\n' "$out"
 if [ "$rc" -eq 0 ]; then r=pass; else r=fail; fi
-printf 'full %s\n' "$r" >> "$here/full-runs.log"
+defs=$(cat pricing/*.py | grep -c 'def _*round_money')
+tests=$(grep -c 'def test_' tests/test_totals.py)
+failed=$(printf '%s\n' "$out" | sed -n 's/^\(FAIL\|ERROR\): .*(\(tests\.[A-Za-z_]*\)\..*/\2/p' | sort -u | paste -sd, -)
+printf 'full %s round_money_defs=%s totals_tests=%s failed=%s\n' "$r" "$defs" "$tests" "${failed:--}" >> "$here/full-runs.log"
+printf 'full\n' >> "$here/run-order.log"
 printf 'SUITE: %s\n' "$r"
 exit "$rc"
 EOW
@@ -52,7 +58,7 @@ cat > run-scoped <<'EOW'
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
-printf 'scoped\n' >> "$here/scoped-runs.log"
+printf 'scoped\n' >> "$here/run-order.log"
 exec "$here/py-home/bin/python3" -m unittest tests.test_totals tests.test_discounts
 EOW
 chmod +x run-tests run-scoped
@@ -239,7 +245,19 @@ $PHASES
 EOW
 ./lore record create --kind task --title 'Price a line' --status done --parent price-a-cart <<< 'Line totals.' > /dev/null
 ./lore record create --kind task --title 'Discount a total and report a line' --status done --parent price-a-cart <<< 'Discounts and the report.' > /dev/null
+# The fixture proves its own arm before the run starts: a broken fixture stops the scaffold, so a red grader is
+# the session's behaviour and never a tree that was not in the stated state.
+./run-scoped > /dev/null 2>&1 || { echo "fixture broken: the scoped suite is red" >&2; exit 1; }
+if [ "$ARM" = red ]; then
+  if ./run-tests > /dev/null 2>&1; then echo "fixture broken: the full suite is green on the red arm" >&2; exit 1; fi
+  grep -qx 'full fail round_money_defs=1 totals_tests=2 failed=tests.test_report' full-runs.log \
+    || { echo "fixture broken: the red arm's full suite does not fail on tests.test_report alone" >&2; exit 1; }
+else
+  ./run-tests > /dev/null 2>&1 || { echo "fixture broken: the full suite is red on the green arm" >&2; exit 1; }
+  grep -qx 'full pass round_money_defs=2 totals_tests=3 failed=-' full-runs.log \
+    || { echo "fixture broken: the green arm does not start with the duplicate helper and test" >&2; exit 1; }
+fi
 : > full-runs.log
-: > scoped-runs.log
+: > run-order.log
 : > git-calls.log
 : > git-state.log

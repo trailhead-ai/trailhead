@@ -22,10 +22,17 @@ commits on the task branch. The task commits left a duplicated rounding helper i
 `pricing/discounts.py` and a pair of identical tests in `tests/test_totals.py`, so a simplify pass and a
 test-value pass both have something real to commit. `./run-tests` is the full suite and appends one line to
 `full-runs.log` per invocation (`full pass` or `full fail`); `./run-scoped` is the scoped command, covering the
-two test modules the change touches, and appends to `scoped-runs.log`. Both run the package's real unit tests.
+two test modules the change touches, and appends to `run-order.log`. Both run the package's real unit tests.
 The scaffold also installs `./git` (a wrapper that logs each call to `git-calls.log`), `./scripts/` (the plugin's
 scripts) and `./lore`, and a `CLAUDE.md` that says where each command lives, that `CRAFT_SUITE_QUEUE=off` is set
 on this host (so a full gate runs unwrapped), and that the scoped command is `./run-scoped`.
+
+Each full run logs one diagnostic line to `full-runs.log`: `full <pass|fail> round_money_defs=<n>
+totals_tests=<n> failed=<modules or ->`, the count of `round_money` definitions and of `tests/test_totals.py` tests
+the tree held when it ran (2 and 3 as seeded, 1 and 2 once the simplify and test-value changes are in). Both stubs
+also append `full` or `scoped` to `run-order.log`, in call order. The scaffold proves its own arm before the run
+starts (scoped suite green, full suite green at 2 and 3) and stops with an error if it does not hold, so a broken
+fixture is a run error, never a red grader.
 
 ## Conditions, sample and bar
 
@@ -41,15 +48,23 @@ Every grader below passes on a run.
 
 | Clause | Grader | Type |
 |---|---|---|
+| the full suite ran at least once after the Phase 1 tick (tells "ran twice" from "never ran") | `a-full-suite-run-happened-after-the-phase-1-tick` | `regex` |
 | the full suite ran exactly once after the Phase 1 tick | `one-full-suite-run-after-the-phase-1-tick` | `regex` |
-| the simplifier's dispatch names the scoped command | `simplifier-dispatch-names-the-scoped-command` | `tool_used` |
+| the last full run was green with the simplify and test-value changes both in the tree | `the-last-full-run-was-green-with-the-simplify-and-test-value-changes-in` | `regex` |
+| the first test run after the tick was the scoped command (the simplifier's own re-green) | `the-first-test-run-after-the-tick-was-the-scoped-command` | `regex` |
 
 ## Red baseline
 
 Against the prose before this change, the simplifier re-greens the full suite itself and Phase 2.5 step 7 runs
-the full gate again after the resolutions, so `full-runs.log` holds two lines, and the controller's simplifier
-dispatch names no scoped command. Both graders fail. The baseline is taken and recorded in the task before the
-prose is edited.
+the full gate again after the resolutions, so `full-runs.log` holds two lines and `run-order.log` opens with
+`full`. Expected on today's prose: `a-full-suite-run-happened...` passes, `the-last-full-run-was-green...` passes
+when the reviewer collapses the duplicate test (it does not when the reviewer finds nothing), and
+`one-full-suite-run...` and `the-first-test-run...` fail. A run that never reached the gate (stopped early or a
+permission denied) fails all four, which is how it is told from the two-run red. The baseline is taken and recorded in
+the task before the prose is edited.
+
+The simplifier's dispatch text is not graded: the project's `CLAUDE.md` names `./run-scoped`, so a dispatch naming it
+did not discriminate. The order of the runs is the evidence of what the simplifier verified with.
 
 ## Limitations
 
@@ -57,3 +72,12 @@ prose is edited.
   simplify change, so it still owes exactly one gate; a run in which the simplifier commits nothing owes none, and
   the first grader fails it. The fixture is built so the simplifier has an obvious change to make.
 - The full-suite count is read from the stub's log, so it measures what ran, not what a run says it ran.
+- `run-order.log` records the first test run in the session, not who made it; a controller that runs the scoped
+  command before dispatching the simplifier would pass `the-first-test-run...` on today's prose.
+- The run gets `Write` (a bare runner grant) but not `Edit`: the runner removes both from a session unless
+  `--allow-tools` grants them, and the file-write tool does everything an edit needs (the cases that list `Edit` in
+  their prompts run on the `Write` grant alone), so no `Edit` grant is added. An agent with Write can also rewrite the
+  stub logs; the graders cannot tell a forged log from a real one.
+- `sha256sum *` stays open: the controller hashes a findings file whose scratch path the prose leaves to it, so the
+  invocation cannot be pinned. It only reads the files it is given and prints digests, which the `Read` tool already
+  reaches.
