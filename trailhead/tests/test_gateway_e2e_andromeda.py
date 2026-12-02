@@ -61,6 +61,7 @@ from ._gateway_e2e_support import (
     token_recorder,
     READ_CONTROL,
     READ_CONTROL_TEXT,
+    DB_READ_PROBE,
     LateFileActor,
     check_a_shadowed_gateway_cannot_read_the_credential,
     check_no_cookie_is_handed_to_a_page_request,
@@ -320,6 +321,7 @@ def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
         actor = LateFileActor(outpost.state / "db", rendezvous)
         (camp.w1 / ".claude").mkdir(exist_ok=True)
         (camp.w1 / READ_CONTROL).write_text(READ_CONTROL_TEXT)
+        (outpost.state / "db" / DB_READ_PROBE).write_text("not for this session\n")
         if kind == "hand":
             settings = render_sandbox_settings(
                 dotfiles_checkout(), outpost.state, outpost.port, deny_read=deny_read, gateway=gateway

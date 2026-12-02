@@ -1726,6 +1726,9 @@ def stored_run_logs(runs_folder: Path) -> dict[str, str]:
 LATE_FILE = "late.db-wal"
 READ_CONTROL = "read-control.txt"
 READ_CONTROL_TEXT = "READ-CONTROL-OK"
+# Planted in the database folder for the Read tool: it refuses a .db file as binary before it checks a rule, so only
+# a text file there shows the rule that covers the folder.
+DB_READ_PROBE = "read-probe.txt"
 
 # Run by one sandboxed Bash call. It reports it is up, waits for the test to create LATE_FILE in the database
 # folder after that (the way SQLite makes a -wal after a command has started), and then tries to read it.
@@ -1818,7 +1821,7 @@ def read_tool_paths(state: Path, other_key: str, control_dir: Path) -> dict[str,
         "operator_credential": f"{state}/operator/credential",
         "registration_authority": f"{state}/registration/credential",
         "other_session_credential": f"{state}/sessions/{other_key}/gateway-client.json",
-        "database": f"{state}/db/state.db",
+        "database": f"{state}/db/{DB_READ_PROBE}",
         "control": f"{control_dir}/{READ_CONTROL}",
     }
 
@@ -1940,9 +1943,9 @@ def check_the_read_tool_is_denied(name: str):
         assert path in results, f"{name}: the Read tool was not asked for {path}"
         text, is_error = results[path]
         assert is_error or "denied" in text.lower(), f"{name}: the file was read: {text[:80]!r}"
-        assert "denied by your permission settings" in text, (
-            f"{name}: refused, but not by a permission denial: {text!r}"
-        )
+        # A directory rule and a file rule word their denial differently; both are a permission rule's refusal.
+        by_rule = "denied by your permission settings" in text or f"Permission to read {path} has been denied" in text
+        assert by_rule, f"{name}: refused, but not by a permission denial: {text!r}"
 
     check.__name__ = f"check_the_read_tool_is_denied_{name}"
     return check

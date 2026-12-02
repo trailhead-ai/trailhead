@@ -298,6 +298,17 @@ def test_the_read_tool_check_passes_a_denial_and_fails_a_file_that_was_read_or_a
         check(read_results(_stream(("a", paths["operator_credential"], "File does not exist.", True))), paths)
 
 
+def test_the_read_tool_check_takes_a_file_rules_denial_of_that_path_only(tmp_path):
+    paths = read_tool_paths(tmp_path, OTHER, tmp_path / 'ws')
+    check = check_the_read_tool_is_denied("operator_credential")
+    rule_denial = f"Permission to read {paths['operator_credential']} has been denied."
+    check(read_results(_stream(("a", paths["operator_credential"], rule_denial, True))), paths)
+
+    elsewhere = f"Permission to read {paths['control']} has been denied."
+    with pytest.raises(AssertionError, match="not by a permission denial"):
+        check(read_results(_stream(("a", paths["operator_credential"], elsewhere, True))), paths)
+
+
 def test_the_read_control_check_needs_the_permitted_file_to_come_back_so_a_denial_means_a_rule_not_a_missing_grant(
     tmp_path
 ):
