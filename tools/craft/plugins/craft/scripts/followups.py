@@ -98,6 +98,7 @@ _WHERE_RE = re.compile(r"^`[^`]*`(?:, `[^`]*`)*$")
 _REQUIRED_FIELDS = ("status", "what", "where", "found")
 _ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from", "verdict", "severity", "category")
 SEVERITIES = ("critical", "high", "medium", "low", "informational")
+URGENT_SEVERITIES = ("critical", "high", "medium")
 CATEGORIES = (
     "authentication", "authorization", "injection", "secrets",
     "data exposure", "integrity", "availability", "other",

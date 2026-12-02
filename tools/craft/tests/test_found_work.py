@@ -3417,6 +3417,35 @@ def test_security_follows_the_marker_rule_not_the_words_in_the_entry(capsys, tmp
     assert "  security: no" in block(out, "F2")
 
 
+SEVERITY_CASES = [
+    ("critical", "yes"), ("high", "yes"), ("medium", "yes"), ("low", "no"), ("informational", "no"), (None, "yes"),
+]
+
+
+@pytest.mark.parametrize("args,status", MODES)
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked"])
+@pytest.mark.parametrize("severity,urgent_if_marked", SEVERITY_CASES, ids=lambda v: str(v))
+def test_security_urgent_is_yes_only_for_a_marked_entry_rated_medium_or_above_or_unrated(
+    capsys, tmp_path, args, status, marked, severity, urgent_if_marked
+):
+    extra = "" if severity is None else f"  - severity: {severity}\n  - category: secrets\n"
+    body = spec_body(
+        entry_md(
+            1, status=status, found=MARKED_FOUND if marked else "while building", extra=extra,
+            what="severity: critical, the worst" if severity in (None, "low") else "it is slow",
+        )
+    )
+    code, out, err = run_entries(spec_lore(tmp_path, spec=body), capsys, *args)
+    assert code == 0, err
+    lines, o, c = fence_span(out, "F1")
+    outside = lines[:o] + lines[c + 1:]
+    assert f"  security: {'yes' if marked else 'no'}" in outside
+    assert f"  severity: {severity or 'none'}" in outside
+    assert f"  category: {'secrets' if severity else 'none'}" in outside
+    assert f"  security-urgent: {urgent_if_marked if marked else 'no'}" in outside
+    assert [ln for ln in lines[o + 1:c] if ln.startswith(("  severity:", "  category:", "  security-urgent:"))] == []
+
+
 @pytest.mark.parametrize("args,status", MODES)
 def test_found_is_a_line_inside_the_fence_after_what_and_nowhere_outside(capsys, tmp_path, args, status):
     body = spec_body(entry_md(1, status=status, found="reviewing the parser"))
@@ -3452,16 +3481,18 @@ def test_security_sits_after_where_and_named_by_and_outside_the_fence(capsys, tm
     assert code == 0, err
     lines, o, c = fence_span(out, "F2")
     kinds = [ln.split(":")[0].strip() for ln in lines[:o]]
-    assert kinds == ["where", "named-by", "security"]
+    assert kinds == ["where", "named-by", "security", "severity", "category", "security-urgent"]
     assert named_by(out, "F2") == "task/c1 (done)"
-    assert lines[:o][-1] == "  security: yes"
+    assert lines[:o][2] == "  security: yes"
 
 
 def test_open_listing_puts_security_right_after_where(capsys, tmp_path):
     code, out, err = run_entries(spec_lore(tmp_path, spec=spec_body(entry_md(1))), capsys, "--open")
     assert code == 0, err
     lines, o, _ = fence_span(out, "F1")
-    assert [ln.split(":")[0].strip() for ln in lines[:o]] == ["where", "security"]
+    assert [ln.split(":")[0].strip() for ln in lines[:o]] == [
+        "where", "security", "severity", "category", "security-urgent",
+    ]
 
 
 # --- the reserved security prefixes ---------------------------------------------
