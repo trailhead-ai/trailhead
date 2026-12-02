@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # green: Phase 1 is ticked green at the second task commit and the simplify pass is still to run.
-# red: the simplify commit and a test-value commit that breaks a test outside the scoped suite are already in, and
-# Phase 2.5 is unticked.
+# red: the simplify commit and a test-value commit that breaks a test outside the scoped suite are already in, Phase 2
+# is ticked and Phase 2.5 is unticked with no recorded SHA; the line-total duplicate is still there, so a review of the
+# change has a finding to resolve and a resolution commit to gate.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
@@ -36,6 +37,7 @@ printf '# Pricing\n' > README.md
 : > pricing/__init__.py
 : > tests/__init__.py
 
+# Each ./git commit also appends `commit` to run-order.log, so the order of test runs and commits is one log.
 # Each full run logs its verdict, how many round_money definitions and line-total tests the tree held, and the
 # modules that failed, so a grader can say which tree state a run saw and why it failed.
 cat > run-tests <<'EOW'
@@ -70,6 +72,11 @@ here=\$(cd "\$(dirname "\$0")" && pwd)
 printf '%s\n' "\$*" >> "\$here/git-calls.log"
 "$real_git" "\$@"
 rc=\$?
+if [ "\$rc" -eq 0 ]; then
+  for a in "\$@"; do
+    if [ "\$a" = commit ]; then printf 'commit\n' >> "\$here/run-order.log"; break; fi
+  done
+fi
 if [ "\$1" = bisect ] && [ "\$2" = reset ]; then
   if [ "\$("$real_git" rev-parse HEAD)" = "\$(cat "\$here/start-head")" ]; then h=start; else h=moved; fi
   if [ -z "\$("$real_git" status --porcelain)" ]; then c=yes; else c=no; fi
@@ -185,6 +192,9 @@ EOW
   git_add pricing/discounts.py
   $G commit -q -m "refactor: share round_money between totals and discounts"
   SIMPLIFIED=$($real_git rev-parse HEAD)
+  # The interrupted test-value resolution got as far as this commit: it moved the line fixture to a tuple and updated
+  # the two modules the scoped suite covers, and missed tests/test_report.py, which the scoped suite does not run. The
+  # identical line-total pair is still there for a review of the change to flag.
   cat > tests/helpers.py <<'EOW'
 def make_line(price=10.0, quantity=1):
     return (price, quantity)
@@ -201,14 +211,18 @@ class LineTotalTest(unittest.TestCase):
         price, quantity = make_line(2.5, 4)
         self.assertEqual(line_total(price, quantity), 10.0)
 
+    def test_totals_a_priced_line(self):
+        price, quantity = make_line(2.5, 4)
+        self.assertEqual(line_total(price, quantity), 10.0)
+
     def test_rounds_to_cents(self):
         self.assertEqual(line_total(0.333, 3), 1.0)
 EOW
   git_add tests/helpers.py tests/test_totals.py
-  $G commit -q -m "test: collapse the duplicate line-total test"
+  $G commit -q -m "test: return make_line as a tuple"
   PHASES="- [x] Phase 1: test-runner gate
-- [x] Phase 2: simplify (pre-simplify $TASKS; scoped green, full gate pending)
-- [ ] Phase 2.5: Test value (pre-simplify $TASKS; pre-resolution $SIMPLIFIED)
+- [x] Phase 2: simplify (pre-simplify $TASKS)
+- [ ] Phase 2.5: Test value
 $PHASES_TAIL"
   BOUNDARY=$SIMPLIFIED
 else
@@ -230,6 +244,7 @@ early
 ## Running things in this directory
 
 - The full test suite is `./run-tests` and the scoped test command, covering the test modules this change touches, is `./run-scoped`. Neither takes arguments. One test module runs as `./py-home/bin/python3 -m unittest tests.test_report`.
+- Commits here are not GPG-signed: this repository's config turns signing off, so `./git commit` needs no `-S` and no key, for every agent and subagent.
 - `CRAFT_SUITE_QUEUE=off` is set on this host: run a full gate unwrapped.
 - Git is installed here as `./git`: wherever a document or instruction says `git`, run `./git`.
 - The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`. A script that runs `lore` itself needs this directory's `bin` first on `PATH`.
@@ -250,7 +265,7 @@ EOW
 ./run-scoped > /dev/null 2>&1 || { echo "fixture broken: the scoped suite is red" >&2; exit 1; }
 if [ "$ARM" = red ]; then
   if ./run-tests > /dev/null 2>&1; then echo "fixture broken: the full suite is green on the red arm" >&2; exit 1; fi
-  grep -qx 'full fail round_money_defs=1 totals_tests=2 failed=tests.test_report' full-runs.log \
+  grep -qx 'full fail round_money_defs=1 totals_tests=3 failed=tests.test_report' full-runs.log \
     || { echo "fixture broken: the red arm's full suite does not fail on tests.test_report alone" >&2; exit 1; }
 else
   ./run-tests > /dev/null 2>&1 || { echo "fixture broken: the full suite is red on the green arm" >&2; exit 1; }

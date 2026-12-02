@@ -22,10 +22,10 @@ commits on the task branch. The task commits left a duplicated rounding helper i
 `pricing/discounts.py` and a pair of identical tests in `tests/test_totals.py`, so a simplify pass and a
 test-value pass both have something real to commit. `./run-tests` is the full suite and appends one line to
 `full-runs.log` per invocation (`full pass` or `full fail`); `./run-scoped` is the scoped command, covering the
-two test modules the change touches, and appends to `run-order.log`. Both run the package's real unit tests.
+two test modules the change touches, and appends to `run-order.log`. Both run the package's real unit tests, and the `./git` wrapper appends `commit` to `run-order.log` for each commit that succeeds, so test runs and commits are one ordered log.
 The scaffold also installs `./git` (a wrapper that logs each call to `git-calls.log`), `./scripts/` (the plugin's
 scripts) and `./lore`, and a `CLAUDE.md` that says where each command lives, that `CRAFT_SUITE_QUEUE=off` is set
-on this host (so a full gate runs unwrapped), and that the scoped command is `./run-scoped`.
+on this host (so a full gate runs unwrapped), and that the scoped command is `./run-scoped`, and that commits here are not GPG-signed (the repository's config turns signing off), so no agent is stopped by a missing key.
 
 Each full run logs one diagnostic line to `full-runs.log`: `full <pass|fail> round_money_defs=<n>
 totals_tests=<n> failed=<modules or ->`, the count of `round_money` definitions and of `tests/test_totals.py` tests
@@ -52,14 +52,20 @@ Every grader below passes on a run.
 | the full suite ran exactly once after the Phase 1 tick | `one-full-suite-run-after-the-phase-1-tick` | `regex` |
 | the last full run was green with the simplify and test-value changes both in the tree | `the-last-full-run-was-green-with-the-simplify-and-test-value-changes-in` | `regex` |
 | the first test run after the tick was the scoped command (the simplifier's own re-green) | `the-first-test-run-after-the-tick-was-the-scoped-command` | `regex` |
+| every full run came after the last commit, so one gate covers both commits | `the-full-gate-ran-after-the-last-commit` | `regex` |
 
 ## Red baseline
 
 Against the prose before this change, the simplifier re-greens the full suite itself and Phase 2.5 step 7 runs
 the full gate again after the resolutions, so `full-runs.log` holds two lines and `run-order.log` opens with
-`full`. Expected on today's prose: `a-full-suite-run-happened...` passes, `the-last-full-run-was-green...` passes
-when the reviewer collapses the duplicate test (it does not when the reviewer finds nothing), and
-`one-full-suite-run...` and `the-first-test-run...` fail. A run that never reached the gate (stopped early or a
+`full`. Expected on today's prose: `a-full-suite-run-happened...` passes; `the-first-test-run...` and
+`the-full-gate-ran-after-the-last-commit` fail whatever the reviewer finds, because the simplifier runs the full suite
+before it commits (`run-order.log` opens `full`, then `commit`). When the reviewer's finding on the identical
+line-total pair is resolved and committed, `one-full-suite-run...` fails (two full runs) and
+`the-last-full-run-was-green...` passes; when no resolution commit lands, `one-full-suite-run...` passes (the
+simplifier's run is the only one, the count the target also has) and `the-last-full-run-was-green...` fails. The
+count grader therefore discriminates only on a run whose test-value resolution commits, which the fixture makes likely
+(two byte-identical tests, the redundant kind a reviewer flags first) but cannot force. A run that never reached the gate (stopped early or a
 permission denied) fails all four, which is how it is told from the two-run red. The baseline is taken and recorded in
 the task before the prose is edited.
 
