@@ -74,6 +74,39 @@ def _flip(runner, capsys):
     return code, out.out, out.err
 
 
+STAMP = "- Adversarial spec review (gauntlet, 2026-12-01): 8 passes."
+
+
+def _flip_stamped(runner, capsys, tmp_path):
+    stamp = tmp_path / "stamp.md"
+    stamp.write_text(STAMP + "\n")
+    capsys.readouterr()
+    code = ready_flip.main(["--spec", SPEC, "--vault", VAULT, "--stamp-file", str(stamp)], runner)
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_a_refused_draft_is_left_without_the_review_stamp(runner, capsys, tmp_path):
+    _make_spec(runner, _body(AUTOMATED, BARE))
+    before = _show(runner)
+    code, _out, _err = _flip_stamped(runner, capsys, tmp_path)
+    after = _show(runner)
+    assert code == 1
+    assert after["status"] == "draft"
+    assert after["body"] == before["body"]
+
+
+def test_a_passing_draft_lands_the_review_stamp_in_the_same_write_as_ready(runner, capsys, tmp_path):
+    _make_spec(runner, _body(AUTOMATED))
+    before = _show(runner)
+    code, _out, _err = _flip_stamped(runner, capsys, tmp_path)
+    after = _show(runner)
+    assert code == 0
+    assert after["status"] == "ready"
+    assert STAMP in after["body"]
+    assert after["body"].startswith(before["body"].rstrip("\n"))
+
+
 def test_a_draft_with_a_bare_manual_check_stays_draft_and_names_the_criterion(runner, capsys):
     _make_spec(runner, _body(AUTOMATED, BARE))
     before = _show(runner)

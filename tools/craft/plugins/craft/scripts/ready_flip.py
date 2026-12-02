@@ -2,7 +2,7 @@
 """Ready flip — the one path that moves a draft spec to `ready`.
 
 Usage:
-    ready_flip.py --spec <name> --vault <v>
+    ready_flip.py --spec <name> --vault <v> [--stamp-file <path>]
 
 The spec is read fresh (`spec_write.read_record`, personal layer only), must be a `draft`, and its
 body is put through the ready gate in-process (`criterion_gate.certify` with `--ready`, the same
@@ -10,6 +10,10 @@ run `criterion_gate.py --ready` makes, gap-task reads included). Only a pass wri
 `--status ready`, with `--base <revision read>`, so a spec edited since the read is never
 overwritten and the body is never rewritten. A write that does not take is decided by re-reading:
 a spec that is now `ready` landed; a changed revision is `stale-spec`; otherwise `spec-write-failed`.
+
+With `--stamp-file`, the file's lines (the review provenance stamp) are appended to the spec's
+`## Gauntlet` section in the same `--base` write as the status, so only a pass leaves a stamp; a refusal
+leaves the spec exactly as it was.
 
 A refusal prints the gate's own `ready-refusal: ACn: [code] message` lines (and its `reason:`
 lines) on stderr, one per held criterion, and writes nothing. A spec with no `**ACn.**`
@@ -48,6 +52,11 @@ def _run_gate(body: str, runner) -> tuple[int, str]:
     return code, err.getvalue()
 
 
+def _stamped_body(body: str, stamp_file: str) -> str:
+    stamp = Path(stamp_file).read_text(encoding="utf-8").rstrip("\n").split("\n")
+    return sw.append_to_section(body, "## Gauntlet", "duplicate-gauntlet-heading", stamp)
+
+
 def _flip(args, runner) -> None:
     sw.check_names(args.spec, args.vault)
     spec_id = f"spec/{args.spec}"
@@ -60,7 +69,8 @@ def _flip(args, runner) -> None:
         if code == 1:
             raise Refusal(f"{spec_id} stays a draft: the ready gate refused it", "ready-gate-refused", 1)
         raise Refusal(f"{spec_id} stays a draft: the ready gate could not check it", "ready-gate-unchecked", 2)
-    done = sw.write_record(runner, [*sw.update_argv(spec_id, args.vault, revision), "--status", "ready"], "")
+    stdin = _stamped_body(body, args.stamp_file) if args.stamp_file else ""
+    done = sw.write_record(runner, [*sw.update_argv(spec_id, args.vault, revision), "--status", "ready"], stdin)
     if done is not None and done.returncode == 0:
         return
     sw.refuse_if_base_rejected(done)
@@ -79,6 +89,7 @@ def main(argv: list[str], runner=None) -> int:
     parser = argparse.ArgumentParser(prog="ready_flip.py")
     parser.add_argument("--spec", required=True)
     parser.add_argument("--vault", required=True)
+    parser.add_argument("--stamp-file")
     args = parser.parse_args(argv)
     try:
         _flip(args, runner or gather.lore_runner)

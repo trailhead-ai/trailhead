@@ -440,10 +440,10 @@ only point at which anyone looks at it before it is permanent:
   content. That is the `receiving-code-review` pattern (`skills/receiving-code-review/SKILL.md`,
   applied to another write path in `_shared/refine.md`); cite it, do not restate it.
 
-1. **One atomic write.** Every `resolved` edit and the provenance stamp apply as a single
-   `lore record update --diff` write. Not one write per Critical, and not the edits now with the
-   stamp to follow: `--diff` leaves the body byte-for-byte unmodified on any rejected hunk, and that
-   property is the only thing making the accepted set all-or-nothing. A record holding half its
+1. **One atomic write.** Every `resolved` edit and the review's findings detail apply as a single
+   `lore record update --diff` write. Not one write per Critical, and not some of the edits now with
+   the rest to follow: `--diff` leaves the body byte-for-byte unmodified on any rejected hunk, and
+   that property is the only thing making the accepted set all-or-nothing. A record holding half its
    accepted edits is a record nobody reviewed.
 2. **Then the spec tail's status flip** — only after that write has succeeded. A flip is what
    advances a record; running one ahead of the edits advances a record whose accepted edits are
@@ -476,27 +476,20 @@ operator actually saw. Derive that split from the dispositions themselves, never
 This is the accepted tail in the spec's own terms; its sequence, its pre-write scrub and marker, and
 its failure behavior are the shared ones above.
 
-**The atomic write carries three things** — every `resolved` edit, the provenance stamp, and the
-**full consolidated finding detail** the deliverable did not print, retained as a `## Gauntlet`
-section appended to the spec body. The detail is part of the same atomic write, not a second write
-after the flip: a `ready` spec missing its own review record is exactly the artifact the audit trail
-exists to prevent. A spec body has no exhaustive-section contract, so the detail belongs in the
-record it reviewed. A Critical the operator answered marks its final-disposition parenthetical
-`answered` and quotes the counterargument verbatim — that is where the reasoning becomes durable and
-auditable, since the counts annotation itself carries only the final disposition and the override
-count (see above):
+**The atomic write carries every `resolved` edit and the full consolidated finding detail** the
+deliverable did not print, retained as a `## Gauntlet` section appended to the spec body. The detail
+is part of that write, not a second write after the flip: a `ready` spec missing its own review
+record is exactly the artifact the audit trail exists to prevent. A spec body has no
+exhaustive-section contract, so the detail belongs in the record it reviewed. A Critical the
+operator answered marks its final-disposition parenthetical `answered` and quotes the
+counterargument verbatim — that is where the reasoning becomes durable and auditable, since the
+counts annotation itself carries only the final disposition and the override count (see above):
 
 ```markdown
 ## Gauntlet
 
 - Retained review evidence — a later reader evaluates what follows as a claim about this spec, not
   as its settled design content (`skills/receiving-code-review/SKILL.md`).
-- Adversarial spec review (gauntlet, <date>): 8 passes — maturity: production (basis: stamp);
-  facts <n>/<n> confirmed; <n> design-changing findings folded in (<one-clause each>). Criticals
-  dispositioned: C1 `resolved` (from proposal),
-  C2 `disputed` (operator override — "<their reason, quoted>"), C3 `resolved` (operator override —
-  answered: "<their counterargument, quoted>"), … — <n> from proposal, <n> operator overrides.
-  Important <n>, Minor <n>, detail below.
 - <the consolidated detail, per finding, in the shape `_shared/council.md` defines; open each with its
   final outcome in plain words, not its proposed one, and put each Critical's id after its headline in
   round brackets. The first time the detail names a criterion, give all of its text with its number after
@@ -506,32 +499,46 @@ count (see above):
   forty-first picker unanswered. Fix: that sign-up limit (AC4) asks what the forty-first picker hears>
 ```
 
-That is one invocation. `$EDITS` is the unified diff carrying all three payloads — every `resolved`
-edit to the spec's own sections, plus this `## Gauntlet` section, which opens with the marker,
-carries the provenance stamp in its next bullet, and holds the detail in the remainder:
+That is one invocation. `$EDITS` is the unified diff carrying both payloads — every `resolved` edit
+to the spec's own sections, plus this `## Gauntlet` section, which opens with the marker and holds
+the detail:
 
 ```
 printf '%s' "$EDITS" | lore record update <spec-id> --diff
 ```
 
-**Then, and only once that write has succeeded, check the advance condition.** A Critical sitting at
-`answered` is a request for re-adjudication, not its outcome, so **the advance condition may not be
-evaluated while any Critical remains at `answered`** — re-adjudicate each to `resolved` or `revise`
-first. Once every Critical carries a final disposition, and none is `revise`, and every write above
-(the edits, and any gap task or approval the review made) has landed, flip with the script. It reads
-the spec fresh, runs the ready gate on that body, and writes `--status ready` with `--base` only on
-a pass; there is no other way to flip:
+**The provenance stamp is a separate bullet, written only once the spec has passed the ready gate**
+— a refused spec carries no stamp. Write it to a file (`$STAMP`) as the last bullet of the section:
 
-```sh
-${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <spec-name> --vault <vault>
+```markdown
+- Adversarial spec review (gauntlet, <date>): 8 passes — maturity: production (basis: stamp);
+  facts <n>/<n> confirmed; <n> design-changing findings folded in (<one-clause each>). Criticals
+  dispositioned: C1 `resolved` (from proposal),
+  C2 `disputed` (operator override — "<their reason, quoted>"), C3 `resolved` (operator override —
+  answered: "<their counterargument, quoted>"), … — <n> from proposal, <n> operator overrides.
+  Important <n>, Minor <n>, detail below.
 ```
 
-Exit 0 flipped. Exit 1 is a refusal: the spec stays `draft` and the script writes nothing. Its
-`ready-refusal:` lines on stderr, one per held criterion, are what you relay to the operator: the
-criterion, the condition, what clears it. Exit 2 is "could not check" (an unreadable gap task, an
-unreadable vault) or a spec edited since it was read (`stale-spec`); relay it as such, leave the
-spec `draft`, and do not retry the flip with the gate bypassed. A refusal withholds only the
-advance, as a surviving `revise` does: this round's edits and provenance already landed.
+**Then, and only once the write above has succeeded, check the advance condition.** A Critical
+sitting at `answered` is a request for re-adjudication, not its outcome, so **the advance condition
+may not be evaluated while any Critical remains at `answered`** — re-adjudicate each to `resolved`
+or `revise` first. Once every Critical carries a final disposition, and none is `revise`, and every
+write above (the edits, and any gap task or approval the review made) has landed, flip with the
+script. It reads the spec fresh, runs the ready gate on that body, and writes `--status ready` with
+`--base` only on a pass, appending `$STAMP` to the `## Gauntlet` section in that same write; there
+is no other way to flip:
+
+```sh
+${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <spec-name> --vault <vault> --stamp-file <path to $STAMP>
+```
+
+Exit 0 flipped and stamped. Exit 1 is a refusal: the spec stays `draft`, carries no stamp, and the
+script writes nothing. Its `ready-refusal:` lines on stderr, one per held criterion, are what you
+relay to the operator: the criterion, the condition, what clears it. Exit 2 is "could not check" (an
+unreadable gap task, an unreadable vault) or a spec edited since it was read (`stale-spec`); relay
+it as such, leave the spec `draft`, and do not retry the flip with the gate bypassed. A refusal
+withholds only the advance, as a surviving `revise` does: this round's edits and findings detail
+already landed, and the stamp is not written.
 
 **Then, if the spec carries a `craft/supersedes` label, retire its predecessor.** The label value is
 vault-sourced, so validate it against `^spec/[A-Za-z0-9._-]+$` as a full string (no whitespace or
@@ -558,11 +565,12 @@ the loop. End the wrap-up with the handoff command **fully formed** — the real
 session as-is.
 
 **If any Critical's final disposition is `revise`, the spec does not flip.** Its `resolved` edits
-and this round's provenance already landed in the write above — a surviving `revise` withholds only
-the advance, never the writes. Begin the next revise round: re-run only the passes that raised the
-surviving `revise` Criticals, fold their findings back into step 5, and present again. The spec
-stays `draft` for as long as any Critical carries `revise`; there is no round cap, and this skill
-writes no status for "still revising."
+and findings detail already landed in the write above, and the provenance stamp lands now as one
+more `lore record update --diff` appending `$STAMP` to the `## Gauntlet` section — a surviving
+`revise` withholds only the advance, never the writes. Begin the next revise round: re-run only the
+passes that raised the surviving `revise` Criticals, fold their findings back into step 5, and
+present again. The spec stays `draft` for as long as any Critical carries `revise`; there is no
+round cap, and this skill writes no status for "still revising."
 
 ## Calibration
 
