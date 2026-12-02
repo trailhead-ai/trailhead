@@ -1,10 +1,10 @@
-"""Test-only: aim the real ``trailhead gateway register`` and the gateway command and header entries at a stub or
-temp Outpost port.
+"""Test-only: aim the `trailhead gateway register` and the gateway command and header entries of a trailhead checkout
+from before the gateway socket at a stub or temp Outpost's TCP port.
 
-The production port is a constant the caller cannot set. A test pins the stand-in
-interpreter ``register_port_interpreter`` writes, which puts this directory on PYTHONPATH
-and sets ``TRAILHEAD_TEST_REGISTER_PORT``; Python imports this module at startup and moves the constant
-(and the gateway entries' default port).
+Such a checkout fixes the port in a constant its caller cannot set. `register_port_interpreter` writes a stand-in
+interpreter for install to pin, and `step_env` sets the same variables for the test's own steps; both put this
+directory on PYTHONPATH and set `TRAILHEAD_TEST_REGISTER_PORT` and `TRAILHEAD_TEST_REPO_ROOT`. Python imports this
+module at startup and moves the constant (and the gateway entries' default port).
 """
 
 import os

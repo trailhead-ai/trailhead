@@ -33,6 +33,7 @@ from trailhead.launch_profile import (
     HUB_PROFILE,
     RITUAL_PROFILE,
     RITUAL_ROLE,
+    ROLE_CACHE,
     LaunchProfile,
     WorkspaceError,
     broker_launch,
@@ -41,11 +42,12 @@ from trailhead.launch_profile import (
     resolve_profile,
     workspace_containing,
 )
+from trailhead.gateway import outpost_http
 from trailhead.paths import state_dir
 from trailhead.ranger import outpost_client
 from trailhead.ranger.config import HubConfig, HubConfigError, write_hub_config
 from trailhead.ranger.forge_identity import write_forge_identity
-from trailhead.tests.test_ranger_start import OUTPOST_REFUSAL_BODIES, _Stub
+from trailhead.tests.test_ranger_start import OUTPOST_REFUSAL_BODIES
 
 REPO = Path(__file__).resolve().parents[2]
 GOLDEN = Path(__file__).parent / "fixtures" / "session_start_hub.json"
@@ -82,6 +84,22 @@ def _fenced_managed_settings(tmp_path, monkeypatch):
         "_MANAGED_SETTINGS_DIRS",
         {"linux": tmp_path / "managed-fence", "darwin": tmp_path / "managed-fence-darwin"},
     )
+
+
+@pytest.fixture
+def real_scratch():
+    """Opt a test out of _fenced_scratch_dirs so it sees the real system temp as scratch."""
+
+
+@pytest.fixture(autouse=True)
+def _fenced_scratch_dirs(request, tmp_path, monkeypatch):
+    """Fenced state folders live under pytest's temp dir, which is system temp; drop the scratch dir
+    that holds this test's fence so only a test that names its own scratch dirs, or opts out, sees one."""
+    if {"off_temp", "real_scratch"} & set(request.fixturenames):
+        return
+    fence = tmp_path.resolve()
+    real = claude_code._scratch_dirs
+    monkeypatch.setattr(claude_code, "_scratch_dirs", lambda: {p for p in real() if p not in fence.parents})
 
 
 def _write_managed(
@@ -298,7 +316,7 @@ def test_hub_profile_within_the_users_write_list_launches_and_denies_nothing(tmp
     start = _start(env)
     fs = _settings_of(start)["sandbox"]["filesystem"]
     assert fs["allowWrite"] == list(_hub_roots(env))
-    assert fs["denyWrite"] == [*_protected(env), *_later_vault_globs(env)]
+    assert fs["denyWrite"] == [*_protected(env), *_planted_patterns(env)]
 
 
 def test_the_hubs_own_future_settings_are_denied_wherever_the_hub_home_is(tmp_path):
@@ -306,7 +324,7 @@ def test_the_hubs_own_future_settings_are_denied_wherever_the_hub_home_is(tmp_pa
     for env in (first, second):
         deny = _settings_of(_start(env))["sandbox"]["filesystem"]["denyWrite"]
         home = _hub_roots(env)[0]
-        assert deny == [*_protected(env), *_later_vault_globs(env)]
+        assert deny == [*_protected(env), *_planted_patterns(env)]
         assert deny[:2] == [f"{home}/.claude", f"{home}/.mcp.json"]
     assert _protected(first) != _protected(second)
 
@@ -317,7 +335,7 @@ def test_user_writable_root_outside_the_hub_roots_is_derived_into_denywrite(tmp_
     extra = str(tmp_path.resolve() / "elsewhere")
     _write_user_settings(env, _user_sandbox(allowWrite=[".", cache, lore, extra]))
     fs = _settings_of(_start(env))["sandbox"]["filesystem"]
-    assert fs["denyWrite"] == [*_protected(env), extra, *_later_vault_globs(env)]
+    assert fs["denyWrite"] == [*_protected(env), extra, *_planted_patterns(env)]
     assert not set(fs["denyWrite"]) & set(fs["allowWrite"])
 
 
@@ -331,7 +349,7 @@ def test_user_write_entry_is_resolved_before_it_is_compared_to_a_hub_root(tmp_pa
         env, _user_sandbox(allowWrite=[".", str(alias / Path(cache).name), lore])
     )
     assert _settings_of(_start(env))["sandbox"]["filesystem"]["denyWrite"] == [
-        *_protected(env), *_later_vault_globs(env)
+        *_protected(env), *_planted_patterns(env)
     ]
 
 
@@ -360,7 +378,7 @@ def test_user_write_entry_sharing_only_a_string_prefix_with_a_hub_root_is_not_an
     sibling = home + "-sibling"
     _write_user_settings(env, _user_sandbox(allowWrite=[".", cache, lore, sibling]))
     assert _settings_of(_start(env))["sandbox"]["filesystem"]["denyWrite"] == [
-        *_protected(env), sibling, *_later_vault_globs(env)
+        *_protected(env), sibling, *_planted_patterns(env)
     ]
 
 
@@ -453,7 +471,7 @@ def test_with_no_other_user_sandbox_keys_the_profiles_own_narrowing_still_applie
         _write_user_settings(env, {**content, "sandbox": sandbox})
     fs = _settings_of(_start(env))["sandbox"]["filesystem"]
     assert fs["allowWrite"] == list(_hub_roots(env))
-    assert fs["denyWrite"] == [*_protected(env), *_later_vault_globs(env)]
+    assert fs["denyWrite"] == [*_protected(env), *_planted_patterns(env)]
 
 
 @pytest.mark.parametrize(
@@ -699,10 +717,59 @@ def test_a_launched_profile_allows_the_pinned_gateway_shim_the_user_excludes(tmp
     assert f"Bash({shim}:*)" in start["permissions"]["allow"]
 
 
-def test_a_launched_profile_does_not_allow_a_gateway_shim_the_user_does_not_exclude(tmp_path):
+def test_a_launched_profile_excludes_the_pinned_gateway_shim_itself_when_the_user_excludes_nothing(tmp_path):
     env = _fence(tmp_path)
+    shim = _gateway_shim(env)
+    start = _launched_with_exclusions(env, [])
+    assert start["sandbox"]["excludedCommands"] == [shim, f"{shim} *"]
+    assert start["permissions"]["allow"][0] == f"Bash({shim}:*)"
+
+
+def test_a_launched_profile_allows_only_the_pinned_gateway_shim_whatever_else_the_user_excludes(tmp_path):
+    env = _fence(tmp_path)
+    shim = _gateway_shim(env)
     start = _launched_with_exclusions(env, ["claude plugin eval *"])
-    assert not [r for r in start["permissions"].get("allow", []) if r.startswith("Bash(")]
+    assert [r for r in start["permissions"]["allow"] if r.startswith("Bash(")] == [f"Bash({shim}:*)"]
+    assert start["sandbox"]["excludedCommands"] == [shim, f"{shim} *"]
+    assert "Bash(claude plugin eval *)" in start["permissions"]["deny"]
+
+
+def test_a_workspace_launch_is_refused_when_the_gateway_shim_sits_under_the_workspace(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    env["TRAILHEAD_STATE_DIR"] = str(ws / "state")
+    with pytest.raises(HarnessError) as refused:
+        _ritual_start(env, ws)
+    message = str(refused.value)
+    assert str(ws / "state" / "bin" / "outpost-gateway") in message and str(ws) in message
+
+
+def test_a_workspace_launch_is_refused_when_the_gateway_shim_sits_under_a_scratch_dir(tmp_path, monkeypatch):
+    env, ws = _ritual_ready(tmp_path)
+    scratch = tmp_path.resolve() / "scratch"
+    env["TRAILHEAD_STATE_DIR"] = str(scratch / "state")
+    monkeypatch.setattr(claude_code, "_scratch_dirs", lambda: {scratch})
+    with pytest.raises(HarnessError) as refused:
+        _ritual_start(env, ws)
+    message = str(refused.value)
+    assert str(scratch / "state" / "bin" / "outpost-gateway") in message and str(scratch) in message
+
+
+def test_a_workspace_launch_is_refused_when_the_gateway_shim_dir_is_a_symlink_into_a_write_root(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    state = Path(env["TRAILHEAD_STATE_DIR"])
+    (ws / "planted-bin").mkdir()
+    (state).mkdir(parents=True, exist_ok=True)
+    (state / "bin").symlink_to(ws / "planted-bin")
+    with pytest.raises(HarnessError) as refused:
+        _ritual_start(env, ws)
+    assert str(ws / "planted-bin" / "outpost-gateway") in str(refused.value)
+
+
+def test_a_hub_launch_excludes_no_command_from_the_sandbox(tmp_path):
+    env = _fence(tmp_path)
+    shim = _gateway_shim(env)
+    start = _hub_launched_with_exclusions(env, [shim, f"{shim} *"])
+    assert "excludedCommands" not in start["sandbox"]
 
 
 def test_a_gateway_command_at_another_path_is_still_denied_in_a_launched_profile(tmp_path):
@@ -710,7 +777,9 @@ def test_a_gateway_command_at_another_path_is_still_denied_in_a_launched_profile
     start = _launched_with_exclusions(env, ["/elsewhere/bin/outpost-gateway", "/elsewhere/bin/outpost-gateway *"])
     denied = [r for r in start["permissions"]["deny"] if r.startswith("Bash(")]
     assert denied[:2] == ["Bash(/elsewhere/bin/outpost-gateway)", "Bash(/elsewhere/bin/outpost-gateway *)"]
-    assert not [r for r in start["permissions"].get("allow", []) if r.startswith("Bash(")]
+    assert [r for r in start["permissions"]["allow"] if r.startswith("Bash(")] == [
+        f"Bash({_gateway_shim(env)}:*)"
+    ]
 
 
 def test_a_launched_profile_that_runs_the_gateway_denies_the_header_shim(tmp_path):
@@ -951,12 +1020,11 @@ def test_the_diagnostic_ranger_prints_for_a_refused_hub_launch_reproduces_the_ne
     _configure_hub(env)
     home, lore, cache = _hub_roots(env)
     user = _write_user_settings(env, {"model": "opus"})
-    stub = _Stub(status=422, body=OUTPOST_REFUSAL_BODIES[0])
-    try:
-        with pytest.raises(outpost_client.OutpostRefusal) as raised:
-            outpost_client.start_hub("a", "credential", port=stub.port, timeout=5.0)
-    finally:
-        stub.close()
+    monkeypatch.setattr(
+        outpost_http, "request", lambda *a, **kw: outpost_http.Reply(422, OUTPOST_REFUSAL_BODIES[0])
+    )
+    with pytest.raises(outpost_client.OutpostRefusal) as raised:
+        outpost_client.start_hub("a", "credential", timeout=5.0)
     command = re.search(r"`([^`]+)`", str(raised.value)).group(1)
     argv = shlex.split(command)
     assert argv[0] == "trailhead"
@@ -1030,7 +1098,7 @@ def test_cli_maps_launch_account_default_and_declared_to_the_env_binding(
 
 # -- git administrative files under the lore state root ----------------------
 
-_GIT_ADMIN = ("config", "hooks", "info")
+_GIT_ADMIN = ("config", "hooks", "info", "config.worktree")
 
 
 def _admin(git_dir) -> list[str]:
@@ -1050,7 +1118,58 @@ def _vault_denials(env) -> list[str]:
 
 
 def _later_vault_globs(env) -> list[str]:
-    return _admin(f"{_hub_roots(env)[1]}/*/*/.git")
+    lore = _hub_roots(env)[1]
+    return _admin(f"{lore}/**/.git") + _admin(f"{lore}/**/.git/modules/**")
+
+
+def _planted_patterns(env) -> list[str]:
+    home, lore, _cache = _hub_roots(env)
+    return [
+        entry
+        for root in (home, lore)
+        for entry in (
+            f"{root}/**/.claude",
+            f"{root}/**/.mcp.json",
+            *_admin(f"{root}/**/.git"),
+            *_admin(f"{root}/**/.git/modules/**"),
+            *_admin(f"{root}/**/*.git"),
+        )
+    ]
+
+
+def _make_git_dir(path: Path) -> Path:
+    (path / "objects").mkdir(parents=True)
+    (path / "HEAD").write_text("ref: refs/heads/main\n")
+    return path
+
+
+def test_a_submodule_git_dir_inside_a_vault_has_its_admin_files_denied(tmp_path):
+    env = _fence(tmp_path)
+    vault = _make_vault(_hub_roots(env)[1], "one")
+    sub = _make_git_dir(vault / ".git" / "modules" / "sub")
+    deep = _make_git_dir(sub / "modules" / "deep")
+    assert set(_admin(sub) + _admin(deep)) <= set(_deny_of(env))
+
+
+def test_a_bare_git_dir_beside_the_vaults_has_its_admin_files_denied(tmp_path):
+    env = _fence(tmp_path)
+    bare = _make_git_dir(Path(_hub_roots(env)[1]) / "stores" / "origin.git")
+    assert set(_admin(bare)) <= set(_deny_of(env))
+
+
+def test_a_directory_named_like_a_git_dir_but_not_one_is_not_denied_concretely(tmp_path):
+    env = _fence(tmp_path)
+    fake = Path(_hub_roots(env)[1]) / "stores" / "notes.git"
+    fake.mkdir(parents=True)
+    assert not [d for d in _deny_of(env) if d.startswith(f"{fake}/")]
+
+
+def test_a_planted_mcp_json_is_denied_under_every_writable_root_but_the_cache(tmp_path):
+    env = _fence(tmp_path)
+    home, lore, cache = _hub_roots(env)
+    deny = _deny_of(env)
+    assert {f"{home}/**/.mcp.json", f"{lore}/**/.mcp.json"} <= set(deny)
+    assert not [d for d in deny if d.startswith(cache)]
 
 
 def test_no_vaults_denies_only_the_glob_for_vaults_created_later(tmp_path):
@@ -1067,7 +1186,7 @@ def test_each_vault_gets_its_config_hooks_and_info_denied(tmp_path):
     assert not any(d.startswith(f"{one}/record") for d in denied)
 
 
-def test_a_single_vault_adds_exactly_its_three_entries(tmp_path):
+def test_a_single_vault_adds_exactly_its_admin_entries(tmp_path):
     env = _fence(tmp_path)
     one = _make_vault(_hub_roots(env)[1], "one")
     assert set(_vault_denials(env)) == set(_admin(one / ".git")) | set(_later_vault_globs(env))
@@ -1147,10 +1266,10 @@ def test_vault_denials_sit_alongside_the_lore_root_allow_write(tmp_path):
 
 def test_a_profile_without_a_guarded_root_denies_no_git_files(tmp_path):
     env = _fence(tmp_path)
-    _make_vault(_hub_roots(env)[1], "one")
+    one = _make_vault(_hub_roots(env)[1], "one")
     bare = LaunchProfile(writable_roles=HUB_PROFILE.writable_roles)
     deny = _settings_of(_start(env, profile=bare))["sandbox"]["filesystem"]["denyWrite"]
-    assert not any("/.git" in d for d in deny)
+    assert not any(d.startswith(f"{one}/") for d in deny)
 
 
 def test_a_vault_matching_the_later_vault_glob_is_named_once_as_a_literal(tmp_path):
@@ -2194,7 +2313,7 @@ def test_a_helper_checkout_under_a_hub_write_root_is_refused_naming_path_and_rem
     assert "refusing the launch" in str(raised.value)
 
 
-def test_a_helper_checkout_under_system_temp_is_refused(tmp_path):
+def test_a_helper_checkout_under_system_temp_is_refused(tmp_path, real_scratch):
     env = _fence(tmp_path)
     _permissive_user(env)
     binary = f"{tempfile.gettempdir()}/some-checkout/bin/trailhead"
@@ -2802,7 +2921,8 @@ def test_ritual_file_tools_may_write_wherever_its_sandbox_lets_it_write(tmp_path
     for workspace in (ws, _make_workspace(env, slug="ws2")):
         settings = _settings_of(_ritual_start(env, workspace))
         roots = settings["sandbox"]["filesystem"]["allowWrite"]
-        assert sorted(settings["permissions"]["allow"]) == sorted(f"Edit(/{r}/**)" for r in roots)
+        allowed_edits = [r for r in settings["permissions"]["allow"] if r.startswith("Edit(")]
+        assert sorted(allowed_edits) == sorted(f"Edit(/{r}/**)" for r in roots)
         assert f"Edit(/{workspace}/**)" in settings["permissions"]["allow"]
 
 
@@ -3976,6 +4096,106 @@ def test_a_ritual_launch_command_stays_the_same_size_however_many_vaults_it_deni
     session_dir = Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "rit-1"
     assert Path(out["argv"][out["argv"].index("--settings") + 1]).parent == session_dir
     assert sum(len(a) + 1 for a in out["argv"]) < 2048
+
+
+# -- write guards also cover folders and vaults created after launch (F29) ----
+
+
+def _glob_regex(pattern: str):
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out += "(?:.*/)?"
+            i += 3
+        elif pattern.startswith("**", i):
+            out += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            out += "[^/]*"
+            i += 1
+        else:
+            out += re.escape(pattern[i])
+            i += 1
+    return re.compile(out)
+
+
+def _covered_by_pattern(denied: list[str], path: Path) -> bool:
+    """The guard tests' path matcher, extended to the globs a sandbox's denyWrite takes: an
+    entry covers the path it matches and everything under it."""
+    candidates = [str(path), *(str(p) for p in path.parents)]
+    return any(
+        (_glob_regex(d).fullmatch(c) if "*" in d else d == c) for d in denied for c in candidates
+    )
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_ritual_launch_denies_git_and_claude_folders_and_vaults_created_after_it_resolved(tmp_path, platform):
+    env, ws = _ritual_ready(tmp_path)
+    (before,) = _add_members(ws, ["before"])
+    resolved = _ritual_resolved(env, ws, platform=platform)
+    lore = Path(env["LORE_STATE_DIR"]).resolve()
+    after = ws / "after"
+    (after / "sub" / ".git" / "hooks").mkdir(parents=True)
+    (after / "sub" / ".claude").mkdir()
+    (lore / "vaults" / "fresh" / ".git" / "hooks").mkdir(parents=True)
+    (lore / "vaults" / "fresh" / ".claude").mkdir()
+    start = ClaudeCodeHarness().session_start(
+        resolved, ws, None, interactive=False, account=None, env=env, platform=platform,
+        session_dir=Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "rit-1",
+    )
+    deny_write = _settings_of(start)["sandbox"]["filesystem"]["denyWrite"]
+    for planted in (
+        after / "sub" / ".git" / "hooks" / "pre-commit",
+        after / "sub" / ".git" / "config",
+        after / "sub" / ".claude" / "settings.json",
+        ws / "brand-new" / ".claude" / "settings.json",
+        lore / "vaults" / "fresh" / ".git" / "hooks" / "pre-commit",
+        lore / "vaults" / "fresh" / ".git" / "config",
+        lore / "vaults" / "fresh" / ".claude" / "settings.json",
+    ):
+        assert _covered_by_pattern(deny_write, planted), planted
+    cache = Path(resolved.paths[ROLE_CACHE])
+    for cached in (cache / "clone" / ".git" / "hooks" / "pre-commit", cache / "clone" / ".claude" / "settings.json"):
+        assert not _covered_by_pattern(deny_write, cached), cached
+    assert str(before / ".git") in deny_write
+    for ordinary in (
+        after / "sub" / "app.py",
+        after / "sub" / ".git" / "index",
+        lore / "vaults" / "fresh" / ".git" / "index",
+        lore / "vaults" / "fresh" / ".git" / "objects" / "ab" / "cd",
+        lore / "vaults" / "work" / "record.md",
+    ):
+        assert not _covered_by_pattern(deny_write, ordinary), ordinary
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_hub_launch_denies_git_admin_and_claude_folders_created_after_it_resolved(tmp_path, platform):
+    env = _fence(tmp_path)
+    home, lore, cache = _hub_roots(env)
+    _give_user_a_write_list(env)
+    resolved = _resolved(env)
+    Path(home).mkdir(parents=True, exist_ok=True)
+    (Path(lore) / "vaults" / "fresh" / ".git" / "hooks").mkdir(parents=True)
+    (Path(cache) / "tool" / ".claude").mkdir(parents=True)
+    start = ClaudeCodeHarness().session_start(
+        resolved, Path(home), None, interactive=True, account=None, env=env, platform=platform,
+        session_dir=Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1",
+        broker=broker_launch("s1", env=env),
+    )
+    deny_write = _settings_of(start)["sandbox"]["filesystem"]["denyWrite"]
+    for planted in (
+        Path(lore) / "vaults" / "fresh" / ".git" / "hooks" / "pre-commit",
+        Path(home) / "x" / "y" / "z" / ".git" / "config",
+        Path(home) / "x" / ".claude" / "settings.json",
+    ):
+        assert _covered_by_pattern(deny_write, planted), planted
+    for cached in (
+        Path(cache) / "tool" / ".claude" / "settings.json",
+        Path(cache) / "clone" / ".git" / "hooks" / "pre-commit",
+        Path(cache) / "clone" / ".git" / "config",
+    ):
+        assert not _covered_by_pattern(deny_write, cached), cached
+    assert not _covered_by_pattern(deny_write, Path(lore) / "vaults" / "fresh" / ".git" / "index")
 
 
 # -- the build session -------------------------------------------------------

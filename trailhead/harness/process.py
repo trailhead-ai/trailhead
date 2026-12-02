@@ -80,7 +80,12 @@ def _read_linux(pid: int, proc_root: Path) -> ProcessInfo | None:
     return ProcessInfo(pid, parsed[0], comm, exe, parsed[1])
 
 
-def _read_ps(pid: int, runner: Runner) -> ProcessInfo | None:
+def _read_ps(pid: int, runner: Runner, tool_dirs: tuple[str, ...]) -> ProcessInfo | None:
+    """One process from ``ps``, with its executable from ``lsof``.
+
+    ``ps -o comm=`` gives the name the process was started by, which is a bare ``claude`` for a harness started
+    through PATH, so it names the process but cannot locate its file. The executable is the first program-text
+    (``txt``) file ``lsof`` lists, which is the file the kernel ran, symlinks resolved."""
     try:
         head = runner(["ps", "-o", "ppid=,comm=", "-p", str(pid)]).strip()
         lstart = runner(["ps", "-o", "lstart=", "-p", str(pid)])
@@ -92,7 +97,19 @@ def _read_ps(pid: int, runner: Runner) -> ProcessInfo | None:
     path = path.strip()
     if start is None or not path:
         return None
-    return ProcessInfo(pid, ppid, os.path.basename(path), os.path.realpath(path), start)
+    return ProcessInfo(pid, ppid, os.path.basename(path), _executable(pid, runner, tool_dirs), start)
+
+
+def _executable(pid: int, runner: Runner, tool_dirs: tuple[str, ...]) -> str | None:
+    lsof = shutil.which("lsof", path=os.pathsep.join(tool_dirs))
+    if lsof is None:
+        return None
+    try:
+        out = runner([lsof, "-a", "-p", str(pid), "-d", "txt", "-Fn"])
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = next((ln for ln in out.splitlines() if ln.startswith("n")), None)
+    return line[1:] if line else None
 
 
 def _default_runner(args: list[str]) -> str:
@@ -112,11 +129,12 @@ def read_process(
     proc_root: Path = Path("/proc"),
     system: str | None = None,
     runner: Runner | None = None,
+    tool_dirs: tuple[str, ...] = _TOOL_DIRS,
 ) -> ProcessInfo | None:
     """Inspect one process, or ``None`` when it cannot be read."""
     if (system or platform.system()) == "Linux":
         return _read_linux(pid, proc_root)
-    return _read_ps(pid, runner or _default_runner)
+    return _read_ps(pid, runner or _default_runner, tool_dirs)
 
 
 def harness_process(
@@ -125,6 +143,7 @@ def harness_process(
     proc_root: Path = Path("/proc"),
     system: str | None = None,
     runner: Runner | None = None,
+    tool_dirs: tuple[str, ...] = _TOOL_DIRS,
 ) -> tuple[int, int] | None:
     """``(pid, start_time)`` of the nearest ancestor a harness recognises, or ``None``.
 
@@ -139,7 +158,7 @@ def harness_process(
     seen: set[int] = set()
     while pid > 1 and pid not in seen and len(seen) < _MAX_DEPTH:
         seen.add(pid)
-        info = read_process(pid, proc_root=proc_root, system=system, runner=runner)
+        info = read_process(pid, proc_root=proc_root, system=system, runner=runner, tool_dirs=tool_dirs)
         if info is None:
             return None
         if any(h.recognizes_process(info.comm, info.exe) for h in harnesses):
@@ -192,7 +211,9 @@ def harness_cwd(
 
     It is the harness's folder, not the caller's: the one Outpost derives the session's workspace from.
     """
-    found = harness_process(start_pid=start_pid, proc_root=proc_root, system=system, runner=runner)
+    found = harness_process(
+        start_pid=start_pid, proc_root=proc_root, system=system, runner=runner, tool_dirs=tool_dirs
+    )
     if found is None:
         return None
     return _read_cwd(found[0], proc_root=proc_root, system=system, runner=runner, tool_dirs=tool_dirs)

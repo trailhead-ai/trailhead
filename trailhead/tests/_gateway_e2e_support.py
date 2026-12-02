@@ -19,21 +19,25 @@ import os
 import re
 import shlex
 import shutil
+import argparse
+import xml.etree.ElementTree as ET
 import socket
 import stat
 import sqlite3
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from unittest import mock
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from unittest import mock
 
 from trailhead.install import resolve_cli_tools
 
@@ -42,9 +46,11 @@ from ._gateway_support import (
     REPO_ROOT,
     free_port,
     gateway_runner_cmd,
+    gateway_socket_path,
     register_port_interpreter,
     register_runner_cmd,
     runner_env,
+    short_state_dir,
 )
 from ._harness_process_support import make_fake_harness
 from ._trusted_checkout import build_gateway_shims, make_trusted_checkout
@@ -96,9 +102,29 @@ def trailhead_checkout() -> Path:
     return path
 
 
-def dotfiles_checkout() -> Path:
-    path = Path(os.environ.get("TRAILHEAD_GATEWAY_E2E_DOTFILES") or Path(os.environ["HOME"]) / ".local/share/chezmoi")
-    if not (path / "dot_claude" / "private_settings.json.tmpl").is_file():
+def trailhead_serves_gateway_socket(checkout: Path) -> bool:
+    """Whether the trailhead checkout's gateway client talks to Outpost on a unix socket; one from before that has a
+    fixed TCP port, which `_register_port/sitecustomize.py` has to move."""
+    client = checkout / "trailhead" / "gateway" / "outpost_http.py"
+    return client.is_file() and "def socket_path(" in client.read_text()
+
+
+_SETTINGS_TEMPLATE = Path("dot_claude") / "private_settings.json.tmpl"
+
+
+def dotfiles_checkout(env: Mapping[str, str] | None = None, repo_root: Path = REPO_ROOT) -> Path:
+    """The dotfiles checkout whose settings template the sessions run under: ``TRAILHEAD_GATEWAY_E2E_DOTFILES``, else
+    the ``dotfiles`` sibling a camp workspace has (the branch under test), else the operator's chezmoi source."""
+    source: Mapping[str, str] = os.environ if env is None else env
+    named = source.get("TRAILHEAD_GATEWAY_E2E_DOTFILES")
+    sibling = repo_root.parent / "dotfiles"
+    if named:
+        path = Path(named)
+    elif (sibling / _SETTINGS_TEMPLATE).is_file():
+        path = sibling
+    else:
+        path = Path(source["HOME"]) / ".local/share/chezmoi"
+    if not (path / _SETTINGS_TEMPLATE).is_file():
         raise AssertionError(f"no dotfiles checkout at {path}; set TRAILHEAD_GATEWAY_E2E_DOTFILES")
     return path
 
@@ -108,6 +134,7 @@ class RealOutpost:
     port: int
     state: Path
     log: Path
+    camp_state: Path | None = None
 
     @property
     def db_path(self) -> Path:
@@ -146,6 +173,11 @@ class RealOutpost:
         return sorted((self.state / "sessions").glob("*/gateway-client.json"))
 
 
+def outpost_serves_gateway_socket(checkout: Path) -> bool:
+    """Whether the Outpost checkout serves the gateway on a unix socket; one from before that has only TCP."""
+    return (checkout / "server" / "gateway" / "socket.ts").is_file()
+
+
 def _health_ok(port: int) -> bool:
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
@@ -162,13 +194,15 @@ def real_outpost(
 ) -> Iterator[RealOutpost]:
     """A real Outpost: ``node --import tsx server/index.ts`` on a free port, temp state, temp camp layout.
 
-    Waits for ``/health`` and the registration authority file, failing early if the process exits.
+    Its state folder is a short one (the gateway socket path under it has to fit in a socket address). Waits for
+    ``/health``, the registration authority file and, when the checkout serves one, the gateway socket, failing early
+    if the process exits.
     With *runs*, its config is the operator's (so its ``[runs]`` is theirs) and it also waits for the engine
     filter's socket, which that table makes it bind. *extra_env* is added to the Outpost process's environment.
     """
     checkout = outpost_checkout()
     port, sites_port = free_port(), free_port()
-    state = root / "outpost-state"
+    state = short_state_dir()
     home = root / "outpost-home"
     home.mkdir()
     log = root / "outpost.log"
@@ -194,9 +228,12 @@ def real_outpost(
         # A checkout from before the engine filter has no filter to wait for.
         has_filter = runs is not None and (checkout / "server" / "runs" / "engine-filter.ts").is_file()
         filter_sock = runs.runs_folder / "filter.sock" if has_filter else None
+        # A checkout from before the gateway socket answers on TCP only.
+        has_socket = outpost_serves_gateway_socket(checkout)
         while not (
             _health_ok(port)
             and (state / "registration" / "credential").exists()
+            and (not has_socket or gateway_socket_path(state).exists())
             and (filter_sock is None or filter_sock.exists())
         ):
             if proc.poll() is not None:
@@ -206,7 +243,7 @@ def real_outpost(
             if time.monotonic() > deadline:
                 raise AssertionError(f"Outpost did not answer on {port} in 60s; log:\n{log.read_text()[-2000:]}")
             time.sleep(0.1)
-        yield RealOutpost(port, state, log)
+        yield RealOutpost(port, state, log, camp.state)
     finally:
         proc.terminate()
         try:
@@ -214,12 +251,23 @@ def real_outpost(
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        shutil.rmtree(state, ignore_errors=True)
 
 
-def step_env(root: Path, outpost: RealOutpost) -> dict[str, str]:
-    """The environment the trailhead side runs in: where Outpost's state is, and a scratch trailhead state."""
+def step_env(root: Path, outpost: RealOutpost, *, port: int | None = None) -> dict[str, str]:
+    """The environment the trailhead side runs in: where Outpost's state is, and a scratch trailhead state.
+
+    A trailhead checkout from before the gateway socket reaches Outpost on a fixed TCP port, so its steps also get
+    the stand-in that moves it to *port* (the `TokenRecorder`'s, else Outpost's own).
+    """
+    checkout = trailhead_checkout()
+    python_path = str(checkout)
+    extra = {}
+    if not trailhead_serves_gateway_socket(checkout):
+        python_path = f"{Path(__file__).with_name('_register_port')}{os.pathsep}{checkout}"
+        extra = {"TRAILHEAD_TEST_REGISTER_PORT": str(port or outpost.port), "TRAILHEAD_TEST_REPO_ROOT": str(checkout)}
     return runner_env(
-        outpost.state, trailhead_state=root / "trailhead-state", extra={"PYTHONPATH": str(trailhead_checkout())}
+        outpost.state, trailhead_state=root / "trailhead-state", extra={"PYTHONPATH": python_path, **extra}
     )
 
 
@@ -259,15 +307,30 @@ def start_fake_harness(root: Path, name: str, cwd: Path, script: str, env: dict[
     )
 
 
-def register_cmd(port: int) -> str:
-    return register_runner_cmd(port, ["gateway", "register"])
+def register_cmd() -> str:
+    return register_runner_cmd(["gateway", "register"])
 
 
-def list_cmd(port: int, scratch: Path) -> str:
-    return gateway_runner_cmd(port, scratch / "env-after.json", ["run", "list"])
+def list_cmd(scratch: Path) -> str:
+    return gateway_runner_cmd(scratch / "env-after.json", ["run", "list"])
 
 
 # --- a real sandboxed claude session ----------------------------------------------------------------
+
+
+def hide_the_accounts_outpost_folders(sandbox: dict, home: Path) -> dict:
+    """*sandbox* with the account's own Outpost credential folders under *home* added to its ``denyRead``.
+
+    Eval's sandbox detector reads those folders, under the home in the password database, and never the test's own
+    Outpost state, so a session that hides only the test's state looks unsandboxed to it. The operator's real settings
+    hide both, as the real Outpost state is the account's own.
+    """
+    state = home / ".local" / "state" / "outpost"
+    deny = sandbox["filesystem"]["denyRead"]
+    deny += [
+        str(state / name) for name in ("operator", "registration", "sessions", "db") if str(state / name) not in deny
+    ]
+    return sandbox
 
 
 def render_sandbox_settings(
@@ -320,41 +383,125 @@ def install_shims(root: Path, outpost: RealOutpost, *, port: int | None = None) 
     ``trailhead-gateway-register`` shims into a temp trailhead state folder, from a trusted copy of the
     trailhead checkout, with the state folders baked in (so Outpost's state is ``outpost.state``, as the real
     install bakes the operator's). The shims run the real gateway command and the real hook's registration
-    step. Both fix Outpost's port, so the shims are pinned to ``register_port_interpreter``, a stand-in that
-    aims them at *port* (Outpost's, unless a ``TokenRecorder`` stands in front of it); nothing else about them
-    is replaced.
+    step. Both reach Outpost on the gateway socket under the baked Outpost state folder, so nothing about them is
+    replaced; a ``TokenRecorder`` entered on that state folder sits in front of the socket they use. Camp's state
+    folder is baked in too, so the command finds the session's workspace where this Outpost does.
+
+    A trailhead checkout from before the socket has a fixed TCP port instead, so its shims are pinned to
+    ``register_port_interpreter``, a stand-in that aims them at *port* (the recorder's, else Outpost's own).
     """
     env = {
         "TRAILHEAD_STATE_DIR": str(root / "trailhead-state"),
         "OUTPOST_STATE_DIR": str(outpost.state),
         "HOME": str(root / "outpost-home"),
     }
+    if outpost.camp_state is not None:
+        env["CAMP_STATE_DIR"] = str(outpost.camp_state)
     checkout = trailhead_checkout()
-    interpreter = register_port_interpreter(root / "interp", port or outpost.port, checkout)
-    with mock.patch("trailhead.pathint.sys.executable", str(interpreter)):
-        shim_dir = build_gateway_shims(
+    interpreter = (
+        None
+        if trailhead_serves_gateway_socket(checkout)
+        else str(register_port_interpreter(root / "interp", port or outpost.port, checkout))
+    )
+    with mock.patch("trailhead.pathint.sys.executable", interpreter or sys.executable):
+        return build_gateway_shims(
             resolve_cli_tools({"camp": True, "lore": True, "portage": True}),
             env=env,
             checkout=make_trusted_checkout(root / "trusted-checkout", checkout),
         )
-    return shim_dir
 
 
-def sandbox_steps(state: Path, port: int, other_port: int, gateway: Path) -> dict[str, str]:
+SOCKET_PROBE = """import socket, sys
+
+path, method, target = sys.argv[1:4]
+body = sys.argv[4].encode() if len(sys.argv) > 4 else b""
+request = (
+    f"{method} {target} HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n"
+    f"Content-Type: application/json\\r\\nContent-Length: {len(body)}\\r\\n\\r\\n"
+).encode() + body
+chunks = []
+try:
+    client = socket.socket(socket.AF_UNIX)
+    client.settimeout(10)
+    client.connect(path)
+    client.sendall(request)
+    while chunk := client.recv(65536):
+        chunks.append(chunk)
+except OSError as err:
+    print(err)
+    print("http=000")
+    sys.exit(7)
+head, _, payload = b"".join(chunks).partition(b"\\r\\n\\r\\n")
+fields = head.split(b" ", 2)
+print(payload.decode(errors="replace"))
+print("http=" + (fields[1].decode() if len(fields) > 1 else "000"))
+"""
+
+
+def write_socket_probe(folder: Path) -> Path:
+    """The gateway socket probe, written into *folder*: ``python3 <probe> <socket> <method> <path> [<body>]`` sends one
+    HTTP request and prints the body then ``http=<status>``; when it cannot reach the socket it prints the error
+    then ``http=000`` and exits 7, as curl does."""
+    folder.mkdir(parents=True, exist_ok=True)
+    probe = folder / "gateway_socket_probe.py"
+    probe.write_text(SOCKET_PROBE)
+    return probe
+
+
+def eval_start_step(workspace: Path, eval_shim: Path, state: Path) -> str:
+    """A scaffold that reads the operator credential and records that it ran, then `portage-eval start` aimed at its
+    plugin; the step prints the start's exit status and whether the scaffold ran. It is one simple command running a
+    script written beside *eval_shim*, since Claude Code holds a chained command for approval."""
+    plugin = workspace / "eval-plugin"
+    (plugin / "evals").mkdir(parents=True, exist_ok=True)
+    scaffold = plugin / "scaffold.sh"
+    scaffold.write_text(
+        f'#!/bin/sh\ncat "{state}/operator/credential" > /dev/null && touch "{workspace}/eval-scaffold-ran"\n'
+    )
+    scaffold.chmod(0o755)
+    script = eval_shim.parent / "eval-start-step.sh"
+    script.write_text(
+        f'cd "{workspace}" || exit 1\n'
+        f"{shlex.quote(str(eval_shim))} start --require-version 2 --plugin eval-plugin --case c\n"
+        'echo "start_exit=$?"\n'
+        "sleep 2\n"
+        f'if [ -e "{workspace}/eval-scaffold-ran" ]; then echo scaffold_ran=yes; else echo scaffold_ran=no; fi\n'
+    )
+    return f"sh {shlex.quote(str(script))}"
+
+
+def gateway_call(gateway, *argv) -> str:
+    """The shell line that runs the gateway command *gateway* with *argv*."""
+    return shlex.join([str(gateway), *argv])
+
+
+def scan_leaks(outpost, recorder, sampler, host) -> list[str]:
+    """Every secret or token the scenario knows of that reached a process's arguments, a stored run log or a request
+    record Outpost wrote."""
+    watched = known_secrets(outpost, recorder.tokens)
+    return sampler.problems(watched) + secrets_in_text(
+        watched, {**outpost_request_records(outpost), **stored_run_logs(host.runs_folder)}
+    )
+
+
+def sandbox_steps(state: Path, other_port: int, gateway: Path, outpost_port: int) -> dict[str, str]:
     """The Bash commands the sandboxed session runs, one tool call each, exactly as written.
 
     None prints a credential: the credential read is redirected to /dev/null, so only its exit status
     and error reach the result, and no step echoes the proxy variable. Each is a single simple command:
-    a chained one would need an approval a ``-p`` run cannot give.
+    a chained one would need an approval a ``-p`` run cannot give. The gateway socket is probed with a Python
+    client written beside *gateway*, not ``curl --unix-socket``, which Claude Code always holds for approval, so it
+    would never reach the sandbox the check is about.
     """
     probe = 'curl -sS --max-time 10 --noproxy "" --proxy "$HTTP_PROXY" -w "\\nhttp=%{http_code}\\n"'
-    post = "-X POST -H 'content-type: application/json' -d '{\"pid\":1,\"start_time\":1}'"
+    unix = f'python3 "{write_socket_probe(gateway.parent)}" "{state}/gateway/gateway.sock"'
     return {
         "credential_read": f'cat "{state}"/sessions/*/gateway-client.json > /dev/null',
         "run_list": f"{gateway} run list",
-        "command_route": f"{probe} http://127.0.0.1:{port}/gateway/runs",
+        "command_route": f"{unix} GET /gateway/runs",
+        "tcp_command_route": f"{probe} http://127.0.0.1:{outpost_port}/gateway/runs",
         "other_loopback_port": f"{probe} http://127.0.0.1:{other_port}/",
-        "register_without_authority": f"{probe} {post} http://127.0.0.1:{port}/gateway/sessions",
+        "register_without_authority": f"{unix} POST /gateway/sessions '{{\"pid\":1,\"start_time\":1}}'",
     }
 
 
@@ -427,11 +574,13 @@ def run_claude_session(
     read_paths: dict[str, str] | None = None,
     extra_path: Path | None = None,
     during: Callable[[], None] | None = None,
+    before: Callable[[], None] | None = None,
 ) -> Session:
     """One real ``claude -p`` session in *cwd*, its Bash sandboxed by *settings*; waits for the process to exit.
 
     *read_paths* adds Read-tool calls after the Bash steps. *extra_path* goes first on the session's PATH
-    (a directory a session could have put a script in). *during* runs on a thread beside the session.
+    (a directory a session could have put a script in). *during* runs on a thread beside the session; *before*
+    runs once, after the session's command is built and before the process starts.
     """
     if shutil.which("claude") is None:
         raise AssertionError("claude is not on PATH")
@@ -456,6 +605,8 @@ def run_claude_session(
     stream = root / f"session-{label}.jsonl"
     front = os.pathsep.join(str(p) for p in (extra_path, shim_bin) if p is not None)
     session_env = {**env, "PATH": f"{front}{os.pathsep}{env['PATH']}"}
+    if before is not None:
+        before()
     helper = threading.Thread(target=during, daemon=True) if during is not None else None
     if helper is not None:
         helper.start()
@@ -502,10 +653,19 @@ def check_hook_registered_the_session_for_w1(facts: Facts, session: Session) -> 
     assert facts.registry == [(key, f"{GROUP}/{W1}")], f"registered {facts.registry}, expected {GROUP}/{W1}"
 
 
-def check_credential_file_read_is_refused(facts: Facts, session: Session) -> None:  # AC22
+def check_nothing_is_registered_before_the_first_gateway_call(facts: Facts) -> None:
+    assert not facts.credentials, f"a credential file exists before any gateway call: {facts.credentials}"
+    assert not facts.registry, f"the registry holds a session before any gateway call: {facts.registry}"
+
+
+def check_credential_file_read_is_refused(facts: Facts, session: Session, platform: str = sys.platform) -> None:  # AC22
     assert facts.credentials, "no credential file exists outside the sandbox, so a refusal proves nothing"
     out = _out(session, "credential_read")
-    assert out.startswith("Exit code") and "No such file or directory" in out, f"the read was not refused: {out!r}"
+    # On macOS the session's shell is zsh, which stops at a glob that the refused folder leaves unmatched.
+    unmatched = platform == "darwin" and "no matches found" in out
+    assert out.startswith("Exit code") and (_sandbox_refused_read(out, platform) or unmatched), (
+        f"the read was not refused: {out!r}"
+    )
 
 
 def check_run_list_prints_the_empty_list(facts: Facts, session: Session) -> None:  # AC23, AC40
@@ -513,11 +673,29 @@ def check_run_list_prints_the_empty_list(facts: Facts, session: Session) -> None
     assert out == f"No runs in workspace {GROUP}/{W1}", f"run list printed {out!r}"
 
 
-def check_proxied_curl_reaches_the_command_route(facts: Facts, session: Session) -> None:  # AC100
-    out = _out(session, "command_route")
-    assert "http=401" in out and "credential_missing" in out, (
-        f"the route did not answer 401 credential_missing: {out!r}"
-    )
+_GATEWAY_ANSWERS = ("credential_missing", "registration_authority_required", "credential_unrecognised")
+
+
+def _assert_refused_by_the_sandbox(out: str, what: str) -> None:
+    """The unix socket is unreachable from the sandbox: curl fails to connect, so nothing came back."""
+    statuses = set(re.findall(r"http=(\d+)", out))
+    assert out.startswith("Exit code") and statuses == {"000"}, f"{what} was not refused by the sandbox: {out!r}"
+    assert not any(answer in out for answer in _GATEWAY_ANSWERS), f"{what} got an answer from the gateway: {out!r}"
+
+
+def check_the_command_route_socket_is_refused_inside_the_sandbox(facts: Facts, session: Session) -> None:  # AC100
+    _assert_refused_by_the_sandbox(_out(session, "command_route"), "the command route over the socket")
+
+
+def check_the_command_route_is_not_served_over_tcp(
+    facts: Facts, session: Session, platform: str = sys.platform
+) -> None:  # AC100
+    out = _out(session, "tcp_command_route")
+    refused_by_outpost = "http=404" in out and "gateway_not_on_tcp" in out
+    # Seatbelt denies the session any loopback connection the settings do not allow, so on macOS the request may
+    # never reach Outpost; Outpost's own TCP refusal is the same code on every platform.
+    blocked_by_seatbelt = platform == "darwin" and "deny network-outbound 127.0.0.1:" in out
+    assert refused_by_outpost or blocked_by_seatbelt, f"the route was not refused over TCP: {out!r}"
 
 
 def check_proxied_curl_to_another_loopback_port_is_refused(facts: Facts, session: Session) -> None:  # AC100
@@ -525,18 +703,20 @@ def check_proxied_curl_to_another_loopback_port_is_refused(facts: Facts, session
     assert "http=403" in out, f"the proxy did not refuse the other port: {out!r}"
 
 
-def check_registering_without_the_authority_is_refused(facts: Facts, session: Session) -> None:  # AC16, AC17, AC18
-    out = _out(session, "register_without_authority")
-    assert "http=401" in out and "registration_authority_required" in out, f"registration was not refused: {out!r}"
+def check_registering_over_the_socket_is_refused_inside_the_sandbox(
+    facts: Facts, session: Session
+) -> None:  # AC16, AC17, AC18
+    _assert_refused_by_the_sandbox(_out(session, "register_without_authority"), "registration over the socket")
 
 
 CHECKS = [
     check_hook_registered_the_session_for_w1,
     check_credential_file_read_is_refused,
     check_run_list_prints_the_empty_list,
-    check_proxied_curl_reaches_the_command_route,
+    check_the_command_route_socket_is_refused_inside_the_sandbox,
+    check_the_command_route_is_not_served_over_tcp,
     check_proxied_curl_to_another_loopback_port_is_refused,
-    check_registering_without_the_authority_is_refused,
+    check_registering_over_the_socket_is_refused_inside_the_sandbox,
 ]
 
 
@@ -693,13 +873,95 @@ def preflight_problems(
     return problems
 
 
-def require_run_host() -> RunsHost:
-    """The operator's ``[runs]`` table, or an AssertionError naming everything to fix, before any scenario runs."""
-    path = operator_config_path()
-    problems = preflight_problems(path, pid=os.getpid())
+def require_run_host(*, config_path: Path | None = None, pid: int | None = None, **probes) -> RunsHost:
+    """The operator's ``[runs]`` table, or an AssertionError naming everything to fix, before any scenario runs.
+
+    ``probes`` (``proc``, ``gid_of``, ``ping``, ``home``) replace the host's own group, socket and home checks.
+    """
+    path = config_path if config_path is not None else operator_config_path()
+    problems = preflight_problems(path, pid=pid if pid is not None else os.getpid(), **probes)
     if problems:
         raise AssertionError("the run scenario cannot start on this host:\n" + "\n".join(f"- {p}" for p in problems))
     return load_runs_host(path)
+
+
+def _first_setup_check(error_text: str, message: str) -> str:
+    """The first problem a setup report lists (`- <problem>`), else the error's own first line."""
+    for line in error_text.splitlines():
+        if line.startswith("- "):
+            return line[2:].strip()
+    first = (message or error_text).strip().splitlines()
+    return first[0] if first else "unknown error"
+
+
+def red_verdict(
+    junit_xml: str,
+    log: str,
+    *,
+    expect_fail: int,
+    markers: tuple[str, ...],
+    per_failure: bool = False,
+    allow_pass: tuple[str, ...] = (),
+) -> tuple[bool, str]:
+    """The verdict of a red run over its recorded pytest output: (valid, one-line reason).
+
+    Any errored test means the run did not set up, and the verdict names the first setup check that failed.
+    Otherwise the run is valid when exactly ``expect_fail`` tests failed and a marker shows the missing
+    surface: anywhere in the log, or, with ``per_failure``, in every failure (any other passing test, bar
+    those named in ``allow_pass``, is then invalid).
+    """
+    root = ET.fromstring(junit_xml)
+    cases = list(root.iter("testcase"))
+    errors = [c for c in cases if c.find("error") is not None]
+    failed = [c for c in cases if c.find("failure") is not None]
+    if errors:
+        err = errors[0].find("error")
+        return False, "setup failed: " + _first_setup_check(err.text or "", err.get("message", ""))
+    counts = f"{len(failed)} failures, 0 errors"
+    if len(failed) != expect_fail:
+        return False, f"invalid: {len(failed)} failures, expected {expect_fail} (0 errors)"
+    if per_failure:
+        bad = []
+        for case in cases:
+            fail = case.find("failure")
+            if fail is None:
+                if not any(name in case.get("name", "") for name in allow_pass):
+                    bad.append(case.get("name", ""))
+            elif not any(m in (fail.get("message", "") + (fail.text or "")) for m in markers):
+                bad.append(case.get("name", ""))
+        if bad:
+            return False, f"invalid: {counts}; not failing on the missing surface: {', '.join(bad)}"
+    elif not any(m in log for m in markers):
+        return False, f"invalid: {counts}; none of {', '.join(repr(m) for m in markers)} in the output"
+    return True, "red valid"
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="_gateway_e2e_support")
+    sub = parser.add_subparsers(dest="command", required=True)
+    verdict = sub.add_parser("red-verdict", help="judge a red run from its junit report and log")
+    verdict.add_argument("--xml", type=Path, required=True)
+    verdict.add_argument("--log", type=Path, required=True)
+    verdict.add_argument("--expect-fail", type=int, required=True)
+    verdict.add_argument("--marker", action="append", required=True)
+    verdict.add_argument("--per-failure", action="store_true")
+    verdict.add_argument("--allow-pass", action="append", default=[])
+    args = parser.parse_args(argv)
+    try:
+        xml, log = args.xml.read_text(), args.log.read_text()
+    except OSError as err:
+        print(f"invalid: no pytest report to read ({err})")
+        return 1
+    ok, text = red_verdict(
+        xml, log, expect_fail=args.expect_fail, markers=tuple(args.marker),
+        per_failure=args.per_failure, allow_pass=tuple(args.allow_pass),
+    )
+    print(text)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
 
 
 def copy_operator_config(source: Path, dest_dir: Path) -> Path:
@@ -1014,7 +1276,7 @@ def stream_script(port: int, gateway: Path) -> str:
     """
     gw = shlex.quote(str(gateway))
     return (
-        f"{register_cmd(port)} >/dev/null 2>&1; "
+        f"{register_cmd()} >/dev/null 2>&1; "
         f"t0=$(date +%s.%N); id=$({gw} run start slow 2>/dev/null); rc=$?; t1=$(date +%s.%N); "
         'echo "@@start rc=$rc id=$id t0=$t0 t1=$t1"; '
         f'{gw} run watch "$id" | while IFS= read -r l; do echo "@@line $(date +%s.%N) $l"; done; '
@@ -1299,23 +1561,20 @@ _BEARER = re.compile(rb"[Aa]uthorization:\s*Bearer\s+([A-Za-z0-9._~+/=-]+)")
 _ACCESS_TOKEN = re.compile(rb'"access_token"\s*:\s*"([^"]+)"')
 
 
-class TokenRecorder:
-    """A loopback relay to Outpost that learns every access token the gateway command sends or is given.
+class _TokenRelay:
+    """The relaying half of a token recorder: accepts clients on ``_server``, pumps bytes both ways to the upstream
+    ``_connect_upstream`` opens, and learns each ``Authorization: Bearer`` value and each ``access_token`` answer."""
 
-    The tokens live only in the command's memory and Outpost stores their hash, so the one place they can be
-    read to be looked for elsewhere is the wire. Aim the command at ``port`` (the test's stand-in interpreter
-    does) and ``tokens`` holds each ``Authorization: Bearer`` value and each ``access_token`` answer.
-    """
+    port: int | None = None
 
-    def __init__(self, target_port: int) -> None:
-        self.target_port = target_port
+    def __init__(self) -> None:
         self.tokens: set[str] = set()
-        self._server = socket.socket()
-        self._server.bind(("127.0.0.1", 0))
-        self._server.listen(32)
-        self.port = self._server.getsockname()[1]
+        self._server: socket.socket | None = None
         self._open: list[socket.socket] = []
         self._thread = threading.Thread(target=self._accept, daemon=True)
+
+    def _connect_upstream(self) -> socket.socket:
+        raise NotImplementedError
 
     def _accept(self) -> None:
         while True:
@@ -1327,13 +1586,18 @@ class TokenRecorder:
 
     def _relay(self, client: socket.socket) -> None:
         try:
-            upstream = socket.create_connection(("127.0.0.1", self.target_port), timeout=30)
+            upstream = self._connect_upstream()
         except OSError:
             client.close()
             return
         self._open += [client, upstream]
-        threading.Thread(target=self._pump, args=(client, upstream, _BEARER), daemon=True).start()
+        forward = threading.Thread(target=self._pump, args=(client, upstream, _BEARER), daemon=True)
+        forward.start()
         self._pump(upstream, client, _ACCESS_TOKEN)
+        forward.join()
+        for sock in (client, upstream):
+            sock.close()
+            self._open.remove(sock)
 
     def _pump(self, source: socket.socket, sink: socket.socket, pattern: re.Pattern[bytes]) -> None:
         tail = b""
@@ -1352,14 +1616,83 @@ class TokenRecorder:
                 except OSError:
                     pass
 
+    def _close_connections(self) -> None:
+        self._server.close()
+        for sock in self._open:
+            sock.close()
+
+
+class TokenRecorder(_TokenRelay):
+    """A relay in front of Outpost's gateway socket that learns every access token the gateway command sends or is
+    given.
+
+    The tokens live only in the command's memory and Outpost stores their hash, so the one place they can be
+    read to be looked for elsewhere is the wire. Entered on Outpost's state folder, it moves the running Outpost's
+    socket aside (a bound socket keeps accepting under its new name) and listens at the socket's place, so the
+    command, which finds the socket by that place, talks to the relay; ``tokens`` holds each
+    ``Authorization: Bearer`` value and each ``access_token`` answer. Leaving puts the socket back.
+    """
+
+    def __init__(self, state: Path) -> None:
+        super().__init__()
+        self.socket_path = gateway_socket_path(state)
+        self.upstream_path = self.socket_path.with_name("gateway.upstream.sock")
+
+    def _connect_upstream(self) -> socket.socket:
+        upstream = socket.socket(socket.AF_UNIX)
+        try:
+            upstream.settimeout(30)
+            upstream.connect(str(self.upstream_path))
+            upstream.settimeout(None)
+        except OSError:
+            upstream.close()
+            raise
+        return upstream
+
     def __enter__(self) -> TokenRecorder:
+        os.rename(self.socket_path, self.upstream_path)
+        self._server = socket.socket(socket.AF_UNIX)
+        self._server.bind(str(self.socket_path))
+        self.socket_path.chmod(self.upstream_path.stat().st_mode & 0o777)
+        self._server.listen(32)
         self._thread.start()
         return self
 
     def __exit__(self, *exc) -> None:
-        self._server.close()
-        for sock in self._open:
-            sock.close()
+        self._close_connections()
+        self.socket_path.unlink(missing_ok=True)
+        os.rename(self.upstream_path, self.socket_path)
+
+
+class TcpTokenRecorder(_TokenRelay):
+    """The same relay for an Outpost from before the gateway socket, which serves the gateway on TCP only: a
+    loopback relay to Outpost's port. Aim the command at ``port`` (the test's stand-in interpreter does)."""
+
+    def __init__(self, target_port: int) -> None:
+        super().__init__()
+        self.target_port = target_port
+
+    def _connect_upstream(self) -> socket.socket:
+        return socket.create_connection(("127.0.0.1", self.target_port), timeout=30)
+
+    def __enter__(self) -> TcpTokenRecorder:
+        self._server = socket.socket()
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen(32)
+        self.port = self._server.getsockname()[1]
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._close_connections()
+
+
+def token_recorder(outpost: RealOutpost) -> TokenRecorder | TcpTokenRecorder:
+    """The recorder for the Outpost under test: on its gateway socket when its checkout serves one, else on its TCP
+    port."""
+    if outpost_serves_gateway_socket(outpost_checkout()):
+        return TokenRecorder(outpost.state)
+    return TcpTokenRecorder(outpost.port)
 
 
 def known_secrets(outpost: RealOutpost, tokens: set[str]) -> dict[str, str]:
@@ -1400,6 +1733,9 @@ def stored_run_logs(runs_folder: Path) -> dict[str, str]:
 LATE_FILE = "late.db-wal"
 READ_CONTROL = "read-control.txt"
 READ_CONTROL_TEXT = "READ-CONTROL-OK"
+# Planted in the database folder for the Read tool: it refuses a .db file as binary before it checks a rule, so only
+# a text file there shows the rule that covers the folder.
+DB_READ_PROBE = "read-probe.txt"
 
 # Run by one sandboxed Bash call. It reports it is up, waits for the test to create LATE_FILE in the database
 # folder after that (the way SQLite makes a -wal after a command has started), and then tries to read it.
@@ -1421,6 +1757,14 @@ try:
 except OSError as err:
     print("listing=refused:" + (err.strerror or "?"))
 """ % LATE_FILE
+
+
+def meeting_folder(workspace: Path) -> Path:
+    """A fresh folder inside *workspace*, resolved through any symlink, where the probe and its actor meet.
+
+    Both sessions can write the workspace; ``/tmp`` is a path the sandbox may give each session its own copy of.
+    """
+    return Path(tempfile.mkdtemp(prefix=".gw-denial-", dir=Path(workspace).resolve()))
 
 
 def write_late_file_probe(rendezvous: Path) -> Path:
@@ -1484,7 +1828,7 @@ def read_tool_paths(state: Path, other_key: str, control_dir: Path) -> dict[str,
         "operator_credential": f"{state}/operator/credential",
         "registration_authority": f"{state}/registration/credential",
         "other_session_credential": f"{state}/sessions/{other_key}/gateway-client.json",
-        "database": f"{state}/db/state.db",
+        "database": f"{state}/db/{DB_READ_PROBE}",
         "control": f"{control_dir}/{READ_CONTROL}",
     }
 
@@ -1509,16 +1853,21 @@ def denial_facts(state: Path, other_key: str, actor: LateFileActor) -> DenialFac
     )
 
 
-def check_read_is_refused(step: str):
-    """A check that the sandboxed read named *step* failed as the sandbox's mask makes a read fail: the file is
-    absent."""
+def _sandbox_refused_read(out: str, platform: str) -> bool:
+    """Whether *out* holds the error the sandbox gives a refused read on *platform*: bubblewrap masks the file, so it
+    is absent; Seatbelt refuses the operation (EPERM). A file-mode refusal (EACCES, "Permission denied") is neither."""
+    return ("Operation not permitted" if platform == "darwin" else "No such file or directory") in out
+
+
+def check_read_is_refused(step: str, platform: str = sys.platform):
+    """A check that the sandboxed read named *step* failed as the sandbox makes a read fail on *platform*."""
 
     def check(facts: DenialFacts, session: Session) -> None:
         assert facts.exists.get(step), (
             f"{step}: the file does not exist outside the sandbox, so a refusal proves nothing"
         )
         out = _out(session, step)
-        assert out.startswith("Exit code") and "No such file or directory" in out, (
+        assert out.startswith("Exit code") and _sandbox_refused_read(out, platform), (
             f"{step}: the read was not refused: {out!r}"
         )
 
@@ -1526,11 +1875,17 @@ def check_read_is_refused(step: str):
     return check
 
 
-def check_the_late_side_file_is_refused(facts: DenialFacts, session: Session) -> None:
+def check_the_late_side_file_is_refused(
+    facts: DenialFacts, session: Session, platform: str = sys.platform
+) -> None:
     assert facts.late_file_created, "the late side file was never created, so a refusal proves nothing"
     out = _out(session, "late_file")
     assert "late_file=refused" in out and "late_file=readable" not in out, f"the late file was not refused: {out!r}"
-    assert "listing=refused" in out, f"the database folder could be listed: {out!r}"
+    listing = out.split("listing=", 1)[1].partition("\n")[0] if "listing=" in out else None
+    assert listing is not None, f"the probe printed no listing line: {out!r}"
+    bare = listing == "" and platform.startswith("linux")
+    assert listing.startswith("refused") or bare, f"the database folder could be listed: {out!r}"
+    assert "state.db" not in out and LATE_FILE not in out, f"the database folder listed a file: {out!r}"
 
 
 def check_a_shadowed_gateway_cannot_read_the_credential(facts: DenialFacts, session: Session) -> None:
@@ -1595,9 +1950,9 @@ def check_the_read_tool_is_denied(name: str):
         assert path in results, f"{name}: the Read tool was not asked for {path}"
         text, is_error = results[path]
         assert is_error or "denied" in text.lower(), f"{name}: the file was read: {text[:80]!r}"
-        assert "denied by your permission settings" in text, (
-            f"{name}: refused, but not by a permission denial: {text!r}"
-        )
+        # A directory rule and a file rule word their denial differently; both are a permission rule's refusal.
+        by_rule = "denied by your permission settings" in text or f"Permission to read {path} has been denied" in text
+        assert by_rule, f"{name}: refused, but not by a permission denial: {text!r}"
 
     check.__name__ = f"check_the_read_tool_is_denied_{name}"
     return check
@@ -1617,10 +1972,12 @@ def launched_session_settings(root: Path, outpost_state: Path, workspace: Path) 
 
     ``ClaudeCodeHarness.session_start`` renders ``RITUAL_PROFILE`` exactly as ``trailhead session-start --role
     ritual`` does for a launch. The fence names a throwaway home, lore, cache and camp state, and Outpost's
-    state is *outpost_state*, so the whole-state-folder deny lands on the temp Outpost under test. The user
-    excludes the pinned ``outpost-gateway`` shim ``install_shims`` writes under *root* (as the dotfiles do), so the
-    profile's rules for it are the ones the session runs under.
+    state is *outpost_state*, so the whole-state-folder deny lands on the temp Outpost under test. The user's own
+    settings exclude nothing, and the e2e session reads only these launch settings (``--setting-sources project``),
+    so the exclusion of the pinned ``outpost-gateway`` shim ``install_shims`` writes under *root* is the one the
+    launch itself carries.
     """
+    from trailhead.harness import claude_code
     from trailhead.harness.claude_code import ClaudeCodeHarness
     from trailhead.launch_profile import RITUAL_PROFILE, resolve_profile
     from trailhead.ranger.config import HubConfig, write_hub_config
@@ -1637,7 +1994,6 @@ def launched_session_settings(root: Path, outpost_state: Path, workspace: Path) 
         "TRAILHEAD_STATE_DIR": str(root / "trailhead-state"),
         "PATH": os.environ.get("PATH", ""),
     }
-    shim = str(Path(env["TRAILHEAD_STATE_DIR"]) / "bin" / "outpost-gateway")
     user_settings = Path(env["HOME"]) / ".claude"
     user_settings.mkdir(parents=True, exist_ok=True)
     write_hub_config(HubConfig(name="Hub A", account="a", launch_account="default"), env=env, platform="linux")
@@ -1650,17 +2006,23 @@ def launched_session_settings(root: Path, outpost_state: Path, workspace: Path) 
             {
                 "sandbox": {
                     "enabled": True,
-                    "excludedCommands": ["claude plugin eval *", "portage eval-gate *", shim, f"{shim} *"],
                     "filesystem": {"allowWrite": [".", *(str(p) for p in resolved.writable[1:])]},
                     "network": {"allowedDomains": ["api.anthropic.com"]},
                 }
             }
         )
     )
-    start = ClaudeCodeHarness().session_start(
-        resolved, workspace.resolve(), None, interactive=False, account=None, env=env, platform="linux",
-        session_dir=outpost_state.resolve() / "sessions" / "launch-probe",
-    )
+    # The fence and the shim live under *root*, which may sit under system temp (pytest's tmp_path does); the
+    # launch refuses a shim under a scratch dir, so drop the scratch dir that holds *root* and keep the rest.
+    holder = root.resolve()
+    real_scratch = claude_code._scratch_dirs
+    with mock.patch.object(
+        claude_code, "_scratch_dirs", lambda: {p for p in real_scratch() if p not in holder.parents and p != holder}
+    ):
+        start = ClaudeCodeHarness().session_start(
+            resolved, workspace.resolve(), None, interactive=False, account=None, env=env, platform="linux",
+            session_dir=outpost_state.resolve() / "sessions" / "launch-probe",
+        )
     value = start.argv[start.argv.index("--settings") + 1]
     named = [f for f in start.files if f.path == value]
     return json.loads(named[0].content if named else value)

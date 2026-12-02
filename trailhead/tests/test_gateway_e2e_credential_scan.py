@@ -9,13 +9,14 @@ could never find one cannot pass. Its use against a real Outpost is in
 
 from __future__ import annotations
 
-import http.client
 import json
 import subprocess
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
+from trailhead.gateway import outpost_http
+
+from ._gateway_support import short_state_dir, unix_http_server
 from ._gateway_e2e_support import (
     ArgumentSampler,
     TokenRecorder,
@@ -78,6 +79,9 @@ def test_a_secret_in_a_stored_log_or_a_request_record_is_reported_by_source():
 
 class _Origin(BaseHTTPRequestHandler):
     def do_POST(self):
+        # Read the whole request body before answering: replying and closing first races the client's
+        # second write (headers and body go out separately) and surfaces as an unreachable socket.
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = json.dumps({"access_token": TOKEN, "token_type": "Bearer"}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -89,22 +93,20 @@ class _Origin(BaseHTTPRequestHandler):
         pass
 
 
-def test_the_token_recorder_relays_a_request_and_learns_the_tokens_both_ways():
-    origin = ThreadingHTTPServer(("127.0.0.1", 0), _Origin)
-    threading.Thread(target=origin.serve_forever, daemon=True).start()
-    try:
-        with TokenRecorder(origin.server_address[1]) as recorder:
-            conn = http.client.HTTPConnection("127.0.0.1", recorder.port, timeout=10)
-            conn.request("POST", "/broker/token", body="x", headers={"Authorization": "Bearer bearer-PLANTED-5c"})
-            answer = conn.getresponse()
-            body = json.loads(answer.read())
-            conn.close()
+def test_the_token_recorder_relays_a_request_and_learns_the_tokens_both_ways(monkeypatch):
+    state = short_state_dir()
+    monkeypatch.setenv("OUTPOST_STATE_DIR", str(state))
+    with unix_http_server(state, _Origin):
+        with TokenRecorder(state) as recorder:
+            reply = outpost_http.request(
+                "POST", "/broker/token", headers={"Authorization": "Bearer bearer-PLANTED-5c"}, form={"x": "y"}
+            )
             time.sleep(0.1)
-        assert body["access_token"] == TOKEN, "the recorder did not relay the origin's answer"
+        assert reply.body["access_token"] == TOKEN, "the recorder did not relay the origin's answer"
         assert recorder.tokens == {TOKEN, "bearer-PLANTED-5c"}
-    finally:
-        origin.shutdown()
-        origin.server_close()
+        assert outpost_http.request("POST", "/broker/token", form={"x": "y"}).status == 200, (
+            "the socket was not put back"
+        )
 
 
 def test_the_stored_run_logs_are_read_by_name_and_a_token_in_one_is_found(tmp_path):

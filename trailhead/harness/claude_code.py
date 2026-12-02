@@ -118,6 +118,7 @@ from trailhead.harness.base import (
 from trailhead.paths import state_dir as _state_dir
 from trailhead.launch_profile import (
     BROKER_SERVER,
+    ROLE_CACHE,
     ROLE_OTHER_ACCOUNT_CONFIGS,
     ROLE_WORKSPACE,
     common_dir_of,
@@ -881,7 +882,8 @@ def claude_config_file(env: Mapping[str, str] | None) -> Path:
 #   permission rule: a denial beats any allowance at every scope, so the command is
 #   refused rather than run unconfined. The one exception is the pinned ``outpost-gateway`` shim
 #   (see ``_gateway_shim_rules``): it acts only as the session that runs it, and a ritual session
-#   holds a gateway credential for it, so it is allowed instead.
+#   holds a gateway credential for it, so the launch itself excludes and allows it, with no reliance
+#   on the user's settings.
 # * The directory the session starts in is writable and trusted, so a session could
 #   rewrite the project settings, hooks, agents and MCP config a later launch honours.
 #   ``<directory>/.claude`` and ``<directory>/.mcp.json`` are therefore always denied.
@@ -1328,22 +1330,25 @@ def _managed_settings(home: Path, launch_dir: Path, platform: str | None = None)
     return [_UserSettings(p, home, launch_dir, kind="managed", platform=plat) for p in paths]
 
 
-def _gateway_shim_rules(user: _UserSettings, env: dict[str, str]) -> tuple[set[str], list[str], list[str]]:
-    """What a launched profile does about the pinned ``outpost-gateway`` shim the user excludes from the sandbox.
+def _gateway_shim(env: dict[str, str]) -> Path:
+    """The pinned ``outpost-gateway`` shim, in the ``bin`` folder under trailhead's state folder."""
+    return _state_dir("trailhead", env=env) / "bin" / "outpost-gateway"
+
+
+def _gateway_shim_rules(env: dict[str, str]) -> tuple[list[str], list[str], list[str]]:
+    """What a launched workspace profile carries for the pinned ``outpost-gateway`` shim.
 
     The shim is the session's way to its own workspace's runs and acts only as the session that runs it, so
-    its excluded-command entries (the path, and the path with arguments) are returned to be left out of the
-    ``Bash()`` denials, with an allow rule for it. The shim that prints the tool server's header is denied,
-    since only the harness has any business running it. All three are empty when the user does not exclude the shim;
-    a profile with no workspace has no gateway to reach, so the caller does not apply them to it.
+    the launch itself excludes it from the sandbox (its path, and the path with arguments), whatever the user's
+    own settings say or whether they are read at all, and allows it. Those exclusion entries are returned to be
+    left out of the ``Bash()`` denials of the user's exclusions. The shim that prints the tool server's header
+    is denied, since only the harness has any business running it. A profile with no workspace has no gateway to
+    reach, so the caller does not apply them to it.
     """
-    bin_dir = _state_dir("trailhead", env=env) / "bin"
-    shim = str(bin_dir / "outpost-gateway")
-    entries = {shim, f"{shim} *"}
-    if not entries & set(user.excluded_commands):
-        return set(), [], []
-    header = str(bin_dir / "trailhead-gateway-auth-header")
-    return entries, [f"Bash({shim}:*)"], [f"Bash({header})", f"Bash({header} *)"]
+    shim_path = _gateway_shim(env)
+    shim = str(shim_path)
+    header = str(shim_path.with_name("trailhead-gateway-auth-header"))
+    return [shim, f"{shim} *"], [f"Bash({shim}:*)"], [f"Bash({header})", f"Bash({header} *)"]
 
 
 def _tmux_socket_dir(env: dict[str, str], uid: int) -> Path:
@@ -1360,7 +1365,7 @@ def _gitdir_with_denied_admin_files(entry: Path, roots: list[Path], write_denied
     paths that redirect git to other config or hooks (:func:`_gitdir_redirect_denials`) are
     derived by the caller rather than required here.
     """
-    required = {entry / name for name in _GIT_ADMIN_NAMES}
+    required = {entry / name for name in _CLONE_ADMIN_NAMES}
     required |= {
         root / name
         for root in roots
@@ -1635,7 +1640,26 @@ def _refuse_helper_code_under_write_roots(
                     )
 
 
-_GIT_ADMIN_NAMES = ("config", "hooks", "info")
+def _refuse_gateway_shim_under_write_roots(shim: Path, write_roots: list[Path]) -> None:
+    """Refuse a launch whose pinned gateway shim the session could rewrite.
+
+    The shim runs outside the sandbox, so it must sit outside every path the session may write,
+    as named and where it resolves (a symlinked ``bin`` directory leads into a root). A path
+    overlaps a write root when either contains the other, by whole segments.
+    """
+    for path in dict.fromkeys([shim, Path(os.path.realpath(shim))]):
+        for root in write_roots:
+            if _covers(root, path) or _covers(path, root):
+                raise HarnessError(
+                    f"the gateway shim {path} overlaps {root}, which the session may write; the shim "
+                    "runs outside the sandbox, so the session could replace it. Point "
+                    f"TRAILHEAD_STATE_DIR at a directory outside {root}, then start the session "
+                    "again; refusing the launch"
+                )
+
+
+_CLONE_ADMIN_NAMES = ("config", "hooks", "info")
+_GIT_ADMIN_NAMES = (*_CLONE_ADMIN_NAMES, "config.worktree")
 _GIT_SCAN_DEPTH = 3
 
 
@@ -1649,10 +1673,8 @@ def _git_admin_denials(guarded: list[Path], writable: list[Path]) -> list[str]:
     linked worktree's common directory, which is where its ``config`` and ``hooks`` live.
     A git directory outside every *writable* root is not named: it is already unwritable.
 
-    Each guarded root also gets the glob ``<root>/*/*/.git/<name>`` for each name, the
-    shape of lore's ``vaults/<name>``, so a vault created after launch is covered without
-    being enumerated. Repositories deeper than the scan bound and created after launch are
-    not covered.
+    Only what exists when this runs is named; :func:`_planted_folder_patterns` adds the
+    globs for what is created after launch.
     """
     found: list[str] = []
 
@@ -1665,6 +1687,17 @@ def _git_admin_denials(guarded: list[Path], writable: list[Path]) -> list[str]:
             for name in _GIT_ADMIN_NAMES:
                 add(git_dir / name)
 
+    def is_git_dir(path: Path) -> bool:
+        return (path / "HEAD").is_file() and (path / "objects").is_dir()
+
+    def add_submodule_dirs(git_dir: Path) -> None:
+        for current, dirnames, _ in os.walk(git_dir / "modules"):
+            here = Path(current)
+            if is_git_dir(here):
+                add_admin(here)
+            if len(here.relative_to(git_dir).parts) >= 2 * _GIT_SCAN_DEPTH:
+                dirnames[:] = []
+
     for root in guarded:
         for current, dirnames, _ in os.walk(root):
             here = Path(current)
@@ -1675,12 +1708,43 @@ def _git_admin_denials(guarded: list[Path], writable: list[Path]) -> list[str]:
                 if git_dir != dot_git:
                     add(dot_git)
                 add_admin(git_dir)
+                add_submodule_dirs(git_dir)
                 common = common_dir_of(git_dir)
                 if common is not None:
                     add_admin(common)
+                    add_submodule_dirs(common)
+            if here.name.endswith(".git") and is_git_dir(here):
+                add_admin(here)
             dirnames[:] = [] if depth >= _GIT_SCAN_DEPTH else [d for d in dirnames if d != ".git"]
-        for name in _GIT_ADMIN_NAMES:
-            add(f"{root}/*/*/.git/{name}")
+    return found
+
+
+def _planted_folder_patterns(writable: list[Path]) -> list[str]:
+    """``denyWrite` glob entries for what a session could plant under a writable root after launch.
+
+    Under each root given (a profile's workspace, vault and hub-home roots, never its cache root, where
+    tools legitimately clone repositories), at any depth: the ``.claude`` folder (harness settings, hooks and
+    skills the operator's tools later load), the ``.mcp.json`` file (project MCP servers the operator's settings may
+    pre-enable by name) and the ``config``, ``config.worktree``, ``hooks`` and ``info`` of a
+    ``.git`` folder, of a submodule git directory under ``.git/modules`` and of a bare or separate ``*.git`` directory
+    (a planted filter or hook later runs unsandboxed). The rest of ``.git``
+    stays writable so a vault can still be committed to. Folders and vaults that exist when the
+    profile resolves are also named concretely (see :func:`_git_admin_denials`); a sandbox that
+    does not honour a glob falls back on that list, one that does covers what is created later.
+    A vault's record files are not covered: a glob cannot except the one vault the session was
+    given.
+    """
+    found: list[str] = []
+    for root in writable:
+        for entry in (
+            f"{root}/**/.claude",
+            f"{root}/**/.mcp.json",
+            *(f"{root}/**/.git/{n}" for n in _GIT_ADMIN_NAMES),
+            *(f"{root}/**/.git/modules/**/{n}" for n in _GIT_ADMIN_NAMES),
+            *(f"{root}/**/*.git/{n}" for n in _GIT_ADMIN_NAMES),
+        ):
+            if entry not in found:
+                found.append(entry)
     return found
 
 
@@ -2833,6 +2897,10 @@ class ClaudeCodeHarness(Harness):
             )
             if "PATH" in source:
                 env_set = {**env_set, "PATH": source["PATH"]}
+        if ROLE_WORKSPACE in profile.paths:
+            _refuse_gateway_shim_under_write_roots(
+                _gateway_shim(source), [*roots, launch_dir, *sorted(_scratch_dirs())]
+            )
         write_denied = [Path(os.path.realpath(p)) for p in profile.write_denied]
         deny_write = [
             str(launch_dir / ".claude"),
@@ -2845,6 +2913,13 @@ class ClaudeCodeHarness(Harness):
                 [Path(os.path.realpath(profile.paths[r])) for r in profile.profile.git_guarded_roles],
                 roots,
             ),
+            *_planted_folder_patterns(
+                [
+                    Path(os.path.realpath(p))
+                    for p in profile.writable
+                    if ROLE_CACHE not in profile.paths or p != profile.paths[ROLE_CACHE]
+                ]
+            ),
         ]
         hosts = profile.profile.network_allowed_hosts
         readable = [Path(os.path.realpath(p)) for p in profile.readable]
@@ -2856,7 +2931,7 @@ class ClaudeCodeHarness(Harness):
         deny_write = _with_glob_matches(deny_write)
 
         gateway_commands, gateway_allowed, gateway_denied = (
-            _gateway_shim_rules(user, source) if ROLE_WORKSPACE in profile.paths else (set(), [], [])
+            _gateway_shim_rules(source) if ROLE_WORKSPACE in profile.paths else ([], [], [])
         )
         denied_reads = _profile_denied_reads(profile, config_dir, home)
         _refuse_reopened_reads(user, denied_reads)
@@ -2894,6 +2969,8 @@ class ClaudeCodeHarness(Harness):
             },
             "enabledMcpjsonServers": [n for n in profile.profile.mcp_servers if n != BROKER_SERVER],
         }
+        if gateway_commands:
+            settings["sandbox"]["excludedCommands"] = gateway_commands
         if gateway_allowed:
             settings["permissions"].setdefault("allow", []).extend(gateway_allowed)
         if file_tool_roots:
