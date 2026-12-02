@@ -42,8 +42,7 @@ Public API:
                                            the result would not read back the
                                            same fields (a line break in a field,
                                            an empty field, a bad id or path, a
-                                           field or verdict reason that renders
-                                           blank); severity and category are
+                                           verdict reason that renders blank); severity and category are
                                            written as their own lines only when
                                            given
     append_entry(body, entry_text) -> str  the body with the entry added: the
