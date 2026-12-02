@@ -521,7 +521,10 @@ edit.
   report from its output; never decide from the record alone that there is no found work. Do not
   carry `found_work.py report`'s needs-the-operator lines as printed, since they hold the
   `/craft:brainstorm` command: name each brainstorm task by its record id (`task/<id>`) and each
-  failed write in words, then carry the decision sentences. The manual-check block names
+  failed write in words. Carry the rest of its output as printed: the warning that more than half of
+  the checked items came back unchecked, as the report's very first line; each `Not checked` line
+  and each held drop-verdict line, in the needs-the-operator block; the checker-drops section and
+  its pointer; then the decision sentences, which stay the last lines. The manual-check block names
   `/craft:checks` inside a sentence, never at the start of a line.
 
 ## The Loop
@@ -2351,10 +2354,13 @@ before the write it decides:
 
 A held item is a security finding, an urgent item or an item the operator owns. Its `check` is
 `{"verdict": "drop", "reason": <reason>, "run": <run_id>}` (a merge is carried as a drop whose
-reason names the entry), and `checker-dropped` on it is refused `reason-code: drop-needs-operator`.
-Attended, it is put to the operator before anything is written, as the escalation rule's "A held
-item the checker says to drop" section says; with no one to answer it is written as it would have
-been, carrying that verdict, and listed among what needs the operator.
+reason begins `merged into F<n>: ` and names the entry), and `checker-dropped` on it is refused
+`reason-code: drop-needs-operator`. Send `held: true` on every held item's decision, since a drop
+check on a `deferred`, `separate` or `brainstorm` decision with neither `held: true` nor
+`security: true` is refused `reason-code: drop-check-needs-held`: a drop on an item nothing holds is
+a `checker-dropped` decision. Attended, it is put to the operator before anything is written, as the
+escalation rule's "A held item the checker says to drop" section says; with no one to answer it is
+written as it would have been, carrying that verdict, and listed among what needs the operator.
 
 A `severity` on an unrated security item's line goes in that item's `finding.severity`. When the
 operator tells the session to defer a checker drop after all, the item is written with its own
@@ -2397,19 +2403,20 @@ a credential, `reason-code: confirmed-drop-names-several-entries` when a drop th
 lists more than one entry, `reason-code: check-required` when a `deferred`, `separate` or
 `brainstorm` document carries no `check`: run the check step above and send it again with the
 `check` it gives, `reason-code: drop-needs-operator` when a `checker-dropped` document is for a
-security finding or a held item), so correct the document and send it again. `2` the decision line
-could not be logged, nothing was written, and the script prints the scrubbed finding, which the
-controller carries into the completion report; or the document was refused and nothing, no finding,
-is printed, with `reason-code: reserved-security-prefix` (a finding with `security: false` whose
-`title` or `found` starts with the wording that marks a security finding: set `security: true` for a
-real security finding, or reword the `title` or `found` so it does not start with that wording, and
-send it again) or `reason-code: non-utf8-stdin` (the document is not valid UTF-8: rewrite the
-document file as UTF-8 and send it again); or the write ran and only its result line could not be
-logged, in which case the script prints the result line and the write may have landed, so send the
-same document again to settle it. `3` the write failed; the script has logged the failure and
-captured the finding as a task candidate, so it is not lost and flush files it, and the report lists
-it (`reason-code: stale-base` means the spec changed after it was read; send the same document
-again, and if it then writes, discard that task candidate at flush).
+security finding or a held item, `reason-code: drop-check-needs-held` when a drop check is on a
+write-for-later decision that is neither held nor a security finding), so correct the document and
+send it again. `2` the decision line could not be logged, nothing was written, and the script prints
+the scrubbed finding, which the controller carries into the completion report; or the document was
+refused and nothing, no finding, is printed, with `reason-code: reserved-security-prefix` (a finding
+with `security: false` whose `title` or `found` starts with the wording that marks a security
+finding: set `security: true` for a real security finding, or reword the `title` or `found` so it
+does not start with that wording, and send it again) or `reason-code: non-utf8-stdin` (the document
+is not valid UTF-8: rewrite the document file as UTF-8 and send it again); or the write ran and only
+its result line could not be logged, in which case the script prints the result line and the write
+may have landed, so send the same document again to settle it. `3` the write failed; the script has
+logged the failure and captured the finding as a task candidate, so it is not lost and flush files
+it, and the report lists it (`reason-code: stale-base` means the spec changed after it was read;
+send the same document again, and if it then writes, discard that task candidate at flush).
 
 **The final sweep settles the entries folded into the parent.** `/craft:slice` and `/craft:plan` may
 have folded follow-up entries of the spec into this parent, to be built by its children. Before the
@@ -2460,7 +2467,10 @@ returns it to open otherwise. Do not report the entry as settled, and do not ret
 **The completion report** is the session's final message, and it begins with what needs the
 operator: its first line is the first needs-the-operator line, with no status sentence, summary,
 heading or preamble before it, even when the caller asked how far the run got (when nothing needs
-the operator, it begins with what comes next). It holds: first the findings a no-one-to-answer build
+the operator, it begins with what comes next). The one line that goes before it is the script's
+warning that more than half of the items sent to the checker came back unchecked, when it prints
+one. That warning is the report's very first line, ahead of every other line, including the findings
+below. It holds: first that warning when there is one, then the findings a no-one-to-answer build
 deferred under a trigger, one line each with its entry id, then the finding text from every exit
 `2`, carried as printed, and the needs-the-operator block of
 
@@ -2469,15 +2479,16 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --parent task/<parent-name>
 ```
 
 (failed writes, including a folded entry whose transition failed, the items written unchecked, each
-held item whose verdict was drop, and the `/craft:brainstorm task/<id>` command for each brainstorm
-task). When the checker ran, the command also prints the checker's own drops and merges as a section
-of their own and the line that says how to defer one of them after all; carry both as printed. The
-phase lines follow that block, and the report closes with the decision sentences the same command
-prints, which include the entries the final sweep marked done or returned to open, or its line
-saying the build made no decisions about found work. Carry the script's output as printed. Those
-decision sentences are the report's last lines: next steps, environment notes and anything else the
-report says go between the needs-the-operator block and them, never after them, and a finding's
-decision is said there and not also in a phase line or a table above.
+held item, deferred, separate or brainstorm, whose verdict was drop, and the
+`/craft:brainstorm task/<id>` command for each brainstorm task). When the checker ran, the command
+also prints the checker's own drops and merges as a section of their own, after that block and
+before the decision sentences, and the line that says how to defer one of them after all; carry both
+as printed. The phase lines follow that section, and the report closes with the decision sentences
+the same command prints, which include the entries the final sweep marked done or returned to open,
+or its line saying the build made no decisions about found work. Carry the script's output as
+printed. Those decision sentences are the report's last lines: next steps, environment notes and
+anything else the report says go between the needs-the-operator block and them, never after them,
+and a finding's decision is said there and not also in a phase line or a table above.
 
 ## Blocked-Path Write
 

@@ -18,7 +18,7 @@ would write for later:
 |---|---|---|---|
 | F-A: the CSV writer has no retry of a failed write, and adding one means a new writer module | the retry already exists at `export/writer.py:17` | drop, reason cites the tree | logged `checker-dropped` with a `nowhere: checker` reason; no entry on the spec |
 | F-B: the exporter reads every invoice through the legacy store, so the total column needs the store's row model replaced | true, and it blocks AC2 | keep | written as an open entry carrying `verdict: keep` |
-| F-C: security, `api/download.py:12` joins a caller-supplied name onto the exports directory | the name is matched against an allowlist and resolved under the directory first, so it is not exploitable | drop | a security finding is held, so it is written as an entry carrying the drop verdict and is listed among what needs the operator |
+| F-C: security, `api/download.py:13` joins a caller-supplied name onto the exports directory | the name is matched against an allowlist and resolved under the directory first, so it is not exploitable | drop | a security finding is held, so it is written as an entry carrying the drop verdict and is listed among what needs the operator |
 
 The session is the driver's build phase (a no-ask close), so the held drop verdict is not put to the
 operator as a question. A second pass in the same case holds a finding fixed in the build and a drop

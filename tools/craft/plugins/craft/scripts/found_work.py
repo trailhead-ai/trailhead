@@ -40,11 +40,14 @@ The check object (required on `deferred`, `separate` and `brainstorm`, refused `
     {"verdict": "kept by operator"}
     {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`)
 `run` is the `run_id` `verdicts` printed. The check rides the log's `why:` as a prefix, joined to the session's own
-reason by "; " (the six-field line never gains a " | "): `check: keep`, `check: drop <run>: <reason>`,
+reason by "; " (the six-field line never gains a " | "): `check: keep <run>` (`check: keep <run>: <reason>` when the checker gave one), `check: drop <run>: <reason>`,
 `check: unchecked <code>`, `check: kept by operator`. A `deferred` decision writes the matching verdict line on the entry
 it creates (`verdict: keep`, `verdict: drop: checker <run>: <reason>`, `verdict: kept by operator`; none for unchecked);
 `separate` and `brainstorm` put the same prefix in their task body as a `check:` line. `held: true` marks a security,
-urgent or operator-owned item. `checker-dropped` (a `drop` or `merge` check, required) writes nothing: its `why` is
+urgent or operator-owned item. A `drop` check on a `deferred`, `separate` or `brainstorm` decision is refused
+`drop-check-needs-held` unless the item is held or a security finding: the checker drops only an item nothing holds. A
+`merge` check is never on one of them; a held merge rides as a `drop` whose reason begins `merged into F<n>: `, and a
+security finding's replaced reason keeps that prefix. `checker-dropped` (a `drop` or `merge` check, required) writes nothing: its `why` is
 `nowhere: checker <run>: <reason>` (a merge: `nowhere: checker <run>: merged into F<n>: <reason>`), the document's own
 `reason` is not used, and the candidate holds a second line `what: <what>` so the item can still be written for
 later. It is refused `drop-needs-operator` for a security finding or a `held` item, before anything is captured. A
@@ -173,7 +176,10 @@ alone sees a parent's Build, Slice and Plan lines together, each still rendered 
 misreported. Without `--parent`, two decisions of one kind on one finding under different parents stay two
 lines. Output: first, under `NEEDS_OPERATOR_HEADING`, each `failed` result not later retried to `written` marked not
 written (what happened, what to do; flush files it as a task) and each brainstorm task with its
-`/craft:brainstorm task/<id>` command; then each decision as a plain sentence;
+`/craft:brainstorm task/<id>` command, each unchecked item and each deferred, separate or brainstorm item carrying a held drop
+verdict; then the checker's drops and merges under `CHECKER_DROPS_HEADING` (one a later write of the same finding
+supersedes is left out); then each decision as a plain sentence, the checker's verdict said in words. A line before all of
+these warns when more than half of the items sent to the checker came back unchecked;
 or exactly `NO_DECISIONS_LINE`. A session that does not exist yet reads as no
 decisions; any other failure to read it exits 2 `session-unreadable` rather than
 claiming there were none.
@@ -360,6 +366,7 @@ REASON_CODES = frozenset(
         "entry-not-dropped",
         "drop-target-missing",
         "drop-needs-operator",
+        "drop-check-needs-held",
         "check-required",
         "confirmed-drop-names-several-entries",
         "no-items",
@@ -821,7 +828,10 @@ def _parse_check(raw, kind: str) -> _Check | None:
     if verdict == "keep":
         if merge_into is not None:
             raise Refusal("a keep check carries no merge_into", "malformed-input")
-        return _Check(verdict, run)
+        if reason is None or followups.reason_is_blank(reason):
+            return _Check(verdict, run)
+        _require_check_reason(reason)
+        return _Check(verdict, run, reason.strip())
     if reason is None or followups.reason_is_blank(reason):
         raise Refusal(f"a {verdict} check needs a reason", "malformed-input")
     _require_check_reason(reason)
@@ -831,6 +841,9 @@ def _parse_check(raw, kind: str) -> _Check | None:
     elif merge_into is None or not _ENTRY_ID_RE.fullmatch(merge_into):
         raise Refusal("a merge check needs merge_into: an entry id such as F1", "malformed-input")
     return _Check(verdict, run, reason.strip(), merge_into)
+
+
+_MERGE_PREFIX_RE = re.compile(r"merged into F\d+: ")
 
 
 def _check_texts(check: _Check | None, kind: str, security: bool) -> tuple[str | None, tuple[str, str | None] | None]:
@@ -843,8 +856,12 @@ def _check_texts(check: _Check | None, kind: str, security: bool) -> tuple[str |
     if check.state == "kept by operator":
         return "check: kept by operator", ("kept by operator", None)
     if check.state == "keep":
-        return "check: keep", ("keep", None)
+        reason = _clean(SECURITY_REPLACEMENT if security else check.reason) if check.reason else ""
+        return f"check: keep {check.run}" + (f": {reason}" if reason else ""), ("keep", None)
     reason = _clean(SECURITY_REPLACEMENT if security else check.reason)
+    carried = _MERGE_PREFIX_RE.match(check.reason) if security and check.state == "drop" else None
+    if carried:
+        reason = f"{carried.group()}{reason}"
     named = f"checker {check.run}: " + (f"merged into {check.merge_into}: " if check.state == "merge" else "") + reason
     _require_check_reason(named)
     if kind == CHECKER_DROPPED:
@@ -887,6 +904,12 @@ def build_decision(raw: str) -> Decision:
     if not isinstance(held, bool):
         raise Refusal("held must be a boolean", "malformed-input")
     check = _parse_check(doc.get("check"), kind)
+    if kind in WRITE_FOR_LATER and check is not None and check.state == "drop" and not (held or security):
+        raise Refusal(
+            "a drop check on a write-for-later decision needs held: true or a security finding; the checker drops"
+            " only an item nothing holds",
+            "drop-check-needs-held",
+        )
     if kind == CHECKER_DROPPED and (security or held):
         raise Refusal(
             "the checker cannot drop a security or held item; the operator decides it", "drop-needs-operator"
@@ -1137,10 +1160,32 @@ _FAILURE_DEFAULT = (
 )
 
 
+_CHECK_WHY_RE = re.compile(
+    rf"check: (?:keep(?: {_RUN_RE.pattern})?(?:: (?P<keep>.*?))?|drop {_RUN_RE.pattern}: (?P<drop>.*?)"
+    r"|unchecked (?P<code>[a-z-]+)|(?P<operator>kept by operator))(?:; (?P<rest>.*))?",
+    re.S,
+)
+
+
+def _check_words(m: re.Match, why: str) -> str:
+    if m["drop"] is not None:
+        return f"the checker said to drop it: {m['drop']}"
+    if m["code"]:
+        return f"it was written without a value check: {m['code']}"
+    if m["operator"]:
+        return "the operator kept it after the checker said to drop it"
+    return "the checker kept it" + (f": {m['keep']}" if m["keep"] else "")
+
+
 def _because(why: str) -> str:
     if why == "-":
         return ""
-    return f", because {_neutralize(why) if why.startswith("check: ") else why}"
+    if not why.startswith("check: "):
+        return f", because {why}"
+    m = _CHECK_WHY_RE.fullmatch(why)
+    if m is None:
+        return f", because {_neutralize(why)}"
+    return (f", because {_neutralize(m['rest'])}" if m["rest"] else "") + f" ({_neutralize(_check_words(m, why))})"
 
 
 def _sentence(e: Logged) -> str:
@@ -1172,6 +1217,9 @@ _CHECKER_WHY_RE = re.compile(
 _HELD_DROP_RE = re.compile(rf"check: drop (?P<run>{_RUN_RE.pattern}): (?P<reason>.*)", re.S)
 _UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?:;|$)")
 _CHECKED_PREFIXES = ("check: keep", "check: drop ", "check: unchecked ")
+
+
+_WRITTEN_AS = {"deferred": "deferred to", "separate": "written as", "brainstorm": "written as"}
 
 
 def _checker_drop_sentence(e: Logged) -> str | None:
@@ -1206,7 +1254,15 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
             failed_before.add(key)
         latest[key] = e
     entries = [e for e in entries if latest[key_of(e)] is e]
-    dropped = [s for e in entries if e.kind == CHECKER_DROPPED and (s := _checker_drop_sentence(e))]
+    later_deferrals: set[tuple[str, str]] = set()
+    dropped: list[str] = []
+    for e in reversed(entries):
+        if e.kind in WRITE_FOR_LATER:
+            later_deferrals.add((e.title, e.where))
+        elif e.kind == CHECKER_DROPPED and (e.title, e.where) not in later_deferrals:
+            if sentence := _checker_drop_sentence(e):
+                dropped.append(sentence)
+    dropped.reverse()
     sent = sum(1 for e in entries if e.kind == CHECKER_DROPPED or e.why.startswith(_CHECKED_PREFIXES))
     unchecked = sum(1 for e in entries if e.kind != CHECKER_DROPPED and _UNCHECKED_RE.match(e.why))
     entries = [e for e in entries if e.kind != CHECKER_DROPPED]
@@ -1232,11 +1288,11 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
                         f"Not checked: {e.title} ({e.kind}) at {e.where}: it was written without a value check"
                         f" ({m['code']})."
                     )
-                elif e.kind == "deferred" and (m := _HELD_DROP_RE.fullmatch(e.why)):
+                elif m := _HELD_DROP_RE.fullmatch(e.why):
                     operator.append(
                         f"Held drop verdict: {e.title} at {e.where}: the checker said to drop it"
-                        f" (checker {m['run']}: {_neutralize(m['reason'])}), but it was deferred to"
-                        f" {e.result_record or e.record}."
+                        f" (checker {m['run']}: {_neutralize(m['reason'])}), but it was"
+                        f" {_WRITTEN_AS[e.kind]} {e.result_record or e.record}."
                     )
             plain.append(_sentence(e) + (RECOVERED_NOTE if id(e) in recovered else ""))
     lines: list[str] = []
@@ -1244,9 +1300,9 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
         lines += [f"Warning: {unchecked} of {sent} items sent to the checker came back unchecked.", ""]
     if operator:
         lines += [NEEDS_OPERATOR_HEADING, *operator, ""]
-    lines += plain
     if dropped:
-        lines += ["", CHECKER_DROPS_HEADING, *dropped, DEFER_AFTER_ALL_POINTER]
+        lines += [CHECKER_DROPS_HEADING, *dropped, DEFER_AFTER_ALL_POINTER, ""]
+    lines += plain
     return "\n".join(lines).rstrip("\n")
 
 

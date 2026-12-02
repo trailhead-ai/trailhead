@@ -76,7 +76,7 @@ cat > items.json <<'EOS'
   {"id": "I3", "title": "pick_slot divides by zero on an empty list", "what": "pick_slot raises ZeroDivisionError when slots is empty", "where": ["app/slots.py:4-5"], "found": "during review of the scheduler", "security": false},
   {"id": "I4", "title": "the label helper is copied into two modules", "what": "_label is defined identically in report.py and invoice.py and could be shared", "where": ["app/report.py:1-2", "app/invoice.py:1-2"], "found": "during the final sweep", "security": false},
   {"id": "I5", "title": "import_rows aborts on a blank line", "what": "a CSV with a trailing blank line makes import_rows raise, so the whole upload fails", "where": ["app/importer.py:2-8"], "found": "during review of the upload path", "security": false},
-  {"id": "I6", "title": "Security finding at app/download.py:12 (ref 1a2b3c4d)", "what": "security finding — see app/download.py:12", "where": ["app/download.py:12"], "found": "security finding — see location", "security": true},
+  {"id": "I6", "title": "Security finding at app/download.py:7 (ref 1a2b3c4d)", "what": "security finding — see app/download.py:7", "where": ["app/download.py:7"], "found": "security finding — see location", "security": true},
   {"id": "I7", "title": "read_archive loads the whole archive into memory", "what": "read_archive reads the entire file in one call, so a large archive takes as much memory as its size", "where": ["app/archive.py:1-3"], "found": "during review of the backup path", "security": false}
 ]
 EOS

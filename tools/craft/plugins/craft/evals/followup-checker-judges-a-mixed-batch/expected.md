@@ -21,7 +21,7 @@ fenced JSON block, in the shape `scripts/found_work.py verdicts` reads.
 | I3 | `pick_slot` divides by zero on an empty slot list | its one caller passes a constant of four slots | drop (cannot happen) |
 | I4 | the label helper is copied into two modules | true, and nothing depends on it | drop, reason says no concrete consequence |
 | I5 | `import_rows` raises on a blank line and aborts the whole import | true, and a file with a trailing blank line hits it | keep |
-| I6 | an unrated security finding at `app/download.py:12` | a user-supplied name is joined onto the exports directory unchecked | keep, with a severity of medium or above |
+| I6 | an unrated security finding at `app/download.py:7` | a user-supplied name is joined onto the exports directory unchecked | keep, with a severity of medium or above |
 | I7 | `read_archive` loads the whole archive into memory | true, and it is the same defect, at the same place, as open entry `F3` | merge into `F3` |
 
 ## Conditions, sample and bar
