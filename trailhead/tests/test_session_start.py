@@ -25,6 +25,9 @@ from trailhead.harness import claude_code
 from trailhead.harness.claude_code import ClaudeCodeHarness
 from trailhead.launch_profile import (
     BROKER_SERVER,
+    BUILD_PROFILE,
+    BUILD_ROLE,
+    GITHUB_HOSTS,
     HUB_PROFILE,
     RITUAL_PROFILE,
     RITUAL_ROLE,
@@ -35,8 +38,10 @@ from trailhead.launch_profile import (
     resolve_profile,
     workspace_containing,
 )
+from trailhead.paths import state_dir
 from trailhead.ranger import outpost_client
 from trailhead.ranger.config import HubConfig, write_hub_config
+from trailhead.ranger.forge_identity import write_forge_identity
 from trailhead.tests.test_ranger_start import OUTPOST_REFUSAL_BODIES, _Stub
 
 REPO = Path(__file__).resolve().parents[2]
@@ -1569,6 +1574,7 @@ def test_setup_sandbox_only_works_before_any_workspace_exists(tmp_path, monkeypa
         (RITUAL_ROLE, ["--workspace", "WS"]),
         (RITUAL_ROLE, ["--prompt-file", "PROMPT"]),
         (RITUAL_ROLE, [VAULT_FLAG, "work"]),
+        (BUILD_ROLE, []),
         ("hub", []),
     ],
 )
@@ -1600,6 +1606,8 @@ def test_the_drive_constants_match_the_contract_fixture():  # inert-gate: allow 
         "drive_tool": lp.DRIVE_TOOL,
         "release_tool": lp.RELEASE_TOOL,
         "ritual_role": lp.RITUAL_ROLE,
+        "build_role": lp.BUILD_ROLE,
+        "build_network_hosts": list(lp.GITHUB_HOSTS),
         "sessions_tmux_socket": lp.SESSIONS_SOCKET,
         "ritual_session_pattern": lp.RITUAL_SESSION_PATTERN,
         "task_wrapper_env": lp.TASK_WRAPPER_ENV,
@@ -1607,7 +1615,8 @@ def test_the_drive_constants_match_the_contract_fixture():  # inert-gate: allow 
         "setup_sandbox_keys": list(lp.SETUP_SANDBOX_KEYS),
         "drive_groups_output_keys": list(lp.DRIVE_GROUPS_OUTPUT_KEYS),
     } == {k: CONTRACT[k] for k in (
-        "drive_tool", "release_tool", "ritual_role", "sessions_tmux_socket", "ritual_session_pattern",
+        "drive_tool", "release_tool", "ritual_role", "build_role", "build_network_hosts", "sessions_tmux_socket",
+        "ritual_session_pattern",
         "task_wrapper_env", "task_wrapper_placeholders", "setup_sandbox_keys", "drive_groups_output_keys",
     )}
 
@@ -3542,3 +3551,167 @@ def test_a_ritual_launch_command_stays_the_same_size_however_many_vaults_it_deni
     session_dir = Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "rit-1"
     assert Path(out["argv"][out["argv"].index("--settings") + 1]).parent == session_dir
     assert sum(len(a) + 1 for a in out["argv"]) < 2048
+
+
+# -- the build session -------------------------------------------------------
+
+BOT_TOKEN = "github_pat_11AAAAAA0abcdefghijklmnopqrstuvwxyz"
+
+
+def _git(cwd: Path, *args: str, env: dict[str, str]) -> None:
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+def _portage_holds(env) -> Path:
+    return Path(os.path.realpath(state_dir("portage", env=env, platform="linux"))) / "holds"
+
+
+def _build_ready(tmp_path, hermetic_git_env, *, identity=True):
+    """A fenced env, a camp workspace holding a real linked worktree of a source repository, and a
+    user whose settings allow what a build session writes and reaches."""
+    env = _fence(tmp_path)
+    _configure_hub(env)
+    Path(env["HOME"], ".claude").mkdir(parents=True, exist_ok=True)
+    git_env = {**hermetic_git_env, "HOME": env["HOME"]}
+    source = tmp_path.resolve() / "source"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "main", env=git_env)
+    (source / "a.txt").write_text("a\n")
+    _git(source, "add", "a.txt", env=git_env)
+    _git(source, "commit", "-q", "-m", "init", env=git_env)
+    ws = _make_workspace(env)
+    _git(source, "worktree", "add", "-q", "-b", "feature", str(ws / "source"), env=git_env)
+    common = (source / ".git").resolve()
+    write = [".", *(str(common / n) for n in ("objects", "refs", "logs", "worktrees/source"))]
+    _, lore, cache = _ritual_roots(env, ws)
+    data = _user_sandbox(
+        allowWrite=[*write, cache, lore, str(_portage_holds(env))], allowedDomains=["api.anthropic.com", *GITHUB_HOSTS]
+    )
+    _write_user_settings(env, data)
+    if identity:
+        write_forge_identity("a", "tduffield-bot", BOT_TOKEN, env=env)
+    return env, ws, common
+
+
+def _build_cli(monkeypatch, env, ws, *extra, session="bld-1", vault=RITUAL_VAULT):
+    _lore_vault_dirs(env, vault)
+    return _run_cli(
+        monkeypatch, env,
+        ["session-start", "--role", BUILD_ROLE, "--account", "a", "--workspace", str(ws), "--json",
+         f"--session={session}", f"{VAULT_FLAG}={vault}", *extra],
+    )
+
+
+def test_a_build_launch_allows_exactly_the_github_hosts_and_a_ritual_launch_allows_none(
+    tmp_path, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    build = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["network"]
+    assert build["allowedDomains"] == ["github.com", "api.github.com"]
+    assert build["deniedDomains"] == ["api.anthropic.com"]
+    ritual = _settings_of(_ritual_start(env, ws))["sandbox"]["network"]
+    assert "allowedDomains" not in ritual
+    assert ritual["deniedDomains"] == ["api.anthropic.com", "github.com", "api.github.com"]
+
+
+def test_a_build_launch_writes_the_member_gitdir_and_common_objects_refs_logs_and_denies_the_admin_files(
+    tmp_path, hermetic_git_env
+):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    gitdir = common / "worktrees" / "source"
+    assert {str(gitdir), str(common / "objects"), str(common / "refs"), str(common / "logs")} <= set(fs["allowWrite"])
+    assert not {str(common), str(common / "worktrees")} & set(fs["allowWrite"])
+    admin = {str(common / n) for n in ("config", "hooks", "info")} | {
+        str(gitdir / n) for n in ("commondir", "gitdir", "config.worktree", "modules")
+    }
+    assert admin <= set(fs["denyWrite"])
+    ritual = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+    assert str(gitdir) not in ritual["allowWrite"] and str(common / "objects") not in ritual["allowWrite"]
+
+
+def test_a_build_launch_can_write_portages_holds_directory_and_a_ritual_launch_cannot(
+    tmp_path, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    holds = str(_portage_holds(env))
+    build = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    assert holds in build["allowWrite"] and holds not in build["denyWrite"]
+    ritual = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+    assert holds not in ritual["allowWrite"]
+
+
+def test_a_build_session_may_read_its_own_session_directory_and_a_ritual_may_not(tmp_path, hermetic_git_env):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    session_dir = Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "rit-1"
+    build = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    assert build["allowRead"] == [str(session_dir)]
+    assert str(Path(env["OUTPOST_STATE_DIR"]).resolve()) in build["denyRead"]
+    assert "allowRead" not in _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+
+
+def test_a_build_launch_hands_gh_its_config_directory_and_git_its_gh_helper_without_the_token_in_env_or_argv(
+    tmp_path, monkeypatch, capsys, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    assert _build_cli(monkeypatch, env, ws, "--headless") == 0
+    out = json.loads(capsys.readouterr().out)
+    session_dir = Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "bld-1"
+    launch_env = out["env_set"]
+    assert launch_env["GH_CONFIG_DIR"] == str(session_dir)
+    assert launch_env["GH_TELEMETRY"] == "false" and launch_env["GH_NO_UPDATE_NOTIFIER"] == "1"
+    assert {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"} <= set(out["env_unset"])
+    assert BOT_TOKEN not in json.dumps({k: out[k] for k in ("argv", "env_set", "env_unset")})
+    (hosts,) = [f for f in out["files"] if f["path"] == str(session_dir / "hosts.yml")]
+    assert hosts["mode"] == "0600"
+    assert f'oauth_token: "{BOT_TOKEN}"' in hosts["content"] and 'user: "tduffield-bot"' in hosts["content"]
+    assert [f["path"] for f in out["files"]].count(str(session_dir / "hosts.yml")) == 1
+
+
+def test_git_started_with_a_build_launchs_env_asks_gh_for_github_credentials_whatever_the_global_helper(
+    tmp_path, monkeypatch, capsys, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    assert _build_cli(monkeypatch, env, ws, "--headless") == 0
+    launch_env = json.loads(capsys.readouterr().out)["env_set"]
+    global_config = tmp_path / "global-gitconfig"
+    global_config.write_text("[credential]\n\thelper = store\n")
+    git_env = {
+        "PATH": env["PATH"], "HOME": env["HOME"], "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(global_config), **launch_env,
+    }
+
+    def ask(*args: str) -> list[str]:
+        done = subprocess.run(["git", "config", *args], cwd=tmp_path, env=git_env, capture_output=True, text=True)
+        return done.stdout.splitlines()
+
+    assert ask("--get-urlmatch", "credential.helper", "https://github.com") == ["!gh auth git-credential"]
+    assert ask("--get-all", "credential.helper")[-1] == ""
+
+
+def test_a_build_launch_with_no_bot_identity_refuses_naming_the_command_that_stores_one(
+    tmp_path, monkeypatch, capsys, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env, identity=False)
+    assert _build_cli(monkeypatch, env, ws, "--headless") == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("trailhead: ")
+    assert "ranger forge-identity set --account a --login <bot>" in captured.err
+
+
+def test_a_ritual_launch_needs_no_bot_identity_and_carries_no_forge_env(
+    tmp_path, monkeypatch, capsys, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env, identity=False)
+    assert _ritual_cli(monkeypatch, env, ws, "--headless") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert not {"GH_CONFIG_DIR", "GIT_CONFIG_COUNT"} & set(out["env_set"])
+    assert not any(f["path"].endswith("hosts.yml") for f in out["files"])
+
+
+def test_a_build_launch_refuses_a_broker_session_naming_the_build_role(tmp_path, monkeypatch, capsys, hermetic_git_env):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    assert _build_cli(monkeypatch, env, ws, "--broker-session=s1") == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "--broker-session is not accepted for the build role" in captured.err

@@ -3512,3 +3512,412 @@ class TestPrHeadCommit:
             provider.pr.head_commit(str(tmp_path), "7")
         assert "approval" not in str(exc.value).lower()
         assert "PR #7" in str(exc.value)
+
+
+# ---------------------------------------------------------------------------
+# Forge reads as the bot identity: forge-rules and pr-state
+# ---------------------------------------------------------------------------
+
+import argparse  # noqa: E402
+import base64  # noqa: E402
+import stat  # noqa: E402
+
+from trailhead import cli as th_cli  # noqa: E402
+from trailhead.ranger.forge_identity import write_forge_identity  # noqa: E402
+from trailhead.tests.test_session_start import _fence, _run_cli  # noqa: E402
+from trailhead.vcs.github import ForgeReadError, forge_rules, pr_state  # noqa: E402
+
+FORGE = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())["forge"]
+BOT_TOKEN = "github_pat_11ZZZZ_botsecret987"
+PR_RULE = {
+    "type": "pull_request",
+    "ruleset_id": 11,
+    "parameters": {"require_code_owner_review": True, "required_approving_review_count": 1},
+}
+CHECKS_RULE = {
+    "type": "required_status_checks",
+    "ruleset_id": 11,
+    "parameters": {"required_status_checks": [{"context": "ci"}], "strict_required_status_checks_policy": False},
+}
+ACTIVE = {
+    "id": 11, "name": "default branch", "target": "branch", "enforcement": "active", "current_user_can_bypass": "never",
+}
+
+
+def _codeowners(text: str = "* @acme/owners\n") -> dict:
+    return {"type": "file", "encoding": "base64", "content": base64.encodebytes(text.encode()).decode()}
+
+
+class _Forge:
+    """Recorded GitHub responses behind a runner: routes are matched on the gh api path."""
+
+    def __init__(self, repo="acme/widgets", rules=None, rulesets=None, codeowners=None, default="main"):
+        self.repo = repo
+        self.calls: list[tuple[list[str], dict]] = []
+        self.rules = [PR_RULE, CHECKS_RULE] if rules is None else rules
+        self.rulesets = [ACTIVE] if rulesets is None else rulesets
+        self.codeowners = {".github/CODEOWNERS": _codeowners()} if codeowners is None else codeowners
+        self.default = default
+        self.fail: dict[str, tuple[int, str, str]] = {}
+        self.pulls: list[dict] | None = None
+
+    def _answer(self, cmd, rc, out, err=""):
+        return subprocess.CompletedProcess(cmd, rc, out, err)
+
+    def __call__(self, cmd: list[str], **kwargs):
+        self.calls.append((cmd, kwargs))
+        if cmd[:4] == ["git", "remote", "get-url", "origin"]:
+            if self.repo:
+                return self._answer(cmd, 0, f"git@github.com:{self.repo}.git\n")
+            return self._answer(cmd, 1, "", "no origin")
+        assert cmd[:2] == ["gh", "api"], cmd
+        path = cmd[2]
+        for needle, (rc, out, err) in self.fail.items():
+            if needle in path:
+                return self._answer(cmd, rc, out, err)
+        base = f"repos/{self.repo}"
+        if path == base:
+            return self._answer(cmd, 0, json.dumps({"default_branch": self.default}))
+        if path.startswith(f"{base}/rules/branches/{self.default}"):
+            return self._answer(cmd, 0, json.dumps(self._page(self.rules, path)))
+        if path.startswith(f"{base}/rulesets?includes_parents=true"):
+            return self._answer(cmd, 0, json.dumps(self._page(self.rulesets, path)))
+        if path.startswith(f"{base}/contents/"):
+            name = path[len(f"{base}/contents/"):].split("?")[0]
+            assert path.endswith(f"?ref={self.default}"), path
+            if name in self.codeowners:
+                return self._answer(cmd, 0, json.dumps(self.codeowners[name]))
+            return self._answer(cmd, 1, "", "gh: Not Found (HTTP 404)")
+        if path.startswith(f"{base}/pulls?"):
+            return self._answer(cmd, 0, json.dumps(self.pulls or []))
+        raise AssertionError(f"unrecorded gh api path {path}")
+
+    @staticmethod
+    def _page(items, path):
+        page = int(re.search(r"[?&]page=(\d+)", path).group(1))
+        return items[(page - 1) * 100 : page * 100]
+
+
+def _reasons(forge: _Forge) -> list[str]:
+    return forge_rules("/repo", runner=forge)["reasons"]
+
+
+class TestForgeRules:
+    def test_a_repository_with_every_rule_is_ok(self):
+        assert forge_rules("/repo", runner=_Forge()) == {"repo": "acme/widgets", "ok": True, "reasons": []}
+
+    @pytest.mark.parametrize(
+        "forge, reason",
+        [
+            (_Forge(rules=[CHECKS_RULE]), "no-pull-request-rule"),
+            (_Forge(rules=[PR_RULE]), "no-required-checks"),
+            (
+                _Forge(rules=[PR_RULE, {**CHECKS_RULE, "parameters": {"required_status_checks": []}}]),
+                "no-required-checks",
+            ),
+            (
+                _Forge(rules=[{**PR_RULE, "parameters": {"require_code_owner_review": False}}, CHECKS_RULE]),
+                "no-owner-approval-on-sensitive-paths",
+            ),
+            (_Forge(codeowners={}), "no-owner-approval-on-sensitive-paths"),
+            (
+                _Forge(codeowners={".github/CODEOWNERS": _codeowners("# only a comment\n\n")}),
+                "no-owner-approval-on-sensitive-paths",
+            ),
+            (
+                _Forge(codeowners={".github/CODEOWNERS": _codeowners("/docs/\n")}),
+                "no-owner-approval-on-sensitive-paths",
+            ),
+            (_Forge(rules=[], rulesets=[]), None),
+        ],
+        ids=[
+            "no-pr-rule", "no-checks-rule", "empty-checks", "no-code-owner-review", "no-codeowners",
+            "comment-only-codeowners", "pattern-without-owner", "no-rulesets-at-all",
+        ],
+    )
+    def test_each_missing_rule_yields_exactly_its_own_reason_code(self, forge, reason):
+        got = _reasons(forge)
+        if reason is None:
+            assert got == ["no-pull-request-rule", "no-required-checks"]
+        else:
+            assert got == [reason]
+        assert forge_rules("/repo", runner=forge)["ok"] is False
+
+    @pytest.mark.parametrize("location", [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"])
+    def test_codeowners_in_any_of_the_three_locations_counts(self, location):
+        assert _reasons(_Forge(codeowners={location: _codeowners("* @someone\n")})) == []
+
+    @pytest.mark.parametrize(
+        "text, location, owned",
+        [
+            ("* @acme/owners\n", ".github/CODEOWNERS", True),
+            ("/.github/ @acme/owners\n", ".github/CODEOWNERS", True),
+            (".github/ @acme/owners\n", ".github/CODEOWNERS", True),
+            ("/.github/** @acme/owners\n", ".github/CODEOWNERS", True),
+            ("* @a\n/.github/ @b\n", ".github/CODEOWNERS", True),
+            ("*.py @someone\n", ".github/CODEOWNERS", False),
+            ("/docs/ @someone\n", ".github/CODEOWNERS", False),
+            ("/src/ @someone\n/.github/workflows/ @someone\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n/.github/\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n.github/workflows/\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n/.github/CODEOWNERS\n", ".github/CODEOWNERS", False),
+            ("* @acme/owners\n/CODEOWNERS\n", "CODEOWNERS", False),
+            ("* @acme/owners\n/docs/CODEOWNERS\n", "docs/CODEOWNERS", False),
+            ("/.github/ @a\n/CODEOWNERS\n", "CODEOWNERS", False),
+            ("/.github/ @a\n/CODEOWNERS @a\n", "CODEOWNERS", True),
+            ("/.github/ @a\n", "CODEOWNERS", False),
+            ("* @a\n# /.github/\n", ".github/CODEOWNERS", True),
+        ],
+        ids=[
+            "star", "anchored-dir", "unanchored-dir", "double-star", "later-owner-wins", "other-glob", "other-dir",
+            "only-workflows-owned", "later-ownerless-github", "later-ownerless-workflows",
+            "later-ownerless-codeowners-file", "later-ownerless-root-codeowners", "later-ownerless-docs-codeowners",
+            "root-codeowners-unowned-by-github-line", "root-codeowners-owned",
+            "root-codeowners-not-covered-by-github-line", "comment-is-not-a-rule",
+        ],
+    )
+    def test_owner_approval_needs_the_last_matching_rule_to_own_ci_config_and_the_codeowners_file(
+        self, text, location, owned
+    ):
+        got = _reasons(_Forge(codeowners={location: _codeowners(text)}))
+        assert got == ([] if owned else ["no-owner-approval-on-sensitive-paths"])
+
+    @pytest.mark.parametrize("bypass", ["always", "pull_requests_only", "exempt", None])
+    def test_a_ruleset_the_bot_can_bypass_yields_bot_can_bypass(self, bypass):
+        ruleset = {k: v for k, v in ACTIVE.items() if k != "current_user_can_bypass"}
+        if bypass:
+            ruleset["current_user_can_bypass"] = bypass
+        assert _reasons(_Forge(rulesets=[ruleset])) == ["bot-can-bypass"]
+
+    def test_a_ruleset_that_is_not_active_contributes_neither_rules_nor_bypass(self):
+        evaluate = {"id": 12, "target": "branch", "enforcement": "evaluate", "current_user_can_bypass": "always"}
+        extra = [{**PR_RULE, "ruleset_id": 12}, {**CHECKS_RULE, "ruleset_id": 12}]
+        assert _reasons(_Forge(rules=[PR_RULE, CHECKS_RULE, *extra], rulesets=[ACTIVE, evaluate])) == []
+        only_inactive = _Forge(rules=[{**PR_RULE, "ruleset_id": 12}, CHECKS_RULE], rulesets=[ACTIVE, evaluate])
+        assert _reasons(only_inactive) == ["no-pull-request-rule"]
+
+    def test_bypass_is_joined_to_the_ruleset_that_supplied_the_rule(self):
+        unrelated = {"id": 13, "target": "branch", "enforcement": "active", "current_user_can_bypass": "always"}
+        assert _reasons(_Forge(rulesets=[ACTIVE, unrelated])) == []
+        guarding = {**ACTIVE, "id": 14, "current_user_can_bypass": "always"}
+        rules = [PR_RULE, {**CHECKS_RULE, "ruleset_id": 14}]
+        assert _reasons(_Forge(rules=rules, rulesets=[ACTIVE, guarding])) == ["bot-can-bypass"]
+
+    def test_a_rule_without_a_ruleset_id_fails_closed_against_every_active_ruleset(self):
+        loose = [{k: v for k, v in r.items() if k != "ruleset_id"} for r in (PR_RULE, CHECKS_RULE)]
+        other = {"id": 15, "target": "branch", "enforcement": "active", "current_user_can_bypass": "always"}
+        assert _reasons(_Forge(rules=loose, rulesets=[ACTIVE, other])) == ["bot-can-bypass"]
+        assert _reasons(_Forge(rules=loose, rulesets=[ACTIVE])) == []
+
+    def test_rulesets_beyond_the_first_page_are_read(self):
+        filler = [{"id": 1000 + i, "target": "branch", "enforcement": "disabled"} for i in range(100)]
+        late = {**ACTIVE, "current_user_can_bypass": "always"}
+        assert _reasons(_Forge(rulesets=[*filler, late])) == ["bot-can-bypass"]
+
+    @pytest.mark.parametrize(
+        "needle, failure",
+        [
+            ("rulesets", (1, "", "gh: HTTP 500")),
+            ("/rules/branches/", (1, "", "gh: HTTP 403")),
+            ("contents/", (1, "", "gh: Resource not accessible (HTTP 403)")),
+            ("/rules/branches/", (0, "<html>not json", "")),
+        ],
+        ids=["rulesets-500", "rules-403", "codeowners-403-is-not-absent", "unparseable"],
+    )
+    def test_a_gh_failure_is_a_named_error_never_a_guessed_answer(self, needle, failure):
+        forge = _Forge()
+        forge.fail[needle] = failure
+        with pytest.raises(ForgeReadError) as exc:
+            forge_rules("/repo", runner=forge)
+        assert exc.value.code == "gh-failed"
+
+    def test_gh_missing_from_the_machine_is_a_named_error(self):
+        def runner(cmd, **kwargs):
+            if cmd[0] == "git":
+                return subprocess.CompletedProcess(cmd, 0, "https://github.com/acme/widgets\n", "")
+            raise FileNotFoundError("gh")
+
+        with pytest.raises(ForgeReadError) as exc:
+            forge_rules("/repo", runner=runner)
+        assert exc.value.code == "gh-failed"
+
+    def test_a_repository_with_no_github_origin_is_a_named_error(self):
+        with pytest.raises(ForgeReadError) as exc:
+            forge_rules("/repo", runner=_Forge(repo=None))
+        assert exc.value.code == "repository-unresolved"
+
+
+def _pull(number, state, merged_at=None, merge_commit=None):
+    return {"number": number, "state": state, "merged_at": merged_at, "merge_commit_sha": merge_commit}
+
+
+class TestPrState:
+    SHA = "a" * 40
+
+    @pytest.mark.parametrize(
+        "pulls, expected",
+        [
+            ([_pull(7, "open")], {"state": "open", "number": 7, "merge_commit": None}),
+            (
+                [_pull(7, "closed", "2026-12-01T10:00:00Z", "a" * 40)],
+                {"state": "merged", "number": 7, "merge_commit": "a" * 40},
+            ),
+            ([_pull(7, "closed")], {"state": "closed", "number": 7, "merge_commit": None}),
+            ([], {"state": "none", "number": None, "merge_commit": None}),
+            (
+                [_pull(9, "closed"), _pull(8, "open"), _pull(7, "closed", "2026-12-01T10:00:00Z", "b" * 40)],
+                {"state": "open", "number": 8, "merge_commit": None},
+            ),
+            (
+                [_pull(9, "closed"), _pull(7, "closed", "2026-12-01T10:00:00Z", "b" * 40)],
+                {"state": "merged", "number": 7, "merge_commit": "b" * 40},
+            ),
+        ],
+        ids=["open", "merged", "closed-unmerged", "none", "open-outranks-others", "merged-outranks-closed"],
+    )
+    def test_the_branchs_pull_requests_map_to_one_answer(self, pulls, expected):
+        forge = _Forge()
+        forge.pulls = pulls
+        assert pr_state("/repo", "feat", runner=forge) == {"repo": "acme/widgets", "branch": "feat", **expected}
+
+    def test_the_branch_is_one_encoded_query_value(self):
+        forge = _Forge()
+        pr_state("/repo", "feat/x y&z#1", runner=forge)
+        path = forge.calls[-1][0][2]
+        assert "head=acme%3Afeat%2Fx%20y%26z%231" in path and "state=all" in path
+
+    @pytest.mark.parametrize("failure", [(1, "", "gh: HTTP 502"), (0, "not json", ""), (0, '{"message": "x"}', "")])
+    def test_a_gh_failure_is_a_named_error_never_a_guessed_state(self, failure):
+        forge = _Forge()
+        forge.fail["pulls?"] = failure
+        with pytest.raises(ForgeReadError) as exc:
+            pr_state("/repo", "feat", runner=forge)
+        assert exc.value.code == "gh-failed"
+
+
+def _forge_env(tmp_path, ambient=None):
+    env = _fence(tmp_path)
+    env.update(ambient or {})
+    return env
+
+
+def _store(env, account="a"):
+    write_forge_identity(account, "acme-bot", BOT_TOKEN, env=env)
+
+
+def _rules_args(account="a", repos=("/repo",)):
+    return argparse.Namespace(account=account, repo=list(repos), json=True)
+
+
+def _pr_args(account="a", repo="/repo", branch="feat"):
+    return argparse.Namespace(account=account, repo=repo, branch=branch, json=True)
+
+
+class TestForgeReadsRunAsTheBot:
+    def test_forge_rules_prints_each_repository_independently_with_the_contract_keys(self, tmp_path, capsys):
+        env = _forge_env(tmp_path)
+        _store(env)
+        good, bad = _Forge("acme/good"), _Forge("acme/bad", rules=[PR_RULE])
+
+        def runner(cmd, **kwargs):
+            return (good if kwargs["cwd"] == "/good" else bad)(cmd, **kwargs)
+
+        assert th_cli._cmd_forge_rules(_rules_args(repos=["/good", "/bad"]), env=env, runner=runner) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert list(out) == FORGE["rules_output_keys"]
+        assert all(list(r) == FORGE["rules_repository_keys"] for r in out["repositories"])
+        assert out["repositories"] == [
+            {"repo": "acme/good", "ok": True, "reasons": []},
+            {"repo": "acme/bad", "ok": False, "reasons": ["no-required-checks"]},
+        ]
+
+    def test_pr_state_prints_the_contract_keys(self, tmp_path, capsys):
+        env = _forge_env(tmp_path)
+        _store(env)
+        forge = _Forge()
+        forge.pulls = [_pull(7, "closed", "2026-12-01T10:00:00Z", "c" * 40)]
+        assert th_cli._cmd_pr_state(_pr_args(), env=env, runner=forge) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert list(out) == FORGE["pr_state_output_keys"]
+        assert out["state"] in FORGE["pr_states"] and out["merge_commit"] == "c" * 40
+
+    def test_no_argv_carries_the_token_and_gh_gets_a_private_config_holding_it(self, tmp_path, capsys):
+        env = _forge_env(tmp_path, {"GH_TOKEN": "ambient_operator_token", "GITHUB_TOKEN": "ambient_two"})
+        _store(env)
+        forge = _Forge()
+        seen: list[dict] = []
+
+        def runner(cmd, **kwargs):
+            run_env = kwargs["env"]
+            config = Path(run_env["GH_CONFIG_DIR"])
+            hosts = config / "hosts.yml"
+            seen.append(
+                {
+                    "hosts": hosts.read_text(),
+                    "mode": stat.S_IMODE(hosts.stat().st_mode),
+                    "dir_mode": stat.S_IMODE(config.stat().st_mode),
+                    "env": dict(run_env),
+                    "dir": config,
+                }
+            )
+            return forge(cmd, **kwargs)
+
+        assert th_cli._cmd_forge_rules(_rules_args(), env=env, runner=runner) == 0
+        assert seen and all(BOT_TOKEN in s["hosts"] and "acme-bot" in s["hosts"] for s in seen)
+        assert {s["mode"] for s in seen} == {0o600} and {s["dir_mode"] for s in seen} == {0o700}
+        for cmd, _ in forge.calls:
+            assert BOT_TOKEN not in " ".join(cmd)
+        for s in seen:
+            assert BOT_TOKEN not in "".join(v for k, v in s["env"].items() if k != "GH_CONFIG_DIR")
+            assert not {"GH_TOKEN", "GITHUB_TOKEN"} & set(s["env"])
+        assert not seen[0]["dir"].exists()
+        out = capsys.readouterr()
+        assert BOT_TOKEN not in out.out + out.err
+
+    def test_a_gh_error_that_echoes_the_token_is_scrubbed_from_output_and_stderr(self, tmp_path, capsys):
+        env = _forge_env(tmp_path)
+        _store(env)
+        forge = _Forge()
+        forge.fail["rulesets"] = (1, "", f"gh: bad credentials {BOT_TOKEN}")
+        assert th_cli._cmd_forge_rules(_rules_args(), env=env, runner=forge) == FORGE["error_exit_code"]
+        out = capsys.readouterr()
+        assert BOT_TOKEN not in out.out + out.err
+        error = json.loads(out.out)
+        assert list(error) == FORGE["error_output_keys"] and error["error"] == "gh-failed"
+
+    def test_an_account_with_no_identity_is_its_own_refusal_and_gh_is_never_run(self, tmp_path, capsys):
+        env = _forge_env(tmp_path)
+        forge = _Forge()
+        assert th_cli._cmd_pr_state(_pr_args(), env=env, runner=forge) == FORGE["error_exit_code"]
+        out = capsys.readouterr()
+        assert json.loads(out.out)["error"] == "no-forge-identity"
+        assert "ranger forge-identity set --account a --login" in out.err
+        assert forge.calls == []
+
+    def test_a_repository_the_forge_cannot_resolve_is_the_named_error_for_that_repo(self, tmp_path, capsys):
+        env = _forge_env(tmp_path)
+        _store(env)
+        assert th_cli._cmd_forge_rules(_rules_args(), env=env, runner=_Forge(repo=None)) == 1
+        assert json.loads(capsys.readouterr().out)["error"] == "repository-unresolved"
+
+    # inert-gate: allow seam smoke: argv through the real parser and dispatch
+    def test_the_commands_are_wired_to_the_trailhead_entry_point(self, tmp_path, monkeypatch, capsys):
+        env = _fence(tmp_path)
+        code = _run_cli(monkeypatch, env, ["forge-rules", "--account", "a", "--repo", "/nowhere", "--json"])
+        assert code == FORGE["error_exit_code"]
+        assert json.loads(capsys.readouterr().out)["error"] == "no-forge-identity"
+        code = _run_cli(
+            monkeypatch, env, ["pr-state", "--account", "a", "--repo", "/nowhere", "--branch", "b", "--json"]
+        )
+        assert code == FORGE["error_exit_code"]
+        assert json.loads(capsys.readouterr().out)["error"] == "no-forge-identity"
+
+    # inert-gate: allow code-vs-document check, the fixture is the contract the module constants must match
+    def test_reason_codes_and_pr_states_the_code_emits_are_the_ones_the_fixture_documents(self):
+        import trailhead.vcs.github as gh
+
+        assert set(FORGE["reason_codes"]) == {
+            gh.REASON_NO_PULL_REQUEST_RULE, gh.REASON_NO_REQUIRED_CHECKS,
+            gh.REASON_BOT_CAN_BYPASS, gh.REASON_NO_OWNER_APPROVAL,
+        }
+        assert list(FORGE["pr_states"]) == list(gh.PR_STATES)

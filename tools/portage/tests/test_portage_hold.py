@@ -295,6 +295,54 @@ def test_a_stat_error_on_the_hold_entry_counts_as_held(repo):
         holds._holds_dir().chmod(0o700)
 
 
+def _other_repo_entry_name() -> str:
+    return f"{holds._digest('/not/this/repo')}-{holds._digest('feat')}.json"
+
+
+def _has_any_hold_within(repo, seconds=5):
+    import threading
+
+    answer = []
+    worker = threading.Thread(target=lambda: answer.append(holds.has_any_hold(str(repo))), daemon=True)
+    worker.start()
+    worker.join(seconds)
+    return answer[0] if answer else "blocked"
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink-to-a-regular-file", "directory"])
+def test_a_hold_entry_that_is_not_a_regular_file_counts_as_held_without_being_opened(tmp_path, repo, kind):
+    holds._holds_dir().mkdir(parents=True, exist_ok=True)
+    entry = holds._holds_dir() / _other_repo_entry_name()
+    if kind == "fifo":
+        os.mkfifo(entry)
+    elif kind == "directory":
+        entry.mkdir()
+    else:
+        target = tmp_path / "target.json"
+        target.write_text(json.dumps({"repo": "/somewhere/else", "branch": "feat"}))
+        entry.symlink_to(target)
+    try:
+        assert _has_any_hold_within(repo) is True
+    finally:
+        if kind == "fifo":
+            os.close(os.open(entry, os.O_RDWR | os.O_NONBLOCK))
+
+
+def test_an_oversized_hold_entry_counts_as_held_rather_than_being_read_whole(repo):
+    holds._holds_dir().mkdir(parents=True, exist_ok=True)
+    body = json.dumps({"repo": "/somewhere/else", "branch": "feat"}) + " " * (2 * 1024 * 1024)
+    (holds._holds_dir() / _other_repo_entry_name()).write_text(body)
+    assert holds.has_any_hold(str(repo)) is True
+
+
+def test_a_hold_file_replaced_by_a_symlink_to_a_device_counts_as_held(repo):
+    holds.hold(str(repo), "feat")
+    entry = holds._hold_file(str(repo), "feat")
+    entry.unlink()
+    entry.symlink_to("/dev/zero")
+    assert holds.is_held(str(repo), "feat") is True
+
+
 def test_an_absent_hold_entry_is_not_held(repo):
     holds.hold(str(repo), "feat")
     assert holds.is_held(str(repo), "other") is False
