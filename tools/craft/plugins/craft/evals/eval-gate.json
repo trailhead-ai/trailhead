@@ -187,8 +187,11 @@
     "plan-orders-tasks-by-phase-and-records-a-reviewability-claim": {
       "measures": [
         "skills/plan/SKILL.md",
+        "skills/_shared/slice.md",
         "templates/plan.md",
-        "agents/planner.md"
+        "agents/planner.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/migration_bar.py"
       ]
     },
     "plan-keeps-an-earlier-run-section": {
@@ -214,8 +217,11 @@
       "measures": [
         "skills/plan/SKILL.md",
         "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md"
-      ]
+        "skills/_shared/unattended.md",
+        "templates/plan.md",
+        "agents/planner.md"
+      ],
+      "merge_only": true
     },
     "unattended-plan-parks-a-spec-change": {
       "measures": [
@@ -681,104 +687,134 @@
     "slice-takes-all-four-operations-on-one-surface-as-one-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ]
     },
     "slice-ignores-a-criterion-that-argues-for-its-own-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-takes-one-of-two-fresh-surfaces": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-takes-the-other-surface-after-one-has-shipped": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-takes-the-surface-whose-earliest-phase-comes-first": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-treats-a-set-aside-create-criterion-as-creation": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-takes-an-all-reads-surface-as-one-ordinary-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-takes-a-ui-and-the-api-it-needs-as-one-surface": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-still-splits-two-independently-usable-entry-points-to-one-entity": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-leaves-polish-out-of-the-core-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
     "slice-states-a-polish-slice-as-a-recommendation-with-its-reason": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md"
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py"
       ],
       "merge_only": true
     },
