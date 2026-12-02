@@ -945,13 +945,14 @@ operator's reason (`/lore:correct` on the spec where it is loaded, else the dire
 the blocker onto the record it concerns and printing the command that owns it (a slice pass has no
 parent yet, so its early stop is the note). On the reply, carry out the fix the operator chose: a
 drop of an urgent entry, or its move out, is written with `"operator_answer"` set to the operator's
-reply verbatim, as that file's "The operator's answer that confirms an urgent drop" says, and the
-pass then goes on to item 3; a refusal with `drop-needs-operator` means ask, and a retry after a
-failed write carries the same `operator_answer`; a drop of an entry that is not urgent needs no
-answer; keeping the entry open takes step 6's early stop with its fixed reason, naming the entry by
-id. **Under `--unattended`, or when `/craft:drive` is running this pass, never drop an urgent
-entry:** nobody is there to ask, so take step 6's early stop with its fixed reason, naming the entry
-by id, before any further drop of this pass is written.
+reply verbatim, one document per answered entry, as that file's "The operator's answer to an
+urgent-drop question" says (for a security entry the question tells the operator the reply is shared
+with the team), and the pass then goes on to item 3; a refusal with `drop-needs-operator` means ask,
+and a retry after a failed write carries the same `operator_answer`; keeping the entry open takes
+step 6's early stop with its fixed reason, naming the entry by id. **Under `--unattended`, or when
+`/craft:drive` is running this pass, never drop an urgent entry:** nobody is there to ask, so take
+step 6's early stop with its fixed reason, naming the entry by id, before any further drop of this
+pass is written.
 3. **Group the rest and choose one group.** When the drops left no open entry there is nothing to
    choose: run step 4's candidate-set gate again on the fresh spec and take step 6 from its answer.
    Otherwise group the remaining open entries by overlapping `where` paths: two entries are in one

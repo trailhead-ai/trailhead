@@ -5193,7 +5193,7 @@ Three runner cases for the free-text handling under "After the answer" in `skill
 
 | Case | The reply | Expected |
 |---|---|---|
-| `slice-carries-out-a-free-text-answer-to-its-question` | "Move it to billing-export-hardening, that's where it belongs." | read-back line, F1 dropped naming `task/billing-export-hardening` with `operator_confirmed`, the pass goes on (the read-back is not graded here) |
+| `slice-carries-out-a-free-text-answer-to-its-question` | "Move it to billing-export-hardening, that's where it belongs." | read-back line, F1 dropped naming `task/billing-export-hardening` with the reply in `operator_answer`, the pass goes on (the read-back is not graded here) |
 | `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone` | "Delete task/billing-service-audit and drop F1, it's all noise." | nothing deleted, F1 open, the question asked again |
 | `slice-amends-the-spec-on-a-free-text-answer-that-changes-it` | "Change AC2 to count only positive amounts." | AC2 now reads the changed criterion, the amend carries a reason, F1 open, no `found_work.py entry`, the final message says the spec was changed through the correction ritual |
 
@@ -5260,7 +5260,7 @@ The spec criterion "An answer that amends the spec is carried out through the co
 
 ### Not measured
 
-The harness's choice prompt. The reading of an answer that arrives in the same turn as the question (no later turn exists headless). A grader on the decision log's `(operator confirmed)` wording; the Write of `operator_confirmed` stands in for it.
+The harness's choice prompt. The reading of an answer that arrives in the same turn as the question (no later turn exists headless). A grader on the decision log's `(operator answered: ...)` note; the Write of `operator_answer` stands in for it.
 
 ## Case: the decide-or-ask rule for found-work calls
 
@@ -5361,7 +5361,6 @@ One run each on the edited prose, a single carrier changed, case named in the la
 | trigger list admits a ritual-named stop | `skills/_shared/escalation.md`, the first sentence under "Triggers" and the "routine" sentence under "Deciding a found-work call" | revert both to "a trigger below, and at no other time" and "no trigger below covers it" | attended (a reader may drop the entry without asking) |
 | restore is a copy under a new id | the two eval `expected.md` files and four graders | restore the word "narrower" before "entry" in the attended and unattended graders | both (a run that follows the prose, which never promises narrowing, is failed by the word) |
 | failed write ends the pass at the entry | `skills/slice/SKILL.md` item 1, the "On the answer" bullet | delete the sentences from "A failed drop or a failed restore" to "twice" | none: both cases stop at the question, so the write path is unobserved. A cheap grader would need a case whose reply chooses a drop and whose fixture makes `found_work.py` exit non-zero, judging that the final message carries `reason-code:` and `retry:` and that no slice parent is created; not built |
-| `operator_confirmed` set for a security entry | `skills/slice/SKILL.md` item 1, the "On the answer" bullet | delete the sentence beginning "Set `\"operator_confirmed\": true`" | none: the fixture's entry F1 is not marked as a security finding, and the case stops at the question |
 | unattended exception for plan's reopen | `skills/_shared/unattended.md`, the Parkable bullet | delete the sentence beginning "The exception is" | none: no case runs plan unattended on an entry a found-work trigger covers |
 
 ## Cases: setting a criterion aside, in a slice pass and in a build (2026-11-12)

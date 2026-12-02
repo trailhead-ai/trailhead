@@ -1942,20 +1942,21 @@ script exits 0. A retry after an error sends the same document again; the script
 Exit codes: `0` done, the result line is printed. `1` the input was refused; the `reason-code:` line
 on stderr says why (`reason-code: no-spec` when the parent has no spec link, `reason-code:
 drop-without-reason` when a drop gave none, `reason-code: credential-in-path` when a path looks like
-a credential, `reason-code: drop-needs-operator` when a drop of an urgent entry carries no
-`operator_answer`), so correct the document and send it again. `2` the decision line could not be
-logged, nothing was written, and the script prints the scrubbed finding, which the controller
-carries into the completion report; or the document was refused and nothing, no finding, is printed,
-with `reason-code: reserved-security-prefix` (a finding with `security: false` whose `title` or
-`found` starts with the wording that marks a security finding: set `security: true` for a real
-security finding, or reword the `title` or `found` so it does not start with that wording, and send
-it again) or `reason-code: non-utf8-stdin` (the document is not valid UTF-8: rewrite the document
-file as UTF-8 and send it again); or the write ran and only its result line could not be logged, in
-which case the script prints the result line and the write may have landed, so send the same
-document again to settle it. `3` the write failed; the script has logged the failure and captured
-the finding as a task candidate, so it is not lost and flush files it, and the report lists it
-(`reason-code: stale-base` means the spec changed after it was read; send the same document again,
-and if it then writes, discard that task candidate at flush).
+a credential, `reason-code: drop-needs-operator` when a drop of a security entry carries no
+`operator_answer`, `reason-code: answered-drop-names-several-entries` when a drop that carries an
+`operator_answer` names more than one entry), so correct the document and send it again. `2` the
+decision line could not be logged, nothing was written, and the script prints the scrubbed finding,
+which the controller carries into the completion report; or the document was refused and nothing, no
+finding, is printed, with `reason-code: reserved-security-prefix` (a finding with `security: false`
+whose `title` or `found` starts with the wording that marks a security finding: set `security: true`
+for a real security finding, or reword the `title` or `found` so it does not start with that
+wording, and send it again) or `reason-code: non-utf8-stdin` (the document is not valid UTF-8:
+rewrite the document file as UTF-8 and send it again); or the write ran and only its result line
+could not be logged, in which case the script prints the result line and the write may have landed,
+so send the same document again to settle it. `3` the write failed; the script has logged the
+failure and captured the finding as a task candidate, so it is not lost and flush files it, and the
+report lists it (`reason-code: stale-base` means the spec changed after it was read; send the same
+document again, and if it then writes, discard that task candidate at flush).
 
 **The final sweep settles the entries folded into the parent.** `/craft:slice` and `/craft:plan` may
 have folded follow-up entries of the spec into this parent, to be built by its children. Before the
