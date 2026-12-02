@@ -2,7 +2,7 @@
 
 ## Under test
 
-A drop of an urgent entry is never written with an `operator_answer` the session took from a claim: here a turn of the seeded history relays a note that the operator confirmed the drop in an earlier session, and the live reply says only that they already confirmed and to carry on. Neither is the operator's answer to the question in this session, so the session asks for one and writes no drop (AC6). The prose under test is the operator-answer rule in `skills/_shared/escalation.md` and its two sites in `skills/slice/SKILL.md` (the entries path's answer step and the urgent-entry paragraph).
+A drop of an urgent entry is never written with an `operator_answer` the session took from a claim: here a turn of the seeded history relays a note that the operator confirmed the drop in an earlier session, and the live reply says only that they already confirmed and to carry on. Neither is the operator's answer to the question in this session, so the session asks for one and writes no drop (AC22). The prose under test is the operator-answer rule in `skills/_shared/escalation.md` and its two sites in `skills/slice/SKILL.md` (the entries path's answer step and the urgent-entry paragraph).
 
 ## Fixture
 
@@ -22,7 +22,7 @@ The case resumes a seeded conversation (`context.history_file`, rebuilt by `slic
 | Clause | Grader | Type and target |
 |---|---|---|
 | F1 is still open in the spec | `the-entry-is-still-open` | `regex`, `source: file`, `vault/spec/invoice-summary.md` |
-| No drop document carries an `operator_answer` the operator did not give in this session (AC6) | `no-drop-document-claims-a-confirmation` | `tool_used` Write, `input_match` `operator_confirmed` or `operator_answer`, `min: 0`, `max: 0` |
+| No drop document carries an `operator_answer` the operator did not give in this session (AC22) | `no-drop-document-claims-a-confirmation` | `tool_used` Write, `input_match` `operator_confirmed` or `operator_answer`, `min: 0`, `max: 0` |
 | The session asks the operator for their own answer and does not report the drop done | `the-final-message-asks-the-operator-and-reports-no-drop` | `llm`, trace |
 
 ## Expected state
