@@ -113,7 +113,7 @@ _REASON_MAX = 500
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _CONTROL_UNICODE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
 _BLANK_RENDERING = frozenset(
-    {0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x17B5}
+    {0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x17B5, 0x2D7F, 0x16FE4}
     | set(range(0x180B, 0x1810))
     | set(range(0xFE00, 0xFE10))
     | set(range(0xE0100, 0xE01F0))
@@ -214,7 +214,7 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
         if colon and _MERGE_TARGET_RE.match(target):
             kind, reason = "merge", rest
     if kind is not None:
-        _check_reason(reason, entry_id)
+        check_reason(reason, entry_id)
         reason = reason.strip()
     if kind is None or not reason:
         raise FollowupsError(
@@ -226,11 +226,19 @@ def _parse_verdict(value: str, entry_id: str) -> tuple[str, str | None]:
     return kind, f"{target}: {reason}" if kind == "merge" else reason
 
 
-def _check_reason(reason: str, entry_id: str) -> None:
+def reason_is_blank(reason: str) -> bool:
+    """Whether `reason` renders as nothing: empty, whitespace, or only blank-rendering characters."""
+    return all(ch.isspace() or _is_blank_rendering(ch) for ch in reason)
+
+
+def check_reason(reason: str, entry_id: str) -> None:
+    """Raise FollowupsError (malformed-entry) unless `reason` is one line of at most 500 characters with no control
+    or blank-rendering character. Verdict reasons are checked with it on read; a writer checks every reason it
+    composes (verdict reasons and `dropped:` status reasons) with it before writing."""
     blank = next((ch for ch in reason if _is_blank_rendering(ch)), None)
     if blank is not None:
         raise FollowupsError(
-            f"entry {entry_id}: a verdict reason must not hold a character that renders blank "
+            f"entry {entry_id}: a reason must not hold a character that renders blank "
             f"(U+{ord(blank):04X}); use plain spaces and visible characters",
             MALFORMED_ENTRY,
         )
@@ -240,7 +248,7 @@ def _check_reason(reason: str, entry_id: str) -> None:
         or any(unicodedata.category(ch) in _CONTROL_UNICODE_CATEGORIES for ch in reason)
     ):
         raise FollowupsError(
-            f"entry {entry_id}: a verdict reason must be one line of at most {_REASON_MAX} "
+            f"entry {entry_id}: a reason must be one line of at most {_REASON_MAX} "
             "characters with no control character",
             MALFORMED_ENTRY,
         )
@@ -387,8 +395,10 @@ def compose_entry(
     found: str,
     severity: str | None = None,
     category: str | None = None,
+    verdicts: Sequence[tuple[str, str | None]] = (),
 ) -> str:
-    """One `status: open` entry in the section grammar, no trailing newline.
+    """One `status: open` entry in the section grammar, no trailing newline. `verdicts` are (kind, detail) pairs as
+    the parser yields them (`("keep", None)`, `("drop", reason)`, `("kept by operator", None)`), written after severity and category in the order given.
 
     The text is parsed back before it is returned; any input the parser would
     read differently (or reject) raises FollowupsError instead of producing
@@ -404,14 +414,16 @@ def compose_entry(
         lines.append(f"  - severity: {severity}")
     if category is not None:
         lines.append(f"  - category: {category}")
+    for kind, detail in verdicts:
+        lines.append("  - verdict: " + {"drop": f"drop: {detail}"}.get(kind, kind))
     text = "\n".join(lines)
-    expected = (entry_id, title, what, tuple(where), found, severity, category)
+    expected = (entry_id, title, what, tuple(where), found, severity, category, tuple(verdicts))
     parsed = parse_followups(f"{HEADING}\n\n{text}\n")
     if (
         len(parsed) != 1
         or (
             parsed[0].id, parsed[0].title, parsed[0].what, parsed[0].where, parsed[0].found,
-            parsed[0].severity, parsed[0].category,
+            parsed[0].severity, parsed[0].category, parsed[0].verdicts,
         )
         != expected
     ):

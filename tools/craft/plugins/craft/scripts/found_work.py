@@ -1335,6 +1335,12 @@ def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -
         raise Refusal(
             f"{entry.id} is a security finding; dropping it needs the operator's confirmation", "drop-needs-operator"
         )
+    if followups.reason_is_blank(move.reason):
+        raise Refusal("a dropped decision needs a reason", "drop-without-reason")
+    try:
+        followups.check_reason(move.reason, entry.id)
+    except followups.FollowupsError as exc:
+        raise Refusal(str(exc), exc.reason_code)
     if move.reason.startswith(NOWHERE_PREFIX):
         return
     named = list(dict.fromkeys(_NAMED_TASK_RE.findall(move.reason)))

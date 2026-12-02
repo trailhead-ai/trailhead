@@ -230,7 +230,7 @@ def test_a_verdict_reason_with_a_control_character_is_malformed_entry(reason):
 
 @pytest.mark.parametrize(
     "codepoint",
-    [0xA0, 0x2007, 0x202F, 0x3000, 0x34F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x180E, 0xFE0F, 0xE0100],
+    [0xA0, 0x2007, 0x202F, 0x3000, 0x34F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x180E, 0xFE0F, 0xE0100, 0x2D7F, 0x16FE4],
 )
 def test_a_verdict_reason_with_a_blank_rendering_character_is_malformed_entry_naming_its_code_point(codepoint):
     named = f"U+{codepoint:04X}"
@@ -377,22 +377,30 @@ def test_excise_section_without_section_only_trims_trailing_whitespace():
 
 
 @pytest.mark.parametrize(
-    "entry_id,title,what,where,found,severity,category",
+    "entry_id,title,what,where,found,severity,category,verdicts",
     [
-        ("F1", "Short title", "something is wrong", ("a/b.py",), "during review", None, None),
-        ("F12", "Pipe | in title", "a | b", ("x.py", "dir/y.py", "z/w.md"), "while building task/x", None, None),
-        ("F3", "Tabs\tand `ticks`", "uses `code` here", ("p.py",), "found: with colon", None, None),
-        ("F4", "Rated", "w", ("a.py",), "f", "medium", "injection"),
-        ("F5", "Severity only", "w", ("a.py",), "f", "informational", None),
-        ("F6", "Category only", "w", ("a.py",), "f", None, "data exposure"),
+        ("F1", "Short title", "something is wrong", ("a/b.py",), "during review", None, None, ()),
+        ("F12", "Pipe | in title", "a | b", ("x.py", "dir/y.py", "z/w.md"), "while building task/x", None, None, ()),
+        ("F3", "Tabs\tand `ticks`", "uses `code` here", ("p.py",), "found: with colon", None, None, ()),
+        ("F4", "Rated", "w", ("a.py",), "f", "medium", "injection", ()),
+        ("F5", "Severity only", "w", ("a.py",), "f", "informational", None, ()),
+        ("F6", "Category only", "w", ("a.py",), "f", None, "data exposure", ()),
+        ("F7", "Kept", "w", ("a.py",), "f", None, None, (("keep", None),)),
+        ("F8", "Dropped", "w", ("a.py",), "f", None, None, (("drop", "see note: café ready"),)),
+        ("F10", "Operator kept", "w", ("a.py",), "f", "low", "other", (("drop", "weak"), ("kept by operator", None))),
+        ("F11", "Restored", "w", ("a.py",), "f", None, None, (("restored by operator", None),)),
     ],
 )
-def test_compose_entry_round_trips_every_field(entry_id, title, what, where, found, severity, category):
-    text = followups.compose_entry(entry_id, title, what, where, found, severity=severity, category=category)
+def test_compose_entry_round_trips_every_field(entry_id, title, what, where, found, severity, category, verdicts):
+    text = followups.compose_entry(
+        entry_id, title, what, where, found, severity=severity, category=category, verdicts=verdicts
+    )
     [e] = followups.parse_followups(f"## Follow-ups\n\n{text}\n")
     assert (e.id, e.title, e.status_kind, e.status_detail) == (entry_id, title, "open", None)
     assert (e.what, e.where, e.found, e.from_) == (what, tuple(where), found, None)
     assert (e.severity, e.category) == (severity, category)
+    assert e.verdicts == tuple(verdicts)
+    assert e.governing_verdict == (verdicts[-1] if verdicts else None)
     assert ("  - severity:" in text) == (severity is not None) and ("  - category:" in text) == (category is not None)
 
 
@@ -409,13 +417,32 @@ def test_compose_entry_round_trips_every_field(entry_id, title, what, where, fou
         ("title", " leading"),
         ("severity", "urgent"),
         ("category", "memory"),
+        ("verdicts", (("drop", "bad\x07bell"),)),
+        ("verdicts", (("drop", "line one\nline two"),)),
+        ("verdicts", (("drop", "blank\u3164here"),)),
+        ("verdicts", (("drop", "filler\u2d7fhere"),)),
+        ("verdicts", (("drop", "filler\U00016fe4here"),)),
+        ("verdicts", (("drop", "\u3164"),)),
+        ("verdicts", (("drop", "r" * 501),)),
+        ("verdicts", (("drop", " leading space"),)),
+        ("verdicts", (("shrug", None),)),
     ],
 )
 def test_compose_entry_refuses_input_the_parser_would_misread(field, value):
     args = dict(entry_id="F1", title="t", what="w", where=("a.py",), found="f")
     args[field] = value
-    with pytest.raises(followups.FollowupsError):
+    with pytest.raises(followups.FollowupsError) as ei:
         followups.compose_entry(**args)
+    if field == "verdicts":
+        assert ei.value.reason_code == "malformed-entry"
+
+
+@pytest.mark.parametrize("reason", ["ok\u3164", "plain\u2d7f"])
+def test_an_existing_dropped_status_reason_the_write_check_would_refuse_still_parses(reason):
+    with pytest.raises(followups.FollowupsError):
+        followups.check_reason(reason, "F1")
+    [e] = followups.parse_followups(doc(entry(status=f"dropped: {reason}")))
+    assert (e.status_kind, e.status_detail) == ("dropped", reason)
 
 
 def _composed(id_="F2"):

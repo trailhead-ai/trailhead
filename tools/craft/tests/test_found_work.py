@@ -2776,6 +2776,36 @@ def test_drop_without_a_reason_is_refused_reason_required(capsys, reason, tmp_pa
     assert entries(lore) == [] and update_calls(lore) == []
 
 
+@pytest.mark.parametrize("reason", ["\u3164", "\u2800", "\u3164 \u2800", "\u2d7f\U00016fe4"])
+def test_drop_whose_reason_is_only_blank_rendering_characters_is_refused_drop_without_reason_and_spec_unchanged(
+    capsys, reason, tmp_path,
+):
+    lore = drop_lore(tmp_path)
+    code, out, err = run_entry(transition("drop", reason=reason), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "drop-without-reason"
+    assert entries(lore) == [] and update_calls(lore) == []
+
+
+@pytest.mark.parametrize("reason", ["nowhere: blank\u3164inside", "nowhere: " + "ab " * 200])
+def test_drop_whose_reason_a_parser_check_would_refuse_is_refused_malformed_entry_and_spec_unchanged(
+    capsys, reason, tmp_path,
+):
+    lore = drop_lore(tmp_path, statuses={})
+    code, out, err = run_entry(transition("drop", reason=reason), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "malformed-entry"
+    assert entries(lore) == [] and update_calls(lore) == []
+
+
+def test_drop_whose_reason_has_ordinary_text_and_accented_letters_is_written(capsys, tmp_path):
+    reason = "nowhere: café déjà vu is obsolete"
+    lore = drop_lore(tmp_path, statuses={})
+    code, _, err = run_entry(transition("drop", reason=reason), lore, capsys)
+    assert code == 0, err
+    assert statuses(spec_now(lore))["F1"] == ("dropped", reason)
+
+
 @pytest.mark.parametrize("prior", ["folded into task/OTHER", "done by task/p", "dropped: moved to task/else"])
 def test_drop_of_an_entry_in_another_state_is_refused_with_the_wrong_status_code(capsys, prior, tmp_path):
     lore = drop_lore(tmp_path, prior)
