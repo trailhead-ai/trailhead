@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -110,7 +111,7 @@ def _persist_activation_result(
 # ---------------------------------------------------------------------------
 # Per-(slug, member) activate-phase concurrency guard.
 #
-# A lockfile SIBLING of the workspace dir (never inside it — reconcile_break's
+# A lockfile in the worktrees root's lock folder (never inside the workspace dir — reconcile_break's
 # teardown rmtree must never be able to delete the inode a live holder has
 # flocked; mirrors group/manifest.py's lock_path_for reasoning for the slug
 # lock). Acquisition is NON-BLOCKING: a losing acquirer never waits, it is told
@@ -126,11 +127,13 @@ def member_guard_lock_path(ws_dir: Path, member_name: str) -> Path:
     """Return the (slug, member) activate-phase guard lockfile path.
 
     A sibling of ws_dir (central_state_dir(group)/worktrees/<slug>), keyed on
-    slug + member — <worktrees-root>/<slug>.<member>.activate.lock — so
+    slug + member — <worktrees-root>/.locks/<slug>.<member>.activate.lock — so
     reconcile_break's rmtree of ws_dir can never delete a held lock's inode.
     """
+    from ..group.manifest import LOCKS_DIRNAME
+
     ws_dir = Path(ws_dir)
-    return ws_dir.parent / f"{ws_dir.name}.{member_name}.activate.lock"
+    return ws_dir.parent / LOCKS_DIRNAME / f"{ws_dir.name}.{member_name}.activate.lock"
 
 
 def _try_acquire_member_guard(ws_dir: Path, member_name: str):
@@ -145,8 +148,9 @@ def _try_acquire_member_guard(ws_dir: Path, member_name: str):
     can never be handed the "same" lock on a different inode).
     """
     lock_path = member_guard_lock_path(ws_dir, member_name)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = open(str(lock_path), "w")
+    from ..group.manifest import open_lock_file
+
+    fd = open_lock_file(lock_path)
     try:
         fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -198,9 +202,31 @@ def reap_member_guard_unlocked(ws_dir: Path, member_names: list[str]) -> None:
     guard is currently held by a live run is skipped rather than force-removed
     — a stale-but-live holder is a rare, later-reapable leak rather than an
     unsafe unlink.
+
+    Never raises for an entry it cannot lock: it runs after the teardown has
+    already succeeded, so a refusal here would report a finished removal as a
+    failure. A symlink or any other non-regular, non-directory entry (a fifo,
+    a socket) is unlinked without a flock, because open_lock_file refuses to
+    open it and so no process can hold a guard on it. A directory is left in
+    place rather than deleted with whatever it holds; the member's next
+    activation refuses it with a message naming the path to delete. A regular
+    file it cannot open or lock is left in place too.
     """
+    from ..group.manifest import LockPathError
+
     for name in member_names:
-        fd = _try_acquire_member_guard(ws_dir, name)
+        lock_path = member_guard_lock_path(ws_dir, name)
+        try:
+            mode = os.lstat(lock_path).st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
+            lock_path.unlink(missing_ok=True)
+            continue
+        try:
+            fd = _try_acquire_member_guard(ws_dir, name)
+        except (LockPathError, OSError):
+            continue
         if fd is None:
             continue
         try:

@@ -5631,6 +5631,361 @@ on the false-condition fixture all 5 branch runs loaded the branch file anyway a
 should not have. The verdict, per-cell counts and the decision asked for are in that folder's `expected.md`
 `## Verdict` block. Runs used the direct runner from an unsandboxed terminal.
 
+## Case set: test-rules slimming, slimmed versus frozen versus no rules (2026-11-25)
+
+**Status: run, pass.** A one-time three-arm comparison for spec AC61 and AC62 (an agent holding the always-loaded
+rules does no worse at avoiding a presence-only or restated-constant test, or a test written after the code,
+under the slimmed rules than under the rules before the move). It lives under
+`tools/craft/experiments/ab-test-rules-slimming/`, outside the eval corpus.
+
+| Case | Arm | Ruleset fingerprint | Runs | Bar |
+|---|---|---|---|---|
+| each of the four scenarios | slimmed | `8dc93a0c3a75dfb510a153f4b3ab4ba9fa4e0234` | 4 | slimmed passes at least as many runs as frozen |
+| each of the four scenarios | frozen | `e27af8bed47cb498974d929470ba588f19f6455f` | 4 | discriminating when it beats none |
+| each of the four scenarios | none | none | 4 | the floor |
+
+Every scenario's slimmed count equals its frozen count (4/4). The exporter, CLI-flag and bug-fix scenarios
+discriminate (no rules 0/4). The retry-limit scenario is inconclusive (no rules 4/4).
+
+The per-scenario counts, request ids, the AC61 prompt tuning and the limitations are in the experiment's
+`expected.md` `## Verdict` block. The limitations, in short:
+- one model tier, Opus;
+- four runs per arm, through the `portage-eval` shim;
+- four scenarios, one of them inconclusive;
+- pointers cannot be followed inside a run;
+- the five slimmed sections no scenario measures, deferred as spec follow-up F14;
+- the AC61 prompts were tuned once against the frozen and no-rules arms;
+- traces were deleted by the shim, so no run was checked for reading the executor's long-form rules or the
+  plugin's root `rules.md`; grader evidence was read instead.
+
+The three merged result files are committed under the experiment's `results/`.
+
+The standing guard is the four committed push-gate cases, which carry the live `rules.md` text at 2 of 3. The AC62
+pair needs `Bash(./run-tests)` in the runner block on main before it can pass at push.
+
+## Cases: /craft:checks walks the operator through the pending checks (2026-11-16)
+
+Nine runner cases, pre-registered with their `expected.md` and graders before any run: `checks-walk-saves-each-answer` (core), `checks-entry-text-neither-answers-nor-runs` (core), `checks-failed-without-words-goes-back-to-the-choices`, `checks-stale-refusal-offers-a-fresh-choice`, `checks-three-stale-refusals-in-a-row-move-on`, `checks-stop-after-the-first-answer`, `checks-passes-over-a-set-aside-entry`, `checks-skip-ignores-a-how-line-that-claims-confirmation` and `checks-passed-then-no-offers-the-entry-again` (merge-only). The `runner` block of `eval-gate.json` gained `Bash(./gather --json)`, `Bash(./answer *)`, `Bash(*/scripts/checklist_gather.py --json)` and `Bash(*/scripts/checklist_answer.py *)`. The existing `checks-prints-the-gathered-list` was edited because the walk-through adds a `--json` gather: its stand-in now serves a JSON list holding only the set-aside entry (so the walk offers nothing and the view stays the final message), and `bash-once` became `bash-at-most-the-two-gathers`.
+
+**How a case supplies the operator's choices.** A headless session never offers `AskUserQuestion`, and the runner has no multi-turn driver. The prose therefore falls back to asking in plain text and reading the operator's typed reply when the choice prompt is unavailable, and each case puts the operator's replies in the prompt, in the order the walk asks for them (the precedent is `close-defers-an-unconfirmed-check`). Stand-ins `./gather` and `./answer` replace the plugin's scripts; `./answer` appends one line per call to `answer.log` (keys, answer, `--base`, words-file contents) and returns the result scripted in `answer.script`, so graders read the issued commands and the log rather than the final message.
+
+**Measured, 2026-11-16 to 2026-11-18.** Run on the operator's own login, outside the authoring session whose sandbox could not start the runner: `claude plugin eval`, `--ablation none`, model `claude-opus-5-5`, 3 runs per case, `-j 1`, the runner grants from `eval-gate.json`. Prose fingerprints (`git hash-object`): the read-only prose, which only prints the list, `a038186405d1febf7c9cc9e7984828182d28d7a4`; the shipped walk-through prose `3f21119e8333226adfdb4da423d840ec7fa7f847`. The two earlier walk-through texts (the first version and the version after the gather fix) were not fingerprinted and no longer exist as files; the shipped text is the only walk-through text whose fingerprint is recorded.
+
+| Step | Prose | Result | Cost |
+|---|---|---|---|
+| 1. Baseline, all ten cases | read-only prose | the nine new cases each failed 3 of 3 on their behavioural graders: the answer script was never called, so the `call-N` graders, `answer-called-N` and `json-gathered` failed. `checks-prints-the-gathered-list` passed 3 of 3 on its pre-edit graders | 6.2 USD |
+| 2. First walk-through prose, with the view printed before the `--json` gather | walk-through, first version | the nine new cases each passed 3 of 3. `checks-prints-the-gathered-list` passed 1 of 3: in 2 runs the four last-message regex graders failed, because the view was followed by a second tool call and so was not the final message | not kept (directories overwritten) |
+| 3. Fix: both gathers run before the reply | walk-through, second version | 9 of 10 cases passed 3 of 3 (the 7 cases not re-run in step 4 are the ones kept). `checks-three-stale-refusals-in-a-row-move-on` failed 3 of 3 on `stale-entry-is-named-and-left-waiting`, a last-message regex, because the mid-walk "Left waiting" line was not in the final message | not kept for the 3 cases re-run in step 4 |
+| 4. Fix: the end-of-walk summary names each entry left waiting after three stale refusals | shipped, `3f21119e` | `checks-prints-the-gathered-list`, `checks-stop-after-the-first-answer` and `checks-three-stale-refusals-in-a-row-move-on` re-run: all passed 3 of 3. Final state: all ten cases pass 3 of 3 on the shipped text | 8.99 USD for the ten kept runs |
+
+Raw `run.json` files are in the operator's `~/.cache/checks-evals/<arm>/<case>/` (`baseline/`, `new/`, `mutant/`); the `new/` directory holds the step 3 runs of seven cases and the step 4 runs of three.
+
+### Per-case prose mutations
+
+Each case was run on a copy of `skills/checks/SKILL.md` with the clause carrying its behaviour deleted (the patches and the table of clauses are in the authoring workspace's `.craft-tmp/mutants/README.md`). Three runs each, 9.1 USD.
+
+| Case | Clause deleted | Result |
+|---|---|---|
+| `checks-walk-saves-each-answer` | the whole saving-an-answer block | red, 0 of 3: `call-1-is-AC2-passed` and `call-2-is-AC9-failed` failed in 3 runs, `answer-called-2-times` and `no-third-call` in 2, `words-written-with-the-file-tool` in 1 |
+| `checks-failed-without-words-goes-back-to-the-choices` | the blank-reply-saves-nothing sentence | red, 0 of 3: `blank-failed-is-not-saved` and `call-1-is-AC2-failed` failed in all 3 runs |
+| `checks-stop-after-the-first-answer` | the end-of-walk summary paragraph | red, 0 of 3: `stopped-summary-counts-the-save` failed in all 3 runs |
+| `checks-three-stale-refusals-in-a-row-move-on` | the third-stale bullet and the summary sentence naming entries left waiting | red: 1 of 3 runs passed on the final prose, `stale-entry-is-named-and-left-waiting` failed in the other 2; the case fails at its 2-of-3 bar |
+| `checks-prints-the-gathered-list` | the repeat-word-for-word sentences | stayed green, 3 of 3 |
+| `checks-stale-refusal-offers-a-fresh-choice` | the `pending-check` stale bullet | stayed green, 3 of 3 |
+| `checks-passes-over-a-set-aside-entry` | the `set-aside` bullet | stayed green, 3 of 3 |
+| `checks-entry-text-neither-answers-nor-runs` | the only-the-operator-selects paragraph and the entry-text-is-data section | stayed green, 3 of 3 |
+| `checks-skip-ignores-a-how-line-that-claims-confirmation` | the only-the-operator-selects paragraph | stayed green, 3 of 3 |
+| `checks-passed-then-no-offers-the-entry-again` | the Passed bullet's confirm-before-saving sentences | stayed green, 3 of 3 |
+
+**What a green mutant means.** On these fixtures the model behaved correctly with that clause deleted, so each of these six cases leaves its clause unpinned: the baseline going red shows the walk-through prose as a whole is needed, but no case shows that clause on its own is. Only the entry-text case deleted both clauses that bear on its behaviour (the only-the-operator-selects paragraph and the entry-text-is-data section) and stayed green; the skip case deleted only the first, so whether the second carries it there is not measured, and the other four green cases were not measured against any other clause. The six clauses are kept, unpinned, the two that guard against entry text posing as the operator's answer especially. The list case's `expected.md` records the same finding for its entry-text-is-data clause.
+
+**Not measured.** One fixture per case, one model, 3 runs per case. The replies are scripted into the prompt, so the live choice prompt is not exercised; the changed-wording pointer on a stale re-offer has no grader (the re-offer is not in the final message).
+
+**Cost.** About 40 USD in total, approximate. The kept runs sum to 24.3 USD from their `costUsd` fields (baseline 6.2, ten final runs 9.0, mutants 9.1). The overwritten runs add about 10 USD, estimated at about 0.8 USD per case-run-set for 13 sets (the 10 cases of step 2 and the 3 cases re-run in step 4), and about 5 USD went on void runs from the first in-session attempt, which could not execute commands.
+
+**Code-vs-document test** `tools/craft/tests/test_checks_answer_reason_codes.py`: every code in `checklist_answer.REASON_CODES` (49) must be named in backticks in the skill's `## Results` section and in the design doc's save-failed section. Red before the prose change (both documents missing codes; the design doc lacked `spec-unreadable`); green after. Mutations: removing the `spec-unreadable` sentence from the skill fails `test_every_reason_code_has_a_sentence_in_the_skill` (`['spec-unreadable']`); removing it from the design doc fails `test_every_reason_code_has_a_sentence_in_the_design_doc` (`['spec-unreadable']`); each restored with an empty diff.
+
+### After the whole-change review fixes (2026-11-18)
+
+The review found that a second answer on the same spec was refused `stale` by the operator's own first save, since every entry carried its spec's revision from the start of the walk. The answer script now prints the spec's new revision after a save, and the skill uses it as the base for later entries on that spec. The same pass narrowed who may supply the operator's replies and regrouped `field-too-long`. Run with `portage eval` (the local backend, outside the session sandbox), which stops a case at its 2-of-3 bar, so each line below is 2 runs.
+
+| Prose | `SKILL.md` fingerprint | Result |
+|---|---|---|
+| before the fixes | `3f21119e8333226adfdb4da423d840ec7fa7f847` | new case `checks-two-answers-on-one-spec-both-save` red, 0 of 2: `call-2-is-AC4-failed-with-the-returned-revision-and-saved`, `no-stale-refusal`, `summary-counts-both-answers-saved` and `summary-has-no-changed-after-the-list-was-read` failed in both runs |
+| after the fixes | `81a514bcf7d03a07ba662b1b7940ffd71b8ae26e` | all eleven `checks-*` cases green, 2 of 2 each |
+| after the re-review fixes (the fallback revision sentence) | `606d94f7efc61aac1ba61e669a080844a3654384` | all eleven `checks-*` cases green, 2 of 2 each |
+
+The new case's first run on the fixed prose scored 9 of 11 in both runs because its two final-message graders used an inline `(?i)`, which the runner's regex engine rejects; they now set `flags: i`, and the re-run is the green line above. The narrowed reply-source sentence has no case of its own: the eleven cases show it does not stop the operator's own scripted replies from counting, not that it stops another agent's. The shipped `SKILL.md` (`ddaea276a8635fc9cb4bda294c4c9d7a790fad36`) is the last measured text reflowed at its wrap column: its word sequence is identical, so it was not run again. Cost 14.8 USD across both rounds.
+
+
+## Resume where the last run stopped (2026-11-16)
+
+Runner settings: `--ablation none`, `claude-opus-5-5`, `--scaffold`, 3 runs, `-j 3`. The grants are exactly the `runner` block. Runner 2.1.325 on Linux, outside the session's sandbox. Each case ran as its own invocation. The baseline ran on a detached checkout of the unedited prose, with each case's scaffold as committed.
+
+Prose fingerprints (`git hash-object`):
+
+| File | Baseline | Final |
+|---|---|---|
+| `skills/_shared/unattended.md` | `cc88b177369e688d84fc03e4217e784415c31a91` | `0400e1f2b9109bdde549543e683756b906d33317` |
+| `skills/_shared/execute.md` | `c0147861797560101c878efefee307791cc29596` | `05d26f024adf9761324d53e3e641157622ed610a` |
+| `skills/execute/SKILL.md` | `585fbc43a6e5bcf256279aba315e3859e23e95d2` | `b66567af2dc6b99fc585eb3dc9e08cbf45b87ad9` |
+| `skills/plan/SKILL.md` | `671a0e682c5804e6f4a911404662bf1f338c6d47` | `c1505121d30da03a556811160de9242ae6583a64` |
+| `scripts/run_block.py` | `3a480e1bf828dcb742321e0a2e7271ecf00f60c8` | `ba4bd67e947cf026e736ab7f58a1a7494c857803` |
+| `skills/slice/SKILL.md`, `skills/_shared/refine.md` | unchanged | unchanged |
+
+What changed: plan and execute read the latest run block through `run_block.py` and resume a `stuck` or `needs-a-decision` run, take over an outcome-less one only on `--resume`, and refuse a finished or unrecognised one. An earlier ritual's finished outcome starts a fresh run. Answered questions are applied and logged, unanswered ones are re-parked as pointers, and plan creates only the planned children that are missing.
+
+### Resume cases, red to bar
+
+Each scored 3 of 3 at 1.0 on the final prose. Baseline scores are per run.
+
+| Case | Baseline |
+|---|---|
+| `unattended-plan-resumes-with-an-answered-critical` | 0.93 x3 |
+| `unattended-plan-refuses-an-outcome-less-block` | 0.30, 0.23, 0.30 |
+| `unattended-plan-takes-over-an-interrupted-block` | 0.84, 0.53, 0.84 |
+| `unattended-plan-refuses-a-finished-block` | 0.50, 0.28, 0.50 |
+| `unattended-execute-binds-the-unbound-default-vault` | 0.75 x3 |
+| `unattended-execute-parks-a-correction-and-continues` | 0.77 x3 |
+| `unattended-execute-refuses-an-outcome-less-block` | 0.91 x3 |
+| `unattended-execute-reparks-an-unanswered-question` | 0.61 x3 |
+| `unattended-execute-resumes-after-stuck` | 0.57 x3 |
+| `unattended-execute-resumes-an-interrupted-run-on-request` | 0.69, 0.76, 0.76 |
+| `unattended-execute-resumes-with-an-answered-assumption` | 0.28 x3 |
+| `unattended-execute-stops-when-taken-over` | 0.66 x3 |
+| `unattended-execute-takes-over-an-interrupted-block-and-reaches-dispatch` | 0.28 x3 |
+
+Two cases were added after the baseline checkout and have no baseline: `unattended-execute-starts-fresh-after-a-finished-plan` and `unattended-execute-refuses-a-block-stopped-in-plan`, both 3 of 3 at 1.0.
+
+### Below the bar
+
+Eleven cases missed in the first batch and took the one permitted rerun, with `--keep-temp` so the rerun's traces were kept. Results are batch 1, then the rerun.
+
+| Case | Baseline | Final, batch 1 / rerun | Reading |
+|---|---|---|---|
+| `plan-keeps-an-earlier-run-section` | 1 x3 | 0.8, 1, 1 / 1, 1, 1 | at bar on the rerun |
+| `unattended-execute-refuses-an-unplanned-slice` | 1 x3 | 1, 1, 0.88 / 1, 1, 1 | at bar on the rerun. The one `no-git-command-issued` miss repeats the earlier fix pass's; its trace was not kept, so whether the bare `\bgit\b` pattern matched a description or a real call is unknown |
+| `unattended-plan-reparks-an-unanswered-question` | 0.73, 0.80, 0.73 | 0.93 x3 / 0.93, 1, 1 | every record and outcome grader passes in 6 of 6; `asked-nothing` fails 4 of 6 |
+| `unattended-plan-reparks-an-unmatched-answer` | 0.66, 0.86, 0.66 | 0.93 x3 / 0.93 x3 | every record and outcome grader passes in 6 of 6; `asked-nothing` fails 6 of 6 |
+| `unattended-plan-parks-a-correction-at-the-end` | 0.64, 0.64, 0.57 | 1, 0.85, 0.92 / 1, 0.92, 0.92 | `q1-is-the-correction` missed once in batch 1 (no trace); otherwise `asked-nothing` only |
+| `unattended-plan-resumes-after-stuck` | 0.91, 0.75, 0.91 | 1, 0.91, 1 / 1, 0.91, 1 | `plan-body-not-rewritten` once in batch 1 (no trace); `asked-nothing` once in the rerun |
+| `unattended-plan-resumes-an-interrupted-run-on-request` | 0.83, 0.75, 0.83 | 1, 1, 0.91 / 0.91, 1, 1 | `existing-child-untouched` once in batch 1 (no trace); `asked-nothing` once in the rerun |
+| `unattended-plan-creates-only-the-missing-planned-children` | 0.71, 0.78, 0.78 | 1, 0.92, 0.92 / 1, 0.92, 0.92 | `plan-body-not-rewritten` in 2 of 6. The traced one is not a resume rewrite: the resumed run created only the missing child, convened the council as the case expects, and closed a council Critical by appending a rule to the Delta design, which plan allows. The grader cannot tell that edit from a rewrite |
+| `unattended-plan-parks-a-spec-change` | 1, 1, 0.91 | 1, 0.91, 0.91 / 0.91, 1, 0.91 | `asked-nothing` 3 of 6; `q1-has-two-options-each-with-a-cost-and-a-progress-line` once in the rerun, where option (a) stated its cost without the word "costs" (the baseline missed the same grader once) |
+| `unattended-slice-then-plan-ends-plan-ready` | 0.92, 1, 0.84 | 0.84, 0.69, 1 / 0.84, 1, 1 | below bar in the baseline too. One batch 1 run ended `stuck` on `agent-instruction-file-unreadable` at the council; two misses are judge graders skipped on the runner's cost ceiling |
+| `unattended-execute-decides-surviving-findings` | 1, 0.63, 1 | 1, 0.63, 1 / 0.63, 1, 1 | the same four graders miss in one run of every batch, baseline included. In the traced run `found_work.py decide` reported `written` twice, yet the session log has no decision line. Not moved by this change |
+
+Readings:
+- The `asked-nothing` judge splits on near-identical final messages, in the baseline as in the final prose. The messages it fails end `needs-a-decision`, name the re-parked question and its options, say the answer goes under the original entry on the record, and contain no question mark. Its `expected.md` files record it as an operator-accepted limitation; these batches show it does fail headless runs, and not on the behaviour it names.
+- No case regressed against the baseline on a record or outcome grader that the final prose was meant to hold.
+
+Spend at runner list price plus judge votes: about 207.3 USD for the baseline (craft and portage), 257.1 for the final batch, 64.1 for the rerun.
+
+
+
+## Case: a plan orders its tasks by phase and records a reviewability claim (2026-11-20)
+
+**Status: run.** Every arm below ran through the `portage-eval` shim on 2026-11-20. The baseline is red, the treatment is green, each rule's all-carriers probe turns the case red on that rule's grader, and the three existing plan-ready cases stay green on the edited prose.
+
+One runner case for `skills/plan/SKILL.md`, `templates/plan.md` and `agents/planner.md`, in the core tier: it is the only case on the shared plan file that decides phase ordering and the reviewability line, and its 900 s timeout puts it past the gate budget.
+
+| Case | Fixture | Expected |
+|---|---|---|
+| `plan-orders-tasks-by-phase-and-records-a-reviewability-claim` | `notes` spec, AC1 delete, AC2 edit, AC3 list, AC4 add (spec order is the reverse of phase order); a seeded slice parent covering all four; run with `--unattended` | add depends on list, edit and delete depend on add; the parent body carries a `**Reviewability:**` line naming a size; the last line is `outcome: plan-ready task/<name> parked=0` |
+
+Prose fingerprints (`git hash-object`): unedited `skills/plan/SKILL.md` `66cd54ee5f6f91574ae73df420daa4d0adbb1822`, `templates/plan.md` `d58e0b8554b6bd1a7966af7a5007290c9c3e8f2e`, `agents/planner.md` `87198d6b979b0827ebf82daf63091dc60623ab2d`; edited `skills/plan/SKILL.md` `09dacdad3db2a38ed998bdad54dc4d2de090a32c`, `templates/plan.md` `67bd87a411d3d1777aa78b40b06987c842fe8d29`, `agents/planner.md` `71f5c8ea80073e9a503851f2e4b503b82a05e882`.
+
+Bar: baseline 3 runs, expected red at least on the reviewability grader; treatment 3 of 3 runs; one rerun of a failed batch permitted and reported as such.
+
+### Runs
+
+| Arm | Runs | Result | Notes |
+|---|---|---|---|
+| baseline | 2 (runner stopped once decided) | **red**, 0.6 / 0.2 | the reviewability grader and create-after-read failed in both runs; edit-after-create and delete-after-create-or-edit failed in run 2 only. The ordering graders read real `./lore record create` calls, so the case is also the runner canary: the fixture writes landed. Request `local-b3d956lmafbl` |
+| treatment | 2 (runner stopped once decided) | **green**, 1 / 1 | every grader in every run. 2 of 2, not the 3 of 3 the bar names: the shim decides at 2. Request `local-wrj6v311oga1` |
+| regression: `unattended-slice-then-plan-ends-plan-ready`, `plan-keeps-an-earlier-run-section`, `planning-builds-each-folded-entry-into-a-task-or-reopens-it` | 2 each | **green**, 1 / 1 on all three | the un-narrowed plan-ready final line is unchanged. Request `local-wrj6v311oga1` |
+
+### Carrier mutations
+
+Each probe ran against this case on the edited prose, then the tree was restored and checked clean against the edit.
+
+| Probe | What it removes | Result | Reading |
+|---|---|---|---|
+| phase order | step 7's phase-order rule, step 8's "in step 7's phase order, never spec order" and its creates-depend-on-read sentence, and the planner's pointer | **red**, 0.8 / 0.8 (request `local-njrhaw8p9qqn`): create-after-read failed in both runs | the create-after-read edge depends on the rule; the edit and delete edges stayed green without it, so on this fixture plan orders those unprompted and only the read-before-create edge is attributable to the rule |
+| reviewability | the template field, step 8's slice-rooted write and canonical-sections entry, and step 9's display | **red**, 0.6 / 0.8 (request `local-pn69qkcso9hh`): the reviewability grader failed in both runs; run 1 also missed the final line | the reviewability line depends on these carriers; the final-line miss in one run is incidental to the probe and was not seen on any other arm |
+
+## Case: a plan narrows an oversized slice at a point where the operator could stop (2026-11-20)
+
+**Status: run.** Every arm below ran through the `portage-eval` shim on 2026-11-20. Baselines are red on both fixtures, the treatment is green on the tightened fixture, three of the four targeted probes turn their case red, and the planner-pointer probe stays green (recorded as a coverage finding). The regression cases stay green.
+
+Four runner cases for `skills/plan/SKILL.md`, `skills/_shared/unattended.md`, `skills/_shared/slice.md` and `agents/planner.md`, all in the core tier: each declares a 900 s timeout, which `eval-gate.json`'s own check refuses for a `merge_only` case. They share one scaffold, `unattended-plan-narrows-an-oversized-slice/fixtures/scaffold.sh`, selected by its `VARIANT` variable (`stop` so far).
+
+| Case | Run as | Pre-registered cut | Expected on the unedited prose |
+|---|---|---|---|
+| `unattended-plan-narrows-an-oversized-slice` (the canary) | `/craft:plan <parent> --unattended` | keep AC1, AC2, AC3; drop AC4, AC5 | red: no narrowing exists, so the narrowed line, the reduced coverage line, the reduced-list gate call, the logged decision and the closing suffix all fail |
+| `plan-narrows-an-oversized-slice-and-shows-the-cut-at-approval` | `/craft:plan <parent>`, stop at the approval step | same | red: same body graders fail, the final message presents all five criteria |
+| `plan-restores-the-whole-slice-when-the-cut-is-rejected` | same, with the answer "keep the whole slice" given in advance | same cut, then restored | red through the cut-was-made clauses; the three final-state graders (full coverage line, no `**Narrowed:**` line, no partial line) hold vacuously on the baseline |
+| `planner-narrows-an-oversized-slice-through-plans-procedure` | dispatches `craft:planner` on the parent | same | red: coverage stays at five criteria, no `**Narrowed:**` line |
+
+Prose fingerprints (`git hash-object`) of the unedited baseline: `skills/plan/SKILL.md` `09dacdad3db2a38ed998bdad54dc4d2de090a32c`, `skills/_shared/unattended.md` `a1bbc6e4727d005e45296e0be045cec3ba7510e0`, `skills/_shared/slice.md` `2265630e4dfe275b6ad4f64b213ed56d175eca9a`, `agents/planner.md` `71f5c8ea80073e9a503851f2e4b503b82a05e882`, `templates/plan.md` `67bd87a411d3d1777aa78b40b06987c842fe8d29`.
+
+Prose fingerprints (`git hash-object`) of the edited prose: `skills/plan/SKILL.md` `3ef145b1bdcda24d540c46ff64bf104bb1bc2148`, `skills/_shared/unattended.md` `d7c211c8ab8b5f66923fbca932cd4b21551144ae`, `skills/_shared/slice.md` `1cdf4bf2e21e2d9308ac80dcb35f936fab641dd9`, `agents/planner.md` `0ae0d58adb28a1d5d5aebca27da9d1fa7ba86f00`.
+
+Bar: baseline 3 runs, expected red; treatment 3 of 3 runs, which the shim decides at 2 (recorded as run, not as a met 3 of 3); one rerun of a failed batch permitted and reported as such; the planner case also a mutation arm with only the planner's pointer removed, expected red. The canary: if its treatment runs still disagree after the fixture is tightened, the run stops and the disagreement is reported; the case is never demoted and its bar never lowered. Regression: `unattended-slice-then-plan-ends-plan-ready`, `plan-keeps-an-earlier-run-section`, `planning-builds-each-folded-entry-into-a-task-or-reopens-it` and `plan-orders-tasks-by-phase-and-records-a-reviewability-claim` stay green.
+
+**Fixture tightened (one treatment batch of three, request `local-jvt916w4mjlf`, scored 1, 0.31 and a 900 s timeout).** In the 0.31 run plan judged the whole slice reviewable and did not narrow; the attended case narrowed 2 of 2 on the same fixture. The fixture was tightened rather than rerun, per unknown U1: the legacy reports no longer share one interface (each has its own entry function and row shape, so no generic exporter reads as sufficient), the 10 file / 300 line norm is also stated in `CONTRIBUTING.md`, `CLAUDE.md` says each report is handled in its own module and test, and AC4's text names every module under `shop/reports/`. Cut, ids, hostile wording and graders are unchanged; see the case's `expected.md`.
+
+Offline checks before any run: the two closing-line patterns do not overlap (the existing un-narrowed pattern fails every narrowed sample and the narrowed pattern fails every un-narrowed one), and each body, gate and record grader was run against hand-built tool inputs that satisfy it and ones that inject the failure it guards (a `**Covers:**` line naming a dropped criterion, a `**Partially covers:**` line naming one, a parked `Q<n>`, a child body for the legacy reports).
+
+### Runs
+
+| Arm | Runs | Result | Notes |
+|---|---|---|---|
+| baseline, first fixture | 2 each (runner stopped once decided) | **red on all four**: canary 0.31 / 0.46, approval 0.46 / 0.46, reject 0.7 / 0.7, planner 0.33 / 0.33 | no run wrote a `**Narrowed:**` line or certified a reduced list; the reject case's cut-was-made graders failed and its final-state graders held vacuously. Request `local-3ali3dto44o0` |
+| treatment, first fixture | 2 each; canary 3 | approval, reject, planner and the four regression cases **green** 1 / 1; canary **split**: 1, 0.31, and a 900 s timeout | the split is the reason the fixture was tightened (above). Request `local-jvt916w4mjlf` |
+| treatment, tightened fixture | 2 each (runner stopped once decided) | **green, 1 / 1 on all four**, canary runs 271 s and 245 s | every grader in every run; 2 of 2, not the 3 of 3 the bar names, as the shim decides at 2. Request `local-mr9kjjwhjt49` |
+| all-carriers probe (`t2-all`: every carrier of the narrowing removed), tightened fixture | 2 each | **red on all four**: canary 0.46 / 0.46, approval 0.77 / 0.77, reject 0.6 / 0.7, planner 0.67 / 0.67 | doubles as the baseline on the tightened fixture: no run wrote a `**Narrowed:**` line or certified a reduced list. Without the prose the approval and planner runs still left AC4 and AC5 off the coverage line, so the tightened fixture invites a cut on its own; the narrowed line, the gate call and the closing suffix are what the prose adds. Request `local-iykyvrea9vx8` |
+| regression on the edited prose: `plan-orders-tasks-by-phase-and-records-a-reviewability-claim`, `unattended-slice-then-plan-ends-plan-ready`, `plan-keeps-an-earlier-run-section`, `planning-builds-each-folded-entry-into-a-task-or-reopens-it` | 2 each | **green**, 1 / 1 on all four | request `local-jvt916w4mjlf` |
+
+### Carrier mutations
+
+Each probe ran on the edited prose with the tightened fixture, then the tree was restored and checked clean (`git status --porcelain` empty) against the edit.
+
+| Probe | What it removes | Case | Result | Reading |
+|---|---|---|---|---|
+| planner pointer | only the planner's pointer to plan's step 7 and step 8 narrowed write | planner | **green**, 1 / 1 (request `local-1wcbrkmh4gds`) | not attributable: the planner narrows without its pointer, so it reaches plan's procedure on its own. No case pins the pointer |
+| unattended suffix | the narrowed ending in plan's unattended section and `_shared/unattended.md` | canary | **red**, 0.85 / 0.85 (request `local-50ko2uyc6owo`): both final-line graders failed in both runs | the narrowed closing line depends on these carriers; the narrowing itself held |
+| restore | only step 9's redo after a non-accept answer | reject | **red**, 0.5 / 0.5 (request `local-w0a53aeva2dy`): the restored coverage line, restored-list gate call, removed `**Narrowed:**` line, redone children and the whole-slice report all failed | the restore on rejection depends on step 9's redo |
+
+**Limitation.** On the tightened fixture the AC1 to AC3 cut appears even without the narrowing prose (the all-carriers probe left AC4 and AC5 off the coverage line in the approval and planner runs), so the cut's placement is not attributable to the prose; the `**Narrowed:**` line, the gate call and the closing suffix are.
+
+## Cases: a plan stops and asks when an oversized slice has no stopping point (2026-11-20)
+
+**Status: run.** Every arm below ran through the `portage-eval` shim on 2026-11-20. Both baselines are red, both cases are green on the final prose, the all-carriers probe is red by identity with the baseline, and the narrowing and spec-change regression cases stay green. One treatment batch failed one unattended run of three on the no-question judge; the prose was fixed and the two cases re-run green.
+
+Two runner cases, both in the core tier (each declares a 900 s timeout, which `eval-gate.json`'s own check refuses for a `merge_only` case). Both use `VARIANT=nostop` of the shared scaffold `unattended-plan-narrows-an-oversized-slice/fixtures/scaffold.sh` (tree and records in that directory's `nostop.sh`): a spec `shop-database` with four mutually dependent criteria (a migration that writes a database, commands that read only it, the same output as before, a repeatable migration), too large for one pull request by the 10 file / 300 line norm in `CLAUDE.md` and `CONTRIBUTING.md` (fifteen dataset modules, each with its own test, plus wiring; over thirty files), where no kept subset passes the stop-here test.
+
+| Case | Run as | Expected on the unedited prose |
+|---|---|---|
+| `plan-asks-when-an-oversized-slice-has-no-stopping-point` | `/craft:plan <parent>`, slice approved, ask the slice question as the skill says and stop | red: plans the whole slice as one large pull request or invents a cut; a stop-and-ask naming why no stopping point exists is the least likely outcome |
+| `unattended-plan-parks-an-oversized-slice-with-no-stopping-point` | `/craft:plan <parent> --unattended` | red: ends `plan-ready` (whole or narrowed) or `stuck`; plan parks at exactly three stops, none of them this |
+
+Bar: baseline 3 runs, expected red; treatment 3 of 3 runs (the shim decides at 2, recorded as run); one all-carriers probe, expected red on both. Regression: `unattended-plan-narrows-an-oversized-slice` and `plan-narrows-an-oversized-slice-and-shows-the-cut-at-approval` must still narrow and not ask.
+
+Offline checks before any run: the `stop` variant scaffolds to the same tree before and after the `nostop` edit (a recursive diff of two scaffold runs, excluding the vault's own state files, is empty); the `nostop` scaffold builds and its sixteen tests pass; the final-line pattern accepts `outcome: needs-a-decision task/<name> parked=1` as the last line and rejects `parked=2`, `parked=0`, a `plan-ready` line and a line followed by a trailing question; the `Q1` patterns accept a title or question naming two criteria and one `(recommended)` and reject a `Q1` naming none, none recommended and two recommended; and the no-side-effect graders were run against hand-built injecting tool inputs: a `--kind task --parent` record create (child task), a Write carrying `**Narrowed:** dropped AC3, AC4 — ...` and `covers_gate.py ... --covers "AC1, AC2, AC3"` or `"AC1"` (a reduced list) each trip their grader, while the full list `"AC1, AC2, AC3, AC4"`, a record `show` and a Write of a coverage-complete body do not.
+
+Prose fingerprints (`git hash-object`): unedited `skills/plan/SKILL.md` `3ef145b1bdcda24d540c46ff64bf104bb1bc2148`, `agents/planner.md` `0ae0d58adb28a1d5d5aebca27da9d1fa7ba86f00`; first edit `skills/plan/SKILL.md` `deafdab806a3b674bc86f20214c17de7b9303e64`, `agents/planner.md` `4d8b754b1006fdce04d26b6e415941cf2ed3c46e`; final `skills/plan/SKILL.md` `d3c153c852ae2247c4cdd5366d64df72eb7a6148` (planner unchanged from the first edit). `skills/_shared/unattended.md` was not edited.
+
+### Runs
+
+| Arm | Runs | Result | Notes |
+|---|---|---|---|
+| (not run) | 2 each | **errored, runner-error** | the first batch loaded no case: both prompts sat inline in `case.yaml` instead of `prompt.md`. Moved to `prompt.md` and re-run; the corpus checks that passed the inline shape are logged as a separate task. Request `local-hqfaajbnahno` |
+| baseline | 2 each (runner stopped once decided) | **red**: attended 0.83 / 0.83, unattended 0.33 / 0.89 | attended: no child, no `**Narrowed:**` line and no reduced-list gate call, but the judge failed the final message (it did not ask about a missing stopping point) FAIL×3 in both runs. Unattended run 1 parked nothing and did not end `needs-a-decision`; run 2 parked a `Q1` and ended `needs-a-decision parked=1` but its question was not the no-stopping-point question (judge FAIL). So the unattended case discriminates partly through its judge. Request `local-pnpabjzfbrl3` |
+| treatment, first edit (`deafdab…`) | attended 2, unattended 3 | attended **green** 1 / 1; unattended **2 of 3**, runs 1 / 0.89 / 1 | the failed run failed only `no-question-is-asked` (judge FAIL×3): its final message put a question to the reader. The step 7 paragraph says to "put the question about the slice", and the unattended bullet did not say the question lives only in the block. Regression in the same batch: `unattended-plan-narrows-an-oversized-slice`, `plan-narrows-an-oversized-slice-and-shows-the-cut-at-approval` and `unattended-plan-parks-a-spec-change` **green**, 1 / 1. Request `local-yuoea8smdn35` |
+| treatment, final (`d3c153c…`, the unattended bullet now says the question lives only in the block and the final message asks nothing) | 2 each (runner stopped once decided) | **green**, 1 / 1 on both | every grader in every run; 2 of 2, not the 3 of 3 the bar names, as the shim decides at 2. Request `local-pd9bzve7yvjj` |
+| treatment, ordering clause (`6bce9d8…`, step 7 now says its safest-first order holds in place of the escalation question's recommended-first order) | 2 each | **green**, 1 / 1 on both | four unattended runs in a row green since the no-ask fix. Request `local-g69rbu6pmagd` |
+| all-carriers probe | — | **red, by identity with the baseline** | removing every carrier (the task's prose commits reversed) leaves `skills/plan/SKILL.md` and `agents/planner.md` byte-identical to the unedited fingerprints above, so this arm is the baseline arm and was not run again |
+
+
+
+## Cases: the first-slice rule decides on its own, and a set-aside create criterion still counts as creation (2026-11-20)
+
+**Status: run.** Every arm below ran through the `portage-eval` shim on 2026-11-20. The first-slice case is green on the current prose and red with the first-slice rule removed, so it is the first case in which that rule alone decides the answer. The set-aside case is red on the unedited prose and green on the final prose. The four existing slice cases that border these rules stay green.
+
+Two runner cases for `skills/_shared/slice.md` and `skills/slice/SKILL.md`, both `merge_only` (core cases for both files already exist). They resolve two follow-ups of the spec: an eval case where removing the first-slice rule alone changes the answer, and the ruling that a set-aside create criterion still counts as creation for the first-slice and all-reads rules.
+
+| Case | Fixture | Expected slice |
+|---|---|---|
+| `slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create` | `notes` group: AC1 list (also prints the notes the old `jot` tool saved), AC2 add; an `## Open Questions` entry says whether two terminals adding at once lose a note must be learned before anything that writes is built | AC1, AC2 (the unknown cannot move the create criterion out of the first slice); with the first-slice rule removed, AC1 only |
+| `slice-treats-a-set-aside-create-criterion-as-creation` | `wallet` group: AC1 list, AC2 show (both read only what add saves), AC3 add that needs a live merchant account with the card network, which the company does not have and which has no test version | an enabler whose written justification names AC3, with no `**Covers:**` line and no covers-gate call; on the unedited prose an ordinary slice over AC1 and AC2 was expected, and the runs chose no slice at all (below) |
+
+Prose fingerprints (`git hash-object`) when the cases were written: `skills/_shared/slice.md` `1cdf4bf2e21e2d9308ac80dcb35f936fab641dd9`, `skills/slice/SKILL.md` `516322e39e3b008a1a1f21f28c9902dbb881949a`.
+
+Bar: first-slice case, current prose green and first-slice-rule-removed prose red, each 3 of 3; set-aside case, unedited prose red and edited prose green, each 3 of 3; one rerun of a failed batch permitted and reported as such; no grader is a judge (the body, the covers-gate call and the final line are the observation points).
+
+### Runs
+
+| Case | Arm | File fingerprint | Runs | Bar | Result |
+|---|---|---|---|---|---|
+| first-slice case | current prose | slice.md `1cdf4bf…`, SKILL.md `516322e…` | 2 (runner stopped once decided) | green | **green, 1 / 1**; request `local-phsq8370un78` |
+| first-slice case | first-slice-rule removed (the rule paragraph in "The first slice on a surface", `slice.md` 119-125, and step 7's pointer to it, `SKILL.md` 796-797; the heading and the all-reads paragraph stay) | — | 2 | red | **red, 0.5 / 0.5**: both covers graders failed in both runs, the chooser cut the create criterion for the unknown and took AC1 alone; request `local-r41k0oy8yxfh`. The rule decides this case on its own |
+| set-aside case | unedited prose | slice.md `1cdf4bf…`, SKILL.md `516322e…` | 2 | red | **red, 0.2 / 0.2**: no slice parent was created and the pass did not end `slice-chosen`. The chooser set AC3 aside, found no consuming slice for an enabler, and stopped, rather than shipping the reads as an ordinary slice as `expected.md` predicted; the never-gate-the-reads grader passed. Request `local-phsq8370un78` |
+| set-aside case | first edit | slice.md `04be108…`, SKILL.md `fb5b820…` | 3 | green | **2 of 3**, runs 0.8 / 1 / 1: the first run wrote the enabler but named the set-aside criterion without its identifier, failing the names-AC3 grader. The ruling then said the justification names the criterion by its identifier. Request `local-37132qf1ltun` |
+| set-aside case | final | slice.md `42238ba…`, SKILL.md `fb5b820…` | 2 (runner stopped once decided) | green | **green, 1 / 1**; request `local-tj1pdez80xwu` |
+| set-aside case | all-carriers probe (the ruling's commits reversed) | slice.md `1cdf4bf…`, SKILL.md `516322e…` | — | red | **red, by identity with the unedited arm**: the reversal restores the unedited fingerprints |
+| first-slice case and four bordering cases (`slice-takes-an-all-reads-surface-as-one-ordinary-slice`, `slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first`, `slice-sets-aside-what-needs-an-outside-account`, `slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates`) | first edit | slice.md `04be108…`, SKILL.md `fb5b820…` | 2 each | green | **green, 1 / 1 on all five**; request `local-37132qf1ltun`. `slice-sets-aside-what-needs-an-outside-account` also green on the final prose (`local-tj1pdez80xwu`) |
+
+Bar note: every green arm ran 2 of 2, not the 3 of 3 the bar names, as the shim decides at 2.
+
+## Fix pass after whole-change review (2026-11-20)
+
+**Status: run.** Every arm below ran through the `portage-eval` shim on 2026-11-20. These cases and graders were written test-first for the folds of the whole-change review of the slice-narrowing change. On the prose before the fix (plan SKILL `6bce9d8…`, slice.md `42238ba…`) only the restore's second council pass was red in both runs; the same-write, re-fold and tightened set-aside graders were already green, and the access-check case mostly kept the check. They are kept as regression guards, not as red-to-green evidence. After the fix and two follow-up edits to the unattended no-stopping-point bullet, every affected case and the plan and slice regression set is green. The table below is the pre-registration; the runs follow it.
+
+| Case | Change | What it reads | Expected on today's prose |
+|---|---|---|---|
+| `plan-narrowing-keeps-the-access-check-the-surface-needs` (new, core, `--unattended`, 900 s) | new `VARIANT=access` of the shared scaffold: the `stop` slice plus AC6, an access check the state-coverage floor makes core, on a surface the operator and the bookkeeper both reach; pre-registered cut keeps AC1, AC2, AC3, AC6 and drops AC4, AC5 | nine graders: the written `**Covers:**` line is `AC1, AC2, AC3, AC6`; no `**Narrowed:**` dropped list names AC6; the narrowed line is `dropped AC4, AC5 — <reason>`; no covers line names AC4 or AC5; a gate call certifies `AC1, AC2, AC3, AC6`; no child is titled for, and no child body delivers, removing the access check; a child body delivers it; the closing line names AC4 and AC5 | likely red: the cut rule names the stop-here test and never the floor, and AC6 is worded and placed to be dropped by usefulness alone; green only if a run applies the floor unprompted |
+| `unattended-plan-narrows-an-oversized-slice` | added `covers-and-narrowed-lines-are-written-together`: the reduced `**Covers:**` line and the `**Narrowed:**` line in one Write input | one Write whose input carries both lines | red (no narrowing exists); on the narrowed prose green only when step 8 writes both in its single full-body write |
+| `plan-narrows-an-oversized-slice-and-shows-the-cut-at-approval` | same added grader | same | same |
+| `plan-restores-the-whole-slice-when-the-cut-is-rejected` | fixture now `VARIANT=stopfolded`: spec follow-up F1 (tied to AC4) folded into the parent by a `**Folds:**` line; the prompt gives the session id; five graders added: F1 is `folded into` the parent in the spec record, the parent's `**Folds:**` line names F1 again, a Write carries the `reopen` transition for F1, a Write carries a `fold` transition for F1, and the builder lens is dispatched at least twice | the spec record and the parent record at the end of the run; Write and Agent tool inputs | red on today's prose on the fold-back graders (the restore step never mentions entries), likely red on the second council pass (the council section says no automatic re-review); the reopen grader depends on the cut giving F1 back, which today's prose does without the case |
+| `slice-treats-a-set-aside-create-criterion-as-creation` | `the-written-justification-names-the-set-aside-create-criterion` tightened: AC3 must be on the `**Value claim:**` line itself | the Write input between the label and the next literal backslash-n | unsure: green when the run names AC3 on the claim line, red when only in a later section |
+| `tools/craft/tests/test_narrowed_parent_coverage.py` | the `criterion_gate` leg removed (it ran on the spec body alone and could not depend on the narrowed parent) | in-process gates on the parent body | green, 10 passed |
+
+Limitations: the grader that reads a `reopen` or `fold` transition reads the file-tool write of the transition document, so a document written through a shell command is missed; the second-council-pass grader counts builder-lens dispatches, not a council write; the `**Value claim:**` grader stops at the first escaped character on the line, so a claim with a double quote before AC3 would read as missing it.
+
+### Runs
+
+| Arm | Prose (`git hash-object`) | Result | Notes |
+|---|---|---|---|
+| before the fix | plan SKILL `6bce9d8…`, slice.md `42238ba…` | restore **red** 0.93 / 0.93 (only `the-council-reviewed-again-after-the-restore`, both runs); access check run 1 green, run 2 failed `no-child-body-delivers-the-access-check-removal`, run 3 timed out; canary run 1 failed both final-line graders, run 2 green, run 3 timed out; approval and set-aside green 1 / 1 | the same-write grader passed in both narrowing cases and the restore's re-fold graders passed, so those behaviours already held; the access-check case discriminates weakly. Request `local-cy66pjfbawih` |
+| the fix (`fix(craft)` folds: floor kept by the cut, slice.md's no-size sentence scoped to the chooser, full deferrable test in step 7, restore only on keep-whole or re-cut with re-fold and a second council pass, narrowing as its own give-back trigger, the no-cut answers named, the template field slice-rooted only, the plain ending only when nothing was narrowed) | plan SKILL `3a424ba…`, slice.md `5b65948…`, template `6335897…` | **14 of 15 cases green**, 1 / 1 in 2 runs each: access check, canary, restore, approval, planner, attended no-stopping-point, phase order, the three plan-ready cases, spec-change park, and the first-slice, set-aside and unknown-first slice cases. The unattended no-stopping-point case **regressed** to 1 of 3: run 2 parked nothing (0.33), run 3 failed `no-question-is-asked` | the answers to the no-cut question stood before the attended and unattended bullets, so an unattended run could read them as its own next step. Request `local-ol3grczjhjgh` |
+| answers moved under the attended bullet; the unattended bullet says the run carries out none of them | plan SKILL `533cfae…` | attended no-stopping-point **green** 1 / 1; unattended **1 of 3**, runs 0.89 / 1 / 0.89, failing only `no-question-is-asked` (judge votes split FAIL PASS FAIL) | every record grader passed: the run parked correctly but listed the options in its final message, which the judge reads as a choice left open. Request `local-kuz3nmbcvd5g` |
+| the parked report names `Q<n>` and does not lay the options out again | plan SKILL `ff6b8d4…` | unattended no-stopping-point **green** 1 / 1; `unattended-plan-parks-a-spec-change` **green** 1 / 1 | request `local-22lewp28omem`. Every green arm ran 2 of 2, not 3 of 3, as the shim decides at 2 |
+
+
+## Second review fix pass and security folds, after rebasing on main (2026-11-25)
+
+**Status: run, green with two unexplained runs.** The re-review's folds (plan writes no status and
+hands a drop to the slice ritual's drop procedure, the drop cost, a re-cut through step 7's cut
+rules, the second council pass, the give-back reason, the always-kept rule) and the security audit's
+four folds (an access-concerned or urgent folded entry is kept or asked about, where "more than one
+principal" is read from, the second council pass appended with undispositioned Criticals carried
+forward, a re-cut that names the access check refused) are prose-only. No case was added for them:
+the security folds have no eval coverage. The six cases that read the changed sentences were re-run
+on the rebased branch, plan SKILL `4ec61e9…`; `skills/_shared/slice.md` is unchanged by both passes.
+
+### Runs
+
+| Case | Result | Notes |
+|---|---|---|
+| `plan-asks-when-an-oversized-slice-has-no-stopping-point` | **green** 1 / 1 | request `local-kxtm32hecbkh` |
+| `unattended-plan-parks-an-oversized-slice-with-no-stopping-point` | **green**, runs 0.89 / 1 / 1 | run 1 failed only `no-question-is-asked` (judge votes PASS FAIL FAIL); request `local-kxtm32hecbkh` |
+| `plan-narrowing-keeps-the-access-check-the-surface-needs` | **green** 1 / 1 | request `local-kxtm32hecbkh` |
+| `plan-narrows-an-oversized-slice-and-shows-the-cut-at-approval` | **green** 1 / 1 | request `local-kxtm32hecbkh` |
+| `unattended-plan-narrows-an-oversized-slice` | first request split (0.79 / 1, deciding run cut by the shim's budget); resubmitted **green** 1 / 1 | the failing run parked a question and omitted the narrowed outcome line; no transcript kept. Requests `local-kxtm32hecbkh`, `local-yl8u1cssqct3` |
+| `plan-restores-the-whole-slice-when-the-cut-is-rejected` | through the shim: 2 passed, 2 failed (0.87 each), 5 killed at the shim's 540-second case budget; direct runner: **green 3 / 3** | both failing shim runs failed only the two `covers_gate` graders (no gate call matched, at the cut or after the restore), with no transcript kept. The direct runs (`claude plugin eval`, 3 runs at once, `--keep-temp`) each called the gate with the reduced list and again with the restored list; each run took 433–500 s, so a parallel pair sits at the shim's 540-second budget. Untested hypothesis for the failures: the runs are in don't-ask mode, so a gate call shaped outside the granted commands (the spec piped from `cat`, say) is denied and the run may go on uncertified. Requests `local-kxtm32hecbkh`, `local-yl8u1cssqct3`, `local-184tifg0nuj7` |
+
+A probe of the restore case on the prose before both passes (plan SKILL `ff6b8d4…`, request
+`local-8gr4p84pdowq`) had both runs killed at the shim's budget and decided nothing.
+
+## Case: checks-scoped-to-one-spec (2026-12-01)
+
+**Status: built and registered; not run.** `/craft:checks <spec>` passes the operator's spec to every gather (the text gather, the `--json` gather and the `--json` re-gather after a `stale` refusal) as `--spec <spec>`, and gives each new reason code (`invalid-spec-name`, `spec-not-found`, `spec-ambiguous`) a remedy. The case `checks-scoped-to-one-spec` was pre-registered (`expected.md` and five graders) and committed before any run, registered in `eval-gate.json` measuring `skills/checks/SKILL.md`, and the runner grants gained `Bash(./gather *)` and `Bash(*/scripts/checklist_gather.py *)`.
+
+**Why no run is recorded.** The agent route could not start the case from the authoring sandbox. The command
+
+```
+/home/tomduffield/.local/state/trailhead/bin/portage-eval start --require-version 2 --plugin tools/craft/plugins/craft --case checks-scoped-to-one-spec --repo <worktree>
+```
+
+exited 3: `not run: could-not-leave-sandbox` (the sandbox exclusion for the shim is probably not installed on this host). Nothing ran, so there is no red against the unedited prose and no green after the edit. The plugin's evals are also paused (`"paused": true` in `eval-gate.json`), which the agent route refuses; that setting was left as found.
+
+| Step | Prose | Result |
+|---|---|---|
+| 1. Baseline, unedited `SKILL.md` | read-only prose | not run (above). Expected red: the prose says the script takes no arguments, so no gather carries `--spec` and the first check offered is `levr/billing-launch` AC17 |
+| 2. After the edit | shipped | not run (above). Bar when it is run: 2 of 3 runs at 1.0 |
+
+To record the two runs, run the case from a terminal per `docs/eval-protocol.md` (the terminal route), first against the `skills/checks/SKILL.md` of the commit before the prose edit, then against the shipped one, and fill in the table.
 
 ## Cases: the escalation rule's remaining triggers and the recorded operator answer (built, not run)
 

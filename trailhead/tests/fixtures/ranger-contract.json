@@ -16,11 +16,76 @@
   "broker_credential_fields": ["client_id", "client_secret"],
   "broker_session_id_pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
   "drive_tool": "drive_spec",
+  "release_tool": "release_drive",
   "ritual_role": "ritual",
+  "build_role": "build",
+  "build_network_hosts": ["github.com", "api.github.com"],
   "sessions_tmux_socket": "outpost-sessions",
   "ritual_session_pattern": "ritual-<hex>",
   "task_wrapper_env": "CAMP_TASK_WRAPPER",
   "task_wrapper_placeholders": ["{worktree}", "{member}"],
   "setup_sandbox_keys": ["allowed_domains", "denied_domains", "denied_reads"],
-  "drive_groups_output_keys": ["groups"]
+  "drive_groups_output_keys": ["groups"],
+  "loop": {
+    "command": "read-outcome",
+    "argv": ["--spec", "--vault", "--output-file", "--json"],
+    "verdict_fields": ["verdict", "record", "reason_code"],
+    "outcome_kinds": ["plan-ready", "slice-chosen", "pr-ready", "stuck", "needs-a-decision", "waiting", "spec-complete", "refused"],
+    "record_name_pattern": "^[a-z0-9][a-z0-9-]{0,249}$",
+    "ritual_vault_flag": "--vault",
+    "prompts": {
+      "slice": "/craft:slice spec/<spec> --unattended",
+      "plan": "/craft:plan task/<parent> --unattended",
+      "execute": "/craft:execute task/<parent> --unattended --then-pr"
+    },
+    "reason_codes": {
+      "no-outcome": "Read the session's captured output; the ritual ended without printing an outcome line, so release the drive and re-drive.",
+      "malformed-outcome": "The session's outcome line broke craft's grammar; read the session output, then release the drive and re-drive.",
+      "record-outside-spec": "The session named a record outside this spec or vault; read the session output and the spec's slice record, then release the drive and re-drive.",
+      "record-unreadable": "The record the session named could not be read from the vault; check it exists with lore record show, then release the drive and re-drive.",
+      "record-mismatch": "The slice record's run block disagrees with the session's outcome; read the record's Unattended run block, then release the drive and re-drive.",
+      "ritual-stuck": "The ritual reported itself stuck; read the record it names and its Unattended run block, fix the cause, then release the drive and re-drive."
+    },
+    "drive_reason_codes": {
+      "session-killed": "The ritual session was ended before it finished; release the drive and re-drive.",
+      "output-not-captured": "The session's final output was not captured; read the session's own log, then release the drive and re-drive.",
+      "outcome-unreadable": "The command that judges the session outcome could not run; run trailhead doctor, then release the drive and re-drive.",
+      "drive predates the loop": "This drive began before the loop existed and cannot continue; release the drive, then start a new drive for the spec.",
+      "refused": "The ritual declined to run; read the reason in its output and the spec, fix the cause, then release the drive and re-drive.",
+      "waiting": "The ritual is waiting on something outside the loop; resolve it, then release the drive and re-drive.",
+      "spec-complete": "The spec has no slice left to choose; release the drive, then distill the spec.",
+      "needs-a-decision": "The ritual needs a decision only the operator can make; read the record it names, decide, then release the drive and re-drive.",
+      "pr-ready": "The slice is ready for a pull request; open it with portage, merge it, then release the drive and re-drive for the next slice.",
+      "slice-chosen reported again on the plan step": "The plan session chose a slice instead of planning one; read its output to see why."
+    }
+  },
+  "forge": {
+    "identity_command": ["ranger", "forge-identity", "set"],
+    "identity_argv": ["--account", "--login"],
+    "identity_store": "forge-identity/<account>/identity.json",
+    "identity_dir_mode": "0700",
+    "identity_file_mode": "0600",
+    "identity_fields": ["login", "token"],
+    "rules_command": "forge-rules",
+    "rules_argv": ["--account", "--repo", "--json"],
+    "rules_output_keys": ["repositories"],
+    "rules_repository_keys": ["repo", "ok", "reasons"],
+    "pr_state_command": "pr-state",
+    "pr_state_argv": ["--account", "--repo", "--branch", "--json"],
+    "pr_state_output_keys": ["repo", "branch", "state", "number", "merge_commit"],
+    "pr_states": ["open", "merged", "closed", "none"],
+    "error_exit_code": 1,
+    "error_output_keys": ["error", "message"],
+    "error_codes": {
+      "no-forge-identity": "No bot identity is stored for the account; run ranger forge-identity set --account <account> --login <bot> with the token on stdin.",
+      "gh-failed": "The forge did not answer; check the bot token's access to the repository and that gh is installed, then retry.",
+      "repository-unresolved": "The repository has no github.com origin remote, so its forge cannot be read; check its origin remote."
+    },
+    "reason_codes": {
+      "no-pull-request-rule": "Add a repository ruleset that requires a pull request on the default branch (classic branch protection cannot be read without admin, so only rulesets count).",
+      "no-required-checks": "Add required status checks to the ruleset that guards the default branch.",
+      "bot-can-bypass": "Remove the bot identity from the bypass list of the ruleset that guards the default branch; it must be set to never bypass.",
+      "no-owner-approval-on-sensitive-paths": "Turn on require code owner review in the pull request rule and add a CODEOWNERS file owning the paths that need the operator's approval."
+    }
+  }
 }

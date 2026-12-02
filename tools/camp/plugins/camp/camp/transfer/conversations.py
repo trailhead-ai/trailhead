@@ -2,18 +2,16 @@
 
 `camp transfer`'s dry-run has to name which conversations would cross with a
 workspace and which would not, without moving or reading anything new: the
-answer is composed entirely over the same fail-closed pool `camp remove`'s
-teardown guard already builds — :func:`launch.recovery.session_candidates` for
-the dedup, :class:`launch.teardown_guard.EnumerationUnavailable` for the
+answer is composed entirely over the fail-closed pool
+:func:`launch.teardown_guard.gather_pool` builds — :func:`launch.recovery.session_candidates`
+for the dedup, :class:`launch.teardown_guard.EnumerationUnavailable` for the
 fail-closed contract. Nothing here starts a process or reads a harness itself;
-the pool is injected by the caller, exactly as
-:func:`launch.teardown_guard.blocking_sessions` takes it, so this module stays
-pure data-to-data and the CLI edge owns gathering the pool and rendering the
-answer.
+the pool is injected by the caller, so this module stays pure data-to-data and
+the CLI edge owns gathering the pool and rendering the answer.
 
-THIS IS NOT `blocking_sessions`. That function drops a candidate whose root is
+THIS IS NOT `parked_conversations`. That function drops a candidate whose root is
 unreadable or missing, because "nothing left to resume there" is the right
-answer for a destructive removal. A transfer preflight asks a different
+answer when counting what a removal discards. A transfer preflight asks a different
 question — "what would this operation cross, or fail to account for" — and a
 silently dropped conversation understates that. So a candidate whose recorded
 root cannot be read at all is reported here, not dropped, as UNRESOLVED.
@@ -274,7 +272,7 @@ def workspace_conversations(
 
     ``None`` for either pool is the unanswerable case and raises
     :class:`EnumerationUnavailable`; it is never read as an empty pool — the
-    same rule :func:`launch.teardown_guard.blocking_sessions` holds, for the
+    same rule :func:`launch.teardown_guard.parked_conversations` holds, for the
     same reason: an unenumerable seam must never look like "nothing here".
     """
     if transcripts is None or live_records is None:

@@ -30,11 +30,14 @@ Exit-code contract (matches the sibling gates):
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
+from _lore_runner import LoreRunner, seam_env
 
 REPO_ROOT = Path(__file__).parent.parent
 GATE = REPO_ROOT / "plugins" / "craft" / "scripts" / "criterion_gate.py"
@@ -614,8 +617,46 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ('password = "S3cr3t Pw x" seen', "Pw x"),
         ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
         ("Authorization: Bearer ab12.cd+ef/gh==", "ef/gh"),
+        ("config token => hunter2 loaded", "hunter2"),
+        ("config password -> hunter2 loaded", "hunter2"),
+        ("API_KEY_ID => hunter2", "hunter2"),
+        ("secret => 's3 cr3t pw' seen", "cr3t"),
+        ("config password => letmeinnow now", "letmeinnow"),
+        ("config password" + " " * 20 + "=> letmeinnow now", "letmeinnow"),
+        ("config password =>" + " " * 20 + "letmeinnow now", "letmeinnow"),
+        ("config password=>letmeinnow now", "letmeinnow"),
+        ("map token -> abc123def456", "abc123def456"),
+        ("ran --password" + "-" * 800 + " hunter2 again", "hunter2"),
+        ("AWS_SECRET_ACCESS_KEY=hunter2 set", "hunter2"),
+        ("secret" + "A" * 64 + "=hunter2 set", "hunter2"),
+        ('{"api_key_id": "hunter2 more"}', "hunter2"),
+        ("bearer " * 7000, "bearer"),
+        ("token" * 5000, "token"),
     ],
-    ids=["url-userinfo", "json-quoted-key", "cli-flag", "prose-password-is", "quoted-spaces", "basic", "bearer-punct"],
+    ids=[
+        "url-userinfo",
+        "json-quoted-key",
+        "cli-flag",
+        "prose-password-is",
+        "quoted-spaces",
+        "basic",
+        "bearer-punct",
+        "fat-arrow",
+        "thin-arrow",
+        "fat-arrow-compound-key",
+        "fat-arrow-quoted-value",
+        "fat-arrow-letters-only-value",
+        "fat-arrow-after-wide-gap",
+        "fat-arrow-before-wide-gap",
+        "fat-arrow-no-spaces",
+        "thin-arrow-unquoted-value-with-digit",
+        "cli-flag-after-long-dash-run",
+        "aws-compound-key",
+        "key-qualifier-at-64-char-bound",
+        "json-quoted-compound-key-spaced-value",
+        "bearer-repeated-linear",
+        "token-repeated-linear",
+    ],
 )
 def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
     out = criterion_gate.scrub_credential_shaped(text)
@@ -623,9 +664,640 @@ def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
     assert "[redacted]" in out
 
 
+def test_a_fat_arrow_value_is_redacted_whole_with_the_text_after_it_kept():
+    assert criterion_gate.scrub_credential_shaped("config password => letmeinnow now") == "config [redacted] now"
+
+
+@pytest.mark.parametrize("gap", [0, 1, 8, 9, 40])
+def test_a_fat_arrow_never_leaves_its_value_next_to_a_partial_redaction(gap):
+    out = criterion_gate.scrub_credential_shaped("token" + " " * gap + "=>" + " " * gap + "hunter")
+    assert "hunter" not in out
+
+
+# A ceiling for catastrophic backtracking, which costs tens of seconds on these rows; growth
+# with input length is pinned machine-independently by the n-versus-4n ratio test below.
+SCRUB_TIME_BOUND_SECONDS = 10.0
+
+
+def _best_time(pattern, text, repeats=3):
+    best = float("inf")
+    for _ in range(repeats):
+        started = time.perf_counter()
+        pattern.sub("[redacted]", text)
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+@pytest.mark.parametrize(
+    "unit,tail",
+    [
+        ("token", ""),
+        ("--token-", ""),
+        ("token->", ""),
+        ("token => ", ""),
+        ("api_key", ""),
+        ("--a", "password"),
+        ("token" + " " * 12 + "=>" + " " * 12, ""),
+        ("token =>", " "),
+    ],
+)
+@pytest.mark.parametrize("which", ["arrow", "key-like", "flag"])
+def test_the_key_like_arrow_and_flag_patterns_scale_linearly_in_the_input_length(which, unit, tail):
+    pattern = {
+        "arrow": criterion_gate._CREDENTIAL_PATTERNS[0],
+        "key-like": criterion_gate._CREDENTIAL_PATTERNS[1],
+        "flag": next(p for p in criterion_gate._CREDENTIAL_PATTERNS if p.pattern.startswith("(?i)(?<!-)--")),
+    }[which]
+    n = 1500
+    small = max(_best_time(pattern, unit * n + tail), 0.002)
+    large = _best_time(pattern, unit * 4 * n + tail)
+    assert large / small < 8
+
+
+PAT_HEAD = "11ABCDEFG0A1b2C3d4E5f6"
+PAT_TAIL = ("A1b2C3d4E5" * 6)[:59]
+BODY_36 = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+
+VENDOR_TOKENS = {
+    "anthropic": "sk-ant-" + "api03-Zq7Kd2Lm9Xv4Bn8R-t3Yw6Pc1Hs5Ja0Fg_Uv",
+    "openai": "sk-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0",
+    "openai-project": "sk-proj-" + "Zq7Kd2Lm9Xv4Bn8R_t3Yw6Pc1Hs5Ja0Fg-Uv",
+    "github-fine-grained": "github_pat_" + PAT_HEAD + "_" + PAT_TAIL,
+    "github-server": "gh" + "s_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "github-user": "gh" + "u_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "github-refresh": "gh" + "r_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "npm": "npm_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+    "slack-app": "xapp-" + "1-A0123BCDE45-1234567890123-abcdef0123456789abcdef",
+    "stripe-restricted": "rk_" + "live_a1b2c3d4e5f6",
+    "jwt": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQ",
+    "openai-exactly-32": "sk-" + "A1b2C3d4" * 4,
+    "jwt-unsigned": "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.",
+    "stripe-secret-test": "sk_" + "test_4eC39HqLyjWDarjtT1zdp7dc",
+    "stripe-restricted-test": "rk_" + "test_4eC39HqLyjWDarjtT1zdp7dc",
+    "stripe-webhook": "whsec_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "slack-refresh": "xoxe-" + "1-A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "slack-refresh-wrapping-user-token": "xoxe." + "xoxp-1-A1b2C3d4E5f6G7h8I9j0K1l2M3n4",
+    "aws-temporary-key-id": "ASIA" + "IOSFODNN7EXAMPLE",
+}
+
+
+@pytest.mark.parametrize("token", VENDOR_TOKENS.values(), ids=list(VENDOR_TOKENS))
+def test_scrub_function_redacts_the_whole_of_each_vendor_prefixed_token(token):
+    assert criterion_gate.scrub_credential_shaped(f"found {token} in the log") == "found [redacted] in the log"
+
+
 @pytest.mark.parametrize(
     "text",
-    ["Handle the empty export case", "the basic usage of the token bucket", "see https://example.com/a:b/c for docs"],
+    [
+        "pip install sk-learn for the model",
+        "ask-the-team-about-the-long-running-migration-plan",
+        "sk-" + "a" * 31,
+        "network_live_feed",
+        "dark_live_mode",
+        "task_live_status",
+        "github_pat_scopes_are_checked_per_installation",
+        "tests/github_pat_parsing_and_validation_rules.py",
+        "tests/test_x.py::test_matrix_refuses_a_missing_section_and_each_malformed_table_with_its_own_code",
+        "asia-pacific-region-routing-table",
+        "AsiaPacificRegionsEU",
+        "sk_test_runner",
+        "whsec_rotation_is_documented_in_the_runbook",
+        "xoxe-notes-for-the-team",
+    ],
+    ids=[
+        "sk-learn",
+        "ask-prefix-hyphenated",
+        "sk-one-short-of-long-enough",
+        "live-feed",
+        "live-mode",
+        "live-status",
+        "github-pat-prose",
+        "github-pat-path",
+        "long-snake-case-node",
+        "asia-prefix-hyphenated",
+        "asia-prefix-mixed-case",
+        "stripe-test-prefix-short",
+        "whsec-prose",
+        "xoxe-prose",
+    ],
+)
+def test_scrub_function_leaves_look_alikes_of_vendor_tokens_unchanged(text):
+    assert criterion_gate.scrub_credential_shaped(text) == text
+
+
+NEAR_LENGTH = [
+    "github_pat_" + PAT_HEAD + "_" + PAT_TAIL[:-1],
+    "ghs_" + BODY_36[:-1],
+    "ghu_" + BODY_36[:-1],
+    "ghr_" + BODY_36[:-1],
+    "npm_" + BODY_36[:-1],
+    "ASIA" + "IOSFODNN7EXAMPL",
+    "whsec_" + "A1b2C3d4E5f6G7h8I9j0K1l",
+    "sk_" + "test_A1b2C3d4E5f6G7h",
+    "xoxe-" + "1-A1b2C3d4E5f6G7h8I",
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    NEAR_LENGTH,
+    ids=[
+        "github-pat-tail-58",
+        "ghs-35",
+        "ghu-35",
+        "ghr-35",
+        "npm-35",
+        "asia-15",
+        "whsec-23",
+        "stripe-test-15",
+        "xoxe-19",
+    ],
+)
+def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_unchanged(text):
+    assert criterion_gate.scrub_credential_shaped(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Handle the empty export case",
+        "the basic usage of the token bucket",
+        "see https://example.com/a:b/c for docs",
+        "the token bucket maps input -> output and the secret store maps key => value",
+        "tokens and secrets are rotated quarterly; the password policy -> see the runbook",
+        "tests/test_x.py::test_token_refresh[expired -> renewed]",
+        "tests/test_x.py::test_scrub[token-arrow-password-rows]",
+        "a.very.long.dotted.identifier.naming.the.token.handler.module.for.the.service-and-its-long-hyphenated-suffix",
+        "ran --long-hyphenated-flag-name-without-a-keyword value",
+        "ran --password" + "-" * 400000,
+        "--a" * 16000 + "password",
+        "--token-" * 3500,
+        "api_key" * 7000,
+        "password " * 6000,
+        "authorization:" * 3500,
+        "def get_token -> str",
+        "the token -> session mapping",
+        "rename refresh_token -> access_token",
+        "the token -> v2 alias",
+    ],
+    ids=[
+        "empty-export",
+        "token-bucket",
+        "url-with-colon",
+        "arrows-in-prose",
+        "tokens-and-secrets-talk",
+        "node-id-with-arrow",
+        "node-id-keywords",
+        "long-dotted-identifier",
+        "flag-without-keyword",
+        "flag-then-long-dash-run-no-value",
+        "repeated-flag-starts-keyword-last",
+        "flag-token-repeated",
+        "api-key-repeated",
+        "password-word-repeated",
+        "authorization-colon-repeated",
+        "type-annotation-arrow",
+        "keyword-arrow-prose-word",
+        "rename-arrow-identifier",
+        "arrow-value-too-short-to-be-a-credential",
+    ],
 )
 def test_scrub_function_leaves_ordinary_prose_unchanged(text):
-    assert criterion_gate.scrub_credential_shaped(text) == text
+    started = time.perf_counter()
+    out = criterion_gate.scrub_credential_shaped(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < SCRUB_TIME_BOUND_SECONDS
+    assert out == text
+
+
+# ---- --ready: every criterion that is not set aside states a class --------
+
+_READY = "--ready"
+
+
+def _run_args(spec_body: str, *args: str, env=None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(GATE), *args], input=spec_body, capture_output=True, text=True, env=env
+    )
+
+
+_GAP_MEANS = "**Means:** an instrument that reads the banner colour\n"
+
+
+def _gap_world(tmp_path):
+    """A lore with a `trailhead` vault holding gap tasks in each state, and the
+    environment a spawned gate needs to reach it."""
+    runner = LoreRunner(tmp_path, vaults=("trailhead", "other"))
+    for title, status, labels, body in (
+        ("Run the eval from a build session", "open", ["craft/gap=true"], _GAP_MEANS),
+        ("Gap done", "done", ["craft/gap=true"], _GAP_MEANS),
+        ("Gap dropped", "dropped", ["craft/gap=true"], _GAP_MEANS),
+        ("Plain task", "open", [], "no means\n"),
+    ):
+        argv = ["record", "create", "--kind", "task", "--title", title, "--status", status,
+                "--vault", "trailhead"]
+        for label in labels:
+            argv += ["--label", label]
+        assert runner(argv, body).returncode == 0
+    return runner, seam_env(runner, tmp_path)
+
+
+def _bullet(identifier: str, text: str, trailer: str = "manual check", qualifier: str = "") -> str:
+    return f"- **{identifier}.** {text}\n  *Verified by: {trailer}.* {qualifier}".rstrip()
+
+
+def _spec(criteria: list[str], approvals: list[str] | None = None, waiting: str = "") -> str:
+    body = "# Fixture\n\n## Acceptance Criteria\n\n" + "\n".join(criteria) + "\n"
+    if waiting:
+        body += "\n## Waiting\n\n" + waiting + "\n"
+    if approvals is not None:
+        body += "\n## Human-only approvals\n\n" + "\n".join(approvals) + "\n"
+    return body
+
+
+def _fp_of(spec_body: str, identifier: str) -> str:
+    import covers_gate
+
+    for found, text in covers_gate.parse_criteria_with_text(spec_body):
+        if found == identifier:
+            return criterion_gate.fingerprint(text)
+    raise AssertionError(f"{identifier} not in spec")
+
+
+def _approval(identifier: str, fingerprint: str) -> str:
+    return f"- **{identifier}** — approved — {fingerprint}"
+
+
+def _refusals(stderr: str) -> dict[str, str]:
+    prefix = "criterion-gate: ready-refusal: "
+    out: dict[str, str] = {}
+    for line in stderr.splitlines():
+        if line.startswith(prefix):
+            identifier, _, rest = line[len(prefix):].partition(" ")
+            out[identifier.rstrip(":")] = rest
+    return out
+
+
+_STOPGAP_OK = "*Stopgap: trailhead/task/run-the-eval-from-a-build-session.*"
+_HUMAN_OK = "*Human-only: seeing the banner colour — no instrument reads colour as a person does.*"
+
+
+def test_bare_manual_check_fails_ready_naming_it_the_missing_class_and_the_fix():
+    body = _spec([_bullet("AC1", "The operator sees the banner.")])
+    default = _run_args(body)
+    ready = _run_args(body, _READY)
+    assert default.returncode == 0, default.stderr
+    assert ready.returncode == 1, ready.stderr + ready.stdout
+    line = _refusals(ready.stderr)["AC1"]
+    assert f"[{criterion_gate.READY_NO_CLASS}]" in line
+    assert "Stopgap" in line and "Human-only" in line
+
+
+_FAULT_CASES = {
+    "stopgap-no-link": (
+        _bullet("AC1", "Check one.", qualifier="*Stopgap: .*"),
+        None,
+        criterion_gate.READY_STOPGAP_NO_LINK,
+    ),
+    "stopgap-path-traversal": (
+        _bullet("AC1", "Check one.", qualifier="*Stopgap: ../task/x.*"),
+        None,
+        criterion_gate.READY_STOPGAP_BAD_LINK,
+    ),
+    "stopgap-name-traversal": (
+        _bullet("AC1", "Check one.", qualifier="*Stopgap: trailhead/task/../x.*"),
+        None,
+        criterion_gate.READY_STOPGAP_BAD_LINK,
+    ),
+    "stopgap-leading-dash": (
+        _bullet("AC1", "Check one.", qualifier="*Stopgap: -v/task/x.*"),
+        None,
+        criterion_gate.READY_STOPGAP_BAD_LINK,
+    ),
+    "stopgap-no-task-segment": (
+        _bullet("AC1", "Check one.", qualifier="*Stopgap: trailhead/x.*"),
+        None,
+        criterion_gate.READY_STOPGAP_BAD_LINK,
+    ),
+    "two-classes": (
+        _bullet("AC1", "Check one.", qualifier=_STOPGAP_OK + " " + _HUMAN_OK),
+        None,
+        criterion_gate.READY_TWO_CLASSES,
+    ),
+    "human-only-empty-sense": (
+        _bullet("AC1", "Check one.", qualifier="*Human-only:  — nothing stands in.*"),
+        None,
+        criterion_gate.READY_HUMAN_ONLY_NO_SENSE,
+    ),
+    "human-only-no-approval": (
+        _bullet("AC1", "Check one.", qualifier=_HUMAN_OK),
+        [],
+        criterion_gate.READY_HUMAN_ONLY_UNAPPROVED,
+    ),
+    "human-only-no-approvals-section": (
+        _bullet("AC1", "Check one.", qualifier=_HUMAN_OK),
+        None,
+        criterion_gate.READY_HUMAN_ONLY_UNAPPROVED,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_FAULT_CASES))
+def test_ready_refuses_each_class_fault_naming_only_its_own_condition(case):
+    criterion, approvals, code = _FAULT_CASES[case]
+    r = _run_args(_spec([criterion], approvals), _READY)
+    assert r.returncode == 1, r.stderr + r.stdout
+    line = _refusals(r.stderr)["AC1"]
+    assert f"[{code}]" in line
+    for other in criterion_gate.READY_REASON_CODES - {code}:
+        assert f"[{other}]" not in line
+
+
+def test_ready_refuses_an_approval_made_for_the_old_wording():
+    old = _spec([_bullet("AC1", "The banner is blue.", qualifier=_HUMAN_OK)], [])
+    new = _spec(
+        [_bullet("AC1", "The banner is green.", qualifier=_HUMAN_OK)],
+        [_approval("AC1", _fp_of(old, "AC1"))],
+    )
+    r = _run_args(new, _READY)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert f"[{criterion_gate.READY_HUMAN_ONLY_STALE}]" in _refusals(r.stderr)["AC1"]
+
+
+def test_ready_refuses_an_approval_made_for_a_different_sense():
+    other = "*Human-only: hearing the chime — no instrument hears as a person does.*"
+    old = _spec([_bullet("AC1", "Check one.", qualifier=other)], [])
+    new = _spec(
+        [_bullet("AC1", "Check one.", qualifier=_HUMAN_OK)],
+        [_approval("AC1", _fp_of(old, "AC1"))],
+    )
+    r = _run_args(new, _READY)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert f"[{criterion_gate.READY_HUMAN_ONLY_STALE}]" in _refusals(r.stderr)["AC1"]
+
+
+def test_ready_certifies_each_class_and_reports_it(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    criteria = [
+        _bullet("AC1", "Machine one.", trailer="automated assertion"),
+        _bullet("AC2", "Stopgap one.", qualifier=_STOPGAP_OK),
+        _bullet("AC3", "Human one.", qualifier=_HUMAN_OK),
+    ]
+    body = _spec(criteria, [_approval("AC3", _fp_of(_spec(criteria, []), "AC3"))])
+    r = _run_args(body, _READY, env=env)
+    assert r.returncode == 0, r.stderr + r.stdout
+    out = r.stdout.splitlines()
+    assert "AC1: automated-assertion [machine-verified]" in out
+    assert "AC2: manual-check [stopgap trailhead/task/run-the-eval-from-a-build-session]" in out
+    assert "AC3: manual-check [human-only]" in out
+
+
+@pytest.mark.parametrize(
+    "trailer,text",
+    [
+        ("automated assertion", "A behaviour a test pins."),
+        ("design doc review", "A design a reviewer reads."),
+        ("automated assertion", "An eval case pins that the session asks first."),
+    ],
+    ids=["automated-assertion", "design-doc-review", "eval-pinned"],
+)
+def test_machine_verified_criteria_need_no_qualifier(trailer, text):
+    r = _run_args(_spec([_bullet("AC1", text, trailer=trailer)]), _READY)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert "[machine-verified]" in r.stdout
+
+
+def test_set_aside_criterion_needs_no_class_but_loses_the_exemption_without_its_entry():
+    with_entry = _fixture("crit_class_set_aside.md")
+    without_entry = with_entry.split("## Waiting")[0]
+    released = with_entry + "  - 2026-11-09 released: the account arrived\n"
+    assert _run_args(with_entry, _READY).returncode == 0
+    for body in (without_entry, released):
+        r = _run_args(body, _READY)
+        assert r.returncode == 1, r.stderr + r.stdout
+        assert f"[{criterion_gate.READY_NO_CLASS}]" in _refusals(r.stderr)["AC1"]
+
+
+def test_a_spec_with_three_faulty_criteria_names_all_three_in_one_run():
+    r = _run_args(_fixture("crit_class_three_faults.md"), _READY)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert sorted(_refusals(r.stderr)) == ["AC1", "AC2", "AC3"]
+
+
+@pytest.mark.parametrize(
+    "sense,leaked,shown",
+    [
+        ("reading token=abcd1234efgh5678ijkl", "abcd1234efgh5678ijkl", "[redacted]"),
+        ("seeing the \x1b[31mred banner", "\x1b", "\\x1b"),
+    ],
+    ids=["credential-shaped", "control-character"],
+)
+def test_refusal_scrubs_and_neutralizes_the_sense_text(sense, leaked, shown):
+    qualifier = f"*Human-only: {sense} — nothing stands in.*"
+    r = _run_args(_spec([_bullet("AC1", "Check one.", qualifier=qualifier)], []), _READY)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert leaked not in r.stderr
+    assert shown in r.stderr
+
+
+def test_an_approval_for_an_undeclared_criterion_is_flagged():
+    criteria = [_bullet("AC1", "Machine one.", trailer="automated assertion")]
+    assert _run_args(_spec(criteria, []), _READY).returncode == 0
+    r = _run_args(_spec(criteria, [_approval("AC9", "0" * 64)]), _READY)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert f"[{criterion_gate.READY_APPROVAL_UNDECLARED}]" in _refusals(r.stderr)["AC9"]
+
+
+@pytest.mark.parametrize(
+    "approvals",
+    [["- AC1 approved"], [_approval("AC1", "0" * 64), _approval("AC1", "1" * 64)]],
+    ids=["unreadable-line", "criterion-approved-twice"],
+)
+def test_ready_refuses_an_unreadable_approvals_section(approvals):
+    body = _spec([_bullet("AC1", "Machine one.", trailer="automated assertion")], approvals)
+    r = _run_args(body, _READY)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert f"[{criterion_gate.READY_APPROVAL_MALFORMED}]" in r.stderr
+
+
+def test_ready_cannot_certify_when_the_waiting_section_is_unreadable():
+    body = _spec(
+        [_bullet("AC1", "Machine one.", trailer="automated assertion")],
+        waiting="not an entry",
+    )
+    r = _run_args(body, _READY)
+    assert r.returncode == 2, r.stderr + r.stdout
+    assert f"reason-code: {criterion_gate.READY_WAITING_UNREADABLE}" in r.stderr
+    assert _run_args(body).returncode == 0
+
+
+def test_ready_exposes_the_stopgap_links_it_certified():
+    body = _spec(
+        [
+            _bullet("AC1", "Machine one.", trailer="automated assertion"),
+            _bullet("AC2", "Stopgap one.", qualifier=_STOPGAP_OK),
+            _bullet("AC3", "Stopgap two.", qualifier="*Stopgap: other/task/watch-sentry.*"),
+        ]
+    )
+    result = criterion_gate.certify_ready(body)
+    assert result.refusals == ()
+    assert result.stopgaps == (
+        ("AC2", "trailhead", "run-the-eval-from-a-build-session"),
+        ("AC3", "other", "watch-sentry"),
+    )
+
+
+_FP_BASE = "- **AC1.** The banner is blue, so a person can see it.\n  *Verified by: manual check.*"
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        _FP_BASE.replace("blue", "green"),
+        _FP_BASE.replace("see it.", "see it!"),
+        _FP_BASE.replace("manual check", "design doc review"),
+        _FP_BASE.replace("see it", "read it"),
+    ],
+    ids=["word", "punctuation", "trailer", "why-clause"],
+)
+def test_fingerprint_changes_when_one_word_of_the_criterion_changes(variant):
+    assert criterion_gate.fingerprint(variant) != criterion_gate.fingerprint(_FP_BASE)
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        _FP_BASE.replace("blue, so", "blue,\n  so"),
+        "-   **AC1.**  The banner is blue, so a person can see it.   \n\n  *Verified by: manual check.*",
+        _FP_BASE.replace("a person", "a\xa0person"),
+    ],
+    ids=["reflow", "extra-whitespace", "non-breaking-space"],
+)
+def test_fingerprint_is_stable_under_whitespace_reflow(variant):
+    assert criterion_gate.fingerprint(variant) == criterion_gate.fingerprint(_FP_BASE)
+
+
+def test_default_readers_still_read_a_spec_carrying_the_new_tags_and_approvals():
+    import covers_gate
+    import waiting
+
+    tagged = _fixture("crit_class_tags_and_approvals.md")
+    plain = (
+        tagged.replace(" *Stopgap: trailhead/task/run-the-eval-from-a-build-session.*", "")
+        .split("## Human-only approvals")[0]
+        .replace(
+            " *Human-only: seeing the banner colour — no instrument reads colour as a person does.*",
+            "",
+        )
+    )
+    candidate = SCRIPTS / "candidate_set.py"
+
+    def candidates(body: str) -> str:
+        return subprocess.run(
+            [sys.executable, str(candidate)], input=body, capture_output=True, text=True
+        ).stdout
+
+    default = _run_args(tagged)
+    assert default.returncode == 0, default.stderr
+    assert default.stdout.splitlines() == [
+        "AC1: automated-assertion",
+        "AC2: manual-check",
+        "AC3: manual-check",
+    ]
+    assert candidates(tagged) == candidates(plain) != ""
+    assert covers_gate.parse_criteria(tagged) == covers_gate.parse_criteria(plain)
+    assert [e.key for e in waiting.parse_waiting(tagged)] == [("AC2", "first")]
+
+
+# ---- --ready: a stopgap's gap task must be a live gap task -------------------
+
+
+def _stopgap_spec(link: str) -> str:
+    return _spec([_bullet("AC1", "Stopgap one.", qualifier=f"*Stopgap: {link}.*")])
+
+
+@pytest.mark.parametrize(
+    "link,code,says",
+    [
+        ("trailhead/task/no-such-task", criterion_gate.READY_GAP_TASK_MISSING, "does not exist"),
+        ("trailhead/task/gap-dropped", criterion_gate.READY_GAP_TASK_DROPPED, "dropped"),
+        ("trailhead/task/gap-done", criterion_gate.READY_GAP_TASK_DONE, "the means now exists"),
+        ("trailhead/task/plain-task", criterion_gate.READY_GAP_TASK_NOT_A_GAP_TASK, "fix the task record"),
+    ],
+    ids=["missing", "dropped", "done", "not-a-gap-task"],
+)
+def test_ready_refuses_a_stopgap_whose_gap_task_is_not_live_with_its_own_condition(tmp_path, link, code, says):
+    _runner, env = _gap_world(tmp_path)
+    r = _run_args(_stopgap_spec(link), _READY, env=env)
+    assert r.returncode == 1, r.stderr + r.stdout
+    line = _refusals(r.stderr)["AC1"]
+    assert f"[{code}]" in line and says in line
+    assert [c for c in criterion_gate.READY_REASON_CODES if f"[{c}]" in line] == [code]
+
+
+def test_the_done_refusal_says_rewording_to_an_automated_assertion_clears_it(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    line = _refusals(_run_args(_stopgap_spec("trailhead/task/gap-done"), _READY, env=env).stderr)["AC1"]
+    assert "automated assertion" in line and "reword" in line
+
+
+def test_ready_cannot_check_a_stopgap_in_an_unreadable_vault_and_exits_2(tmp_path):
+    runner, env = _gap_world(tmp_path)
+    shutil.rmtree(runner.vault_path("trailhead"))
+    r = _run_args(_stopgap_spec("trailhead/task/run-the-eval-from-a-build-session"), _READY, env=env)
+    assert r.returncode == 2, r.stderr + r.stdout
+    line = _refusals(r.stderr)["AC1"]
+    assert f"[{criterion_gate.READY_GAP_TASK_UNREADABLE}]" in line and "retry once the vault is readable" in line
+    for wrong in (
+        criterion_gate.READY_GAP_TASK_MISSING,
+        criterion_gate.READY_GAP_TASK_DONE,
+        criterion_gate.READY_GAP_TASK_DROPPED,
+    ):
+        assert f"[{wrong}]" not in line
+
+
+def test_a_stopgap_in_a_vault_not_configured_on_this_host_cannot_be_checked(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    r = _run_args(_stopgap_spec("elsewhere/task/some-gap"), _READY, env=env)
+    assert r.returncode == 2, r.stderr + r.stdout
+    assert f"[{criterion_gate.READY_GAP_TASK_UNREADABLE}]" in _refusals(r.stderr)["AC1"]
+
+
+def test_ready_names_every_non_live_stopgap_in_one_run(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    body = _spec(
+        [
+            _bullet("AC1", "Live.", qualifier="*Stopgap: trailhead/task/run-the-eval-from-a-build-session.*"),
+            _bullet("AC2", "Dropped.", qualifier="*Stopgap: trailhead/task/gap-dropped.*"),
+            _bullet("AC3", "Done.", qualifier="*Stopgap: trailhead/task/gap-done.*"),
+        ]
+    )
+    r = _run_args(body, _READY, env=env)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert sorted(_refusals(r.stderr)) == ["AC2", "AC3"]
+
+
+def test_a_spec_of_one_stopgap_one_approved_human_only_and_one_set_aside_criterion_passes_ready(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    criteria = [
+        _bullet("AC1", "Stopgap one.", qualifier=_STOPGAP_OK),
+        _bullet("AC2", "Human one.", qualifier=_HUMAN_OK),
+        _bullet("AC3", "Waits on an account."),
+    ]
+    waiting_entry = "- **AC3.** set aside\n  - waits on: the vendor account\n  - 2026-11-03 waiting: waits for it"
+    body = _spec(criteria, [], waiting=waiting_entry)
+    body = _spec(criteria, [_approval("AC2", _fp_of(body, "AC2"))], waiting=waiting_entry)
+    r = _run_args(body, _READY, env=env)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert r.stdout.splitlines() == [
+        "AC1: manual-check [stopgap trailhead/task/run-the-eval-from-a-build-session]",
+        "AC2: manual-check [human-only]",
+        "AC3: manual-check [set-aside]",
+    ]
+
+
+def test_default_mode_never_looks_a_stopgap_up(tmp_path):
+    runner, env = _gap_world(tmp_path)
+    shutil.rmtree(runner.vault_path("trailhead"))
+    assert _run_args(_stopgap_spec("trailhead/task/gap-done"), env=env).returncode == 0

@@ -69,6 +69,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import select
 import shutil
 import signal
@@ -295,14 +296,28 @@ exit 1
 """
 
 
-def free_ports(count: int) -> list[int]:
-    socks = [socket.socket() for _ in range(count)]
-    for sock in socks:
-        sock.bind(("127.0.0.1", 0))
-    ports = [sock.getsockname()[1] for sock in socks]
-    for sock in socks:
-        sock.close()
-    return ports
+def _ephemeral_low() -> int:
+    """First port the kernel hands out for bind-to-0 and outbound connects (IANA's 49152 where unreadable)."""
+    try:
+        return int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 49152
+
+
+def quiet_ports(count: int) -> list[int]:
+    """*count* distinct bindable loopback ports below the ephemeral range.
+
+    A port drawn by binding port 0 comes from the ephemeral range, so another test worker's listener or
+    outbound connection can take it before the code under test binds it. Ports below that range are only
+    ever taken by a choice, so a collision needs two workers to draw the same one.
+    """
+    low, high = 10240, _ephemeral_low() - 1
+    chosen: list[int] = []
+    while len(chosen) < count:
+        port = random.randint(low, high)
+        if port not in chosen and port_is_free(port):
+            chosen.append(port)
+    return chosen
 
 
 class Upstream:
@@ -443,7 +458,7 @@ class AttachRig:
         """An environment with *count* ports, each carried to a fake upstream answering ``<name>-<i>``."""
         upstreams = [Upstream(f"{name}-{i}") for i in range(count)] if state == "running" else []
         self._closers += [u.close for u in upstreams]
-        standard = sorted(free_ports(count)) if state == "running" else []
+        standard = sorted(quiet_ports(count)) if state == "running" else []
         ports = list(zip(standard, [u.port for u in upstreams]))
         return RigEnvironment(group, name, state, ports, upstreams)
 
@@ -595,7 +610,7 @@ class AttachRig:
         It holds no port; it lets a test show that something other than the forward under test
         is left alone. Ended by ``close``.
         """
-        standard, published = free_ports(2)
+        standard, published = quiet_ports(2)
         proc = subprocess.Popen(
             [
                 "ssh", "-c", "__import__('time').sleep(600)", "-N",
@@ -643,7 +658,7 @@ def attached_rig(rig: AttachRig, name: str = "main", host: str = "perseus", **kw
 def local_rig(rig: AttachRig, name: str = "main", **kw) -> RigEnvironment:
     """An environment *name* that this machine's own Docker answers an inventory read with.
 
-    Its published ports are real loopback listeners; its standard ports are free high ports.
+    Its published ports are real loopback listeners; its standard ports are drawn by ``quiet_ports``.
     """
     env = rig.environment(name, **kw)
     rig.docker_inventory(env)

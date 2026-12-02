@@ -235,14 +235,16 @@ def _is_terminator_start(lines: list[str], fenced: list[bool], i: int) -> bool:
     return bool(_SETEXT_H1_UNDERLINE_RE.match(nxt) or _SETEXT_H2_UNDERLINE_RE.match(nxt))
 
 
-def _extract_sections(text: str) -> list[str]:
+def _extract_sections(text: str, heading_re: re.Pattern[str] = _HEADING_RE) -> list[str]:
     """Return the body of every unfenced `## Project Maturity` heading in
     the document, in order — not just the first. A document with more than
     one such heading is caught by the caller as ambiguous rather than
     letting the first heading win silently. Each body spans every line
     after its heading line up to (but not including) the next unfenced
     terminator heading (ATX `##`/`#`, or setext H1/H2), or the end of the
-    document."""
+    document. `heading_re` names the heading to collect; it defaults to the
+    maturity declaration's, and other single-section declarations reuse this
+    reader through it."""
     lines = re.split(r"\r\n|\r|\n", text)
     fenced = _fence_mask(lines)
 
@@ -250,7 +252,7 @@ def _extract_sections(text: str) -> list[str]:
     i = 0
     n = len(lines)
     while i < n:
-        if not fenced[i] and _HEADING_RE.match(lines[i]):
+        if not fenced[i] and heading_re.match(lines[i]):
             j = i + 1
             body_lines: list[str] = []
             while j < n:

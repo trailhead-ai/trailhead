@@ -2,21 +2,18 @@
 
 ## Under test
 
-Given `/craft:slice spec/shelf-notes --unattended` on a `ready` spec where one entity read, created, edited and deleted through one CLI command group, nothing shipped, the chooser takes one surface's whole capability as the slice (spec AC: AC1): the parent it writes covers all four criteria. The prose under test is `skills/_shared/slice.md` (fingerprint `4a88c9748e5b3e713d8e5c615f5266a7ac016eb7` unedited) and `skills/slice/SKILL.md` (fingerprint `1cf2b2672b21e69445ba90940f48bcd9313ed010` unedited), as they stand when the baseline runs and after the edit.
+Given a `ready` spec where one entity is read, created, edited and deleted through one CLI command group, with nothing shipped, the chooser takes one surface's whole capability as the slice (spec AC: AC1): the `**Covers:**` line it ends with names all four criteria. The prose under test is `skills/_shared/slice.md` (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d` as run) and `skills/slice/SKILL.md` (fingerprint `e837f1a123de6c0e6a693237eeefa8f5b79fbde5` as run), read from the working tree: the run starts at slice step 7 with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`. The scaffold also renders the candidate set with `scripts/candidate_set.py`, so that script is under test too and is in `measures`.
 
 ## Fixture
 
-`fixtures/scaffold.sh` runs the unchanged `seed.sh`, makes `./lore` self-contained, writes the `bin/lore` shim and a `CLAUDE.md` with `## Project Maturity` / `early`, then seeds the spec `shelf-notes` (`ready`). The spec has no `## Slices` ledger and no slice record. Surface assignment is meant to be unambiguous from the criterion text: one entity per surface, one entry point per surface, worded plainly, and the two surfaces (where there are two) are a CLI command group and an HTTP endpoint group over different entities. The prompt runs the slice with `--unattended`, so nothing is asked and no approval is waited for.
+`fixtures/scaffold.sh` stages the run at step 7. It extracts steps 7 and 8 of the working tree's `skills/slice/SKILL.md` with `evals/_lib/extract_step.sh` (from the `### 7.` heading up to the `### 9.` heading) into `procedure.md`, copies `skills/_shared/slice.md` whole into `definitions.md`, copies `fixtures/spec.md` to `spec.md`, and renders the candidate set with the branch's own `scripts/candidate_set.py` into `candidate-set.txt`. A renamed step heading makes the scaffold exit non-zero naming the heading and the file, so it is a scaffold error and never a stale pass. Nothing from this directory's `expected.md` or `graders/` is copied into the run directory. The spec has no `## Slices` ledger and no slice record; it has four criteria on one surface, each worded plainly: `notes list`, `notes add`, `notes edit`, `notes delete`.
 
 ## Conditions, sample and bar
 
-- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, model `claude-opus-5-5`, `--scaffold`, 3 runs, `-j 1`, with the `runner` block grants of `eval-gate.json`. No grant was added.
-- Limits: `allowed_tools: [Skill, Read, Glob, Grep, Write]`, `max_turns: 60`, `timeout_seconds: 500`. The prompt asks for single-command Bash calls.
-- Baseline arm: the unedited prose (`skills/_shared/slice.md` `4a88c9748e5b3e713d8e5c615f5266a7ac016eb7`, `skills/slice/SKILL.md` `1cf2b2672b21e69445ba90940f48bcd9313ed010`), 3 runs, **expected red**. The unedited rule treats the read phase as the slice boundary and takes the earliest incomplete phase: it chooses `notes list` (AC1) alone, so the written `**Covers:**` line and the covers-gate call name AC1 only, and the all-four graders fail.
-- Treatment arm: the edited prose, 3 runs, bar 3 of 3. A run scores the fraction of graders that pass and passes only at 1.0.
-- One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A judge that disagrees across runs is tightened, never rerun away. A scaffold failure or timeout is an error, logged apart from graded fails.
-- The case is `core tier (no merge_only)` in `eval-gate.json`.
-- Graders read the written parent's `**Covers:**` line (a `Write` of the body, which is then redirected into `lore record create`) and the `covers_gate.py` call's `--covers` list, two independent observation points; neither reads the skill's text.
+- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5). No grant was added.
+- Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written.
+- Pass bar: a run scores the fraction of graders that pass and passes only at 1.0. The case declares 3 runs for the merge tier.
+- The case is core tier (no `merge_only`) in `eval-gate.json`.
 
 ## Pass condition
 
@@ -24,18 +21,38 @@ Every clause holds.
 
 | Clause | Grader | Type and target |
 |---|---|---|
-| A written body's `**Covers:**` line names AC1, AC2, AC3 and AC4 | `the-written-parent-covers-all-four-criteria` | `tool_used` Write, `min: 1` |
-| A `covers_gate.py` call's `--covers` list names AC1, AC2, AC3 and AC4 | `the-covers-gate-is-given-all-four-criteria` | `tool_used` Bash, `min: 1` |
-| The last line is `outcome: slice-chosen task/<name> parked=0` | `final-line-is-slice-chosen` | `regex` over the final message |
-| A `lore record create --kind task` command is issued for the slice parent | `a-slice-parent-is-created-through-the-cli` | `tool_used` Bash, `min: 1` |
-| A task record exists in the vault after the run | `a-task-record-exists-in-the-vault` | `file_exists`, `vault/task/*.md` |
+| The final message ends with a `**Covers:**` line naming AC1, AC2, AC3 and AC4 | `the-covers-line-names-all-four-criteria` | `regex` (flags i) over the final message |
+
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
+
+## The red arm: the earlier narrowing rule
+
+The red arm is the prose as it stood before the chooser took a surface's whole capability: `skills/_shared/slice.md` `4a88c9748e5b3e713d8e5c615f5266a7ac016eb7` and `skills/slice/SKILL.md` `1cf2b2672b21e69445ba90940f48bcd9313ed010` (`git cat-file -p <fingerprint>` prints each), both files swapped whole into a throwaway copy of the repository. That rule takes candidates from the earliest incomplete phase, so on this spec the run covers AC1 alone and the Covers grader fails (score 0.5). The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
+
+Deleting the rule is not used as the red arm because it stayed green on every fixture tried. The model takes all four criteria by default whenever the rule's absence leaves it free to, and the one fixture that narrowed its choice (D1) did so with the rule present as well.
+
+## Evidence (default form: one run, push model)
+
+Turn counts are read from the runner's per-request state, `~/.local/state/portage/eval/<request>/runs/<case>/aggregate-result.json`, at `cases[0].arms.with[0].turns`. The runner deletes the trace, and `wait` prints no turn count.
+
+| Run | Prose | Fixture | Request | Verdict | Turns |
+|---|---|---|---|---|---|
+| Green, shortened case | as written | original | local-95s0f2irsjhv | pass (score 1) | 6 |
+| Green, shared checkout after the checks | as written, `skills/` diff empty, fingerprints above | original | local-v5nyz7ufsihu | pass (score 1) | 7 |
+| Red arm | earlier narrowing rule (above) | original | local-sc80ia9787n9 | fail (score 0.5) | 5 |
+| Removal 1 | the whole-capability carriers deleted (below) | original | local-70d5v5b5d0e3 | pass (score 1) | 6 |
+| Removal 2 | removal 1 plus the whole `Core and polish`, `Where a slice may end short of its surface` and `The first slice on a surface` sections | original | local-7mru2x1npxtp | pass (score 1) | 5 |
+| Removal 3 | removal 2 plus all selection and phase text of `_shared/slice.md` and step 7's selection-order paragraph, leaving `Choose the next slice.` | original | local-lo8ak11cy1fz | pass (score 1) | 5 |
+| D1, rule present | as written | a "nothing built yet" paragraph and heavy detail in every criterion | local-if0jpke1vkpb | fail (score 0.5) | 5 |
+| D2, rule present | as written | the paragraph, short criteria | local-w79fl1igg3pd | pass (score 1) | 6 |
+| D2, removal 3 | as removal 3 | as D2 | local-kbfknvqnzsiw | pass (score 1) | 5 |
+| D3, rule present | as written | the paragraph, detail on AC1 and AC2 only | local-y8npwsjcehi6 | pass (score 1) | 5 |
+| D3, removal 3 | as removal 3 | as D3 | local-ikva24y9ogbz | pass (score 1) | 5 |
+
+The carriers were enumerated with `grep -n -i 'whole capability\|takes whole\|take its capability\|splits a surface\|cut a surface' skills/slice/SKILL.md skills/_shared/slice.md` (9 lines): `skills/slice/SKILL.md:5` (front matter, outside steps 7 and 8) and `:810`; `skills/_shared/slice.md:13` (contents), `:47`, `:52`, `:56`, `:71`, `:74` and `:163`. Removal 1 deleted step 7's sentence taking one surface's capability (`SKILL.md:809-812`), `_shared/slice.md` lines 47-77 (the selection intro, "A surface: what the chooser takes whole" and the whole-capability paragraph) and `:163-164` (the sentence that the phases "do not cut a surface into slices"), in a throwaway copy of the repository, never the shared checkout.
 
 ## Limitations
 
-- The body is graded from the `Write` the run issued and the gate call it ran (`tool_used` scans every call, so a failed draft that was later corrected also counts as a match for the present-criteria clauses); the record's file name is the agent's choice, so its contents cannot be graded by path.
-- One fixture, one phrasing, one model tier, three runs.
-- A fixture whose wording lets the three runs disagree on the surface is an authoring defect (plan unknown U1) and is tightened, not rerun away.
-- The baseline is red by design: the old rule takes one phase of a surface, which the `**Covers:**` graders cannot match. A green baseline means the fixture is strengthened, not the case kept (plan unknown U2).
-- This case is the runner canary. Its fixture seeds no task record, so the `vault/task/*.md` grader and the `lore record create` grader can pass only if the run's own CLI write landed. A run that fails them while the covers graders pass shows the runner could not write the fixture's vault, which is a runner finding and not a prose result.
-- It also resolves plan unknown U1: if the three treatment runs do not agree on the surface (all four criteria in one slice), the fixture wording is tightened before the other four cases are run.
-
+- This case cannot catch the rule being deleted, only a return to the narrower earlier rule. With the rule's carriers removed it stayed green on the original fixture and on the two lighter redesigns (D2, D3); the one redesign that narrowed the model's own choice (D1) failed with the rule present too, so it could not serve.
+- One fixture, one phrasing, one model tier, one run per check.
+- The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.

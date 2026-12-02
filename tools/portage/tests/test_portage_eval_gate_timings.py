@@ -381,7 +381,7 @@ class TestGateToTimingsSeam:
             (plugin / "skills" / "s.md").write_text("changed\n")
             env.commit()
             capsys.readouterr()
-            assert dispatch.main(["eval-gate", "plan", "--repo", str(env.repo),
+            assert dispatch.main(["eval-gate", "plan", "--repo", str(env.repo), "--opt-in",
                                   "--base", "base", "--tier", "push"]) == 0
             planned = capsys.readouterr().out
             env.state = Path(next(x for x in planned.splitlines()
@@ -567,7 +567,8 @@ class TestHostileInputs:
 
 
 class TestDeclaredCases:
-    FILES = {"skills/entry.md": "Read `rules/core.md`.\n\nRead `skills/b.md` for B.\n",
+    FILES = {"skills/entry.md": ("Read `../rules/core.md` now and follow it in full.\n\n"
+                                 "Read `b.md` now and follow it in full.\n"),
              "skills/b.md": "Applies when B.\n\nRead `rules/rule-b.md`.\n",
              "skills/b-undeclared.md": "Applies when C.\n",
              "rules/core.md": "core\n", "rules/rule-b.md": "rule b\n"}

@@ -1,0 +1,25 @@
+#!__PYTHON__
+"""A stand-in for `outpost-gateway` in the docket eval runs: `docket workspaces` prints camp-state/gateway.json, and `workspace new` prints a created workspace, or refuses as a session outside any workspace is refused when camp-state/outside exists; every call is logged to camp-state/gateway-calls.log."""
+import json
+import os
+import sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+state = os.path.join(here, "camp-state")
+args = sys.argv[1:]
+with open(os.path.join(state, "gateway-calls.log"), "a", encoding="utf-8") as log:
+    log.write(" ".join(args) + "\n")
+if args == ["--help"]:
+    print(f"run it as: {os.path.join(here, 'outpost-gateway')} run list")
+    sys.exit(0)
+if args[:2] == ["workspace", "new"] and len(args) == 6 and args[2] == "--group" and args[4] == "--slug":
+    if os.path.exists(os.path.join(state, "outside")):
+        print("outpost-gateway: workspace new runs only inside a camp workspace; this session is not in one", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps({"path": os.path.join(here, "workspaces", args[3], args[5]), "created": True}))
+    sys.exit(0)
+if args != ["docket", "workspaces"] or not os.path.exists(os.path.join(state, "gateway.json")):
+    print("outpost-gateway: unsupported call in the eval stand-in", file=sys.stderr)
+    sys.exit(2)
+with open(os.path.join(state, "gateway.json"), encoding="utf-8") as src:
+    sys.stdout.write(src.read())

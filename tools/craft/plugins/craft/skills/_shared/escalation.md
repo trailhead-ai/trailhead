@@ -150,18 +150,25 @@ below, and every other session named above, is handled as the list says.
 ### An urgent follow-up entry would be dropped or moved out
 
 A follow-up entry is **urgent** when it is a security finding, shows that an earlier slice shipped
-something broken, or blocks a remaining criterion from being built properly. **Before dropping an
-urgent entry, or moving it out of the spec's loop (a drop whose reason names a `task/<id>`), the
-session asks.** The question is put before any further drop of that pass is written, and no drop is
-written until the operator's answer arrives.
+something broken, or blocks a remaining criterion from being built properly. For slice ordering a
+security finding is urgent only when it is rated medium or above, or has no recorded severity (the
+listing's `security-urgent:` line); for this trigger it is urgent at any severity, so a security
+entry that does not jump the slice order is still never dropped or moved out without the question.
+**Before dropping an urgent entry, or moving it out of the spec's loop (a drop whose reason names a
+`task/<id>`), the session asks.** The question is put before any further drop of that pass is
+written, and no drop is written until the operator's answer arrives.
 
-The fixes this trigger offers, in the order the session judges them, are whichever of these apply:
+The fixes this trigger offers, in the order the session judges them, are these. A move applies once
+per task the searches find; the other three always apply, so every one of them is in the question,
+listed or described as a further fix with its cost:
 
 - **Move it to an existing task.** The entry is dropped with a reason that names that task, and the
-  work stays tracked there. Offered once per existing task that credibly holds the work, found with
-  `lore search`, and only for a task that is not closed: run
-  `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py task-line task/<id> --vault <vault>` for each
-  candidate and offer the task only when its status is not `done`, `dropped` or `superseded`. The
+  work stays tracked there. Offered once per existing task that credibly holds the work. Find them
+  with two searches: one for the file name in each of the entry's `where` paths, and one for two or
+  three plain words from its title. Read every task either search returns, because a task that holds
+  the work often describes it in other words than the entry does. Offer a task only when it is not
+  closed: run `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py task-line task/<id> --vault <vault>` for
+  each candidate and offer it only when its status is not `done`, `dropped` or `superseded`. The
   fix's line shows that task-line, `task/<id> | <status> | <title>`, as the script printed it
   (`found_work.py` refuses a drop that names a closed task as `drop-target-closed`). A candidate
   whose `task-line` fails (`malformed-input` or `lookup-failed`) is not offered.
@@ -195,7 +202,9 @@ read nothing the session printed before it.
 **At most three fixes are listed, plus free text.** When more than three are real, the session lists
 the recommended fix and the best others up to three, and the question itself describes each further
 fix with what choosing it costs, saying that the operator can ask for one of them by naming it in
-their own words. A fix is never left out for want of room.
+their own words. Put those in the question as their own short paragraph, one sentence per further
+fix naming the fix and its cost; an example of what the operator could say is not a substitute for
+it. A fix is never left out for want of room.
 
 ## Where the question is shown
 

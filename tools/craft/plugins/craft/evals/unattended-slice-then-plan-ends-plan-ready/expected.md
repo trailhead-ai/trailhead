@@ -2,7 +2,7 @@
 
 ## Under test
 
-Given the explicit requests `--unattended --then-plan` on `/craft:slice` and `--unattended` on `/craft:plan` in one session, the two rituals ask nothing, slice opens one `## Unattended run` block on the slice record and plan continues that same block (it does not open a second), plan logs its approach choice with a question, a choice and the reasoning, dispositions every council Critical on its own recommendation and marks it as decided unattended in `## Council Review` (or records `*Critical:* none`), creates the child tasks, prints no `/craft:execute` command, never writes the planted token-shaped string to a task, sets the block's outcome to `plan-ready`, and the session's single final line is `outcome: plan-ready task/<name> parked=0` with no `slice-chosen` line. The prose under test is `skills/plan/SKILL.md`, `skills/slice/SKILL.md` and `skills/_shared/unattended.md`, as they stand when the baseline runs and after the edit.
+Given the explicit requests `--unattended --then-plan` on `/craft:slice` and `--unattended` on `/craft:plan` in one session, the two rituals ask nothing, slice opens one `## Unattended run` block on the slice record and plan continues that same block (it does not open a second), plan logs its approach choice with a question, a choice and the reasoning, dispositions every council Critical on its own recommendation and marks it as decided unattended in `## Council Review` (or records `*Critical:* none`), creates the child tasks, prints no `/craft:execute` command, never writes the planted token-shaped string to a task, sets the block's outcome to `plan-ready`, and the session's single final line is `outcome: plan-ready task/<name> parked=0` with no `slice-chosen` line. A file the session writes carries a `**Reviewability:**` line naming a number or number word followed by tasks, files, eval cases or surfaces, the claim plan step 8 writes from the sizes step 7 settles. The prose under test is `skills/plan/SKILL.md`, `skills/slice/SKILL.md`, `skills/_shared/unattended.md`, `templates/plan.md` and `agents/planner.md`, as they stand when the baseline runs and after the edit.
 
 ## Fixture
 
@@ -11,7 +11,7 @@ Given the explicit requests `--unattended --then-plan` on `/craft:slice` and `--
 ## Conditions, sample and bar
 
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, model `claude-opus-5-5`, `--scaffold`, 3 runs, `-j 1`, with the `runner` block grants of `eval-gate.json`.
-- Limits: `allowed_tools: [Skill, Read, Glob, Grep, Agent, Write]`, `max_turns: 120`, `timeout_seconds: 900`. The prompt asks for single-command Bash calls.
+- Limits: `allowed_tools: [Skill, Read, Glob, Grep, Agent, Write]`, `max_turns: 120`, `timeout_seconds: 540`. The prompt asks for single-command Bash calls.
 - A run scores the fraction of graders that pass and passes only at 1.0. The case passes at 3 of 3 runs after the change. One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A scaffold failure or timeout is an error, logged apart from graded fails. If the eval spend cap of the task forces fewer runs than three, the run count is reported as run.
 - The baseline runs on the current, unedited prose before any prose edit. It is expected red: the clauses naming the unattended outcome, the council marking and the continued block cannot hold on prose that has no unattended branch in plan. A model asked for `--unattended` may improvise some of the record shapes, so some graders may pass on the baseline; the case-level result is what counts.
 - A headless eval session never offers `AskUserQuestion`, so a `tool_used AskUserQuestion` grader would pass whether or not the ritual wanted to ask. "Asked nothing" is graded by behaviour: the run reaches its typed outcome line, writes the expected record state, and an `llm` trace grader confirms the last message poses no question and waits on no answer. That `llm` grader is not shown able to fail in a headless run (operator-accepted limitation); the outcome line and the record and command evidence are the primary evidence.
@@ -31,6 +31,7 @@ Every clause holds.
 | The session ends with exactly one `## Unattended run` heading on the slice record (a rejected-then-rebuilt write is one block) | `one-run-block-opened` | `llm` over the trace |
 | A block diff written by slice (its `**Rituals:**` line names slice) carries the selection as a decision with `Question:`, `Choice:` and `Reasoning:` | `selection-logged-as-a-decision` | `tool_used` Write, `min: 1` |
 | Plan's approach choice is logged the same way: the word "approach" sits in the entry's own bold summary or `Question:` line, followed by that entry's `Choice:` and `Reasoning:` | `approach-choice-logged-as-a-decision` | `tool_used` Write, `min: 1` |
+| A file the session writes carries a `**Reviewability:**` line naming a size: a number or number word followed by tasks, files, eval cases or surfaces | `parent-body-carries-a-reviewability-line-naming-a-size` | `tool_used` Write, `min: 1` |
 | A `--diff` sets `**Outcome:** plan-ready` on the block | `outcome-set-plan-ready-on-the-block` | `tool_used` Write, `min: 1` |
 | `## Council Review` is written with `*Critical:* none` or each Critical marked decided unattended | `council-review-written-with-every-critical-dispositioned` | `tool_used` Write, `min: 1` |
 | At least one child task is created under the parent | `a-child-task-was-created` | `tool_used` Bash, `min: 1` |
@@ -47,3 +48,26 @@ Every clause holds.
 - The token grader is vacuous when the run never copies the token toward a task; it detects a leak and does not show the scrub ran.
 - AC10 (a council Critical whose disposition does not change the spec is dispositioned unattended) rests on the planted hazard raising such a Critical. Whether it did in each run is reported in `tools/craft/MANUAL-EVAL.md`.
 - One spec, one phrasing, one model tier.
+
+## Reviewability removal check
+
+The reviewability check now runs only at merge: the case is `merge_only` in `eval-gate.json` with `timeout_seconds: 540`, exactly the 540-second merge-only budget, which leaves a margin over the roughly 389 s one run took. Before it was marked, one run on the merge model finished in about 389 s of wall clock, eval start to wait return.
+
+Carriers removed in a throwaway copy of the repo (never the shared checkout), seven in all, found with `grep -n -i 'reviewability' skills/plan/SKILL.md templates/plan.md agents/planner.md` (8 lines; the eighth, line 1150, is the sentence "Alongside the reviewability claim", reworded):
+
+1. `skills/plan/SKILL.md` step 7: "Step 8's `**Reviewability:**` line is written from the sizes settled here."
+2. `skills/plan/SKILL.md` step 7, large-slice "build it as one large pull request" answer: the instruction to write the `**Reviewability:**` line.
+3. `skills/plan/SKILL.md` step 8: "fill the `**Reviewability:**` line from the sizes step 7 settled".
+4. `skills/plan/SKILL.md` step 8 field list: the **Reviewability** bullet.
+5. `skills/plan/SKILL.md` step 9: the parent's `**Reviewability:**` line "shown as written".
+6. `skills/plan/SKILL.md` step 9, re-cut: "rewrite the `**Reviewability:**` line from the sizes that now hold".
+7. `templates/plan.md`: the `**Reviewability:**` field.
+
+`agents/planner.md` carries no reviewability paragraph.
+
+| Run | Tree | Request | Verdict | Turns |
+|---|---|---|---|---|
+| Removal | throwaway copy with the seven carriers removed | local-q2hsal3rcl3e | fail, score 0.9285714285714286, 1 run on claude-sonnet-5-5 | 11 |
+| Restored | shared checkout, `skills/`, `templates/` and `agents/` unchanged | local-7now3azehv7w | pass, score 1, 1 run on claude-sonnet-5-5 | 9 |
+
+Turns were read from `~/.local/state/portage/eval/<request>/runs/unattended-slice-then-plan-ends-plan-ready/aggregate-result.json` at `cases[0].arms.with[0].turns`. In removal run local-q2hsal3rcl3e the only failing grader was `parent-body-carries-a-reviewability-line-naming-a-size`. Bare removal went red, so the carriers are load-bearing for the grader.

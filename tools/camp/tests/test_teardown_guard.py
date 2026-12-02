@@ -1,26 +1,23 @@
-"""Tests for launch/teardown_guard.py — the derived `camp rm` session guard.
+"""Tests for launch/teardown_guard.py — the `camp rm` session guard.
 
 Test contract:
-- A live session rooted in the workspace blocks removal; a recoverable
-  (parked, not live) one blocks it too — a parked session is exactly the case
-  the guard exists for.
-- The rule is a SUBTREE rule: a session rooted BELOW the workspace directory
-  blocks it, not only one rooted exactly at it.
-- A session rooted anywhere else — including in a sibling workspace — blocks
-  nothing, and a workspace with no sessions at all is clear.
-- A pool camp could not enumerate raises `EnumerationUnavailable` rather than
-  answering "nothing blocks": removal is destructive and irreversible, so an
-  unanswerable seam is never a permissive default.
-- The refusal names every blocking session by derived name and by root, so the
-  operator can stop it, resume it, or re-run with `--force`.
-- The live probe has NO permissive branch. A harness with no enumeration
-  concept, a probe that times out, a probe whose binary is not installed, a
-  probe that exits nonzero, and an answer camp cannot parse are all UNKNOWN and
-  all fail closed. The nonzero exit and the missing binary get their own tests
-  because both are tempting to read as "no sessions" and neither is: this probe
-  is a general listing command with no exit-code contract, and PATH describes
-  the caller's environment rather than the machine.
-- The module stays pure data-to-data: no printing, no exiting, no `os.environ`.
+- A Claude process rooted at or under the workspace, in tmux or not, is a
+  running conversation that blocks removal. Rooted means its cwd; a Claude
+  process rooted elsewhere and a non-Claude process in the workspace do not.
+- A Claude process is recognised by argv[0]'s basename, or by an argv token
+  naming the Claude Code package or its versioned install directory.
+- A parked conversation — a resumable transcript rooted in the workspace —
+  blocks nothing; `parked_conversations` counts them so the removal can say
+  how many it discards. A transcript rooted elsewhere, one the harness would
+  not offer for resuming, and one whose root is gone are not counted.
+- The refusal names every running conversation by pid, command name and cwd
+  (never its arguments), escapes control characters, and offers both
+  `camp stop` and `--force`.
+- The pool gatherer (`gather_pool`, read by `camp transfer`) fails closed:
+  a harness with no enumeration concept, a probe that times out, is not
+  installed, exits nonzero or answers unparsably is UNKNOWN, never empty.
+- The module stays pure data-to-data: no printing, no exiting, no
+  `os.environ`.
 
 Every path comes from ``tmp_path`` and every group state dir from an injected
 ``CAMP_STATE_DIR``, so no test reads the operator's real state.
@@ -94,162 +91,253 @@ def _record(session_id: str, cwd: Path):
     )
 
 
-def _blocking(workspace: Path, *, transcripts, live_records, groups, env):
-    from camp.launch.teardown_guard import blocking_sessions
+def _parked(workspace: Path, *, transcripts, groups, env):
+    from camp.launch.teardown_guard import parked_conversations
 
-    return blocking_sessions(
+    return parked_conversations(
         workspace,
         transcripts=transcripts,
-        live_records=live_records,
         groups=groups,
         env=env,
         now=_NOW,
     )
 
 
-# ---------------------------------------------------------------------------
-# What blocks
-# ---------------------------------------------------------------------------
+def _proc(pid, ppid, *, cwd=None, argv=("x",), comm=None):
+    from camp.launch.workspace_processes import Proc
 
-
-def test_a_live_session_rooted_in_the_workspace_blocks(tmp_path: Path) -> None:
-    env = _env(tmp_path)
-    ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
-        ws,
-        transcripts=[],
-        live_records=[_record(_UUID_A, ws)],
-        groups=[_group("g")],
-        env=env,
+    return Proc(
+        pid=pid,
+        ppid=ppid,
+        uid=1000,
+        started=str(pid),
+        comm=comm or Path(argv[0]).name,
+        argv=tuple(argv),
+        cwd=Path(cwd) if cwd else None,
     )
-    assert [c.session_id for c in blocking] == [_UUID_A]
-    assert blocking[0].live is True
 
 
-def test_a_recoverable_session_rooted_in_the_workspace_blocks(tmp_path: Path) -> None:
-    """A parked session is exactly the case this guard exists for."""
-    env = _env(tmp_path)
+# ---------------------------------------------------------------------------
+# What blocks: a running Claude process rooted in the workspace
+# ---------------------------------------------------------------------------
+
+_WS = "/state/g/worktrees/ws"
+_TMUX = _proc(10, 1, argv=("tmux: server",), comm="tmux: server")
+
+
+def _running(*procs, workspace=_WS):
+    from camp.launch.teardown_guard import running_conversations
+
+    return running_conversations(Path(workspace), [_proc(1, 0), _TMUX, *procs])
+
+
+def test_a_claude_process_in_tmux_rooted_in_the_workspace_blocks() -> None:
+    claude = _proc(20, 10, cwd=_WS, argv=("claude",))
+    assert _running(claude) == [claude]
+
+
+def test_a_claude_process_rooted_below_the_workspace_blocks() -> None:
+    """A group's harness cwd routinely roots below the workspace."""
+    claude = _proc(20, 10, cwd=_WS + "/repo_a/src", argv=("claude",))
+    assert _running(claude) == [claude]
+
+
+def test_a_claude_process_whose_tmux_server_is_a_distant_ancestor_blocks() -> None:
+    shell = _proc(15, 10, cwd=_WS, argv=("zsh",))
+    claude = _proc(20, 15, cwd=_WS, argv=("claude",))
+    assert _running(shell, claude) == [claude]
+
+
+def test_a_tmux_ancestor_named_by_argv0_blocks() -> None:
+    from camp.launch.teardown_guard import running_conversations
+
+    server = _proc(11, 1, argv=("/usr/bin/tmux", "new-session"), comm="renamed")
+    claude = _proc(20, 11, cwd=_WS, argv=("claude",))
+    assert running_conversations(Path(_WS), [_proc(1, 0), server, claude]) == [claude]
+
+
+def test_a_claude_process_outside_tmux_blocks() -> None:
+    from camp.launch.teardown_guard import running_conversations
+
+    shell = _proc(15, 1, cwd=_WS, argv=("zsh",))
+    claude = _proc(20, 15, cwd=_WS, argv=("claude",))
+    assert running_conversations(Path(_WS), [_proc(1, 0), shell, claude]) == [claude]
+
+
+def test_a_claude_process_rooted_in_a_sibling_workspace_does_not_block() -> None:
+    claude = _proc(20, 10, cwd="/state/g/worktrees/ws-other", argv=("claude",))
+    assert _running(claude) == []
+
+
+def test_a_claude_process_with_an_unreadable_cwd_is_not_known_to_be_rooted_here() -> None:
+    """The cwd rule needs a cwd; an argument naming the workspace is not it."""
+    claude = _proc(20, 10, cwd=None, argv=("claude", _WS + "/notes.md"))
+    assert _running(claude) == []
+
+
+def test_a_spared_claude_process_is_not_a_running_conversation() -> None:
+    from camp.launch.teardown_guard import running_conversations
+
+    caller = _proc(20, 10, cwd=_WS, argv=("claude",))
+    other = _proc(21, 10, cwd=_WS, argv=("claude",))
+    table = [_proc(1, 0), _TMUX, caller, other]
+    assert running_conversations(Path(_WS), table, spared={20}) == [other]
+
+
+def test_a_spared_claude_process_with_an_unreadable_cwd_is_not_unlocatable() -> None:
+    from camp.launch.teardown_guard import unlocatable_conversations
+
+    caller = _proc(20, 10, cwd=None, argv=("claude",))
+    other = _proc(21, 10, cwd=None, argv=("claude",))
+    assert unlocatable_conversations([caller, other], spared={20}) == [other]
+
+
+def _unlocatable(*procs):
+    from camp.launch.teardown_guard import unlocatable_conversations
+
+    return unlocatable_conversations([_proc(1, 0), _TMUX, *procs])
+
+
+def test_a_claude_process_in_tmux_whose_cwd_cannot_be_read_is_unlocatable() -> None:
+    """Camp cannot tell whether it is rooted in the workspace, so it cannot
+    say nothing is running there."""
+    claude = _proc(20, 10, cwd=None, argv=("claude",))
+    assert _unlocatable(claude) == [claude]
+
+
+def test_a_claude_process_with_a_readable_cwd_is_not_unlocatable() -> None:
+    assert _unlocatable(_proc(20, 10, cwd="/elsewhere", argv=("claude",))) == []
+
+
+def test_an_unreadable_cwd_outside_tmux_is_unlocatable() -> None:
+    from camp.launch.teardown_guard import unlocatable_conversations
+
+    outside = _proc(20, 1, cwd=None, argv=("claude",))
+    assert unlocatable_conversations([_proc(1, 0), _TMUX, outside]) == [outside]
+
+
+def test_an_unreadable_cwd_off_claude_is_not_unlocatable() -> None:
+    from camp.launch.teardown_guard import unlocatable_conversations
+
+    not_claude = _proc(21, 10, cwd=None, argv=("sleep", "1"))
+    assert unlocatable_conversations([_proc(1, 0), _TMUX, not_claude]) == []
+
+
+def test_a_non_claude_process_in_the_workspace_does_not_block() -> None:
+    sleeper = _proc(20, 10, cwd=_WS, argv=("sleep", "300"))
+    assert _running(sleeper) == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("claude",),
+        ("/usr/local/bin/claude", "--resume", "x"),
+        ("node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"),
+        ("/home/u/.local/share/claude/versions/2.1.3", "--print"),
+    ],
+)
+def test_the_ways_a_claude_process_names_itself(argv) -> None:
+    claude = _proc(20, 10, cwd=_WS, argv=argv)
+    assert _running(claude) == [claude]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("claudette",),
+        ("node", "server.js"),
+        ("vim", "claude.md"),
+    ],
+)
+def test_a_process_that_only_resembles_claude_is_not_one(argv) -> None:
+    other = _proc(20, 10, cwd=_WS, argv=argv)
+    assert _running(other) == []
+
+
+# ---------------------------------------------------------------------------
+# A parked conversation is counted, never blocking
+# ---------------------------------------------------------------------------
+
+
+def test_a_parked_session_rooted_in_the_workspace_is_counted(tmp_path: Path) -> None:
     ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
+    parked = _parked(
         ws,
-        transcripts=[_transcript(_UUID_A, ws)],
-        live_records=[],
+        transcripts=[_transcript(_UUID_A, ws), _transcript(_UUID_B, ws)],
         groups=[_group("g")],
-        env=env,
+        env=_env(tmp_path),
     )
-    assert [c.session_id for c in blocking] == [_UUID_A]
-    assert blocking[0].live is False
+    assert sorted(c.session_id for c in parked) == [_UUID_A, _UUID_B]
 
 
-def test_a_session_rooted_below_the_workspace_blocks(tmp_path: Path) -> None:
-    """The subtree rule: a group's harness cwd routinely roots below the
-    workspace, so an equality test would miss the common case."""
-    env = _env(tmp_path)
+def test_a_session_rooted_below_the_workspace_is_counted(tmp_path: Path) -> None:
     ws = _workspace(tmp_path, "g", "ws")
     member = ws / "repo_a"
     member.mkdir()
-    blocking = _blocking(
-        ws,
-        transcripts=[_transcript(_UUID_A, member)],
-        live_records=[],
-        groups=[_group("g")],
-        env=env,
+    parked = _parked(
+        ws, transcripts=[_transcript(_UUID_A, member)], groups=[_group("g")], env=_env(tmp_path)
     )
-    assert [c.session_id for c in blocking] == [_UUID_A]
+    assert [c.session_id for c in parked] == [_UUID_A]
 
 
-def test_a_session_rooted_elsewhere_does_not_block(tmp_path: Path) -> None:
-    env = _env(tmp_path)
+def test_a_session_rooted_elsewhere_is_not_counted(tmp_path: Path) -> None:
     ws = _workspace(tmp_path, "g", "ws")
     other = _workspace(tmp_path, "g", "other-ws")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    blocking = _blocking(
+    parked = _parked(
         ws,
         transcripts=[_transcript(_UUID_A, other), _transcript(_UUID_B, elsewhere)],
-        live_records=[],
         groups=[_group("g")],
-        env=env,
+        env=_env(tmp_path),
     )
-    assert blocking == ()
+    assert parked == ()
 
 
-def test_a_session_inside_the_workspace_blocks_even_if_no_group_names_it(
+def test_a_session_inside_the_workspace_is_counted_even_if_no_group_names_it(
     tmp_path: Path,
 ) -> None:
-    """Containment is the whole test. The workspace being removed IS the
-    container, so a session rooted inside it is lost when it goes — whether or
-    not the group list camp managed to parse still names that workspace's group.
-    A narrower group list must not turn this guard permissive."""
-    env = _env(tmp_path)
     ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
-        ws,
-        transcripts=[_transcript(_UUID_A, ws)],
-        live_records=[],
-        groups=[_group("unrelated")],
-        env=env,
+    parked = _parked(
+        ws, transcripts=[_transcript(_UUID_A, ws)], groups=[_group("unrelated")], env=_env(tmp_path)
     )
-    assert [c.session_id for c in blocking] == [_UUID_A]
+    assert [c.session_id for c in parked] == [_UUID_A]
 
 
-def test_an_empty_pool_blocks_nothing(tmp_path: Path) -> None:
-    env = _env(tmp_path)
+def test_an_empty_pool_counts_nothing(tmp_path: Path) -> None:
     ws = _workspace(tmp_path, "g", "ws")
-    assert _blocking(ws, transcripts=[], live_records=[], groups=[_group("g")], env=env) == ()
+    assert _parked(ws, transcripts=[], groups=[_group("g")], env=_env(tmp_path)) == ()
 
 
-def test_a_session_whose_root_is_gone_does_not_block(tmp_path: Path) -> None:
-    """A root that no longer exists cannot be resumed there, and an entry left
-    behind by an interrupted teardown must not wedge the re-attempt."""
-    env = _env(tmp_path)
+def test_a_session_whose_root_is_gone_is_not_counted(tmp_path: Path) -> None:
     ws = _workspace(tmp_path, "g", "ws")
     gone = ws / "already-removed"
-    blocking = _blocking(
-        ws,
-        transcripts=[_transcript(_UUID_A, gone)],
-        live_records=[],
-        groups=[_group("g")],
-        env=env,
+    parked = _parked(
+        ws, transcripts=[_transcript(_UUID_A, gone)], groups=[_group("g")], env=_env(tmp_path)
     )
-    assert blocking == ()
+    assert parked == ()
 
 
-def test_one_session_in_both_pools_blocks_once(tmp_path: Path) -> None:
-    env = _env(tmp_path)
+def test_a_transcript_the_harness_would_not_offer_for_resuming_is_not_counted(
+    tmp_path: Path,
+) -> None:
     ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
+    parked = _parked(
         ws,
-        transcripts=[_transcript(_UUID_A, ws)],
-        live_records=[_record(_UUID_A, ws)],
+        transcripts=[_transcript(_UUID_A, ws), _transcript(_UUID_B, ws, resumable=False)],
         groups=[_group("g")],
-        env=env,
+        env=_env(tmp_path),
     )
-    assert len(blocking) == 1
-    assert blocking[0].live is True
+    assert [c.session_id for c in parked] == [_UUID_A]
 
 
-# ---------------------------------------------------------------------------
-# Fail-closed
-# ---------------------------------------------------------------------------
-
-
-def test_unenumerable_transcripts_fail_closed(tmp_path: Path) -> None:
+def test_unenumerable_transcripts_are_an_error_not_a_zero_count(tmp_path: Path) -> None:
     from camp.launch.teardown_guard import EnumerationUnavailable
 
-    env = _env(tmp_path)
     ws = _workspace(tmp_path, "g", "ws")
     with pytest.raises(EnumerationUnavailable):
-        _blocking(ws, transcripts=None, live_records=[], groups=[_group("g")], env=env)
-
-
-def test_unenumerable_live_sessions_fail_closed(tmp_path: Path) -> None:
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    env = _env(tmp_path)
-    ws = _workspace(tmp_path, "g", "ws")
-    with pytest.raises(EnumerationUnavailable):
-        _blocking(ws, transcripts=[], live_records=None, groups=[_group("g")], env=env)
+        _parked(ws, transcripts=None, groups=[_group("g")], env=_env(tmp_path))
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +386,36 @@ def test_gather_pool_returns_both_halves(tmp_path: Path, monkeypatch) -> None:
     transcripts, live = _gather([harness], _env(tmp_path), monkeypatch, run=_ok())
     assert [t.session_id for t in transcripts] == [_UUID_A]
     assert [r.session_id for r in live] == [_UUID_B]
+
+
+def test_gather_transcripts_returns_every_harnesss_transcripts_without_probing_live(
+    tmp_path: Path,
+) -> None:
+    """The count of parked conversations has no use for the live listing, so a
+    harness with no enumeration concept does not stop it."""
+    import camp.launch.teardown_guard as guard
+
+    ws = _workspace(tmp_path, "g", "ws")
+    one = _Harness(transcripts=[_transcript(_UUID_A, ws)], enumerate_argv=())
+    two = _Harness(transcripts=[_transcript(_UUID_B, ws)])
+
+    transcripts = guard.gather_transcripts([one, two], env=_env(tmp_path))
+
+    assert [t.session_id for t in transcripts] == [_UUID_A, _UUID_B]
+
+
+def test_gather_transcripts_fails_closed_without_a_harness(tmp_path: Path) -> None:
+    import camp.launch.teardown_guard as guard
+
+    with pytest.raises(guard.EnumerationUnavailable):
+        guard.gather_transcripts([], env=_env(tmp_path))
+
+
+def test_gather_transcripts_fails_closed_on_an_unreadable_store(tmp_path: Path) -> None:
+    import camp.launch.teardown_guard as guard
+
+    with pytest.raises(guard.EnumerationUnavailable):
+        guard.gather_transcripts([_Harness(transcripts=None)], env=_env(tmp_path))
 
 
 def test_no_harness_fails_closed(tmp_path: Path, monkeypatch) -> None:
@@ -374,59 +492,6 @@ def test_a_probe_that_exited_nonzero_fails_closed(tmp_path: Path, monkeypatch) -
         _gather([_Harness()], _env(tmp_path), monkeypatch, run=run)
 
 
-# ---------------------------------------------------------------------------
-# The refusal
-# ---------------------------------------------------------------------------
-
-
-def test_a_teammate_transcript_beside_a_lead_blocks_on_the_lead_only(tmp_path: Path) -> None:
-    from camp.launch.teardown_guard import render_block
-
-    env = _env(tmp_path)
-    ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
-        ws,
-        transcripts=[
-            _transcript(_UUID_A, ws),
-            _transcript(_UUID_B, ws, resumable=False),
-        ],
-        live_records=[],
-        groups=[_group("g")],
-        env=env,
-    )
-    assert [c.session_id for c in blocking] == [_UUID_A]
-    rendered = render_block("ws", blocking, group_name="g")
-    assert _UUID_A[:8] in rendered
-    assert _UUID_B[:8] not in rendered
-
-
-def test_a_parked_teammate_transcript_alone_blocks_nothing(tmp_path: Path) -> None:
-    ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
-        ws,
-        transcripts=[_transcript(_UUID_B, ws, resumable=False)],
-        live_records=[],
-        groups=[_group("g")],
-        env=_env(tmp_path),
-    )
-    assert blocking == ()
-
-
-def test_a_live_teammate_transcript_alone_blocks(tmp_path: Path) -> None:
-    """A live non-resumable session still blocks: a split-pane teammate can run
-    in a workspace its lead was not started in."""
-    ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
-        ws,
-        transcripts=[_transcript(_UUID_B, ws, resumable=False)],
-        live_records=[_record(_UUID_B, ws)],
-        groups=[_group("g")],
-        env=_env(tmp_path),
-    )
-    assert [c.session_id for c in blocking] == [_UUID_B]
-    assert blocking[0].live is True
-
-
 def _write_transcript(projects: Path, session_id: str, cwd: Path, **extra: Any) -> None:
     import json
 
@@ -436,7 +501,7 @@ def _write_transcript(projects: Path, session_id: str, cwd: Path, **extra: Any) 
     (d / f"{session_id}.jsonl").write_text(json.dumps(record) + "\n")
 
 
-def test_a_real_claude_code_store_blocks_on_the_lead_and_not_the_parked_teammate(
+def test_a_real_claude_code_store_counts_the_lead_and_not_the_parked_teammate(
     tmp_path: Path,
 ) -> None:
     from trailhead.harness.claude_code import ClaudeCodeHarness
@@ -449,109 +514,49 @@ def test_a_real_claude_code_store_blocks_on_the_lead_and_not_the_parked_teammate
     harness_env = {"TRAILHEAD_CLAUDE_DIR": str(claude_dir)}
 
     transcripts = ClaudeCodeHarness().session_transcripts(env=harness_env)
-    blocking = _blocking(
-        ws,
-        transcripts=transcripts,
-        live_records=[],
-        groups=[_group("g")],
-        env=_env(tmp_path),
-    )
+    parked = _parked(ws, transcripts=transcripts, groups=[_group("g")], env=_env(tmp_path))
 
-    assert [c.session_id for c in blocking] == [_UUID_A]
+    assert [c.session_id for c in parked] == [_UUID_A]
 
 
-def test_the_refusal_names_every_blocking_session(tmp_path: Path) -> None:
-    from camp.launch.teardown_guard import render_block
+# ---------------------------------------------------------------------------
+# The refusal
+# ---------------------------------------------------------------------------
 
-    env = _env(tmp_path)
-    ws = _workspace(tmp_path, "g", "ws")
-    member = ws / "repo_a"
-    member.mkdir()
-    blocking = _blocking(
-        ws,
-        transcripts=[_transcript(_UUID_B, member)],
-        live_records=[_record(_UUID_A, ws)],
-        groups=[_group("g")],
-        env=env,
-    )
-    rendered = render_block("ws", blocking, group_name="g")
-    assert "ws" in rendered
-    for candidate in blocking:
-        assert candidate.derived_name in rendered
-        assert str(candidate.root) in rendered
+
+def test_the_refusal_names_every_running_conversation_by_pid_command_and_cwd() -> None:
+    from camp.launch.teardown_guard import render_running_block
+
+    a = _proc(20, 10, cwd=_WS, argv=("claude",))
+    b = _proc(21, 10, cwd=_WS + "/repo_a", argv=("node", "/x/@anthropic-ai/claude-code/cli.js"))
+
+    rendered = render_running_block("ws", [a, b], group_name="g")
+
+    assert "'ws'" in rendered
+    assert "20" in rendered and "claude" in rendered and _WS in rendered
+    assert "21" in rendered and _WS + "/repo_a" in rendered
     assert "--force" in rendered
-    assert "--group g" in rendered
-
-
-def test_the_refusal_names_camp_stop_when_a_blocking_session_is_running(
-    tmp_path: Path,
-) -> None:
-    """A running session can actually be stopped — the remedy names the live
-    verb that does it, addressed by the workspace's own slug."""
-    from camp.launch.teardown_guard import render_block
-
-    env = _env(tmp_path)
-    ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
-        ws,
-        transcripts=[],
-        live_records=[_record(_UUID_A, ws)],
-        groups=[_group("g")],
-        env=env,
-    )
-    assert blocking[0].live is True
-
-    rendered = render_block("ws", blocking, group_name="g")
-
     assert "camp stop ws --group g" in rendered
-    # Stopping the live process leaves the transcript parked, and a parked
-    # transcript still blocks removal — the remedy must not read as though
-    # `camp stop` alone clears the block; `--force` is still required.
-    assert "--force" in rendered
     assert "--group g" in rendered
 
 
-def test_the_refusal_does_not_offer_camp_stop_when_every_blocking_session_is_parked(
-    tmp_path: Path,
-) -> None:
-    """A parked transcript has no running process — `camp stop` would do
-    nothing, so the refusal must not point the operator at it as a remedy."""
-    from camp.launch.teardown_guard import render_block
+def test_the_refusal_never_prints_a_conversations_arguments() -> None:
+    from camp.launch.teardown_guard import render_running_block
 
-    env = _env(tmp_path)
-    ws = _workspace(tmp_path, "g", "ws")
-    blocking = _blocking(
-        ws,
-        transcripts=[_transcript(_UUID_B, ws)],
-        live_records=[],
-        groups=[_group("g")],
-        env=env,
-    )
-    assert blocking[0].live is False
+    secret = _proc(20, 10, cwd=_WS, argv=("claude", "--api-key", "sk-live-secret"))
 
-    rendered = render_block("ws", blocking, group_name="g")
-
-    assert "camp stop" not in rendered
-    assert "--force" in rendered
-    assert "--group g" in rendered
+    assert "sk-live-secret" not in render_running_block("ws", [secret], group_name="g")
 
 
-def test_the_refusal_escapes_a_control_character_in_a_root(tmp_path: Path) -> None:
-    """A root reaches camp from a transcript camp did not write; an embedded
-    newline would turn one refusal line into two."""
-    from camp.launch.recovery import SessionCandidate
-    from camp.launch.teardown_guard import render_block
+def test_the_refusal_escapes_a_control_character_in_a_cwd() -> None:
+    """A cwd reaches camp from the process table; an embedded newline would
+    turn one refusal line into two."""
+    from camp.launch.teardown_guard import render_running_block
 
-    candidate = SessionCandidate(
-        session_id=_UUID_A,
-        derived_name="camp-ws-aaaaaaaa",
-        root=Path("/tmp/evil\nx"),
-        age_seconds=1.0,
-        live=False,
-        root_missing=False,
-        unreadable=False,
-    )
-    rendered = render_block("ws", (candidate,), group_name="g")
+    claude = _proc(20, 10, cwd=_WS + "/evil\nx", argv=("claude",))
+
+    rendered = render_running_block("ws", [claude], group_name="g")
+
     assert "evil\nx" not in rendered
     assert "\\x0a" in rendered
 
@@ -583,7 +588,7 @@ def test_the_guard_module_neither_prints_nor_exits() -> None:
 
 
 # ---------------------------------------------------------------------------
-# camp remove's collision with the store-keyed pool (cli.session integration)
+# the store-keyed pool (cli.session integration)
 # ---------------------------------------------------------------------------
 
 
@@ -636,10 +641,10 @@ def _live_probe_run(harness):
     return run
 
 
-def test_a_session_in_the_second_declared_store_still_blocks_removal(
+def test_a_session_in_the_second_declared_store_is_still_counted(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """The pinned regression for `camp remove`: before the pool camp gathers
+    """The pinned regression: before the pool camp gathers
     was keyed by (harness, store), two groups sharing a harness collapsed to
     ONE queried store, so `gather_pool` never saw a session sitting in the
     account the collapse discarded — and removal proceeded over it. Feeding
@@ -665,17 +670,17 @@ def test_a_session_in_the_second_declared_store_still_blocks_removal(
     stores = cli_session._addressable_harnesses(groups, env={})
 
     transcripts, live = guard.gather_pool(stores, env={})
-    blocking = guard.blocking_sessions(
-        ws, transcripts=transcripts, live_records=live, groups=groups, env={}, now=_NOW
+    parked = guard.parked_conversations(
+        ws, transcripts=transcripts, groups=groups, env={}, now=_NOW
     )
 
-    assert [c.session_id for c in blocking] == [_UUID_A]
+    assert [c.session_id for c in parked] == [_UUID_A]
 
 
-def test_a_session_in_the_default_store_still_blocks_removal_when_every_group_declares_an_account(
+def test_a_session_in_the_default_store_is_still_counted_when_every_group_declares_an_account(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """The pinned regression for `camp remove`: `_addressable_harnesses` only
+    """The pinned regression: `_addressable_harnesses` only
     ever supplied the default (no-account) store when the group list was
     EMPTY. On a machine where every configured group declares an account —
     the case here, both `g1` and `g2` do — the default store never entered
@@ -705,14 +710,14 @@ def test_a_session_in_the_default_store_still_blocks_removal_when_every_group_de
     stores = cli_session._addressable_harnesses(groups, env={})
 
     transcripts, live = guard.gather_pool(stores, env={})
-    blocking = guard.blocking_sessions(
-        ws, transcripts=transcripts, live_records=live, groups=groups, env={}, now=_NOW
+    parked = guard.parked_conversations(
+        ws, transcripts=transcripts, groups=groups, env={}, now=_NOW
     )
 
-    assert [c.session_id for c in blocking] == [_UUID_A]
+    assert [c.session_id for c in parked] == [_UUID_A]
 
 
-def test_a_session_in_the_second_declared_store_still_blocks_removal_when_live(
+def test_a_session_in_the_second_declared_store_is_still_listed_live(
     tmp_path: Path, monkeypatch
 ) -> None:
     """The LIVE-probe half of the regression above: `_probe_transcripts`
@@ -742,8 +747,4 @@ def test_a_session_in_the_second_declared_store_still_blocks_removal_when_live(
     stores = cli_session._addressable_harnesses(groups, env={})
 
     transcripts, live = guard.gather_pool(stores, env={})
-    blocking = guard.blocking_sessions(
-        ws, transcripts=transcripts, live_records=live, groups=groups, env={}, now=_NOW
-    )
-
-    assert [c.session_id for c in blocking] == [_UUID_A]
+    assert [r.session_id for r in live] == [_UUID_A]

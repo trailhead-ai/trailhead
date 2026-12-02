@@ -22,9 +22,12 @@ bytes, through an fd, without following a symlink, at most 64 MiB. It is checked
 before use: index versions 2 to 4 with SHA-1 names are read, and a split index (its
 entries live in another file of the session's), a sparse index, and a skip-worktree
 ``.gitignore`` (whose patterns git would read from an object the copy does not
-have) refuse the upload, as does anything that does not parse (a SHA-256
-repository's index among them), as does an index path over 4096 bytes, which also
-keeps the check linear in the index's size. The copy goes into a fresh private folder under
+have) refuse the upload, as does anything that does not parse, an index whose
+trailing checksum is neither the SHA-1 of the bytes before it nor twenty zero bytes
+(`index.skipHash`) included (a SHA-256 repository's index among them), an entry whose
+name length in its flags is not the length of its name (git frames an entry by the
+former, so it would read another name), as does an index path over 4096 bytes, which
+also keeps the check linear in the index's size. The copy goes into a fresh private folder under
 ``<operator home>/.local/state/trailhead/gateway/uploads``, the home taken from the
 password database rather than ``HOME``. Every folder on that way is opened without
 following a symlink and must be owned by this user, and ``uploads`` must be closed
@@ -46,8 +49,8 @@ found by a walk that follows no symlink and skips ``.git``, may add up to at mos
 track and does not ignore, as they are on disk now. The listing is read and archived
 a name at a time, so the ceilings below bound memory as well as the upload, and a
 conflicted path's index stages, which git lists one after another, are archived once. A listed path that is not a
-plain relative path (absolute, empty, ``.`` or ``..`` segments) refuses the whole
-upload. A path gone from disk is skipped, as is anything that is not a regular file
+plain relative path (absolute, empty, ``.`` or ``..`` segments, or a ``.git`` segment in
+any case) refuses the whole upload. A path gone from disk is skipped, as is anything that is not a regular file
 or a symlink and any entry below a folder that is a symlink: no path is followed
 through a symlink. A symlink is archived as a link with its target text and no
 content. A regular file with more than one hard link refuses the upload, since a
@@ -60,6 +63,8 @@ limit is never read and so defines no job.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import os
 import pwd
 import re
@@ -101,6 +106,8 @@ _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _UNREADABLE_INDEX = "the repository's index is not one this command can read"
 _LONG_PATH = f"the repository's index holds a path longer than {MAX_PATH_BYTES} bytes"
+# index.threads = 1: a threaded load frames entries by the index's own IEOT offsets, which
+# the index check never reads, so git must read the copy front to back as the check did.
 _SCRATCH_CONFIG = f"""[core]
 \trepositoryformatversion = 0
 \tbare = false
@@ -112,6 +119,7 @@ _SCRATCH_CONFIG = f"""[core]
 \texcludesFile = {os.devnull}
 [index]
 \tsparse = false
+\tthreads = 1
 """
 
 
@@ -150,6 +158,12 @@ class Tree:
             self._scratch = _make_scratch(self._home if self._home is not None else operator_home())
             self._held[0] = self._scratch
         return self._scratch
+
+    def path(self) -> Path:
+        """Where the open top level really is: the folder :attr:`fd` holds, with no symlink left in it."""
+        if hasattr(fcntl, "F_GETPATH"):
+            return Path(os.fsdecode(fcntl.fcntl(self.fd, fcntl.F_GETPATH, b"\0" * 1024).split(b"\0", 1)[0]))
+        return Path(os.readlink(f"/proc/self/fd/{self.fd}"))
 
     def spool(self) -> BinaryIO:
         """An unnamed file in the private folder, readable after the tree is closed."""
@@ -334,6 +348,10 @@ def _walk_index(data: bytes) -> None:
     version, count = struct.unpack(">II", data[4:12])
     if version not in (2, 3, 4):
         raise ValueError
+    trailer = data[end:]
+    if trailer != bytes(20) and trailer != hashlib.sha1(memoryview(data)[:end]).digest():
+        raise ValueError
+    finding: TreeError | None = None
     pos, name = 12, b""
     for _ in range(count):
         start = pos
@@ -362,25 +380,33 @@ def _walk_index(data: bytes) -> None:
                 raise TreeError(_LONG_PATH)
             name = data[pos:nul]
             pos = start + ((nul - start + 8) & ~7)
+        # Git frames an entry by the name length in its flags, scanning for the NUL only when
+        # that length is 0xFFF; one whose two lengths differ would reach git as another name.
+        if flags & 0xFFF != 0xFFF and len(name) != flags & 0xFFF:
+            raise ValueError
         if pos > end:
             raise ValueError
-        if stat.S_IFMT(mode) == stat.S_IFDIR:
-            raise TreeError("the repository uses a sparse index, which this command does not read")
-        if extended & 0x4000 and name.rsplit(b"/", 1)[-1] == b".gitignore":
-            raise TreeError(
+        if finding is None and stat.S_IFMT(mode) == stat.S_IFDIR:
+            finding = TreeError("the repository uses a sparse index, which this command does not read")
+        if finding is None and extended & 0x4000 and name.rsplit(b"/", 1)[-1] == b".gitignore":
+            finding = TreeError(
                 f"the index marks {os.fsdecode(name)} skip-worktree; "
                 "its patterns are in an object this command does not read"
             )
     while pos < end:
         signature = data[pos : pos + 4]
         size = struct.unpack(">I", data[pos + 4 : pos + 8])[0]
-        if signature == b"link":
-            raise TreeError("the repository uses a split index, which this command does not read")
-        if signature == b"sdir":
-            raise TreeError("the repository uses a sparse index, which this command does not read")
+        if finding is None and signature == b"link":
+            finding = TreeError("the repository uses a split index, which this command does not read")
+        if finding is None and signature == b"sdir":
+            finding = TreeError("the repository uses a sparse index, which this command does not read")
         pos += 8 + size
     if pos != end:
         raise ValueError
+    # A finding counts only once the whole index has parsed to its checksum: an index read
+    # with the wrong layout (a SHA-256 one) must be refused as unreadable, not as sparse.
+    if finding is not None:
+        raise finding
 
 
 def top_level(
@@ -595,9 +621,10 @@ def _write_new_path(path: Path, data: bytes) -> None:
 
 
 def _is_plain(rel: str) -> bool:
-    """A relative path with no empty, ``.`` or ``..`` segment; the one trailing slash
-    git puts on an untracked nested repository is allowed."""
-    return all(name not in ("", ".", "..") for name in rel.removesuffix("/").split("/"))
+    """A relative path with no empty, ``.`` or ``..`` segment and no ``.git`` segment in any
+    case (a git folder's files are the session's repository, never its tree); the one
+    trailing slash git puts on an untracked nested repository is allowed."""
+    return all(name not in ("", ".", "..") and name.casefold() != ".git" for name in rel.removesuffix("/").split("/"))
 
 
 def listed_paths(tree: Tree) -> Iterator[str]:

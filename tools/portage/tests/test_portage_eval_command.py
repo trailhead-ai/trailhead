@@ -13,6 +13,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -122,8 +123,8 @@ class Ws:
             argv += ["--case", c]
         return self.main(*argv)
 
-    def started(self, *cases):
-        rc, out, err = self.start(*cases)
+    def started(self, *cases, extra=()):
+        rc, out, err = self.start(*cases, extra=extra)
         assert rc == 0, (out, err)
         return re.search(r"^request: (\S+)$", out, re.M).group(1)
 
@@ -330,7 +331,8 @@ class TestStart:
         plugin = ws.repo / "plugins" / "p"
         (plugin / "rules").mkdir()
         (plugin / "rules" / "core.md").write_text("core\n")
-        (plugin / "skills" / "e.md").write_text("Read `rules/core.md`.\n\nRead `skills/b.md` for B.\n")
+        (plugin / "skills" / "e.md").write_text(
+            "Read `../rules/core.md` now and follow it in full.\n\nRead `b.md` now and follow it in full.\n")
         (plugin / "skills" / "b.md").write_text("Applies when B.\n")
         (plugin / "evals" / "decl").mkdir()
         (plugin / "evals" / "decl" / "case.yaml").write_text("name: x\n")
@@ -392,6 +394,148 @@ class TestStart:
         assert rc == 3
         assert "not run: runner-broken" in out and "next step: stop and report" in out
         assert "request:" not in out
+
+
+def _replace_atomically(path, doc):
+    """Rewrite a request.json the detached worker may be reading, so it sees the old file or the new, never half."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc))
+    os.replace(tmp, path)
+
+
+class TestStartBuildSessionRuns:
+    """The mapping's runner.build_session_runs reduces runs (and the model) for a build session; the flags undo it."""
+
+    BAR = {"runs": 3, "pass_at": 2}
+
+    def _mapping(self, ws, setting=1, push=True):
+        runner = {"model": "opus", "allow_tools": ["Read"], "max_cost_usd": 2.0}
+        if push:
+            runner["push_model"] = "haiku"
+        if setting is not None:
+            runner["build_session_runs"] = setting
+        doc = {"schema_version": 1, "runner": runner, "cases": {
+            "c1": {"measures": ["skills"], **self.BAR},
+            "c2": {"measures": ["skills"], **self.BAR, "needs_merge_model": "judged on the merge model"},
+        }}
+        (ws.repo / "plugins" / "p" / "evals" / "eval-gate.json").write_text(json.dumps(doc))
+        return runner
+
+    def _request_case(self, ws, case="c1", extra=()):
+        request_id = ws.started(case, extra=extra)
+        return json.loads((ws.req(request_id) / "request.json").read_text())["cases"][0]
+
+    def test_an_opted_in_mapping_runs_one_run_on_the_push_model_and_records_the_mappings_bar(self, ws):
+        self._mapping(ws)
+        case = self._request_case(ws)
+        assert (case["runs"], case["pass_at"]) == (1, 1)
+        assert case["runner"] == {"model": "haiku", "allow_tools": ["Read"], "max_cost_usd": 2.0}
+        assert (case["mapping_runs"], case["mapping_pass_at"]) == (3, 2)
+
+    @pytest.mark.parametrize("extra", [(), ("--merge-model",), ("--full-bar",), ("--merge-model", "--full-bar")])
+    def test_a_mapping_without_the_setting_keeps_todays_request_shape_including_push_model(self, ws, extra):
+        runner = self._mapping(ws, setting=None)
+        case = self._request_case(ws, extra=extra)
+        assert case == {"case": "c1", "runs": 3, "pass_at": 2, "runner": runner}
+
+    def test_an_opted_in_case_marked_needs_merge_model_runs_on_the_merge_model_without_the_flag(self, ws):
+        self._mapping(ws)
+        assert self._request_case(ws, "c2")["runner"]["model"] == "opus"
+
+    def test_merge_model_keeps_the_reduced_runs_and_uses_the_merge_model(self, ws):
+        self._mapping(ws)
+        case = self._request_case(ws, extra=("--merge-model",))
+        assert (case["runs"], case["pass_at"], case["runner"]["model"]) == (1, 1, "opus")
+        assert (case["mapping_runs"], case["mapping_pass_at"]) == (3, 2)
+
+    def test_full_bar_gives_the_mappings_runs_and_pass_at_on_the_push_model(self, ws):
+        self._mapping(ws)
+        case = self._request_case(ws, extra=("--full-bar",))
+        assert (case["runs"], case["pass_at"], case["runner"]["model"]) == (3, 2, "haiku")
+        assert "mapping_runs" not in case and "mapping_pass_at" not in case
+
+    def test_merge_model_with_full_bar_is_todays_request(self, ws):
+        self._mapping(ws)
+        case = self._request_case(ws, extra=("--merge-model", "--full-bar"))
+        assert case == {"case": "c1", "runs": 3, "pass_at": 2, "runner": {
+            "model": "opus", "allow_tools": ["Read"], "max_cost_usd": 2.0}}
+
+    @pytest.mark.parametrize("setting, expected", [(5, (3, 2, False)), (3, (3, 2, False)), (2, (2, 2, True))],
+                             ids=["above", "equal", "one-below"])
+    def test_a_setting_at_or_above_the_cases_runs_changes_nothing_and_below_it_reduces(self, ws, setting, expected):
+        self._mapping(ws, setting=setting)
+        case = self._request_case(ws)
+        runs, pass_at, reduced = expected
+        assert (case["runs"], case["pass_at"], case["runner"]["model"]) == (runs, pass_at, "haiku")
+        assert ("mapping_runs" in case) is reduced
+        assert ("mapping_pass_at" in case) is reduced
+
+    @pytest.mark.parametrize("mode, verdict, reason", [
+        ("pass", "pass", None), ("fail", "fail", None), ("err", "not-run", "runs-errored")])
+    def test_a_one_run_case_at_a_two_of_three_bar_is_decided_by_its_one_run(self, ws, mode, verdict, reason):
+        self._mapping(ws)
+        ws.set("mode-c1", mode)
+        request_id = ws.started("c1")
+        ws.wait(request_id)
+        result = ws.case_result(request_id, "c1")
+        assert (result["verdict"], result["reason"]) == (verdict, reason)
+        doc = json.loads((ws.req(request_id) / "request.json").read_text())["cases"][0]
+        assert (doc["mapping_runs"], doc["mapping_pass_at"]) == (3, 2)
+
+    @pytest.mark.parametrize("extra, words", [
+        ((), ()), (("--merge-model",), ("--merge-model",)), (("--full-bar",), ("--full-bar",)),
+        (("--merge-model", "--full-bar"), ("--merge-model", "--full-bar"))])
+    def test_the_outside_the_sandbox_command_carries_the_flags_it_was_given(self, ws, monkeypatch, extra, words):
+        monkeypatch.setenv("SANDBOX_RUNTIME", "1")
+        monkeypatch.setenv("PORTAGE_EVAL_SHIM", "/opt/my shim/portage-eval")
+        rc, out, _ = ws.main("eval", "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1",
+                             *extra)
+        assert rc == 3
+        line = next(x for x in out.splitlines() if x.startswith("run outside the sandbox: "))
+        parsed = shlex.split(line.split(": ", 1)[1])
+        assert [w for w in parsed if w.startswith("--") and w in ("--merge-model", "--full-bar")] == list(words)
+
+
+class TestPausedCorpus:
+    def _pause(self, ws, doc):
+        (ws.repo / "plugins" / "p" / "evals" / "eval-gate.json").write_text(json.dumps(doc))
+
+    def test_start_refuses_every_case_of_a_paused_plugin_and_starts_nothing(self, ws):
+        self._pause(ws, {**MAPPING, "paused": True})
+        rc, out, err = ws.start("c1", "c2")
+        assert rc == 2
+        assert "plugins/p" in err and "paused by the operator" in err and "nothing was run" in err
+        assert '"paused": true' in err and "evals/eval-gate.json" in err
+        assert "request:" not in out
+        assert not ws.eval_root.exists() or list(ws.eval_root.iterdir()) == []
+        assert ws.count("case-started-c1") == 0 and ws.count("case-started-c2") == 0
+
+    @pytest.mark.parametrize("value", [False, None])
+    def test_a_plugin_that_is_not_paused_starts_as_before(self, ws, value):
+        self._pause(ws, MAPPING if value is None else {**MAPPING, "paused": value})
+        request_id = ws.started("c1")
+        assert ws.wait(request_id)[0] == 0
+
+    def test_a_mapping_whose_pause_is_not_a_boolean_is_refused_as_invalid(self, ws):
+        self._pause(ws, {**MAPPING, "paused": "true"})
+        rc, out, err = ws.start("c1")
+        assert rc == 2
+        assert "mapping invalid" in err and "paused" in err
+        assert "request:" not in out
+
+    def test_pausing_is_per_plugin_so_a_sibling_plugin_still_starts(self, ws):
+        sibling = ws.repo / "plugins" / "s"
+        (sibling / "skills").mkdir(parents=True)
+        (sibling / "skills" / "x.md").write_text("x")
+        (sibling / "evals" / "c1").mkdir(parents=True)
+        (sibling / "evals" / "c1" / "case.yaml").write_text("name: x\n")
+        (sibling / "evals" / "eval-gate.json").write_text(json.dumps(
+            {**MAPPING, "cases": {"c1": MAPPING["cases"]["c1"]}}))
+        self._pause(ws, {**MAPPING, "paused": True})
+        assert ws.start("c1", plugin="plugins/p")[0] == 2
+        rc, out, err = ws.start("c1", plugin="plugins/s")
+        assert rc == 0, err
+        assert "request:" in out
 
 
 class TestWorker:
@@ -484,6 +628,109 @@ class TestWorker:
         assert [(c["case"], c["verdict"], c["reason"]) for c in result["cases"]] == [
             ("c1", "pass", None), ("c2", "not-run", "runner-broken")]
         assert (req / "results" / "c1.json").exists() and not (req / "results" / "c2.json").exists()
+
+
+class TestWaitModelAndReducedRuns:
+    """wait names each case's model and, for a reduced case, the runs used and the pass bar left untested."""
+
+    def _reduced_mapping(self, ws):
+        runner = {"model": "opus", "push_model": "haiku", "allow_tools": ["Read"], "max_cost_usd": 2.0,
+                  "build_session_runs": 1}
+        case = {"measures": ["skills"], "runs": 3, "pass_at": 2}
+        doc = {"schema_version": 1, "runner": runner, "cases": {"c1": case, "c2": case}}
+        (ws.repo / "plugins" / "p" / "evals" / "eval-gate.json").write_text(json.dumps(doc))
+
+    @staticmethod
+    def _block(out, case):
+        return re.search(rf"^case {case}: .*\n(?:  .*\n?)*", out, re.M).group(0)
+
+    def test_a_reduced_passing_case_names_the_push_model_the_runs_used_and_the_pass_bar_not_tested(self, ws):
+        self._reduced_mapping(ws)
+        rc, out, _ = ws.wait(ws.started("c1"))
+        block = self._block(out, "c1")
+        assert rc == 0 and block.startswith("case c1: pass\n")
+        assert "  model: haiku\n" in block
+        assert "  runs: 1 of the mapping's 3\n" in block
+        assert "  pass bar not tested: 2 of 3\n" in block
+
+    def test_a_full_bar_case_names_its_model_and_has_no_runs_line(self, ws):
+        self._reduced_mapping(ws)
+        rc, out, _ = ws.wait(ws.started("c1", extra=("--full-bar",)))
+        block = self._block(out, "c1")
+        assert rc == 0 and "  model: haiku\n" in block
+        assert not re.search(r"^  (runs|pass bar not tested):", block, re.M)
+
+    def test_a_not_run_case_names_its_model(self, ws):
+        self._reduced_mapping(ws)
+        ws.set("mode-c2", "err")
+        rc, out, _ = ws.wait(ws.started("c1", "c2"))
+        block = self._block(out, "c2")
+        assert rc == 3 and "  model: haiku\n" in block and "not run: runs-errored" in block
+
+    def test_a_request_written_before_the_mapping_fields_renders_its_verdicts_plus_the_model_line(self, ws):
+        request_id = ws.started("c1")
+        ws.wait(request_id)
+        path = ws.req(request_id)
+        legacy = {"cases": [{"case": "c1", "runs": 2, "pass_at": 1, "runner": {"model": "opus"}}]}
+        (path / "request.json").write_text(json.dumps(legacy))
+        run = {"passed": True, "score": 1}
+        (path / "result.json").write_text(json.dumps(
+            {"cases": [{"case": "c1", "verdict": "pass", "runs": [run, run]}]}))
+        rc, out, _ = ws.wait(request_id)
+        assert rc == 0
+        assert out == (f"request: {request_id}\nsummary: 1 passed\ncase c1: pass\n  model: opus\n"
+                       "  run 1: score 1 passed\n  run 2: score 1 passed\n")
+
+    @pytest.mark.parametrize("fields", [
+        {"mapping_runs": 3, "mapping_pass_at": True}, {"mapping_runs": "3", "mapping_pass_at": 2},
+        {"mapping_runs": 3.0, "mapping_pass_at": 2}, {"mapping_runs": 3, "mapping_pass_at": False},
+        {"mapping_runs": 3, "mapping_pass_at": 0}, {"mapping_runs": 3, "mapping_pass_at": 4},
+        {"mapping_runs": 3}, {"mapping_runs": None, "mapping_pass_at": None}])
+    def test_off_shape_mapping_fields_print_no_runs_lines_and_do_not_crash_the_report(self, ws, fields):
+        request_id = ws.started("c1")
+        path = ws.req(request_id) / "request.json"
+        doc = json.loads(path.read_text())
+        doc["cases"][0].update(runs=1, pass_at=1, **fields)
+        _replace_atomically(path, doc)
+        rc, out, _ = ws.wait(request_id)
+        assert rc == 0 and "  model: " in out
+        assert not re.search(r"^  (runs|pass bar not tested):", out, re.M)
+
+    def _wait_with_mapping(self, ws, runs, mapping_runs, mapping_pass_at):
+        request_id = ws.started("c1")
+        path = ws.req(request_id) / "request.json"
+        doc = json.loads(path.read_text())
+        doc["cases"][0].update(runs=runs, mapping_runs=mapping_runs, mapping_pass_at=mapping_pass_at)
+        _replace_atomically(path, doc)
+        return ws.wait(request_id)[1]
+
+    def test_a_valid_mapping_pair_does_print_the_runs_lines(self, ws):
+        out = self._wait_with_mapping(ws, 1, 5, 5)
+        assert "  runs: 1 of the mapping's 5\n" in out
+        assert "  pass bar not tested: 5 of 5\n" in out
+
+    def test_the_untested_pass_bar_is_the_mappings_own_pass_at_not_the_runs_left_over(self, ws):
+        out = self._wait_with_mapping(ws, 2, 4, 3)
+        assert "  runs: 2 of the mapping's 4\n" in out
+        assert "  pass bar not tested: 3 of 4\n" in out
+
+    def test_a_case_run_at_the_mappings_full_runs_prints_no_runs_lines(self, ws):
+        out = self._wait_with_mapping(ws, 3, 3, 2)
+        assert "  model: " in out
+        assert not re.search(r"^  (runs|pass bar not tested):", out, re.M)
+
+    @pytest.mark.parametrize("doc, ok", [
+        ({"case": "c1", "verdict": "pass", "runs": []}, True),
+        ({"case": "c1", "verdict": "fail", "runs": []}, True),
+        ({"case": "c1", "verdict": "not-run", "runs": []}, True),
+        ({"case": "c1", "verdict": "skipped", "runs": []}, False),
+        ({"case": 1, "verdict": "pass", "runs": []}, False),
+        ({"verdict": "pass", "runs": []}, False),
+        ({"case": "c1", "verdict": "pass", "runs": {}}, False),
+        ({"case": "c1", "verdict": "pass"}, False)])
+    def test_a_case_result_is_valid_only_with_a_case_name_a_known_verdict_and_a_runs_list(self, doc, ok):
+        assert request.valid_case_result(doc) is ok
+        assert request.valid_result({"cases": [doc]}) is ok
 
 
 class TestWait:

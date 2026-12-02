@@ -1867,11 +1867,11 @@ class TestSetupActivatePhaseRetry:
 
 
 class TestRemoveGuardRefusesOnADroppedStore:
-    """`camp remove`'s session guard's ``on_drop`` wiring: a group whose
-    harness resolves but whose store cannot be bound must REFUSE the
-    removal outright, the same fail-closed posture `gather_pool` takes on a
-    store it cannot read — never degrade to a notice-and-continue the way
-    the fail-open listing verbs (`camp sessions`, `camp kill`) do.
+    """The ``on_drop`` wiring `camp transfer`'s pool gather uses: a group whose
+    harness resolves but whose store cannot be bound must REFUSE outright,
+    the same fail-closed posture `gather_pool` takes on a store it cannot
+    read — never degrade to a notice-and-continue the way the fail-open
+    listing verbs (`camp sessions`, `camp kill`) do.
     """
 
     def test_a_dropped_store_reaches_the_removal_guards_refusal(self, monkeypatch):
@@ -1898,22 +1898,18 @@ class TestRemoveGuardRefusesOnADroppedStore:
         assert "flaky" in str(excinfo.value)
         assert "not absolute" in str(excinfo.value)
 
-    def test_camp_remove_itself_refuses_rather_than_proceeding(
+    def test_camp_remove_itself_is_not_stopped_by_a_store_it_cannot_bind(
         self, monkeypatch, tmp_path, capsys
     ):
-        """The wiring, exercised through the real `camp remove` handler: a
-        group whose store cannot be bound must reach the SAME refusal a
-        store camp cannot READ gets — never let removal proceed as though
-        nothing was there to block it.
-
-        The default (no-account) probe is given a WORKING harness so the
-        pool is never merely empty — the only way this test can refuse is
-        via the `flaky` group's own dropped store, isolating the wiring
-        from `gather_pool`'s separate "no harness at all" fail-closed path.
+        """The session guard reads the process table, not the harness stores, so
+        a group whose store cannot be bound has no say in whether removal
+        proceeds. The store only feeds the parked-conversation count, which
+        is omitted when it cannot be read.
         """
         import camp.cli.lifecycle as lifecycle_mod
         import camp.cli.session as session_mod
         import camp.launch.profile as profile
+        import camp.provision.reconcile as reconcile
 
         class _UnbindableHarness:
             name = "unbindable"
@@ -1924,42 +1920,19 @@ class TestRemoveGuardRefusesOnADroppedStore:
             def session_launch_env_unset(self):
                 return []
 
-        class _WorkingHarness:
-            name = "working"
-
-            def session_launch_env_set(self, account, *, env=None):
-                return {}
-
-            def session_launch_env_unset(self):
-                return []
-
-            def session_transcripts(self, workspace=None, *, env=None):
-                return []
-
-            def session_enumerate(self, workspace=None):
-                return ["true"]
-
-            def parse_session_list(self, output):
-                return []
-
-        def fake_harness_for(config: dict):
-            name = (config.get("group") or {}).get("name")
-            return _UnbindableHarness() if name == "flaky" else _WorkingHarness()
-
         group = _make_group_config("flaky", [{"name": "repo_a", "repo_root": "/tmp/fake-repo"}])
         env = camp_state_env(tmp_path)
 
-        monkeypatch.setattr(profile, "harness_for", fake_harness_for)
+        monkeypatch.setattr(profile, "harness_for", lambda config: _UnbindableHarness())
         monkeypatch.setattr(session_mod, "_parsable_groups", lambda: [group])
+        monkeypatch.setattr(reconcile, "preflight_break", lambda *a, **kw: None)
 
-        with pytest.raises(SystemExit) as excinfo:
-            lifecycle_mod._cmd_remove_group_cli(["myslug"], group, env, dry_run=False)
+        lifecycle_mod._cmd_remove_group_cli(["myslug"], group, env, dry_run=True)
 
-        assert excinfo.value.code != 0
         err = capsys.readouterr().err
-        assert "flaky" in err
-        assert "not absolute" in err
-        assert "removal is irreversible" in err
+        assert "[dry-run] would remove worktree 'myslug' for group 'flaky'" in err
+        assert "not absolute" not in err
+        assert "parked" not in err
 
 
 # ---------------------------------------------------------------------------
@@ -2469,3 +2442,40 @@ class TestCmdSyncGroupBehaviour:
         assert result["members"]["repo_b"]["action"] == "skip-off-main"
         assert result["members"]["repo_b"]["branch"] == "feature"
         assert _git_stdout(repo_b, "rev-parse", "HEAD") == pre_head_b
+
+
+def test_listing_a_groups_workspaces_ignores_the_populated_locks_folder(tmp_path: Path) -> None:
+    from camp.provision.lifecycle import _list_group_worktrees, host_claimed_session_names
+
+    env = {"CAMP_STATE_DIR": str(tmp_path / "camp")}
+    worktrees = tmp_path / "camp" / "g" / "worktrees"
+    (worktrees / "real").mkdir(parents=True)
+    (worktrees / "real" / "manifest.json").write_text("{}")
+    locks = worktrees / ".locks"
+    locks.mkdir()
+    (locks / "real.lock").write_text("")
+    (locks / "real.repo.activate.lock").write_text("")
+    (locks / "manifest.json").write_text("{}")
+
+    group = {"group": {"name": "g"}}
+    assert [slug for slug, _ in _list_group_worktrees(group, env=env)] == ["real"]
+    assert len(host_claimed_session_names(env=env)) == 1
+
+
+def test_listings_skip_entries_that_are_not_valid_slugs_or_not_real_directories(tmp_path: Path) -> None:
+    from camp.provision.lifecycle import _list_group_worktrees, host_claimed_session_names
+
+    env = {"CAMP_STATE_DIR": str(tmp_path / "camp")}
+    worktrees = tmp_path / "camp" / "g" / "worktrees"
+    (worktrees / "real").mkdir(parents=True)
+    (worktrees / "real" / "manifest.json").write_text("{}")
+    (worktrees / "Bad_Name").mkdir()
+    (worktrees / "Bad_Name" / "manifest.json").write_text("{}")
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    (decoy / "manifest.json").write_text("{}")
+    (worktrees / "linked").symlink_to(decoy)
+
+    group = {"group": {"name": "g"}}
+    assert [slug for slug, _ in _list_group_worktrees(group, env=env)] == ["real"]
+    assert len(host_claimed_session_names(env=env)) == 1

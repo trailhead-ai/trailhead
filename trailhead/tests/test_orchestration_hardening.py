@@ -114,6 +114,21 @@ class TestPathintFailureIsWarning:
         assert "could not build the CLI shim dir" in capsys.readouterr().err
 
 
+class TestRefusedPinIsNamedNotTheWholeShimDir:
+    def test_install_reports_the_refused_pin_and_still_builds_the_other_shims(self, tmp_path, capsys):
+        from trailhead.install import run_install
+        from trailhead.pathint import PinnedCodeRefused
+
+        sdr = ShimDirResult(shim_dir=Path("/b"), shims={})
+        refusal = PinnedCodeRefused("refused to build the outpost-gateway shim: /x")
+        with _patched_install(detected=True, pathint_exc=[refusal, sdr]):
+            rc = run_install(env=_env(tmp_path), quiet=True)
+        err = capsys.readouterr().err
+        assert rc == 0
+        assert "refused to build the outpost-gateway shim: /x" in err
+        assert "could not build the CLI shim dir" not in err
+
+
 class TestSharedWireLock:
     def test_install_blocked_when_lock_held(self, tmp_path, capsys):
         from trailhead.install import run_install

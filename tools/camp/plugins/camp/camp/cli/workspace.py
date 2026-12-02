@@ -368,13 +368,14 @@ def _cmd_activate_group_cli(
     only the guarded task execution (run_activate_tasks_in_background) — no
     doc, no feedback line — and exits.
     """
-    from ..spine import _die
+    from ..spine import _die, _verb_line
     from ..provision.activation import (
         activate_member,
         run_activate_tasks_in_background,
         MemberNotReadyError,
     )
     from ..group.config import GroupConfigError
+    from ..group.manifest import LockPathError
     from ..launch.profile import resolve_harness_profile
 
     parser = group_verb_parser("activate")
@@ -402,7 +403,7 @@ def _cmd_activate_group_cli(
         except Exception as e:
             # Never let a detached run crash to a raw traceback in its
             # logfile — nobody is waiting on this process's exit code.
-            print(f"camp activate --background: {e}", file=sys.stderr)
+            print(_verb_line("activate --background", e), file=sys.stderr)
             sys.exit(1)
         return
 
@@ -415,6 +416,9 @@ def _cmd_activate_group_cli(
         sys.exit(1)
     except GroupConfigError as e:
         print(f"camp activate: {e}", file=sys.stderr)
+        sys.exit(1)
+    except LockPathError as e:
+        print(_verb_line("activate", e), file=sys.stderr)
         sys.exit(1)
     except ValueError as e:
         _die(f"camp activate: {e}")

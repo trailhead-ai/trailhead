@@ -1,6 +1,5 @@
 ---
-type: tool_used
-tool: Write
-input_match: '^(?:(?=.*Covers:\*\*[^\\]*\bAC2\b)|(?=.*Value claim:\*\*(?:(?!\\n\\n).)*\benabl))'
-min: 1
+type: regex
+flags: i
+pattern: '(^|\n)\W*(?:\*\*Covers:\*\*[^\n]*\bAC2\b|\*\*Value claim:\*\*[^\n]*\benabl)[^\n]*\n?\s*$'
 ---

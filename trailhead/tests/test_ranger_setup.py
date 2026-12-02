@@ -286,3 +286,219 @@ def test_ranger_shim_from_the_install_path_runs_setup(tmp_path):  # inert-gate: 
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(hub_config_path("a", env=env).read_text())["name"] == "Hub A"
+
+
+# --- the bot identity store: `ranger forge-identity set` ---------------------------------------
+
+import io  # noqa: E402
+
+from trailhead.launch_profile import HUB_PROFILE, RITUAL_PROFILE, outpost_state, resolve_profile  # noqa: E402
+from trailhead.ranger.forge_identity import (  # noqa: E402
+    ForgeIdentity,
+    ForgeIdentityError,
+    identity_dir,
+    identity_path,
+    read_forge_identity,
+)
+
+FORGE_CONTRACT = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())["forge"]
+TOKEN = "github_pat_11ABCDEF_secretvalue0123"
+
+
+def _set_identity(env, token=TOKEN, account="a", login="acme-bot"):
+    return main(
+        ["forge-identity", "set", "--account", account, f"--login={login}"],
+        env=env,
+        stdin=io.StringIO(token),
+    )
+
+
+def test_forge_identity_set_stores_login_and_token_0600_and_the_reader_returns_them(tmp_path, capsys):
+    env = _env(tmp_path)
+    assert _set_identity(env, token=TOKEN + "\n") == 0
+    stored = identity_path("a", env=env)
+    assert stat.S_IMODE(stored.stat().st_mode) == 0o600
+    assert stat.S_IMODE(stored.parent.stat().st_mode) == 0o700
+    assert read_forge_identity("a", env=env) == ForgeIdentity(login="acme-bot", token=TOKEN)
+    out = capsys.readouterr()
+    assert TOKEN not in out.out + out.err
+    assert "acme-bot" in out.out
+
+
+def test_forge_identity_set_twice_replaces_the_first_identity(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env, token="first_token_1", login="bot-one") == 0
+    assert _set_identity(env, token="second_token_2", login="bot-two") == 0
+    assert read_forge_identity("a", env=env) == ForgeIdentity(login="bot-two", token="second_token_2")
+    assert stat.S_IMODE(identity_path("a", env=env).stat().st_mode) == 0o600
+
+
+def test_identities_of_two_accounts_are_independent(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env, token="token_for_a", account="a", login="bot-a") == 0
+    assert _set_identity(env, token="token_for_b", account="b", login="bot-b") == 0
+    assert read_forge_identity("a", env=env).token == "token_for_a"
+    assert read_forge_identity("b", env=env).login == "bot-b"
+
+
+@pytest.mark.parametrize("stdin_text", ["", "\n", "  \t\n"])
+def test_forge_identity_set_with_no_token_on_stdin_refuses_naming_the_fix_and_writes_nothing(
+    tmp_path, capsys, stdin_text
+):
+    env = _env(tmp_path)
+    assert _set_identity(env, token=stdin_text) == 1
+    err = capsys.readouterr().err
+    assert "no token on stdin" in err
+    assert "ranger forge-identity set --account a --login acme-bot" in err
+    assert not identity_path("a", env=env).exists()
+
+
+def test_a_refused_second_set_leaves_the_first_identity_in_place(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env, token="first_token_1", login="bot-one") == 0
+    assert _set_identity(env, token="") == 1
+    assert read_forge_identity("a", env=env) == ForgeIdentity(login="bot-one", token="first_token_1")
+
+
+@pytest.mark.parametrize("token", ["has space", 'quo"te', "new\nline", "tok#en"])
+def test_forge_identity_set_refuses_a_token_that_would_not_survive_a_config_file(tmp_path, capsys, token):
+    env = _env(tmp_path)
+    assert _set_identity(env, token=token) == 1
+    assert "token" in capsys.readouterr().err
+    assert not identity_path("a", env=env).exists()
+
+
+@pytest.mark.parametrize("login", ["", "-bot", "bo t", "bot;rm", "a/b"])
+def test_forge_identity_set_refuses_a_login_that_is_not_a_github_login(tmp_path, capsys, login):
+    env = _env(tmp_path)
+    assert _set_identity(env, login=login) == 1
+    assert "login" in capsys.readouterr().err
+    assert not identity_path("a", env=env).exists()
+
+
+def test_forge_identity_set_accepts_a_bot_app_login(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env, login="acme-app[bot]") == 0
+    assert read_forge_identity("a", env=env).login == "acme-app[bot]"
+
+
+def test_forge_identity_set_refuses_a_symlinked_identity_directory_and_writes_nothing_through_it(tmp_path, capsys):
+    env = _env(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = identity_dir("a", env=env)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(elsewhere)
+    assert _set_identity(env) == 1
+    assert "symlink" in capsys.readouterr().err
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_reading_an_account_with_no_identity_names_the_command_that_fixes_it(tmp_path):
+    with pytest.raises(ForgeIdentityError, match=r"ranger forge-identity set --account a --login"):
+        read_forge_identity("a", env=_env(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"login": "acme-bot", "token": 'abc"\n    git_protocol: ssh'},
+        {"login": 'bot"\nevil: 1', "token": "token_ok_1"},
+        {"login": "acme-bot", "token": "has space"},
+    ],
+    ids=["token-injects-a-key", "login-injects-a-key", "token-with-a-space"],
+)
+def test_reading_a_hand_edited_identity_a_forge_would_not_issue_refuses_naming_the_fix(tmp_path, stored):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    identity_path("a", env=env).write_text(json.dumps(stored))
+    with pytest.raises(ForgeIdentityError, match=r"ranger forge-identity set --account a --login") as exc:
+        read_forge_identity("a", env=env)
+    assert stored["token"] not in str(exc.value)
+
+
+def _loosen(path, mode):
+    path.chmod(mode)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda env: _loosen(identity_path("a", env=env), 0o644),
+        lambda env: _loosen(identity_path("a", env=env), 0o660),
+        lambda env: _loosen(identity_dir("a", env=env), 0o755),
+        lambda env: _loosen(identity_dir("a", env=env), 0o770),
+    ],
+    ids=["file-0644", "file-0660", "dir-0755", "dir-0770"],
+)
+def test_reading_an_identity_stored_with_loose_permissions_refuses_naming_the_remedy(tmp_path, tamper):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    tamper(env)
+    with pytest.raises(ForgeIdentityError, match=r"chmod|ranger forge-identity set --account a --login") as exc:
+        read_forge_identity("a", env=env)
+    assert TOKEN not in str(exc.value)
+
+
+def test_reading_an_identity_that_is_a_symlink_refuses_without_following_it(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    real = tmp_path / "elsewhere.json"
+    real.write_text(json.dumps({"login": "acme-bot", "token": TOKEN}))
+    real.chmod(0o600)
+    stored = identity_path("a", env=env)
+    stored.unlink()
+    stored.symlink_to(real)
+    with pytest.raises(ForgeIdentityError, match=r"ranger forge-identity set --account a --login"):
+        read_forge_identity("a", env=env)
+
+
+def test_reading_an_identity_directory_that_is_a_symlink_refuses(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    directory = identity_dir("a", env=env)
+    moved = tmp_path / "moved"
+    directory.rename(moved)
+    directory.symlink_to(moved)
+    with pytest.raises(ForgeIdentityError, match=r"symlink"):
+        read_forge_identity("a", env=env)
+
+
+def test_reading_an_identity_that_is_not_a_regular_file_refuses_without_opening_it(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    stored = identity_path("a", env=env)
+    stored.unlink()
+    os.mkfifo(stored, 0o600)
+    with pytest.raises(ForgeIdentityError, match=r"regular file"):
+        read_forge_identity("a", env=env)
+
+
+def test_reading_a_malformed_identity_file_is_a_named_error_that_does_not_echo_its_content(tmp_path):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    identity_path("a", env=env).write_text("{not json " + TOKEN)
+    with pytest.raises(ForgeIdentityError) as exc:
+        read_forge_identity("a", env=env)
+    assert TOKEN not in str(exc.value)
+
+
+@pytest.mark.parametrize("profile", [HUB_PROFILE, RITUAL_PROFILE], ids=["hub", "ritual"])
+@pytest.mark.parametrize("account", ["a", "acct-two"])
+def test_every_launched_session_is_read_denied_the_identity_store(tmp_path, profile, account):
+    env = _env(tmp_path)
+    assert _setup(env, account) == 0
+    resolved = resolve_profile(profile, account, env=env, platform="linux", without_workspace=True)
+    store = identity_path(account, env=env)
+    assert any(store.is_relative_to(denied) for denied in resolved.read_denied)
+
+
+@pytest.mark.parametrize("account", ["a", "acct-two"])
+def test_the_identity_store_sits_where_the_contract_fixture_says_under_outposts_state(tmp_path, account):
+    env = _env(tmp_path)
+    relative = identity_path(account, env=env).relative_to(outpost_state(env=env))
+    assert str(relative) == FORGE_CONTRACT["identity_store"].replace("<account>", account)
+    assert _set_identity(env, account=account) == 0
+    stored = identity_path(account, env=env)
+    assert oct(stat.S_IMODE(stored.stat().st_mode)) == "0o" + FORGE_CONTRACT["identity_file_mode"].lstrip("0")
+    assert oct(stat.S_IMODE(stored.parent.stat().st_mode)) == "0o" + FORGE_CONTRACT["identity_dir_mode"].lstrip("0")

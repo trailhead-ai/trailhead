@@ -34,6 +34,8 @@ from trailhead.install_config import ConfigResolveError
 from trailhead.launch_profile import (
     BROKER_SCOPE,
     BROKER_SERVER,
+    BUILD_PROFILE,
+    BUILD_ROLE,
     DRIVE_GROUPS_OUTPUT_KEYS,
     HUB_PROFILE,
     RITUAL_PROFILE,
@@ -57,8 +59,19 @@ from trailhead.outpost_supervisor import disable as supervisor_disable
 from trailhead.outpost_supervisor import enable as supervisor_enable
 from trailhead.pathint import PathIntegrationError, shellenv_lines
 from trailhead.paths import PathResolutionError
+from trailhead.ranger import read_outcome
 from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, HubConfig, HubConfigError, read_hub_config
 from trailhead.ranger.drive_groups import DriveGroupsError, drive_groups
+from trailhead.ranger.forge_identity import (
+    AMBIENT_GH_TOKEN_VARS,
+    GH_HOSTS_FILE,
+    ForgeIdentityError,
+    bot_runner,
+    gh_hosts_yml,
+    read_forge_identity,
+    session_forge_env,
+)
+from trailhead.vcs.github import ForgeReadError, forge_rules, pr_state
 from trailhead.uninstall import run_uninstall
 from trailhead.update import (
     FRESHNESS_WINDOW_SECONDS,
@@ -88,6 +101,7 @@ _TRAILHEAD_ERRORS = (
     HubConfigError,
     LaunchProfileError,
     DriveGroupsError,
+    ForgeIdentityError,
 )
 
 _CURATED_HELP = """\
@@ -105,7 +119,7 @@ Install is config-driven and non-interactive. By default it auto-detects your
 harness (e.g. ~/.claude → claude_code) and installs every plugin. Override with:
   --harness <name>   target a harness explicitly (repeatable; e.g. claude_code)
   --plugin <name>    install only these plugins (repeatable; default: all)
-  --no-camp/--no-lore/--no-portage  skip installing that CLI onto PATH
+  --no-camp/--no-lore/--no-portage/--no-docket  skip installing that CLI onto PATH
   --config <path>    drive the install from a TOML config (see config/default.toml)
 
 Run `trailhead <command> --help` for details on each command.
@@ -124,6 +138,7 @@ def _cmd_install(args: argparse.Namespace) -> int:
         no_camp=args.no_camp,
         no_lore=args.no_lore,
         no_portage=args.no_portage,
+        no_docket=args.no_docket,
         quiet=args.quiet,
         as_json=args.json,
     )
@@ -265,19 +280,19 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     if not args.json:
         print("trailhead: session-start prints JSON; pass --json", file=sys.stderr)
         return 1
-    ritual = args.role == RITUAL_ROLE
+    ritual = args.role in (RITUAL_ROLE, BUILD_ROLE)
     if args.setup_sandbox_only:
-        return _session_start_setup_sandbox_only(args, ritual)
+        return _session_start_setup_sandbox_only(args, args.role == RITUAL_ROLE)
     if ritual and args.broker_session is not None:
         print(
-            "trailhead: --broker-session is not accepted for the ritual role; "
-            "a ritual session has no broker",
+            f"trailhead: --broker-session is not accepted for the {args.role} role; "
+            f"a {args.role} session has no broker",
             file=sys.stderr,
         )
         return 1
     if ritual != (args.workspace is not None):
         print(
-            "trailhead: --workspace is required for the ritual role and refused for the hub"
+            f"trailhead: --workspace is required for the {args.role} role and refused for the hub"
             if ritual
             else "trailhead: --workspace belongs to the ritual role; a hub starts in its own home",
             file=sys.stderr,
@@ -285,9 +300,15 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         return 1
     if ritual != (args.session is not None):
         print(
-            "trailhead: --session is required for the ritual role and refused for the hub"
+            f"trailhead: --session is required for the {args.role} role and refused for the hub"
             if ritual
             else "trailhead: --session belongs to the ritual role; a hub names its session with --broker-session",
+            file=sys.stderr,
+        )
+        return 1
+    if not ritual and args.vault is not None:
+        print(
+            "trailhead: --vault belongs to the ritual role; a hub writes every vault of its account",
             file=sys.stderr,
         )
         return 1
@@ -295,8 +316,12 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     launch = broker_launch(args.broker_session, env=env) if args.broker_session is not None else None
     session_dir = broker_mcp_config_path(args.session, env=env).parent if ritual else None
     config = read_hub_config(args.account, env=env)
+    identity = read_forge_identity(args.account, env=env) if args.role == BUILD_ROLE else None
     if ritual:
-        profile = resolve_profile(RITUAL_PROFILE, args.account, env=env, workspace=args.workspace)
+        profile = resolve_profile(
+            RITUAL_PROFILE if args.role == RITUAL_ROLE else BUILD_PROFILE,
+            args.account, env=env, workspace=args.workspace, vault=args.vault,
+        )
         directory = profile.paths[ROLE_WORKSPACE]
     else:
         profile = resolve_profile(HUB_PROFILE, args.account, env=env)
@@ -335,6 +360,10 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         "directory": str(directory),
     }
     files = [{"path": f.path, "content": f.content, "mode": f.mode} for f in start.files]
+    if identity is not None:
+        output["env_set"] = {**start.env_set, **session_forge_env(session_dir)}
+        output["env_unset"] = [*start.env_unset, *AMBIENT_GH_TOKEN_VARS]
+        files.append({"path": str(session_dir / GH_HOSTS_FILE), "content": gh_hosts_yml(identity), "mode": "0600"})
     if ritual:
         output["files"] = files
         output["setup_sandbox"] = start.setup_sandbox
@@ -350,11 +379,11 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
 
 
 def _session_start_setup_sandbox_only(args: argparse.Namespace, ritual: bool) -> int:
-    refused = (args.workspace, args.prompt_file, args.broker_session, args.session)
+    refused = (args.workspace, args.prompt_file, args.broker_session, args.session, args.vault)
     if not ritual or any(value is not None for value in refused):
         print(
             "trailhead: --setup-sandbox-only belongs to the ritual role alone and takes no "
-            "--workspace, --prompt-file, --broker-session or --session",
+            "--workspace, --prompt-file, --broker-session, --session or --vault",
             file=sys.stderr,
         )
         return 1
@@ -382,6 +411,64 @@ def _cmd_drive_groups(args: argparse.Namespace) -> int:
         return 1
     groups = drive_groups(args.account, args.vault, env=dict(os.environ))
     print(json.dumps({DRIVE_GROUPS_OUTPUT_KEYS[0]: groups}))
+    return 0
+
+
+def _forge_read(command: str, args: argparse.Namespace, read, env, runner) -> int:
+    """Run *read(bot_runner)* as the account's bot identity and print its JSON answer.
+
+    A refusal or a failed read prints `{"error", "message"}` on stdout and the message on
+    stderr, exit 1; the token is scrubbed from both.
+    """
+    if not args.json:
+        print(f"trailhead: {command} prints JSON; pass --json", file=sys.stderr)
+        return 1
+    environ = env if env is not None else dict(os.environ)
+    token = ""
+    try:
+        with bot_runner(args.account, env=environ, runner=runner) as (run_as_bot, identity):
+            token = identity.token
+            answer = read(run_as_bot)
+    except (ForgeIdentityError, ForgeReadError, LaunchProfileError) as exc:
+        code = exc.code if isinstance(exc, ForgeReadError) else "no-forge-identity"
+        message = str(exc).replace(token, "[redacted]") if token else str(exc)
+        print(json.dumps({"error": code, "message": message}))
+        print(f"trailhead: {command}: {message}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer))
+    return 0
+
+
+def _cmd_forge_rules(args: argparse.Namespace, *, env=None, runner=None) -> int:
+    return _forge_read(
+        "forge-rules",
+        args,
+        lambda run: {"repositories": [forge_rules(repo, runner=run) for repo in args.repo]},
+        env,
+        runner,
+    )
+
+
+def _cmd_pr_state(args: argparse.Namespace, *, env=None, runner=None) -> int:
+    return _forge_read(
+        "pr-state", args, lambda run: pr_state(args.repo, args.branch, runner=run), env, runner
+    )
+
+
+def _cmd_read_outcome(args: argparse.Namespace) -> int:
+    for ok, problem in (
+        (args.json, "prints JSON; pass --json"),
+        (read_outcome.valid_spec(args.spec), "--spec is not a spec name"),
+        (read_outcome.valid_vault(args.vault), "--vault is not a safe vault name"),
+    ):
+        if not ok:
+            print(f"trailhead: read-outcome: {problem}", file=sys.stderr)
+            return 2
+    env = dict(os.environ)
+    verdict = read_outcome.judge(
+        args.spec, args.vault, Path(args.output_file), show=read_outcome.lore_show(env)
+    )
+    print(json.dumps(verdict))
     return 0
 
 
@@ -430,6 +517,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help="Skip installing/updating the portage CLI onto PATH.",
+    )
+    install_p.add_argument(
+        "--no-docket",
+        action="store_true",
+        default=False,
+        help="Skip installing/updating the docket CLI onto PATH.",
     )
     install_p.add_argument(
         "--config",
@@ -601,9 +694,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "session-start",
         help="Print the argv and env to start a confined session for a role (never execs).",
     )
-    session_p.add_argument("--role", required=True, choices=["hub", RITUAL_ROLE], help="Role to start.")
     session_p.add_argument(
-        "--workspace", metavar="W", default=None, help="Camp workspace directory (ritual role only)."
+        "--role",
+        required=True,
+        choices=["hub", RITUAL_ROLE, BUILD_ROLE],
+        help="Role to start; build is the ritual plus git write access in each member and the bot's forge identity.",
+    )
+    session_p.add_argument(
+        "--workspace", metavar="W", default=None, help="Camp workspace directory (ritual and build roles only)."
     )
     session_p.add_argument("--account", required=True, help="Account short name.")
     session_p.add_argument("--prompt-file", metavar="P", default=None, help="File holding the first prompt.")
@@ -624,6 +722,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Outpost's session id for a ritual; its session files land in that session's directory.",
     )
     session_p.add_argument(
+        "--vault",
+        metavar="NAME",
+        default=None,
+        help=(
+            "The one lore vault a ritual may write records in (required for the ritual role); "
+            "every other vault is write-denied."
+        ),
+    )
+    session_p.add_argument(
         "--setup-sandbox-only",
         action="store_true",
         default=False,
@@ -638,6 +745,34 @@ def _build_parser() -> argparse.ArgumentParser:
     drive_p.add_argument("--account", required=True, help="Account short name.")
     drive_p.add_argument("--vault", required=True, help="Vault name the group must bind.")
     drive_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+
+    rules_p = subparsers.add_parser(
+        "forge-rules",
+        help="Report which forge rules each repository lacks, read as the account's bot identity (JSON).",
+    )
+    rules_p.add_argument("--account", required=True, help="Account short name.")
+    rules_p.add_argument(
+        "--repo", required=True, action="append", metavar="PATH", help="A repository path; repeatable."
+    )
+    rules_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+
+    prstate_p = subparsers.add_parser(
+        "pr-state",
+        help="Report whether a branch's pull request is open, merged, closed or absent, read as the bot (JSON).",
+    )
+    prstate_p.add_argument("--account", required=True, help="Account short name.")
+    prstate_p.add_argument("--repo", required=True, metavar="PATH", help="The repository path.")
+    prstate_p.add_argument("--branch", required=True, help="The branch the pull request was opened from.")
+    prstate_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+
+    outcome_p = subparsers.add_parser(
+        "read-outcome",
+        help="Judge a ritual session's captured output against the record it names (JSON verdict).",
+    )
+    outcome_p.add_argument("--spec", required=True, help="The drive's spec name.")
+    outcome_p.add_argument("--vault", required=True, help="Vault holding the spec's records.")
+    outcome_p.add_argument("--output-file", required=True, metavar="PATH", help="The session's captured final output.")
+    outcome_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
 
     broker_p = subparsers.add_parser(
         "broker-header",
@@ -673,6 +808,9 @@ def main() -> int:
         "core": _cmd_core,
         "session-start": _cmd_session_start,
         "drive-groups": _cmd_drive_groups,
+        "read-outcome": _cmd_read_outcome,
+        "forge-rules": _cmd_forge_rules,
+        "pr-state": _cmd_pr_state,
         "broker-header": _cmd_broker_header,
         "gateway": _cmd_gateway,
     }

@@ -69,9 +69,14 @@ jobs:
             baseline: 7495
             max_skipped: 8
             budget: 210
+          # rest's ceiling counts one skip that is permanent in CI: the test that the ranger
+          # contract fixture equals Outpost's copy needs an Outpost checkout beside this repo,
+          # and Outpost is private while this workflow is public.
+          # It also counts the docket row of the hooks-wiring test, which skips because docket
+          # declares no hooks_json.
           - area: rest
-            baseline: 4319
-            max_skipped: 30
+            baseline: 6917
+            max_skipped: 32
             budget: 100
     steps:
       - name: Check out the repository
@@ -87,6 +92,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+
+      - name: Make the runner's Python writable only by its owner
+        # The gateway and eval shims refuse to pin an interpreter that anyone but its owner could
+        # replace, checking the interpreter and every folder above it. The hosted tool cache ships
+        # Python, and the folders holding it, group-writable.
+        run: |
+          prefix="$(python -c 'import sys, os; print(os.path.realpath(sys.base_prefix))')"
+          sudo chmod -R go-w "$prefix"
+          dir="$prefix"
+          while [ "$dir" != / ]; do dir="$(dirname "$dir")"; sudo chmod go-w "$dir"; done
 
       - name: Install tmux
         # tmux is not on the ubuntu-latest runner image. camp's real-tmux
@@ -151,7 +166,10 @@ jobs:
     # green vacuously: pytest exits nonzero when the selection is empty, and the guard fails the
     # job when fewer tests pass than the tier's baseline (a skipped test counts as not passed).
     name: pytest ${{ matrix.tier }} (py${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # seam_real runs on ubuntu-24.04: on the newer image the sandbox runtime cannot start
+    # (its seccomp helper is refused a nested user namespace), while Outpost's real-sandbox
+    # job starts it on 24.04.
+    runs-on: ${{ matrix.tier == 'seam_real' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -179,7 +197,7 @@ jobs:
             budget: 130
           - tier: seam_real
             workers: auto
-            baseline: 312
+            baseline: 554
             max_skipped: 0
             budget: 120
     steps:
@@ -191,6 +209,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+
+      - name: Make the runner's Python writable only by its owner
+        # The gateway and eval shims refuse to pin an interpreter that anyone but its owner could
+        # replace, checking the interpreter and every folder above it. The hosted tool cache ships
+        # Python, and the folders holding it, group-writable.
+        run: |
+          prefix="$(python -c 'import sys, os; print(os.path.realpath(sys.base_prefix))')"
+          sudo chmod -R go-w "$prefix"
+          dir="$prefix"
+          while [ "$dir" != / ]; do dir="$(dirname "$dir")"; sudo chmod go-w "$dir"; done
 
       - name: Install pytest
         run: python -m pip install --upgrade pip "pytest==9.0.3" "pytest-xdist==3.8.0"
@@ -214,6 +242,31 @@ jobs:
           "$bin" --version
           echo "OUTPOST_TEST_BROWSER=$bin" >> "$GITHUB_ENV"
           echo "OUTPOST_REQUIRE_BROWSER=1" >> "$GITHUB_ENV"
+
+      # The seam_real tier runs the ritual's rendered sandbox settings under the real sandbox
+      # runtime (`srt`), which needs bubblewrap, socat and ripgrep on the host. The version
+      # matches the one Outpost pins in its package.json.
+      - name: Set up Node for the sandbox runtime
+        if: matrix.tier == 'seam_real'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the sandbox runtime
+        if: matrix.tier == 'seam_real'
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep
+          npm install -g "@anthropic-ai/sandbox-runtime@0.0.82"
+          command -v srt
+
+      # Hosted Ubuntu images restrict unprivileged user namespaces through AppArmor, which
+      # stops bubblewrap from creating one. The runner is single-use, so lifting the
+      # restriction for this job changes nothing beyond it.
+      - name: Allow unprivileged user namespaces
+        if: matrix.tier == 'seam_real'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
 
       - name: Run the ${{ matrix.tier }} tier
         # `-m <tier>` replaces the default selection from pyproject's addopts. `-rs` prints why

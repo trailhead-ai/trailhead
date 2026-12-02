@@ -22,6 +22,7 @@ from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 
 from portage.cli import dispatch
 from portage.eval_gate import merge_check, select, unmapped_runner_cases
+from portage.eval_gate.loads import LoadError
 
 RUNNER = {"model": "sonnet", "allow_tools": ["Read"], "max_cost_usd": 2.0}
 
@@ -72,9 +73,10 @@ def _branch(repo: Path) -> None:
     _git(repo, "checkout", "-b", "feature")
 
 
-def _plan(repo: Path, capsys, *extra: str):
+def _plan(repo: Path, capsys, *extra: str, opt_in: bool = True):
     capsys.readouterr()
-    rc = dispatch.main(["eval-gate", "plan", "--repo", str(repo), *extra])
+    gate = ["--opt-in"] if opt_in else []
+    rc = dispatch.main(["eval-gate", "plan", "--repo", str(repo), *gate, *extra])
     out = capsys.readouterr().out
     state = Path(next(ln for ln in out.splitlines() if ln.startswith("state: "))[len("state: "):])
     plan = json.loads((state / "plan.json").read_text())
@@ -333,9 +335,65 @@ class TestLookupAndStateDir:
         assert stat.S_IMODE(os.stat(state).st_mode) == 0o700
 
 
+class TestGateOptIn:
+    def _touching_a(self, repo):
+        _corpus(repo, "p", M)
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/skills/a.md", "changed\n")
+        _commit(repo)
+
+    def _toml(self, tmp_path, text):
+        path = tmp_path / "group.toml"
+        path.write_text(text)
+        return str(path)
+
+    def test_no_flag_and_no_setting_writes_a_gate_off_plan_with_no_cases(self, repo, capsys):
+        self._touching_a(repo)
+        rc, plan, out = _plan(repo, capsys, "--base", "base", opt_in=False)
+        assert rc == 0
+        assert plan["status"] == "gate-off"
+        assert plan["cases"] == []
+        assert "status: gate-off" in out.splitlines()
+        assert "cases: 0" in out
+
+    def test_opt_in_selects_the_touched_cases(self, repo, capsys):
+        self._touching_a(repo)
+        rc, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert rc == 0
+        assert plan["status"] == "cases-selected"
+        assert _names(plan) == ["alpha"]
+
+    @pytest.mark.parametrize("text, status", [
+        ("[release]\neval_gate = true\n", "cases-selected"),
+        ("[release]\neval_gate = false\n", "gate-off"),
+        ("[release]\n", "gate-off"),
+        ("[release]\neval_gate = \"true\"\n", "gate-off"),
+        ("[release]\neval_gate = 1\n", "gate-off"),
+        ("[release\neval_gate = true\n", "gate-off"),
+    ])
+    def test_the_group_setting_alone_decides(self, repo, tmp_path, capsys, text, status):
+        self._touching_a(repo)
+        toml = self._toml(tmp_path, text)
+        _, plan, _ = _plan(repo, capsys, "--base", "base", "--group-toml", toml, opt_in=False)
+        assert plan["status"] == status
+
+    def test_a_missing_group_file_reads_as_off(self, repo, tmp_path, capsys):
+        self._touching_a(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base",
+                           "--group-toml", str(tmp_path / "absent.toml"), opt_in=False)
+        assert plan["status"] == "gate-off"
+
+    def test_opt_in_wins_over_a_group_that_is_off(self, repo, tmp_path, capsys):
+        self._touching_a(repo)
+        toml = self._toml(tmp_path, "[release]\neval_gate = false\n")
+        _, plan, _ = _plan(repo, capsys, "--base", "base", "--group-toml", toml)
+        assert plan["status"] == "cases-selected"
+
+
 class TestUsage:
     def test_a_path_that_is_not_a_git_repo_exits_2(self, tmp_path, capsys):
-        rc = dispatch.main(["eval-gate", "plan", "--repo", str(tmp_path)])
+        rc = dispatch.main(["eval-gate", "plan", "--repo", str(tmp_path), "--opt-in"])
         assert rc == 2
         assert capsys.readouterr().err.strip()
 
@@ -898,6 +956,33 @@ class TestPushModelAndNeedsMergeModel:
         assert runner["push_model"] == "claude-sonnet-4.5"
         assert runner["model"] == "claude-opus-5-5"
 
+    def test_a_build_session_runs_count_loads_and_rides_in_the_runner(self):
+        from portage.eval_gate.mapping import load_mapping
+
+        runner = load_mapping(_mapping_with({"push_model": "sonnet", "build_session_runs": 1}), "f").runner
+        assert runner["build_session_runs"] == 1
+
+    def test_a_runner_without_build_session_runs_carries_no_such_entry(self):
+        from portage.eval_gate.mapping import load_mapping
+
+        runner = load_mapping(_mapping_with({"push_model": "sonnet"}), "f").runner
+        assert "build_session_runs" not in runner
+
+    @pytest.mark.parametrize("bad", [0, 11, "1", 1.5, True], ids=repr)
+    def test_a_build_session_runs_outside_one_to_ten_is_refused_naming_the_field(self, bad):
+        fault = _fault(_mapping_with({"push_model": "sonnet", "build_session_runs": bad}))
+        assert "runner.build_session_runs" in fault
+
+    def test_a_build_session_runs_of_ten_loads(self):
+        from portage.eval_gate.mapping import load_mapping
+
+        runner = load_mapping(_mapping_with({"push_model": "sonnet", "build_session_runs": 10}), "f").runner
+        assert runner["build_session_runs"] == 10
+
+    def test_a_build_session_runs_without_push_model_is_refused_naming_both_keys(self):
+        fault = _fault(_mapping_with({"build_session_runs": 3}))
+        assert "runner.build_session_runs" in fault and "push_model" in fault
+
     @pytest.mark.parametrize("bad", ["a b", "--flag", "a\nb", "x" * 65, 7, None, ["sonnet"]])
     def test_a_malformed_push_model_is_refused_naming_the_field(self, bad):
         assert "runner.push_model" in _fault(_mapping_with({"push_model": bad}))
@@ -996,6 +1081,21 @@ class TestModelByTier:
         assert entry["runner"]["model"] == "sonnet"
         assert (entry["push_model"], entry["merge_model"]) == ("sonnet", "opus")
         assert entry["needs_merge_model"] is None
+
+    def test_build_session_runs_changes_neither_tiers_plan_entry(self, repo, tmp_path, capsys):
+        other = tmp_path / "other"
+        other.mkdir()
+        _git(other, "init", "-b", "main")
+        entries = {}
+        for r, runner in ((repo, TIERED), (other, {**TIERED, "build_session_runs": 5})):
+            self._base(r, {"alpha": _marked(None)}, runner)
+            _touch_all(r)
+            for tier in ("push", "merge"):
+                _, plan, _ = _plan(r, capsys, "--base", "base", "--tier", tier)
+                entries[r, tier] = _case_entry(plan, "alpha")
+        for tier in ("push", "merge"):
+            assert entries[other, tier] == entries[repo, tier]
+            assert "build_session_runs" not in entries[other, tier]["runner"]
 
     def test_merge_tier_runs_every_case_on_model(self, repo, capsys):
         self._base(repo, {"alpha": _marked(None), "beta": _marked(MARK, ["skills/b.md"])})
@@ -1238,9 +1338,9 @@ class TestFaultsDoNotEchoMappingText:
         assert echo(5, 1) == "#1"
 
 
-ENTRY = ("# Entry\n\nRead `rules/core.md`.\n\n"
-         "Read `skills/b-declared.md` when the user asks for A.\n\n"
-         "Read `skills/b-undeclared.md` when the user asks for B.\n")
+ENTRY = ("# Entry\n\nRead `../rules/core.md` now and follow it in full.\n\n"
+         "When the user asks for A, read `b-declared.md` now and follow it in full.\n\n"
+         "When the user asks for B, read `b-undeclared.md` now and follow it in full.\n")
 DECLARED_FILES = {
     "skills/entry.md": ENTRY,
     "skills/b-declared.md": "Applies when the user asks for A.\n\nRead `rules/rule-a.md`.\n",
@@ -1364,6 +1464,19 @@ class TestDeclaredCases:
         assert fault == ("case 'decl': entry 'skills/entry.md' does not load the declared branch "
                          "'skills/b-declared.md'")
 
+    def test_an_entry_that_only_mentions_its_declared_branch_is_a_head_fault(self, repo, capsys):
+        _declared_corpus(repo)
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/skills/entry.md", "# Entry\n\nRead `../rules/core.md` now and follow it in full.\n\n"
+                                          "The branch `b-declared.md` exists.\n")
+        _commit(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert plan["status"] == "mapping-invalid"
+        assert plan["mapping_invalid"]["revision"] == "head"
+        assert plan["mapping_invalid"]["fault"] == ("case 'decl': entry 'skills/entry.md' does not load the "
+                                                    "declared branch 'skills/b-declared.md'")
+
     def test_the_same_fault_at_the_base_says_so(self, repo, capsys):
         _declared_corpus(repo, files={"skills/entry.md": "# Entry\n\nRead `rules/core.md`.\n"})
         _commit(repo)
@@ -1394,7 +1507,7 @@ class TestDeclaredCases:
         assert plan["mapping_invalid"]["fault"] == fault
 
     def test_a_load_in_a_mapped_corpus_naming_a_missing_file_is_a_fault_naming_both(self, repo, capsys):
-        _declared_corpus(repo, files={"skills/plain.md": "Read `rules/gone.md`.\n"})
+        _declared_corpus(repo, files={"skills/plain.md": "Read `rules/gone.md` now and follow it in full.\n"})
         _commit(repo)
         _branch(repo)
         _write(repo, "p/skills/other.md", "changed\n")
@@ -1552,7 +1665,7 @@ class TestDeclaredCases:
                     "needs_merge_model": mark, "push_model": base.runner.get("push_model"),
                     "merge_model": base.runner["model"],
                     "measures": list(dict.fromkeys((b.measures if b else ()) + (h.measures if h else ()))),
-                    "merge_only": case.merge_only, "new_runner_grants": False, "case_removed": False})
+                    "merge_only": case.merge_only, "new_runner_grants": False, "case_removed": False, "paused": False})
             return entries
 
         old = pre_change(_mapping(base_cases, runner), _mapping(head_cases, runner), "merge")
@@ -2025,6 +2138,44 @@ class TestReaderFailureNamesItsRevision:
             "at the base revision")
 
 
+class TestGitReaderRefusals:
+    def _reader(self, repo: Path, tree: dict[str, str], git: select.Git | None = None):
+        return select._GitReader(repo, "HEAD", tree, "", git or _CountingGit())
+
+    @pytest.mark.parametrize("char", ["\n", "\r", "\t", "\x00", "\x1b", "\x7f"])
+    def test_a_path_holding_a_control_character_is_refused_before_git_is_asked(self, repo, char):
+        _write(repo, "a.md", "A\n")
+        _commit(repo)
+        git = _CountingGit()
+        reader = self._reader(repo, {f"a{char}b.md": "100644", "a.md": "100644"}, git)
+        with pytest.raises(select.GitError):
+            reader._fetch(f"a{char}b.md")
+        assert git.cat_files == 0
+
+    def test_a_path_without_control_characters_is_read(self, repo):
+        _write(repo, "a b.md", "A\n")
+        _commit(repo)
+        reader = self._reader(repo, {"a b.md": "100644"})
+        try:
+            assert reader("a b.md") == "A\n"
+        finally:
+            reader.close()
+
+    def test_an_object_that_is_not_a_blob_is_a_fault_and_leaves_the_reader_usable(self, repo):
+        _write(repo, "d/x.md", "X\n")
+        _write(repo, "ok.md", "OK\n")
+        _commit(repo)
+        git = _CountingGit()
+        reader = self._reader(repo, {"d": "100644", "ok.md": "100644"}, git)
+        try:
+            with pytest.raises(LoadError):
+                reader("d")
+            assert reader("ok.md") == "OK\n"
+            assert git.cat_files == 2
+        finally:
+            reader.close()
+
+
 class TestPlanOutputIsAllowlisted:
     def test_a_corpus_path_outside_the_allowlist_never_reaches_stdout_raw(self, repo, capsys):
         hostile = "a@evil"
@@ -2190,7 +2341,7 @@ class TestNonUtf8Path:
 
     def test_plan_refuses_a_committed_path_that_is_not_utf8_with_a_clean_exit(self, hostile, capsys):
         capsys.readouterr()
-        rc = dispatch.main(["eval-gate", "plan", "--repo", str(hostile), "--base", "base"])
+        rc = dispatch.main(["eval-gate", "plan", "--repo", str(hostile), "--opt-in", "--base", "base"])
         captured = capsys.readouterr()
         assert rc == 2
         assert captured.err.startswith("eval-gate plan: ")
@@ -2292,7 +2443,8 @@ class TestPlanPrintsTheFlagsTheMonitorReads:
 
 
 UNSPLIT_ENTRY = "# Entry\n\nDo A when the user asks for A. Do B when the user asks for B.\n"
-CORE_ENTRY = "# Entry\n\nRead `rules/core.md`.\n\nRead `skills/b-a.md` when the user asks for A.\n"
+CORE_ENTRY = ("# Entry\n\nRead `../rules/core.md` now and follow it in full.\n\n"
+              "When the user asks for A, read `b-a.md` now and follow it in full.\n")
 BRANCH_A = "Applies when the user asks for A.\n\nDo A.\n"
 SPLIT_MAPPING_PATH = "p/evals/eval-gate.json"
 
@@ -2450,3 +2602,220 @@ class TestLiveCorpusMergeOnlyCases:
         assert merge["merge_only_pending"] == 0
         assert sorted(c["case"] for c in merge["cases"] if c["merge_only"]) == merge_only
         assert not any(c["merge_only"] for c in push["cases"])
+
+
+FIXED_ENTRY = ("# Entry\n\nRead `../rules/core.md` now and follow it in full.\n\n"
+               "When the user asks for A, read `b-declared.md` now and follow it in full.\n\n"
+               "When the user asks for B, read `b-undeclared.md` now and follow it in full.\n")
+
+
+def _closure_change(repo, capsys, entry_text, files, changed, declared=None):
+    """Commit a corpus whose case ``decl`` has ``entry_text`` as its entry, change ``changed``, and plan."""
+    extra = dict(files)
+    if declared is not None:
+        extra["declared-mentions.json"] = json.dumps(declared)
+    _declared_corpus(repo, cases={"decl": {"entry": "skills/entry.md"}},
+                     files={"skills/entry.md": entry_text, **extra})
+    _commit(repo)
+    _branch(repo)
+    _write(repo, f"p/{changed}", (repo / "p" / changed).read_text() + "\nchanged\n")
+    _commit(repo)
+    return _plan(repo, capsys, "--base", "base")
+
+
+class TestSelectionFollowsLoadsAndUndeclaredMentions:
+    MENTION = "# Entry\n\nThe sibling procedure `core-two.md` is a separate case.\n"
+    SIBLING = {"skills/core-two.md": "Core two.\n"}
+
+    def test_an_edit_to_a_core_the_entry_only_declares_a_mention_of_selects_no_case(self, repo, capsys):
+        _, plan, _ = _closure_change(repo, capsys, self.MENTION, self.SIBLING, "skills/core-two.md",
+                                     declared={"skills/entry.md": ["skills/core-two.md"]})
+        assert plan["status"] == "no-cases-mapped"
+
+    @pytest.mark.parametrize("nested", ["[" * 100000, '{"a":' * 100000], ids=["open-brackets", "nested-objects"])
+    def test_a_deeply_nested_declared_list_is_a_mapping_fault_not_a_traceback(self, repo, capsys, nested):
+        _, plan, out = _closure_change(repo, capsys, self.MENTION, {**self.SIBLING,
+                                       "declared-mentions.json": nested}, "skills/core-two.md")
+        assert plan["status"] == "mapping-invalid"
+        assert plan["mapping_invalid"]["fault"].endswith("case 'decl': declared-mentions.json is not valid JSON")
+        assert "Traceback" not in out
+
+    def test_the_same_mention_undeclared_selects_the_case(self, repo, capsys):
+        _, plan, _ = _closure_change(repo, capsys, self.MENTION, self.SIBLING, "skills/core-two.md")
+        assert _names(plan) == ["decl"]
+
+    def test_a_fixed_wording_load_of_that_core_selects_the_case_even_when_declared(self, repo, capsys):
+        text = "# Entry\n\nRead `core-two.md` now and follow it in full.\n"
+        _, plan, _ = _closure_change(repo, capsys, text, self.SIBLING, "skills/core-two.md",
+                                     declared={"skills/entry.md": ["skills/core-two.md"]})
+        assert _names(plan) == ["decl"]
+
+    def test_an_edit_to_a_non_markdown_file_a_load_names_selects_the_case(self, repo, capsys):
+        text = "# Entry\n\nRead `../scripts/check.py` now and follow it in full.\n"
+        _, plan, _ = _closure_change(repo, capsys, text, {"scripts/check.py": "print(1)\n"}, "scripts/check.py",
+                                     declared={"skills/entry.md": ["scripts/check.py"]})
+        assert _names(plan) == ["decl"]
+        assert "scripts/check.py" in _entry_of(plan, "decl")["derived"]
+
+    def test_an_edit_to_a_file_the_entry_names_outside_every_recognised_form_selects_the_case(
+        self, repo, capsys
+    ):
+        text = "# Entry\n\nApply `../rules/core.md`.\n"
+        _, plan, _ = _closure_change(repo, capsys, text, {}, "rules/core.md")
+        assert _names(plan) == ["decl"]
+
+    def test_a_load_that_exists_only_in_an_ancestor_directory_is_refused_as_missing(self, repo, capsys):
+        _declared_corpus(repo, files={"skills/plain.md": "Read `rules/core.md` now and follow it in full.\n"})
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/skills/other.md", "changed\n")
+        _commit(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert plan["status"] == "mapping-invalid"
+        assert plan["mapping_invalid"]["fault"] == (
+            "'skills/plain.md' loads 'skills/rules/core.md', which does not exist")
+
+    def test_a_base_still_in_the_old_wording_with_ancestor_paths_plans_without_a_base_fault(self, repo, capsys):
+        old = ("# Entry\n\nRead `rules/core.md`.\n\n"
+               "Read `skills/b-declared.md` when the user asks for A.\n")
+        _declared_corpus(repo, files={"skills/entry.md": old})
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/skills/entry.md", FIXED_ENTRY)
+        _write(repo, "p/rules/core.md", "core, changed\n")
+        _commit(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert plan["status"] == "cases-selected"
+        assert not plan.get("mapping_invalid")
+        assert _entry_of(plan, "decl")["derived"] == ["skills/entry.md", "skills/b-declared.md",
+                                                      "rules/core.md", "rules/rule-a.md"]
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n\xff\xfe\x00bytes"
+
+
+class _ShortBlob(select.Git):
+    """A git whose ``cat-file --batch`` hands back one byte too few for any object of ``size`` bytes."""
+
+    class _Stdout:
+        def __init__(self, real, size: int):
+            self._real, self._size = real, size
+
+        def read(self, n: int = -1):
+            data = self._real.read(n)
+            return data[:-1] if n == self._size else data
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    def __init__(self, size: int):
+        self.size = size
+
+    def open_cat_file(self, repo):
+        proc = super().open_cat_file(repo)
+        proc.stdout = self._Stdout(proc.stdout, self.size)
+        return proc
+
+
+class TestCommittedBinaryMention:
+    def _binary_corpus(self, repo, content: bytes = PNG_BYTES) -> None:
+        _declared_corpus(repo, cases={"decl": {"entry": "skills/entry.md"}},
+                         files={"skills/entry.md": "# Entry\n\nThe layout is in `img.png`.\n"})
+        (repo / "p/skills/img.png").write_bytes(content)
+        _commit(repo)
+        _branch(repo)
+        (repo / "p/skills/img.png").write_bytes(content + b"changed")
+        _commit(repo)
+
+    def test_a_committed_non_utf8_file_the_entry_mentions_is_a_leaf_that_selects_the_case(self, repo, capsys):
+        self._binary_corpus(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert plan["status"] == "cases-selected"
+        assert _names(plan) == ["decl"]
+        assert _entry_of(plan, "decl")["derived"] == ["skills/entry.md", "skills/img.png"]
+
+    def test_a_committed_utf8_file_with_the_same_name_is_parsed_not_a_leaf_fault(self, repo, capsys):
+        self._binary_corpus(repo, b"plain text\n")
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert _entry_of(plan, "decl")["derived"] == ["skills/entry.md", "skills/img.png"]
+
+    def test_a_binary_object_that_cat_file_returns_short_is_still_a_fault_naming_head(self, repo):
+        self._binary_corpus(repo)
+        _, plan = select.plan(repo, "base", git=_ShortBlob(len(PNG_BYTES + b"changed")))
+        assert plan["status"] == "mapping-invalid"
+        assert plan["mapping_invalid"]["fault"] == "case 'decl': 'skills/img.png' could not be read at HEAD"
+
+
+def _paused_mapping(paused, cases: dict = M) -> str:
+    doc = {"schema_version": 1, "runner": RUNNER, "cases": cases}
+    if paused is not None:
+        doc["paused"] = paused
+    return json.dumps(doc)
+
+
+class TestPausedKey:
+    @pytest.mark.parametrize("value, expected", [(True, True), (False, False), (None, False)])
+    def test_only_boolean_true_pauses(self, value, expected):
+        from portage.eval_gate.mapping import load_mapping
+
+        assert load_mapping(_paused_mapping(value), "p/evals/eval-gate.json").paused is expected
+
+    @pytest.mark.parametrize("value", ["true", 1, 0, None, [], {}])
+    def test_a_non_boolean_value_is_a_mapping_fault_naming_the_key(self, value):
+        assert "paused must be a boolean" in _fault(
+            json.dumps({"schema_version": 1, "runner": RUNNER, "cases": {}, "paused": value}))
+
+
+class TestPausedCorpusInPlan:
+    def _two_corpora(self, repo, p_paused=True, q_paused=False):
+        _corpus(repo, "p", M)
+        _corpus(repo, "q", {"gamma": {"measures": ["skills/a.md"]}})
+        _write(repo, "p/evals/eval-gate.json", _paused_mapping(p_paused or None))
+        _write(repo, "q/evals/eval-gate.json",
+               _paused_mapping(q_paused or None, {"gamma": {"measures": ["skills/a.md"]}}))
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/skills/a.md", "changed\n")
+        _write(repo, "q/skills/a.md", "changed\n")
+        _commit(repo)
+
+    def test_a_paused_corpus_is_marked_on_its_entries_and_its_neighbour_is_not(self, repo, capsys):
+        self._two_corpora(repo)
+        rc, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert rc == 0
+        assert plan["status"] == "cases-selected"
+        assert {(c["plugin_root"], c["case"]): c["paused"] for c in plan["cases"]} == {
+            ("p", "alpha"): True, ("q", "gamma"): False}
+
+    def test_a_paused_case_adds_nothing_to_the_planned_cost(self, repo, capsys):
+        self._two_corpora(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert plan["total_max_cost_usd"] == RUNNER["max_cost_usd"]
+
+    def test_a_plan_whose_every_case_is_paused_costs_nothing_and_is_not_an_error(self, repo, capsys):
+        self._two_corpora(repo, q_paused=True)
+        rc, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert rc == 0
+        assert all(c["paused"] for c in plan["cases"]) and plan["cases"]
+        assert plan["total_max_cost_usd"] == 0
+
+    def test_the_pause_is_read_at_head_so_unpausing_on_the_branch_runs_the_case(self, repo, capsys):
+        _corpus(repo, "p", M)
+        _write(repo, "p/evals/eval-gate.json", _paused_mapping(True))
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/evals/eval-gate.json", _paused_mapping(None))
+        _write(repo, "p/skills/a.md", "changed\n")
+        _commit(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert [c["paused"] for c in plan["cases"]] == [False]
+
+    def test_the_pause_is_read_at_head_so_pausing_on_the_branch_pauses_the_case(self, repo, capsys):
+        _corpus(repo, "p", M)
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/evals/eval-gate.json", _paused_mapping(True))
+        _write(repo, "p/skills/a.md", "changed\n")
+        _commit(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert [c["paused"] for c in plan["cases"]] == [True]

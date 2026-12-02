@@ -1,32 +1,15 @@
 #!/usr/bin/env bash
+# Stage a slice session at step 7: the branch's own slice steps 7 and 8, the shared slice
+# definitions, the spec, and the candidate set the branch's own gate renders for it. The
+# plugin root is three directories above this file (fixtures -> <case> -> evals -> plugin);
+# the repo root is seven.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+plugin="$(cd "$here/../../.." && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
-bash "$here/seed.sh"
-mkdir -p lore-plugin bin
-cp -r "$repo/tools/lore/plugins/lore/cli" "$repo/tools/lore/plugins/lore/lore" lore-plugin/
-[ -f "$repo/tools/lore/plugins/lore/_bootstrap.py" ] && cp "$repo/tools/lore/plugins/lore/_bootstrap.py" lore-plugin/ || true
-py=$(sed -n 's/.*exec \([^ ]*\) .*/\1/p' lore | head -1)
-printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nLORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec %s "$here/lore-plugin/cli/lore" "$@"\n' "$py" > lore
-chmod +x lore
-printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@"\n' > bin/lore
-chmod +x bin/lore
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
-SPEC='# Reservation book
-
-## Problem
-
-The restaurant keeps its reservations in a paper notebook. This spec builds one reservations service reached two ways: a web page the host stand uses, and a public HTTP API under `/api/reservations`. The web page is only a front end for the API. Every list it shows and every reservation it adds goes through the API, so the page does nothing while the API is missing. The API has no consumer of its own yet: no other system, script or partner calls it, and nobody would use it without the page. Neither part gives the restaurant anything without the other.
-
-## Acceptance Criteria
-
-- **AC1.** The Reservations page lists every reservation.
-
-- **AC2.** The Reservations page has a form that adds a reservation.
-
-- **AC3.** `GET /api/reservations` returns every reservation.
-
-- **AC4.** `POST /api/reservations` creates a reservation.
-'
-printf '%s
-' "$SPEC" | ./lore record create --kind spec --title 'Reservation book' --status ready >/dev/null
+python="$repo/.venv/bin/python"
+[ -x "$python" ] || python="$(command -v python3)"
+"$plugin/evals/_lib/extract_step.sh" "$plugin/skills/slice/SKILL.md" "### 7." "### 9." procedure.md
+cp "$plugin/skills/_shared/slice.md" definitions.md
+cp "$here/spec.md" spec.md
+"$python" "$plugin/scripts/candidate_set.py" < spec.md > candidate-set.txt

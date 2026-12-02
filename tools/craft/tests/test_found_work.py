@@ -561,6 +561,100 @@ def test_a_security_finding_replaced_text_reaches_the_failure_print(capsys, tmp_
     assert "security finding — see location" in out
 
 
+# --- a deferred security finding records its severity and category ------------
+
+
+def _defer_security(tmp_path, capsys, doc_over=None, **finding):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    doc = decision(decision="deferred", finding={"security": True, "where": ["src/x.py:12"], **finding},
+                   **(doc_over or {}))
+    code, out, err = run_decide(doc, lore, capsys)
+    return lore, doc, code, out, err
+
+
+def _new_entry(lore):
+    import followups as fu
+    return {e.id: e for e in fu.parse_followups(spec_now(lore))}["F2"]
+
+
+@pytest.mark.parametrize(
+    "severity,category",
+    [(s, "injection") for s in ("critical", "high", "medium", "low", "informational")]
+    + [("medium", c) for c in (
+        "authentication", "authorization", "secrets", "data exposure", "integrity", "availability", "other")],
+)
+def test_a_deferred_security_finding_writes_its_severity_and_category(capsys, tmp_path, severity, category):
+    lore, _, code, _, err = _defer_security(tmp_path, capsys, severity=severity, category=category)
+    assert code == 0, err
+    entry = _new_entry(lore)
+    assert (entry.severity, entry.category) == (severity, category)
+    assert f"  - severity: {severity}\n  - category: {category}\n" in spec_now(lore)
+
+
+def test_a_deferred_security_finding_with_neither_writes_no_severity_or_category_line(capsys, tmp_path):
+    lore, _, code, _, err = _defer_security(tmp_path, capsys)
+    assert code == 0, err
+    entry = _new_entry(lore)
+    assert (entry.severity, entry.category) == (None, None)
+    assert "  - severity:" not in spec_now(lore) and "  - category:" not in spec_now(lore)
+
+
+@pytest.mark.parametrize(
+    "raw,written",
+    [("Medium", "medium"), (" medium ", "medium"), ("HIGH", "high")],
+)
+def test_a_severity_is_lowercased_and_stripped_before_it_is_written(capsys, tmp_path, raw, written):
+    lore, _, code, _, err = _defer_security(tmp_path, capsys, severity=raw, category=" Data Exposure ")
+    assert code == 0, err
+    entry = _new_entry(lore)
+    assert (entry.severity, entry.category) == (written, "data exposure")
+
+
+@pytest.mark.parametrize(
+    "finding",
+    [
+        {"security": True, "severity": "urgent"},
+        {"security": True, "category": "memory"},
+        {"security": True, "severity": ""},
+        {"security": True, "severity": 3},
+        {"security": False, "severity": "medium"},
+        {"security": False, "category": "injection"},
+    ],
+    ids=["unknown-severity", "unknown-category", "blank-severity", "non-string-severity",
+         "severity-on-a-non-security-finding", "category-on-a-non-security-finding"],
+)
+def test_a_severity_or_category_that_is_not_allowed_is_refused_and_captures_and_writes_nothing(
+    capsys, tmp_path, finding
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    doc = decision(decision="deferred", finding={"where": ["src/x.py:12"], **finding})
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert entries(lore) == [] and update_calls(lore) == []
+
+
+def test_retrying_the_same_security_document_returns_the_earlier_result_and_writes_once(capsys, tmp_path):
+    lore, doc, code, first, err = _defer_security(tmp_path, capsys, severity="medium", category="injection")
+    assert code == 0, err
+    code, second, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    assert second == first
+    assert len(update_calls(lore)) == 1
+    assert spec_now(lore).count("  - severity:") == 1
+
+
+def test_a_retry_with_a_different_severity_returns_the_earlier_result_and_the_first_severity_stays(capsys, tmp_path):
+    lore, doc, code, first, err = _defer_security(tmp_path, capsys, severity="low", category="injection")
+    assert code == 0, err
+    retry = {**doc, "finding": {**doc["finding"], "severity": "critical"}}
+    code, second, err = run_decide(retry, lore, capsys)
+    assert code == 0, err
+    assert second == first
+    assert len(update_calls(lore)) == 1
+    assert _new_entry(lore).severity == "low"
+
+
 # --- paths and ids ------------------------------------------------------------
 
 
@@ -1111,13 +1205,15 @@ def test_the_report_gives_no_discard_note_when_no_attempt_failed(capsys, tmp_pat
 SPEC_BODY_HEAD = "# Spec\n\nintro\n\n## Follow-ups\n\n"
 
 
-def entry_md(n, title="Tidy the parser", status="open", where=("src/a.py",), what="it is slow", found="while building"):
+def entry_md(n, title="Tidy the parser", status="open", where=("src/a.py",), what="it is slow", found="while building",
+             extra=""):
     return (
         f"- **F{n}.** {title}\n"
         f"  - status: {status}\n"
         f"  - what: {what}\n"
         f"  - where: {', '.join(f'`{w}`' for w in where)}\n"
         f"  - found: {found}\n"
+        f"{extra}"
     )
 
 
@@ -1193,6 +1289,13 @@ def test_open_lists_exactly_the_open_entries_in_the_same_shape_without_named_by(
     assert entry_ids(out) == ["F1", "F5"]
     assert "named-by" not in out
     assert "  where: x/y.py" in block(out, "F5")
+
+
+def test_open_lists_an_entry_carrying_verdict_severity_and_category_lines(capsys, tmp_path):
+    carrying = entry_md(1) + "  - verdict: keep\n  - severity: high\n  - category: data exposure\n"
+    code, out, err = run_entries(spec_lore(tmp_path, spec=spec_body(carrying)), capsys, "--open")
+    assert code == 0, err
+    assert entry_ids(out) == ["F1"]
 
 
 def test_open_with_no_open_entries_says_so_in_one_line(capsys, tmp_path):
@@ -1488,6 +1591,43 @@ def test_each_transition_changes_exactly_the_named_entries_status_lines(
     assert [y for _, y in diff] == [line, line]
     assert statuses(spec_now(lore)) == {"F1": expected, "F2": ("open", None), "F3": expected}
     assert [ln.split(" | ")[0] for ln in bodies(lore, "found-work")] == [f"found-work: {decision_kind}"] * 2
+
+
+CHECK_LINES = "  - verdict: keep\n  - verdict: drop: moot\n  - severity: high\n  - category: secrets\n"
+
+
+@pytest.mark.parametrize("kind,prior,expected,line,decision_kind", TRANSITIONS)
+def test_a_transition_on_an_entry_with_check_lines_lands_and_leaves_them_byte_identical(
+    capsys, kind, prior, expected, line, decision_kind, tmp_path
+):
+    body = spec_body(entry_md(1, title="First", status=prior, extra=CHECK_LINES), entry_md(2, title="Bystander"))
+    lore = spec_lore(tmp_path, body, tasks=BUILT, task_bodies={"c1": task_body("Resolves spec/s#F1: First")})
+    code, out, err = run_entry(transition(kind), lore, capsys)
+    assert code == 0, err
+    now = spec_now(lore)
+    assert [y for _, y in changed_lines(body, now)] == [line]
+    assert CHECK_LINES in now
+    import followups as fu
+    first = fu.parse_followups(now)[0]
+    assert (first.verdicts, first.severity, first.category) == (
+        (("keep", None), ("drop", "moot")), "high", "secrets")
+
+
+def test_a_drop_on_an_entry_with_check_lines_lands_and_leaves_them_byte_identical(capsys, tmp_path):
+    body = spec_body(entry_md(1, title="First", extra=CHECK_LINES), entry_md(2, title="Bystander"))
+    lore = spec_lore(tmp_path, body, statuses=TARGETS)
+    code, out, err = run_entry(transition("drop", reason=DROP_REASON), lore, capsys)
+    assert code == 0, err
+    now = spec_now(lore)
+    assert [y for _, y in changed_lines(body, now)] == [f"  - status: dropped: {DROP_REASON}"]
+    assert CHECK_LINES in now
+
+
+def test_the_gate_reports_a_changed_check_line_under_its_own_code_not_gate_refused():
+    prior = spec_body(entry_md(1, extra="  - severity: high\n"))
+    proposed = spec_body(entry_md(1, extra="  - severity: low\n"))
+    prior_json = json.dumps({"kind": "spec", "name": "s", "body": prior, "revision": "a" * 64, "layer": "personal"})
+    assert fw._run_gate(prior_json, proposed) == (None, "entry-check-changed")
 
 
 def test_a_batch_of_two_writes_once_and_logs_two_decision_lines_and_two_result_lines(capsys, tmp_path):
@@ -1953,6 +2093,18 @@ def test_parse_log_pairs_each_entry_result_with_the_entry_it_names_when_titles_m
     log = dec(1) + dec(2) + res(1, "failed", "stale-base") + res(2, "written", "none")
     paired = [(e.record, e.result_status) for e in fw.parse_log(log)]
     assert paired == [("spec/s#F1", "failed"), ("spec/s#F2", "written")]
+
+
+@pytest.mark.parametrize(
+    "labels",
+    ["", " label=craft/test-value-finding=3", " label=craft/test-value-finding=3 label=team/area=x"],
+)
+def test_parse_log_reads_kind_and_phase_from_a_header_with_trailing_labels(labels):
+    log = (
+        f"- candidate 2026-11-07T00:00:00Z kind=found-work phase=Review{labels}\n"
+        "  found-work: entry-folded | parent: task/p | record: spec/s#F1 | finding: A | where: a.py | why: r\n"
+    )
+    assert [(e.kind, e.phase) for e in fw.parse_log(log)] == [("entry-folded", "Review")]
 
 
 # --- reopen_entries: the reason it is given is sanitized here ---------------------
@@ -2900,6 +3052,26 @@ def test_restore_appends_the_next_id_open_with_the_dropped_entrys_fields_and_lea
     ]
 
 
+def test_restore_carries_the_dropped_entrys_severity_and_category_onto_the_new_entry(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(
+        1, title="Rated", status="dropped: nowhere: obsolete", extra="  - severity: low\n  - category: injection\n")))
+    code, _, err = run_entry(transition("restore", reason="again"), lore, capsys)
+    assert code == 0, err
+    new = _new_entry(lore)
+    assert (new.status_kind, new.severity, new.category) == ("open", "low", "injection")
+
+
+def test_restore_of_an_unrated_security_entry_stays_unrated_and_urgent(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: obsolete")))
+    code, _, err = run_entry(transition("restore", reason="again"), lore, capsys)
+    assert code == 0, err
+    new = _new_entry(lore)
+    assert (new.severity, new.category) == (None, None)
+    code, out, err = run_entries(lore, capsys, "--open")
+    assert code == 0, err
+    assert "  security-urgent: yes" in block(out, "F2")
+
+
 def test_restore_of_two_entries_in_one_call_takes_two_fresh_ids(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(entry_md(1, title="A", status="dropped: nowhere: x"),
                                entry_md(2, title="B", status="dropped: nowhere: y")))
@@ -3427,6 +3599,35 @@ def test_security_follows_the_marker_rule_not_the_words_in_the_entry(capsys, tmp
     assert "  security: no" in block(out, "F2")
 
 
+SEVERITY_CASES = [
+    ("critical", "yes"), ("high", "yes"), ("medium", "yes"), ("low", "no"), ("informational", "no"), (None, "yes"),
+]
+
+
+@pytest.mark.parametrize("args,status", MODES)
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked"])
+@pytest.mark.parametrize("severity,urgent_if_marked", SEVERITY_CASES, ids=lambda v: str(v))
+def test_security_urgent_is_yes_only_for_a_marked_entry_rated_medium_or_above_or_unrated(
+    capsys, tmp_path, args, status, marked, severity, urgent_if_marked
+):
+    extra = "" if severity is None else f"  - severity: {severity}\n  - category: secrets\n"
+    body = spec_body(
+        entry_md(
+            1, status=status, found=MARKED_FOUND if marked else "while building", extra=extra,
+            what="severity: critical, the worst" if severity in (None, "low") else "it is slow",
+        )
+    )
+    code, out, err = run_entries(spec_lore(tmp_path, spec=body), capsys, *args)
+    assert code == 0, err
+    lines, o, c = fence_span(out, "F1")
+    outside = lines[:o] + lines[c + 1:]
+    assert f"  security: {'yes' if marked else 'no'}" in outside
+    assert f"  severity: {severity or 'none'}" in outside
+    assert f"  category: {'secrets' if severity else 'none'}" in outside
+    assert f"  security-urgent: {urgent_if_marked if marked else 'no'}" in outside
+    assert [ln for ln in lines[o + 1:c] if ln.startswith(("  severity:", "  category:", "  security-urgent:"))] == []
+
+
 @pytest.mark.parametrize("args,status", MODES)
 def test_found_is_a_line_inside_the_fence_after_what_and_nowhere_outside(capsys, tmp_path, args, status):
     body = spec_body(entry_md(1, status=status, found="reviewing the parser"))
@@ -3462,16 +3663,18 @@ def test_security_sits_after_where_and_named_by_and_outside_the_fence(capsys, tm
     assert code == 0, err
     lines, o, c = fence_span(out, "F2")
     kinds = [ln.split(":")[0].strip() for ln in lines[:o]]
-    assert kinds == ["where", "named-by", "security"]
+    assert kinds == ["where", "named-by", "security", "severity", "category", "security-urgent"]
     assert named_by(out, "F2") == "task/c1 (done)"
-    assert lines[:o][-1] == "  security: yes"
+    assert lines[:o][2] == "  security: yes"
 
 
 def test_open_listing_puts_security_right_after_where(capsys, tmp_path):
     code, out, err = run_entries(spec_lore(tmp_path, spec=spec_body(entry_md(1))), capsys, "--open")
     assert code == 0, err
     lines, o, _ = fence_span(out, "F1")
-    assert [ln.split(":")[0].strip() for ln in lines[:o]] == ["where", "security"]
+    assert [ln.split(":")[0].strip() for ln in lines[:o]] == [
+        "where", "security", "severity", "category", "security-urgent",
+    ]
 
 
 # --- the reserved security prefixes ---------------------------------------------

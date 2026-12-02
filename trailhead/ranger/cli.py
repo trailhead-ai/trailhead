@@ -9,6 +9,7 @@ import sys
 
 from trailhead.launch_profile import LaunchProfileError, hub_config_path, validate_account
 from trailhead.paths import PathResolutionError
+from trailhead.ranger.forge_identity import ForgeIdentityError, write_forge_identity
 from trailhead.ranger.config import (
     DEFAULT_LAUNCH_ACCOUNT,
     HubConfig,
@@ -42,7 +43,20 @@ def _build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--name", required=True, help="Hub name.")
     start = sub.add_parser("start", help="Start the account's hub through Outpost and attach to it.")
     start.add_argument("--account", help="Account short name (optional when one hub is configured).")
+    identity = sub.add_parser("forge-identity", help="Store the account's forge bot identity.")
+    identity_sub = identity.add_subparsers(dest="identity_command", required=True, parser_class=_Parser)
+    identity_set = identity_sub.add_parser("set", help="Store the bot's login and its token (read from stdin).")
+    identity_set.add_argument("--account", required=True, help="Account short name.")
+    identity_set.add_argument("--login", required=True, help="The bot identity's forge login.")
     return parser
+
+
+def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin) -> int:
+    validate_account(args.account)
+    token = stdin.read().strip()
+    write_forge_identity(args.account, args.login, token, env=env)
+    print(f"stored the forge identity {args.login!r} for account {args.account!r}")
+    return 0
 
 
 def _setup(args: argparse.Namespace, env: dict[str, str]) -> int:
@@ -114,6 +128,7 @@ def main(
     port: int = outpost_client.DAEMON_PORT,
     request_timeout: float = outpost_client.START_TIMEOUT_SECONDS,
     exec_fn=_exec,
+    stdin=None,
 ) -> int:
     try:
         args = _build_parser().parse_args(argv)
@@ -123,9 +138,11 @@ def main(
     try:
         if args.command == "setup":
             return _setup(args, environ)
+        if args.command == "forge-identity":
+            return _forge_identity_set(args, environ, stdin if stdin is not None else sys.stdin)
         if args.command == "start":
             return _start(args, environ, port=port, request_timeout=request_timeout, exec_fn=exec_fn)
-    except (OutpostRefusal, HubConfigError, LaunchProfileError, PathResolutionError) as exc:
+    except (OutpostRefusal, ForgeIdentityError, HubConfigError, LaunchProfileError, PathResolutionError) as exc:
         print(f"ranger: {exc}", file=sys.stderr)
         return 1
     return 2

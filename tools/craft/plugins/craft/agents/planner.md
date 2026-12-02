@@ -396,9 +396,17 @@ against. Order so that:
 - Tasks with unproven unknowns come first
 - Each task produces something testable
 - Later tasks build on validated earlier ones
+- Tasks run in the phase order `skills/plan/SKILL.md`'s step 7 sets
 
 Every task must include a test contract — the behaviors to prove with failing tests before writing
-implementation code.
+implementation code. Its first line is `Extends: <path>::<test>`, naming the existing test the task
+adds to (found by searching the subject's name or entry point), or
+`Extends: none — <why no existing test covers the subject>`.
+
+For a slice parent whose change is too large for one reviewable pull request, follow
+`skills/plan/SKILL.md`'s step 7 (Size the slice) and step 8's narrowed write. Where no cut passes
+the stop-here test, step 7's no-cut stop applies: ask, and write nothing. Never cut the slice on
+your own, and never write a dropped criterion as partial coverage.
 
 ### 8. Write the Plan
 
@@ -431,8 +439,8 @@ flag either in your summary per the Brainstorming Exit Gate above rather than pl
 Fill the parent in: **Goal** (one sentence) · **Delta design** (2-3 sentences) · **Given Axioms**
 (each as a citation) · **Known Unknowns** (checkbox per unknown, each names the child task it
 blocks) · **`## Flow-out`** (completion-ritual checklist, left unticked). Each child task carries
-**Delivers + Test contract + Files** (test contract = behaviors to prove with failing tests before
-implementation).
+**Delivers + Test contract + Files** (test contract = an `Extends:` first line, then the behaviors
+to prove with failing tests before implementation).
 
 If the lore CLI is unavailable, write the parent plan and its task bodies to a `plans/` directory in
 your vault manually, mirroring these shapes:

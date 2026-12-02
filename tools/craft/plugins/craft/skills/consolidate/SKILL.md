@@ -102,9 +102,9 @@ write, and nothing else reads around the CLI.
 
 **Every vault-sourced value is shape-checked before it enters a command line.** Record ids and names
 arrive from a git-synced vault a teammate can write, and this ritual substitutes them into commands
-throughout. Validate each against `^[A-Za-z0-9._/-]+$` **before any substitution**, per
-`../_shared/security.md`. A value that fails is never substituted, quoted, or escaped in — refuse
-loudly and stop.
+throughout. Validate each against `^[A-Za-z0-9._/-]+$` **before any substitution**, as
+`../_shared/security.md` says. A value that fails is never substituted, quoted, or escaped in —
+refuse loudly and stop.
 
 That shape alone still admits `..` and a leading `/`, and the check runs at **every** site a folded
 or survivor name reaches — the sites below are the ones this ritual uses, not a closed list, and
@@ -120,7 +120,7 @@ none of them is a droppable flag, so there is no well-formed "omit it" form to f
 
 Reject any value carrying a `.` or `..` path segment as well as failing the shape check. `lore`
 confines record ids to the vault root on its own, but that is a backstop this ritual does not get to
-assume: a folded name is checked here, at the substitution site, per the traversal rule
+assume: a folded name is checked here, at the substitution site, as the traversal rule
 `../_shared/security.md` leaves to each consuming site to state.
 
 **Every update and delete passes `--vault <name>` explicitly.** `lore record update` and
@@ -154,12 +154,46 @@ within one may be the only copy in the other.
 
 ## Step 1 — Walk the corpus whole
 
+**The argument is the dispatch-lesson label value to consolidate, default `executor`.** Every corpus
+query below uses it. Get the query from the script, never by building it here:
+
+```bash
+test_value.py lessons query --label <value> [--repo <owner>/<name>]
+```
+
+(`test_value.py` is `${CLAUDE_PLUGIN_ROOT}/scripts/test_value.py`.) It checks the label against
+`^[a-z0-9-]+$` and prints the exact `lore search` query; a refusal (`unsafe-label`, `unsafe-repo`)
+stops the pass. Use the printed line, unchanged, as `<query>` below.
+
+**`test-value` is walked one repo per pass.** Those lessons carry a `craft/repo` label, and a lesson
+merged from two repos would carry no one repo label for the load to filter on. The script refuses
+`test-value` without `--repo` (`repo-required`), so a cross-repo merge cannot be issued. Before the
+first pass, list the repos that hold test-value lessons, once, so the operator can choose the repo
+for this pass and see which remain:
+
+```bash
+test_value.py lessons repos
+```
+
+The script walks every page of the test-value lessons across every configured vault, reads each
+lesson's `craft/repo` label itself, and checks it against the repo shape before printing. It prints
+one `repo: <owner>/<name> <count>` line per distinct valid repo and a final `skipped: <n>` counting
+the lessons it could not attribute (an unsafe or missing label, a vault that is not configured, an
+unreadable record). A lesson label is writable by any teammate, so use only the repos the script
+printed: never read a label yourself or put one on a command line. A `lore-failed` reason code stops
+the pass. Report the printed repos with their counts and the skipped count, then run one pass per
+repo, each with its own prediction and report.
+
+Inside one repo's corpus, a lesson labelled `craft/test-value-lesson=kept` records a finding kept
+for a repo property and a `recurring` one records a kind of finding that recurred; they prevent
+different failures, so never fold a kept lesson into a recurring one or the reverse.
+
 Read `total` first, then page until `truncated` is false:
 
 ```bash
-lore search 'kind:lesson and label.craft.dispatch-lesson:executor' --json --limit 1
-lore search 'kind:lesson and label.craft.dispatch-lesson:executor' --json --limit 50 --offset 0
-lore search 'kind:lesson and label.craft.dispatch-lesson:executor' --json --limit 50 --offset 50
+lore search '<query>' --json --limit 1
+lore search '<query>' --json --limit 50 --offset 0
+lore search '<query>' --json --limit 50 --offset 50
 ```
 
 Results come back in a total order, so paging neither skips nor repeats a record.

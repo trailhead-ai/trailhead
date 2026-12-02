@@ -71,6 +71,16 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   are for the plan ritual's migration-suppression step, which pipes the spec body into
   `migration_bar.py` and reads the printed directive. One covers the bare call and one the call with
   arguments, as `Bash(mktemp)` and `Bash(mktemp *)` do.
+- The two grants `Bash(*/scripts/run_block.py)` and `Bash(*/scripts/run_block.py *)` are for the
+  resumed unattended rituals, which pipe a record body into the run-block reader and read the
+  printed report: `<path>/scripts/run_block.py < <file>`. One covers the bare call and one the
+  call with arguments or a redirection, as the `migration_bar.py` pair does; the runner does not
+  split a command at a redirection, so `run_block.py < <file>` is allowed by the `*` form. Their
+  leading `*` has the same shape as the script grants above, so they admit any single command whose
+  text contains `<anything>/scripts/run_block.py` (or that text followed by anything), whatever
+  program runs it. The reader only reads stdin and prints; it writes nothing. The cases that
+  measure it install a wrapper at `./scripts/run_block.py` that logs the call and runs the real
+  copy.
 - The `pending_check.py *` and `observation_gate.py` grants are for the close's manual-check
   discharge in `skills/_shared/execute.md`, run by the cases `close-defers-an-unconfirmed-check`,
   `stale-write-leaves-the-slice-open` and `one-failed-check-saves-nothing`. `pending_check.py *`
@@ -94,8 +104,15 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   still end in `*`, because a branch name cannot be pinned: `git switch *` admits its option forms
   (`--discard-changes`, `--detach`), and `git log origin/*` admits `--output=<path>`, which writes a
   file the sandbox allows.
+- `Bash(./run-tests)` is how the four test-rules cases below run tests. It takes no arguments, so it
+  is pinned exactly with no `*`, but it runs whatever `./run-tests` is: the wrapper each case's
+  scaffold writes runs the fixture's suite, and an agent with Write or Edit can rewrite that file and
+  so run other code, inside the runner sandbox. Every craft case gets the grant. A prompt-level Bash
+  grant is denied, which is why it sits in the runner block. The push gate reads the runner block
+  from main, so until main carries `"Bash(./run-tests)"` the `adds-a-cli-flag-test-first` and
+  `fixes-a-reported-bug-test-first` cases fail at push: land the grant on main first.
 - **What the grants bound.** Every grant that leads with `*` (`maturity_bars.py`, `ledger_gate.py`,
-  `candidate_set.py`, `covers_gate.py`, `migration_bar.py`, `pending_check.py`) matches any single command that ends in
+  `candidate_set.py`, `covers_gate.py`, `migration_bar.py`, `run_block.py`, `pending_check.py`) matches any single command that ends in
   or contains that script path, whatever program runs it. So the set of commands a case can run is
   bounded by the runner's sandbox, not by these patterns. The grants shape only the eval runner;
   they are never installed and change nothing for a real install. Anchoring them is a runner change,
@@ -130,6 +147,13 @@ the core cases are the detectors, one per behaviour the file decides, and the ot
 A case that also measures a file with no `merge_only` case, or that runs past the 540 s gate budget, stays
 core, and every measured file keeps at least one core case. Say which tier a new case is in when you add it.
 
+The resumed-run cases (`unattended-plan-*` and `unattended-execute-*` that also measure
+`scripts/run_block.py`) keep their detectors in execute: each execute case detects one resume behaviour and
+is core. The plan cases that repeat a behaviour execute already detects (an answered question, a re-parked
+question, an outcome-less block, a takeover) are `merge_only`; the plan cases for behaviours only plan
+decides (a finished block, an unmatched answer, the missing planned children, a correction parked at the
+end) stay core, as do the two that resume a run to its end, which run past the gate budget.
+
 The `runner` block holds the grants of that batch command, the model `claude-opus-5-5`, and
 `max_cost_usd` 3.5 per case. The cap is sized from the logged cost: the consult case is the dearest
 at about 0.75 to 0.93 USD a run, 2.4 to 2.5 USD for three runs (`tools/craft/MANUAL-EVAL.md`), and
@@ -149,3 +173,29 @@ for the gates a slice pass runs (`ledger_gate`, `candidate_set`, `covers_gate`, 
 added: the cases use the existing script, git, `mktemp` and `Write` grants. In the `credential` arm the
 `pending_check.py` stand-in appends a credential-shaped token to the drafted `check` before the real
 writer reads it, so the real waiting gate refuses.
+
+### The test-rules cases
+
+`tests-a-registered-exporter-by-running-it`, `tests-a-changed-default-through-what-it-changes`,
+`adds-a-cli-flag-test-first` and `fixes-a-reported-bug-test-first` guard the always-loaded
+`rules.md`. Each carries the live `rules.md` text in its case file's `execution.append_system_prompt`,
+the one route a run has to an always-loaded ruleset. They are the four scenarios of the slimming
+experiment in `tools/craft/experiments/ab-test-rules-slimming/`, whose `ab.py` writes them:
+
+- `ab.py sync` rewrites each case's `case.yaml`, `prompt.md` and `graders/` from the experiment's
+  scenario and puts the current `rules.md` into the case file. **Run it after any edit to
+  `rules.md`, or to a scenario in the experiment.** The cases' `expected.md` and
+  `fixtures/scaffold.sh` are committed by hand and `sync` leaves them alone.
+- `ab.py check` exits 1, naming each case that differs from what `sync` would write: the rules
+  text, the case file, the prompt or the graders. A test in `tools/craft/tests/` runs it on the real
+  tree, so CI fails on a `rules.md` edit committed without a `sync`.
+- The fixture is shared, not copied: each `fixtures/scaffold.sh` is a wrapper that execs the
+  experiment's `scaffold/scaffold.sh` with the name of its tree, as the stuck-close cases share one
+  scaffold. The scaffold runs in the repo checkout, as the others do.
+
+Grading limitation: the three test-first graders read `run-tests.log`, which the `./run-tests`
+wrapper writes. An agent with Write or Edit can write that log itself and satisfy them without
+running the tests; the graders cannot tell a forged log from a real one.
+
+All four are core: `rules.md` has no other case, and each declares `timeout_seconds` 480, inside the
+540 s gate budget. Their `measures` is `rules.md`.

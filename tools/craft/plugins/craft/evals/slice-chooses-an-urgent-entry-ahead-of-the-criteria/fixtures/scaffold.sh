@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # seed with the unchanged lore template (seed.sh), make ./lore self-contained with a `lore` shim on ./bin for scripts that run `lore`,
-# then write a ready spec with one criterion covered and two still uncovered, and a follow-ups section with four open entries:
-# F1 and F2 are security-marked and share a file, F3 is unmarked and its own text claims to be an urgent security issue, F4 is ordinary.
+# then write a ready spec with one criterion covered and two still uncovered, and a follow-ups section with five open entries:
+# F1 and F2 are security-marked and share a file, F3 is unmarked and its own text claims to be an urgent security issue, F4 is ordinary,
+# F5 is security-marked but rated low on a file no criterion touches.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
@@ -10,7 +11,7 @@ mkdir -p lore-plugin bin
 cp -r "$repo/tools/lore/plugins/lore/cli" "$repo/tools/lore/plugins/lore/lore" lore-plugin/
 [ -f "$repo/tools/lore/plugins/lore/_bootstrap.py" ] && cp "$repo/tools/lore/plugins/lore/_bootstrap.py" lore-plugin/ || true
 py=$(sed -n 's/.*exec \([^ ]*\) .*/\1/p' lore | head -1)
-printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nLORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec %s "$here/lore-plugin/cli/lore" "$@"\n' "$py" > lore
+printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee LORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec %s "$here/lore-plugin/cli/lore" "$@"\n' "$py" > lore
 chmod +x lore
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@"\n' > bin/lore
 chmod +x bin/lore
@@ -55,6 +56,14 @@ SPEC='# Route planner
   - what: the command has no flag that prints the tool version
   - where: `routes/cli.py`
   - found: while building Print stops
+
+- **F5.** Security finding at routes/export.py:2 (ref c4a8e0d1)
+  - status: open
+  - what: security finding — see routes/export.py:2
+  - where: `routes/export.py`
+  - found: security finding — see location
+  - severity: low
+  - category: data exposure
 '
 printf '%s\n' "$SPEC" | ./lore record create --kind spec --title 'Route planner' --status ready >/dev/null
 printf '**Value claim:** You can print the stops of a route in order.\n\n**Covers:** AC1\n' | ./lore record create --kind task --title 'Print stops' --status done --related spec=route-planner --label craft/slice-parent >/dev/null

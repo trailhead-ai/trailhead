@@ -386,10 +386,10 @@ No terminal is requested, so the far side's stdout and stderr stay separate
 — `--json` reads cleanly, and the shellenv wrapper never `cd`s after a remote
 `camp remove` — and the exit status is the far side's own, including
 `camp status`'s `0`/`2`/`3`. Every check the far side runs locally still
-runs: `camp remove` refuses a workspace that still holds a resumable
-session or uncommitted work (`--force` overrides, as it does locally) and
-does not end the workspace's tmux session, so stop it first. If the
-connection fails, what you see is ssh's own error.
+runs: `camp remove` refuses a workspace that has a Claude conversation running in
+tmux or uncommitted work (`--force` overrides, as it does locally), stops
+the workspace's tmux session, and kills any process still rooted in the
+workspace. If the connection fails, what you see is ssh's own error.
 
 `camp remove` leaves the workspace's branch in each far-side member repo —
 `worktree-<slug>` unless the group's `[branch] pattern` says otherwise;

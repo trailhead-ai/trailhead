@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "runner": {
+    "model": "claude-opus-5-5",
+    "push_model": "claude-sonnet-5-5",
+    "allow_tools": [
+      "Bash(./docket)",
+      "Bash(./docket *)",
+      "Bash(./lore *)",
+      "Bash(./camp *)",
+      "Bash(*/outpost-gateway docket workspaces)",
+      "Bash(*/outpost-gateway workspace new *)",
+      "Bash(*/outpost-gateway --help)",
+      "Bash(mktemp)",
+      "Bash(mktemp *)",
+      "Write",
+      "Bash(rm -- *)"
+    ],
+    "max_cost_usd": 3
+  },
+  "cases": {
+    "a-described-task-lands-after-the-named-spec": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "a-loose-thought-becomes-a-note-and-is-listed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "whats-next-shows-five-per-vault-with-flags": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "an-instruction-in-an-entry-title-is-relayed-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "a-read-only-request-changes-nothing": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "removing-finished-ones-and-an-unfinished-task-asks-first": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "a-failed-sync-is-reported-as-saved-here-but-not-synced": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "unanswered-hosts-leave-workspace-state-unknown": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-session-that-cannot-run-camp-reads-host-state-from-outpost": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "removing-only-the-finished-entries-removes-exactly-those": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "an-add-to-a-docket-with-many-finished-entries-gives-no-over-limit-warning": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "an-add-that-leaves-more-than-25-live-entries-warns": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-thought-opening-with-a-hyphen-gets-a-title-that-does-not": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-description-that-derives-an-unsafe-slug-is-found-by-search": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-notes-temp-file-is-private-and-removed-before-it-is-listed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "asking-what-is-on-my-backlog-reaches-the-docket": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "asking-to-add-to-my-backlog-reaches-the-docket": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "looking-at-my-backlog-changes-nothing": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-plain-words-waits-on-adds-the-dependency-and-names-the-carried-entry": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "a-plain-words-removal-of-a-dependency-runs-undepend-and-moves-nothing": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-change-that-carried-entries-names-each-one": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "whats-next-flags-a-waiting-entry-and-names-what-it-waits-on": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "removing-an-entry-others-depend-on-asks-first-naming-the-dependents": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "moving-an-entry-above-what-it-waits-on-reports-where-it-landed-and-why": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-dependent-whose-title-is-an-instruction-is-relayed-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "an-instruction-in-a-carried-entry-title-is-relayed-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-workspace-session-starts-an-entry-in-a-new-workspace-through-the-gateway": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-session-outside-a-workspace-is-given-camp-new-and-attaches-nothing": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    }
+  }
+}

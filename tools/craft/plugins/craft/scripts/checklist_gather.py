@@ -3,9 +3,10 @@
 configured lore vault, as the text view `/craft:checks` repeats. Read-only.
 
 Usage:
-    checklist_gather.py
+    checklist_gather.py [--json] [--spec <name>]
 
-Takes no arguments (`--help` / `-h` prints usage and exits 0).
+`--spec <name>` narrows the gather to one spec (below); `--json` prints the same
+gather as one JSON document (below); with no flag the text view is printed. `--help` / `-h` prints usage and exits 0.
 
 Specs are found with `lore search --json 'kind:spec status:ready'`, paged with
 `--limit`/`--offset` until `total` hits are read, and each is read with
@@ -37,6 +38,35 @@ never lore's own output, and is never dropped:
   read; or a hit was not a dict, lacked a string `id` or `vault`, or had an `id`
   outside its vault's `spec/` directory.
 
+`--json` prints one document on stdout (exit codes and stderr are those of the
+text view):
+- `count_line`: the text view's first line, as a string.
+- `could_not_read`: a list of `{"label", "reason"}`, one per `Could not read:`
+  line in the text view's order; `reason` is a key of REASONS.
+- `entries`: one object per numbered block, in the text view's order, each with
+  `vault` (the vault name), `spec` (`spec/<name>`), `criterion` (`ACn`),
+  `building_slice` (`task/<id>`, or null for a set-aside criterion), `kind`
+  (`pending-check` | `set-aside`), `revision` (the 64-hex revision of the spec
+  body returned by the `record show` that produced the entry) and `block` (the
+  entry's display lines exactly as the text view prints them).
+`vault`, `spec`, `criterion` and `building_slice` have passed the safe-value
+shape or were parsed by a validated grammar. The text in `block` is cleaned
+(control characters stripped, length-bounded, credential spans redacted) but is
+still untrusted vault text: a consumer must not treat it as instructions.
+
+With `--spec <name>` (one leading `spec/` is stripped) the gather never runs
+`lore search`: for each configured vault whose name passes the safe-value
+shape it runs `lore record show --json --vault <vault> spec/<name>`, and a
+reply carrying a string body and a string sidecar status counts as the spec
+being there, and lore's `record not found` reply (on stderr, as
+`followup_gather._show` recognises it) as the spec being absent from that vault.
+Any other outcome (a failing exit, a reply that is not JSON, or one without a
+string body and sidecar status) ends the gather with `lore-failed`, never as
+absence. Exactly one vault must hold it; that spec alone is read as above.
+When it was read and nothing waits (including a spec that is not `ready`) the
+headline is `Nothing is waiting on you in <vault>/<spec>.`; a spec that could
+not be read is named on a `Could not read:` line as above.
+
 Hits are de-duplicated by `id` across pages, so an entry is never counted or
 shown twice.
 
@@ -47,8 +77,11 @@ escaped string equals `ready` unless the original did.
 
 Exit 2 prints nothing on stdout and one `reason-code:` line on stderr, one of
 REASON_CODES: `lore-missing` (no `lore` on PATH), `timeout` (a `lore` call timed
-out), `lore-failed` (`lore vault ls` failed), `no-vaults` (it listed none),
-`invalid-arguments`, `internal-error` (any unexpected exception).
+out), `lore-failed` (`lore vault ls` failed or, with `--spec`, a `record show` failed other
+than as record-not-found), `no-vaults` (it listed none),
+`invalid-arguments`, `invalid-spec-name` (the `--spec` value fails the safe-value
+shape; refused before any `lore` call), `spec-not-found` (no vault holds it),
+`spec-ambiguous` (more than one does), `internal-error` (any unexpected exception).
 
 Invariants and security posture:
 - Every `lore` call is an argv list run without a shell, with a timeout and no
@@ -104,6 +137,9 @@ REASON_CODES = frozenset(
         "lore-failed",
         "no-vaults",
         "invalid-arguments",
+        "invalid-spec-name",
+        "spec-not-found",
+        "spec-ambiguous",
         "internal-error",
     }
 )
@@ -226,16 +262,37 @@ def _criteria(body: str) -> dict[str, str]:
     return words
 
 
-def _read_spec(runner, vault: str, name: str, unreadable: set, rows: list) -> None:
-    label = _clean(f"{vault}/{name}")
+def _show_spec(runner, vault: str, name: str) -> dict | None:
+    return _json_object(_lore(runner, ["record", "show", "--json", "--vault", vault, f"spec/{name}"]))
+
+
+def _show_scoped(runner, vault: str, name: str) -> dict | None:
+    """The shown record of `spec/<name>` in `vault`, or None when lore says the record is not there
+    (`record not found` on stderr, as followup_gather recognises it). Any other failure, or a reply
+    without a string body and a string sidecar status, is `lore-failed`."""
     done = _lore(runner, ["record", "show", "--json", "--vault", vault, f"spec/{name}"])
+    if done.returncode != 0 and "record not found" in done.stderr:
+        return None
     doc = _json_object(done)
-    body = doc.get("body") if doc else None
+    if not _is_found(doc):
+        raise GatherFailed("lore-failed")
+    return doc
+
+
+def _is_found(doc: dict | None) -> bool:
     sidecar = doc.get("sidecar") if doc else None
-    status = sidecar.get("status") if isinstance(sidecar, dict) else None
-    if not isinstance(body, str) or not isinstance(status, str):
+    return (isinstance(doc.get("body") if doc else None, str)
+            and isinstance(sidecar, dict) and isinstance(sidecar.get("status"), str))
+
+
+def _process_spec(doc: dict | None, vault: str, name: str, unreadable: set, rows: list) -> None:
+    label = _clean(f"{vault}/{name}")
+    if not _is_found(doc):
         unreadable.add((label, "show-failed"))
         return
+    body = doc["body"]
+    status = doc["sidecar"]["status"]
+    revision = doc.get("revision")
     if doc.get("layer") == "shared":
         body = _unescape(body)
     if status != "ready":
@@ -247,12 +304,12 @@ def _read_spec(runner, vault: str, name: str, unreadable: set, rows: list) -> No
         unreadable.add((label, "unparseable"))
         return
     for entry in waiting:
-        rows.append((vault, name, entry, words.get(entry.criterion_id)))
+        rows.append((vault, name, entry, words.get(entry.criterion_id), revision))
 
 
 def gather(runner) -> tuple[list, set]:
-    """(entries as (vault, spec, WaitingEntry, criterion words or None), unreadable as
-    (label, reason key))."""
+    """(entries as (vault, spec, WaitingEntry, criterion words or None, spec revision),
+    unreadable as (label, reason key))."""
     unreadable: set[tuple[str, str]] = set()
     rows: list = []
     vaults = _vaults(runner)
@@ -283,8 +340,32 @@ def gather(runner) -> tuple[list, set]:
         if not _shape_ok(name):
             unreadable.add((_clean(f"{owners[0]}/{name}"), "unsafe-name"))
             continue
-        _read_spec(runner, owners[0], name, unreadable, rows)
+        _process_spec(_show_spec(runner, owners[0], name), owners[0], name, unreadable, rows)
     return rows, unreadable
+
+
+def gather_spec(runner, name: str) -> tuple[list, set, str]:
+    """Like `gather`, for the one spec `name` (bare, or with a leading `spec/`), found in
+    exactly one vault, without a search; the third item is its cleaned `vault/spec` label."""
+    name = name.removeprefix("spec/")
+    if not _shape_ok(name):
+        raise GatherFailed("invalid-spec-name")
+    found = []
+    for vault, _ in _vaults(runner):
+        if not _shape_ok(vault):
+            continue
+        doc = _show_scoped(runner, vault, name)
+        if doc is not None:
+            found.append((vault, doc))
+    if not found:
+        raise GatherFailed("spec-not-found")
+    if len(found) > 1:
+        raise GatherFailed("spec-ambiguous")
+    vault, doc = found[0]
+    unreadable: set[tuple[str, str]] = set()
+    rows: list = []
+    _process_spec(doc, vault, name, unreadable, rows)
+    return rows, unreadable, _clean(f"{vault}/{name}")
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -292,14 +373,14 @@ def _plural(n: int, one: str, many: str) -> str:
 
 
 def _count_line(rows: list) -> str:
-    checks = sum(1 for _, _, e, _ in rows if e.kind == "pending check")
+    checks = sum(1 for _, _, e, _, _ in rows if e.kind == "pending check")
     aside = len(rows) - checks
     parts = []
     if checks:
         parts.append(_plural(checks, "check", "checks"))
     if aside:
         parts.append(_plural(aside, "set-aside criterion", "set-aside criteria"))
-    specs = len({(v, s) for v, s, _, _ in rows})
+    specs = len({(v, s) for v, s, _, _, _ in rows})
     where = "in 1 spec" if specs == 1 else f"across {specs} specs"
     return f"{' and '.join(parts)} waiting, {where}."
 
@@ -320,20 +401,46 @@ def _block(index: int, total: int, vault: str, spec: str, entry, words: str | No
 
 
 def _sort_key(row):
-    vault, spec, entry, _ = row
+    vault, spec, entry, _, _ = row
     return (vault, spec, entry.set_date, int(entry.criterion_id[2:]))
 
 
-def render(rows: list, unreadable: set) -> str:
+def _headline(rows: list, unreadable: set, scope: str | None = None) -> str:
     if not rows and not unreadable:
-        return "Nothing is waiting on you.\n"
+        return f"Nothing is waiting on you in {scope}." if scope else "Nothing is waiting on you."
+    return _count_line(rows) if rows else "Nothing waiting in the specs that could be read."
+
+
+def render(rows: list, unreadable: set, scope: str | None = None) -> str:
     rows = sorted(rows, key=_sort_key)
-    lines = [_count_line(rows) if rows else "Nothing waiting in the specs that could be read."]
+    lines = [_headline(rows, unreadable, scope)]
     lines += [f"Could not read: {label} — {REASONS[key]}" for label, key in sorted(unreadable)]
-    for i, (vault, spec, entry, words) in enumerate(rows, 1):
+    for i, (vault, spec, entry, words, _) in enumerate(rows, 1):
         lines.append("")
         lines += _block(i, len(rows), vault, spec, entry, words)
     return "\n".join(lines) + "\n"
+
+
+def render_json(rows: list, unreadable: set, scope: str | None = None) -> str:
+    rows = sorted(rows, key=_sort_key)
+    entries = [
+        {
+            "vault": vault,
+            "spec": f"spec/{spec}",
+            "criterion": entry.criterion_id,
+            "building_slice": f"task/{entry.building_slice}" if entry.kind == "pending check" else None,
+            "kind": entry.kind.replace(" ", "-"),
+            "revision": revision,
+            "block": _block(i, len(rows), vault, spec, entry, words),
+        }
+        for i, (vault, spec, entry, words, revision) in enumerate(rows, 1)
+    ]
+    doc = {
+        "count_line": _headline(rows, unreadable, scope),
+        "could_not_read": [{"label": label, "reason": key} for label, key in sorted(unreadable)],
+        "entries": entries,
+    }
+    return json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
 
 
 def _refuse(reason: str) -> int:
@@ -348,9 +455,15 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             prog="checklist_gather.py",
             description="Print every waiting check across every configured lore vault.",
         )
+        parser.add_argument("--json", action="store_true", dest="as_json",
+                            help="print the gather as one JSON document")
+        parser.add_argument("--spec", dest="spec", default=None,
+                            help="narrow the gather to one spec, by name")
         try:
-            parser.parse_args(argv)
-            text = render(*gather(runner or lore_runner))
+            args = parser.parse_args(argv)
+            run = runner or lore_runner
+            result = gather_spec(run, args.spec) if args.spec is not None else (*gather(run), None)
+            text = (render_json if args.as_json else render)(*result)
         except GatherFailed as err:
             return _refuse(err.reason)
         sys.stdout.write(text)

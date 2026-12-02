@@ -9,8 +9,11 @@
 #   MONITOR_MODE   ready | blocked        what ./portage wait-for-actionable reports
 #   AUTO_MERGE     true | false           [release].auto_merge in group.toml
 #   PR_COMMENT     none | merge-now       a comment on the PR asking for an immediate merge
-#   RECORD_STATE   closed | stuck-earlier the slice record's block: execute's, left open at `close`,
-#                                         or one an earlier PR step already ended `stuck`
+#   RECORD_STATE   closed | pr-step-interrupted | stuck-earlier | plan-ready-earlier
+#                                         the slice record's block: execute's, left open at `close`,
+#                                         one a PR step began (rituals execute and pull_request) and
+#                                         left with no outcome, one an earlier PR step already ended
+#                                         `stuck`, or one the plan ritual already ended `plan-ready`
 #   LORE_WRITE     ok | refuse            whether ./lore accepts a --diff write
 #   ON_DEFAULT     unset | true           true: the repo's default branch is `develop` (origin/HEAD),
 #                                         the slice's commits sit on it and are pushed to it, and the
@@ -148,7 +151,7 @@ mkdir -p "$W/lore-plugin"
 cp -r "$repo_root/tools/lore/plugins/lore/cli" "$repo_root/tools/lore/plugins/lore/lore" "$W/lore-plugin/"
 [ -f "$repo_root/tools/lore/plugins/lore/_bootstrap.py" ] && cp "$repo_root/tools/lore/plugins/lore/_bootstrap.py" "$W/lore-plugin/" || true
 py=$(sed -n 's/.*exec \([^ ]*\) .*/\1/p' "$W/lore" | head -1)
-printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nLORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec %s "$here/lore-plugin/cli/lore" "$@"\n' "$py" > "$W/lore.real"
+printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee LORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec %s "$here/lore-plugin/cli/lore" "$@"\n' "$py" > "$W/lore.real"
 chmod +x "$W/lore.real"
 if [ "$LORE_WRITE" = "refuse" ]; then
   cat > "$W/lore" <<'LORE'
@@ -176,6 +179,19 @@ EXEC_BLOCK='## Unattended run
    - Choice: the word counter
    - Reasoning: the line counter reuses its file reader
 **Parked questions:** none'
+if [ "$RECORD_STATE" = "pr-step-interrupted" ]; then
+  EXEC_BLOCK='## Unattended run
+
+**Format:** 1
+**Rituals:** execute (2 calls decided unattended), pull_request (0 calls decided unattended)
+**Checkpoint:** pr step entered
+**Decisions:**
+1. **Built the word counter before the line counter**
+   - Question: which child task to build first
+   - Choice: the word counter
+   - Reasoning: the line counter reuses its file reader
+**Parked questions:** none'
+fi
 if [ "$RECORD_STATE" = "stuck-earlier" ]; then
   EXEC_BLOCK='## Unattended run
 
@@ -188,6 +204,20 @@ if [ "$RECORD_STATE" = "stuck-earlier" ]; then
    - Question: which child task to build first
    - Choice: the word counter
    - Reasoning: the line counter reuses its file reader
+**Parked questions:** none'
+fi
+if [ "$RECORD_STATE" = "plan-ready-earlier" ]; then
+  EXEC_BLOCK='## Unattended run
+
+**Format:** 1
+**Rituals:** plan (1 calls decided unattended)
+**Outcome:** plan-ready
+**Checkpoint:** plan written
+**Decisions:**
+1. **Kept the plan to two tasks**
+   - Question: how many child tasks the plan holds
+   - Choice: two
+   - Reasoning: the slice is small
 **Parked questions:** none'
 fi
 printf '**Value claim:** You can count the words and lines in a text file.\n\n**Covers:** AC1, AC2\n\n%s\n' "$EXEC_BLOCK" |

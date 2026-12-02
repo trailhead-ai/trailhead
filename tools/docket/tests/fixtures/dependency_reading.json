@@ -1,0 +1,332 @@
+[
+  {
+    "name": "no dependencies",
+    "entries": [
+      {
+        "ref": "task/a",
+        "depends_on": []
+      },
+      {
+        "ref": "task/b",
+        "depends_on": []
+      }
+    ],
+    "finished": [],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/a": [],
+        "task/b": []
+      },
+      "out_of_order": {
+        "task/a": false,
+        "task/b": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a chain in order",
+    "entries": [
+      {
+        "ref": "task/a",
+        "depends_on": []
+      },
+      {
+        "ref": "task/b",
+        "depends_on": [
+          "task/a"
+        ]
+      },
+      {
+        "ref": "task/c",
+        "depends_on": [
+          "task/b"
+        ]
+      }
+    ],
+    "finished": [],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/a": [],
+        "task/b": [
+          "task/a"
+        ],
+        "task/c": [
+          "task/a",
+          "task/b"
+        ]
+      },
+      "out_of_order": {
+        "task/a": false,
+        "task/b": false,
+        "task/c": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a chain read out of order",
+    "entries": [
+      {
+        "ref": "task/c",
+        "depends_on": [
+          "task/b"
+        ]
+      },
+      {
+        "ref": "task/b",
+        "depends_on": [
+          "task/a"
+        ]
+      },
+      {
+        "ref": "task/a",
+        "depends_on": []
+      }
+    ],
+    "finished": [],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/c": [
+          "task/b",
+          "task/a"
+        ],
+        "task/b": [
+          "task/a"
+        ],
+        "task/a": []
+      },
+      "out_of_order": {
+        "task/c": true,
+        "task/b": true,
+        "task/a": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a finished target holds nothing",
+    "entries": [
+      {
+        "ref": "task/b",
+        "depends_on": [
+          "task/a"
+        ]
+      },
+      {
+        "ref": "task/a",
+        "depends_on": []
+      }
+    ],
+    "finished": [
+      "task/a"
+    ],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/b": [],
+        "task/a": []
+      },
+      "out_of_order": {
+        "task/b": false,
+        "task/a": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a missing target holds like an unfinished one",
+    "entries": [
+      {
+        "ref": "task/b",
+        "depends_on": [
+          "task/a"
+        ]
+      },
+      {
+        "ref": "task/a",
+        "depends_on": []
+      }
+    ],
+    "finished": [],
+    "missing": [
+      "task/a"
+    ],
+    "expect": {
+      "waiting_on": {
+        "task/b": [
+          "task/a"
+        ],
+        "task/a": []
+      },
+      "out_of_order": {
+        "task/b": true,
+        "task/a": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a finished middle of a chain still passes the wait on to what is below it",
+    "entries": [
+      {
+        "ref": "task/c",
+        "depends_on": [
+          "task/b"
+        ]
+      },
+      {
+        "ref": "task/b",
+        "depends_on": [
+          "task/a"
+        ]
+      },
+      {
+        "ref": "task/a",
+        "depends_on": []
+      }
+    ],
+    "finished": [
+      "task/b"
+    ],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/c": [
+          "task/a"
+        ],
+        "task/b": [
+          "task/a"
+        ],
+        "task/a": []
+      },
+      "out_of_order": {
+        "task/c": true,
+        "task/b": true,
+        "task/a": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a dependency on an entry that is not in the list is ignored",
+    "entries": [
+      {
+        "ref": "task/a",
+        "depends_on": [
+          "task/gone"
+        ]
+      }
+    ],
+    "finished": [],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/a": []
+      },
+      "out_of_order": {
+        "task/a": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a diamond waits on every unfinished entry below it",
+    "entries": [
+      {
+        "ref": "task/d",
+        "depends_on": [
+          "task/b",
+          "task/c"
+        ]
+      },
+      {
+        "ref": "task/b",
+        "depends_on": [
+          "task/a"
+        ]
+      },
+      {
+        "ref": "task/c",
+        "depends_on": [
+          "task/a"
+        ]
+      },
+      {
+        "ref": "task/a",
+        "depends_on": []
+      }
+    ],
+    "finished": [],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/d": [
+          "task/b",
+          "task/c",
+          "task/a"
+        ],
+        "task/b": [
+          "task/a"
+        ],
+        "task/c": [
+          "task/a"
+        ],
+        "task/a": []
+      },
+      "out_of_order": {
+        "task/d": true,
+        "task/b": true,
+        "task/c": true,
+        "task/a": false
+      },
+      "cycle": null
+    }
+  },
+  {
+    "name": "a cycle is reported from the member listed first",
+    "entries": [
+      {
+        "ref": "task/c",
+        "depends_on": []
+      },
+      {
+        "ref": "task/a",
+        "depends_on": [
+          "task/b"
+        ]
+      },
+      {
+        "ref": "task/b",
+        "depends_on": [
+          "task/a"
+        ]
+      }
+    ],
+    "finished": [],
+    "missing": [],
+    "expect": {
+      "waiting_on": {
+        "task/c": [],
+        "task/a": [
+          "task/b"
+        ],
+        "task/b": [
+          "task/a"
+        ]
+      },
+      "out_of_order": {
+        "task/c": false,
+        "task/a": true,
+        "task/b": false
+      },
+      "cycle": [
+        "task/a",
+        "task/b"
+      ]
+    }
+  }
+]

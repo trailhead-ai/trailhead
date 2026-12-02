@@ -122,7 +122,7 @@ def _merge_only(corpus: Path) -> set[str]:
 
 def _selected(repo: Path, capsys, *tier: str) -> tuple[str, list[str]]:
     capsys.readouterr()
-    dispatch.main(["eval-gate", "plan", "--repo", str(repo), "--base", "main", *tier])
+    dispatch.main(["eval-gate", "plan", "--repo", str(repo), "--opt-in", "--base", "main", *tier])
     out = capsys.readouterr().out
     status = next(ln for ln in out.splitlines() if ln.startswith("status: "))[len("status: "):]
     cases = sorted(
@@ -181,7 +181,14 @@ class TestRealEdit:
     def test_editing_prose_no_case_names_selects_nothing(self, throwaway, capsys):
         repo, rel, corpus = throwaway
         measured = _measured_by_expected(corpus)
-        unnamed = next(f for f in _prose_files(_plugin_root(corpus)) if f not in measured)
+        unnamed = next((f for f in _prose_files(_plugin_root(corpus)) if f not in measured), None)
+        if unnamed is None:
+            unnamed = "skills/unnamed-by-any-case/SKILL.md"
+            _git(repo, "checkout", "-q", "main")
+            (repo / rel / unnamed).parent.mkdir(parents=True)
+            (repo / rel / unnamed).write_text("# Named by no case\n")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "a prose file no case names")
         _edit(repo, f"{rel.as_posix()}/{unnamed}")
         status, got = _selected(repo, capsys)
         assert (status, got) == ("no-cases-mapped", [])
@@ -337,23 +344,103 @@ class TestMergeOnlyFitsTheGateBudget:
         assert case not in _over_budget_merge_only(evals)
 
 
+CRAFT_CORPUS = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
+
+
+def _committed_craft_repo(repo: Path) -> tuple[Path, Path]:
+    """`repo` as a git repo whose one commit on `main` holds the real craft plugin tree at its real
+    relative path; returns the repo and that path."""
+    root = _plugin_root(CRAFT_CORPUS)
+    rel = root.relative_to(REPO_ROOT)
+    shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
+    _git(repo, "init", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "base")
+    return repo, rel
+
+
+EXTRACT_STEP = "evals/_lib/extract_step.sh"
+CANDIDATE_SET = "scripts/candidate_set.py"
+SLICE_MEASURES = {"skills/_shared/slice.md", "skills/slice/SKILL.md", EXTRACT_STEP, CANDIDATE_SET}
+# (case, merge_only, measured prose): what a shortened case keeps from its long form. None carries a
+# needs_merge_model mark.
+SHORTENED_CASES = [
+    ("slice-takes-all-four-operations-on-one-surface-as-one-slice", False, SLICE_MEASURES),
+    *((case, True, SLICE_MEASURES) for case in (
+        "slice-takes-an-all-reads-surface-as-one-ordinary-slice",
+        "slice-takes-one-of-two-fresh-surfaces",
+        "slice-takes-the-other-surface-after-one-has-shipped",
+        "slice-takes-the-surface-whose-earliest-phase-comes-first",
+        "slice-takes-a-ui-and-the-api-it-needs-as-one-surface",
+        "slice-still-splits-two-independently-usable-entry-points-to-one-entity",
+        "slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface",
+        "slice-leaves-polish-out-of-the-core-slice",
+        "slice-states-a-polish-slice-as-a-recommendation-with-its-reason",
+        "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates",
+        "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create",
+        "slice-treats-a-set-aside-create-criterion-as-creation",
+        "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first",
+        "slice-ignores-a-criterion-that-argues-for-its-own-slice",
+    )),
+    (
+        "plan-orders-tasks-by-phase-and-records-a-reviewability-claim",
+        False,
+        {
+            "skills/plan/SKILL.md",
+            "skills/_shared/slice.md",
+            "templates/plan.md",
+            "agents/planner.md",
+            EXTRACT_STEP,
+            "scripts/migration_bar.py",
+        },
+    ),
+]
+
+
 class TestRealCoreSelection:
     def test_craft_execute_md_on_push_selects_exactly_its_non_merge_only_cases(self, tmp_path_factory, capsys):
-        corpus = next(c for c in CORPORA if c.parent.parent.parent.name == "craft")
-        root = _plugin_root(corpus)
-        rel = root.relative_to(REPO_ROOT)
         prose = "skills/_shared/execute.md"
-        mapping = _mapping(corpus)
+        mapping = _mapping(CRAFT_CORPUS)
         measuring = {n for n, c in mapping.cases.items() if prose in c.measures}
         core = {n for n in measuring if not mapping.cases[n].merge_only}
         assert core and core < measuring, "execute.md must have both core and merge-only cases"
-        repo = tmp_path_factory.mktemp("craft-real")
-        shutil.copytree(root, repo / rel, ignore=shutil.ignore_patterns("__pycache__", "results"))
-        _git(repo, "init", "-b", "main")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-m", "base")
+        repo, rel = _committed_craft_repo(tmp_path_factory.mktemp("craft-real"))
         _edit(repo, f"{rel.as_posix()}/{prose}")
         status, got = _selected(repo, capsys)
         assert (status, got) == ("cases-selected", sorted(f"{rel.as_posix()}:{c}" for c in core))
         _, merged = _selected(repo, capsys, "--tier", "merge")
         assert merged == sorted(f"{rel.as_posix()}:{c}" for c in measuring)
+
+    @pytest.mark.parametrize("prose", [
+        "skills/slice/SKILL.md",
+        "skills/plan/SKILL.md",
+        "templates/plan.md",
+        "agents/planner.md",
+    ])
+    def test_the_whole_ritual_case_runs_at_merge_and_not_at_push_when_an_edit_touches_its_procedure(
+        self, prose, tmp_path_factory, capsys
+    ):
+        repo, rel = _committed_craft_repo(tmp_path_factory.mktemp("craft-whole-ritual"))
+        want = f"{rel.as_posix()}:unattended-slice-then-plan-ends-plan-ready"
+        _edit(repo, f"{rel.as_posix()}/{prose}")
+        _, on_push = _selected(repo, capsys)
+        assert want not in on_push
+        _, on_merge = _selected(repo, capsys, "--tier", "merge")
+        assert want in on_merge
+
+    @pytest.mark.parametrize(("case", "merge_only", "measures"), SHORTENED_CASES)
+    def test_a_shortened_case_keeps_its_marks_and_is_selected_by_an_edit_to_each_file_it_measures(
+        self, case, merge_only, measures, tmp_path_factory, capsys
+    ):
+        entry = _mapping(CRAFT_CORPUS).cases[case]
+        assert entry.merge_only is merge_only
+        assert entry.needs_merge_model is None
+        assert set(entry.measures) == measures
+        repo, rel = _committed_craft_repo(tmp_path_factory.mktemp("craft-shortened"))
+        want = f"{rel.as_posix()}:{case}"
+        for prose in entry.measures:
+            _edit(repo, f"{rel.as_posix()}/{prose}")
+            _, on_push = _selected(repo, capsys)
+            assert (want in on_push) is (not merge_only), prose
+            _, on_merge = _selected(repo, capsys, "--tier", "merge")
+            assert want in on_merge, prose

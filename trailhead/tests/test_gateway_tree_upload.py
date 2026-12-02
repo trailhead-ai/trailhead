@@ -11,6 +11,7 @@ import hashlib
 import io
 import os
 import pwd
+import struct
 import subprocess
 import sys
 import tarfile
@@ -29,6 +30,23 @@ def git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+def _set_sha256_ctime_seconds(index: Path, seconds: int) -> None:
+    """Rewrite every entry's ctime seconds in a SHA-256 index (32-byte hashes, no checksum to redo).
+
+    A reader that assumes 20-byte hashes lands its next entry's mode on those bytes, so the
+    value decides what the misread sees: 0x4000 reads as a directory mode.
+    """
+    data = bytearray(index.read_bytes())
+    pos = 12
+    for _ in range(struct.unpack(">I", data[8:12])[0]):
+        data[pos : pos + 4] = struct.pack(">I", seconds)
+        flags = struct.unpack(">H", data[pos + 72 : pos + 74])[0]
+        name_at = pos + 74 + (2 if flags & 0x4000 else 0)
+        nul = data.index(b"\0", name_at)
+        pos += (nul - pos + 8) & ~7
+    index.write_bytes(bytes(data))
 
 
 def make_repo(root: Path, *init: str) -> Path:
@@ -298,7 +316,55 @@ class TestTheRepositoryConfigIsNotRead:
         assert "OPERATOR-SECRET" not in contents(tar)
 
 
+def _index_with_one_entry(
+    on_disk_name: bytes, flags_length: int, *, version: int = 3, skip_worktree: bool = True
+) -> bytes:
+    """An index of one entry whose flags give *flags_length* as its name length.
+
+    Git takes an entry's name length from its flags and frames the entry by it; the name
+    bytes written are *on_disk_name*, NUL-terminated, so the two readings can be made to
+    differ. Skip-worktree needs the extended flags, so only versions 3 and 4 carry it.
+    """
+    extended = skip_worktree and version >= 3
+    entry = struct.pack(">10I", 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + bytes(20)
+    entry += struct.pack(">H", (0x4000 if extended else 0) | flags_length)
+    entry += struct.pack(">H", 0x4000) if extended else b""
+    if version == 4:
+        entry += b"\0" + on_disk_name + b"\0"
+    else:
+        entry += on_disk_name
+        entry += bytes((len(entry) + 8 & ~7) - len(entry))
+    body = b"DIRC" + struct.pack(">II", version, 1) + entry
+    return body + hashlib.sha1(body).digest()
+
+
 class TestTheIndexIsReadAsData:
+    @pytest.mark.parametrize("version", [2, 3, 4])
+    @pytest.mark.parametrize(
+        "on_disk_name, flags_length",
+        [(b"sub/.gitignore.x", 14), (b"sub/.gitignore", 16)],
+        ids=["flags-shorter-than-the-name", "flags-longer-than-the-name"],
+    )
+    def test_an_entry_whose_flags_length_is_not_its_name_length_is_refused(
+        self, repo, home, on_disk_name, flags_length, version
+    ):
+        index = _index_with_one_entry(on_disk_name, flags_length, version=version)
+        (repo / ".git" / "index").write_bytes(index)
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
+    @pytest.mark.parametrize("version", [3, 4])
+    def test_a_name_too_long_for_its_flags_is_read_to_its_nul(self, repo, home, version):
+        name = b"long/" + b"n" * 4091
+        index = _index_with_one_entry(name, 0xFFF, version=version, skip_worktree=False)
+        (repo / ".git" / "index").write_bytes(index)
+        assert set(tar_of(repo, home).getnames()) == {".github/workflows/ci.yml", "plain.txt"}
+
+    def test_an_entry_whose_flags_length_is_its_name_length_is_read(self, repo, home):
+        (repo / ".git" / "index").write_bytes(_index_with_one_entry(b"sub/.gitignore", 14))
+        with pytest.raises(tree_upload.TreeError, match="skip-worktree"):
+            tar_of(repo, home)
+
     def test_a_tracked_file_the_ignore_rules_match_is_still_uploaded(self, repo, home):
         (repo / ".gitignore").write_text("*.log\n")
         (repo / "kept.log").write_text("tracked\n")
@@ -350,6 +416,35 @@ class TestTheIndexIsReadAsData:
         with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
             tar_of(repo, home)
 
+    def test_a_sparse_sha256_repository_with_skip_hash_is_refused_as_unreadable(self, tmp_path, hermetic_git_env, home):
+        repo = make_repo(tmp_path / "sha256", "--object-format=sha256")
+        git(repo, "config", "index.skipHash", "true")
+        (repo / "sub").mkdir()
+        (repo / "sub" / "f.txt").write_text("f\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "sub")
+        git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", ".github")
+        _set_sha256_ctime_seconds(repo / ".git" / "index", 0x4000)
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
+    def test_a_sha1_repository_with_skip_hash_uploads_its_files(self, tmp_path, hermetic_git_env, home):
+        repo = tmp_path / "skiphash"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        git(repo, "config", "index.skipHash", "true")
+        (repo / "a.txt").write_text("a\n")
+        git(repo, "add", ".")
+        assert set(tar_of(repo, home).getnames()) == {"a.txt"}
+
+    def test_an_index_whose_checksum_does_not_match_is_refused(self, repo, home):
+        index = repo / ".git" / "index"
+        data = bytearray(index.read_bytes())
+        data[-1] ^= 0xFF
+        index.write_bytes(bytes(data))
+        with pytest.raises(tree_upload.TreeError, match="index is not one this command can read"):
+            tar_of(repo, home)
+
     def test_a_repository_with_no_index_yet_uploads_its_files(self, tmp_path, hermetic_git_env, home):
         repo = tmp_path / "fresh"
         repo.mkdir()
@@ -386,6 +481,18 @@ class TestTheGitDirIsFoundInTheTree:
         alias = tmp_path / "alias"
         alias.symlink_to(repo)
         assert set(tar_of(alias, home).getnames()) == EXPECTED
+
+    def test_the_opened_top_level_reports_its_real_path_from_a_subfolder(self, repo, home):
+        (repo / "sub").mkdir()
+        with opened(repo / "sub", home) as tree:
+            assert tree.path() == repo.resolve()
+
+    def test_the_opened_top_level_reports_the_real_path_behind_a_symlink(self, repo, tmp_path, home):
+        alias = tmp_path / "alias"
+        alias.symlink_to(repo)
+        with opened(alias, home) as tree:
+            assert tree.path() == repo.resolve()
+            assert tree.path() != alias
 
     def test_a_folder_in_no_repository_is_refused(self, tmp_path, hermetic_git_env, home):
         plain = tmp_path / "plain"
@@ -426,7 +533,23 @@ class TestTheTopLevelIsResolvedOnce:
         assert tree_upload.workflow_defining(top, "build") == ".github/workflows/ci.yml"
 
 
+def test_the_scratch_git_reads_the_index_unthreaded(tmp_path):  # inert-gate: allow config seam, nothing varies it
+    config = tmp_path / "config"
+    config.write_text(tree_upload._SCRATCH_CONFIG)
+    assert git(tmp_path, "config", "--file", str(config), "--get", "index.threads") == "1"
+
+
 class TestListedPathsStayInTheTree:
+    @pytest.mark.parametrize("path", [".git/config", ".Git/config", "sub/.git/config"])
+    def test_a_listed_path_inside_a_git_folder_refuses_the_upload(self, repo, home, path):
+        with open(repo / ".git" / "config", "a") as config:
+            config.write("# SESSION-GIT-CONFIG\n")
+        forge_index_entry(repo, path)
+        out = io.BytesIO()
+        with pytest.raises(tree_upload.TreeError, match="not a plain path"):
+            tree_upload.write_tar(opened(repo, home), out)
+        assert b"SESSION-GIT-CONFIG" not in out.getvalue()
+
     @pytest.mark.parametrize(
         "path", ["../operator-home/key", "/operator-home/key", "sub//key", "./plain.txt", "sub/../plain.txt"]
     )

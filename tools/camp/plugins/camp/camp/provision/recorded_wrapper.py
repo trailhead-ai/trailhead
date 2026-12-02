@@ -24,6 +24,13 @@ record:
   rebuild it, as they always have, and the workspace never had a wrapper.
 - no sidecar and no manifest: a creation. The wrapper is the environment's, if any.
 
+The record is written only when it is absent or holds a different wrapper: a run
+that finds it already holding the wrapper it would record writes nothing under the
+worktrees root, so a sandboxed session that may write only its group's `.locks`
+folder can re-run camp on its own workspace. It is never rewritten from the
+manifest or the environment, and it does not move into `.locks`, which every
+session can write.
+
 `recorded_wrapper` answers the same question for a caller that only runs steps, and
 `restore_manifest_wrapper` rewrites a manifest that disagrees with its sidecar.
 """
@@ -130,11 +137,31 @@ def restore_manifest_wrapper(mpath: Path) -> None:
 
 
 def record_sidecar(mpath: Path, wrapper: Any) -> None:
-    """Write *wrapper* beside the workspace dir; a workspace with no wrapper gets no sidecar."""
-    if wrapper is not None:
-        write_central_manifest(sidecar_path(mpath), {_SIDECAR_KEY: wrapper})
+    """Write *wrapper* beside the workspace dir; a workspace with no wrapper gets no sidecar.
+
+    The record is written only when it is absent or holds a different wrapper. A
+    record that already holds *wrapper* is left untouched, so a re-run writes nothing
+    under the worktrees root.
+    """
+    if wrapper is None:
+        return
+    try:
+        present, current = _read_sidecar(mpath)
+    except ManifestError:
+        present, current = False, None
+    if present and current == wrapper:
+        return
+    write_central_manifest(sidecar_path(mpath), {_SIDECAR_KEY: wrapper})
 
 
 def reap_sidecar(mpath: Path) -> None:
-    """Remove the sidecar of a workspace that no longer exists."""
-    sidecar_path(mpath).unlink(missing_ok=True)
+    """Remove the sidecar of a workspace that no longer exists.
+
+    It runs after the teardown has already succeeded, so it never raises over a
+    sidecar path it cannot unlink: a directory there is left in place (Linux
+    refuses the unlink with EISDIR, macOS with EPERM).
+    """
+    try:
+        sidecar_path(mpath).unlink(missing_ok=True)
+    except (IsADirectoryError, PermissionError):
+        pass

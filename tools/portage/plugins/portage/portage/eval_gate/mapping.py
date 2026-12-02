@@ -4,14 +4,15 @@ Shape::
 
     {"schema_version": 1,
      "runner": {"model": str, "allow_tools": [str, ...], "max_cost_usd": number,
-                "push_model": str (optional)},
+                "push_model": str (optional), "build_session_runs": int (optional)},
      "cases": {"<case>": {"measures": ["<plugin-relative path>", ...],
                           "entry": "<plugin-relative .md path>" (optional),
                           "branches": ["<plugin-relative .md path>", ...] (optional, needs entry),
                           "runs": int (optional, default 3),
                           "pass_at": int (optional),
                           "merge_only": bool (optional, default false),
-                          "needs_merge_model": str (optional)}}}
+                          "needs_merge_model": str (optional)}},
+     "paused": bool (optional, default false)}
 
 A case names what a change can affect by ``measures`` (every file it reads), by a declaration, or both. The
 declaration is ``entry``, the skill or agent the case starts from, plus ``branches``, the procedure files it may
@@ -29,9 +30,14 @@ single-line parenthesised argument of printable ASCII (0x20-0x7E) holding no par
 brackets and tracks them with a flag, not a depth, so a bracket inside an argument could carry a second grant in one
 entry; control characters, line terminators and all other non-ASCII are refused too), and
 ``runner.max_cost_usd`` a finite number in (0, 25].
+``paused`` is a boolean; true means the operator has paused every eval of the corpus (``portage eval start``
+refuses its cases and the gate does not run them), false or absent means not paused. Any other value is a fault.
 ``merge_only`` marks a case the push tier leaves out; it must be a boolean.
 ``runner.push_model`` is the model the push tier runs every case on (same shape as ``runner.model``,
 which the merge tier uses); it is carried in the runner dict only when configured.
+``runner.build_session_runs`` is how many times ``portage eval start`` runs a build session on the push model, an
+integer in 1..10 (a boolean is not one); it needs ``push_model`` and is carried in the runner dict only when set. The
+eval gate never reads it: the plan's runner block and the pass-cache key are the same with or without it.
 ``needs_merge_model`` marks a case the push tier cannot trust to the cheaper model and states why: a
 reason of 1-200 characters, one line, starting with a letter or digit and otherwise letters, digits,
 space and ``.,;'()_-``, and never containing ``www.`` in any case. A GitHub autolink needs a scheme (``:``),
@@ -71,9 +77,10 @@ MAX_BLOB_BYTES = 1 << 20
 MAX_CASE_LIST = 64
 ECHO_SAFE = re.compile(r"^[A-Za-z0-9._/-]{1,120}\Z")
 
-_TOP_KEYS = {"schema_version", "runner", "cases"}
+_TOP_KEYS = {"schema_version", "runner", "cases", "paused"}
 _RUNNER_REQUIRED = {"model", "allow_tools", "max_cost_usd"}
-_RUNNER_KEYS = _RUNNER_REQUIRED | {"push_model"}
+_RUNNER_KEYS = _RUNNER_REQUIRED | {"push_model", "build_session_runs"}
+MAX_BUILD_SESSION_RUNS = 10
 _CASE_KEYS = {"measures", "entry", "branches", "runs", "pass_at", "merge_only", "needs_merge_model"}
 
 
@@ -101,6 +108,7 @@ class Case:
 class Mapping:
     runner: dict
     cases: dict[str, Case]
+    paused: bool = False
 
 
 def valid_corpus_path(root: object) -> bool:
@@ -204,6 +212,13 @@ def _runner(obj, file: str) -> dict:
     runner = {"model": obj["model"], "allow_tools": list(tools), "max_cost_usd": cost}
     if "push_model" in obj:
         runner["push_model"] = _model_id(obj, "push_model", file)
+    if "build_session_runs" in obj:
+        count = obj["build_session_runs"]
+        if not _is_int(count) or not 1 <= count <= MAX_BUILD_SESSION_RUNS:
+            raise MappingError(file, f"runner.build_session_runs must be an integer in 1..{MAX_BUILD_SESSION_RUNS}")
+        if "push_model" not in obj:
+            raise MappingError(file, "runner.build_session_runs requires runner.push_model")
+        runner["build_session_runs"] = count
     return runner
 
 
@@ -328,4 +343,7 @@ def load_mapping(
                                  f"{MAX_CASES_PER_MAPPING}")
     cases = {n: _case(i, n, o, file, plugin_root, evals_dir)
              for i, (n, o) in enumerate(data["cases"].items(), 1)}
-    return Mapping(runner, cases)
+    paused = data.get("paused", False)
+    if not isinstance(paused, bool):
+        raise MappingError(file, "paused must be a boolean")
+    return Mapping(runner, cases, paused)

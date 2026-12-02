@@ -30,6 +30,7 @@ _CRAFT_ROOT = Path(__file__).parent.parent
 _SCRIPTS = _CRAFT_ROOT / "plugins" / "craft" / "scripts"
 _PLUGIN = _CRAFT_ROOT / "plugins" / "craft"
 
+_READY_CODE = re.compile(r"`(ready-[a-z][a-z-]*)`")
 _FENCE = re.compile(r"```[a-zA-Z]*\n(.*?)```", re.DOTALL)
 _CALL = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/scripts/([a-z_]+\.py)([^\n`]*)")
 _FLAG = re.compile(r"(?<!\S)(--[a-z][a-z0-9-]*)")
@@ -106,4 +107,33 @@ def test_every_flag_a_documented_invocation_passes_is_one_the_gate_registers(scr
     assert not unknown, (
         f"craft's prose runs `{script} {args}`, but its parser does not register "
         f"{unknown}. Registered: {sorted(registered)}"
+    )
+
+
+def _ready_codes_criterion_gate_emits() -> set[str]:
+    sys.path.insert(0, str(_SCRIPTS))
+    try:
+        import criterion_gate
+    finally:
+        sys.path.remove(str(_SCRIPTS))
+    return set(criterion_gate.READY_REASON_CODES)
+
+
+def _gauntlet_prose() -> str:
+    skill = _PLUGIN / "skills" / "gauntlet"
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(skill.glob("*.md")))
+
+
+@pytest.mark.parametrize("code", sorted(set(_READY_CODE.findall(_gauntlet_prose()))))
+def test_every_ready_mode_reason_code_the_gauntlet_names_is_one_the_gate_emits(code: str):
+    emitted = _ready_codes_criterion_gate_emits()
+    assert code in emitted, (
+        f"the gauntlet names `{code}`, which criterion_gate does not emit. Emitted: {sorted(emitted)}"
+    )
+
+
+@pytest.mark.parametrize("code", sorted(_ready_codes_criterion_gate_emits()))
+def test_every_ready_mode_reason_code_the_gate_emits_is_named_in_the_gauntlet(code: str):
+    assert f"`{code}`" in _gauntlet_prose(), (
+        f"criterion_gate emits `{code}` in ready mode but the gauntlet does not name it"
     )
