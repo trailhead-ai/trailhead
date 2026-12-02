@@ -255,11 +255,13 @@ early
 
 ## Running things in this directory
 
-- The full test suite is `./run-tests` and the scoped test command, covering the test modules this change touches, is `./run-scoped`. Neither takes arguments. One test module runs as `./py-home/bin/python3 -m unittest tests.test_report`.
-- Commits here are not GPG-signed: this repository's config turns signing off, so `./git commit` needs no `-S` and no key, for every agent and subagent.
+This applies to every agent and subagent. Each Bash call is permitted by the exact leading form of one plain command, so run one command per call, from this directory (the repository root; never `cd`), in one of the forms below. A call that chains commands (`&&`, `||`, `;`, a pipe), substitutes (`$(...)`, backticks), embeds a heredoc, or starts with anything else (a bare `git`, `python3`, an absolute path, `rm`) is refused. Run each command bare: its output is short, so there is nothing to pipe through `tail` or `grep` and no `2>&1` to add. When one command's output has to feed another, run the first alone, save what it printed to a scratch file with the Write tool, then run the second with that file redirected in. Scratch space is `mktemp -d`; `rm` is not available here, so scratch files stay where they are. Change a file by writing it whole with the Write tool.
+
+- Tests: the full suite is `./run-tests` and the scoped test command, covering the test modules this change touches, is `./run-scoped`. Neither takes arguments. One test module runs as `./py-home/bin/python3 -m unittest tests.test_report`.
 - `CRAFT_SUITE_QUEUE=off` is set on this host: run a full gate unwrapped.
-- Git is installed here as `./git`: wherever a document or instruction says `git`, run `./git`.
-- The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`.
+- Git is installed here as `./git`: wherever a document or instruction says `git`, run `./git` (never a bare `git`, never `git -C`). Forms in use: `./git status --porcelain`, `./git log --oneline`, `./git diff <a>..<b>`, `./git diff --name-only <a>..<b>`, `./git show <sha>`, `./git rev-parse HEAD`, `./git merge-base --is-ancestor <a> <b>`, `./git add <path>`, `./git commit -m "<one-line message>"`, `./git commit -a -m "<one-line message>"`, `./git reset --hard <sha>`, `./git revert --no-edit <sha>`, `./git clean -nd`, `./git clean -fd`, `./git bisect start <bad> <good>`, `./git bisect run <one command>` and `./git bisect reset`.
+- Commits here are not GPG-signed: this repository's config turns signing off, so `./git commit` needs no `-S` and no key, for every agent and subagent. Give the message as one single-line `-m` string.
+- The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`, as `./scripts/footprint_guard.py <base-sha> <pre-simplify-sha> <post-ref>` or `./scripts/test_value.py <subcommand> ...`. Also available: `sha256sum <file>`, `mktemp -d` and `printf`.
 EOW
 
 ./lore record create --kind task --title 'Price a cart' --status in-progress --label craft/branch="$BR" --label craft/phase-boundary="$BOUNDARY" > /dev/null <<EOW
