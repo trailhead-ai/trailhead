@@ -284,7 +284,9 @@ def _add_worktree_for_member(
     per-member overridable). Because the `git fetch` is deferred to the
     async provisioner, the base ref is only used when it already resolves in the
     local clone; otherwise it falls back to HEAD so synchronous bring-up never
-    fails on a not-yet-fetched remote ref.
+    fails on a not-yet-fetched remote ref. The new branch gets no upstream: setting one
+    writes the clone's shared config, which a sandboxed session elsewhere can hold
+    locked at any moment.
 
     Raises ReconcileError on git failure or a confinement violation.
     """
@@ -341,7 +343,9 @@ def _add_worktree_for_member(
         result = _git(repo_root, "worktree", "add", str(add_target), branch)
     else:
         start_point = base if _ref_resolves(repo_root, base) else "HEAD"
-        result = _git(repo_root, "worktree", "add", "-b", branch, str(add_target), start_point)
+        result = _git(
+            repo_root, "worktree", "add", "--no-track", "-b", branch, str(add_target), start_point
+        )
 
     if result.returncode != 0:
         raise ReconcileError(
