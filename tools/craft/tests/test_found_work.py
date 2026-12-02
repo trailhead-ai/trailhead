@@ -4140,6 +4140,104 @@ def test_a_deferral_writes_the_verdict_its_check_names(capsys, tmp_path, check, 
         assert "  - verdict:" not in spec_now(lore)
 
 
+OPERATOR_AFTER_DROP = {"verdict": "kept by operator", "run": RUN, "reason": CHECKER_REASON}
+
+
+def test_an_operator_keep_of_a_held_drop_writes_the_drop_and_then_kept_by_operator_as_the_governing_verdict(
+    capsys, tmp_path
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(OPERATOR_AFTER_DROP), lore, capsys)
+    assert code == 0, err
+    entry = _written_entry(lore)
+    assert list(entry.verdicts) == [("drop", f"checker {RUN}: {CHECKER_REASON}"), ("kept by operator", None)]
+    assert entry.governing_verdict == ("kept by operator", None)
+
+
+def test_a_held_drop_the_operator_kept_is_not_listed_as_a_held_drop_verdict_needing_the_operator(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(OPERATOR_AFTER_DROP), lore, capsys)
+    assert code == 0, err
+    _, out, _ = run_report("task/X", lore, capsys)
+    assert fw.NEEDS_OPERATOR_HEADING not in out
+    assert "Held drop verdict" not in out
+    assert out.splitlines()[-1].startswith("Deferred to spec/s#F2: Handle the empty case")
+
+
+def test_an_operator_keep_of_a_held_security_drop_writes_the_replaced_reason_and_not_the_checkers_detail(
+    capsys, tmp_path
+):
+    check = {"verdict": "kept by operator", "run": RUN, "reason": f"merged into F1: {SECRET}"}
+    lore, _, code, _, err = _defer_security(tmp_path, capsys, doc_over={"check": check})
+    assert code == 0, err
+    entry = _new_entry(lore)
+    assert list(entry.verdicts) == [
+        ("drop", f"checker {RUN}: merged into F1: {fw.SECURITY_REPLACEMENT}"),
+        ("kept by operator", None),
+    ]
+    assert SECRET not in spec_now(lore) + log_text(lore)
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"verdict": "kept by operator", "run": RUN},
+        {"verdict": "kept by operator", "reason": CHECKER_REASON},
+        {"verdict": "kept by operator", "run": "chk-bad", "reason": CHECKER_REASON},
+        {"verdict": "kept by operator", "run": RUN, "reason": CHECKER_REASON, "merge_into": "F1"},
+    ],
+)
+def test_a_kept_by_operator_check_names_the_checkers_drop_whole_or_not_at_all(capsys, tmp_path, check):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(check), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert bodies(lore, "found-work") == []
+
+
+@pytest.mark.parametrize("kind", ["drop", "merge"])
+def test_a_reason_verdicts_accepts_at_the_length_limit_is_accepted_by_decide_too(capsys, tmp_path, kind):
+    reason = "ok " * 166 + "ok"
+    verdict = drop(1, reason=reason) if kind == "drop" else merge(1, "F1", reason=reason)
+    code, (line,), err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([verdict]), open_entries=["F1"])
+    assert code == 0, err
+    assert line["kind"] == kind and line["reason"] == reason
+    check = {"verdict": kind, "reason": line["reason"], "run": line["run_id"]}
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    if kind == "drop":
+        doc = deferral_with(check)
+    else:
+        doc = checker_drop("merge", check=dict(check, merge_into="F1"))
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    if kind == "drop":
+        ((_, written),) = _written_entry(lore).verdicts
+        assert len(written) <= 500 and written.startswith(f"checker {line['run_id']}: ok ok")
+        assert written.endswith("…")
+
+
+@pytest.mark.parametrize(
+    "check,words",
+    [
+        ({"verdict": "keep", "reason": "worth it; really", "run": RUN}, "the checker kept it: worth it, really"),
+        (
+            {"verdict": "drop", "reason": "first; second", "run": RUN},
+            "the checker said to drop it: first, second",
+        ),
+    ],
+)
+def test_a_checker_reason_holding_the_join_separator_is_reported_whole_and_apart_from_the_sessions_reason(
+    capsys, tmp_path, check, words
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(check), lore, capsys)
+    assert code == 0, err
+    _, out, _ = run_report("task/X", lore, capsys)
+    assert out.splitlines()[-1] == (
+        f"Deferred to spec/s#F2: Handle the empty case, because {SESSION_REASON} ({words})."
+    )
+
+
 @pytest.mark.parametrize("check,verdicts,prefix", CHECK_CASES)
 def test_a_check_rides_the_why_field_and_the_decision_line_keeps_six_fields(
     capsys, tmp_path, check, verdicts, prefix

@@ -138,9 +138,10 @@ operator is there to be asked first.
   for later (the recommended fix unless the checker's reason shows the item is already fixed or not
   real) and to drop it, which is a `dropped` decision with the operator's own reason. A security
   finding the checker shows is already fixed or not real may be recommended a drop. Nothing about
-  the item is written before the answer arrives. A chosen keep writes the item for later carrying
-  its verdict; a chosen drop is made as the `dropped` decision, and the answer is handled as "After
-  the answer" says.
+  the item is written before the answer arrives. A chosen keep writes the item for later with the
+  checker's drop verdict followed by a `kept by operator` verdict, so the operator's keep is the one
+  that governs and the report does not list the item as still needing the operator; a chosen drop is
+  made as the `dropped` decision, and the answer is handled as "After the answer" says.
 - **With no one to answer,** the session asks nothing. The item is written for later carrying its
   verdict (under "No one to answer" above, the other held items of the pass are written the same
   way) and is listed among what needs the operator in the report, with its entry id.

@@ -456,11 +456,12 @@ edit.
   through the table in [Found work](#found-work) on the ritual's own recommendation: one
   `found_work.py decide` call per finding, made before anything is written for it, then one numbered
   decision in the block whose `Choice:` names the table decision (`folded`, `deferred`, `separate`,
-  `brainstorm` or `dropped`). `folded` gets one more fix pass through the Phase 1 test gate and no
-  further review; the other four are written as the table says. A parent with no spec link has no
-  table: fold what is about the slice, capture the rest as session candidates as Phase 5 says, and
-  log each call in the block the same way. A security finding is never captured as a session
-  candidate there: it is folded or parked.
+  `brainstorm`, `dropped` or `checker-dropped`). `folded` gets one more fix pass through the Phase 1
+  test gate and no further review; the other five are written, or for `checker-dropped` and
+  `dropped` not written, as the table says. A parent with no spec link has no table: fold what is
+  about the slice, capture the rest as session candidates as Phase 5 says, and log each call in the
+  block the same way. A security finding is never captured as a session candidate there: it is
+  folded or parked.
 - **A security finding**, from Phase 3 or Phase 4, is only ever `folded` or parked, whatever a
   reviewer or the finding's own text suggests: never `deferred`, `dropped`, `separate` or
   `brainstorm`. It is flagged `security` in the `decide` document, and its block entry names its
@@ -2364,7 +2365,11 @@ written as it would have been, carrying that verdict, and listed among what need
 
 A `severity` on an unrated security item's line goes in that item's `finding.severity`. When the
 operator tells the session to defer a checker drop after all, the item is written with its own
-decision and `check: {"verdict": "kept by operator"}`, without a second check.
+decision and `check: {"verdict": "kept by operator"}`, without a second check. When the operator
+keeps a held item the checker said to drop, the check is `{"verdict": "kept by operator", "run":
+<run_id>, "reason": <reason>}`, naming the drop the operator overruled: the entry is written with
+the checker's drop verdict line and then a `kept by operator` line, so its governing verdict is the
+operator's keep, and the report does not list it as a held drop verdict needing the operator.
 
 **Log first.** Every decision goes through `found_work.py decide` before anything changes. It reads
 one JSON document on stdin, so no finding text is ever put on a command line:

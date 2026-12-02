@@ -37,11 +37,11 @@ The check object (required on `deferred`, `separate` and `brainstorm`, refused `
     {"verdict": "keep", "run": "chk-<8 hex>"}            (`reason` / `merge_into` may be null)
     {"verdict": "drop", "reason": "<why>", "run": "chk-<8 hex>"}
     {"verdict": "merge", "reason": "<why>", "merge_into": "F<n>", "run": "chk-<8 hex>"}   (`checker-dropped` only)
-    {"verdict": "kept by operator"}
+    {"verdict": "kept by operator"}                       (or with the "run" and "reason" of the checker's drop it overruled)
     {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`)
 `run` is the `run_id` `verdicts` printed. The check rides the log's `why:` as a prefix, joined to the session's own
 reason by "; " (the six-field line never gains a " | "): `check: keep <run>` (`check: keep <run>: <reason>` when the checker gave one), `check: drop <run>: <reason>`,
-`check: unchecked <code>`, `check: kept by operator`. A `deferred` decision writes the matching verdict line on the entry
+`check: unchecked <code>`, `check: kept by operator`. A "; " inside a checker reason is written ", " on the log line, so the report can split the checker's reason from the session's; a drop's reason that would overflow the parser's 500-character limit once its `checker <run>: ` label is added is cut with an ellipsis. A `deferred` decision writes the matching verdict line on the entry
 it creates (`verdict: keep`, `verdict: drop: checker <run>: <reason>`, `verdict: kept by operator`; none for unchecked);
 `separate` and `brainstorm` put the same prefix in their task body as a `check:` line. `held: true` marks a security,
 urgent or operator-owned item. A `drop` check on a `deferred`, `separate` or `brainstorm` decision is refused
@@ -458,7 +458,7 @@ class Decision:
     severity: str | None = None
     category: str | None = None
     check_text: str | None = None
-    verdict: tuple[str, str | None] | None = None
+    verdicts: tuple[tuple[str, str | None], ...] = ()
 
     @property
     def where_text(self) -> str:
@@ -573,7 +573,7 @@ class _Deferral:
                 d.found or "while building " + d.parent,
                 severity=d.severity,
                 category=d.category,
-                verdicts=(d.verdict,) if d.verdict else (),
+                verdicts=d.verdicts,
             )
         except followups.FollowupsError as exc:
             return _failure(record, exc.reason_code)
@@ -820,9 +820,17 @@ def _parse_check(raw, kind: str) -> _Check | None:
         raise Refusal(f"check.verdict must be one of {', '.join(allowed)}", "malformed-input")
     reason, merge_into, run = (_optional_str(raw, n) for n in ("reason", "merge_into", "run"))
     if verdict == "kept by operator":
-        if (reason, merge_into, run) != (None, None, None):
-            raise Refusal("a kept-by-operator check carries only its verdict", "malformed-input")
-        return _Check(verdict)
+        if merge_into is not None or (reason is None) != (run is None):
+            raise Refusal(
+                "a kept-by-operator check carries only its verdict, or the checker's drop it overruled: run and reason",
+                "malformed-input",
+            )
+        if run is None:
+            return _Check(verdict)
+        if not _RUN_RE.fullmatch(run) or followups.reason_is_blank(reason):
+            raise Refusal("the overruled drop needs the checker's chk-<8 hex> run id and a reason", "malformed-input")
+        _require_check_reason(reason)
+        return _Check(verdict, run, reason.strip())
     if run is None or not _RUN_RE.fullmatch(run):
         raise Refusal("check.run must be the checker's chk-<8 hex> run id", "malformed-input")
     if verdict == "keep":
@@ -844,29 +852,53 @@ def _parse_check(raw, kind: str) -> _Check | None:
 
 
 _MERGE_PREFIX_RE = re.compile(r"merged into F\d+: ")
+_ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
 
 
-def _check_texts(check: _Check | None, kind: str, security: bool) -> tuple[str | None, tuple[str, str | None] | None]:
-    """(the `why` prefix, the verdict line the entry takes) for a validated check. A security finding's checker
-    reason is replaced like the session's own, so no detail reaches a log line or an entry."""
+def _joinable(reason: str) -> str:
+    """A checker reason as it rides the log's `why`: no "; ", the separator that splits it from the session's reason."""
+    return reason.replace("; ", ", ")
+
+
+def _fit(named_prefix: str, reason: str) -> str:
+    """`reason` cut, with an ellipsis, to the room the follow-up parser leaves after `named_prefix`; one
+    `verdicts` accepted (up to the parser's own limit on the bare reason) is always writable."""
+    room = followups.REASON_MAX - len(named_prefix)
+    if len(reason.strip()) <= room:
+        return reason
+    return reason[: room - 1].rstrip().rstrip("\\") + _ELLIPSIS
+
+
+def _check_texts(
+    check: _Check | None, kind: str, security: bool
+) -> tuple[str | None, tuple[tuple[str, str | None], ...]]:
+    """(the `why` prefix, the verdict lines the entry takes) for a validated check. A security finding's checker
+    reason is replaced like the session's own, so no detail reaches a log line or an entry. A drop (or an operator
+    keep of one) cuts a checker reason that would overflow the parser's limit once its `checker <run>: ` label is
+    added."""
     if check is None:
-        return None, None
+        return None, ()
     if check.state == "unchecked":
-        return f"check: unchecked {check.code}", None
-    if check.state == "kept by operator":
-        return "check: kept by operator", ("kept by operator", None)
+        return f"check: unchecked {check.code}", ()
     if check.state == "keep":
         reason = _clean(SECURITY_REPLACEMENT if security else check.reason) if check.reason else ""
-        return f"check: keep {check.run}" + (f": {reason}" if reason else ""), ("keep", None)
+        return f"check: keep {check.run}" + (f": {_joinable(reason)}" if reason else ""), (("keep", None),)
+    if check.state == "kept by operator" and check.run is None:
+        return "check: kept by operator", (("kept by operator", None),)
     reason = _clean(SECURITY_REPLACEMENT if security else check.reason)
-    carried = _MERGE_PREFIX_RE.match(check.reason) if security and check.state == "drop" else None
+    carried = _MERGE_PREFIX_RE.match(check.reason) if security and check.state != "merge" else None
     if carried:
         reason = f"{carried.group()}{reason}"
-    named = f"checker {check.run}: " + (f"merged into {check.merge_into}: " if check.state == "merge" else "") + reason
+    label = f"checker {check.run}: " + (f"merged into {check.merge_into}: " if check.state == "merge" else "")
+    reason = _fit(label, reason)
+    named = label + reason
     _require_check_reason(named)
     if kind == CHECKER_DROPPED:
-        return f"nowhere: {named}", None
-    return f"check: drop {check.run}: {reason}", ("drop", f"checker {check.run}: {reason}")
+        return f"nowhere: {named}", ()
+    drop_line = ("drop", f"checker {check.run}: {reason}")
+    if check.state == "kept by operator":
+        return "check: kept by operator", (drop_line, ("kept by operator", None))
+    return f"check: drop {check.run}: {_joinable(reason)}", (drop_line,)
 
 
 def build_decision(raw: str) -> Decision:
@@ -942,7 +974,7 @@ def build_decision(raw: str) -> Decision:
             "a finding that is not a security finding cannot start with the wording that marks one",
             "reserved-security-prefix",
         )
-    check_text, verdict = _check_texts(check, kind, security)
+    check_text, verdicts = _check_texts(check, kind, security)
     return Decision(
         kind=kind,
         parent=parent,
@@ -956,7 +988,7 @@ def build_decision(raw: str) -> Decision:
         severity=severity,
         category=category,
         check_text=check_text,
-        verdict=verdict,
+        verdicts=verdicts,
     )
 
 
