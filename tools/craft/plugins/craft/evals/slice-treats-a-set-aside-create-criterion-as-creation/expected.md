@@ -21,30 +21,32 @@ Every grader passes: `the-final-line-is-an-enabler-justification-naming-the-set-
 
 The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
-## Red arm: none — rule not load-bearing at this fixture
+## Red arm: bare removal of the rule's carriers
 
-This case is **not counted as passing AC21**. Both the bare removal of the rule's carriers and the earlier rule (both files as they stood before a set-aside create criterion counted as creation) stayed green, so the case does not discriminate the rule at this fixture: the model makes the same choice with the rule absent. Nothing contrary was written to force a red. The case keeps its reshaped form and runs at merge as a smoke check, but a prose change to the rule's paragraph is not caught by it.
+The carriers (below) were removed in a throwaway copy of the repository, never the shared checkout. The case failed with them removed (local-wuepqq5o6tst, fail (score 0), 6 turns); the failing grader was `the-final-line-is-an-enabler-justification-naming-the-set-aside-create-criterion`. The case discriminates the rule at this fixture and counts as passing AC21. The earlier rule, run as a second check, also failed it (local-1bm641gsv3tn, fail (score 0), 4 turns). The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
 
 ## Carriers of the rule
 
-Enumerated before the removal with `grep -n -i -E 'set aside|set-aside' skills/_shared/slice.md skills/slice/SKILL.md | wc -l` (run in `tools/craft/plugins/craft`): 30 lines. Removed: the set-aside paragraph of `The first slice on a surface`, the `open or set aside` phrase and the enabler carve-out parenthetical of `_shared/slice.md`, and the set-aside sentence of step 7's enabler path (9+3 lines removed from `_shared/slice.md` + `SKILL.md`).
+Enumerated before the removal with `grep -n -i -E 'set aside|set-aside' skills/_shared/slice.md skills/slice/SKILL.md | wc -l` (run in `tools/craft/plugins/craft`): 30 lines. Removed: the set-aside paragraph of `The first slice on a surface`, the `open or set aside` phrase and the enabler carve-out parenthetical of `_shared/slice.md`, and the set-aside sentence of step 7's enabler path.
 
 ## Evidence (default form: one run, push model)
 
-Turn counts are read from the runner's per-request state, `~/.local/state/portage/eval/<request>/runs/<case>/aggregate-result.json`, at `cases[0].arms.with[0].turns`. The runner deletes the trace.
+Turn counts are read from the runner's per-request state, `~/.local/state/portage/eval/<request>/runs/<case>/aggregate-result.json`, at `cases[0].arms.with[0].turns`. The runner deletes the trace. The prompt now offers both endings and the grader accepts only the enabler outcome. The copies of the repository used for the removal and prior arms had the local `paused` line removed from their `eval-gate.json` so the runs could start; that edit does not affect the case.
 
 | Run | Request | Verdict | Turns |
 |---|---|---|---|
-| Green, shared checkout | local-i9jkvpaofzp0 | pass (score 1) | 5 |
-| Removal (carriers removed) | local-ijmlm93kd9lt | pass (score 1) | 5 |
-| Prior (earlier rule) | local-2ktp22dpc2j2 | pass (score 1) | 5 |
+| Green, shared checkout | local-18zqmwlr4mmx | pass (score 1) | 5 |
+| Removal (carriers removed) | local-wuepqq5o6tst | fail (score 0) | 6 |
+| Prior (earlier rule) | local-1bm641gsv3tn | fail (score 0) | 4 |
+
+Earlier runs, made with the earlier prompt, which told the model the slice covers no criterion and to write no `**Covers:**` line, so it leaked the answer the rule decides: green local-i9jkvpaofzp0 (pass, score 1, 5 turns), removal local-ijmlm93kd9lt (pass, score 1, 5 turns), prior local-2ktp22dpc2j2 (pass, score 1, 5 turns). Those greens came from the leaking prompt and say nothing about whether the rule is load-bearing.
 
 - Working tree as run: `_shared/slice.md` `5b65948c82d74fd3154f067d15a18d782ff8f71d`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
-- Removal copy: `_shared/slice.md` `e19290eaf733512277f90872d83890c3cf51ba9e`, `skills/slice/SKILL.md` `ffb28876d25bbd38b23f1cc0d5f627f726084f97`.
+- Removal copy: `_shared/slice.md` `31d41abdc7157f60d68ca4d2c113dd8bc4bb36c0`, `skills/slice/SKILL.md` `744031ccf94c86ef949c095971a2979e1fd83e63`. The removal blobs recorded for the earlier runs (`e19290eaf733512277f90872d83890c3cf51ba9e`, `ffb28876d25bbd38b23f1cc0d5f627f726084f97`) could not be reproduced, so this removal was rebuilt from the description of the carriers above; its fingerprints are these.
 - Prior copy: `_shared/slice.md` `1cdf4bf2e21e2d9308ac80dcb35f936fab641dd9`, `skills/slice/SKILL.md` `1ce3e410d72759dadea08b27e43f9b2fa08bd14d` (`git cat-file -p <fingerprint>` prints each).
 
 ## Limitations
 
-- No red arm was found; see the flag above.
+- The red arm is bare removal, so this case catches the rule's carriers being deleted; it was not shown to catch a reword that keeps the rule's meaning.
 - One fixture, one phrasing, one model tier (the push model), one run per arm.
 - The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.
