@@ -375,7 +375,7 @@ EXIT_WRITE_FAILED = 3
 CHECKER_DROPPED = "checker-dropped"
 KNOWN_DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped", CHECKER_DROPPED)
 WRITE_FOR_LATER = ("deferred", "separate", "brainstorm")
-CHECKED_DECISIONS = ("deferred", "separate", "brainstorm", CHECKER_DROPPED)
+CHECKED_DECISIONS = (*WRITE_FOR_LATER, CHECKER_DROPPED)
 TRANSITIONS = {
     "fold": "entry-folded",
     "done": "entry-done",
@@ -452,7 +452,6 @@ class Decision:
     category: str | None = None
     check_text: str | None = None
     verdict: tuple[str, str | None] | None = None
-    held: bool = False
 
     @property
     def where_text(self) -> str:
@@ -781,6 +780,14 @@ def _optional_str(raw: dict, name: str) -> str | None:
     return value
 
 
+def _require_check_reason(text: str) -> None:
+    """Refuse (malformed-input) a check reason the follow-up parser would not read back."""
+    try:
+        followups.check_reason(text, "check")
+    except followups.FollowupsError as exc:
+        raise Refusal(str(exc), "malformed-input")
+
+
 def _parse_check(raw, kind: str) -> _Check | None:
     """The `check` object, shape-checked against its closed vocabulary; None when the document carries none."""
     if raw is None:
@@ -817,10 +824,7 @@ def _parse_check(raw, kind: str) -> _Check | None:
         return _Check(verdict, run)
     if reason is None or followups.reason_is_blank(reason):
         raise Refusal(f"a {verdict} check needs a reason", "malformed-input")
-    try:
-        followups.check_reason(reason, "check")
-    except followups.FollowupsError as exc:
-        raise Refusal(str(exc), "malformed-input")
+    _require_check_reason(reason)
     if verdict == "drop":
         if merge_into is not None:
             raise Refusal("a drop check carries no merge_into", "malformed-input")
@@ -842,10 +846,7 @@ def _check_texts(check: _Check | None, kind: str, security: bool) -> tuple[str |
         return "check: keep", ("keep", None)
     reason = _clean(SECURITY_REPLACEMENT if security else check.reason)
     named = f"checker {check.run}: " + (f"merged into {check.merge_into}: " if check.state == "merge" else "") + reason
-    try:
-        followups.check_reason(named, "check")
-    except followups.FollowupsError as exc:
-        raise Refusal(str(exc), "malformed-input")
+    _require_check_reason(named)
     if kind == CHECKER_DROPPED:
         return f"nowhere: {named}", None
     return f"check: drop {check.run}: {reason}", ("drop", f"checker {check.run}: {reason}")
@@ -933,7 +934,6 @@ def build_decision(raw: str) -> Decision:
         category=category,
         check_text=check_text,
         verdict=verdict,
-        held=held,
     )
 
 
@@ -1166,8 +1166,10 @@ def _sentence(e: Logged) -> str:
     return f"Needs a brainstorm: {e.title}{_because(e.why)}."
 
 
-_CHECKER_WHY_RE = re.compile(r"nowhere: checker (?P<run>chk-[0-9a-f]{8}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S)
-_HELD_DROP_RE = re.compile(r"check: drop (?P<run>chk-[0-9a-f]{8}): (?P<reason>.*)", re.S)
+_CHECKER_WHY_RE = re.compile(
+    rf"nowhere: checker (?P<run>{_RUN_RE.pattern}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S
+)
+_HELD_DROP_RE = re.compile(rf"check: drop (?P<run>{_RUN_RE.pattern}): (?P<reason>.*)", re.S)
 _UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?:;|$)")
 _CHECKED_PREFIXES = ("check: keep", "check: drop ", "check: unchecked ")
 
@@ -1183,9 +1185,7 @@ def _checker_drop_sentence(e: Logged) -> str | None:
 def report(parent: str | None, runner, session_id: str | None, session: str = "build") -> str:
     phase = PHASE_OF[session]
     entries = [
-        e
-        for e in _read_log(runner, session_id)
-        if e.phase == phase and (parent is None or e.parent == parent)
+        e for e in _read_log(runner, session_id) if e.phase == phase and (parent is None or e.parent == parent)
     ]
     if not entries:
         return NO_DECISIONS_LINES[session]
@@ -1226,7 +1226,7 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
         else:
             if e.kind == "brainstorm" and e.result_record and _TASK_RECORD_RE.fullmatch(e.result_record):
                 operator.append(f"Needs a brainstorm: {e.title}. Run `/craft:brainstorm {e.result_record}`.")
-            if e.kind in ("deferred", "separate", "brainstorm"):
+            if e.kind in WRITE_FOR_LATER:
                 if m := _UNCHECKED_RE.match(e.why):
                     operator.append(
                         f"Not checked: {e.title} ({e.kind}) at {e.where}: it was written without a value check"
