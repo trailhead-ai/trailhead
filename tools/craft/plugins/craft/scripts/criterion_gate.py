@@ -50,7 +50,8 @@ pattern family `_shared/security.md`'s credential-pattern scrub guards)
 is redacted before it is echoed into the refusal text.
 
 Ready mode (`--ready`): the gate additionally certifies, from the document
-alone (no lore calls), that every criterion not set aside states a class. A
+alone, that every criterion not set aside states a class (`certify_ready`
+makes no lore call). A
 manual check states one of two qualifiers beside its one trailer:
 
     *Stopgap: <vault>/task/<name>.*
@@ -68,7 +69,12 @@ criterion, a bracketed `READY_*` reason code and what would clear it; an
 approval line for a criterion the spec does not declare is flagged too.
 `certify_ready` returns the refusals and the stopgap links it certified. An
 unreadable `## Waiting` section or a duplicate approvals heading exits 2.
-Default mode is unaffected by every one of these.
+Each certified stopgap link is then read through `gap_task.status` (the only lore
+calls, made by `check_gap_tasks` through an injectable runner): a gap task that is
+missing, dropped, done, or not a gap task is one more refusal naming its own
+condition, and a link that could not be checked (unreadable or unconfigured vault,
+lore failure) is a refusal that makes the run exit 2, never read as missing, done or
+dropped. Default mode is unaffected by every one of these and never calls lore.
 
 Exit codes:
     0  certified — every criterion carries no refused span and exactly one
@@ -107,6 +113,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import covers_gate  # noqa: E402
+import gap_task  # noqa: E402
 import markdown_section  # noqa: E402
 import waiting  # noqa: E402
 from observation_gate import (  # noqa: E402
@@ -131,6 +138,11 @@ READY_HUMAN_ONLY_UNAPPROVED = "ready-human-only-unapproved"
 READY_HUMAN_ONLY_STALE = "ready-human-only-stale-approval"
 READY_APPROVAL_UNDECLARED = "ready-approval-for-undeclared-criterion"
 READY_APPROVAL_MALFORMED = "ready-approvals-unreadable"
+READY_GAP_TASK_MISSING = "ready-gap-task-missing"
+READY_GAP_TASK_DROPPED = "ready-gap-task-dropped"
+READY_GAP_TASK_DONE = "ready-gap-task-done"
+READY_GAP_TASK_NOT_A_GAP_TASK = "ready-gap-task-not-a-gap-task"
+READY_GAP_TASK_UNREADABLE = "ready-gap-task-unreadable"
 READY_REASON_CODES = frozenset(
     {
         READY_NO_CLASS,
@@ -142,6 +154,11 @@ READY_REASON_CODES = frozenset(
         READY_HUMAN_ONLY_STALE,
         READY_APPROVAL_UNDECLARED,
         READY_APPROVAL_MALFORMED,
+        READY_GAP_TASK_MISSING,
+        READY_GAP_TASK_DROPPED,
+        READY_GAP_TASK_DONE,
+        READY_GAP_TASK_NOT_A_GAP_TASK,
+        READY_GAP_TASK_UNREADABLE,
     }
 )
 READY_WAITING_UNREADABLE = "waiting-unreadable"
@@ -591,11 +608,54 @@ def certify_ready(spec_body: str) -> ReadyResult:
     return ReadyResult(tuple(refusals), tuple(classes), tuple(stopgaps))
 
 
+_GAP_TASK_REFUSALS = {
+    gap_task.MISSING: (READY_GAP_TASK_MISSING, "gap task {link} does not exist — create it or fix the link"),
+    gap_task.DROPPED: (
+        READY_GAP_TASK_DROPPED,
+        "gap task {link} is dropped, so the means will not come — link a live gap task or "
+        "set the criterion aside in ## Waiting",
+    ),
+    gap_task.DONE: (
+        READY_GAP_TASK_DONE,
+        "gap task {link} is done, so the means now exists — reword the criterion to an "
+        "automated assertion (*Verified by: automated assertion.*) and drop the Stopgap",
+    ),
+    gap_task.NOT_A_GAP_TASK: (
+        READY_GAP_TASK_NOT_A_GAP_TASK,
+        "{link} is not a gap task ({detail}) — fix the task record",
+    ),
+    gap_task.COULD_NOT_CHECK: (
+        READY_GAP_TASK_UNREADABLE,
+        "could not check gap task {link} ({detail}) — retry once the vault is readable",
+    ),
+}
+
+
+def check_gap_tasks(
+    stopgaps: tuple[tuple[str, str, str], ...], runner=None
+) -> tuple[list[Refusal], bool]:
+    """One refusal per stopgap whose gap task is not live, and whether any could not
+    be checked."""
+    refusals: list[Refusal] = []
+    unreadable = False
+    for identifier, vault, name in stopgaps:
+        result = gap_task.status(vault, name, runner)
+        if result.state == gap_task.LIVE:
+            continue
+        code, template = _GAP_TASK_REFUSALS[result.state]
+        link = f"{vault}/task/{name}"
+        refusals.append(
+            Refusal(identifier, code, template.format(link=link, detail=_clean(result.detail, 160)))
+        )
+        unreadable = unreadable or result.state == gap_task.COULD_NOT_CHECK
+    return refusals, unreadable
+
+
 def _err(msg: str) -> None:
     print(f"criterion-gate: {msg}", file=sys.stderr)
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], runner=None) -> int:
     ready = "--ready" in argv
 
     raw = sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1)
@@ -661,6 +721,13 @@ def main(argv: list[str]) -> int:
             _err(f"reason-code: {READY_DUPLICATE_APPROVALS_HEADING}")
             return 2
 
+    gap_unreadable = False
+    if ready_result is not None and ready_result.stopgaps:
+        gap_refusals, gap_unreadable = check_gap_tasks(ready_result.stopgaps, runner)
+        ready_result = ReadyResult(
+            ready_result.refusals + tuple(gap_refusals), ready_result.classes, ready_result.stopgaps
+        )
+
     violations: list[str] = []
     certified: list[tuple[str, str]] = []
     for identifier, text in entries:
@@ -703,6 +770,8 @@ def main(argv: list[str]) -> int:
             line = f"{refusal.identifier}: [{refusal.code}] {refusal.message}"
             _err(f"ready-refusal: {_scrub_credential_shaped(_neutralize_control_chars(line))}")
 
+    if gap_unreadable:
+        return 2
     if violations or (ready_result is not None and ready_result.refusals):
         return 1
 

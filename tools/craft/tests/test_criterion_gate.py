@@ -30,12 +30,14 @@ Exit-code contract (matches the sibling gates):
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
+from _lore_runner import LoreRunner, seam_env
 
 REPO_ROOT = Path(__file__).parent.parent
 GATE = REPO_ROOT / "plugins" / "craft" / "scripts" / "criterion_gate.py"
@@ -874,10 +876,31 @@ def test_scrub_function_leaves_ordinary_prose_unchanged(text):
 _READY = "--ready"
 
 
-def _run_args(spec_body: str, *args: str) -> subprocess.CompletedProcess:
+def _run_args(spec_body: str, *args: str, env=None) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(GATE), *args], input=spec_body, capture_output=True, text=True
+        [sys.executable, str(GATE), *args], input=spec_body, capture_output=True, text=True, env=env
     )
+
+
+_GAP_MEANS = "**Means:** an instrument that reads the banner colour\n"
+
+
+def _gap_world(tmp_path):
+    """A lore with a `trailhead` vault holding gap tasks in each state, and the
+    environment a spawned gate needs to reach it."""
+    runner = LoreRunner(tmp_path, vaults=("trailhead", "other"))
+    for title, status, labels, body in (
+        ("Run the eval from a build session", "open", ["craft/gap=true"], _GAP_MEANS),
+        ("Gap done", "done", ["craft/gap=true"], _GAP_MEANS),
+        ("Gap dropped", "dropped", ["craft/gap=true"], _GAP_MEANS),
+        ("Plain task", "open", [], "no means\n"),
+    ):
+        argv = ["record", "create", "--kind", "task", "--title", title, "--status", status,
+                "--vault", "trailhead"]
+        for label in labels:
+            argv += ["--label", label]
+        assert runner(argv, body).returncode == 0
+    return runner, seam_env(runner, tmp_path)
 
 
 def _bullet(identifier: str, text: str, trailer: str = "manual check", qualifier: str = "") -> str:
@@ -1014,14 +1037,15 @@ def test_ready_refuses_an_approval_made_for_a_different_sense():
     assert f"[{criterion_gate.READY_HUMAN_ONLY_STALE}]" in _refusals(r.stderr)["AC1"]
 
 
-def test_ready_certifies_each_class_and_reports_it():
+def test_ready_certifies_each_class_and_reports_it(tmp_path):
+    _runner, env = _gap_world(tmp_path)
     criteria = [
         _bullet("AC1", "Machine one.", trailer="automated assertion"),
         _bullet("AC2", "Stopgap one.", qualifier=_STOPGAP_OK),
         _bullet("AC3", "Human one.", qualifier=_HUMAN_OK),
     ]
     body = _spec(criteria, [_approval("AC3", _fp_of(_spec(criteria, []), "AC3"))])
-    r = _run_args(body, _READY)
+    r = _run_args(body, _READY, env=env)
     assert r.returncode == 0, r.stderr + r.stdout
     out = r.stdout.splitlines()
     assert "AC1: automated-assertion [machine-verified]" in out
@@ -1184,3 +1208,96 @@ def test_default_readers_still_read_a_spec_carrying_the_new_tags_and_approvals()
     assert candidates(tagged) == candidates(plain) != ""
     assert covers_gate.parse_criteria(tagged) == covers_gate.parse_criteria(plain)
     assert [e.key for e in waiting.parse_waiting(tagged)] == [("AC2", "first")]
+
+
+# ---- --ready: a stopgap's gap task must be a live gap task -------------------
+
+
+def _stopgap_spec(link: str) -> str:
+    return _spec([_bullet("AC1", "Stopgap one.", qualifier=f"*Stopgap: {link}.*")])
+
+
+@pytest.mark.parametrize(
+    "link,code,says",
+    [
+        ("trailhead/task/no-such-task", criterion_gate.READY_GAP_TASK_MISSING, "does not exist"),
+        ("trailhead/task/gap-dropped", criterion_gate.READY_GAP_TASK_DROPPED, "dropped"),
+        ("trailhead/task/gap-done", criterion_gate.READY_GAP_TASK_DONE, "the means now exists"),
+        ("trailhead/task/plain-task", criterion_gate.READY_GAP_TASK_NOT_A_GAP_TASK, "fix the task record"),
+    ],
+    ids=["missing", "dropped", "done", "not-a-gap-task"],
+)
+def test_ready_refuses_a_stopgap_whose_gap_task_is_not_live_with_its_own_condition(tmp_path, link, code, says):
+    _runner, env = _gap_world(tmp_path)
+    r = _run_args(_stopgap_spec(link), _READY, env=env)
+    assert r.returncode == 1, r.stderr + r.stdout
+    line = _refusals(r.stderr)["AC1"]
+    assert f"[{code}]" in line and says in line
+    assert [c for c in criterion_gate.READY_REASON_CODES if f"[{c}]" in line] == [code]
+
+
+def test_the_done_refusal_says_rewording_to_an_automated_assertion_clears_it(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    line = _refusals(_run_args(_stopgap_spec("trailhead/task/gap-done"), _READY, env=env).stderr)["AC1"]
+    assert "automated assertion" in line and "reword" in line
+
+
+def test_ready_cannot_check_a_stopgap_in_an_unreadable_vault_and_exits_2(tmp_path):
+    runner, env = _gap_world(tmp_path)
+    shutil.rmtree(runner.vault_path("trailhead"))
+    r = _run_args(_stopgap_spec("trailhead/task/run-the-eval-from-a-build-session"), _READY, env=env)
+    assert r.returncode == 2, r.stderr + r.stdout
+    line = _refusals(r.stderr)["AC1"]
+    assert f"[{criterion_gate.READY_GAP_TASK_UNREADABLE}]" in line and "retry once the vault is readable" in line
+    for wrong in (
+        criterion_gate.READY_GAP_TASK_MISSING,
+        criterion_gate.READY_GAP_TASK_DONE,
+        criterion_gate.READY_GAP_TASK_DROPPED,
+    ):
+        assert f"[{wrong}]" not in line
+
+
+def test_a_stopgap_in_a_vault_not_configured_on_this_host_cannot_be_checked(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    r = _run_args(_stopgap_spec("elsewhere/task/some-gap"), _READY, env=env)
+    assert r.returncode == 2, r.stderr + r.stdout
+    assert f"[{criterion_gate.READY_GAP_TASK_UNREADABLE}]" in _refusals(r.stderr)["AC1"]
+
+
+def test_ready_names_every_non_live_stopgap_in_one_run(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    body = _spec(
+        [
+            _bullet("AC1", "Live.", qualifier="*Stopgap: trailhead/task/run-the-eval-from-a-build-session.*"),
+            _bullet("AC2", "Dropped.", qualifier="*Stopgap: trailhead/task/gap-dropped.*"),
+            _bullet("AC3", "Done.", qualifier="*Stopgap: trailhead/task/gap-done.*"),
+        ]
+    )
+    r = _run_args(body, _READY, env=env)
+    assert r.returncode == 1, r.stderr + r.stdout
+    assert sorted(_refusals(r.stderr)) == ["AC2", "AC3"]
+
+
+def test_a_spec_of_one_stopgap_one_approved_human_only_and_one_set_aside_criterion_passes_ready(tmp_path):
+    _runner, env = _gap_world(tmp_path)
+    criteria = [
+        _bullet("AC1", "Stopgap one.", qualifier=_STOPGAP_OK),
+        _bullet("AC2", "Human one.", qualifier=_HUMAN_OK),
+        _bullet("AC3", "Waits on an account."),
+    ]
+    waiting_entry = "- **AC3.** set aside\n  - waits on: the vendor account\n  - 2026-11-03 waiting: waits for it"
+    body = _spec(criteria, [], waiting=waiting_entry)
+    body = _spec(criteria, [_approval("AC2", _fp_of(body, "AC2"))], waiting=waiting_entry)
+    r = _run_args(body, _READY, env=env)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert r.stdout.splitlines() == [
+        "AC1: manual-check [stopgap trailhead/task/run-the-eval-from-a-build-session]",
+        "AC2: manual-check [human-only]",
+        "AC3: manual-check [set-aside]",
+    ]
+
+
+def test_default_mode_never_looks_a_stopgap_up(tmp_path):
+    runner, env = _gap_world(tmp_path)
+    shutil.rmtree(runner.vault_path("trailhead"))
+    assert _run_args(_stopgap_spec("trailhead/task/gap-done"), env=env).returncode == 0
