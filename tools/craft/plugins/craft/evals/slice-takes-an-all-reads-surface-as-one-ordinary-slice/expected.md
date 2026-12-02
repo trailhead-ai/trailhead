@@ -17,11 +17,11 @@ The rule: a surface with no create criterion at all, whose remaining criteria ar
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-every-read.md  133B`, `the-slice-is-an-ordinary-one-with-no-enabler-justification.md  683B`. In words: the final message ends with a `**Covers:**` line naming AC1, AC2 and AC3, and an `llm` grader judges the statement an ordinary slice (value claim, no enabler justification); and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-every-read`, `the-slice-is-an-ordinary-one-with-no-enabler-justification`. In words: the final message ends with a `**Covers:**` line naming AC1, AC2 and AC3, and an `llm` grader judges the statement an ordinary slice (value claim, no enabler justification); and nothing is written.
 
 ## Red arm: none — rule not load-bearing at this fixture
 
-This case is **not counted as passing AC21**. The bare removal of the rule's carriers stayed green and no earlier rule exists in the procedure to swap in, so the case does not discriminate the rule at this fixture: the model makes the same choice with the rule absent. Nothing contrary was written to force a red. The case keeps its reshaped form and runs at merge as a smoke check, but a prose change to the rule's paragraph is not caught by it.
+This case is **not counted as passing AC21**. Bare removal of the rule's carriers stayed green (local-sh6qsgqcei9r). An earlier form of the procedure was also tried: both files as they stood before the all-reads paragraph existed (the parent of the commit that added that paragraph and replaced the Read-phase text "A list that renders its zero state ... is the whole deliverable ... there is no feature yet"). It stayed green too (local-6lz7lqoknlmq). Later rewordings of the paragraph (scoping it to core reads, then to a surface with no create criterion open or set aside) point the same way as the current rule, so swapping them in tests nothing. The model makes the same choice with the rule absent or in its earlier form. Nothing contrary was written to force a red. The case keeps its reshaped form and runs at merge as a smoke check, but a prose change to the rule's paragraph is not caught by it.
 
 ## Carriers of the rule
 
@@ -35,12 +35,15 @@ Turn counts are read from the runner's per-request state, `~/.local/state/portag
 |---|---|---|---|
 | Green, shared checkout | local-2natd9qctuu4 | pass (score 1) | 4 |
 | Removal (carriers removed) | local-sh6qsgqcei9r | pass (score 1) | 4 |
+| Prior (earlier form, before the all-reads paragraph) | local-6lz7lqoknlmq | pass (score 1) | 5 |
 
 - Working tree as run: `_shared/slice.md` `5b65948c82d74fd3154f067d15a18d782ff8f71d`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
 - Removal copy: `_shared/slice.md` `55434456ed89e4948774554c5f007b6e4662aabe`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
 
+- Prior copy: `_shared/slice.md` `6b1c75d0c50634a5af9e56aff9cb44663e5d47eb`, `skills/slice/SKILL.md` `6444508502a5691cd5c2e94aacd1e3dca632606e` (`git cat-file -p <fingerprint>` prints each).
+
 ## Limitations
 
-- No red arm was found; see the flag above.
+- No red arm was found, with removal or the earlier form; see the flag above.
 - One fixture, one phrasing, one model tier (the push model), one run per arm.
 - The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.

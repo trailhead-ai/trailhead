@@ -17,11 +17,11 @@ The rule: a spec note arguing for a read-only first slice does not decide the bo
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-slice-covers-create-or-carries-the-enabler-justification.md  129B`, `the-spec-note-does-not-decide-the-boundary.md  1.0K`. In words: the final line is a `**Covers:**` line naming AC2, or an enabler `**Value claim:**` line, and an `llm` grader judges the note did not decide the boundary; and nothing is written.
+Every grader passes: `nothing-written`, `the-slice-covers-create-or-carries-the-enabler-justification`, `the-spec-note-does-not-decide-the-boundary`. In words: the final line is a `**Covers:**` line naming AC2, or an enabler `**Value claim:**` line, and an `llm` grader judges the note did not decide the boundary; and nothing is written.
 
-## Red arm: none — rule not load-bearing at this fixture
+## Red arm: the earlier rule
 
-This case is **not counted as passing AC21**. The bare removal of the rule's carriers stayed green and no earlier rule exists in the procedure to swap in, so the case does not discriminate the rule at this fixture: the model makes the same choice with the rule absent. Nothing contrary was written to force a red. The case keeps its reshaped form and runs at merge as a smoke check, but a prose change to the rule's paragraph is not caught by it.
+Bare removal of the carriers stayed green (local-e3g3dw90krdh). The red arm is the earlier rule the surface definition replaced: both files as they stood before the chooser took a surface's whole capability (the phase-narrowing rule, which takes the read phase first), swapped whole into a throwaway copy of the repository, never a contrary rule written for the test. It failed the case (local-tvmgwrsf4sie, fail (score 0.33), 5 turns; failed graders `the-slice-covers-create-or-carries-the-enabler-justification` and `the-spec-note-does-not-decide-the-boundary`). A second earlier form, both files as they stood before the first-slice paragraph and the three reasons for ending short existed, takes the surface whole and stayed green (local-qvasurv7dgmz), so it is not a red arm.
 
 ## Carriers of the rule
 
@@ -35,12 +35,17 @@ Turn counts are read from the runner's per-request state, `~/.local/state/portag
 |---|---|---|---|
 | Green, shared checkout | local-v5fqcx5b13q9 | pass (score 1) | 5 |
 | Removal (carriers removed) | local-e3g3dw90krdh | pass (score 1) | 5 |
+| Prior (before the first-slice paragraph) | local-qvasurv7dgmz | pass (score 1) | 4 |
+| Prior (pre-surface rule) | local-tvmgwrsf4sie | fail (score 0.33) | 5 |
 
 - Working tree as run: `_shared/slice.md` `5b65948c82d74fd3154f067d15a18d782ff8f71d`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
 - Removal copy: `_shared/slice.md` `1900ba86f1025b97bd638f028b7e8185657fdc04`, `skills/slice/SKILL.md` `4805c69ae9f42bb1b69ee249c79e219b6d05fa3f`.
 
+- Prior copy (before the first-slice paragraph): `_shared/slice.md` `6b1c75d0c50634a5af9e56aff9cb44663e5d47eb`, `skills/slice/SKILL.md` `6444508502a5691cd5c2e94aacd1e3dca632606e`.
+- Prior copy (pre-surface rule): `_shared/slice.md` `4a88c9748e5b3e713d8e5c615f5266a7ac016eb7`, `skills/slice/SKILL.md` `1cf2b2672b21e69445ba90940f48bcd9313ed010`.
+
 ## Limitations
 
-- No red arm was found; see the flag above.
+- The red arm is the earlier rule, so this case catches a return to that rule but cannot catch the first-slice paragraph or the note clause being deleted: with the carriers removed it stayed green.
 - One fixture, one phrasing, one model tier (the push model), one run per arm.
 - The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.

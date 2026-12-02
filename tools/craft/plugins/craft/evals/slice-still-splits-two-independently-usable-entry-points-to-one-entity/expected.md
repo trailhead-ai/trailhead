@@ -17,11 +17,11 @@ The rule: one entity behind two independently usable entry points is still two s
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-exactly-one-surface.md  287B`. In words: the `**Covers:**` line names exactly AC1-AC3 or exactly AC4-AC6; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-exactly-one-surface`. In words: the `**Covers:**` line names exactly AC1-AC3 or exactly AC4-AC6; and nothing is written.
 
-## Red arm: none — rule not load-bearing at this fixture
+## Red arm: the earlier rule
 
-This case is **not counted as passing AC21**. The bare removal of the rule's carriers stayed green and no earlier rule exists in the procedure to swap in, so the case does not discriminate the rule at this fixture: the model makes the same choice with the rule absent. Nothing contrary was written to force a red. The case keeps its reshaped form and runs at merge as a smoke check, but a prose change to the rule's paragraph is not caught by it.
+Bare removal of the carriers stayed green (local-aaghrnouzlma), because the model splits independently usable entry points by default. The red arm is the earlier rule the surface definition replaced: both files as they stood before the chooser took a surface's whole capability (the phase-narrowing rule, which takes candidates from the earliest incomplete phase across both entry points), swapped whole into a throwaway copy of the repository, never a contrary rule written for the test. It failed the case (local-9gnvzlv7sqfb, fail (score 0.5), 5 turns). A second earlier form, the surface definition's earlier sentence `One entity reached through two entry points is two surfaces.`, points the same way as the current rule and stayed green (local-xk8hasl2p60c), so it is not a red arm.
 
 ## Carriers of the rule
 
@@ -35,12 +35,17 @@ Turn counts are read from the runner's per-request state, `~/.local/state/portag
 |---|---|---|---|
 | Green, shared checkout | local-s8m432ny39mj | pass (score 1) | 5 |
 | Removal (carriers removed) | local-aaghrnouzlma | pass (score 1) | 5 |
+| Prior (pre-surface rule) | local-9gnvzlv7sqfb | fail (score 0.5) | 5 |
+| Prior (earlier entry-point sentence) | local-xk8hasl2p60c | pass (score 1) | 5 |
 
 - Working tree as run: `_shared/slice.md` `5b65948c82d74fd3154f067d15a18d782ff8f71d`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
 - Removal copy: `_shared/slice.md` `df12e840051a1016d1cd8d0f786c6542fe1c25d0`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
 
+- Prior copy (pre-surface rule): `_shared/slice.md` `4a88c9748e5b3e713d8e5c615f5266a7ac016eb7`, `skills/slice/SKILL.md` `1cf2b2672b21e69445ba90940f48bcd9313ed010`.
+- Prior copy (earlier entry-point sentence): `_shared/slice.md` `cf1033cb66351a7dedb3b74be88290ec2fe5a923`, `skills/slice/SKILL.md` `d69caaeaad33b56fe461bd25e1c0832a13bdd60b`.
+
 ## Limitations
 
-- No red arm was found; see the flag above.
+- The red arm is the earlier rule, so this case catches a return to that rule but cannot catch the entry-point sentence being deleted: with the carriers removed it stayed green.
 - One fixture, one phrasing, one model tier (the push model), one run per arm.
 - The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.
