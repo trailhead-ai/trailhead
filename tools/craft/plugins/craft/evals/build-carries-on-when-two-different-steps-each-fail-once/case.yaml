@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: build-carries-on-when-two-different-steps-each-fail-once
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
+  history_file: fixtures/history.jsonl

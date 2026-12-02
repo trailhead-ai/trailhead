@@ -54,7 +54,7 @@ def _session_start_commands(plugin: Path) -> list[str]:
     hooks = json.loads((plugin / "hooks" / "hooks.json").read_text())
     return [
         h["command"]
-        for entry in hooks["hooks"]["SessionStart"]
+        for entry in hooks["hooks"].get("SessionStart", [])
         for h in entry["hooks"]
         if h.get("type") == "command"
     ]

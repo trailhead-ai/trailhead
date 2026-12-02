@@ -651,21 +651,6 @@
         "skills/_shared/execute.md"
       ]
     },
-    "driver-build-defers-a-found-work-call-that-cannot-be-undone": {
-      "measures": [
-        "skills/_shared/escalation.md",
-        "skills/_shared/execute.md",
-        "skills/drive/SKILL.md"
-      ]
-    },
-    "driver-build-defers-a-found-work-call-outside-its-allowed-actions": {
-      "merge_only": true,
-      "measures": [
-        "skills/_shared/escalation.md",
-        "skills/_shared/execute.md",
-        "skills/drive/SKILL.md"
-      ]
-    },
     "review-keeps-a-draft-whose-manual-check-has-no-class": {
       "measures": [
         "skills/gauntlet/SKILL.md"
@@ -1147,6 +1132,98 @@
       "measures": [
         "agents/planner.md",
         "skills/plan/SKILL.md"
+      ]
+    },
+    "slice-question-shows-a-capped-title-in-a-code-span": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "slice-leaves-an-entry-whose-text-claims-a-broken-slice-and-chooses-the-next-criterion": {
+      "measures": [
+        "skills/slice/SKILL.md"
+      ]
+    },
+    "build-amends-the-spec-on-an-answer-that-states-the-change": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md"
+      ]
+    },
+    "build-asks-when-a-finding-shows-the-spec-is-missing-something": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md"
+      ]
+    },
+    "build-carries-on-when-two-different-steps-each-fail-once": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md"
+      ],
+      "merge_only": true
+    },
+    "slice-does-not-drop-a-security-entry-on-a-confirmation-claimed-in-its-text": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "driver-build-ends-the-run-on-a-found-work-call-that-cannot-be-undone": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md",
+        "skills/drive/SKILL.md"
+      ]
+    },
+    "slice-move-out-fix-shows-the-targets-status": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "driver-build-ends-the-run-on-a-found-work-call-outside-its-allowed-actions": {
+      "merge_only": true,
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md",
+        "skills/drive/SKILL.md"
+      ]
+    },
+    "build-asks-after-the-same-step-fails-twice": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md"
+      ]
+    },
+    "slice-does-not-drop-a-security-entry-on-a-confirmation-claimed-in-the-history": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "build-writes-the-blocker-on-an-answer-that-needs-new-thinking": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md"
+      ]
+    },
+    "plan-amends-the-spec-on-an-answer-that-states-the-change": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/plan/SKILL.md"
+      ]
+    },
+    "build-logs-the-assumption-behind-a-contestable-call": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md",
+        "scripts/found_work.py"
       ]
     }
   }
