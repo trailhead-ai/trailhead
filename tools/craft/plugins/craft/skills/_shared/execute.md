@@ -1778,12 +1778,12 @@ microseconds rather than closing it; a crash landing in that window would leave 
 recorded boundary still names the *previous* phase's tree, and the resume precondition below would
 then revert a dirty tree to it and discard the completed phase's commits. If the write fails — vault
 lock, permission, an unforeseen reserved-key collision — the phase logs the failure and retries the
-write once more. If the write fails a second time, the phase stops, as the failed-twice rule in
-[`escalation.md`](escalation.md) says (the four-part question, not a report), rather than proceeding
-on a stale boundary — proceeding would let the next resume's revert discard this phase's own
-commits, so a persistent failure here escalates immediately rather than being logged and carried
-forward the way the postmortem's own lesson-write failure is at [Phase 5](#phase-5-flow-out). A
-phase is never reported ticked while its boundary write has failed.
+write once more. If the write fails a second time, the phase stops, as the escalation rule's
+failed-twice trigger says (the four-part question, not a report), rather than proceeding on a stale
+boundary — proceeding would let the next resume's revert discard this phase's own commits, so a
+persistent failure here escalates immediately rather than being logged and carried forward the way
+the postmortem's own lesson-write failure is at [Phase 5](#phase-5-flow-out). A phase is never
+reported ticked while its boundary write has failed.
 
 **Phase 6's tick is the one exception to "a write of its own".** `done` freezes the parent body, so
 the final tick, the `craft/phase-boundary` label, the `## Run Metrics` run-total row, and the
@@ -1864,11 +1864,12 @@ logged without asking; the rule's triggers are the exceptions.
 
 A finding showing that the spec itself is missing something is a trigger the escalation rule names,
 not a table decision, and its fix is the spec change. Attended, the session puts the blocking prompt
-the rule defines (the guarded action, the spec change, made as `escalation.md`'s "After the answer"
-says, listed beside each way of leaving the finding alone that is real) and ends its turn, writing
-nothing about it until the answer arrives. Under `--unattended` it is parked as a `Q<n>` and the run
-ends `needs-a-decision`; under the driver the run ends at it, as the driver's procedure says. Every
-other decision here is also logged in the block, as [End-phase stops](#end-phase-stops) says.
+the rule defines (the guarded action, the spec change, made as the escalation rule's "After the
+answer" says, listed beside each way of leaving the finding alone that is real) and ends its turn,
+writing nothing about it until the answer arrives. Under `--unattended` it is parked as a `Q<n>` and
+the run ends `needs-a-decision`; under the driver the run ends at it, as the driver's procedure
+says. Every other decision here is also logged in the block, as [End-phase stops](#end-phase-stops)
+says.
 
 **When a trigger covers the finding.** A finding whose fix would change the spec's objectives,
 non-goals or acceptance criteria, cannot be undone, or lies outside the rule's allowed actions is
