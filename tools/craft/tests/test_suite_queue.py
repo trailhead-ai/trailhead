@@ -253,12 +253,20 @@ def test_wait_reports_lost_when_run_is_killed_even_if_a_live_pid_is_on_file(tmp_
 
 
 PROBE = (
-    "import sys\n"
+    "import os, sys\n"
+    "pid = int(open(sys.argv[1]).read())\n"
     "try:\n"
-    "    state = open('/proc/%d/stat' % int(open(sys.argv[1]).read())).read().rsplit(')', 1)[1].split()[0]\n"
-    "except OSError:\n"
-    "    state = 'Z'\n"
-    "open(sys.argv[2], 'w').write('gone' if state == 'Z' else 'alive')\n"
+    "    os.kill(pid, 0)\n"
+    "    state = 'alive'\n"
+    "    try:\n"
+    "        stat = open('/proc/%d/stat' % pid).read()\n"
+    "    except OSError:\n"
+    "        stat = None\n"
+    "    if stat is not None and stat.rsplit(')', 1)[1].split()[0] == 'Z':\n"
+    "        state = 'gone'\n"
+    "except ProcessLookupError:\n"
+    "    state = 'gone'\n"
+    "open(sys.argv[2], 'w').write(state)\n"
 )
 
 SIGNALS = [
@@ -302,6 +310,56 @@ def test_a_signalled_run_records_the_signal_as_its_exit_and_prints_it(tmp_path, 
         assert out.strip() == w.stdout.strip() and out.startswith("done 143 head=")
     finally:
         _reap(pidfile)
+
+
+def test_a_suite_that_signals_itself_dies_of_that_signal_without_waiting(tmp_path, env):
+    job = _job(tmp_path, "j")
+    selfterm = "import os,signal,time; os.kill(os.getpid(), signal.SIGTERM); time.sleep(5)"
+    t0 = time.monotonic()
+    r = _run(job, [sys.executable, "-c", selfterm], env)
+    assert (r.returncode, time.monotonic() - t0 < 4) == (143, True)
+
+
+def test_a_second_term_during_shutdown_still_ends_with_the_suite_gone_and_an_exit_record(tmp_path, env):
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "cmd.pid"
+    got_term = tmp_path / "got-term"
+    note = f"signal.signal(signal.SIGTERM, lambda *a: open({str(got_term)!r}, 'w').close());"
+    p = _start_run(job, _hang(pidfile, note), env)
+    try:
+        assert _until(pidfile.exists)
+        p.send_signal(signal.SIGTERM)
+        assert _until(got_term.exists)
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=10)
+        assert (job / "exit").exists()
+        assert _until(lambda: not _alive(int(pidfile.read_text())), timeout=5)
+    finally:
+        _reap(pidfile)
+
+
+def test_the_term_handler_ignores_further_signals_before_it_raises(env):
+    mod = _load_module()
+    saved = {s: signal.getsignal(s) for s in mod.CATCH}
+    try:
+        with pytest.raises(mod._Signalled):
+            mod._raise_signalled(signal.SIGTERM, None)
+        assert {s: signal.getsignal(s) for s in mod.CATCH} == {s: signal.SIG_IGN for s in mod.CATCH}
+    finally:
+        for s, h in saved.items():
+            signal.signal(s, h)
+
+
+def test_a_run_that_finishes_between_the_exit_check_and_the_liveness_check_is_done_not_lost(tmp_path, monkeypatch):
+    mod = _load_module()
+    job = _job(tmp_path, "j")
+
+    def finishes_as_the_lock_is_dropped(_job, _getuid):
+        (job / "exit").write_text(json.dumps({"code": 0, "head": None, "clean": False, "end_head": None, "end_clean": False}))
+        return True
+
+    monkeypatch.setattr(mod, "_run_is_dead", finishes_as_the_lock_is_dropped)
+    assert mod._state(job) == ("done 0 head=none clean=false", 0)
 
 
 def test_a_suite_ignoring_term_is_killed_once_the_grace_has_passed(tmp_path, env):

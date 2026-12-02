@@ -30,7 +30,9 @@ released. The lock fd is close-on-exec, so the command never inherits it.
 If run receives SIGTERM, SIGHUP or SIGINT it sends the command's process
 group SIGTERM, SIGKILL after a 2-second grace, records exit code 128 plus the
 signal number (timed_out false) and exits with it, so the next queued suite
-never overlaps one that is still running. SIGKILL cannot be caught: on Linux
+never overlaps one that is still running. The command starts with the signal mask run had before it
+blocked these signals and with default dispositions, so it receives them
+normally. SIGKILL cannot be caught: on Linux
 the command is started with a parent-death signal (PR_SET_PDEATHSIG, SIGKILL)
 and dies with run, though only the command itself, not processes it spawned.
 On macOS there is no such facility, so a SIGKILLed run leaves its suite
@@ -194,6 +196,8 @@ class _Signalled(Exception):
 
 
 def _raise_signalled(signum, _frame) -> None:
+    for s in CATCH:
+        signal.signal(s, signal.SIG_IGN)
     raise _Signalled(signum)
 
 
@@ -216,6 +220,14 @@ def _terminate_group(proc: subprocess.Popen) -> None:
         pass
     _kill_group(proc)
     proc.wait()
+
+
+def _child_setup(mask: set[int]):
+    def setup() -> None:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        _die_with_parent()
+
+    return setup
 
 
 def _die_with_parent() -> None:
@@ -268,7 +280,7 @@ def cmd_run(argv: list[str], env, getuid) -> int:
         log_fd = os.open(job / "output.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         timed_out = False
         old_handlers = {s: signal.signal(s, _raise_signalled) for s in CATCH}
-        signal.pthread_sigmask(signal.SIG_BLOCK, CATCH)
+        outer_mask = signal.pthread_sigmask(signal.SIG_BLOCK, CATCH)
         try:
             proc = subprocess.Popen(
                 command,
@@ -276,24 +288,22 @@ def cmd_run(argv: list[str], env, getuid) -> int:
                 stdout=log_fd,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                preexec_fn=_die_with_parent,
+                preexec_fn=_child_setup(outer_mask),
             )
         except OSError as e:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, CATCH)
+            signal.pthread_sigmask(signal.SIG_SETMASK, outer_mask)
             os.write(log_fd, f"suite_queue: cannot start command: {e}\n".encode())
             code = 127
         else:
             code = None
             try:
-                signal.pthread_sigmask(signal.SIG_UNBLOCK, CATCH)
+                signal.pthread_sigmask(signal.SIG_SETMASK, outer_mask)
                 proc.wait(timeout=max_seconds)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 _kill_group(proc)
                 proc.wait()
             except _Signalled as caught:
-                for s in CATCH:
-                    signal.signal(s, signal.SIG_IGN)
                 _terminate_group(proc)
                 code = 128 + caught.signum
             if code is None:
@@ -386,6 +396,8 @@ def _state(job: Path, getuid=os.getuid) -> tuple[str, int] | None:
         head = rec.get("head") or "none"
         return f"done {rec['code']} head={head} clean={'true' if clean else 'false'}", int(rec["code"])
     if _run_is_dead(job, getuid):
+        if exit_file.exists():
+            return _state(job, getuid)
         return "lost", EXIT_LOST
     return None
 
