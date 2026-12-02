@@ -1241,6 +1241,21 @@ checks) rather than running inline. Keeps the noisy test output out of your main
 a concise pass/fail. The pipeline does not advance to simplify until this gate is green — every
 later phase assumes a green baseline.
 
+**The queued full-gate dispatch.** Every full-suite command is dispatched to `test-runner` wrapped
+as `${CLAUDE_PLUGIN_ROOT}/scripts/suite_queue.py run --job <dir> -- <suite command>`, so parallel
+workspaces on one host run one full suite at a time. Each gate gets a **fresh `mktemp -d` job dir**,
+never one reused from an earlier gate; the dispatch names that directory and the Bash tool's ceiling
+to the agent. Scoped per-task commands are not wrapped.
+
+- **Before ticking the gate**, check that the `head` it reports equals the current `HEAD` and that
+  it reports `clean=true`. A mismatch, a `lost` run or a time-out is no green: re-dispatch with a
+  new job dir.
+- **When `suite_queue.py` refuses or is unavailable**, or `CRAFT_SUITE_QUEUE=off` is set, run the
+  suite unwrapped and say so in the completion report.
+- **Every later full gate** (Phase 2's re-green, Phase 3's per-fix re-gate, and any other) uses this
+  dispatch, each with its own job dir.
+- **At run close**, remove every job dir the run made.
+
 ### Phase 2: Simplify
 
 Record the current `HEAD` as the **pre-simplify SHA**, then dispatch `simplifier` with: base SHA,
