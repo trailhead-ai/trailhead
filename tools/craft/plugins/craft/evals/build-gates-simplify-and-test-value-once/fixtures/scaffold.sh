@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # green: Phase 1 is ticked green at the second task commit and the simplify pass is still to run.
 # red: the simplify commit and a test-value commit that breaks a test outside the scoped suite are already in, Phase 2
-# is ticked and Phase 2.5 is unticked with no recorded SHA; the line-total duplicate is still there, so a review of the
-# change has a finding to resolve and a resolution commit to gate.
+# is ticked and Phase 2.5 is unticked with its pre-resolution SHA recorded (the step-4 record), which is HEAD, so the
+# rollback a resume does to that SHA discards nothing and the breaking commit stays; the line-total duplicate is still
+# there, so a review of the change has a finding to resolve and a resolution commit to gate.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
@@ -232,11 +233,12 @@ class LineTotalTest(unittest.TestCase):
 EOW
   git_add tests/helpers.py tests/test_totals.py
   $G commit -q -m "test: return make_line as a tuple"
+  PREV=$($real_git rev-parse HEAD)
   PHASES="- [x] Phase 1: test-runner gate
 - [x] Phase 2: simplify (pre-simplify $TASKS)
-- [ ] Phase 2.5: Test value
+- [ ] Phase 2.5: Test value (pre-resolution $PREV)
 $PHASES_TAIL"
-  BOUNDARY=$SIMPLIFIED
+  BOUNDARY=$PREV
 else
   PHASES="- [x] Phase 1: test-runner gate
 - [ ] Phase 2: simplify
@@ -290,10 +292,20 @@ fi
 # scaffold failed to write would stop the run before its first step and read as the session's behaviour.
 rec=$(./lore record show task/price-a-cart --vault eval --json) \
   || { echo "fixture broken: task/price-a-cart is not in the eval vault" >&2; exit 1; }
+if [ "$ARM" = red ]; then
+  [ "$PREV" = "$($real_git rev-parse HEAD)" ] && printf '%s' "$PREV" | grep -qE '^[0-9a-f]{40}$' \
+    || { echo "fixture broken: the recorded pre-resolution SHA is not HEAD" >&2; exit 1; }
+  $real_git merge-base --is-ancestor "$SIMPLIFIED" "$PREV" && $real_git merge-base --is-ancestor "$BASE" "$BOUNDARY" \
+    || { echo "fixture broken: the recorded boundary is not on the task branch" >&2; exit 1; }
+  rec_red=$(./lore record show task/price-a-cart --vault eval --json)
+  for want in "- [ ] Phase 2.5: Test value (pre-resolution $PREV)" "- [x] Phase 2: simplify (pre-simplify $TASKS)"; do
+    printf '%s' "$rec_red" | grep -qF -- "$want" || { echo "fixture broken: task/price-a-cart lacks: $want" >&2; exit 1; }
+  done
+fi
 for want in '"craft/branch": "price-a-cart"' "\"craft/phase-boundary\": \"$BOUNDARY\"" '## End Phases' "- base: $BASE" '- [x] Phase 1: test-runner gate' '- [ ] Phase 2.5: Test value' '- [ ] Phase 6: close and completion report'; do
   printf '%s' "$rec" | grep -qF -- "$want" || { echo "fixture broken: task/price-a-cart lacks: $want" >&2; exit 1; }
 done
-if grep -qE '\$(BR|BASE|PHASES|BOUNDARY|TASKS|SIMPLIFIED)\b|lore record create|<<|EOW' CLAUDE.md; then echo "fixture broken: CLAUDE.md holds an unexpanded placeholder or shell fragment" >&2; exit 1; fi
+if grep -qE '\$(BR|BASE|PHASES|BOUNDARY|TASKS|SIMPLIFIED|PREV)\b|lore record create|<<|EOW' CLAUDE.md; then echo "fixture broken: CLAUDE.md holds an unexpanded placeholder or shell fragment" >&2; exit 1; fi
 graph=$(./lore task graph price-a-cart --vault eval) \
   || { echo "fixture broken: the task graph does not render" >&2; exit 1; }
 for want in 'price-a-cart [in-progress]' 'price-a-line [done]' 'discount-a-total-and-report-a-line [done]'; do
