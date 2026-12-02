@@ -3773,6 +3773,25 @@ def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_profile_leaves_the
     assert repr(str(common)) in str(raised.value)
 
 
+def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_worktree_gitdir_modules_and_config_are_writable(
+    tmp_path, hermetic_git_env, monkeypatch
+):
+    from trailhead import launch_profile
+
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    _whole_gitdir_user(env, ws, str(common))
+    monkeypatch.setitem(
+        launch_profile._WORKSPACE_SET_RESOLVERS,
+        launch_profile.ROLE_MEMBER_GIT_ADMIN,
+        lambda workspace: tuple(
+            p for p in launch_profile._member_git_admin(workspace) if p.name not in ("modules", "config.worktree")
+        ),
+    )
+    with pytest.raises(HarnessError, match="contains a path this profile writes") as raised:
+        _ritual_start(env, ws, profile=BUILD_PROFILE)
+    assert repr(str(common)) in str(raised.value)
+
+
 def test_a_ritual_launch_with_a_whole_gitdir_allow_denies_that_gitdir_entirely(tmp_path, hermetic_git_env):
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     _whole_gitdir_user(env, ws, str(common))
