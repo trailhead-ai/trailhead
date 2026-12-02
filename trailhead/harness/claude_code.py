@@ -1282,8 +1282,28 @@ def _tmux_socket_dir(env: dict[str, str], uid: int) -> Path:
     return Path(os.path.realpath(Path(env.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{uid}"))
 
 
+def _gitdir_with_denied_admin_files(entry: Path, roots: list[Path], write_denied: set[Path]) -> bool:
+    """True when every admin path of the clone git directory *entry* is write-denied.
+
+    The admin paths are the common directory's ``config``, ``hooks`` and ``info`` and, for each
+    linked-worktree git directory among *roots*, its ``modules`` and ``config.worktree``. A user
+    allow on such a directory grants nothing beyond the roots the profile writes inside it.
+    """
+    required = {entry / name for name in ("config", "hooks", "info")}
+    required |= {
+        root / name
+        for root in roots
+        if root.parent == entry / "worktrees"
+        for name in ("modules", "config.worktree")
+    }
+    return required <= write_denied
+
+
 def _derive_write_confinement(
-    user: _UserSettings, roots: list[Path], tmux_socket_dir: Path
+    user: _UserSettings,
+    roots: list[Path],
+    tmux_socket_dir: Path,
+    write_denied: set[Path] = frozenset(),
 ) -> list[str]:
     """Check the profile's write roots against *user*; return the derived ``denyWrite``.
 
@@ -1307,7 +1327,10 @@ def _derive_write_confinement(
     Raises :class:`HarnessError` naming the offending entry when a profile root is
     not covered by the user's writable list or the launch directory, when a user-level writable root contains
     a profile root (it cannot be narrowed without denying the profile root), or when
-    a user-level write denial covers a profile root.
+    a user-level write denial covers a profile root. A writable root that is a clone's whole
+    ``.git`` directory is accepted when *write_denied* holds every admin path of that clone
+    (:func:`_gitdir_with_denied_admin_files`); it is not denied itself, so the profile's roots
+    inside it stay writable and everything else under it stays outside the sandbox's allowWrite.
     """
     for entry, (source_path, kind) in user.deny_write:
         denied = _resolve_settings_path(entry, user.home, user.launch_dir)
@@ -1322,8 +1345,12 @@ def _derive_write_confinement(
         (e, _resolve_settings_path(e, user.home, user.launch_dir), src)
         for e, src in user.allow_write or []
     ]
+    whole_gitdirs = set()
     for entry, resolved, (source_path, kind) in allowed:
         if any(resolved in root.parents for root in roots):
+            if _gitdir_with_denied_admin_files(resolved, roots, write_denied):
+                whole_gitdirs.add(resolved)
+                continue
             raise HarnessError(
                 f"{source_path}: the {kind} writable root {entry!r} contains a path this "
                 "profile writes, so it cannot be narrowed without denying that path; "
@@ -1350,6 +1377,7 @@ def _derive_write_confinement(
     for _, resolved, _ in allowed:
         if (
             resolved in scratch
+            or resolved in whole_gitdirs
             or any(_covers(root, resolved) for root in roots)
             or str(resolved) in deny
         ):
@@ -2630,12 +2658,13 @@ class ClaudeCodeHarness(Harness):
             )
             if "PATH" in source:
                 env_set = {**env_set, "PATH": source["PATH"]}
+        write_denied = [Path(os.path.realpath(p)) for p in profile.write_denied]
         deny_write = [
             str(launch_dir / ".claude"),
             str(launch_dir / ".mcp.json"),
             *([os.path.realpath(Path(broker.config_path).parent)] if wants_broker else []),
             *_derive_write_confinement(
-                user, roots, _tmux_socket_dir(source, os.getuid() if uid is None else uid)
+                user, roots, _tmux_socket_dir(source, os.getuid() if uid is None else uid), {*write_denied}
             ),
             *_git_admin_denials(
                 [Path(os.path.realpath(profile.paths[r])) for r in profile.profile.git_guarded_roles],
@@ -2647,7 +2676,6 @@ class ClaudeCodeHarness(Harness):
         _check_reads_and_network(user, [*roots, *readable], hosts)
         granted = [self.composed_root(r.parent) for r in readable]
         deny_write += [str(g) for g in granted]
-        write_denied = [Path(os.path.realpath(p)) for p in profile.write_denied]
         deny_write += [str(p) for p in write_denied if str(p) not in deny_write]
 
         gateway_commands, gateway_allowed, gateway_denied = (

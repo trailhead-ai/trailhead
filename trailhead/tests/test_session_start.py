@@ -3630,6 +3630,72 @@ def test_a_build_launch_writes_the_member_gitdir_and_common_objects_refs_logs_an
     assert str(gitdir) not in ritual["allowWrite"] and str(common / "objects") not in ritual["allowWrite"]
 
 
+def _whole_gitdir_user(env, ws, entry, *, extra=()):
+    """The operator's real settings shape: no '.', system temp, the hub roots, portage's holds, and a
+    member clone's whole .git directory with its hooks and config denied."""
+    _, lore, cache = _ritual_roots(env, ws)
+    data = _user_sandbox(
+        allowWrite=["/tmp", "/private/tmp", cache, lore, str(_portage_holds(env)), entry, *extra],
+        denyWrite=[f"{entry}/hooks", f"{entry}/config"],
+        allowedDomains=["api.anthropic.com", *GITHUB_HOSTS],
+    )
+    _write_user_settings(env, data)
+
+
+def test_a_build_launch_accepts_a_user_allow_on_the_whole_clone_gitdir_and_derives_only_the_build_git_writes(
+    tmp_path, hermetic_git_env
+):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    _whole_gitdir_user(env, ws, str(common))
+    fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    gitdir = common / "worktrees" / "source"
+    assert {str(gitdir), str(common / "objects"), str(common / "refs"), str(common / "logs")} <= set(fs["allowWrite"])
+    assert str(common) not in fs["allowWrite"] and str(common / "worktrees") not in fs["allowWrite"]
+    admin = {str(common / n) for n in ("config", "hooks", "info")} | {
+        str(gitdir / n) for n in ("commondir", "gitdir", "config.worktree", "modules")
+    }
+    assert admin <= set(fs["denyWrite"])
+    assert str(common) not in fs["denyWrite"]
+
+
+def test_a_build_launch_refuses_a_user_allow_on_the_clone_root_naming_the_entry(tmp_path, hermetic_git_env):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    clone = str(common.parent)
+    _whole_gitdir_user(env, ws, clone)
+    with pytest.raises(HarnessError, match="contains a path this profile writes") as raised:
+        _ritual_start(env, ws, profile=BUILD_PROFILE)
+    assert repr(clone) in str(raised.value)
+
+
+def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_profile_leaves_the_admin_files_writable(
+    tmp_path, hermetic_git_env
+):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    _whole_gitdir_user(env, ws, str(common))
+    leaky = replace(BUILD_PROFILE, write_denied_roles=RITUAL_PROFILE.write_denied_roles)
+    with pytest.raises(HarnessError, match="contains a path this profile writes") as raised:
+        _ritual_start(env, ws, profile=leaky)
+    assert repr(str(common)) in str(raised.value)
+
+
+def test_a_ritual_launch_with_a_whole_gitdir_allow_denies_that_gitdir_entirely(tmp_path, hermetic_git_env):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    _whole_gitdir_user(env, ws, str(common))
+    fs = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+    assert str(common) in fs["denyWrite"]
+    assert not {str(common), str(common / "objects"), str(common / "worktrees" / "source")} & set(fs["allowWrite"])
+
+
+def test_a_build_launch_fully_denies_a_user_allowed_clone_gitdir_outside_the_workspace(tmp_path, hermetic_git_env):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    elsewhere = tmp_path.resolve() / "code" / "elsewhere" / ".git"
+    elsewhere.mkdir(parents=True)
+    _whole_gitdir_user(env, ws, str(common), extra=[str(elsewhere)])
+    fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    assert str(elsewhere) in fs["denyWrite"]
+    assert str(elsewhere) not in fs["allowWrite"]
+
+
 def test_a_build_launch_can_write_portages_holds_directory_and_a_ritual_launch_cannot(
     tmp_path, hermetic_git_env
 ):
