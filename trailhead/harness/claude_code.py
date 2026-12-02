@@ -2723,7 +2723,9 @@ class ClaudeCodeHarness(Harness):
             if "PATH" in source:
                 env_set = {**env_set, "PATH": source["PATH"]}
         if ROLE_WORKSPACE in profile.paths:
-            _refuse_gateway_shim_under_write_roots(_gateway_shim(source), [*roots, launch_dir])
+            _refuse_gateway_shim_under_write_roots(
+                _gateway_shim(source), [*roots, launch_dir, *sorted(_scratch_dirs())]
+            )
         deny_write = [
             str(launch_dir / ".claude"),
             str(launch_dir / ".mcp.json"),

@@ -78,6 +78,22 @@ def _fenced_managed_settings(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture
+def real_scratch():
+    """Opt a test out of _fenced_scratch_dirs so it sees the real system temp as scratch."""
+
+
+@pytest.fixture(autouse=True)
+def _fenced_scratch_dirs(request, tmp_path, monkeypatch):
+    """Fenced state folders live under pytest's temp dir, which is system temp; drop the scratch dir
+    that holds this test's fence so only a test that names its own scratch dirs, or opts out, sees one."""
+    if {"off_temp", "real_scratch"} & set(request.fixturenames):
+        return
+    fence = tmp_path.resolve()
+    real = claude_code._scratch_dirs
+    monkeypatch.setattr(claude_code, "_scratch_dirs", lambda: {p for p in real() if p not in fence.parents})
+
+
 def _write_managed(
     tmp_path: Path, data, *, drop_in: str | None = None, fence: str = "managed-fence"
 ) -> Path:
@@ -716,6 +732,17 @@ def test_a_workspace_launch_is_refused_when_the_gateway_shim_sits_under_the_work
         _ritual_start(env, ws)
     message = str(refused.value)
     assert str(ws / "state" / "bin" / "outpost-gateway") in message and str(ws) in message
+
+
+def test_a_workspace_launch_is_refused_when_the_gateway_shim_sits_under_a_scratch_dir(tmp_path, monkeypatch):
+    env, ws = _ritual_ready(tmp_path)
+    scratch = tmp_path.resolve() / "scratch"
+    env["TRAILHEAD_STATE_DIR"] = str(scratch / "state")
+    monkeypatch.setattr(claude_code, "_scratch_dirs", lambda: {scratch})
+    with pytest.raises(HarnessError) as refused:
+        _ritual_start(env, ws)
+    message = str(refused.value)
+    assert str(scratch / "state" / "bin" / "outpost-gateway") in message and str(scratch) in message
 
 
 def test_a_workspace_launch_is_refused_when_the_gateway_shim_dir_is_a_symlink_into_a_write_root(tmp_path):
@@ -2134,7 +2161,7 @@ def test_a_helper_checkout_under_a_hub_write_root_is_refused_naming_path_and_rem
     assert "refusing the launch" in str(raised.value)
 
 
-def test_a_helper_checkout_under_system_temp_is_refused(tmp_path):
+def test_a_helper_checkout_under_system_temp_is_refused(tmp_path, real_scratch):
     env = _fence(tmp_path)
     _permissive_user(env)
     binary = f"{tempfile.gettempdir()}/some-checkout/bin/trailhead"
