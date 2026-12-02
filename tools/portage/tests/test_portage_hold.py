@@ -313,7 +313,6 @@ def _has_any_hold_within(repo, seconds=5):
 def test_a_hold_entry_that_is_not_a_regular_file_counts_as_held_without_being_opened(tmp_path, repo, kind):
     holds._holds_dir().mkdir(parents=True, exist_ok=True)
     entry = holds._holds_dir() / _other_repo_entry_name()
-    release = None
     if kind == "fifo":
         os.mkfifo(entry)
     elif kind == "directory":

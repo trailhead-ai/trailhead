@@ -3520,7 +3520,6 @@ class TestPrHeadCommit:
 
 import argparse  # noqa: E402
 import base64  # noqa: E402
-import os  # noqa: E402
 import stat  # noqa: E402
 
 from trailhead import cli as th_cli  # noqa: E402
@@ -3540,7 +3539,9 @@ CHECKS_RULE = {
     "ruleset_id": 11,
     "parameters": {"required_status_checks": [{"context": "ci"}], "strict_required_status_checks_policy": False},
 }
-ACTIVE = {"id": 11, "name": "default branch", "target": "branch", "enforcement": "active", "current_user_can_bypass": "never"}
+ACTIVE = {
+    "id": 11, "name": "default branch", "target": "branch", "enforcement": "active", "current_user_can_bypass": "never",
+}
 
 
 def _codeowners(text: str = "* @acme/owners\n") -> dict:
@@ -3566,7 +3567,9 @@ class _Forge:
     def __call__(self, cmd: list[str], **kwargs):
         self.calls.append((cmd, kwargs))
         if cmd[:4] == ["git", "remote", "get-url", "origin"]:
-            return self._answer(cmd, 0, f"git@github.com:{self.repo}.git\n") if self.repo else self._answer(cmd, 1, "", "no origin")
+            if self.repo:
+                return self._answer(cmd, 0, f"git@github.com:{self.repo}.git\n")
+            return self._answer(cmd, 1, "", "no origin")
         assert cmd[:2] == ["gh", "api"], cmd
         path = cmd[2]
         for needle, (rc, out, err) in self.fail.items():
@@ -3617,11 +3620,20 @@ class TestForgeRules:
                 "no-owner-approval-on-sensitive-paths",
             ),
             (_Forge(codeowners={}), "no-owner-approval-on-sensitive-paths"),
-            (_Forge(codeowners={".github/CODEOWNERS": _codeowners("# only a comment\n\n")}), "no-owner-approval-on-sensitive-paths"),
-            (_Forge(codeowners={".github/CODEOWNERS": _codeowners("/docs/\n")}), "no-owner-approval-on-sensitive-paths"),
+            (
+                _Forge(codeowners={".github/CODEOWNERS": _codeowners("# only a comment\n\n")}),
+                "no-owner-approval-on-sensitive-paths",
+            ),
+            (
+                _Forge(codeowners={".github/CODEOWNERS": _codeowners("/docs/\n")}),
+                "no-owner-approval-on-sensitive-paths",
+            ),
             (_Forge(rules=[], rulesets=[]), None),
         ],
-        ids=["no-pr-rule", "no-checks-rule", "empty-checks", "no-code-owner-review", "no-codeowners", "comment-only-codeowners", "pattern-without-owner", "no-rulesets-at-all"],
+        ids=[
+            "no-pr-rule", "no-checks-rule", "empty-checks", "no-code-owner-review", "no-codeowners",
+            "comment-only-codeowners", "pattern-without-owner", "no-rulesets-at-all",
+        ],
     )
     def test_each_missing_rule_yields_exactly_its_own_reason_code(self, forge, reason):
         got = _reasons(forge)
@@ -3658,9 +3670,10 @@ class TestForgeRules:
         ],
         ids=[
             "star", "anchored-dir", "unanchored-dir", "double-star", "later-owner-wins", "other-glob", "other-dir",
-            "only-workflows-owned", "later-ownerless-github", "later-ownerless-workflows", "later-ownerless-codeowners-file",
-            "later-ownerless-root-codeowners", "later-ownerless-docs-codeowners", "root-codeowners-unowned-by-github-line",
-            "root-codeowners-owned", "root-codeowners-not-covered-by-github-line", "comment-is-not-a-rule",
+            "only-workflows-owned", "later-ownerless-github", "later-ownerless-workflows",
+            "later-ownerless-codeowners-file", "later-ownerless-root-codeowners", "later-ownerless-docs-codeowners",
+            "root-codeowners-unowned-by-github-line", "root-codeowners-owned",
+            "root-codeowners-not-covered-by-github-line", "comment-is-not-a-rule",
         ],
     )
     def test_owner_approval_needs_the_last_matching_rule_to_own_ci_config_and_the_codeowners_file(
@@ -3745,11 +3758,20 @@ class TestPrState:
         "pulls, expected",
         [
             ([_pull(7, "open")], {"state": "open", "number": 7, "merge_commit": None}),
-            ([_pull(7, "closed", "2026-12-01T10:00:00Z", "a" * 40)], {"state": "merged", "number": 7, "merge_commit": "a" * 40}),
+            (
+                [_pull(7, "closed", "2026-12-01T10:00:00Z", "a" * 40)],
+                {"state": "merged", "number": 7, "merge_commit": "a" * 40},
+            ),
             ([_pull(7, "closed")], {"state": "closed", "number": 7, "merge_commit": None}),
             ([], {"state": "none", "number": None, "merge_commit": None}),
-            ([_pull(9, "closed"), _pull(8, "open"), _pull(7, "closed", "2026-12-01T10:00:00Z", "b" * 40)], {"state": "open", "number": 8, "merge_commit": None}),
-            ([_pull(9, "closed"), _pull(7, "closed", "2026-12-01T10:00:00Z", "b" * 40)], {"state": "merged", "number": 7, "merge_commit": "b" * 40}),
+            (
+                [_pull(9, "closed"), _pull(8, "open"), _pull(7, "closed", "2026-12-01T10:00:00Z", "b" * 40)],
+                {"state": "open", "number": 8, "merge_commit": None},
+            ),
+            (
+                [_pull(9, "closed"), _pull(7, "closed", "2026-12-01T10:00:00Z", "b" * 40)],
+                {"state": "merged", "number": 7, "merge_commit": "b" * 40},
+            ),
         ],
         ids=["open", "merged", "closed-unmerged", "none", "open-outranks-others", "merged-outranks-closed"],
     )
@@ -3878,16 +3900,20 @@ class TestForgeReadsRunAsTheBot:
         assert th_cli._cmd_forge_rules(_rules_args(), env=env, runner=_Forge(repo=None)) == 1
         assert json.loads(capsys.readouterr().out)["error"] == "repository-unresolved"
 
-    def test_the_commands_are_wired_to_the_trailhead_entry_point(self, tmp_path, monkeypatch, capsys):  # inert-gate: allow seam smoke: argv through the real parser and dispatch
+    # inert-gate: allow seam smoke: argv through the real parser and dispatch
+    def test_the_commands_are_wired_to_the_trailhead_entry_point(self, tmp_path, monkeypatch, capsys):
         env = _fence(tmp_path)
         code = _run_cli(monkeypatch, env, ["forge-rules", "--account", "a", "--repo", "/nowhere", "--json"])
         assert code == FORGE["error_exit_code"]
         assert json.loads(capsys.readouterr().out)["error"] == "no-forge-identity"
-        code = _run_cli(monkeypatch, env, ["pr-state", "--account", "a", "--repo", "/nowhere", "--branch", "b", "--json"])
+        code = _run_cli(
+            monkeypatch, env, ["pr-state", "--account", "a", "--repo", "/nowhere", "--branch", "b", "--json"]
+        )
         assert code == FORGE["error_exit_code"]
         assert json.loads(capsys.readouterr().out)["error"] == "no-forge-identity"
 
-    def test_reason_codes_and_pr_states_the_code_emits_are_the_ones_the_fixture_documents(self):  # inert-gate: allow code-vs-document check, the fixture is the contract the module constants must match
+    # inert-gate: allow code-vs-document check, the fixture is the contract the module constants must match
+    def test_reason_codes_and_pr_states_the_code_emits_are_the_ones_the_fixture_documents(self):
         import trailhead.vcs.github as gh
 
         assert set(FORGE["reason_codes"]) == {

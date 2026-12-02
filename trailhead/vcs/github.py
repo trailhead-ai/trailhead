@@ -2218,7 +2218,11 @@ def forge_rules(repo_path: str, *, runner: rp.Runner) -> dict[str, Any]:
         raise ForgeReadError("gh-failed", f"repos/{owner_repo} did not name a default branch")
     items = _gh_api_list(f"repos/{owner_repo}/rules/branches/{quote(branch, safe='')}", repo_path, runner)
     rulesets = _gh_api_list(f"repos/{owner_repo}/rulesets?includes_parents=true", repo_path, runner)
-    active = {r.get("id"): r for r in rulesets if r.get("enforcement") == "active" and r.get("target", "branch") == "branch"}
+    active = {
+        r.get("id"): r
+        for r in rulesets
+        if r.get("enforcement") == "active" and r.get("target", "branch") == "branch"
+    }
     live = [i for i in items if i.get("ruleset_id") is None or i.get("ruleset_id") in active]
     pull_requests = [i for i in live if i.get("type") == "pull_request"]
     checks = [

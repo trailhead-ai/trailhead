@@ -1615,7 +1615,8 @@ def test_the_drive_constants_match_the_contract_fixture():  # inert-gate: allow 
         "setup_sandbox_keys": list(lp.SETUP_SANDBOX_KEYS),
         "drive_groups_output_keys": list(lp.DRIVE_GROUPS_OUTPUT_KEYS),
     } == {k: CONTRACT[k] for k in (
-        "drive_tool", "release_tool", "ritual_role", "build_role", "build_network_hosts", "sessions_tmux_socket", "ritual_session_pattern",
+        "drive_tool", "release_tool", "ritual_role", "build_role", "build_network_hosts", "sessions_tmux_socket",
+        "ritual_session_pattern",
         "task_wrapper_env", "task_wrapper_placeholders", "setup_sandbox_keys", "drive_groups_output_keys",
     )}
 
@@ -3699,7 +3700,9 @@ def test_a_build_launch_with_no_bot_identity_refuses_naming_the_command_that_sto
     assert "ranger forge-identity set --account a --login <bot>" in captured.err
 
 
-def test_a_ritual_launch_needs_no_bot_identity_and_carries_no_forge_env(tmp_path, monkeypatch, capsys, hermetic_git_env):
+def test_a_ritual_launch_needs_no_bot_identity_and_carries_no_forge_env(
+    tmp_path, monkeypatch, capsys, hermetic_git_env
+):
     env, ws, _ = _build_ready(tmp_path, hermetic_git_env, identity=False)
     assert _ritual_cli(monkeypatch, env, ws, "--headless") == 0
     out = json.loads(capsys.readouterr().out)

@@ -55,7 +55,8 @@ common directory's ``objects``, ``refs`` and ``logs``: enough to stage, commit, 
 push a named branch, and no more (``git push -u``, ``gc`` and deleting a packed branch need the common
 directory's config or packed-refs and are refused). As write-denied it contributes the common directory's
 ``config``, ``hooks`` and ``info`` and the worktree git directory's ``commondir``, ``gitdir`` and
-``config.worktree`` and ``modules`` (the submodule git directories, each with its own config and hooks): a planted config, hook or repointed ``commondir`` would later run unsandboxed in whatever
+``config.worktree`` and ``modules`` (the submodule git directories, each with its own config and hooks): a
+planted config, hook or repointed ``commondir`` would later run unsandboxed in whatever
 tool next touches the repository. A member created after launch, or whose ``.git`` is a directory (already
 inside the workspace and write-denied by ``workspace-guards``), is not named. These roles lie outside camp's
 state folder, so ``session_write_roots`` does not list them: they sit under a source repository's ``.git``,

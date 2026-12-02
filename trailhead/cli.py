@@ -751,7 +751,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Report which forge rules each repository lacks, read as the account's bot identity (JSON).",
     )
     rules_p.add_argument("--account", required=True, help="Account short name.")
-    rules_p.add_argument("--repo", required=True, action="append", metavar="PATH", help="A repository path; repeatable.")
+    rules_p.add_argument(
+        "--repo", required=True, action="append", metavar="PATH", help="A repository path; repeatable."
+    )
     rules_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
 
     prstate_p = subparsers.add_parser(
