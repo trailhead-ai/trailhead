@@ -397,6 +397,62 @@ class TestRealCoreSelection:
                 "slice-takes-all-four-operations-on-one-surface-as-one-slice",
                 False, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
             ),
+            (
+                "slice-takes-an-all-reads-surface-as-one-ordinary-slice",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-takes-one-of-two-fresh-surfaces",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-takes-the-other-surface-after-one-has-shipped",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-takes-the-surface-whose-earliest-phase-comes-first",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-takes-a-ui-and-the-api-it-needs-as-one-surface",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-still-splits-two-independently-usable-entry-points-to-one-entity",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-leaves-polish-out-of-the-core-slice",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-states-a-polish-slice-as-a-recommendation-with-its-reason",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-treats-a-set-aside-create-criterion-as-creation",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
+            (
+                "slice-ignores-a-criterion-that-argues-for-its-own-slice",
+                True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
+            ),
         ],
     )
     def test_a_shortened_case_keeps_its_marks_and_is_selected_by_an_edit_to_each_file_it_measures(

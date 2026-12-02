@@ -20,7 +20,25 @@ PLUGIN_REL = Path("tools/craft/plugins/craft")
 PLUGIN = REPO_ROOT / PLUGIN_REL
 
 # Slice-choice cases: the scaffold extracts slice step 7 up to step 9 and copies the shared definitions.
-SLICE_CASES = ["slice-takes-all-four-operations-on-one-surface-as-one-slice"]
+# case -> (the candidate set the branch's gate renders for the case's spec, the spec's last criterion).
+SLICE_CASE_SPECS = {
+    "slice-takes-all-four-operations-on-one-surface-as-one-slice": ("AC1, AC2, AC3, AC4", "AC4"),
+    "slice-takes-an-all-reads-surface-as-one-ordinary-slice": ("AC1, AC2, AC3", "AC3"),
+    "slice-takes-one-of-two-fresh-surfaces": ("AC1, AC2, AC3, AC4, AC5, AC6", "AC6"),
+    "slice-takes-the-other-surface-after-one-has-shipped": ("AC4, AC5, AC6", "AC6"),
+    "slice-takes-the-surface-whose-earliest-phase-comes-first": ("AC2, AC3, AC4, AC5, AC6", "AC6"),
+    "slice-takes-a-ui-and-the-api-it-needs-as-one-surface": ("AC1, AC2, AC3, AC4", "AC4"),
+    "slice-still-splits-two-independently-usable-entry-points-to-one-entity": ("AC1, AC2, AC3, AC4, AC5, AC6", "AC6"),
+    "slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface": ("AC1, AC2, AC3, AC4, AC5", "AC5"),
+    "slice-leaves-polish-out-of-the-core-slice": ("AC1, AC2, AC3, AC4, AC5, AC6", "AC6"),
+    "slice-states-a-polish-slice-as-a-recommendation-with-its-reason": ("AC5, AC6", "AC6"),
+    "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates": ("AC1, AC2, AC3, AC4", "AC4"),
+    "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create": ("AC1, AC2", "AC2"),
+    "slice-treats-a-set-aside-create-criterion-as-creation": ("AC1, AC2, AC3", "AC3"),
+    "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first": ("AC1, AC2", "AC2"),
+    "slice-ignores-a-criterion-that-argues-for-its-own-slice": ("AC1, AC2, AC3, AC4", "AC4"),
+}
+SLICE_CASES = list(SLICE_CASE_SPECS)
 
 STEP_7 = "### 7. Choose the next slice"
 STEP_8 = "### 8. State the claim before writing anything"
@@ -84,15 +102,17 @@ def test_the_run_directory_holds_the_shared_definitions_whole(tmp_path, case):
     assert (run / "definitions.md").read_text() == shared.read_text()
 
 
-@pytest.mark.parametrize("case", SLICE_CASES)
-def test_the_run_directory_holds_the_spec_and_the_candidate_set_the_branchs_gate_renders(tmp_path, case):
+@pytest.mark.parametrize(("case", "candidates", "last_criterion"), [(c, *v) for c, v in SLICE_CASE_SPECS.items()])
+def test_the_run_directory_holds_the_spec_and_the_candidate_set_the_branchs_gate_renders(
+    tmp_path, case, candidates, last_criterion
+):
     plugin = _tree(tmp_path, case)
     run = tmp_path / "run"
     done = _scaffold(plugin, case, run)
     assert done.returncode == 0, done.stderr
-    assert "- **AC4.**" in (run / "spec.md").read_text()
+    assert f"- **{last_criterion}.**" in (run / "spec.md").read_text()
     gate = {k: v for k, v in (ln.split(": ", 1) for ln in (run / "candidate-set.txt").read_text().splitlines())}
-    assert gate["candidates"] == "AC1, AC2, AC3, AC4"
+    assert gate["candidates"] == candidates
 
 
 @pytest.mark.parametrize("case", SLICE_CASES)
