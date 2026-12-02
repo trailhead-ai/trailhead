@@ -453,6 +453,10 @@ class TestRealCoreSelection:
                 "slice-ignores-a-criterion-that-argues-for-its-own-slice",
                 True, False, {"skills/_shared/slice.md", "skills/slice/SKILL.md"},
             ),
+            (
+                "plan-orders-tasks-by-phase-and-records-a-reviewability-claim",
+                False, False, {"skills/plan/SKILL.md", "templates/plan.md", "agents/planner.md"},
+            ),
         ],
     )
     def test_a_shortened_case_keeps_its_marks_and_is_selected_by_an_edit_to_each_file_it_measures(

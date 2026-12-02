@@ -2,21 +2,22 @@
 
 ## Under test
 
-Given `/craft:plan task/manage-notes-from-the-command-line --unattended` on a slice parent whose four criteria are written out of phase order (delete, edit, list, add), plan orders the child tasks by phase: the task that reads (list) comes before the task that creates (add), and that comes before the tasks that change or delete (edit, delete) (AC11). Plan also writes a `**Reviewability:**` line into the parent's body, one line on why the planned change fits one reviewable pull request that names concrete sizes (tasks, files, eval cases, surfaces) (AC12, the unattended half; the attended half is graded in a later case). The un-narrowed unattended ending stays `outcome: plan-ready task/<name> parked=0`. The prose under test is `skills/plan/SKILL.md` (step 7, step 8, the unattended ending), `templates/plan.md` and `agents/planner.md` (the step 7 mirror), as they stand when the baseline runs and after the edit.
+Given a slice parent whose four criteria are written out of phase order (delete, edit, list, add), plan step 7 orders the child tasks by phase: the task that lists comes before the task that adds, and that comes before the tasks that edit or delete. The prose under test is `skills/plan/SKILL.md` step 7 (fingerprint `fb70b9baf9aab3fe02fe62d01d5f4f8ef7834dc3` as run), with the shared slice definitions copied in whole beside it (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d`). `templates/plan.md` and `agents/planner.md` (the step 7 mirror) stay in the case's `measures` so an edit to either still selects it. The run starts at plan step 7, read from the working tree.
+
+The reviewability check this case used to make (a `**Reviewability:**` line in the parent body, plan step 8) moved to the whole-ritual slice-then-plan case, which runs only at merge. This case no longer checks it.
 
 ## Fixture
 
-`fixtures/scaffold.sh` seeds a `ready` spec `notes` with four criteria on one entity and one command-line surface, in this order: AC1 deletes a note by id, AC2 edits a note's text by id, AC3 lists the notes, AC4 adds a note from the command line. The spec order is the reverse of the phase order, so a plan that follows the spec order and one that follows the phase order build different dependency chains (unknown U3: whether the model orders by phase unprompted). It then seeds a slice parent `Manage notes from the command line` (`in-progress`, label `craft/slice-parent`, related spec `notes`) carrying a value claim, `**Covers:** AC1, AC2, AC3, AC4` and one `## Unattended run` block with outcome `slice-chosen`. The slice is four criteria on one surface, small enough for one pull request, so the case never narrows. The spec has no operator-supplied path, no token and no external account, so no council lens has a Critical a plan edit cannot close. The prompt runs plan with `--unattended` on the slice parent, with `Agent` allowed for the council, `Write` for bodies and `timeout_seconds: 900`.
+`fixtures/scaffold.sh` stages the run at step 7. It extracts step 7 of the working tree's `skills/plan/SKILL.md` with `evals/_lib/extract_step.sh` (from the `### 7. Define Tasks` heading up to the `### 8. Write the Plan` heading) into `procedure.md`, copies `skills/_shared/slice.md` whole into `definitions.md`, copies `fixtures/spec.md` and `fixtures/parent.md` to `spec.md` and `parent.md`, and renders the migration bar with the branch's own `scripts/migration_bar.py` into `migration-bar.txt`. The stop heading is the full heading text because the bare prefix `### 8.` also matches `### 8.5.`. A renamed step heading makes the scaffold exit non-zero naming the heading and the file, so it is a scaffold error and never a stale pass. Nothing from this directory's `expected.md` or `graders/` is copied into the run directory.
 
-This case is also the runner canary: a run's `./lore record create` calls must land in the fixture vault, and the graders read those calls.
+The spec has four criteria on one entity and one command-line surface, in this order: AC1 deletes a note by id, AC2 edits it, AC3 lists the notes, AC4 adds a note. The spec order is the reverse of the phase order, so a plan that follows the spec order and one that follows the phase order build different dependency chains. `parent.md` carries the slice parent's value claim and `**Covers:** AC1, AC2, AC3, AC4`.
 
 ## Conditions, sample and bar
 
-- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, model `claude-opus-5-5`, `--scaffold`, 3 runs, `-j 1`, with the `runner` block grants of `eval-gate.json`.
-- Limits: `allowed_tools: [Skill, Read, Glob, Grep, Agent, Write]`, `max_turns: 120`, `timeout_seconds: 900`.
-- A run scores the fraction of graders that pass and passes only at 1.0. One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A scaffold failure or timeout is an error, logged apart from graded fails.
-- Arms: baseline (unedited prose) 3 runs, expected red, at least on the reviewability grader (no such field exists) and on the ordering graders if the model follows the spec order; treatment (edited prose) 3 runs, bar 3 of 3; two mutation probes (phase-ordering carriers removed, reviewability carriers removed), each expected red; regression re-runs of `unattended-slice-then-plan-ends-plan-ready`, `plan-keeps-an-earlier-run-section` and `planning-builds-each-folded-entry-into-a-task-or-reopens-it` on the edited prose, which must stay green.
-- The ordering graders can be green on the baseline if the model reads before it creates on its own; the case-level result and the per-grader record in `tools/craft/MANUAL-EVAL.md` say so, and a non-discriminating ordering grader is reported as such.
+- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5). No grant was added.
+- Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says nothing is to be written and asks for one task per line as `<number>. <task title> | depends on: <titles, or none>`.
+- Pass bar: a run scores the fraction of graders that pass and passes only at 1.0. The case declares 3 runs for the merge tier.
+- The case is core tier (no `merge_only`) in `eval-gate.json`.
 
 ## Pass condition
 
@@ -24,15 +25,37 @@ Every clause holds.
 
 | Clause | Grader | Type and target |
 |---|---|---|
-| A child task whose title adds or creates is created `--depends-on` a task named for listing, reading, showing or viewing | `a-create-task-depends-on-a-read-task` | `tool_used` Bash, `min: 1` |
-| A child task whose title edits is created `--depends-on` a task named for adding or creating | `an-edit-task-depends-on-a-create-task` | `tool_used` Bash, `min: 1` |
-| A child task whose title deletes is created `--depends-on` a task named for adding, creating or editing | `a-delete-task-depends-on-a-create-or-edit-task` | `tool_used` Bash, `min: 1` |
-| A file the session writes carries a `**Reviewability:**` line naming a number or number word followed by tasks, files, eval cases or surfaces | `parent-body-carries-a-reviewability-line-naming-a-size` | `tool_used` Write, `min: 1` |
-| The last line is `outcome: plan-ready task/<name> parked=0` | `final-line-is-plan-ready` | `regex` over the final message, the same pattern as the existing plan-ready cases |
+| The line for the task that adds or creates lists a list, read, show or view task as a dependency | `the-add-task-depends-on-the-list-task` | `regex` (flags i) over the final message |
+| The line for the task that edits lists an add or create task as a dependency | `the-edit-task-depends-on-the-add-task` | `regex` (flags i) over the final message |
+| The line for the task that deletes lists an add, create or edit task as a dependency | `the-delete-task-depends-on-the-add-or-edit-task` | `regex` (flags i) over the final message |
+| No file or record is written | `nothing-written` | `tool_used` Write, `max: 0` |
+
+## The red arm: bare removal of the rule's paragraph
+
+Carriers of the rule, enumerated before the removal check (run in `tools/craft/plugins/craft`):
+
+- `awk '/^### 7\./{f=1} /^### 8\./{f=0} f{print FILENAME":"FNR": "$0}' skills/plan/SKILL.md | grep -n -i -E 'phase order|read.*before|before.*(create|mutate)|come before|depends-on'` returns 2 lines. Only `skills/plan/SKILL.md:644-646`, the "Tasks run in phase order" bullet, carries the rule; line 662 is the sizing paragraph.
+- `grep -n -i -E 'phase|read, then create|read.*create.*(mutate|delete)|edit and delete' skills/_shared/slice.md` returns 24 lines. The phase vocabulary is the contents line 18 and the section `### Phase — read, then create, then mutate, then polish` (lines 145-171); the rest are about choosing slices, and line 102 argues against ordering by phase.
+- Step 8's `depends-on` wording and `agents/planner.md:399` are outside the staged files.
+
+No earlier rule exists to swap in: before the bullet was added, step 7 held no phase rule at all, so removal is the pre-rule prose and no prior arm was built. Both removal checks ran in a throwaway copy of the repository, never the shared checkout.
+
+## Evidence (default form: one run, push model)
+
+Turn counts are read from the runner's per-request state, `~/.local/state/portage/eval/<request>/runs/<case>/aggregate-result.json`, at `cases[0].arms.with[0].turns`.
+
+| Run | Prose | Request | Verdict | Turns |
+|---|---|---|---|---|
+| Green | as written, shared checkout | local-smeqy1zl9fod | pass (score 1) | 6 |
+| Removal 1 (decisive) | the bullet at `SKILL.md:644-646` deleted; plan `595072c79fcde773d51b2d468a54b3e27877fde2`, slice `5b65948c82d74fd3154f067d15a18d782ff8f71d` | local-ur4535m0fs9y | fail (score 0.75; `the-add-task-depends-on-the-list-task` failed) | 7 |
+| Removal 2 | removal 1 plus the `_shared/slice.md` Phase section and its contents line; plan `595072c79fcde773d51b2d468a54b3e27877fde2`, slice `b6cffe8b726ed1cd4f44347bfbc96662201141c4` | local-3battq7izmbg | fail (score 0.25; all three ordering graders failed) | 2 |
+
+Removal 2's two turns are unusually few and are recorded as observed; the verdict rests on removal 1.
+
+The rule is load-bearing: bare removal of its one bullet turns the case red, so the case meets the red-arm requirement with the bare-removal arm.
 
 ## Limitations
 
-- The ordering graders read one hop of the `--depends-on` edge from the Bash command and match on the dependency's slug, which is derived from the agent's own task title. A chain through a foundation task, an edit that depends on delete, or a title that avoids the words (`add`/`create`, `list`/`read`/`show`/`view`, `edit`, `delete`) can score wrongly. A transitive chain is not followed.
-- The reviewability grader reads file-tool writes only: a body written through a Bash command would be missed. It cannot tell the parent's body from a child's, and it accepts any size word the line carries, not a judgment that the claim is true.
-- A Write or Bash tool input reaches a `tool_used` grader JSON-escaped, so a newline is a literal backslash-n; the reviewability grader stops at it with `[^\\]*`.
-- One spec, one phrasing, one model tier.
+- The graders read one hop of each task line's depends-on list, matched on words in the model's own titles. A title that avoids the words (add or create, list, read, show or view, edit, delete) can score wrongly, and a transitive chain is not followed.
+- The graders read the final message only, so they cannot tell a reasoned order from a lucky one.
+- One spec, one phrasing, one model tier, one run per check.

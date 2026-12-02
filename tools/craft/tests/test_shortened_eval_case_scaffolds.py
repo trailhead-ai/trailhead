@@ -40,17 +40,39 @@ SLICE_CASE_SPECS = {
 }
 SLICE_CASES = list(SLICE_CASE_SPECS)
 
+# The plan case stages plan step 7 and writes the spec and the slice parent as plain files.
+PLAN_CASE = "plan-orders-tasks-by-phase-and-records-a-reviewability-claim"
+
 STEP_7 = "### 7. Choose the next slice"
 STEP_8 = "### 8. State the claim before writing anything"
 STEP_9 = "### 9. Materialize the parent task"
+PLAN_STEP_7 = "### 7. Define Tasks"
+PLAN_STEP_8 = "### 8. Write the Plan"
 MARKER = "EDITED-MARKER-LINE-4f1c"
+
+# case -> (the procedure the scaffold extracts from, its headings in order, each with whether the
+# extracted step reaches it; the first opens the step and the last is the stop heading).
+SLICE_STEPS = [(STEP_7, True), (STEP_8, True), (STEP_9, False)]
+PLAN_STEPS = [(PLAN_STEP_7, True), (PLAN_STEP_8, False)]
+PROCEDURES = {case: ("skills/slice/SKILL.md", SLICE_STEPS) for case in SLICE_CASES}
+PROCEDURES[PLAN_CASE] = ("skills/plan/SKILL.md", PLAN_STEPS)
+STEP_ROWS = [
+    pytest.param(case, skill, heading, reaches, id=f"{case}-step-{heading[4]}-{'reaches' if reaches else 'past-stop'}")
+    for case, (skill, steps) in PROCEDURES.items()
+    for heading, reaches in steps
+]
+BOUNDARY_ROWS = [
+    pytest.param(case, skill, heading, id=f"{case}-{role}")
+    for case, (skill, steps) in PROCEDURES.items()
+    for role, heading in (("start-heading", steps[0][0]), ("stop-heading", steps[-1][0]))
+]
 
 
 def _tree(tmp_path: Path, case: str) -> Path:
     """A copy of the parts of the plugin tree a scaffold reads, at the same depth as the real one."""
     root = tmp_path / "repo"
     plugin = root / PLUGIN_REL
-    for rel in ("skills/slice/SKILL.md", "skills/_shared/slice.md"):
+    for rel in ("skills/slice/SKILL.md", "skills/plan/SKILL.md", "skills/_shared/slice.md"):
         (plugin / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(PLUGIN / rel, plugin / rel)
     ignore = shutil.ignore_patterns("__pycache__")
@@ -74,24 +96,19 @@ def _scaffold(plugin: Path, case: str, run_dir: Path) -> subprocess.CompletedPro
     )
 
 
-@pytest.mark.parametrize("case", SLICE_CASES)
-@pytest.mark.parametrize(
-    ("heading", "reaches_run_dir"),
-    [(STEP_7, True), (STEP_8, True), (STEP_9, False)],
-    ids=["step-7", "step-8", "step-9-is-past-the-stop-heading"],
-)
-def test_the_run_directory_holds_steps_7_and_8_of_the_working_trees_procedure(
-    tmp_path, case, heading, reaches_run_dir
+@pytest.mark.parametrize(("case", "skill", "heading", "reaches_run_dir"), STEP_ROWS)
+def test_the_run_directory_holds_the_staged_steps_of_the_working_trees_procedure(
+    tmp_path, case, skill, heading, reaches_run_dir
 ):
     plugin = _tree(tmp_path, case)
-    _edit(plugin / "skills/slice/SKILL.md", heading, f"{heading}\n\n{MARKER}")
+    _edit(plugin / skill, heading, f"{heading}\n\n{MARKER}")
     run = tmp_path / "run"
     done = _scaffold(plugin, case, run)
     assert done.returncode == 0, done.stderr
     assert (MARKER in (run / "procedure.md").read_text()) is reaches_run_dir
 
 
-@pytest.mark.parametrize("case", SLICE_CASES)
+@pytest.mark.parametrize("case", [*SLICE_CASES, PLAN_CASE])
 def test_the_run_directory_holds_the_shared_definitions_whole(tmp_path, case):
     plugin = _tree(tmp_path, case)
     shared = plugin / "skills/_shared/slice.md"
@@ -115,14 +132,30 @@ def test_the_run_directory_holds_the_spec_and_the_candidate_set_the_branchs_gate
     assert gate["candidates"] == candidates
 
 
-@pytest.mark.parametrize("case", SLICE_CASES)
-@pytest.mark.parametrize("missing", [STEP_7, STEP_9], ids=["start-heading", "stop-heading"])
-def test_a_renamed_step_heading_stops_the_scaffold_and_leaves_no_procedure(tmp_path, case, missing):
+@pytest.mark.parametrize(("case", "skill", "missing"), BOUNDARY_ROWS)
+def test_a_renamed_step_heading_stops_the_scaffold_and_leaves_no_procedure(tmp_path, case, skill, missing):
     plugin = _tree(tmp_path, case)
-    _edit(plugin / "skills/slice/SKILL.md", missing, missing.replace("### ", "## "))
+    _edit(plugin / skill, missing, missing.replace("### ", "## "))
     run = tmp_path / "run"
     done = _scaffold(plugin, case, run)
     assert done.returncode != 0
     assert missing[:6] in done.stderr
     assert "SKILL.md" in done.stderr
     assert not (run / "procedure.md").exists()
+
+
+def test_the_plan_case_run_directory_holds_the_spec_in_reverse_phase_order_and_the_slice_parent(tmp_path):
+    plugin = _tree(tmp_path, PLAN_CASE)
+    run = tmp_path / "run"
+    done = _scaffold(plugin, PLAN_CASE, run)
+    assert done.returncode == 0, done.stderr
+    spec = (run / "spec.md").read_text()
+    order = [spec.index(f"- **AC{n}.**") for n in (1, 2, 3, 4)]
+    assert order == sorted(order)
+    verbs = [spec[at:].splitlines()[0].split("The tool ")[1].split()[0] for at in order]
+    assert verbs == ["deletes", "edits", "lists", "adds"]
+    parent = (run / "parent.md").read_text()
+    assert "**Covers:** AC1, AC2, AC3, AC4" in parent
+    assert "**Value claim:**" in parent
+    bar = (run / "migration-bar.txt").read_text()
+    assert bar.startswith("migration-bar: (level: production)")
