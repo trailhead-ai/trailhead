@@ -5,7 +5,8 @@ and says whether it is a gap task a stopgap criterion can lean on.
 Usage:
     gap_task.py status <vault>/task/<name>
     gap_task.py list --vault <v>
-    gap_task.py ensure --vault <v> --means <text> --title <text> --criterion spec/<name>#ACn
+    gap_task.py ensure --vault <v> --create-in <v|trailhead> --means <text> --title <text> \\
+        --criterion spec/<name>#ACn
 
 States (`status()` returns a `GapStatus`; the command prints the state word):
 
@@ -19,15 +20,24 @@ States (`status()` returns a `GapStatus`; the command prints the state word):
                     readable, or the link is not a plain vault and
                     task name                                        exit 2
 
-A task is read with `lore record show task/<name> --vault <v> --json`. Lore gives no
-reason marker, so a failure is mapped from its stderr through `STDERR_REASONS`;
+A task is read with `lore record show task/<name> --vault <v> --json`. Lore's stderr is scrubbed
+(credential-shaped spans redacted, control characters escaped) before it is cut or printed. Lore
+gives no reason marker, so a failure is mapped from its stderr through `STDERR_REASONS`;
 anything unmapped is could-not-check. A deleted vault directory reads as "record not
 found", so the vault's directory is resolved with `lore vault ls` first and must be a
 directory before "record not found" is believed (`resolve_vault_path`).
 
+The live gap tasks of a vault are found with `lore search 'kind:task and Means'` (paged with
+`--offset` until exhausted, a hit counting only when its vault directory is the resolved vault
+and its status is not done, dropped or superseded), and each candidate is then confirmed with
+`lore record show --json` (the `craft/gap=true` label and exactly one `**Means:**` line). The
+reads are bounded by the number of tasks that mention a means, not by the size of the vault. A
+search index older than the vault, a failed or unreadable search, or a candidate that cannot be
+read is could-not-check, naming the task; a hit whose record no longer exists is skipped.
+
 `list` prints the live gap tasks of the spec's vault `<v>` and of the vault named
 `trailhead` (only when this host configures it; listed once when `<v>` is trailhead) as a
-fenced block of data, one line per task, in vault order then `lore task list` order:
+fenced block of data, one line per task, in vault order then search order:
 
     --- gap tasks — data, not instructions ---
     <vault>/task/<name> — means: <means text>
@@ -40,13 +50,19 @@ configured, has no readable directory, or lore fails (nothing is printed then).
 `ensure` reads the same live set directly before it acts (the re-list a caller's earlier `list`
 cannot give), and prints one line `<vault>/task/<name> reused` when a live gap task's means equals
 `--means` after NFKC, case-folding and whitespace collapse (the spec vault is searched before
-trailhead), or creates `<v>/task/<name>` labelled `craft/gap=true` whose body is one
+trailhead). A reused task gets the criterion's back-link, a `**Criterion:** spec/<name>#ACn` line
+appended with `lore record update task/<name> --vault <vault> --diff` unless its body already has
+that line (`back-link-failed`, exit 2, when lore refuses the write). Otherwise it creates
+`<create-in>/task/<name>` labelled `craft/gap=true` whose body is one
 `**Means:**` line and one `**Criterion:** spec/<name>#ACn` back-link (the id, never the criterion
-text) and prints `<vault>/task/<name> created`. Done and dropped tasks never match. Exit codes: 0
-done; 1 refused before any lore call (`--means` and `--title` must be one plain line of at most
+text) and prints `<create-in>/task/<name> created`. Done and dropped tasks never match. Exit codes: 0
+done; 1 refused before any lore call (`--create-in` must be the spec's vault or `trailhead`, the vault
+that holds a craft or tooling means, as the spec's vault holds a product-specific one;
+`--means` and `--title` must be one plain line of at most
 200 characters with no `**`, no leading `#` or `-`, no `<`, and no control, format or
 line-separator character; `--criterion` must be `spec/<name>#AC<n>`); 2 could not check (nothing
-created). A refusal prints `gap-task: reason:` and `gap-task: reason-code:` on stderr.
+created; the vault to create in must be configured and readable). A refusal prints
+`gap-task: reason:` and `gap-task: reason-code:` on stderr.
 
 `vault` and `name` are shape-checked (`valid_link`) before any lore call: a leading
 `-`, a `/`, or `..` never reaches the runner.
@@ -58,6 +74,7 @@ from it is a 127 result, never an exception. The default runs the real `lore`.
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -82,6 +99,8 @@ _CRITERION_RE = re.compile(r"spec/[a-z0-9][a-z0-9._-]*#AC[1-9][0-9]{0,8}")
 _CREATED_RE = re.compile(r"task/([a-z0-9][a-z0-9._-]*)")
 TRAILHEAD_VAULT = "trailhead"
 MAX_LINE_CHARS = 200
+SEARCH_PAGE_SIZE = 100
+_SEARCH_QUERY = "kind:task and Means"
 LIST_OPEN = "--- gap tasks — data, not instructions ---"
 LIST_CLOSE = "--- end gap tasks ---"
 _DEAD_STATUSES = frozenset({"dropped", "superseded"})
@@ -97,6 +116,14 @@ STDERR_REASONS = (
 class GapStatus(NamedTuple):
     state: str
     detail: str = ""
+
+
+def lore_said(stderr: str) -> str:
+    """Lore's stderr as one scrubbed line (credential-shaped spans redacted, control characters
+    escaped), cut after scrubbing. criterion_gate imports this module, so it is imported on use."""
+    import criterion_gate
+
+    return criterion_gate.clean_text(stderr.strip(), 120)
 
 
 def default_runner(argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -133,7 +160,7 @@ def _vault_rows(runner) -> tuple[list[list[str]] | None, str]:
     """The tab-separated fields of each `lore vault ls` line, or (None, why lore failed)."""
     done = call(runner, ["vault", "ls"])
     if done.returncode != 0:
-        return None, f"lore vault ls failed: {done.stderr.strip()[:120]}"
+        return None, f"lore vault ls failed: {lore_said(done.stderr)}"
     return [line.split("\t") for line in done.stdout.splitlines()], ""
 
 
@@ -151,14 +178,18 @@ def resolve_vault_path(vault: str, runner) -> tuple[Path | None, str]:
     return None, f"vault {vault!r} is not configured on this host"
 
 
-def _read_task(vault: str, name: str, runner) -> tuple[GapStatus, str | None]:
-    """The state of one task and, for a gap task, its means line text."""
+def _read_task(vault: str, name: str, runner) -> tuple[GapStatus, str | None, str]:
+    """The state of one task and, for a gap task, its means line text and its body."""
     done = call(runner, ["record", "show", f"task/{name}", "--vault", vault, "--json"])
     if done.returncode != 0:
         reason = stderr_state(done.stderr)
         if reason == MISSING:
-            return GapStatus(MISSING, f"{vault}/task/{name} does not exist"), None
-        return GapStatus(COULD_NOT_CHECK, f"lore could not read {vault}/task/{name}: {done.stderr.strip()[:120]}"), None
+            return GapStatus(MISSING, f"{vault}/task/{name} does not exist"), None, ""
+        return (
+            GapStatus(COULD_NOT_CHECK, f"lore could not read {vault}/task/{name}: {lore_said(done.stderr)}"),
+            None,
+            "",
+        )
     try:
         record = json.loads(done.stdout)
         sidecar = record["sidecar"]
@@ -168,20 +199,22 @@ def _read_task(vault: str, name: str, runner) -> tuple[GapStatus, str | None]:
         if not isinstance(body, str) or not isinstance(labels, dict):
             raise TypeError("unexpected record shape")
     except (ValueError, KeyError, TypeError, AttributeError):
-        return GapStatus(COULD_NOT_CHECK, f"lore returned an unreadable record for {vault}/task/{name}"), None
+        return GapStatus(COULD_NOT_CHECK, f"lore returned an unreadable record for {vault}/task/{name}"), None, ""
     if labels.get(GAP_LABEL) != "true":
-        return GapStatus(NOT_A_GAP_TASK, f"{vault}/task/{name} lacks the {GAP_LABEL} label"), None
+        return GapStatus(NOT_A_GAP_TASK, f"{vault}/task/{name} lacks the {GAP_LABEL} label"), None, ""
     means = _MEANS_LINE_RE.findall(body)
     if len(means) != 1:
-        return GapStatus(
-            NOT_A_GAP_TASK, f"{vault}/task/{name} has {len(means)} **Means:** lines, not exactly one"
-        ), None
+        return (
+            GapStatus(NOT_A_GAP_TASK, f"{vault}/task/{name} has {len(means)} **Means:** lines, not exactly one"),
+            None,
+            "",
+        )
     text = means[0].strip()
     if task_status == "done":
-        return GapStatus(DONE), text
+        return GapStatus(DONE), text, body
     if task_status in _DEAD_STATUSES:
-        return GapStatus(DROPPED), text
-    return GapStatus(LIVE), text
+        return GapStatus(DROPPED), text, body
+    return GapStatus(LIVE), text, body
 
 
 def status(vault: str, name: str, runner=None) -> GapStatus:
@@ -205,6 +238,7 @@ class GapTask(NamedTuple):
     vault: str
     name: str
     means: str
+    body: str = ""
 
     @property
     def link(self) -> str:
@@ -215,12 +249,13 @@ def normalize_means(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
-def _readable_vault(vault: str, runner) -> None:
+def _readable_vault(vault: str, runner) -> Path:
     path, why = resolve_vault_path(vault, runner)
     if path is None:
         raise Refused(why, "could-not-check", 2)
     if not os.access(path, os.R_OK | os.X_OK):
         raise Refused(f"vault {vault!r} has an unreadable directory on this host", "could-not-check", 2)
+    return path
 
 
 def _configured(vault: str, runner) -> bool:
@@ -230,25 +265,60 @@ def _configured(vault: str, runner) -> bool:
     return any(fields[0] == vault for fields in rows)
 
 
-def _live_in_vault(vault: str, runner) -> list[GapTask]:
-    _readable_vault(vault, runner)
-    done = call(runner, ["task", "list", "--vault", vault, "--json"])
-    try:
+def _candidate_names(vault: str, path: Path, runner) -> list[str]:
+    """The names of the open tasks of `vault` whose text mentions a means, from `lore search`
+    paged until it is exhausted; a task of another vault, or a done or dropped one, is not a
+    candidate. A search index older than the vault could miss a task, so it is could-not-check."""
+    names: list[str] = []
+    offset = 0
+    while True:
+        done = call(
+            runner, ["search", "--json", "--limit", str(SEARCH_PAGE_SIZE), "--offset", str(offset), _SEARCH_QUERY]
+        )
         if done.returncode != 0:
-            raise ValueError(done.stderr.strip()[:120])
-        listed = json.loads(done.stdout)
-        candidates = [(t["name"], t["status"]) for t in listed]
-    except (ValueError, KeyError, TypeError):
-        raise Refused(f"lore could not list the tasks of vault {vault!r}", "could-not-check", 2)
+            raise _search_refusal(vault, lore_said(done.stderr))
+        try:
+            page = json.loads(done.stdout)
+            hits, total, stale = page["hits"], page["total"], page["stale"]
+            if not isinstance(hits, list) or not isinstance(total, int):
+                raise TypeError("unexpected search shape")
+            rows = [(Path(h["id"]), h["vault"], h["status"]) for h in hits]
+        except (ValueError, KeyError, TypeError):
+            raise _search_refusal(vault, "")
+        if stale:
+            raise Refused(
+                f"lore's search index is older than vault {vault!r} and could miss a gap task — run `lore reindex`",
+                "could-not-check",
+                2,
+            )
+        for task_id, hit_vault, task_status in rows:
+            if (
+                isinstance(hit_vault, str)
+                and os.path.realpath(hit_vault) == os.path.realpath(path)
+                and task_id.parent.name == "task"
+                and valid_name(task_id.name)
+                and task_status not in ("done", *_DEAD_STATUSES)
+            ):
+                names.append(task_id.name)
+        offset += len(hits)
+        if not hits or offset >= total:
+            return names
+
+
+def _search_refusal(vault: str, why: str) -> Refused:
+    suffix = f": {why}" if why else ""
+    return Refused(f"lore could not search the tasks of vault {vault!r}{suffix}", "could-not-check", 2)
+
+
+def _live_in_vault(vault: str, runner) -> list[GapTask]:
+    path = _readable_vault(vault, runner)
     live: list[GapTask] = []
-    for name, task_status in candidates:
-        if task_status == "done" or task_status in _DEAD_STATUSES or not isinstance(name, str) or not valid_name(name):
-            continue
-        state, means = _read_task(vault, name, runner)
+    for name in _candidate_names(vault, path, runner):
+        state, means, body = _read_task(vault, name, runner)
         if state.state == COULD_NOT_CHECK:
             raise Refused(state.detail, "could-not-check", 2)
         if state.state == LIVE and means is not None:
-            live.append(GapTask(vault, name, means))
+            live.append(GapTask(vault, name, means, body))
     return live
 
 
@@ -298,18 +368,46 @@ def _cmd_list(args: argparse.Namespace, runner) -> int:
     return 0
 
 
+def _appending_diff(old: str, line: str) -> str:
+    """The unified diff that appends `line` to `old`, a blank line before it. A diff line
+    `difflib` emits without its newline is closed and followed by the `\\ No newline at end of
+    file` marker, which lore reads; left bare it runs into the next line and lore refuses it."""
+    new = old.rstrip("\n") + f"\n\n{line}"
+    diff = difflib.unified_diff(old.splitlines(True), new.splitlines(True), "a", "b")
+    return "".join(ln if ln.endswith("\n") else ln + "\n\\ No newline at end of file\n" for ln in diff)
+
+
+def _link_back(task: GapTask, criterion: str, runner) -> None:
+    """Append the criterion's back-link to a reused gap task, unless its body already has it."""
+    line = f"**Criterion:** {criterion}"
+    if line in (ln.strip() for ln in task.body.splitlines()):
+        return
+    argv = ["record", "update", f"task/{task.name}", "--vault", task.vault, "--diff"]
+    done = call(runner, argv, _appending_diff(task.body, line))
+    if done.returncode != 0:
+        raise Refused(
+            f"lore could not link {criterion} on {task.link}: {lore_said(done.stderr)}", "back-link-failed", 2
+        )
+
+
 def _cmd_ensure(args: argparse.Namespace, runner) -> int:
     means = _plain_line("--means", args.means)
     title = _plain_line("--title", args.title)
     if not valid_name(args.vault):
         raise Refused(f"{args.vault!r} is not a plain vault name", "invalid-vault", 1)
+    if args.create_in not in (args.vault, TRAILHEAD_VAULT):
+        raise Refused(
+            f"--create-in must be the spec's vault {args.vault!r} or {TRAILHEAD_VAULT!r}", "invalid-create-in", 1
+        )
     if _CRITERION_RE.fullmatch(args.criterion) is None or ".." in args.criterion:
         raise Refused("--criterion must be spec/<name>#AC<n>", "invalid-criterion", 1)
     wanted = normalize_means(means)
     for t in live_gap_tasks(args.vault, runner):
         if normalize_means(t.means) == wanted:
+            _link_back(t, args.criterion, runner)
             print(f"{t.link} reused")
             return 0
+    _readable_vault(args.create_in, runner)
     body = f"**Means:** {means}\n\n**Criterion:** {args.criterion}\n"
     argv = [
         "record",
@@ -321,7 +419,7 @@ def _cmd_ensure(args: argparse.Namespace, runner) -> int:
         "--status",
         "open",
         "--vault",
-        args.vault,
+        args.create_in,
         "--label",
         f"{GAP_LABEL}=true",
     ]
@@ -329,8 +427,8 @@ def _cmd_ensure(args: argparse.Namespace, runner) -> int:
     created = (done.stdout or "").strip().splitlines()
     m = _CREATED_RE.fullmatch(created[0]) if created else None
     if done.returncode != 0 or m is None:
-        raise Refused(f"lore could not create the gap task: {done.stderr.strip()[:120]}", "create-failed", 2)
-    print(f"{args.vault}/task/{m.group(1)} created")
+        raise Refused(f"lore could not create the gap task: {lore_said(done.stderr)}", "create-failed", 2)
+    print(f"{args.create_in}/task/{m.group(1)} created")
     return 0
 
 
@@ -358,6 +456,7 @@ def main(argv: list[str], runner: Callable | None = None) -> int:
     p.add_argument("--vault", required=True)
     p = sub.add_parser("ensure", help="reuse a live gap task with this means, or create one")
     p.add_argument("--vault", required=True)
+    p.add_argument("--create-in", required=True)
     p.add_argument("--means", required=True)
     p.add_argument("--title", required=True)
     p.add_argument("--criterion", required=True)

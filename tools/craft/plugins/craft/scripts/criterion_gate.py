@@ -470,6 +470,10 @@ def _clean(text: str, limit: int = 120) -> str:
     return cleaned if len(cleaned) <= limit else cleaned[:limit] + "…"
 
 
+clean_text = _clean
+"""Public name for `_clean`, for callers outside this module."""
+
+
 def _parse_approvals(spec_body: str) -> tuple[dict[str, str], list[Refusal]]:
     lines, masked = markdown_section.split_body(spec_body)
     located = markdown_section.section_range(

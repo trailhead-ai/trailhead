@@ -5,9 +5,14 @@ Usage:
     human_only.py approve --spec <name> --vault <v> --criteria ACn[,ACm] --reply <file>
 
 `--reply` is a file holding the operator's own reply. A criterion in `--criteria` is approved
-when the reply names its id (`AC7` is named by "AC7" and not by "AC17" or "AC70"; case does not
-matter). The reply's wording is not interpreted: naming a criterion is what approves it, so the
-caller puts exactly the criterion to the operator and passes their reply unedited. Named limit: a
+when the reply holds the form the gauntlet asks the operator for, "approve ACn" (`AC7` is approved
+by "approve AC7" and not by "approve AC17" or "approve AC70"; case does not matter), and that
+phrase is not negated: a "not", "never", "cannot" or "...n't" among the four words before
+"approve" in the same clause, with no "but", "and" or earlier "approve" between ("do not
+approve AC7"), leaves it unapproved. A bare mention ("AC7"),
+"approve AC4, not AC5" (for AC5) and "go" approve nothing. Nothing else in the reply is
+interpreted, so the caller puts exactly the criterion to the operator and passes their reply
+unedited. Named limit: a
 session that writes the reply file itself can approve, as a forged passed answer can; the spec
 review has no unattended mode, so the command is reached attended.
 
@@ -56,6 +61,9 @@ from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 PROG = "human-only"
 MAX_REPLY_BYTES = 64 * 1024
 _ID_RE = re.compile(r"AC[1-9][0-9]{0,8}")
+_NEGATORS = frozenset({"not", "never", "cannot", "dont", "wont", "cant"})
+_CLAUSE_BREAKS = frozenset({"approve", "but", "and", "then", "however", "yet"})
+_NEGATION_WINDOW = 4
 _DUPLICATE = criterion_gate.READY_DUPLICATE_APPROVALS_HEADING
 
 
@@ -77,8 +85,20 @@ def _read_reply(path: str) -> str:
         raise Refusal(f"--reply could not be read: {type(e).__name__}", "unreadable-reply", 2)
 
 
-def _named(reply: str, identifier: str) -> bool:
-    return re.search(rf"(?<![A-Za-z0-9]){identifier}(?![0-9])", reply, re.IGNORECASE) is not None
+def _negated(before: str) -> bool:
+    """Whether the words just before an "approve" (back to the clause's start) negate it."""
+    for w in reversed(re.split(r"[.;:!?,\n]", before)[-1].lower().split()[-_NEGATION_WINDOW:]):
+        if w in _CLAUSE_BREAKS:
+            return False
+        if w in _NEGATORS or w.endswith(("n't", "n’t")):
+            return True
+    return False
+
+
+def _approved(reply: str, identifier: str) -> bool:
+    """Whether the reply says "approve <identifier>" and never negates that phrase."""
+    found = list(re.finditer(rf"(?<![A-Za-z0-9])approve\s+{identifier}(?![0-9])", reply, re.IGNORECASE))
+    return bool(found) and not any(_negated(reply[: m.start()]) for m in found)
 
 
 def _with_approvals(body: str, lines_by_id: dict[str, str]) -> str:
@@ -158,7 +178,7 @@ def approve(args, runner) -> int:
     sw.check_names(args.spec, args.vault)
     ids = _parse_ids(args.criteria)
     reply = _read_reply(args.reply)
-    named = [i for i in ids if _named(reply, i)]
+    named = [i for i in ids if _approved(reply, i)]
     left = [i for i in ids if i not in named]
     if not named:
         for i in left:

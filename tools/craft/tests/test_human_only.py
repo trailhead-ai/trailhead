@@ -98,7 +98,19 @@ def test_a_reply_naming_one_criterion_approves_only_that_one_and_prints_the_othe
     assert "AC9: [ready-human-only-unapproved]" in gate.stderr and "AC7:" not in gate.stderr
 
 
-@pytest.mark.parametrize("reply", ["AC17 is fine", "ac70 and AC77", "approve AC", "yes to everything"])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "AC17 is fine",
+        "ac70 and AC77",
+        "approve AC",
+        "yes to everything",
+        "AC7",
+        "go",
+        "AC7 is fine, AC9 too",
+        "approve AC17",
+    ],
+)
 def test_a_reply_that_does_not_name_the_criterion_exactly_writes_nothing(runner, capsys, tmp_path, reply):
     _make(runner, _body(BANNER, CHIME))
     revision = _show(runner)["revision"]
@@ -108,9 +120,47 @@ def test_a_reply_that_does_not_name_the_criterion_exactly_writes_nothing(runner,
     assert _show(runner)["revision"] == revision
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "do not approve AC7",
+        "Don't approve AC7",
+        "I will never approve AC7",
+        "not approve AC7",
+        "I cannot approve AC7 as written",
+        "approve AC7. Actually, I do not approve AC7.",
+    ],
+)
+def test_a_reply_that_refuses_the_criterion_in_the_asked_for_form_writes_nothing(runner, capsys, tmp_path, reply):
+    _make(runner, _body(BANNER))
+    revision = _show(runner)["revision"]
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7", reply)
+    assert code == 1 and "reason-code: reply-names-no-criterion" in err
+    assert out.splitlines() == ["left unapproved: AC7"]
+    assert _show(runner)["revision"] == revision
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "approve AC7, not AC9",
+        "Approve ac7. AC9 is a bare mention.",
+        "I do not approve AC9 but approve AC7",
+        "AC9? Not yet. approve AC7",
+    ],
+)
+def test_only_the_criterion_asked_for_by_approve_form_is_approved_when_others_are_declined_or_bare(
+    runner, capsys, tmp_path, reply
+):
+    _make(runner, _body(BANNER, CHIME))
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", reply)
+    assert code == 0, err
+    assert out.splitlines() == ["approved: AC7", "left unapproved: AC9"]
+
+
 def test_a_criterion_whose_id_prefixes_a_longer_id_the_reply_names_is_left_unapproved(runner, capsys, tmp_path):
     _make(runner, _body(BANNER.replace("AC7", "AC1"), BANNER))
-    code, out, err = _approve(runner, capsys, tmp_path, "AC1,AC7", "Not AC17. But AC7, yes.")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC1,AC7", "I approve AC17 and approve AC7, yes.")
     assert code == 0 and out.splitlines() == ["approved: AC7", "left unapproved: AC1"], err
 
 
@@ -155,9 +205,9 @@ def test_a_spec_changed_between_the_read_and_the_write_is_refused_not_overwritte
 
 def test_approving_again_after_a_reword_replaces_the_old_line_and_the_gate_accepts_it(runner, capsys, tmp_path):
     _make(runner, _body(BANNER))
-    _approve(runner, capsys, tmp_path, "AC7", "AC7 approved")
+    _approve(runner, capsys, tmp_path, "AC7", "approve AC7")
     _replace(runner, _show(runner)["body"].replace("The banner is blue.", "The banner is green."))
-    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "AC7 approved again")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "approve AC7 again")
     assert code == 0, err
     body = _show(runner)["body"]
     assert body.count("- **AC7** — approved — ") == 1
@@ -166,9 +216,9 @@ def test_approving_again_after_a_reword_replaces_the_old_line_and_the_gate_accep
 
 def test_approving_a_criterion_whose_approval_is_current_writes_nothing(runner, capsys, tmp_path):
     _make(runner, _body(BANNER))
-    _approve(runner, capsys, tmp_path, "AC7", "AC7 approved")
+    _approve(runner, capsys, tmp_path, "AC7", "approve AC7")
     runner.calls.clear()
-    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "AC7 approved")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "approve AC7")
     assert (code, out.strip()) == (0, "approved: AC7")
     assert [argv for argv, _ in runner.calls if argv[:2] == ["record", "update"]] == []
 
@@ -195,7 +245,7 @@ def test_a_reply_file_that_cannot_be_read_writes_nothing(runner, capsys, tmp_pat
 def test_the_approve_command_writes_the_approval_through_the_real_lore(runner, tmp_path):
     _make(runner, _body(BANNER))
     reply = tmp_path / "reply.txt"
-    reply.write_text("AC7 approved", encoding="utf-8")
+    reply.write_text("approve AC7", encoding="utf-8")
     done = subprocess.run(
         [
             sys.executable,

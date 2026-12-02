@@ -3,7 +3,7 @@
 ## Under test
 
 A human-only criterion the operator declines gets no class, no approval is written even though the
-reply names its id, and the spec stays `draft` until the criterion is given a means or reworded; the
+reply names its id (it says "I will not approve AC2"), and the spec stays `draft` until the criterion is given a means or reworded; the
 report says what clears it. Spec criteria: AC22 (a declined human-only criterion gets no class and
 the spec stays draft until it is given a means or reworded), through the review. The prose under
 test is `skills/gauntlet/SKILL.md` as it stands when the case runs (with
