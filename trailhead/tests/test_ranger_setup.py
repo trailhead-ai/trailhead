@@ -423,4 +423,7 @@ def test_the_identity_store_sits_where_the_contract_fixture_says_under_outposts_
     env = _env(tmp_path)
     relative = identity_path(account, env=env).relative_to(outpost_state(env=env))
     assert str(relative) == FORGE_CONTRACT["identity_store"].replace("<account>", account)
-    assert FORGE_CONTRACT["identity_file_mode"] == "0600" and FORGE_CONTRACT["identity_dir_mode"] == "0700"
+    assert _set_identity(env, account=account) == 0
+    stored = identity_path(account, env=env)
+    assert oct(stat.S_IMODE(stored.stat().st_mode)) == "0o" + FORGE_CONTRACT["identity_file_mode"].lstrip("0")
+    assert oct(stat.S_IMODE(stored.parent.stat().st_mode)) == "0o" + FORGE_CONTRACT["identity_dir_mode"].lstrip("0")

@@ -3853,7 +3853,7 @@ class TestForgeReadsRunAsTheBot:
         assert code == FORGE["error_exit_code"]
         assert json.loads(capsys.readouterr().out)["error"] == "no-forge-identity"
 
-    def test_reason_and_error_codes_the_code_emits_are_the_ones_the_fixture_documents(self):
+    def test_reason_codes_and_pr_states_the_code_emits_are_the_ones_the_fixture_documents(self):  # inert-gate: allow code-vs-document check, the fixture is the contract the module constants must match
         import trailhead.vcs.github as gh
 
         assert set(FORGE["reason_codes"]) == {

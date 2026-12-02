@@ -233,7 +233,7 @@ def test_build_profile_writes_the_member_gitdir_and_the_common_objects_refs_logs
     } <= set(build.write_denied)
 
 
-def test_ritual_profile_still_writes_nothing_of_the_member_git_directories(tmp_path, hermetic_git_env):
+def test_ritual_profile_grants_no_write_under_the_common_git_directory(tmp_path, hermetic_git_env):
     workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
     ritual = _resolved_in(RITUAL_PROFILE, tmp_path, workspace)
     assert not [p for p in ritual.writable if common in (p, *p.parents)]
