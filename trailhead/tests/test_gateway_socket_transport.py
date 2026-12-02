@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import socket
 import stat
@@ -266,3 +267,21 @@ def test_a_small_refusal_body_on_a_stream_is_still_a_refusal(monkeypatch):
     _reply_of(monkeypatch, 403, b'{"error": "nope"}')
     stream = outpost_http.open_stream("/x")
     assert (stream.refusal.status, stream.refusal.body) == (403, {"error": "nope"})
+
+
+class _Conn:
+    def close(self) -> None:
+        pass
+
+
+def test_a_streamed_line_with_no_newline_is_delivered_in_pieces_no_larger_than_the_cap():
+    body = b"x" * (outpost_http.MAX_STREAM_LINE_BYTES * 4 + 7)
+    stream = outpost_http.Stream(_Conn(), io.BytesIO(body), None)
+    pieces = list(stream.lines())
+    assert max(len(p) for p in pieces) <= outpost_http.MAX_STREAM_LINE_BYTES
+    assert b"".join(pieces) == body
+
+
+def test_ordinary_streamed_lines_arrive_whole():
+    stream = outpost_http.Stream(_Conn(), io.BytesIO(b"one\ntwo\n\nthree"), None)
+    assert list(stream.lines()) == [b"one\n", b"two\n", b"\n", b"three"]

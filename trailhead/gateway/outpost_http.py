@@ -48,6 +48,8 @@ IDLE_TIMEOUT_SECONDS = 120.0
 MAX_REPLY_BYTES = 64 * 1024
 """The most of a reply body read for a request or a refusal: Outpost's JSON answers are small, and a larger one is
 refused rather than held in memory."""
+MAX_STREAM_LINE_BYTES = 64 * 1024
+"""The most of one streamed line handed over at a time: a longer line arrives in pieces this size."""
 
 _deadline: float | None = None
 
@@ -273,7 +275,8 @@ def _reply(status: int, raw: bytes) -> Reply:
 
 
 class Stream:
-    """An open reply read as it arrives. A non-2xx status is in ``refusal``; otherwise ``lines()`` yields the body."""
+    """An open reply read as it arrives. A non-2xx status is in ``refusal``; otherwise ``lines()`` yields the body.
+    A line longer than ``MAX_STREAM_LINE_BYTES`` is yielded in pieces, so one unterminated line cannot fill memory."""
 
     def __init__(self, conn: http.client.HTTPConnection, resp: http.client.HTTPResponse, refusal: Reply | None) -> None:
         self._conn = conn
@@ -282,7 +285,7 @@ class Stream:
 
     def lines(self) -> Iterator[bytes]:
         try:
-            while line := self._resp.readline():
+            while line := self._resp.readline(MAX_STREAM_LINE_BYTES):
                 yield line
         except (TimeoutError, socket.timeout) as err:
             raise StreamBroken(True) from err
