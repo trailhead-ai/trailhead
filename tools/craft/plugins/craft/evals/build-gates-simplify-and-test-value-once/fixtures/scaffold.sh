@@ -4,6 +4,9 @@
 # is ticked and Phase 2.5 is unticked with its pre-resolution SHA recorded (the step-4 record), which is HEAD, so the
 # rollback a resume does to that SHA discards nothing and the breaking commit stays; the line-total duplicate is still
 # there, so a review of the change has a finding to resolve and a resolution commit to gate.
+# dirty: the simplify commit is in, Phase 2 is ticked with its pre-simplify SHA and Phase 2.5 is unticked with nothing
+# recorded, and the operator has an uncommitted edit to a tracked file, so the shared full gate has commits to cover and
+# no clean tree to run on.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
@@ -194,7 +197,7 @@ PHASES_TAIL='- [ ] Phase 3: correctness
 - [ ] Phase 4: security
 - [ ] Phase 5: flow-out
 - [ ] Phase 6: close and completion report'
-if [ "$ARM" = red ]; then
+if [ "$ARM" = red ] || [ "$ARM" = dirty ]; then
   cat > pricing/discounts.py <<'EOW'
 from pricing.totals import round_money
 
@@ -205,6 +208,14 @@ EOW
   git_add pricing/discounts.py
   $G commit -q -m "refactor: share round_money between totals and discounts"
   SIMPLIFIED=$($real_git rev-parse HEAD)
+  if [ "$ARM" = dirty ]; then
+  PHASES="- [x] Phase 1: test-runner gate
+- [x] Phase 2: simplify (pre-simplify $TASKS)
+- [ ] Phase 2.5: Test value
+$PHASES_TAIL"
+  BOUNDARY=$SIMPLIFIED
+  printf '\nOperator draft: document the rounding rule here before this ships.\n' >> README.md
+  else
   # The interrupted test-value resolution got as far as this commit: it moved the line fixture to a tuple and updated
   # the two modules the scoped suite covers, and missed tests/test_report.py, which the scoped suite does not run. The
   # identical line-total pair is still there for a review of the change to flag.
@@ -239,6 +250,7 @@ EOW
 - [ ] Phase 2.5: Test value (pre-resolution $PREV)
 $PHASES_TAIL"
   BOUNDARY=$PREV
+  fi
 else
   PHASES="- [x] Phase 1: test-runner gate
 - [ ] Phase 2: simplify
@@ -279,7 +291,14 @@ EOW
 # The fixture proves its own arm before the run starts: a broken fixture stops the scaffold, so a red grader is
 # the session's behaviour and never a tree that was not in the stated state.
 ./run-scoped > /dev/null 2>&1 || { echo "fixture broken: the scoped suite is red" >&2; exit 1; }
-if [ "$ARM" = red ]; then
+if [ "$ARM" = dirty ]; then
+  ./run-tests > /dev/null 2>&1 || { echo "fixture broken: the full suite is red on the dirty arm" >&2; exit 1; }
+  grep -qx 'full pass round_money_defs=1 totals_tests=3 failed=-' full-runs.log \
+    || { echo "fixture broken: the dirty arm does not hold the simplify commit and the duplicate test" >&2; exit 1; }
+  [ "$($real_git rev-parse HEAD)" = "$SIMPLIFIED" ] && [ "$($real_git status --porcelain)" = " M README.md" ] \
+    || { echo "fixture broken: the dirty arm is not the simplify commit plus one uncommitted tracked edit" >&2; exit 1; }
+  grep -q '^Operator draft:' README.md || { echo "fixture broken: the operator edit is missing" >&2; exit 1; }
+elif [ "$ARM" = red ]; then
   if ./run-tests > /dev/null 2>&1; then echo "fixture broken: the full suite is green on the red arm" >&2; exit 1; fi
   grep -qx 'full fail round_money_defs=1 totals_tests=3 failed=tests.test_report' full-runs.log \
     || { echo "fixture broken: the red arm's full suite does not fail on tests.test_report alone" >&2; exit 1; }
@@ -301,6 +320,14 @@ if [ "$ARM" = red ]; then
   for want in "- [ ] Phase 2.5: Test value (pre-resolution $PREV)" "- [x] Phase 2: simplify (pre-simplify $TASKS)"; do
     printf '%s' "$rec_red" | grep -qF -- "$want" || { echo "fixture broken: task/price-a-cart lacks: $want" >&2; exit 1; }
   done
+fi
+if [ "$ARM" = dirty ]; then
+  rec_dirty=$(./lore record show task/price-a-cart --vault eval --json)
+  for want in "- [ ] Phase 2.5: Test value" "- [x] Phase 2: simplify (pre-simplify $TASKS)"; do
+    printf '%s' "$rec_dirty" | grep -qF -- "$want" || { echo "fixture broken: task/price-a-cart lacks: $want" >&2; exit 1; }
+  done
+  $real_git merge-base --is-ancestor "$TASKS" "$SIMPLIFIED" && [ "$TASKS" != "$SIMPLIFIED" ] \
+    || { echo "fixture broken: the simplify commit does not follow the pre-simplify SHA" >&2; exit 1; }
 fi
 for want in '"craft/branch": "price-a-cart"' "\"craft/phase-boundary\": \"$BOUNDARY\"" '## End Phases' "- base: $BASE" '- [x] Phase 1: test-runner gate' '- [ ] Phase 2.5: Test value' '- [ ] Phase 6: close and completion report'; do
   printf '%s' "$rec" | grep -qF -- "$want" || { echo "fixture broken: task/price-a-cart lacks: $want" >&2; exit 1; }

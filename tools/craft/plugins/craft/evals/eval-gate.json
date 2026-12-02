@@ -1091,6 +1091,11 @@
         "agents/simplifier.md"
       ]
     },
+    "build-gates-simplify-and-test-value-once-blocks-when-the-tree-is-dirty": {
+      "measures": [
+        "skills/_shared/execute.md"
+      ]
+    },
     "build-gates-simplify-and-test-value-once-diagnoses-a-red-gate-before-reverting": {
       "measures": [
         "skills/_shared/execute.md",
