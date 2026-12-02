@@ -589,6 +589,41 @@ def _admin_name(wt: Path) -> str:
     return Path(git_dir).name
 
 
+class TestMemberBranchNeedsNoConfigWrite:
+    """A member's branch is created without writing the repository's config.
+
+    The sandbox holds `.git/config.lock` while any sandboxed command runs, in the
+    shared clone every member worktree uses, so any config write fails then.
+    """
+
+    def test_a_branch_off_origin_main_is_added_while_the_config_is_locked(self, tmp_path):
+        from camp.provision.reconcile import _add_worktree_for_member
+
+        repo = tmp_path / "trailhead"
+        init_git_repo(repo, origin=True)
+        (repo / ".git" / "config.lock").write_text("")
+        slug = "locked"
+        member = {"name": "trailhead", "repo_root": str(repo)}
+        wt_path = tmp_path / "ws" / slug / "trailhead"
+
+        _add_worktree_for_member(
+            member,
+            wt_path,
+            f"worktree-{slug}",
+            repo,
+            base="origin/main",
+            slug=slug,
+        )
+
+        head = subprocess.run(
+            ["git", "-C", str(wt_path), "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert head.stdout.strip() == f"worktree-{slug}"
+
+
 class TestWorktreeAdminName:
     def test_admin_name_is_slug_not_member(self, two_member_group):
         """Each member worktree's git admin name is the SLUG; folder is the member."""
@@ -2028,32 +2063,33 @@ class TestStatusBranchDrift:
         by_name = {m["name"]: m for m in report["members"]}
         assert by_name["repo_a"]["upstream"] == "gone"
 
-    def test_upstream_none_when_unset(self, origin_two_member_group):
+    def test_upstream_none_for_a_freshly_provisioned_member(self, origin_two_member_group):
         from camp.provision.reconcile import reconcile_worktree
         from camp.provision.lifecycle import provision_status_code
 
         g = origin_two_member_group
         slug = "drift-none"
         reconcile_worktree(g["group"], slug, env=g["env"])
-        wt_a = _member_wt("testgroup", slug, "repo_a", g["env"])
-        _git_ok("git", "-C", str(wt_a), "branch", "--unset-upstream")
 
         _code, report = provision_status_code(g["group"], slug, env=g["env"], drift=True)
         by_name = {m["name"]: m for m in report["members"]}
         assert by_name["repo_a"]["upstream"] == "none"
+        assert by_name["repo_b"]["upstream"] == "none"
 
-    def test_upstream_ok_by_default(self, origin_two_member_group):
+    def test_upstream_ok_when_set_and_resolving(self, origin_two_member_group):
         from camp.provision.reconcile import reconcile_worktree
         from camp.provision.lifecycle import provision_status_code
 
         g = origin_two_member_group
         slug = "drift-ok"
         reconcile_worktree(g["group"], slug, env=g["env"])
+        wt_a = _member_wt("testgroup", slug, "repo_a", g["env"])
+        _git_ok("git", "-C", str(wt_a), "branch", "--set-upstream-to=origin/main")
 
         _code, report = provision_status_code(g["group"], slug, env=g["env"], drift=True)
         by_name = {m["name"]: m for m in report["members"]}
         assert by_name["repo_a"]["upstream"] == "ok"
-        assert by_name["repo_b"]["upstream"] == "ok"
+        assert by_name["repo_b"]["upstream"] == "none"
 
     def test_missing_worktree_reports_null_ahead_behind(self, origin_two_member_group):
         """A member with no worktree yet (still pending) reports ahead/behind
@@ -2358,6 +2394,36 @@ class TestGitBranchDriftHelper:
 # Test: cmd_sync_group actually fast-forwards clean members and skips a dirty
 # or off-main one (the existing test only asserted membership of the result).
 # ---------------------------------------------------------------------------
+
+
+class TestUnpushedCommits:
+    """`unpushed_commits` counts the commits no remote has, upstream or not."""
+
+    def _branch_without_upstream(self, tmp_path: Path) -> Path:
+        repo = tmp_path / "repo"
+        init_git_repo(repo, origin=True)
+        _git_ok("git", "-C", str(repo), "checkout", "-q", "--no-track", "-b", "topic", "origin/main")
+        return repo
+
+    @pytest.mark.parametrize("new_commits", [0, 1, 2])
+    def test_a_branch_with_no_upstream_counts_its_commits_no_remote_has(self, tmp_path, new_commits):
+        from camp.gitutil import _git_repo_status
+
+        repo = self._branch_without_upstream(tmp_path)
+        for i in range(new_commits):
+            _git_ok("git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", f"c{i}")
+
+        assert _git_repo_status(repo)["unpushed_commits"] == new_commits
+
+    def test_a_branch_with_an_upstream_counts_commits_past_it(self, tmp_path):
+        from camp.gitutil import _git_repo_status
+
+        repo = tmp_path / "repo"
+        init_git_repo(repo, origin=True)
+        _git_ok("git", "-C", str(repo), "checkout", "-q", "-b", "topic", "--track", "origin/main")
+        _git_ok("git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "c0")
+
+        assert _git_repo_status(repo)["unpushed_commits"] == 1
 
 
 class TestCmdSyncGroupBehaviour:
