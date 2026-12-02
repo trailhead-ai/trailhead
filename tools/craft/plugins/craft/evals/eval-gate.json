@@ -44,7 +44,12 @@
       "Bash(./git *)",
       "Bash(./run-tests)",
       "Bash(./suite-queue run --job ./job -- ./run-tests)",
-      "Bash(./suite-queue wait --job ./job --timeout 30)"
+      "Bash(./suite-queue wait --job ./job --timeout 30)",
+      "Bash(./run-scoped)",
+      "Bash(./scripts/footprint_guard.py *)",
+      "Bash(./scripts/test_value.py *)",
+      "Bash(./py-home/bin/python3 -m unittest *)",
+      "Bash(sha256sum *)"
     ],
     "max_cost_usd": 10
   },
@@ -1078,6 +1083,18 @@
       "measures": [
         "agents/test-runner.md",
         "skills/_shared/execute.md"
+      ]
+    },
+    "build-gates-simplify-and-test-value-once": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "agents/simplifier.md"
+      ]
+    },
+    "build-gates-simplify-and-test-value-once-diagnoses-a-red-gate-before-reverting": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "agents/troubleshooter.md"
       ]
     }
   }
