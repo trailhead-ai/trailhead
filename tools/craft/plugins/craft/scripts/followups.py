@@ -358,27 +358,39 @@ def parse_followups(body: str) -> list[Entry]:
 
 
 def compose_entry(
-    entry_id: str, title: str, what: str, where: Sequence[str], found: str
+    entry_id: str,
+    title: str,
+    what: str,
+    where: Sequence[str],
+    found: str,
+    severity: str | None = None,
+    category: str | None = None,
 ) -> str:
     """One `status: open` entry in the section grammar, no trailing newline.
 
     The text is parsed back before it is returned; any input the parser would
     read differently (or reject) raises FollowupsError instead of producing
     an entry that is not the one asked for."""
-    text = "\n".join(
-        [
-            f"- **{entry_id}.** {title}",
-            "  - status: open",
-            f"  - what: {what}",
-            "  - where: " + ", ".join(f"`{w}`" for w in where),
-            f"  - found: {found}",
-        ]
-    )
-    expected = (entry_id, title, what, tuple(where), found)
+    lines = [
+        f"- **{entry_id}.** {title}",
+        "  - status: open",
+        f"  - what: {what}",
+        "  - where: " + ", ".join(f"`{w}`" for w in where),
+        f"  - found: {found}",
+    ]
+    if severity is not None:
+        lines.append(f"  - severity: {severity}")
+    if category is not None:
+        lines.append(f"  - category: {category}")
+    text = "\n".join(lines)
+    expected = (entry_id, title, what, tuple(where), found, severity, category)
     parsed = parse_followups(f"{HEADING}\n\n{text}\n")
     if (
         len(parsed) != 1
-        or (parsed[0].id, parsed[0].title, parsed[0].what, parsed[0].where, parsed[0].found)
+        or (
+            parsed[0].id, parsed[0].title, parsed[0].what, parsed[0].where, parsed[0].found,
+            parsed[0].severity, parsed[0].category,
+        )
         != expected
     ):
         raise FollowupsError(

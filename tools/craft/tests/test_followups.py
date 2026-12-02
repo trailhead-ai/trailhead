@@ -361,18 +361,23 @@ def test_excise_section_without_section_only_trims_trailing_whitespace():
 
 
 @pytest.mark.parametrize(
-    "entry_id,title,what,where,found",
+    "entry_id,title,what,where,found,severity,category",
     [
-        ("F1", "Short title", "something is wrong", ("a/b.py",), "during review"),
-        ("F12", "Pipe | in title", "a | b", ("x.py", "dir/y.py", "z/w.md"), "while building task/x"),
-        ("F3", "Tabs\tand `ticks`", "uses `code` here", ("p.py",), "found: with colon"),
+        ("F1", "Short title", "something is wrong", ("a/b.py",), "during review", None, None),
+        ("F12", "Pipe | in title", "a | b", ("x.py", "dir/y.py", "z/w.md"), "while building task/x", None, None),
+        ("F3", "Tabs\tand `ticks`", "uses `code` here", ("p.py",), "found: with colon", None, None),
+        ("F4", "Rated", "w", ("a.py",), "f", "medium", "injection"),
+        ("F5", "Severity only", "w", ("a.py",), "f", "informational", None),
+        ("F6", "Category only", "w", ("a.py",), "f", None, "data exposure"),
     ],
 )
-def test_compose_entry_round_trips_every_field(entry_id, title, what, where, found):
-    text = followups.compose_entry(entry_id, title, what, where, found)
+def test_compose_entry_round_trips_every_field(entry_id, title, what, where, found, severity, category):
+    text = followups.compose_entry(entry_id, title, what, where, found, severity=severity, category=category)
     [e] = followups.parse_followups(f"## Follow-ups\n\n{text}\n")
     assert (e.id, e.title, e.status_kind, e.status_detail) == (entry_id, title, "open", None)
     assert (e.what, e.where, e.found, e.from_) == (what, tuple(where), found, None)
+    assert (e.severity, e.category) == (severity, category)
+    assert ("  - severity:" in text) == (severity is not None) and ("  - category:" in text) == (category is not None)
 
 
 @pytest.mark.parametrize(
@@ -386,6 +391,8 @@ def test_compose_entry_round_trips_every_field(entry_id, title, what, where, fou
         ("where", ()),
         ("entry_id", "F0"),
         ("title", " leading"),
+        ("severity", "urgent"),
+        ("category", "memory"),
     ],
 )
 def test_compose_entry_refuses_input_the_parser_would_misread(field, value):
