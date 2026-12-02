@@ -489,13 +489,13 @@ class TestStartBuildSessionRuns:
     @pytest.mark.parametrize("extra, words", [
         ((), ()), (("--merge-model",), ("--merge-model",)), (("--full-bar",), ("--full-bar",)),
         (("--merge-model", "--full-bar"), ("--merge-model", "--full-bar"))])
-    def test_the_outside_the_sandbox_command_carries_the_flags_it_was_given(self, ws, monkeypatch, extra, words):
-        monkeypatch.setenv("SANDBOX_RUNTIME", "1")
+    def test_the_host_terminal_command_carries_the_flags_it_was_given(self, ws, monkeypatch, extra, words):
+        _in_sandbox(ws, monkeypatch)
         monkeypatch.setenv("PORTAGE_EVAL_SHIM", "/opt/my shim/portage-eval")
         rc, out, _ = ws.main("eval", "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1",
                              *extra)
         assert rc == 3
-        line = next(x for x in out.splitlines() if x.startswith("run outside the sandbox: "))
+        line = next(x for x in out.splitlines() if x.startswith("run from a host terminal: "))
         parsed = shlex.split(line.split(": ", 1)[1])
         assert [w for w in parsed if w.startswith("--") and w in ("--merge-model", "--full-bar")] == list(words)
 

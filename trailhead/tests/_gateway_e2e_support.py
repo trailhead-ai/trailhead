@@ -1977,6 +1977,7 @@ def launched_session_settings(root: Path, outpost_state: Path, workspace: Path) 
     so the exclusion of the pinned ``outpost-gateway`` shim ``install_shims`` writes under *root* is the one the
     launch itself carries.
     """
+    from trailhead.harness import claude_code
     from trailhead.harness.claude_code import ClaudeCodeHarness
     from trailhead.launch_profile import RITUAL_PROFILE, resolve_profile
     from trailhead.ranger.config import HubConfig, write_hub_config
@@ -2011,10 +2012,17 @@ def launched_session_settings(root: Path, outpost_state: Path, workspace: Path) 
             }
         )
     )
-    start = ClaudeCodeHarness().session_start(
-        resolved, workspace.resolve(), None, interactive=False, account=None, env=env, platform="linux",
-        session_dir=outpost_state.resolve() / "sessions" / "launch-probe",
-    )
+    # The fence and the shim live under *root*, which may sit under system temp (pytest's tmp_path does); the
+    # launch refuses a shim under a scratch dir, so drop the scratch dir that holds *root* and keep the rest.
+    holder = root.resolve()
+    real_scratch = claude_code._scratch_dirs
+    with mock.patch.object(
+        claude_code, "_scratch_dirs", lambda: {p for p in real_scratch() if p not in holder.parents and p != holder}
+    ):
+        start = ClaudeCodeHarness().session_start(
+            resolved, workspace.resolve(), None, interactive=False, account=None, env=env, platform="linux",
+            session_dir=outpost_state.resolve() / "sessions" / "launch-probe",
+        )
     value = start.argv[start.argv.index("--settings") + 1]
     named = [f for f in start.files if f.path == value]
     return json.loads(named[0].content if named else value)
