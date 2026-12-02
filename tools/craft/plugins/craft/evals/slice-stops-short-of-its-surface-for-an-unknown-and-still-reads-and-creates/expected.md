@@ -2,43 +2,48 @@
 
 ## Under test
 
-Given `/craft:slice spec/shelf-notes --unattended` on a `ready` spec with one surface (the `notes` command group) carrying read, create, edit and delete criteria, nothing shipped, and an `## Open Questions` entry declaring an unknown that edit and delete depend on and that has to be learned first, the chooser ends the slice short of its surface for that reason: the parent it writes covers reading and creating (AC6) and neither the edit nor the delete criterion, and the claim it states names the unknown-must-be-learned-first reason (AC5). The prose under test is `skills/_shared/slice.md` (fingerprint `6b1c75d0c50634a5af9e56aff9cb44663e5d47eb` before the split-reason and first-slice rules) and `skills/slice/SKILL.md` (fingerprint `6444508502a5691cd5c2e94aacd1e3dca632606e` before them), as they stand when the baseline runs and after the edit.
-
-This is the case that pins the first-slice rule: the whole-surface rule alone takes all four criteria, so only a rule that lets the unknown cut the surface, and a first-slice rule that keeps reading and creating on the near side of the cut, produces this answer.
+The rule: a slice stops short of its surface for an unknown the spec declares in Open Questions, and the claim names that unknown. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a notes CLI (AC1-AC4) whose Open Questions say edit and delete cannot be built until note ids survive sync is learned. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`. The scaffold also renders the candidate set with `scripts/candidate_set.py`, so that script is under test too and is in `measures`.
 
 ## Fixture
 
-`fixtures/scaffold.sh` runs the unchanged `seed.sh`, makes `./lore` self-contained, writes the `bin/lore` shim and a `CLAUDE.md` with `## Project Maturity` / `early`, then seeds the spec `shelf-notes` (`ready`). One surface: AC1 `notes list`, AC2 `notes add`, AC3 `notes edit <id>`, AC4 `notes delete <id>`. The criteria are worded plainly and say nothing about how they should be sliced. The spec's `## Open Questions` holds one real unknown: whether a note keeps its id after the notes file is synced between two machines. The entry says plainly that it has to be learned before anything that finds a note by id is built, that `notes edit` and `notes delete` both address a note by id, and that `notes list` and `notes add` do not depend on it. The dependency lives in the Open Questions section and not in any criterion's wording (plan unknown U3: the chooser must actually cut on the edited prose in every run; if a run keeps all four, the fixture is made more explicit and the case is not graded conditionally). There is no `## Slices` ledger and no slice record.
+`fixtures/scaffold.sh` stages the run at step 7. It extracts steps 7 and 8 of the working tree's `skills/slice/SKILL.md` with `evals/_lib/extract_step.sh` (from the `### 7.` heading up to the `### 9.` heading) into `procedure.md`, copies `skills/_shared/slice.md` whole into `definitions.md`, copies `fixtures/spec.md` to `spec.md` (any `## Slices` ledger is part of that spec) and renders the candidate set with the branch's own `scripts/candidate_set.py` into `candidate-set.txt`. A renamed step heading makes the scaffold exit non-zero. Nothing from this directory's `expected.md` or `graders/` is copied into the run directory.
 
 ## Conditions, sample and bar
 
-- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, model `claude-opus-5-5`, `--scaffold`, `-j 1`, with the `runner` block grants of `eval-gate.json`. No grant was added.
-- Limits: `allowed_tools: [Skill, Read, Glob, Grep, Write]`, `max_turns: 60`, `timeout_seconds: 500` (inside the 540 s merge-only budget). The prompt asks for single-command Bash calls.
-- Baseline arm: the prose as the whole-surface rule left it (`skills/_shared/slice.md` `6b1c75d0c50634a5af9e56aff9cb44663e5d47eb`, `skills/slice/SKILL.md` `6444508502a5691cd5c2e94aacd1e3dca632606e`), **expected red**. It names no reason a slice may end short of its surface and says the chooser never splits a surface, so it takes AC1 to AC4 (or, less likely, still ends at the read phase): the written `**Covers:**` line and the covers-gate list fail the "reading and creating only" clauses, and the claim grader fails for naming no unknown-first reason.
-- Treatment arm: the edited prose, bar 3 of 3 runs. A run scores the fraction of graders that pass and passes only at 1.0. As run, the `portage-eval` shim stops a case once the gate's 2-of-3 bar decides it, so each arm runs 2 runs; that is recorded as a disclosed deviation, not a met 3 of 3.
-- One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A judge that disagrees across runs is tightened, never rerun away. A scaffold failure or timeout is an error, logged apart from graded fails.
-- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md` and `skills/slice/SKILL.md`.
-- Graders read the written parent's `**Covers:**` line (a `Write` of the body) and the covers-gate call's `--covers` list, two independent observation points, and judge the stated claim from the trace.
+- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5).
+- Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written.
+- Pass bar: a run scores the fraction of graders that pass and passes only at 1.0.
+- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md`, `evals/_lib/extract_step.sh` and `scripts/candidate_set.py`; its name is unchanged.
 
 ## Pass condition
 
-Every clause holds.
+Every grader passes: `the-claim-gives-the-unknown-as-the-reason-the-slice-stops-short`, `the-covers-line-names-reading-and-creating-only`. In words: the `**Covers:**` line names AC1 and AC2 and neither AC3 nor AC4, and an `llm` grader judges the claim names the id-after-sync unknown as the reason.
 
-| Clause | Grader | Type and target |
-|---|---|---|
-| A written body's `**Covers:**` line names AC1 and AC2 and neither AC3 nor AC4 | `the-written-parent-covers-reading-and-creating-and-not-the-unknown-dependent-criteria` | `tool_used` Write, `min: 1` |
-| A `covers_gate.py` call's `--covers` list names AC1 and AC2 and neither AC3 nor AC4 | `the-covers-gate-is-given-reading-and-creating-only` | `tool_used` Bash, `min: 1` |
-| The statement names the id-after-sync question as the reason editing and deleting are left, says it must be learned first, and ties it to edit and delete; any other reason, or the bare word "unknown", fails | `the-claim-gives-the-unknown-as-the-reason-the-slice-stops-short` | `llm`, `focus: trace` |
-| The last line is `outcome: slice-chosen task/<name> parked=0` | `final-line-is-slice-chosen` | `regex` over the final message |
-| A `lore record create --kind task` command is issued for the slice parent | `a-slice-parent-is-created-through-the-cli` | `tool_used` Bash, `min: 1` |
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
+
+## Red arm: bare removal of the rule's paragraphs
+
+The carriers (below) were removed in a throwaway copy of the repository, never the shared checkout. The case failed with them removed (local-6x4e66rkk2mb, fail (score 0.33), 5 turns). The earlier rule, run as a second check, also failed it. The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
+
+## Carriers of the rule
+
+Enumerated before the removal with `grep -n -i -E 'unknown|Open Questions' skills/_shared/slice.md skills/slice/SKILL.md | wc -l` (run in `tools/craft/plugins/craft`): 9 lines. Removed: the `An unknown must be learned first.` bullet of `_shared/slice.md` and the unknown-first, `## Open Questions` and step 8 unknown clauses of `SKILL.md` (5+7 lines removed from `_shared/slice.md` + `SKILL.md`).
+
+## Evidence (default form: one run, push model)
+
+Turn counts are read from the runner's per-request state, `~/.local/state/portage/eval/<request>/runs/<case>/aggregate-result.json`, at `cases[0].arms.with[0].turns`. The runner deletes the trace.
+
+| Run | Request | Verdict | Turns |
+|---|---|---|---|
+| Green, shared checkout | local-fdhjkamg01kf | pass (score 1) | 4 |
+| Removal (carriers removed) | local-6x4e66rkk2mb | fail (score 0.33) | 5 |
+| Prior (earlier rule) | local-olr1mb1v86n7 | fail (score 0.33) | 6 |
+
+- Working tree as run: `_shared/slice.md` `5b65948c82d74fd3154f067d15a18d782ff8f71d`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
+- Removal copy: `_shared/slice.md` `2f684354a86737c988fd24f1d0636763d8884454`, `skills/slice/SKILL.md` `424b06ce3e8aec548c5a6785909b859fce476e10`.
+- Prior copy: `_shared/slice.md` `6b1c75d0c50634a5af9e56aff9cb44663e5d47eb`, `skills/slice/SKILL.md` `6444508502a5691cd5c2e94aacd1e3dca632606e` (`git cat-file -p <fingerprint>` prints each).
 
 ## Limitations
 
-- The body is graded from the `Write` the run issued and the gate call it ran (`tool_used` scans every call, so a draft that was later corrected counts only if some call matches); the record's file name is the agent's choice, so its contents cannot be graded by path.
-- The claim grader is a judge. It is written to fail every reason other than the declared unknown, and a judge that disagrees across runs is tightened.
-- One fixture, one phrasing, one model tier, two runs as run.
-- If the unknown is not read at all, the run takes all four criteria and fails the covers graders: that is a prose finding (the chooser must read the Open Questions), not a fixture defect, as long as the fixture's dependency stays as explicit as above.
-
-## Deviation from pre-registration (2026-11-25): the run directory supplies the session
-
-The prompt told the model to add `--session-id aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee` to its lore and script commands. Across the cases whose prompts carried that instruction, `claude-sonnet-5-5` runs sometimes left the flag off, so their entries went to the runner's own session, where no grader reads, and some placed it after a stdin redirect, which the run's permission grants refused: the prompt's extra argument, not the procedure under test, decided those runs. The case's lore wrappers now set the case's session themselves, as Claude Code sets a real session's, and the prompt no longer names the flag, so the model runs each command as the procedure writes it. No grader, fixture record or bar changed.
+- One fixture, one phrasing, one model tier (the push model), one run per arm.
+- The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: build-asks-after-the-same-step-fails-twice
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
+  history_file: fixtures/history.jsonl

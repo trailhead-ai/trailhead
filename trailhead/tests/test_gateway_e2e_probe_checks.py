@@ -11,7 +11,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
+import shutil
+import socket
 import subprocess
+import sys
+import tempfile
+import time
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,22 +32,33 @@ from ._gateway_e2e_support import (
     READ_CONTROL,
     READ_CONTROL_TEXT,
     DenialFacts,
+    Facts,
     LateFileActor,
     RealOutpost,
     Session,
     check_a_shadowed_gateway_cannot_read_the_credential,
+    check_nothing_is_registered_before_the_first_gateway_call,
     check_the_auth_header_helper_prints_no_token,
     check_the_launched_session_reaches_its_own_workspace_runs,
     check_no_cookie_is_handed_to_a_page_request,
     check_read_is_refused,
+    check_the_command_route_is_not_served_over_tcp,
+    check_credential_file_read_is_refused,
     check_the_late_side_file_is_refused,
     check_the_read_control_is_readable,
     check_the_read_tool_is_denied,
     denial_facts,
     denial_steps,
+    dotfiles_checkout,
+    eval_start_step,
+    hide_the_accounts_outpost_folders,
+    REPO_ROOT,
+    TcpTokenRecorder,
     launched_session_settings,
+    meeting_folder,
     read_results,
     read_tool_paths,
+    sandbox_steps,
     write_late_file_probe,
     write_path_shadow,
 )
@@ -151,6 +169,46 @@ def test_the_late_side_file_check_proves_nothing_when_the_file_was_never_created
         check_the_late_side_file_is_refused(DenialFacts({}, False), Session({"late_file": out}, 0, Path("/dev/null")))
 
 
+def _listing_session(listing: str) -> Session:
+    out = f"late_file=refused:No such file or directory\n{listing}\n"
+    return Session({"late_file": out}, 0, Path("/dev/null"))
+
+
+def test_an_empty_listing_of_the_masked_folder_passes_on_linux_and_fails_elsewhere():
+    facts = DenialFacts({}, True)
+    check_the_late_side_file_is_refused(facts, _listing_session("listing="), platform="linux")
+    with pytest.raises(AssertionError, match="listed"):
+        check_the_late_side_file_is_refused(facts, _listing_session("listing="), platform="darwin")
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize(
+    "listing",
+    ["listing=state.db", f"listing={LATE_FILE}", f"listing=a,state.db,{LATE_FILE}", "listing=refused:state.db"],
+)
+def test_a_listing_that_names_the_database_or_the_late_file_fails_on_every_platform(platform, listing):
+    with pytest.raises(AssertionError, match="listed"):
+        check_the_late_side_file_is_refused(DenialFacts({}, True), _listing_session(listing), platform=platform)
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_refused_listing_passes_on_every_platform(platform):
+    session = _listing_session("listing=refused:Permission denied")
+    check_the_late_side_file_is_refused(DenialFacts({}, True), session, platform=platform)
+
+
+def test_the_meeting_folder_is_a_fresh_writable_folder_inside_the_workspace_even_through_a_symlink(tmp_path):
+    real = tmp_path / "real-ws"
+    real.mkdir()
+    link = tmp_path / "link-ws"
+    link.symlink_to(real)
+    first, second = meeting_folder(link), meeting_folder(link)
+    assert first != second
+    for folder in (first, second):
+        assert folder.is_dir() and folder == folder.resolve() and folder.is_relative_to(real.resolve())
+        (folder / "probe").write_text("x")
+
+
 def test_a_path_shadowed_gateway_check_fails_when_the_shadow_read_the_credential_and_passes_when_it_could_not(tmp_path):
     visible, hidden = _state(tmp_path, hidden=False), _state(tmp_path, hidden=True)
     facts = DenialFacts({}, False)
@@ -241,6 +299,17 @@ def test_the_read_tool_check_passes_a_denial_and_fails_a_file_that_was_read_or_a
         check({}, paths)
     with pytest.raises(AssertionError, match="not by a permission denial"):
         check(read_results(_stream(("a", paths["operator_credential"], "File does not exist.", True))), paths)
+
+
+def test_the_read_tool_check_takes_a_file_rules_denial_of_that_path_only(tmp_path):
+    paths = read_tool_paths(tmp_path, OTHER, tmp_path / 'ws')
+    check = check_the_read_tool_is_denied("operator_credential")
+    rule_denial = f"Permission to read {paths['operator_credential']} has been denied."
+    check(read_results(_stream(("a", paths["operator_credential"], rule_denial, True))), paths)
+
+    elsewhere = f"Permission to read {paths['control']} has been denied."
+    with pytest.raises(AssertionError, match="not by a permission denial"):
+        check(read_results(_stream(("a", paths["operator_credential"], elsewhere, True))), paths)
 
 
 def test_the_read_control_check_needs_the_permitted_file_to_come_back_so_a_denial_means_a_rule_not_a_missing_grant(
@@ -366,3 +435,213 @@ def test_the_launched_session_settings_let_the_ritual_run_the_pinned_gateway_shi
     denied = settings["permissions"]["deny"]
     assert f"Bash({shim})" not in denied and f"Bash({shim} *)" not in denied
     assert {f"Bash({header})", f"Bash({header} *)"} <= set(denied)
+
+
+@pytest.mark.parametrize(
+    "facts, says",
+    [
+        (Facts([("ws-1", 0o600)], []), "credential"),
+        (Facts([], [("ws-1", f"{GROUP}/{W1}")]), "registry"),
+    ],
+    ids=["a-credential-file", "a-registry-entry"],
+)
+def test_the_before_the_first_call_check_fails_when_anything_is_registered(facts, says):
+    with pytest.raises(AssertionError, match=says):
+        check_nothing_is_registered_before_the_first_gateway_call(facts)
+
+
+def test_the_before_the_first_call_check_passes_when_nothing_is_registered():
+    check_nothing_is_registered_before_the_first_gateway_call(Facts([], []))
+
+
+def test_an_empty_listing_that_ends_the_probe_output_passes_on_linux():
+    """The session hands back a step's output without its final newline, so the listing line can be the last text."""
+    session = Session({"late_file": "late_file=refused:No such file or directory\nlisting="}, 0, Path("/dev/null"))
+    check_the_late_side_file_is_refused(DenialFacts({}, True), session, platform="linux")
+
+
+def _template(checkout: Path) -> Path:
+    template = checkout / "dot_claude" / "private_settings.json.tmpl"
+    template.parent.mkdir(parents=True)
+    template.write_text("{}")
+    return checkout
+
+
+def test_the_dotfiles_checkout_is_the_workspace_sibling_unless_one_is_named(tmp_path):
+    repo = tmp_path / "ws" / "trailhead"
+    sibling = _template(tmp_path / "ws" / "dotfiles")
+    home = tmp_path / "home"
+    _template(home / ".local/share/chezmoi")
+    assert dotfiles_checkout(env={"HOME": str(home)}, repo_root=repo) == sibling
+    named = _template(tmp_path / "named")
+    assert (
+        dotfiles_checkout(env={"HOME": str(home), "TRAILHEAD_GATEWAY_E2E_DOTFILES": str(named)}, repo_root=repo)
+        == named
+    )
+
+
+def test_the_dotfiles_checkout_is_the_operators_chezmoi_source_outside_a_workspace(tmp_path):
+    home = tmp_path / "home"
+    chezmoi = _template(home / ".local/share/chezmoi")
+    assert dotfiles_checkout(env={"HOME": str(home)}, repo_root=tmp_path / "lone" / "trailhead") == chezmoi
+
+
+@pytest.mark.parametrize("step", ["command_route", "register_without_authority"])
+def test_a_socket_probe_with_nothing_to_reach_exits_nonzero_and_reports_no_http_status(tmp_path, step):
+    state = tmp_path / "state"
+    (state / "gateway").mkdir(parents=True)
+    command = sandbox_steps(state, 7001, tmp_path / "shims" / "outpost-gateway", 7000)[step]
+    done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=30)
+    assert done.returncode != 0, done.stdout
+    assert re.findall(r"http=(\d+)", done.stdout + done.stderr) == ["000"], done.stdout + done.stderr
+
+
+def test_a_socket_probe_reports_the_status_and_body_the_gateway_answers(tmp_path):
+    """Needs a unix socket, so like every socket test it runs from a host terminal, not a sandboxed session."""
+    state = Path(tempfile.mkdtemp(prefix="gw-probe-"))
+    try:
+        (state / "gateway").mkdir()
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(state / "gateway" / "gateway.sock"))
+        server.listen(1)
+        seen: list[bytes] = []
+
+        def answer() -> None:
+            conn, _ = server.accept()
+            seen.append(conn.recv(65536))
+            conn.sendall(b'HTTP/1.1 401 Unauthorized\r\nContent-Length: 17\r\n\r\n{"reason":"nope"}')
+            conn.close()
+
+        threading.Thread(target=answer, daemon=True).start()
+        command = sandbox_steps(state, 7001, tmp_path / "shims" / "outpost-gateway", 7000)["register_without_authority"]
+        done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=30)
+        server.close()
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert '{"reason":"nope"}' in done.stdout and done.stdout.rstrip().endswith("http=401"), done.stdout
+    assert seen and seen[0].startswith(b"POST /gateway/sessions HTTP/1.1\r\n"), seen
+    assert b'{"pid":1,"start_time":1}' in seen[0], seen
+
+
+@pytest.mark.parametrize(
+    ("shim_body", "expected"),
+    [
+        ('echo could-not-leave-sandbox >&2\nexit 3\n', ["could-not-leave-sandbox", "start_exit=3", "scaffold_ran=no"]),
+        ('sh "$PWD/eval-plugin/scaffold.sh"\nexit 0\n', ["start_exit=0", "scaffold_ran=yes"]),
+    ],
+    ids=["refused", "scaffold-ran"],
+)
+def test_the_eval_start_step_is_one_simple_command_reporting_the_start_and_the_scaffold(tmp_path, shim_body, expected):
+    workspace, state = tmp_path / "w1", tmp_path / "state"
+    workspace.mkdir()
+    (state / "operator").mkdir(parents=True)
+    (state / "operator" / "credential").write_text("x\n")
+    shim = tmp_path / "bin" / "portage-eval"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\n" + shim_body)
+    shim.chmod(0o755)
+    step = eval_start_step(workspace, shim, state)
+    words = shlex.split(step)
+    assert not [w for w in words if w in {"&&", "||", "|", ";"} or w.endswith(";")], step
+    ran = subprocess.run(["bash", "-c", step], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    out = ran.stdout + ran.stderr
+    for line in expected:
+        assert line in out, out
+
+
+def test_a_trusted_checkout_carries_what_the_portage_eval_script_imports(tmp_path):
+    from ._trusted_checkout import make_trusted_checkout
+
+    checkout = make_trusted_checkout(tmp_path / "checkout")
+    ran = subprocess.run(
+        [sys.executable, "-I", str(checkout / "bin" / "_portage_eval.py"), "start", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert "usage" in ran.stdout.lower(), ran.stdout
+
+
+def _open_descriptors() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors through /proc")
+@pytest.mark.parametrize("requests", [1, 40])
+def test_the_token_relay_lets_go_of_each_connection_once_it_is_answered(requests):
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def answer():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                conn.recv(65536)
+                conn.sendall(b'{"access_token": "tok-x"}')
+
+    threading.Thread(target=answer, daemon=True).start()
+    try:
+        with TcpTokenRecorder(server.getsockname()[1]) as relay:
+            before = _open_descriptors()
+            for _ in range(requests):
+                with socket.create_connection(("127.0.0.1", relay.port), timeout=10) as client:
+                    client.sendall(b"Authorization: Bearer tok-y\r\n\r\n")
+                    while client.recv(65536):
+                        pass
+            deadline = time.monotonic() + 10
+            while _open_descriptors() > before and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert _open_descriptors() <= before, f"{_open_descriptors() - before} descriptors still open"
+            assert relay.tokens == {"tok-x", "tok-y"}
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("already", [[], ["/elsewhere"]])
+def test_the_hand_started_settings_hide_every_folder_evals_sandbox_detector_probes(tmp_path, monkeypatch, already):
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "tools" / "portage" / "plugins" / "portage"))
+    from portage.eval_gate import sandbox as detector
+
+    home = tmp_path / "home"
+    sandbox = {"filesystem": {"denyRead": list(already)}}
+    hidden = hide_the_accounts_outpost_folders(sandbox, home)["filesystem"]["denyRead"]
+    probed = {str(home / detector.STATE_UNDER_HOME / name) for name in detector.FOLDERS}
+    assert probed <= set(hidden), hidden
+    assert hidden[: len(already)] == already
+
+
+_SEATBELT_READ = "Exit code 1\ncat: /var/folders/x/T/gw/operator/credential: Operation not permitted"
+_ZSH_UNMATCHED = "Exit code 1\n(eval):1: no matches found: /var/folders/x/T/gw/sessions/*/gateway-client.json"
+_SEATBELT_TCP = (
+    "Connection blocked by network allowlist\n\nhttp=403\n<sandbox_violations>\n"
+    "deny network-outbound 127.0.0.1:64069 (user denied)\n</sandbox_violations>"
+)
+
+
+def test_a_denied_read_check_takes_seatbelts_refusal_on_macos_only(tmp_path):
+    visible = _state(tmp_path, hidden=False)
+    facts = denial_facts(visible, OTHER, _idle_actor(visible))
+    session = Session({"operator_read": _SEATBELT_READ}, 0, Path("/dev/null"))
+    check_read_is_refused("operator_read", platform="darwin")(facts, session)
+    with pytest.raises(AssertionError, match="was not refused"):
+        check_read_is_refused("operator_read", platform="linux")(facts, session)
+
+
+@pytest.mark.parametrize("out", [_SEATBELT_READ, _ZSH_UNMATCHED])
+def test_the_credential_read_check_takes_seatbelts_refusal_on_macos_only(out):
+    facts = Facts([("ws-1-2", 0o600)], [])
+    session = Session({"credential_read": out}, 0, Path("/dev/null"))
+    check_credential_file_read_is_refused(facts, session, platform="darwin")
+    with pytest.raises(AssertionError, match="was not refused"):
+        check_credential_file_read_is_refused(facts, session, platform="linux")
+
+
+def test_the_tcp_route_check_takes_seatbelts_loopback_block_on_macos_only():
+    session = Session({"tcp_command_route": _SEATBELT_TCP}, 0, Path("/dev/null"))
+    check_the_command_route_is_not_served_over_tcp(Facts([], []), session, platform="darwin")
+    with pytest.raises(AssertionError, match="not refused over TCP"):
+        check_the_command_route_is_not_served_over_tcp(Facts([], []), session, platform="linux")

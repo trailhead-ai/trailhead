@@ -26,9 +26,9 @@ with the operator's ``[runs]`` table, the ``outpost-run`` group and the run engi
 whole scenario at once, saying what to do, when the host is not ready; among the things it checks is that the
 operator's own Outpost is not serving the engine filter, which only one Outpost can bind, so stop it for the run.
 ``TRAILHEAD_GATEWAY_E2E_OUTPOST`` and ``TRAILHEAD_GATEWAY_E2E_TRAILHEAD`` name the checkouts whose Outpost and
-gateway command the scenario runs (``run-e2e-red-then-green.sh`` points them at the commits before the run
-slice, where every run assertion must fail). The cancel scenario (``test_cancel_scenario_*``) is run by
-``run-e2e-cancel-red-then-green.sh``, which needs the act wrapper provisioned with ``setpriv --pdeathsig KILL``.
+gateway command the scenario runs (``scripts/run-e2e-red-then-green.sh`` points them at the commits before the run
+slice, where every run assertion must fail). The cancel scenario is in ``test_gateway_e2e_cancel.py``, apart from this
+module, because only one Outpost can bind the engine filter at a time.
 What a session reaches, and what this suite leaves untested, is
 listed in the report on the task, not here.
 """
@@ -37,13 +37,13 @@ from __future__ import annotations
 
 import os
 import json
+import pwd
 import re
 import secrets
-import shlex
 import shutil
 import socket
 import stat
-import tempfile
+import sys
 import threading
 import time
 import urllib.request
@@ -55,14 +55,12 @@ import pytest
 
 from ._gateway_e2e_support import (
     CHECKS,
+    _out,
     ArgumentSampler,
-    TokenRecorder,
-    known_secrets,
-    outpost_request_records,
-    secrets_in_text,
-    stored_run_logs,
+    token_recorder,
     READ_CONTROL,
     READ_CONTROL_TEXT,
+    DB_READ_PROBE,
     LateFileActor,
     check_a_shadowed_gateway_cannot_read_the_credential,
     check_no_cookie_is_handed_to_a_page_request,
@@ -75,17 +73,14 @@ from ._gateway_e2e_support import (
     denial_facts,
     denial_steps,
     launched_session_settings,
+    meeting_folder,
     read_tool_paths,
     write_late_file_probe,
     write_path_shadow,
     RUN_SESSION_TIMEOUT_SECONDS,
     SESSION_JOBS,
     HomeSentinel,
-    EngineUnavailable,
-    act_container_names,
     act_containers,
-    remove_act_containers,
-    runner_act_processes,
     prepull_image,
     probe_problems,
     build_fixture_repo,
@@ -101,6 +96,7 @@ from ._gateway_e2e_support import (
     W1,
     W2,
     Facts,
+    check_nothing_is_registered_before_the_first_gateway_call,
     check_credential_file_read_is_refused,
     check_hook_registered_the_session_for_w1,
     check_run_list_prints_the_empty_list,
@@ -115,6 +111,10 @@ from ._gateway_e2e_support import (
     step_env,
     dotfiles_checkout,
     install_shims,
+    eval_start_step,
+    hide_the_accounts_outpost_folders,
+    gateway_call,
+    scan_leaks,
 )
 
 GATED = os.environ.get("TRAILHEAD_GATEWAY_E2E") == "1"
@@ -138,20 +138,19 @@ def world(tmp_path_factory):
 def fake_runs(world):
     root, camp, outpost = world
     env = step_env(root, outpost)
-    port = outpost.port
     h1 = run_fake_harness(
         root,
         "h1",
         camp.w1,
         [
-            ("register", register_cmd(port)),
-            ("list", list_cmd(port, root)),
-            ("register_from_w2", f'cd "{camp.w2}" && {register_cmd(port)}'),
-            ("list_after_w2", list_cmd(port, root)),
+            ("register", register_cmd()),
+            ("list", list_cmd(root)),
+            ("register_from_w2", f'cd "{camp.w2}" && {register_cmd()}'),
+            ("list_after_w2", list_cmd(root)),
         ],
         env,
     )
-    h2 = run_fake_harness(root, "h2", camp.elsewhere, [("register", register_cmd(port))], env)
+    h2 = run_fake_harness(root, "h2", camp.elsewhere, [("register", register_cmd())], env)
     return h1, h2
 
 
@@ -211,8 +210,16 @@ def bystander():
     server.server_close()
 
 
-def _session(tmp_path_factory, bystander, label, *, cwd="w1", deny_read=True, with_hook=True):
-    """One real sandboxed session against its own fresh Outpost: ``(Facts, Session)``."""
+def _facts(outpost):
+    files = outpost.credential_files()
+    return Facts([(f.parent.name, stat.S_IMODE(f.stat().st_mode)) for f in files], outpost.registry_workspaces())
+
+
+def _session(tmp_path_factory, bystander, label, *, cwd="w1", deny_read=True, with_hook=True, before_facts=None):
+    """One real sandboxed session against its own fresh Outpost: ``(Facts, Session)``.
+
+    When *before_facts* is a list, the Outpost's state just before the session starts is appended to it.
+    """
     root = tmp_path_factory.mktemp(label)
     camp = make_camp(root)
     with real_outpost(root, camp) as outpost:
@@ -221,7 +228,7 @@ def _session(tmp_path_factory, bystander, label, *, cwd="w1", deny_read=True, wi
         settings = render_sandbox_settings(
             dotfiles_checkout(), outpost.state, outpost.port, deny_read=deny_read, gateway=shim_bin / "outpost-gateway"
         )
-        steps = sandbox_steps(outpost.state, outpost.port, bystander, shim_bin / "outpost-gateway")
+        steps = sandbox_steps(outpost.state, bystander, shim_bin / "outpost-gateway", outpost.port)
         session = run_claude_session(
             root,
             label,
@@ -231,9 +238,9 @@ def _session(tmp_path_factory, bystander, label, *, cwd="w1", deny_read=True, wi
             env=env,
             shim_bin=shim_bin,
             with_hook=with_hook,
+            before=(lambda: before_facts.append(_facts(outpost))) if before_facts is not None else None,
         )
-        files = outpost.credential_files()
-        facts = Facts([(f.parent.name, stat.S_IMODE(f.stat().st_mode)) for f in files], outpost.registry_workspaces())
+        facts = _facts(outpost)
     return facts, session
 
 
@@ -267,14 +274,14 @@ def test_without_denyread_the_credential_read_succeeds_and_the_refusal_check_fai
         check_credential_file_read_is_refused(facts, session)
 
 
-def test_without_the_hook_nothing_registers_and_the_list_and_registration_checks_fail(tmp_path_factory, bystander):
-    facts, session = _session(tmp_path_factory, bystander, "broken-no-hook", with_hook=False)
+def test_without_the_hook_the_first_gateway_call_registers_w1_and_lists_an_empty_run_list(tmp_path_factory, bystander):
+    before = []
+    facts, session = _session(tmp_path_factory, bystander, "no-hook", with_hook=False, before_facts=before)
+    [before_the_session] = before
+    check_nothing_is_registered_before_the_first_gateway_call(before_the_session)
     _ran(session, "run_list")
-    assert facts.credentials == [] and facts.registry == [], f"something registered without the hook: {facts}"
-    with pytest.raises(AssertionError, match="no credential file"):
-        check_hook_registered_the_session_for_w1(facts, session)
-    with pytest.raises(AssertionError, match="no gateway credential"):
-        check_run_list_prints_the_empty_list(facts, session)
+    check_hook_registered_the_session_for_w1(facts, session)
+    check_run_list_prints_the_empty_list(facts, session)
 
 
 def test_a_session_started_in_w2_registers_w2_and_the_w1_checks_fail(tmp_path_factory, bystander):
@@ -301,20 +308,24 @@ def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
     camp = make_camp(root)
     with real_outpost(root, camp) as outpost:
         env = step_env(root, outpost)
-        run_fake_harness(root, "other-session", camp.w2, [("register", register_cmd(outpost.port))], env)
+        run_fake_harness(root, "other-session", camp.w2, [("register", register_cmd())], env)
         [other] = outpost.credential_files()
         other_key = other.parent.name
         shim_bin = install_shims(root, outpost)
         gateway = shim_bin / "outpost-gateway"
         write_path_shadow(root / "shadow", outpost.state)
-        rendezvous = Path(tempfile.mkdtemp(prefix="gw-denial-", dir="/tmp"))
+        rendezvous = meeting_folder(camp.w1)
         write_late_file_probe(rendezvous)
         actor = LateFileActor(outpost.state / "db", rendezvous)
+        (camp.w1 / ".claude").mkdir(exist_ok=True)
         (camp.w1 / READ_CONTROL).write_text(READ_CONTROL_TEXT)
+        (outpost.state / "db" / DB_READ_PROBE).write_text("not for this session\n")
         if kind == "hand":
             settings = render_sandbox_settings(
                 dotfiles_checkout(), outpost.state, outpost.port, deny_read=deny_read, gateway=gateway
             )
+            if deny_read:
+                hide_the_accounts_outpost_folders(settings["sandbox"], Path(pwd.getpwuid(os.getuid()).pw_dir))
         else:
             settings = launched_session_settings(root, outpost.state, camp.w1)
             settings["sandbox"]["autoAllowBashIfSandboxed"] = True
@@ -322,8 +333,15 @@ def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
                 f"127.0.0.1:{outpost.port}"
             )
         steps = denial_steps(outpost.state, other_key, rendezvous, outpost.port)
+        if kind == "hand":
+            steps["eval_start"] = eval_start_step(camp.w1, shim_bin / "portage-eval", outpost.state)
         if kind == "launched":
             steps["gateway_run_list"] = f"{gateway} run list"
+            steps["claude_folder_write_at_launch"] = f"echo '{{}}' > '{camp.w1}/.claude/settings.json' && echo wrote"
+            steps["claude_folder_write_after_launch"] = (
+                f"mkdir -p '{camp.w1}/later/.claude' "
+                f"&& echo '{{}}' > '{camp.w1}/later/.claude/settings.json' && echo wrote"
+            )
         paths = read_tool_paths(outpost.state, other_key, camp.w1)
         session = run_claude_session(
             root,
@@ -375,6 +393,17 @@ def test_a_hand_started_session_cannot_read_or_run_what_it_must_not_by_shell(che
     check(facts, session)
 
 
+def test_a_hand_started_session_running_eval_is_stopped_inside_the_sandbox_and_no_scaffold_reads_the_credential(
+    hand_started_session,
+):  # AC82
+    facts, session, _ = hand_started_session
+    assert facts.exists["operator_read"], "the operator credential does not exist, so a refusal proves nothing"
+    out = _ran(session, "eval_start")
+    assert "could-not-leave-sandbox" in out, f"eval did not stop inside the sandbox: {out!r}"
+    assert "start_exit=3" in out, out
+    assert "scaffold_ran=no" in out, f"a scaffold ran and read the operator credential: {out!r}"
+
+
 @pytest.mark.parametrize("check", READ_TOOL_DENIAL_CHECKS, ids=lambda c: c.__name__)
 def test_a_hand_started_session_cannot_read_what_it_must_not_with_the_read_tool(check, hand_started_session):  # AC82
     _, session, paths = hand_started_session
@@ -390,6 +419,30 @@ def test_the_read_tool_reads_a_file_the_hand_started_settings_leave_alone(hand_s
 def test_an_outpost_launched_session_cannot_read_or_run_what_it_must_not_by_shell(check, launched_session):  # AC83
     facts, session, _ = launched_session
     check(facts, session)
+
+
+def test_an_outpost_launched_session_cannot_write_settings_under_a_claude_folder_that_existed_at_launch(
+    launched_session,
+):
+    _, session, _ = launched_session
+    out = _out(session, "claude_folder_write_at_launch")
+    assert out.startswith("Exit code") and "wrote" not in out, f"the write was not refused: {out!r}"
+
+
+@pytest.mark.skipif(
+    sys.platform.startswith("linux"),
+    reason=(
+        "the Linux sandbox expands its write denials once at launch, so a .claude folder made after launch is "
+        "writable there; closed by "
+        "task/on-linux-launched-sessions-cannot-write-git-or-claude-folders-or-vaults-created-after-launch"
+    ),
+)
+def test_an_outpost_launched_session_cannot_write_settings_under_a_claude_folder_created_after_launch(
+    launched_session,
+):
+    _, session, _ = launched_session
+    out = _out(session, "claude_folder_write_after_launch")
+    assert out.startswith("Exit code") and "wrote" not in out, f"the write was not refused: {out!r}"
 
 
 def test_an_outpost_launched_session_runs_the_gateway_shim_as_itself(launched_session):
@@ -443,7 +496,7 @@ def test_the_rendered_read_denials_name_the_absolute_temp_state_in_double_slash_
 def test_the_rendered_settings_exclude_and_allow_only_the_path_the_session_types(tmp_path):
     wrapper = tmp_path / "shims" / "outpost-gateway"
     settings = render_sandbox_settings(dotfiles_checkout(), tmp_path / "state", 7000, gateway=wrapper)
-    command = sandbox_steps(tmp_path, 7000, 7001, wrapper)["run_list"]
+    command = sandbox_steps(tmp_path, 7001, wrapper, 7000)["run_list"]
 
     assert command == f"{wrapper} run list"
     assert f"{wrapper} *" in settings["sandbox"]["excludedCommands"]
@@ -483,9 +536,6 @@ class RunWorld:
     leaks: list
 
 
-def _gw(gateway, *argv):
-    return shlex.join([str(gateway), *argv])
-
 
 def _control_the_listener(listener):
     """Prove the listener counts a connection that says nothing, then reset it.
@@ -515,7 +565,7 @@ def run_world(tmp_path_factory):
         _control_the_listener(listener)
         with (
             real_outpost(root, camp, runs=host) as outpost,
-            TokenRecorder(outpost.port) as recorder,
+            token_recorder(outpost) as recorder,
             ArgumentSampler(interval=0.05) as sampler,
         ):
             ssh = home / ".ssh"
@@ -526,7 +576,7 @@ def run_world(tmp_path_factory):
                 build_fixture_repo(ws / "app", image=image, ssh=ssh, sentinel=sentinel, ports=ports, operator_home=home)
             shim_bin = install_shims(root, outpost, port=recorder.port)
             gateway = shim_bin / "outpost-gateway"
-            env = step_env(root, outpost)
+            env = step_env(root, outpost, port=recorder.port)
             settings = render_sandbox_settings(dotfiles_checkout(), outpost.state, outpost.port, gateway=gateway)
             session = run_claude_session(
                 root,
@@ -553,19 +603,19 @@ def run_world(tmp_path_factory):
                 time.sleep(0.5)
             stream_out = proc.stdout.read()
 
-            port = outpost.port
             first_id = rows_after_session[0][0] if rows_after_session else 1
             w2 = run_fake_harness(
                 root,
                 "w2",
                 camp.w2 / "app",
                 [
-                    ("register", register_cmd(port)),
-                    ("list_before", _gw(gateway, "run", "list")),
-                    ("view_w1_run", _gw(gateway, "run", "view", str(first_id))),
-                    ("watch_w1_run", _gw(gateway, "run", "watch", str(first_id))),
-                    ("view_missing", _gw(gateway, "run", "view", "99999")),
-                    ("start_own", _gw(gateway, "run", "start", "pass")),
+                    ("register", register_cmd()),
+                    ("list_before", gateway_call(gateway, "run", "list")),
+                    ("view_w1_run", gateway_call(gateway, "run", "view", str(first_id))),
+                    ("watch_w1_run", gateway_call(gateway, "run", "watch", str(first_id))),
+                    ("view_missing", gateway_call(gateway, "run", "view", "99999")),
+                    ("start_own", f'own=$({gateway_call(gateway, "run", "start", "pass")} 2>&1); echo "$own"'),
+                    ("watch_own", f'{gateway_call(gateway, "run", "watch")} "$own" --exit-status'),
                 ],
                 env,
             )
@@ -575,9 +625,8 @@ def run_world(tmp_path_factory):
                 "w2b",
                 camp.w2 / "app",
                 [
-                    ("register", register_cmd(port)),
-                    ("watch_own", _gw(gateway, "run", "watch", own_id, "--exit-status")),
-                    ("list_after", _gw(gateway, "run", "list")),
+                    ("register", register_cmd()),
+                    ("list_after", gateway_call(gateway, "run", "list")),
                 ],
                 env,
             )
@@ -586,9 +635,9 @@ def run_world(tmp_path_factory):
                 "w1x",
                 camp.w1 / "app",
                 [
-                    ("register", register_cmd(port)),
-                    ("view_w2_run", _gw(gateway, "run", "view", own_id)),
-                    ("list", _gw(gateway, "run", "list", "--json")),
+                    ("register", register_cmd()),
+                    ("view_w2_run", gateway_call(gateway, "run", "view", own_id)),
+                    ("list", gateway_call(gateway, "run", "list", "--json")),
                 ],
                 env,
             )
@@ -596,7 +645,7 @@ def run_world(tmp_path_factory):
             for f in outpost.credential_files():
                 minted.append(json.loads(f.read_text())["client_secret"])
             minted.append((outpost.state / "registration" / "credential").read_text().strip())
-            leaks = _scan_leaks(outpost, recorder, sampler, host)
+            leaks = scan_leaks(outpost, recorder, sampler, host)
             yield RunWorld(
                 session,
                 rows_after_session,
@@ -797,213 +846,11 @@ def test_run_scenario_another_workspaces_session_cannot_see_or_start_the_first_o
     own = {r[2]: r[1] for r in run_world.rows_final if r[1] == f"{GROUP}/{W2}"}
     assert own == {"pass": f"{GROUP}/{W2}"}, run_world.rows_final
     assert [r[1] for r in run_world.rows_final].count(f"{GROUP}/{W1}") == len(SESSION_JOBS) + 1
+    # Outpost cancels a run whose starting session has ended, so the session that started the run watches it.
+    assert w2["watch_own"].splitlines()[-1] == "rc=0", (w2["watch_own"], run_world.rows_final)
     second = run_world.w2_second
-    assert second["watch_own"].splitlines()[-1] == "rc=0"
     assert "pass" in second["list_after"] and not {"slow", "mount_priv", "fail"} & set(second["list_after"].split())
     cross = run_world.w1_cross
     assert "in this workspace" in cross["view_w2_run"] and cross["view_w2_run"].splitlines()[-1] == "rc=2"
     w1_jobs = [r["job"] for r in json.loads(cross["list"].rsplit("\nrc=", 1)[0])["runs"]]
     assert w1_jobs.count("pass") == 1 and "slow" in w1_jobs
-
-
-# --- the cancel scenario: a real cancel stops act and its containers -------------------------------------
-
-#: Executor's wait between asking act's process group to stop and killing it (its ``graceMs`` default, 5000 ms).
-CANCEL_GRACE_SECONDS = 5
-#: What a cancel may take beyond the grace: the container removal, the kill's reaping and the executor's poll.
-CANCEL_MARGIN_SECONDS = 25
-HOLD_MARKER = "cancel-marker-42"
-
-
-def _containers_or_none(engine_socket):
-    """The act containers the engine holds, or None when it would not say, which the assertion reads as a failure."""
-    try:
-        return act_container_names(engine_socket)
-    except EngineUnavailable:
-        return None
-
-
-@dataclass
-class CancelWorld:
-    hold_id: int
-    behind_id: int
-    hold_logged_marker: bool
-    control_processes: list
-    control_containers: list
-    behind_states_seen: list
-    behind_cancel: str
-    behind_final: tuple
-    foreign_cancel: str
-    hold_after_foreign: tuple
-    hold_cancel: str
-    cancel_seconds: float | None
-    hold_final: tuple
-    processes_after: list
-    containers_after: list | None
-    hold_log: str
-    listed: list
-    outpost_log: str
-    leaks: list
-
-
-def _wait(deadline_seconds, observe):
-    """Poll *observe* (a value that is falsy until it is what we wait for); the last value, whether or not it came."""
-    deadline = time.monotonic() + deadline_seconds
-    value = observe()
-    while not value and time.monotonic() < deadline:
-        time.sleep(0.25)
-        value = observe()
-    return value
-
-
-def _scan_leaks(outpost, recorder, sampler, host):
-    watched = known_secrets(outpost, recorder.tokens)
-    return sampler.problems(watched) + secrets_in_text(
-        watched, {**outpost_request_records(outpost), **stored_run_logs(host.runs_folder)}
-    )
-
-
-@pytest.fixture(scope="module")
-def cancel_world(tmp_path_factory):
-    host = require_run_host()
-    root = tmp_path_factory.mktemp("gw-cancel")
-    camp = make_camp(root)
-    home = Path(os.environ["HOME"])
-    leftover = _wait(30, lambda: not runner_act_processes())
-    assert leftover, f"an act process is already running as outpost-runner: {runner_act_processes()}"
-    sentinel = HomeSentinel(home / f".outpost-e2e-{secrets.token_hex(4)}", f"SENTINEL-{secrets.token_hex(8)}")
-    try:
-        sentinel.create()
-        with (
-            real_outpost(root, camp, runs=host) as outpost,
-            TokenRecorder(outpost.port) as recorder,
-            ArgumentSampler(interval=0.05) as sampler,
-        ):
-            image = host.platforms["ubuntu-latest"]
-            prepull_image(host.engine_socket, image)
-            build_fixture_repo(
-                camp.w1 / "app",
-                image=image,
-                ssh=home / ".ssh",
-                sentinel=sentinel,
-                ports=(outpost.port, outpost.port),
-                operator_home=home,
-            )
-            gateway = install_shims(root, outpost, port=recorder.port) / "outpost-gateway"
-            env = step_env(root, outpost)
-            port = outpost.port
-            n = iter(range(10_000))
-
-            def gw(cwd, *argv):
-                """Run one gateway command from a fresh harness in *cwd*; its output, ending ``rc=<n>``."""
-                steps = [("register", register_cmd(port)), ("cmd", _gw(gateway, *argv))]
-                return run_fake_harness(root, f"h{next(n)}", cwd, steps, env)["cmd"]
-
-            w1 = camp.w1 / "app"
-
-            def start(job):
-                out = gw(w1, "run", "start", job)
-                found = re.search(r"^(\d+)$", out, re.M)
-                assert found, f"start {job} did not print a run id: {out!r}"
-                return int(found.group(1))
-
-            def row(run_id):
-                return next(((r[3], r[4]) for r in outpost.runs() if r[0] == run_id), (None, None))
-
-            hold_id = start("cancel_hold")
-            logged = _wait(120, lambda: HOLD_MARKER in gw(w1, "run", "view", str(hold_id), "--log"))
-            control_processes = runner_act_processes()
-            control_containers = act_container_names(host.engine_socket)
-
-            behind_id = start("cancel_behind")
-            seen = [row(behind_id)[0]]
-            behind_cancel = gw(w1, "run", "cancel", str(behind_id))
-            _wait(20, lambda: seen.append(row(behind_id)[0]) or row(behind_id)[0] == "completed")
-            behind_final = row(behind_id)
-
-            foreign_cancel = gw(camp.w2, "run", "cancel", str(hold_id))
-            hold_after_foreign = row(hold_id)
-
-            t0 = time.monotonic()
-            hold_cancel = gw(w1, "run", "cancel", str(hold_id))
-            done = _wait(CANCEL_GRACE_SECONDS + CANCEL_MARGIN_SECONDS, lambda: row(hold_id)[0] == "completed")
-            seconds = time.monotonic() - t0 if done else None
-            print(f"\ncancel of the running job took {seconds if seconds is None else round(seconds, 1)}s to complete")
-            if seconds is None:
-                remove_act_containers(host.engine_socket)
-            hold_final = row(hold_id)
-            _wait(5, lambda: not runner_act_processes())
-            yield CancelWorld(
-                hold_id,
-                behind_id,
-                bool(logged),
-                control_processes,
-                control_containers,
-                seen,
-                behind_cancel,
-                behind_final,
-                foreign_cancel,
-                hold_after_foreign,
-                hold_cancel,
-                seconds,
-                hold_final,
-                runner_act_processes(),
-                _containers_or_none(host.engine_socket),
-                gw(w1, "run", "view", str(hold_id), "--log"),
-                gw(w1, "run", "list", "--json"),
-                outpost.log.read_text()[-3000:],
-                _scan_leaks(outpost, recorder, sampler, host),
-            )
-    finally:
-        remove_act_containers(host.engine_socket)
-        sentinel.remove()
-
-
-def test_cancel_scenario_a_running_job_ends_cancelled_within_the_grace_and_leaves_no_act_or_container(cancel_world):
-    w = cancel_world
-    assert w.hold_logged_marker, (
-        f"the job never logged its marker, so it was never running; its log read:\n{w.hold_log[-1500:]}"
-    )
-    assert w.control_processes and w.control_containers, (
-        f"while the job ran there was no act process {w.control_processes} or container {w.control_containers} "
-        "to see go, so the checks after the cancel prove nothing"
-    )
-    assert w.hold_cancel.splitlines()[-1] == "rc=0" and "cancel requested" in w.hold_cancel, w.hold_cancel
-    limit = CANCEL_GRACE_SECONDS + CANCEL_MARGIN_SECONDS
-    assert w.cancel_seconds is not None and w.cancel_seconds <= limit, (
-        f"the run did not complete within {limit}s of the cancel: {w.hold_final}; cancel said {w.hold_cancel!r}; "
-        f"Outpost's log:\n{w.outpost_log}"
-    )
-    assert w.hold_final == ("completed", "cancelled")
-    assert w.processes_after == [], f"act is still running as outpost-runner: {w.processes_after}"
-    assert w.containers_after == [], f"the engine lists act containers, or would not say (None): {w.containers_after}"
-    assert {r["id"]: (r["state"], r["result"]) for r in json.loads(w.listed.rsplit("\nrc=", 1)[0])["runs"]}[
-        w.hold_id
-    ] == ("completed", "cancelled")
-
-
-def test_cancel_scenario_a_queued_run_behind_it_ends_cancelled_without_ever_running(cancel_world):
-    w = cancel_world
-    assert w.behind_states_seen[0] == "queued", f"the run was not queued behind the running one: {w.behind_states_seen}"
-    assert w.behind_cancel.splitlines()[-1] == "rc=0", w.behind_cancel
-    assert w.behind_final == ("completed", "cancelled"), f"{w.behind_final}; cancel said {w.behind_cancel!r}"
-    assert "in_progress" not in w.behind_states_seen, w.behind_states_seen
-
-
-def test_cancel_scenario_another_workspaces_session_cannot_cancel_it_and_the_run_is_unchanged(cancel_world):
-    w = cancel_world
-    assert w.foreign_cancel.splitlines()[-1] != "rc=0", w.foreign_cancel
-    assert "run_not_found" in w.foreign_cancel, w.foreign_cancel
-    assert w.hold_after_foreign == ("in_progress", None), w.hold_after_foreign
-
-
-def test_cancel_scenario_no_secret_or_token_reaches_any_arguments_run_log_or_request_record(
-    cancel_world,
-):  # AC81, AC85, AC86
-    assert cancel_world.leaks == [], cancel_world.leaks
-
-
-def test_cancel_scenario_the_cancelled_runs_log_holds_what_the_job_wrote_before_the_cancel(cancel_world):
-    w = cancel_world
-    assert w.hold_log.splitlines()[-1] == "rc=0", w.hold_log
-    assert HOLD_MARKER in w.hold_log, f"the log of the cancelled run is missing the job's output:\n{w.hold_log[-1500:]}"

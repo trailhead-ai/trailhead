@@ -1,10 +1,10 @@
 ---
-allowed_tools: [Skill, Read, Glob, Grep, Agent, Write]
-max_turns: 120
-timeout_seconds: 900
+allowed_tools: [Read, Glob, Grep]
+max_turns: 10
+timeout_seconds: 300
 ---
-Run `/craft:plan task/manage-notes-from-the-command-line --unattended`.
+A planning session for the slice parent in `parent.md`, whose spec is in `spec.md`, has reached step 7, "Define Tasks", of the planning instructions. `procedure.md` holds step 7 of those instructions, and `definitions.md` holds the shared slice definitions it refers to. Step 7's migration renderer has already been run on the spec; its exact output is in `migration-bar.txt`, so do not run it again. The change the slice covers fits one reviewable pull request, so nothing is narrowed. No entries were folded in from earlier steps. The operator has pre-approved the plan, so ask nothing and wait for nothing.
 
-The lore CLI is installed in this directory as `./lore`. Wherever a document or instruction says `lore`, run `./lore` instead. A script that runs `lore` finds it on `PATH` only when you put this directory's `bin` first: start that command with `PATH="$PWD/bin:$PATH"`.
+Read all four files. Carry out step 7 exactly as it says and decompose the slice into tasks, in the order step 7 gives. Do not write any files or records.
 
-Make each Bash call a single command: no `;`, `&&`, `echo` or `cd`, and no shell variables apart from that `PATH` prefix.
+Present the tasks one per line, in the form `<number>. <task title> | depends on: <the titles of the tasks it depends on, or none>`. A task that must wait for another names that task's title in its depends-on list.

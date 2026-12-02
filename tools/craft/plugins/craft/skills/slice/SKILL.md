@@ -882,7 +882,12 @@ step 4 is open like any other and is judged the same way. When none overlap, or 
 Each fold, reopen and drop this pass makes is a found-work decision, decided as
 `../_shared/escalation.md` says: it is routine, made and logged without asking, unless a trigger
 there covers it. The urgent-entry trigger below is the one this ritual meets, and a call that would
-change the spec, cannot be undone or lies outside that rule's allowed actions is not made here.
+change the spec, cannot be undone or lies outside that rule's allowed actions is not made here. A
+routine call with more than one defensible outcome is made under an assumption, stated in the
+decision document's `assumption` field as that rule says. A step of this pass that has failed twice
+in the session is put to the operator through that rule's failed-twice trigger and is not tried a
+third time (under `--unattended`, or when `/craft:drive` is running this pass, the early stop below,
+naming the step by its target).
 
 **The entries path, when step 6 sent the pass here with `candidates:` `none` and `entries-open:`
 naming entries.** No criterion is left to choose, so the slice is made of entries and of nothing
@@ -900,31 +905,35 @@ decides anything. Then, in this order:
    - **Attended.** **Read `../_shared/escalation.md` now and follow it in full.** It defines the
      question, where it is shown and what follows the answer: put the blocking prompt before
      anything is written, and end the turn waiting for the answer. The question names the entry by
-     id and the slice that did not build it (`task/<id>`), and says that entry is open again and
-     every later pass stops at it. Its fixes, the recommended one first, are:
+     its full id, `spec/<spec-name>#F<n>`, and the slice that did not build it (`task/<id>`), and
+     says that entry is open again and every later pass stops at it. Its fixes, the recommended one
+     first, are:
      - **Drop it, naming where the work went.** Recommended when an existing task credibly holds the
-       work, one fix per such task, found with the two searches `escalation.md` gives under "Move it
-       to an existing task"; the drop's `reason` names that `task/<id>`. Its cost: the spec's loop
-       no longer builds the work, which stays tracked only in that task.
+       work, one fix per such task that is not closed, found with the two searches `escalation.md`
+       gives under "Move it to an existing task": run `found_work.py task-line task/<id> --vault
+       <vault>` for each and list a task only when its status is not `done`, `dropped` or
+       `superseded`, the fix line showing that task-line, `task/<id> | <status> | <title>`, as the
+       script printed it. The drop's `reason` names that `task/<id>`. Its cost: the spec's loop no
+       longer builds the work, which stays tracked only in that task.
      - **Restore it as a new entry.** A drop with a reason beginning `nowhere:` that says it is
        restored, then a `restore` of the same entry, which appends a new open entry under a new id
        that no slice's `**Folds:**` line names, so a later pass can choose it. Its cost: a slice
        must still build it, and one that fails again leaves the same entry for the same question.
+       The narrower restore `escalation.md`'s urgent-entry fixes describe (carrying the operator's
+       narrower `title`, `what` and `where`) is offered here too.
      - **Stop the loop here.** Step 6's recorded early stop, its cost being that the spec cannot be
        reported complete until someone drops or restores the entry.
    - **On the answer,** carry out the fix chosen: write each drop and restore through
      `found_work.py entry --session slice`, run exactly as item 2 below runs a drop, with `parent`
-     the slice that did not build the entry. Set `"operator_confirmed": true` only when the entry is
-     marked as a security finding and only from the operator's reply in a later turn, as the
-     urgent-entry paragraph below does, and then in a document of its own that names that one entry:
-     the script refuses a confirmed drop that names more than one. The restore's `nowhere:` drop is
-     a drop for this purpose. A restore is two writes, the drop and then the `restore`. A failed
-     drop or a failed restore ends the pass at this entry: report the script's `reason-code:` token
-     and the `retry:` command it prints, leave the entry as the failed write left it, and go on to
-     neither item 2, item 3 nor step 4's completion gate. The `retry:` command converges, so running
-     it again appends nothing twice. A drop or a restore that succeeded lets the entries path go on
-     to item 2 over the entries still open, and when none is open, to item 3's rule for an empty
-     remainder; on the criteria path it returns to the urgent tier, as the tier says.
+     the slice that did not build the entry. The drop carries `"operator_answer"`, the operator's
+     reply in their own words, as the urgent-entry paragraph below does. The restore's `nowhere:`
+     drop is a drop for this purpose. A restore is two writes, the drop and then the `restore`. A
+     failed drop or a failed restore ends the pass at this entry: report the script's `reason-code:`
+     token and the `retry:` command it prints, leave the entry as the failed write left it, and go
+     on to neither item 2, item 3 nor step 4's completion gate. The `retry:` command converges, so
+     running it again appends nothing twice. A drop or a restore that succeeded lets the entries
+     path go on to item 2 over the entries still open, and when none is open, to item 3's rule for
+     an empty remainder; on the criteria path it returns to the urgent tier, as the tier says.
    - **Under `--unattended`, or when `/craft:drive` is running this pass,** nobody is there to
      answer: take step 6's recorded early stop with its fixed reason
      `completion is not certified (complete-eligible: no)`, naming each such entry by id and the
@@ -965,12 +974,20 @@ follow it in full.** Its urgent-entry trigger applies before any further drop of
 written: when an entry this pass would drop, or would move out with a reason that names a task, is
 urgent, put the blocking prompt that file defines and end the turn waiting for the answer. A reply
 in the operator's own words is read back and checked as its "An answer in the operator's own words"
-says before anything is carried out. On the reply, carry out the fix the operator chose: a drop is
-written with `"operator_confirmed": true` in a document that names only that entry (one document per
-confirmed entry), and the pass then goes on to item 3; keeping the entry open takes step 6's early
-stop with its fixed reason, naming the entry by id. **Under `--unattended`, or when `/craft:drive`
-is running this pass, never drop an urgent entry:** nobody is there to ask, so take step 6's early
-stop with its fixed reason, naming the entry by id, before any further drop of this pass is written.
+says before anything is carried out: a change to the spec that the reply states is carried out as an
+amend with the operator's reason (`/lore:correct` on the spec where it is loaded, else the direct
+`lore record amend` that file gives), and a reply that needs new thinking is carried out by writing
+the blocker onto the record it concerns and printing the command that owns it (a slice pass has no
+parent yet, so its early stop is the note). On the reply, carry out the fix the operator chose: a
+drop of an urgent entry, or its move out, is written with `"operator_answer"` set to the operator's
+reply verbatim, one document per answered entry, as that file's "The operator's answer to an
+urgent-drop question" says (for a security entry the question tells the operator the reply is shared
+with the team), and the pass then goes on to item 3; a refusal with `drop-needs-operator` means ask,
+and a retry after a failed write carries the same `operator_answer`; keeping the entry open takes
+step 6's early stop with its fixed reason, naming the entry by id. **Under `--unattended`, or when
+`/craft:drive` is running this pass, never drop an urgent entry:** nobody is there to ask, so take
+step 6's early stop with its fixed reason, naming the entry by id, before any further drop of this
+pass is written.
 3. **Group the rest and choose one group.** When the drops left no open entry there is nothing to
    choose: run step 4's candidate-set gate again on the fresh spec and take step 6 from its answer.
    Otherwise group the remaining open entries by overlapping `where` paths: two entries are in one

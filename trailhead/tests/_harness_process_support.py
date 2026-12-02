@@ -10,15 +10,20 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 
-def make_fake_harness(root: Path, *, versions_dir: str = "claude/versions") -> Path:
+def make_fake_harness(root: Path, *, versions_dir: str = "claude/versions", platform: str = sys.platform) -> Path:
     """Return a ``claude``-named launcher whose exe lives in ``<root>/<versions_dir>/9.9.9``."""
     exe_dir = root / versions_dir
     exe_dir.mkdir(parents=True, exist_ok=True)
     exe = exe_dir / "9.9.9"
-    shutil.copy(shutil.which("sh") or "/bin/sh", exe)
+    # macOS's /bin/sh only launches another shell, so its copy would not stay the running program; bash is one.
+    shutil.copy("/bin/bash" if platform == "darwin" else shutil.which("sh") or "/bin/sh", exe)
+    if platform == "darwin":
+        # macOS kills a copy of a system program at launch (SIGKILL, no output); signed as our own, it runs.
+        subprocess.run(["codesign", "--force", "--sign", "-", str(exe)], check=True, capture_output=True)
     bin_dir = root / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     launcher = bin_dir / "claude"

@@ -12,6 +12,7 @@ from tier_closing_line import pytest_unconfigure  # noqa: F401
 _OPT_IN_FILES = {
     "test_gateway_e2e_andromeda.py": "TRAILHEAD_GATEWAY_E2E",
     "test_gateway_e2e_outpost_reader.py": "TRAILHEAD_GATEWAY_E2E",
+    "test_gateway_e2e_cancel.py": "TRAILHEAD_GATEWAY_E2E",
     "test_gateway_command_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_outpost_open_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_gateway_e2e_credential_scan_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",

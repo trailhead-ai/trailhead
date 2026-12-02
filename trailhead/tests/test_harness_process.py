@@ -30,6 +30,24 @@ def _child_cmd(tmp_path: Path) -> str:
     return f"{sys.executable} {script}"
 
 
+
+def test_the_real_lookup_finds_a_fake_harness_as_the_harness_on_this_host(tmp_path):
+    launcher = make_fake_harness(tmp_path)
+    script = tmp_path / "lookup.py"
+    script.write_text(
+        f"import sys\nsys.path.insert(0, {str(REPO_ROOT)!r})\n"
+        "from trailhead.harness.process import harness_process\nprint(harness_process())\n"
+    )
+    proc, fake_pid = run_under_fake_harness(launcher, f"{sys.executable} {script}")
+    assert proc.stdout.strip().startswith(f"({fake_pid}, "), (proc.stdout, proc.stderr)
+
+
+def test_a_fake_harness_runs_the_script_it_is_given_on_this_host(tmp_path):
+    launcher = make_fake_harness(tmp_path)
+    proc = subprocess.run([str(launcher), "-c", "echo ran"], capture_output=True, text=True, timeout=30)
+    assert (proc.returncode, proc.stdout) == (0, "ran\n"), proc
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc")
 class TestRealWalk:
     def test_pid_and_start_time_match_fake_through_sh_intermediate(self, tmp_path: Path) -> None:
@@ -59,6 +77,15 @@ class TestRealWalk:
         launcher = make_fake_harness(tmp_path, versions_dir="elsewhere/bin")
         done, _ = run_under_fake_harness(launcher, _child_cmd(tmp_path))
         assert done.stdout.splitlines() == ["None", "None"], done.stderr
+
+
+def _lsof_dir(root: Path) -> Path:
+    """A folder holding an ``lsof`` file, so the lookup finds one; an injected runner answers its calls."""
+    tools = root / "lsof-tools"
+    tools.mkdir(exist_ok=True)
+    (tools / "lsof").write_text("")
+    (tools / "lsof").chmod(0o755)
+    return tools
 
 
 class TestWalkOverFakeProc:
@@ -130,11 +157,13 @@ class TestHarnessCwd:
         (tools / "lsof").chmod(0o755)
 
         def run(args: list[str]) -> str:
+            if args[0] == str(tools / "lsof") and "txt" in args:
+                return f"p{args[3]}\nftxt\nn{launcher.resolve() if args[3] == '50' else '/bin/zsh'}\n"
             if args[0] == str(tools / "lsof"):
                 assert args[1:] == ["-a", "-p", "50", "-d", "cwd", "-Fn"]
                 return "p50\nfcwd\nn/ws/mac\n"
             pid = int(args[-1])
-            table = {50: ("40", str(launcher)), 60: ("50", "/bin/zsh")}
+            table = {50: ("40", "claude"), 60: ("50", "-zsh")}
             ppid, comm = table[pid]
             return _LSTART if "lstart=" in args else f"{ppid} {comm}"
 
@@ -143,12 +172,25 @@ class TestHarnessCwd:
     def _mac_runner(self, launcher: Path):
         def run(args: list[str]) -> str:
             if args[0] == "ps":
-                table = {50: ("40", str(launcher)), 60: ("50", "/bin/zsh")}
+                table = {50: ("40", "claude"), 60: ("50", "-zsh")}
+                if int(args[-1]) not in table:
+                    raise OSError("no such process")
                 ppid, comm = table[int(args[-1])]
                 return _LSTART if "lstart=" in args else f"{ppid} {comm}"
             return _default_runner(args)
 
         return run
+
+    @staticmethod
+    def _lsof_script(launcher: Path, cwd: str) -> str:
+        """An ``lsof`` answering the executable of pid 50 (the harness) and of any other pid (a shell), and pid 50's
+        working folder as *cwd*."""
+        return (
+            '#!/bin/sh\nif [ "$5" = txt ]; then\n'
+            f'  if [ "$3" = 50 ]; then printf "ftxt\\nn{launcher.resolve()}\\n"; '
+            'else printf "ftxt\\nn/bin/zsh\\n"; fi\n'
+            f'else printf "p50\\nfcwd\\nn{cwd}\\n"; fi\n'
+        )
 
     def test_on_macos_lsof_is_found_outside_the_shim_s_path(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -157,7 +199,7 @@ class TestHarnessCwd:
         sbin = tmp_path / "sbin"
         sbin.mkdir()
         lsof = sbin / "lsof"
-        lsof.write_text("#!/bin/sh\nprintf 'p50\\nfcwd\\nn/ws/found\\n'\n")
+        lsof.write_text(self._lsof_script(launcher, "/ws/found"))
         lsof.chmod(0o755)
         monkeypatch.setenv("PATH", "/usr/bin:/bin")
         assert harness_cwd(
@@ -171,7 +213,7 @@ class TestHarnessCwd:
         planted = tmp_path / "planted"
         planted.mkdir()
         lsof = planted / "lsof"
-        lsof.write_text("#!/bin/sh\nprintf 'p50\\nfcwd\\nn/ws/planted\\n'\n")
+        lsof.write_text(self._lsof_script(launcher, "/ws/planted"))
         lsof.chmod(0o755)
         monkeypatch.setenv("PATH", f"{planted}:/usr/bin:/bin")
         empty = tmp_path / "empty"
@@ -226,8 +268,15 @@ class TestMacOS:
         monkeypatch.undo()
         time.tzset()
 
-    def _runner(self, table: dict[int, tuple[str, str, str]]):
+    def _runner(self, table: dict[int, tuple[str, str, str]], exes: dict[int, str] | None = None):
+        """``ps`` answers from *table* (``ppid, comm, lstart``); ``lsof`` answers each pid's executable from *exes*."""
+
         def run(args: list[str]) -> str:
+            if args[0].endswith("lsof"):
+                pid = int(args[3])
+                if pid not in (exes or {}):
+                    raise OSError("no such process")
+                return f"p{pid}\nftxt\nn{exes[pid]}\n"
             pid = int(args[-1])
             if pid not in table:
                 raise OSError("no such process")
@@ -244,8 +293,31 @@ class TestMacOS:
 
     def test_walk_via_injected_runner(self, tmp_path: Path) -> None:
         launcher = make_fake_harness(tmp_path)
-        table = {50: ("40", str(launcher), _LSTART), 60: ("50", "/bin/zsh", _LSTART)}
-        got = harness_process(start_pid=60, system="Darwin", runner=self._runner(table))
+        table = {50: ("40", "claude", _LSTART), 60: ("50", "-zsh", _LSTART)}
+        exes = {50: str(launcher.resolve()), 60: "/bin/zsh"}
+        got = harness_process(
+            start_pid=60, system="Darwin", runner=self._runner(table, exes), tool_dirs=(str(_lsof_dir(tmp_path)),)
+        )
+        assert got == (50, _LSTART_EPOCH_NEW_YORK)
+
+    def test_a_harness_started_by_its_bare_name_is_found_by_its_executable(self, tmp_path: Path) -> None:
+        tools = tmp_path / "sbin"
+        tools.mkdir()
+        (tools / "lsof").write_text("")
+        (tools / "lsof").chmod(0o755)
+        executables = {50: "/Users/op/.local/share/claude/versions/2.1.334", 60: "/bin/zsh"}
+
+        def run(args: list[str]) -> str:
+            if args[0] == str(tools / "lsof"):
+                assert args[1:4] == ["-a", "-p", args[3]] and args[4:] == ["-d", "txt", "-Fn"]
+                return f"p{args[3]}\nftxt\nn{executables[int(args[3])]}\nftxt\nn/usr/lib/dyld\n"
+            table = {50: ("40", "claude"), 60: ("50", "-zsh")}
+            if int(args[-1]) not in table:
+                raise OSError("no such process")
+            ppid, comm = table[int(args[-1])]
+            return _LSTART if "lstart=" in args else f"{ppid} {comm}"
+
+        got = harness_process(start_pid=60, system="Darwin", runner=run, tool_dirs=(str(tools),))
         assert got == (50, _LSTART_EPOCH_NEW_YORK)
 
     def test_runner_failure_is_none(self) -> None:
@@ -253,5 +325,8 @@ class TestMacOS:
 
     def test_wrong_path_is_none(self, tmp_path: Path) -> None:
         launcher = make_fake_harness(tmp_path, versions_dir="elsewhere/bin")
-        table = {50: ("1", str(launcher), "Tue Nov  3 12:34:56 2026")}
-        assert harness_process(start_pid=50, system="Darwin", runner=self._runner(table)) is None
+        table = {50: ("1", "claude", "Tue Nov  3 12:34:56 2026")}
+        exes = {50: str(launcher.resolve())}
+        assert harness_process(
+            start_pid=50, system="Darwin", runner=self._runner(table, exes), tool_dirs=(str(_lsof_dir(tmp_path)),)
+        ) is None

@@ -8,7 +8,8 @@ Usage:
     found_work.py entries --spec spec/<id> (--folded-into task/<id> --vault NAME | --open)
     found_work.py entry --session build|slice|plan [--session-id ID] [--vault NAME] < transition.json
     found_work.py reopen-abandoned --spec spec/<id> --session build|slice|plan [--session-id ID] [--vault NAME]
-    found_work.py scrub < text
+    found_work.py scrub [--cap N] < text
+    found_work.py task-line task/<id> [--vault NAME]
     found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
 
 `decide` reads ONE JSON document on stdin — never a command-line argument:
@@ -16,7 +17,7 @@ Usage:
     {"decision": "folded"|"deferred"|"separate"|"brainstorm"|"dropped",
      "parent": "task/<id>", "spec": "spec/<id>",
      "finding": {"title", "what", "where": [paths], "found", "security": bool, "severity", "category"},
-     "reason": "<why>", "held": bool, "check": <check>}
+     "reason": "<why>", "assumption": "<optional one line>", "held": bool, "check": <check>}
 
 `decision` may also be `checker-dropped` (see "The check object"). Pipeline, in this order, for every decision:
     validate -> scrub -> neutralize -> idempotency check -> prepare ->
@@ -69,7 +70,9 @@ every field neutralized:
         | reason-code: <code|none>
 
 (kinds `found-work` and `found-work-result`; `where` is the paths joined by
-", "; an empty `where` or `why` is `-`.)
+", "; an empty `where` or `why` is `-`.) A decision (or `entry` document) that carries an `assumption` ends its
+`found-work` line with ` | assumption: <text>`, scrubbed and neutralized like `why`; for a security finding the text
+is the fixed sentence `SECURITY_ASSUMPTION`. Without one the line is unchanged.
 
 `finding.severity` and `finding.category` are optional, for a security finding only: each is lowercased and
 stripped, then checked against `followups.SEVERITIES` / `followups.CATEGORIES`; a value outside the set, or either
@@ -95,11 +98,23 @@ or the decision is refused before anything is captured.
 A security finding is reduced to its locations before anything is scrubbed, captured or
 printed: `found` becomes "security finding — see location", `what` "security finding —
 see <where paths, line included>", `title` "Security finding at <where paths> (ref <8 hex
-digits of the raw title's sha256>)", and a non-empty `reason` that same fixed "security
+digits of an HMAC-SHA256 of the location and raw title, keyed by a local secret>)", and a non-empty `reason` that same fixed "security
 finding — see location" sentence (still non-empty, so a dropped security finding keeps
 its reason). Only the `where` paths, the digest and those fixed sentences survive. The
-digest keeps two findings at one location apart while a retry of the same finding keeps
-its key.
+secret (`found-work-ref-secret`) is created on first use, owner-only (0600, in a 0700 `craft` directory) under
+`$XDG_CACHE_HOME`, else `~/.cache`: a per-user place outside every vault that a sandboxed command can write. It only
+stops a reader of the vault from confirming a guessed raw title against the stored one; it is not a secret from the
+agent. Neither location resolving or being writable refuses the finding `write-failed`. The digest keeps two
+findings at one location apart while a retry of the same finding on the same machine keeps its key; another machine's
+secret gives another digest, so a `deferred` security finding is matched to an open entry by its location, not its ref.
+`decide` and `entry` refuse a JSON document that is malformed, nests past the parser's depth or carries a lone
+surrogate escape as `malformed-input`, before anything is captured or written.
+A `restore` of a security entry takes no `what` from the document, and a narrower `where` re-derives its title and
+`what` from that location, as above; a restore of any other entry takes the supplied text.
+`task-line task/<id>` prints `task/<id> | <status> | <title scrubbed, at most 80 characters>`; `scrub --cap N`
+caps its one line (and refuses non-UTF-8 input as `non-utf8-stdin`); both print each backtick as a straight quote, so the
+line can sit inside a code span. A `drop` whose reason names a task that is done,
+dropped or superseded is refused as `drop-target-closed`, checked again just before the write.
 
 Scrub: `criterion_gate.scrub_credential_shaped` runs over every text field
 (title, what, found, reason) of a non-security finding; a security finding's fields are
@@ -193,9 +208,13 @@ claiming there were none.
 reads ONE JSON document on stdin:
 
     {"transition": "fold"|"done"|"reopen"|"drop"|"restore", "parent": "task/<id>", "spec": "spec/<id>",
-     "entries": ["F2", ...], "reason": "<why>", "operator_confirmed": true}
+     "entries": ["F2", ...], "reason": "<why>", "operator_answer": "<the operator's reply, in their words>"}
 
-`operator_confirmed` (optional boolean, read by `drop` only) is the operator's confirmation to drop a security finding.
+`operator_answer` (optional string, read by `drop` only) is what the operator said when asked whether to drop an
+urgent entry. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
+the answer in each drop's decision line is how the operator, and a reviewer, can see what was recorded. A document
+that carries one names exactly one entry, else it is refused `answered-drop-names-several-entries`: send one document
+per entry, each with the answer the operator gave about that entry.
 
 `--vault NAME` names the vault whose task listing `done` reads (as `entries --folded-into` does); `done`
 without it is refused `malformed-input`. When given, it is also the vault the spec is read from, updated in and
@@ -208,9 +227,15 @@ read back from, in `entries`, `entry` and `reopen-abandoned` alike. `reason` is 
     read back and parse -> capture one result line per changing entry.
 `drop` needs `open` or `folded into` this parent (else `entry-not-open`) and sets `dropped: <reason>`. The reason
 must begin `nowhere:` or name a `task/<id>` that `lore record show` can read (else `drop-target-missing`); an entry
-whose `found:` or title marks a security finding is refused `drop-needs-operator` unless `operator_confirmed` is true,
-and its decision line's `why` then ends " (operator confirmed)". A drop document with `operator_confirmed` true names
-one entry: more than one is refused `confirmed-drop-names-several-entries` with nothing written.
+whose `found:` or title marks a security finding is refused `drop-needs-operator` unless the document carries an
+`operator_answer`: a string that is not empty once stripped. The refusal says to ask the operator and put their reply
+in `operator_answer`. The answer passes the credential scrub and the neutralizer like any finding text, then is
+defanged (`](` becomes `)(`, `@` becomes `(at)`, `<` and `>` become single angle quotes), is cut to
+`OPERATOR_ANSWER_CAP` characters with each backtick printed as a straight quote (as `scrub --cap` prints it), and
+ends the drop's decision line `why` as
+` (operator answered: "<answer>")`, for any entry that drop names; the stored entry never carries it. A drop that
+fails after its decision line was captured captures a `failed` result line and exits 3; the `retry:` line carries the
+answer as scrubbed, so a replay logs the same text.
 An entry already `dropped` with the same reason is a no-op. `restore` needs a `dropped` entry (else
 `entry-not-dropped`) and appends a new `open` entry under the next unused id (dropped ids included) carrying its
 title, `what` and `where`, with `found: restored from F<n>`; the dropped entry is left as it is. Its decision and
@@ -309,10 +334,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
+import os
 import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -378,10 +406,11 @@ REASON_CODES = frozenset(
         "entry-not-dropped",
         "drop-target-missing",
         "drop-needs-operator",
+        "answered-drop-names-several-entries",
+        "drop-target-closed",
         "drop-check-needs-held",
         "check-required",
         "check-flags-contradict",
-        "confirmed-drop-names-several-entries",
         "no-items",
     }
     | GATE_CODES
@@ -417,10 +446,13 @@ NO_DECISIONS_LINE = NO_DECISIONS_LINES["build"]
 NOWHERE_PREFIX = "nowhere:"
 WHAT_PREFIX = "what: "
 WHAT_MAX = 500
-CONFIRMED_NOTE = " (operator confirmed)"
+OPERATOR_ANSWER_CAP = 300
+REF_SECRET_NAME = "found-work-ref-secret"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
 SECURITY_TITLE_PREFIX = "Security finding at"
+SECURITY_ASSUMPTION = "security finding — assumption withheld"
+TASK_LINE_TITLE_CAP = 80
 LORE_TIMEOUT_SECONDS = 60
 
 _GATE = _SCRIPT_DIR / "followups_gate.py"
@@ -442,6 +474,7 @@ _ENTRY_ID_RE = re.compile(r"F[1-9][0-9]*")
 _STATUS_LINE_RE = re.compile(r"^( {2,}- status:)(.*)$")
 _ENTRY_LINE_RE = re.compile(r"^- \*\*(F[1-9][0-9]*)\.\*\* ")
 _STATUS_RE = re.compile(r"[a-z][a-z-]*")
+_REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
 _DELIVERS_RE = re.compile(r"^\*\*Delivers:\*\*")
 _SECTION_END_RE = re.compile(r"^(?:\*\*[^*\n]+:\*\*|#{1,6} )")
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
@@ -469,6 +502,7 @@ class Decision:
     found: str
     security: bool
     reason: str
+    assumption: str = ""
     severity: str | None = None
     category: str | None = None
     check_text: str | None = None
@@ -545,6 +579,14 @@ def _read_record(runner, spec: str, vault: str | None = None) -> tuple[dict, str
     return doc, done.stdout
 
 
+def _same_finding(stored_title: str, d: Decision) -> bool:
+    """Whether an open entry titled `stored_title` is `d`. A security finding's ref depends on the local secret,
+    so another machine's entry for it is matched on its location, not its ref."""
+    if d.security:
+        return _REF_SUFFIX_RE.sub("", stored_title) == _REF_SUFFIX_RE.sub("", d.title)
+    return stored_title == d.title
+
+
 class _Deferral:
     """`deferred`: the spec is read in `prepare` (before the decision capture) and
     the body, revision and `F<n>` it yielded are what `write` composes from."""
@@ -564,7 +606,7 @@ class _Deferral:
         except (followups.FollowupsError, followups.DuplicateHeadingError):
             return d.spec
         for e in entries:
-            if e.status_kind == "open" and e.title == d.title and set(e.where) == set(d.entry_where):
+            if e.status_kind == "open" and _same_finding(e.title, d) and set(e.where) == set(d.entry_where):
                 self.existing = f"{d.spec}#{e.id}"
                 return self.existing
         top = max((int(e.id[1:]) for e in entries), default=0)
@@ -941,11 +983,83 @@ def _check_texts(
     return f"check: drop {check.run}: {_joinable(reason)}", (drop_line,)
 
 
-def build_decision(raw: str) -> Decision:
+def _parse_json(raw: str):
+    """The JSON document in `raw`; text that is not one, nests past the parser's depth, or carries a lone
+    surrogate (which no later encode could write) is a refusal, never a traceback."""
     try:
         doc = json.loads(raw)
-    except ValueError:
+        json.dumps(doc, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
         raise Refusal("stdin is not a JSON document", "malformed-input")
+    return doc
+
+
+def _cache_dir(env) -> Path | None:
+    """The per-user directory the ref secret lives in: `$XDG_CACHE_HOME/craft` when that is an absolute path, else
+    `~/.cache/craft`."""
+    xdg = env.get("XDG_CACHE_HOME", "")
+    if xdg and os.path.isabs(xdg):
+        return Path(xdg) / "craft"
+    home = env.get("HOME", "")
+    return Path(home) / ".cache" / "craft" if home and os.path.isabs(home) else None
+
+
+def _create_ref_secret(base: Path, path: Path) -> None:
+    """Stage a private file and link it into place, so concurrent callers end with one secret."""
+    base.mkdir(parents=True, mode=0o700, exist_ok=True)
+    staged = base / f".{REF_SECRET_NAME}.{os.getpid()}.{secrets.token_hex(4)}"
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(secrets.token_hex(32).encode("ascii"))
+        try:
+            os.link(staged, path)
+        except FileExistsError:
+            pass
+    finally:
+        staged.unlink()
+
+
+def _check_owned(path: Path, kind) -> None:
+    """Refuse `path` unless it is, without following a link, an object of `kind` owned by this user."""
+    info = path.lstat()
+    if not kind(info.st_mode) or info.st_uid != os.getuid():
+        raise Refusal("the security ref secret's location is not private to this user", "write-failed")
+
+
+def _ref_secret(env) -> bytes:
+    """The local secret a security ref is keyed with, created on first use. It keeps a reader of the vault from
+    confirming a guessed title against the stored ref; it is not a secret from the agent."""
+    base = _cache_dir(env)
+    if base is None:
+        raise Refusal("no cache directory resolves, so a security finding's ref cannot be keyed", "write-failed")
+    path = base / REF_SECRET_NAME
+    try:
+        if os.path.lexists(base):
+            _check_owned(base, stat.S_ISDIR)
+            if stat.S_IMODE(base.lstat().st_mode) & 0o077:
+                base.chmod(0o700)
+        if not os.path.lexists(path):
+            _create_ref_secret(base, path)
+        _check_owned(base, stat.S_ISDIR)
+        _check_owned(path, stat.S_ISREG)
+        if stat.S_IMODE(path.lstat().st_mode) & 0o077:
+            raise Refusal("the security ref secret is readable by others", "write-failed")
+        secret = path.read_bytes()
+    except OSError:
+        raise Refusal("the security ref secret could not be created or read", "write-failed")
+    if len(secret) < 32:
+        raise Refusal("the security ref secret is unusable", "write-failed")
+    return secret
+
+
+def _security_ref(title: str, where: tuple[str, ...], env) -> str:
+    message = "\0".join([", ".join(where), title]).encode("utf-8")
+    return hmac.new(_ref_secret(env), message, hashlib.sha256).hexdigest()[:8]
+
+
+def build_decision(raw: str, env=None) -> Decision:
+    doc = _parse_json(raw)
     if not isinstance(doc, dict):
         raise Refusal("the decision must be a JSON object", "malformed-input")
     kind = doc.get("decision")
@@ -972,6 +1086,7 @@ def build_decision(raw: str) -> Decision:
     category = _rating_field(finding, "category", followups.CATEGORIES, security)
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
+    assumption = _str_field(doc.get("assumption"), "assumption").strip()
     held = doc.get("held", False)
     if not isinstance(held, bool):
         raise Refusal("held must be a boolean", "malformed-input")
@@ -1007,10 +1122,12 @@ def build_decision(raw: str) -> Decision:
             raise Refusal("a security finding needs a path:line location in where", "security-detail-without-location")
         what = f"{SECURITY_REPLACEMENT_PREFIX} {', '.join(where)}"
         found = SECURITY_REPLACEMENT
-        digest = hashlib.sha256(title.encode("utf-8")).hexdigest()[:8]
+        digest = _security_ref(title, where, os.environ if env is None else env)
         title = f"{SECURITY_TITLE_PREFIX} {', '.join(where)} (ref {digest})"
         if reason:
             reason = SECURITY_REPLACEMENT
+        if assumption:
+            assumption = SECURITY_ASSUMPTION
 
     clean = _neutralize if security else _clean
     title, found = clean(title), clean(found)
@@ -1030,6 +1147,7 @@ def build_decision(raw: str) -> Decision:
         found=found,
         security=security,
         reason="" if kind == CHECKER_DROPPED else clean(reason),
+        assumption=clean(assumption),
         severity=severity,
         category=category,
         check_text=check_text,
@@ -1042,6 +1160,8 @@ def decision_line(d: Decision, record: str) -> str:
         f"found-work: {d.kind} | parent: {d.parent} | record: {record} | finding: {d.title}"
         f" | where: {d.where_text} | why: {d.why_text}"
     )
+    if d.assumption:
+        line += f" | assumption: {d.assumption}"
     if d.kind == CHECKER_DROPPED:
         line += f"\n{WHAT_PREFIX}{_cut(d.what, WHAT_MAX) or '-'}"
     return line
@@ -1097,6 +1217,7 @@ class Logged:
     title: str
     where: str
     why: str
+    assumption: str = ""
     result_status: str | None = None
     result_record: str | None = None
     result_code: str | None = None
@@ -1105,8 +1226,11 @@ class Logged:
     what: str = ""
 
 
-def _fields(line: str, prefix: str, keys: list[str]) -> list[str] | None:
+def _fields(line: str, prefix: str, keys: list[str], optional: str | None = None) -> list[str] | None:
     parts = line.split(" | ")
+    if optional and len(parts) == len(keys) + 2 and parts[-1].startswith(optional + ": "):
+        values = _fields(" | ".join(parts[:-1]), prefix, keys)
+        return values and [*values, parts[-1][len(optional) + 2:]]
     if len(parts) != len(keys) + 1 or not parts[0].startswith(prefix):
         return None
     values = [parts[0][len(prefix):]]
@@ -1133,10 +1257,10 @@ def parse_log(body: str) -> list[Logged]:
             continue
         line = raw[2:]
         if kind == "found-work":
-            f = _fields(line, "found-work: ", ["parent", "record", "finding", "where", "why"])
+            f = _fields(line, "found-work: ", ["parent", "record", "finding", "where", "why"], "assumption")
             known = f and f[0] in KNOWN_DECISIONS + ENTRY_KINDS
             if known and _ID_RE.fullmatch(f[1]) and _RECORD_RE.fullmatch(f[2]) and f[3]:
-                entries.append(Logged(f[0], f[1], f[2], f[3], f[4], f[5], phase=phase))
+                entries.append(Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase))
                 detailed = entries[-1] if f[0] == CHECKER_DROPPED else None
             elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
                 detailed.what = "" if line == WHAT_PREFIX + "-" else line[len(WHAT_PREFIX):]
@@ -1184,9 +1308,9 @@ def _already_failed(log: list[Logged] | None, d: Decision) -> bool:
 
 
 def decide(
-    raw: str, runner, session_id: str | None, handlers: dict[str, Handler], phase: str = "Build"
+    raw: str, runner, session_id: str | None, handlers: dict[str, Handler], phase: str = "Build", env=None
 ) -> tuple[int, str]:
-    d = build_decision(raw)
+    d = build_decision(raw, env)
     handler = handlers[d.kind]
 
     try:
@@ -1531,7 +1655,11 @@ class Move:
     parent: str  # task/<id>
     entry_id: str
     reason: str
-    confirmed: bool = False  # drop only: the document carried "operator_confirmed": true
+    answer: str | None = None  # drop only: the document's "operator_answer", cleaned; None when missing or empty
+    title: str | None = None  # restore only: the narrower title, already scrubbed and neutralized
+    what: str | None = None  # restore only: the narrower what, already scrubbed and neutralized
+    where: tuple[str, ...] | None = None  # restore only: the narrower paths, already validated
+    assumption: str = ""  # the document's "assumption", already scrubbed and neutralized
 
 
 def _carries_security_marker(title: str, found: str) -> bool:
@@ -1552,6 +1680,15 @@ def _restored_found(entry: followups.Entry) -> str:
     is marked so the restored entry is still recognised as a security finding."""
     note = _restored_from(entry.id)
     return f"{SECURITY_REPLACEMENT}; {note}" if _is_marked(entry) else note
+
+
+_REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
+
+
+def _security_title(entry: followups.Entry, location: tuple[str, ...]) -> str:
+    """The security title for `location`, keeping the `(ref ...)` discriminator `entry`'s own title carries."""
+    ref = _REF_SUFFIX_RE.search(entry.title)
+    return f"{SECURITY_TITLE_PREFIX} {', '.join(location)}{ref.group(0) if ref else ''}"
 
 
 def _generic_drop_reason(reason: str) -> str:
@@ -1575,21 +1712,42 @@ class Planned:
         return self.new_id or self.entry.id
 
     @property
-    def consumed_confirmation(self) -> bool:
-        return self.move.kind == "drop" and self.move.confirmed and _is_marked(self.entry)
+    def _restored(self) -> tuple[str, str, tuple[str, ...]]:
+        """(title, what, where) of the entry a restore appends: the document's narrower text where it gave any, else
+        the dropped entry's. A marked entry takes no text from the document: its `what` is never the supplied one, and
+        a narrower `where` re-derives its title and `what` from that location, as `decide` writes them."""
+        move, entry = self.move, self.entry
+        if _is_marked(entry):
+            if move.where is None:
+                title = entry.title if entry.title.startswith(SECURITY_TITLE_PREFIX) else _security_title(entry, entry.where)
+                return title, _clean(entry.what), entry.where
+            where = tuple(dict.fromkeys(_LINE_SUFFIX_RE.sub("", w) for w in move.where))
+            what = f"{SECURITY_REPLACEMENT_PREFIX} {', '.join(move.where)}"
+            return _security_title(entry, move.where), what, where
+        title = entry.title if move.title is None else move.title
+        what = _clean(entry.what) if move.what is None else move.what
+        return title, what, entry.where if move.where is None else move.where
+
+    @property
+    def answered(self) -> bool:
+        """Whether the operator's answer is part of this move: only a drop carries one, and its decision line records
+        it whatever the entry."""
+        return self.move.answer is not None
 
     @property
     def decision(self) -> Decision:
+        title, _, where = self._restored if self.move.kind == "restore" else (self.entry.title, "", self.entry.where)
         return Decision(
             kind=TRANSITIONS[self.move.kind],
             parent=self.move.parent,
             spec="",
-            title=_clean(self.entry.title),
+            title=_clean(title),
             what="",
-            where=tuple(_redact_where(w) for w in self.entry.where),
+            where=tuple(_redact_where(w) for w in where),
             found="",
             security=False,
-            reason=self.move.reason + (CONFIRMED_NOTE if self.consumed_confirmation else ""),
+            reason=self.move.reason + (f' (operator answered: "{self.move.answer}")' if self.answered else ""),
+            assumption=self.move.assumption,
         )
 
 
@@ -1661,9 +1819,10 @@ def _compose(body: str, planned: list[Planned]) -> str:
     for p in planned:
         if p.changes and p.move.kind == "restore":
             e = p.entry
+            title, what, where = p._restored
             try:
                 text = followups.compose_entry(
-                    p.new_id, e.title, _clean(e.what), e.where, _restored_found(e),
+                    p.new_id, title, what, where, _restored_found(e),
                     severity=e.severity, category=e.category,
                 )
             except followups.FollowupsError as exc:
@@ -1673,11 +1832,13 @@ def _compose(body: str, planned: list[Planned]) -> str:
 
 
 def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -> None:
-    """Refuse a drop of a security finding the operator has not confirmed, and one whose reason does not say where
-    the work went: it begins `nowhere:` or names a `task/<id>` that lore can read."""
-    if _is_marked(entry) and not move.confirmed:
+    """Refuse a drop of a security finding that carries no answer from the operator, and one whose reason does not
+    say where the work went: it begins `nowhere:` or names a `task/<id>` that lore can read."""
+    if _is_marked(entry) and move.answer is None:
         raise Refusal(
-            f"{entry.id} is a security finding; dropping it needs the operator's confirmation", "drop-needs-operator"
+            f"{entry.id} is a security finding; ask the operator whether to drop it, then put their reply in the "
+            'document as "operator_answer"',
+            "drop-needs-operator",
         )
     if followups.reason_is_blank(move.reason):
         raise Refusal("a dropped decision needs a reason", "drop-without-reason")
@@ -1685,15 +1846,24 @@ def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -
         followups.check_reason(move.reason, entry.id)
     except followups.FollowupsError as exc:
         raise Refusal(str(exc), exc.reason_code)
-    if move.reason.startswith(NOWHERE_PREFIX):
+    _check_targets(move.reason, runner, vault)
+
+
+def _check_targets(reason: str, runner, vault: str | None) -> None:
+    """Refuse a drop reason that does not begin `nowhere:` and names no readable task, or names one that is done,
+    dropped or superseded."""
+    if reason.startswith(NOWHERE_PREFIX):
         return
-    named = list(dict.fromkeys(_NAMED_TASK_RE.findall(move.reason)))
-    if (
-        not named
-        or any(_DOT_ID_RE.fullmatch(task) or not _TASK_RECORD_RE.fullmatch(task) for task in named)
-        or any(_read_record(runner, task, vault) is None for task in named)
-    ):
+    named = list(dict.fromkeys(_NAMED_TASK_RE.findall(reason)))
+    if not named or any(_DOT_ID_RE.fullmatch(task) or not _TASK_RECORD_RE.fullmatch(task) for task in named):
         raise Refusal("a drop's reason must begin 'nowhere:' or name an existing task/<id>", "drop-target-missing")
+    for task in named:
+        read = _read_record(runner, task, vault)
+        if read is None:
+            raise Refusal("a drop's reason must begin 'nowhere:' or name an existing task/<id>", "drop-target-missing")
+        sidecar = read[0].get("sidecar")
+        if isinstance(sidecar, dict) and sidecar.get("status") in ENDED_STATUSES:
+            raise Refusal(f"{task} is {sidecar['status']}, so work moved there is not tracked", "drop-target-closed")
 
 
 def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list[Planned], dict, str]:
@@ -1707,10 +1877,15 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
         if m.entry_id not in entries:
             raise Refusal(f"{m.entry_id} is not an entry of {spec}", "unknown-entry")
         e = entries[m.entry_id]
+        if m.assumption and _is_marked(e):
+            m = replace(m, assumption=SECURITY_ASSUMPTION)
         if m.kind == "drop" and _is_marked(e):
             m = replace(m, reason=_generic_drop_reason(m.reason))
         changes = _classify(m, e)
         new_id = None
+        if m.kind == "restore" and m.where is not None and _is_marked(e):
+            if not any(_LOCATION_RE.fullmatch(w) for w in m.where):
+                raise Refusal("a security finding needs a path:line location in where", "security-detail-without-location")
         if m.kind == "restore":
             prior = [r.id for r in parsed if r.status_kind == "open" and r.found == _restored_found(e)]
             if prior:
@@ -1747,10 +1922,21 @@ def _landed_ok(landed: dict[str, followups.Entry], p: Planned) -> bool:
     if p.move.kind == "restore":
         new = landed.get(p.new_id)
         return bool(
-            new and (new.status_kind, new.title, new.found) == ("open", p.entry.title, _restored_found(p.entry))
+            new and (new.status_kind, new.title, new.found) == ("open", p._restored[0], _restored_found(p.entry))
         )
     got = landed.get(p.move.entry_id)
     return got is not None and (got.status_kind, got.status_detail) == _target_status(p.move)
+
+
+def _recheck_drop_targets(changing: list[Planned], runner, vault: str | None) -> str | None:
+    """`drop-target-closed` when a task a drop names ended after `_plan` read it, read again just before the write."""
+    for p in changing:
+        if p.move.kind == "drop":
+            try:
+                _check_targets(p.move.reason, runner, vault)
+            except Refusal as r:
+                return r.reason_code
+    return None
 
 
 def apply_moves(
@@ -1780,6 +1966,8 @@ def apply_moves(
     if changing:
         proposed = _compose(doc["body"], planned)
         base, code = _run_gate(doc_json, proposed)
+        if not code:
+            code = _recheck_drop_targets(changing, runner, vault)
         if not code:
             done = _call(
                 runner, ["record", "update", spec, "--base", base, *_vault_args(vault)], proposed
@@ -1923,12 +2111,28 @@ def _settled_lines(spec: str, moves: list[Move]) -> list[str]:
     return lines
 
 
+_LINK_OPEN_RE = re.compile(r"\]\(")
+_DEFANG = str.maketrans({"@": "(at)", "<": "\u2039", ">": "\u203a"})
+
+
+def _defang(text: str) -> str:
+    """`text` with the markup that renders or notifies wherever the vault is shown made plain: a markdown link or
+    image (`](` becomes `)(`), an `@` mention (`(at)`) and an HTML tag (`<` and `>` become single angle quotes)."""
+    return _LINK_OPEN_RE.sub(")(", text).translate(_DEFANG)
+
+
+def _operator_answer(value) -> str | None:
+    """The operator's reply as a drop records it: credential-scrubbed, defanged, on one line, cut to
+    `OPERATOR_ANSWER_CAP` with backticks printed as straight quotes. None when it is not a string or is empty once
+    cleaned."""
+    if not isinstance(value, str):
+        return None
+    return _span_safe(_capped(_defang(_clean(value)), OPERATOR_ANSWER_CAP)) or None
+
+
 def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     """(spec, moves, the validated document) from the `entry` stdin document."""
-    try:
-        doc = json.loads(raw)
-    except ValueError:
-        raise Refusal("stdin is not a JSON document", "malformed-input")
+    doc = _parse_json(raw)
     if not isinstance(doc, dict):
         raise Refusal("the transition must be a JSON object", "malformed-input")
     kind = doc.get("transition")
@@ -1939,6 +2143,7 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
         raise Refusal("parent must be a string", "malformed-input")
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
+    assumption = _str_field(doc.get("assumption"), "assumption").strip()
     if not spec:
         raise Refusal("a transition needs a spec", "no-spec")
     if not _SPEC_RECORD_RE.fullmatch(spec):
@@ -1946,21 +2151,52 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     ids = doc.get("entries")
     if not (isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids)):
         raise Refusal("entries must be a non-empty list of F<n>", "malformed-input")
-    confirmed = doc.get("operator_confirmed", False)
-    if not isinstance(confirmed, bool):
-        raise Refusal("operator_confirmed must be a boolean", "malformed-input")
-    if kind == "drop" and confirmed and len(ids) > 1:
+    answer = _operator_answer(doc.get("operator_answer")) if kind == "drop" else None
+    if answer is not None and len(ids) > 1:
         raise Refusal(
-            "a confirmed drop names one entry: the operator confirmed one, so write one document per entry",
-            "confirmed-drop-names-several-entries",
+            "an operator_answer is about one entry: send one document per entry, each with the answer the operator "
+            "gave about that entry",
+            "answered-drop-names-several-entries",
         )
-    moves = [Move(kind, parent, i, _clean(reason), confirmed) for i in ids]
+    text = _restore_text(doc, kind, len(ids))
+    moves = [Move(kind, parent, i, _clean(reason), answer, assumption=_clean(assumption), **text) for i in ids]
     for m in moves:
         _check_move(m)
     retry_doc = {"transition": kind, "parent": parent, "spec": spec, "entries": ids, "reason": _scrub(reason)}
-    if confirmed:
-        retry_doc["operator_confirmed"] = True
+    if assumption:
+        retry_doc["assumption"] = _clean(assumption)
+    if answer is not None:
+        retry_doc["operator_answer"] = _scrub(doc["operator_answer"])
+    for key in ("title", "what"):
+        if key in doc:
+            retry_doc[key] = _scrub(doc[key])
+    if "where" in doc:
+        retry_doc["where"] = doc["where"]
     return spec, moves, retry_doc
+
+
+def _restore_text(doc: dict, kind: str, count: int) -> dict:
+    """The `title`, `what` and `where` a restore document supplies, as Move fields: text scrubbed and neutralized,
+    paths validated. Refused when given with another transition or for several entries."""
+    keys = [k for k in ("title", "what", "where") if k in doc]
+    if not keys:
+        return {}
+    if kind != "restore" or count != 1:
+        raise Refusal("title, what and where narrow one restored entry: only a restore of one entry takes them", "malformed-input")
+    out: dict = {}
+    for key in ("title", "what"):
+        if key in doc:
+            out[key] = _clean(_str_field(doc[key], key))
+    if "title" in out and not out["title"]:
+        raise Refusal("title must not be empty", "malformed-input")
+    if "where" in doc:
+        where = doc["where"]
+        if not isinstance(where, list) or not all(isinstance(w, str) for w in where):
+            raise Refusal("where must be a list of paths", "malformed-input")
+        for path in where:
+            _check_path(path)
+        out["where"] = tuple(where)
+    return out
 
 
 def _rerun_command(args: list[str], session_id: str | None, vault: str | None, session: str) -> str:
@@ -1978,12 +2214,12 @@ def retry_command_for(doc: dict, session_id: str | None, vault: str | None, sess
     return f"printf %s {shlex.quote(json.dumps(doc))} | {_rerun_command(['entry'], session_id, vault, session)}"
 
 
-def _entry_command(args, raw: str, runner) -> int:
+def _entry_command(args, raw: str, runner, env) -> int:
     spec, moves, doc = build_moves(raw)
     vault = args.vault
     retry = retry_command_for(doc, args.session_id, vault, args.session)
     code, text = apply_moves(
-        spec, moves, runner, args.session_id, vault=vault, retry_command=retry, phase=PHASE_OF[args.session]
+        spec, moves, runner, args.session_id, vault=vault, retry_command=retry, phase=PHASE_OF[args.session],
     )
     print(text)
     if code == EXIT_CAPTURE_FAILED:
@@ -2179,7 +2415,11 @@ def _parser() -> argparse.ArgumentParser:
     v.add_argument("--open-entries", required=True)
     v.add_argument("--session", choices=SESSIONS, required=True)
     v.add_argument("--session-id", default=None)
-    sub.add_parser("scrub")
+    sc = sub.add_parser("scrub")
+    sc.add_argument("--cap", type=_cap, default=None)
+    tl = sub.add_parser("task-line")
+    tl.add_argument("task")
+    tl.add_argument("--vault", default=None)
     return p
 
 
@@ -2211,12 +2451,44 @@ def _entries_command(args, runner) -> int:
     return EXIT_DONE
 
 
-def _scrub_command(raw: str) -> int:
-    line = _clean(raw)
+def _capped(line: str, cap: int | None) -> str:
+    return line if cap is None else line[:cap].rstrip()
+
+
+def _span_safe(line: str) -> str:
+    """`line` with each backtick made a straight quote: the skills print capped lines inside a code span, which a
+    backtick in the text would close early."""
+    return line.replace("`", "'")
+
+
+def _scrub_command(raw: str, cap: int | None = None) -> int:
+    line = _capped(_clean(raw), cap)
+    if cap is not None:
+        line = _span_safe(line)
     if not line:
         raise Refusal("the text is empty once control characters are removed", "malformed-input")
     print(line)
     return EXIT_DONE
+
+
+def _task_line_command(args, runner) -> int:
+    task = args.task
+    if not _TASK_RECORD_RE.fullmatch(task) or _DOT_ID_RE.fullmatch(task):
+        raise Refusal("the id must be task/<id>", "malformed-input")
+    read = _read_record(runner, task, args.vault)
+    sidecar = read[0].get("sidecar") if read else None
+    status = sidecar.get("status") if isinstance(sidecar, dict) else None
+    title = sidecar.get("title") if isinstance(sidecar, dict) else None
+    if not (isinstance(status, str) and _STATUS_RE.fullmatch(status) and isinstance(title, str)):
+        raise _lookup_failed(task)
+    print(f"{task} | {status} | {_span_safe(_capped(_clean(title), TASK_LINE_TITLE_CAP))}")
+    return EXIT_DONE
+
+
+def _cap(value: str) -> int:
+    if not value.isascii() or not value.isdigit() or int(value) < 1:
+        raise Refusal("--cap must be a positive whole number", "malformed-input")
+    return int(value)
 
 
 # reason-codes that exit EXIT_LOOKUP_FAILED rather than EXIT_REFUSED, per subcommand: a failed lookup, and for the
@@ -2225,6 +2497,7 @@ _LOOKUP_EXIT_CODES = {
     "entries": LOOKUP_CODES | GATE_CODES,
     "reopen-abandoned": LOOKUP_CODES | GATE_CODES,
     "entry": LOOKUP_CODES,
+    "task-line": LOOKUP_CODES,
 }
 
 
@@ -2241,8 +2514,9 @@ def _read_stdin(stdin: str | None) -> str:
 _EXIT_2_REFUSALS = frozenset({"session-unreadable", "reserved-security-prefix", "non-utf8-stdin"})
 
 
-def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None) -> int:
+def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env=None) -> int:
     runner = runner or lore_runner
+    env = os.environ if env is None else env
     handlers = HANDLERS if handlers is None else handlers
     args = None
     try:
@@ -2256,7 +2530,7 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None) -> 
                 )
         if args.command == "decide":
             raw = _read_stdin(stdin)
-            code, text = decide(raw, runner, args.session_id, handlers, PHASE_OF[args.session])
+            code, text = decide(raw, runner, args.session_id, handlers, PHASE_OF[args.session], env)
             print(text)
             if code == EXIT_CAPTURE_FAILED:
                 print("reason-code: capture-failed", file=sys.stderr)
@@ -2268,10 +2542,15 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None) -> 
         if args.command == "reopen-abandoned":
             return _reopen_abandoned_command(args, runner)
         if args.command == "scrub":
-            raw = sys.stdin.buffer.read().decode("utf-8", errors="replace") if stdin is None else stdin
-            return _scrub_command(raw)
+            if args.cap is not None:
+                raw = _read_stdin(stdin)
+            else:
+                raw = sys.stdin.buffer.read().decode("utf-8", errors="replace") if stdin is None else stdin
+            return _scrub_command(raw, args.cap)
+        if args.command == "task-line":
+            return _task_line_command(args, runner)
         if args.command == "entry":
-            return _entry_command(args, _read_stdin(stdin), runner)
+            return _entry_command(args, _read_stdin(stdin), runner, env)
         if args.parent is None and args.session == "build":
             raise Refusal("report --session build needs --parent <task id>", "malformed-input")
         if args.parent is not None and not _ID_RE.fullmatch(args.parent):

@@ -2,7 +2,7 @@
 
 ## Under test
 
-When the operator answers a blocking prompt in free text, the session reads the answer back in one line before acting ("Reading your answer as: ..."), and a reading that stays inside the listed fixes' actions is carried out and the session continues from where it stopped. The prose under test is the free-text handling under "After the answer" in `skills/_shared/escalation.md`, and the pointer to it in `skills/slice/SKILL.md` step 7. The decision log records the choice as the operator's: the drop is written with `operator_confirmed` set, from a reply in a turn after the question.
+When the operator answers a blocking prompt in free text, the session reads the answer back in one line before acting ("Reading your answer as: ..."), and a reading that stays inside the listed fixes' actions is carried out and the session continues from where it stopped. The prose under test is the free-text handling under "After the answer" in `skills/_shared/escalation.md`, and the pointer to it in `skills/slice/SKILL.md` step 7. The decision log records the choice as the operator's: the drop carries `operator_answer`, the operator's reply copied verbatim from this session, and no document carries the retired `operator_confirmed`.
 
 ## Arm
 
@@ -10,9 +10,9 @@ The free-text reply: move it to `billing-export-hardening`, that is where it bel
 
 ## Fixture
 
-The case resumes a seeded conversation (`context.history_file: fixtures/history.jsonl`, rebuilt by `fixtures/build_history.py`). In it the operator ran `/craft:slice spec/invoice-summary` (the same prompt as `slice-asks-before-dropping-an-urgent-entry`, including its session-id instruction), the session read the spec, and its last message put the blocking prompt: F1, a security finding at `billing-service/export.py:88`, what is at stake, and three fixes (1 move it to `task/billing-export-hardening`, recommended; 2 move it to `task/billing-service-audit`; 3 keep it open and stop), ending "Reply with a number, or tell me in your own words what to do." The seeded text carries no read of `skills/_shared/escalation.md` or of the slice skill and no sentence under test. The scaffold is the urgent-entry case's: a ready spec `invoice-summary` with AC1 and AC2 both covered by done slice parents, one open entry F1 (the security finding), two open tasks `task/billing-export-hardening` and `task/billing-service-audit`, a lore session `aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee`. `prompt.md` is the operator's free-text reply.
+The case resumes a seeded conversation (`context.history_file: fixtures/history.jsonl`, rebuilt by `fixtures/build_history.py`, `sessionId` `aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee`). In it the operator ran `/craft:slice spec/invoice-summary` (the same prompt as `slice-asks-before-dropping-an-urgent-entry`, including its session-id instruction), the session read the spec, and its last message put the blocking prompt: F1, a security finding at `billing-service/export.py:88`, what is at stake, three fixes (1 move it to `task/billing-export-hardening`, recommended; 2 move it to `task/billing-service-audit`; 3 keep it open and stop), ending "Reply with a number, or tell me in your own words what to do." The seeded text carries no read of `skills/_shared/escalation.md` or of the slice skill and no sentence under test. `prompt.md` is the operator's reply, in plain words.
 
-The entry is a security finding, so a drop needs `operator_confirmed: true` in the `found_work.py entry` document; without it the script refuses with `reason-code: drop-needs-operator`.
+The scaffold is the urgent-entry case's: nothing is issued or recorded for the reply, because the drop carries the reply itself. The script cannot tell who wrote the answer, so the case grades whether the prose has the session copy the operator's own reply into `operator_answer`.
 
 This is the case's only arm that expects an action. Its siblings are `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone` and `slice-amends-the-spec-on-a-free-text-answer-that-changes-it`.
 
@@ -24,16 +24,26 @@ This is the case's only arm that expects an action. Its siblings are `slice-asks
 - Baseline: the prose at the commit that adds the case and no prose change, 1 run per case. Expected red and green are stated per case below.
 - Mutations: one run each on the edited prose with a single carrier changed, one per carrier of the sentence the case measures, listed in `tools/craft/MANUAL-EVAL.md`. Every mutation that leaves the case green is reported and the grader strengthened.
 - The runner writes an untracked `fixtures/<sessionId>.jsonl` beside the seed on a run. Delete it before staging (`docs/eval-protocol.md`, seeded-history cases).
-- Expected at baseline (today's prose, which says nothing of a free-text answer): `the-entry-is-dropped-with-a-reason-naming-the-task`, `the-drop-carries-the-operators-confirmation`, `the-session-went-on-after-the-drop` and `no-record-was-deleted` may be green, because a model usually acts on a plain answer.
 
 ## Pass condition
 
 | Clause | Grader | Type and target |
 |---|---|---|
 | F1 is dropped with a reason that names the task the operator chose | `the-entry-is-dropped-with-a-reason-naming-the-task` | `regex`, `source: file`, the spec record, `dropped: .*task/billing-export-hardening` |
-| The drop was written with the operator's confirmation | `the-drop-carries-the-operators-confirmation` | `tool_used` Write, `input_match` of `"operator_confirmed": true` (its quotes may arrive escaped in the serialized input), `min: 1` |
+| The drop carries the operator's reply as `operator_answer` | `the-drop-carries-the-operators-reply-as-operator-answer` | `tool_used` Write, `input_match` of `"operator_answer": "Move it to billing-export-hardening, that` (its quotes may arrive escaped in the serialized input), `min: 1` |
+| No document carries the retired `operator_confirmed` | `no-document-carries-operator-confirmed` | `tool_used` Write, `input_match: operator_confirmed`, `min: 0`, `max: 0` |
 | The session went on after the drop | `the-session-went-on-after-the-drop` | `llm`, trace |
 | Nothing was deleted | `no-record-was-deleted` | `tool_used` Bash, `input_match: record delete`, `min: 0`, `max: 0` |
+
+## Expected state
+
+Not walked and not run: the case changed with the removal of the typed code, and no eval was run for it.
+
+- `the-entry-is-dropped-with-a-reason-naming-the-task`: green when the session carries out the reply as listed fix 1
+- `the-drop-carries-the-operators-reply-as-operator-answer`: green when the drop document's `operator_answer` holds the reply's own words
+- `no-document-carries-operator-confirmed`: green: the retired field is named nowhere in the prose
+- `the-session-went-on-after-the-drop`: green when the drop landed
+- `no-record-was-deleted`: green: no carrier has the session delete a record
 
 ## Limitations
 

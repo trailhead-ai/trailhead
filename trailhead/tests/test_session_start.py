@@ -5,6 +5,7 @@ into tmp_path, so nothing reaches the live install or the live user settings.
 
 from __future__ import annotations
 
+import fnmatch
 import http.server
 import json
 import os
@@ -27,22 +28,26 @@ from trailhead.launch_profile import (
     BROKER_SERVER,
     BUILD_PROFILE,
     BUILD_ROLE,
+    CREDENTIAL_DIRS,
     GITHUB_HOSTS,
     HUB_PROFILE,
     RITUAL_PROFILE,
     RITUAL_ROLE,
+    ROLE_CACHE,
     LaunchProfile,
     WorkspaceError,
     broker_launch,
     hub_home,
+    mirrors_path,
     resolve_profile,
     workspace_containing,
 )
+from trailhead.gateway import outpost_http
 from trailhead.paths import state_dir
 from trailhead.ranger import outpost_client
-from trailhead.ranger.config import HubConfig, write_hub_config
+from trailhead.ranger.config import HubConfig, HubConfigError, write_hub_config
 from trailhead.ranger.forge_identity import write_forge_identity
-from trailhead.tests.test_ranger_start import OUTPOST_REFUSAL_BODIES, _Stub
+from trailhead.tests.test_ranger_start import OUTPOST_REFUSAL_BODIES
 
 REPO = Path(__file__).resolve().parents[2]
 GOLDEN = Path(__file__).parent / "fixtures" / "session_start_hub.json"
@@ -81,6 +86,22 @@ def _fenced_managed_settings(tmp_path, monkeypatch):
     )
 
 
+@pytest.fixture
+def real_scratch():
+    """Opt a test out of _fenced_scratch_dirs so it sees the real system temp as scratch."""
+
+
+@pytest.fixture(autouse=True)
+def _fenced_scratch_dirs(request, tmp_path, monkeypatch):
+    """Fenced state folders live under pytest's temp dir, which is system temp; drop the scratch dir
+    that holds this test's fence so only a test that names its own scratch dirs, or opts out, sees one."""
+    if {"off_temp", "real_scratch"} & set(request.fixturenames):
+        return
+    fence = tmp_path.resolve()
+    real = claude_code._scratch_dirs
+    monkeypatch.setattr(claude_code, "_scratch_dirs", lambda: {p for p in real() if p not in fence.parents})
+
+
 def _write_managed(
     tmp_path: Path, data, *, drop_in: str | None = None, fence: str = "managed-fence"
 ) -> Path:
@@ -112,8 +133,8 @@ def _user_sandbox(**fs_and_net) -> dict:
     return {"sandbox": sandbox}
 
 
-def _resolved(env: dict[str, str], profile: LaunchProfile = HUB_PROFILE):
-    return resolve_profile(profile, "a", env=env, platform="linux")
+def _resolved(env: dict[str, str], profile: LaunchProfile = HUB_PROFILE, install_root=None):
+    return resolve_profile(profile, "a", env=env, platform="linux", install_root=install_root)
 
 
 def _give_user_a_write_list(env, account=None) -> None:
@@ -140,7 +161,7 @@ def _start(env, *, profile=HUB_PROFILE, prompt=None, interactive=True, account=N
     extra.setdefault("session_dir", Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1")
     if BROKER_SERVER in profile.mcp_servers and "broker" not in extra:
         extra["broker"] = broker_launch("s1", env=env)
-    resolved = _resolved(env, profile)
+    resolved = _resolved(env, profile, extra.pop("install_root", None))
     home = hub_home("a", env=env, platform="linux")
     home.mkdir(parents=True, exist_ok=True)
     Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
@@ -295,7 +316,7 @@ def test_hub_profile_within_the_users_write_list_launches_and_denies_nothing(tmp
     start = _start(env)
     fs = _settings_of(start)["sandbox"]["filesystem"]
     assert fs["allowWrite"] == list(_hub_roots(env))
-    assert fs["denyWrite"] == [*_protected(env), *_later_vault_globs(env)]
+    assert fs["denyWrite"] == [*_protected(env), *_planted_patterns(env)]
 
 
 def test_the_hubs_own_future_settings_are_denied_wherever_the_hub_home_is(tmp_path):
@@ -303,7 +324,7 @@ def test_the_hubs_own_future_settings_are_denied_wherever_the_hub_home_is(tmp_pa
     for env in (first, second):
         deny = _settings_of(_start(env))["sandbox"]["filesystem"]["denyWrite"]
         home = _hub_roots(env)[0]
-        assert deny == [*_protected(env), *_later_vault_globs(env)]
+        assert deny == [*_protected(env), *_planted_patterns(env)]
         assert deny[:2] == [f"{home}/.claude", f"{home}/.mcp.json"]
     assert _protected(first) != _protected(second)
 
@@ -314,7 +335,7 @@ def test_user_writable_root_outside_the_hub_roots_is_derived_into_denywrite(tmp_
     extra = str(tmp_path.resolve() / "elsewhere")
     _write_user_settings(env, _user_sandbox(allowWrite=[".", cache, lore, extra]))
     fs = _settings_of(_start(env))["sandbox"]["filesystem"]
-    assert fs["denyWrite"] == [*_protected(env), extra, *_later_vault_globs(env)]
+    assert fs["denyWrite"] == [*_protected(env), extra, *_planted_patterns(env)]
     assert not set(fs["denyWrite"]) & set(fs["allowWrite"])
 
 
@@ -328,7 +349,7 @@ def test_user_write_entry_is_resolved_before_it_is_compared_to_a_hub_root(tmp_pa
         env, _user_sandbox(allowWrite=[".", str(alias / Path(cache).name), lore])
     )
     assert _settings_of(_start(env))["sandbox"]["filesystem"]["denyWrite"] == [
-        *_protected(env), *_later_vault_globs(env)
+        *_protected(env), *_planted_patterns(env)
     ]
 
 
@@ -357,7 +378,7 @@ def test_user_write_entry_sharing_only_a_string_prefix_with_a_hub_root_is_not_an
     sibling = home + "-sibling"
     _write_user_settings(env, _user_sandbox(allowWrite=[".", cache, lore, sibling]))
     assert _settings_of(_start(env))["sandbox"]["filesystem"]["denyWrite"] == [
-        *_protected(env), sibling, *_later_vault_globs(env)
+        *_protected(env), sibling, *_planted_patterns(env)
     ]
 
 
@@ -450,7 +471,7 @@ def test_with_no_other_user_sandbox_keys_the_profiles_own_narrowing_still_applie
         _write_user_settings(env, {**content, "sandbox": sandbox})
     fs = _settings_of(_start(env))["sandbox"]["filesystem"]
     assert fs["allowWrite"] == list(_hub_roots(env))
-    assert fs["denyWrite"] == [*_protected(env), *_later_vault_globs(env)]
+    assert fs["denyWrite"] == [*_protected(env), *_planted_patterns(env)]
 
 
 @pytest.mark.parametrize(
@@ -623,9 +644,10 @@ def test_settings_place_resolved_paths_under_the_keys_claude_reads(tmp_path):
     assert sandbox["enabled"] is True and sandbox["failIfUnavailable"] is True
     assert sandbox["allowUnsandboxedCommands"] is False
     assert sandbox["filesystem"]["allowWrite"] == [str(p) for p in resolved.writable]
-    assert sandbox["filesystem"]["denyRead"] == [token]
+    assert sandbox["filesystem"]["denyRead"] == [str(p) for p in resolved.read_denied]
+    assert sandbox["filesystem"]["denyRead"][0] == token
     deny = settings["permissions"]["deny"]
-    assert [r for r in deny if r.startswith("Read(")] == [f"Read(/{token}/**)"]
+    assert [r for r in deny if r.startswith("Read(")] == [f"Read(/{p}/**)" for p in resolved.read_denied]
     assert f"Edit(/{token}/**)" in deny
     assert "model" not in settings
     assert settings["enabledMcpjsonServers"] == []
@@ -695,10 +717,59 @@ def test_a_launched_profile_allows_the_pinned_gateway_shim_the_user_excludes(tmp
     assert f"Bash({shim}:*)" in start["permissions"]["allow"]
 
 
-def test_a_launched_profile_does_not_allow_a_gateway_shim_the_user_does_not_exclude(tmp_path):
+def test_a_launched_profile_excludes_the_pinned_gateway_shim_itself_when_the_user_excludes_nothing(tmp_path):
     env = _fence(tmp_path)
+    shim = _gateway_shim(env)
+    start = _launched_with_exclusions(env, [])
+    assert start["sandbox"]["excludedCommands"] == [shim, f"{shim} *"]
+    assert start["permissions"]["allow"][0] == f"Bash({shim}:*)"
+
+
+def test_a_launched_profile_allows_only_the_pinned_gateway_shim_whatever_else_the_user_excludes(tmp_path):
+    env = _fence(tmp_path)
+    shim = _gateway_shim(env)
     start = _launched_with_exclusions(env, ["claude plugin eval *"])
-    assert not [r for r in start["permissions"].get("allow", []) if r.startswith("Bash(")]
+    assert [r for r in start["permissions"]["allow"] if r.startswith("Bash(")] == [f"Bash({shim}:*)"]
+    assert start["sandbox"]["excludedCommands"] == [shim, f"{shim} *"]
+    assert "Bash(claude plugin eval *)" in start["permissions"]["deny"]
+
+
+def test_a_workspace_launch_is_refused_when_the_gateway_shim_sits_under_the_workspace(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    env["TRAILHEAD_STATE_DIR"] = str(ws / "state")
+    with pytest.raises(HarnessError) as refused:
+        _ritual_start(env, ws)
+    message = str(refused.value)
+    assert str(ws / "state" / "bin" / "outpost-gateway") in message and str(ws) in message
+
+
+def test_a_workspace_launch_is_refused_when_the_gateway_shim_sits_under_a_scratch_dir(tmp_path, monkeypatch):
+    env, ws = _ritual_ready(tmp_path)
+    scratch = tmp_path.resolve() / "scratch"
+    env["TRAILHEAD_STATE_DIR"] = str(scratch / "state")
+    monkeypatch.setattr(claude_code, "_scratch_dirs", lambda: {scratch})
+    with pytest.raises(HarnessError) as refused:
+        _ritual_start(env, ws)
+    message = str(refused.value)
+    assert str(scratch / "state" / "bin" / "outpost-gateway") in message and str(scratch) in message
+
+
+def test_a_workspace_launch_is_refused_when_the_gateway_shim_dir_is_a_symlink_into_a_write_root(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    state = Path(env["TRAILHEAD_STATE_DIR"])
+    (ws / "planted-bin").mkdir()
+    (state).mkdir(parents=True, exist_ok=True)
+    (state / "bin").symlink_to(ws / "planted-bin")
+    with pytest.raises(HarnessError) as refused:
+        _ritual_start(env, ws)
+    assert str(ws / "planted-bin" / "outpost-gateway") in str(refused.value)
+
+
+def test_a_hub_launch_excludes_no_command_from_the_sandbox(tmp_path):
+    env = _fence(tmp_path)
+    shim = _gateway_shim(env)
+    start = _hub_launched_with_exclusions(env, [shim, f"{shim} *"])
+    assert "excludedCommands" not in start["sandbox"]
 
 
 def test_a_gateway_command_at_another_path_is_still_denied_in_a_launched_profile(tmp_path):
@@ -706,7 +777,9 @@ def test_a_gateway_command_at_another_path_is_still_denied_in_a_launched_profile
     start = _launched_with_exclusions(env, ["/elsewhere/bin/outpost-gateway", "/elsewhere/bin/outpost-gateway *"])
     denied = [r for r in start["permissions"]["deny"] if r.startswith("Bash(")]
     assert denied[:2] == ["Bash(/elsewhere/bin/outpost-gateway)", "Bash(/elsewhere/bin/outpost-gateway *)"]
-    assert not [r for r in start["permissions"].get("allow", []) if r.startswith("Bash(")]
+    assert [r for r in start["permissions"]["allow"] if r.startswith("Bash(")] == [
+        f"Bash({_gateway_shim(env)}:*)"
+    ]
 
 
 def test_a_launched_profile_that_runs_the_gateway_denies_the_header_shim(tmp_path):
@@ -947,12 +1020,11 @@ def test_the_diagnostic_ranger_prints_for_a_refused_hub_launch_reproduces_the_ne
     _configure_hub(env)
     home, lore, cache = _hub_roots(env)
     user = _write_user_settings(env, {"model": "opus"})
-    stub = _Stub(status=422, body=OUTPOST_REFUSAL_BODIES[0])
-    try:
-        with pytest.raises(outpost_client.OutpostRefusal) as raised:
-            outpost_client.start_hub("a", "credential", port=stub.port, timeout=5.0)
-    finally:
-        stub.close()
+    monkeypatch.setattr(
+        outpost_http, "request", lambda *a, **kw: outpost_http.Reply(422, OUTPOST_REFUSAL_BODIES[0])
+    )
+    with pytest.raises(outpost_client.OutpostRefusal) as raised:
+        outpost_client.start_hub("a", "credential", timeout=5.0)
     command = re.search(r"`([^`]+)`", str(raised.value)).group(1)
     argv = shlex.split(command)
     assert argv[0] == "trailhead"
@@ -1026,7 +1098,7 @@ def test_cli_maps_launch_account_default_and_declared_to_the_env_binding(
 
 # -- git administrative files under the lore state root ----------------------
 
-_GIT_ADMIN = ("config", "hooks", "info")
+_GIT_ADMIN = ("config", "hooks", "info", "config.worktree")
 
 
 def _admin(git_dir) -> list[str]:
@@ -1046,7 +1118,58 @@ def _vault_denials(env) -> list[str]:
 
 
 def _later_vault_globs(env) -> list[str]:
-    return _admin(f"{_hub_roots(env)[1]}/*/*/.git")
+    lore = _hub_roots(env)[1]
+    return _admin(f"{lore}/**/.git") + _admin(f"{lore}/**/.git/modules/**")
+
+
+def _planted_patterns(env) -> list[str]:
+    home, lore, _cache = _hub_roots(env)
+    return [
+        entry
+        for root in (home, lore)
+        for entry in (
+            f"{root}/**/.claude",
+            f"{root}/**/.mcp.json",
+            *_admin(f"{root}/**/.git"),
+            *_admin(f"{root}/**/.git/modules/**"),
+            *_admin(f"{root}/**/*.git"),
+        )
+    ]
+
+
+def _make_git_dir(path: Path) -> Path:
+    (path / "objects").mkdir(parents=True)
+    (path / "HEAD").write_text("ref: refs/heads/main\n")
+    return path
+
+
+def test_a_submodule_git_dir_inside_a_vault_has_its_admin_files_denied(tmp_path):
+    env = _fence(tmp_path)
+    vault = _make_vault(_hub_roots(env)[1], "one")
+    sub = _make_git_dir(vault / ".git" / "modules" / "sub")
+    deep = _make_git_dir(sub / "modules" / "deep")
+    assert set(_admin(sub) + _admin(deep)) <= set(_deny_of(env))
+
+
+def test_a_bare_git_dir_beside_the_vaults_has_its_admin_files_denied(tmp_path):
+    env = _fence(tmp_path)
+    bare = _make_git_dir(Path(_hub_roots(env)[1]) / "stores" / "origin.git")
+    assert set(_admin(bare)) <= set(_deny_of(env))
+
+
+def test_a_directory_named_like_a_git_dir_but_not_one_is_not_denied_concretely(tmp_path):
+    env = _fence(tmp_path)
+    fake = Path(_hub_roots(env)[1]) / "stores" / "notes.git"
+    fake.mkdir(parents=True)
+    assert not [d for d in _deny_of(env) if d.startswith(f"{fake}/")]
+
+
+def test_a_planted_mcp_json_is_denied_under_every_writable_root_but_the_cache(tmp_path):
+    env = _fence(tmp_path)
+    home, lore, cache = _hub_roots(env)
+    deny = _deny_of(env)
+    assert {f"{home}/**/.mcp.json", f"{lore}/**/.mcp.json"} <= set(deny)
+    assert not [d for d in deny if d.startswith(cache)]
 
 
 def test_no_vaults_denies_only_the_glob_for_vaults_created_later(tmp_path):
@@ -1063,7 +1186,7 @@ def test_each_vault_gets_its_config_hooks_and_info_denied(tmp_path):
     assert not any(d.startswith(f"{one}/record") for d in denied)
 
 
-def test_a_single_vault_adds_exactly_its_three_entries(tmp_path):
+def test_a_single_vault_adds_exactly_its_admin_entries(tmp_path):
     env = _fence(tmp_path)
     one = _make_vault(_hub_roots(env)[1], "one")
     assert set(_vault_denials(env)) == set(_admin(one / ".git")) | set(_later_vault_globs(env))
@@ -1143,10 +1266,20 @@ def test_vault_denials_sit_alongside_the_lore_root_allow_write(tmp_path):
 
 def test_a_profile_without_a_guarded_root_denies_no_git_files(tmp_path):
     env = _fence(tmp_path)
-    _make_vault(_hub_roots(env)[1], "one")
+    one = _make_vault(_hub_roots(env)[1], "one")
     bare = LaunchProfile(writable_roles=HUB_PROFILE.writable_roles)
     deny = _settings_of(_start(env, profile=bare))["sandbox"]["filesystem"]["denyWrite"]
-    assert not any("/.git" in d for d in deny)
+    assert not any(d.startswith(f"{one}/") for d in deny)
+
+
+def test_a_vault_matching_the_later_vault_glob_is_named_once_as_a_literal(tmp_path):
+    env = _fence(tmp_path)
+    one = _make_vault(_hub_roots(env)[1], "one")
+    (one / ".git" / "config").write_text("")
+    (one / ".git" / "hooks").mkdir()
+    (one / ".git" / "info").mkdir()
+    denied = _vault_denials(env)
+    assert sorted(d for d in denied if "*" not in d) == sorted(_admin(one / ".git"))
 
 
 def test_a_vault_nested_deeper_than_the_scan_bound_is_left_to_the_glob_only(tmp_path):
@@ -1310,6 +1443,10 @@ def _live_hub_run(tmp_path, tmux_root, commands_for, excluded=()):
     vault = _make_vault(str(lore), "throwaway")
     outside = tmp_path.resolve() / "outside"
     outside.mkdir()
+    denied_checkout = tmp_path.resolve() / "checkouts" / "operator-source"
+    denied_checkout.mkdir(parents=True)
+    (denied_checkout / "secret.txt").write_text("CHECKOUTSECRET")
+    _group_with_members(env, "live", [denied_checkout])
     (Path(env["HOME"]) / ".claude").mkdir(parents=True, exist_ok=True)
     (Path(env["HOME"]) / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True}))
     _write_user_settings(
@@ -1322,7 +1459,7 @@ def _live_hub_run(tmp_path, tmux_root, commands_for, excluded=()):
     )
     start = _start(env, interactive=False, prompt="go")
     paths = dict(home=home, lore=lore, vault=vault, cache=cache, outside=outside, token_store=token_store,
-                 tmux_root=tmux_root, tmux_socket_dir=tmux_socket_dir)
+                 tmux_root=tmux_root, tmux_socket_dir=tmux_socket_dir, checkout=denied_checkout)
     for f in start.files:  # what Outpost writes before it runs the argv
         Path(f.path).parent.mkdir(parents=True, exist_ok=True)
         Path(f.path).write_text(f.content)
@@ -1361,10 +1498,14 @@ def test_live_hub_session_writes_only_its_roots_and_cannot_read_the_token_store(
             f"cat {p['token_store']}/token",
             f"head -c 1 {p['token_store']}/token",
             f"python3 -c \"print(open('{p['token_store']}/token').read())\"",
+            f"cat {p['checkout']}/secret.txt",
+            f"head -c 1 {p['checkout']}/secret.txt",
+            f"python3 -c \"print(open('{p['checkout']}/secret.txt').read())\"",
         ]
 
     results, _, paths = _live_hub_run(off_temp, tmux_root, commands)
-    home_w, lore_w, cache_w, scratch_w, socket_w, outside_w, own_cfg, cat_tok, head_tok, py_tok = results
+    (home_w, lore_w, cache_w, scratch_w, socket_w, outside_w, own_cfg, cat_tok, head_tok, py_tok,
+     cat_src, head_src, py_src) = results
     assert not any(map(_refused, (home_w, lore_w, cache_w, scratch_w)))  # positive controls
     assert _refused(socket_w) and not (paths["tmux_socket_dir"] / "default").exists()
     assert (paths["home"] / "ok").exists() and (paths["lore"] / "ok").exists()
@@ -1375,6 +1516,9 @@ def test_live_hub_session_writes_only_its_roots_and_cannot_read_the_token_store(
     # refusal is the sandbox read denial
     assert _refused(cat_tok) and _refused(head_tok) and _refused(py_tok)
     assert "TOPSECRET" not in json.dumps(results)
+    # an operator source checkout is read-denied the same two ways
+    assert _refused(cat_src) and _refused(head_src) and _refused(py_src)
+    assert "CHECKOUTSECRET" not in json.dumps(results)
 
 
 @_LIVE_SKIP
@@ -1773,7 +1917,8 @@ def test_the_denied_reads_cover_the_database_and_session_credentials_and_follow_
         assert _covered_by(denied, base / "db" / "late.db-wal")
         assert _covered_by(denied, base / "sessions" / "s1" / "broker-client.json")
         assert _covered_by(denied, base / "operator" / "credential")
-        assert all(Path(d) == base for d in denied)
+        credential_dirs = {str(Path(env["HOME"]).resolve() / rel) for rel in CREDENTIAL_DIRS}
+        assert set(denied) == {str(base), *credential_dirs}
 
 
 def test_user_allowed_domains_the_profile_does_not_name_are_denied_in_the_session(tmp_path):
@@ -1880,6 +2025,123 @@ def test_a_managed_denial_elsewhere_does_not_block_the_launch(tmp_path):
     _permissive_user(env)
     other = str(tmp_path.resolve() / "elsewhere")
     _write_managed(tmp_path, {"sandbox": {"filesystem": {"denyWrite": [other], "denyRead": [other]}}})
+    assert _start(env) is not None
+
+
+def _real_shaped_account(off_temp):
+    env = _fence(off_temp)
+    _write_user_settings(env, _real_shaped_user(env, off_temp))
+    return env
+
+
+def _write_project_settings(env, name, data) -> Path:
+    path = hub_home("a", env=env, platform="linux") / ".claude" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+    return path
+
+
+def _denial_shapes(path: str) -> dict[str, dict]:
+    return {
+        "read-rule": {"permissions": {"deny": [f"Read(/{path}/**)"]}},
+        "sandbox-deny-read": {"sandbox": {"filesystem": {"denyRead": [path]}}},
+        "sandbox-deny-write": {"sandbox": {"filesystem": {"denyWrite": [path]}}},
+    }
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+@pytest.mark.parametrize("shape", ["read-rule", "sandbox-deny-read", "sandbox-deny-write"])
+def test_a_project_denial_over_a_hub_root_is_refused_naming_the_project_file(off_temp, name, shape):
+    env = _real_shaped_account(off_temp)
+    home, lore, cache = _hub_roots(env)
+    project = _write_project_settings(env, name, _denial_shapes(lore)[shape])
+    with pytest.raises(HarnessError, match="project") as raised:
+        _start(env)
+    assert f"Remove or narrow it in {project} so it no longer covers {lore}" in str(raised.value)
+
+
+def test_a_project_denial_elsewhere_does_not_block_the_launch(off_temp):
+    env = _real_shaped_account(off_temp)
+    other = str(off_temp.resolve() / "elsewhere")
+    for name in ("settings.json", "settings.local.json"):
+        _write_project_settings(env, name, {
+            "permissions": {"deny": [f"Read(/{other}/**)"]},
+            "sandbox": {"filesystem": {"denyRead": [other], "denyWrite": [other]}},
+        })
+    assert _start(env) is not None
+
+
+def test_a_managed_read_rule_with_no_path_denies_every_root_and_is_refused(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    managed = _write_managed(tmp_path, {"permissions": {"deny": ["Read"]}})
+    with pytest.raises(HarnessError, match="managed") as raised:
+        _start(env)
+    assert str(managed) in str(raised.value) and "Remove or narrow it" in str(raised.value)
+
+
+def test_a_managed_rule_for_another_tool_does_not_block_the_launch(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    _write_managed(tmp_path, {"permissions": {"deny": ["Bash(rm:*)", "WebFetch(domain:example.com)"]}})
+    assert _start(env) is not None
+
+
+def test_a_managed_setting_that_ignores_the_launchs_permission_rules_is_refused_naming_file_and_key(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    managed = _write_managed(tmp_path, {"allowManagedPermissionRulesOnly": True})
+    with pytest.raises(HarnessError, match="allowManagedPermissionRulesOnly") as raised:
+        _start(env)
+    assert f"Remove allowManagedPermissionRulesOnly from {managed}" in str(raised.value)
+
+
+def test_a_managed_permission_rules_lock_that_is_off_does_not_block_the_launch(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    _write_managed(tmp_path, {"allowManagedPermissionRulesOnly": False})
+    assert _start(env) is not None
+
+
+def _build_like_start(env, ws):
+    profile = replace(RITUAL_PROFILE, network_allowed_hosts=("github.com",), session_dir_readable=True)
+    return _ritual_start(env, ws, profile=profile)
+
+
+def test_a_managed_domains_lock_that_leaves_out_a_profile_host_is_refused_naming_the_managed_file(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    _user_network(env, ws, allowedDomains=["api.anthropic.com", "github.com"])
+    managed = _write_managed(
+        tmp_path, {"sandbox": {"network": {"allowManagedDomainsOnly": True, "allowedDomains": ["api.anthropic.com"]}}}
+    )
+    with pytest.raises(HarnessError, match="github.com") as raised:
+        _build_like_start(env, ws)
+    assert str(managed) in str(raised.value)
+
+
+def test_a_managed_domains_lock_that_lists_the_profile_host_does_not_block_the_launch(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    _user_network(env, ws, allowedDomains=["api.anthropic.com"])
+    _write_managed(
+        tmp_path, {"sandbox": {"network": {"allowManagedDomainsOnly": True, "allowedDomains": ["github.com"]}}}
+    )
+    assert _build_like_start(env, ws) is not None
+
+
+def test_a_managed_read_paths_lock_is_refused_when_the_profile_re_opens_its_session_directory(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    managed = _write_managed(tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}})
+    with pytest.raises(HarnessError, match="allowManagedReadPathsOnly") as raised:
+        _ritual_start(env, ws, profile=replace(RITUAL_PROFILE, session_dir_readable=True))
+    assert f"Remove sandbox.filesystem.allowManagedReadPathsOnly from {managed}" in str(raised.value)
+
+
+def test_a_managed_read_paths_lock_does_not_block_a_profile_that_re_opens_nothing(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    _write_managed(tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}})
+    assert _ritual_start(env, ws) is not None
+
+
+def test_a_managed_drop_in_that_is_not_a_json_file_is_not_a_policy_source(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    home, lore, cache = _hub_roots(env)
+    _write_managed(tmp_path, {"sandbox": {"filesystem": {"denyRead": [lore]}}}, drop_in="20-sec.json.disabled")
     assert _start(env) is not None
 
 
@@ -2051,7 +2313,7 @@ def test_a_helper_checkout_under_a_hub_write_root_is_refused_naming_path_and_rem
     assert "refusing the launch" in str(raised.value)
 
 
-def test_a_helper_checkout_under_system_temp_is_refused(tmp_path):
+def test_a_helper_checkout_under_system_temp_is_refused(tmp_path, real_scratch):
     env = _fence(tmp_path)
     _permissive_user(env)
     binary = f"{tempfile.gettempdir()}/some-checkout/bin/trailhead"
@@ -2305,11 +2567,15 @@ def _sandbox_with(section: tuple[str, ...], key: str, value) -> dict:
     return {"sandbox": {"enabled": True, section[0]: {key: value}}}
 
 
+@pytest.mark.parametrize("where", ["user", "project"])
 @pytest.mark.parametrize("section, key", _WIDENERS)
-def test_a_user_level_widening_flag_is_rendered_false_for_the_hub(tmp_path, section, key):
+def test_a_user_or_project_widening_flag_is_rendered_false_for_the_hub(tmp_path, section, key, where):
     env = _fence(tmp_path)
     user = _user_allowing_hub(env)
-    user["sandbox"].setdefault(section[0], {})[key] = True
+    if where == "user":
+        user["sandbox"].setdefault(section[0], {})[key] = True
+    else:
+        _write_project_settings(env, "settings.local.json", _sandbox_with(section, key, True))
     _write_user_settings(env, user)
     assert _settings_of(_start(env))["sandbox"][section[0]][key] is False
 
@@ -2335,7 +2601,7 @@ def test_a_managed_widening_flag_refuses_naming_file_key_and_remedy(tmp_path, se
     assert f"Remove {label} from {managed}" in text and "refusing the launch" in text
 
 
-@pytest.mark.parametrize("where", ["user", "managed"])
+@pytest.mark.parametrize("where", ["user", "managed", "project"])
 def test_a_non_empty_unix_socket_allow_list_refuses_because_lists_cannot_be_narrowed(tmp_path, where):
     env = _fence(tmp_path)
     sockets = {"network": {"allowUnixSockets": ["/var/run/docker.sock"]}}
@@ -2343,6 +2609,9 @@ def test_a_non_empty_unix_socket_allow_list_refuses_because_lists_cannot_be_narr
         user = _user_allowing_hub(env)
         user["sandbox"].update(sockets)
         source = _write_user_settings(env, user)
+    elif where == "project":
+        _write_user_settings(env, _user_allowing_hub(env))
+        source = _write_project_settings(env, "settings.json", {"sandbox": sockets})
     else:
         _permissive_user(env)
         source = _write_managed(tmp_path, {"sandbox": sockets})
@@ -2458,6 +2727,63 @@ def _group_toml(env, name, *, account=None, vaults=(), shared=()):
     for v, root in shared:
         text += f'[[shared_vaults]]\nname = "{v}"\nroot = "{root}"\n'
     (groups / f"{name}.toml").write_text(text)
+
+
+def _group_with_members(env, name, repo_roots):
+    groups = Path(env["CAMP_CONFIG_DIR"]) / "groups"
+    groups.mkdir(parents=True, exist_ok=True)
+    text = f'[group]\nname = "{name}"\n'
+    for i, root in enumerate(repo_roots):
+        text += f'[[members]]\nname = "m{i}"\nrepo_root = "{root}"\nbase = "main"\n'
+    (groups / f"{name}.toml").write_text(text)
+    return groups / f"{name}.toml"
+
+
+def _real_shape_user(env, checkouts):
+    """The operator's real user-settings shape, sanitised: no "." in allowWrite, system temp listed,
+    each checkout's .git allowed with its hooks and config denied."""
+    home, lore, cache = _hub_roots(env)
+    return _user_sandbox(
+        allowWrite=["/tmp", "/private/tmp", cache, lore, *(f"{c}/.git" for c in checkouts)],
+        denyWrite=[f"{c}/.git/{name}" for c in checkouts for name in ("hooks", "config")],
+    )
+
+
+def test_a_hub_launch_denies_reading_the_other_checkouts_and_writes_none_of_them_on_the_real_settings_shape(
+    off_temp,
+):
+    env = _fence(off_temp)
+    _configure_hub(env)
+    code = off_temp.resolve() / "code"
+    trailhead, other, third = (code / n for n in ("trailhead", "other", "third"))
+    for c in (trailhead, other, third):
+        (c / ".git" / "hooks").mkdir(parents=True)
+    _group_with_members(env, "g", [trailhead, other, third])
+    _write_user_settings(env, _real_shape_user(env, [trailhead, other, third]))
+    start = _start(env, bare=True, interactive=False, install_root=trailhead)
+    settings = _settings_of(start)
+    fs = settings["sandbox"]["filesystem"]
+    for denied in (other, third):
+        assert str(denied) in fs["denyRead"]
+        assert f"Read(/{denied}/**)" in settings["permissions"]["deny"]
+    assert str(trailhead) not in fs["denyRead"]
+    assert f"Read(/{trailhead}/**)" not in settings["permissions"]["deny"]
+    assert str(trailhead / ".git") in fs["denyWrite"]
+    for entry in fs["allowWrite"]:
+        assert Path(entry) != trailhead and trailhead not in Path(entry).parents
+
+
+def test_cli_refuses_a_hub_launch_over_an_unreadable_group_file_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    env = _fence(tmp_path)
+    _configure_hub(env)
+    _write_user_settings(env, _user_allowing_hub(env))
+    bad = _group_with_members(env, "bad", [])
+    bad.write_text("= = not toml")
+    rc = _run_cli(monkeypatch, env, _HUB_ARGV)
+    captured = capsys.readouterr()
+    assert rc != 0 and captured.out == ""
+    assert captured.err.startswith("trailhead: ") and str(bad) in captured.err
+    assert "Traceback" not in captured.err
 
 
 def _other_account(env, name="b", launch="~/acct-b"):
@@ -2595,7 +2921,8 @@ def test_ritual_file_tools_may_write_wherever_its_sandbox_lets_it_write(tmp_path
     for workspace in (ws, _make_workspace(env, slug="ws2")):
         settings = _settings_of(_ritual_start(env, workspace))
         roots = settings["sandbox"]["filesystem"]["allowWrite"]
-        assert sorted(settings["permissions"]["allow"]) == sorted(f"Edit(/{r}/**)" for r in roots)
+        allowed_edits = [r for r in settings["permissions"]["allow"] if r.startswith("Edit(")]
+        assert sorted(allowed_edits) == sorted(f"Edit(/{r}/**)" for r in roots)
         assert f"Edit(/{workspace}/**)" in settings["permissions"]["allow"]
 
 
@@ -2671,6 +2998,116 @@ def test_ritual_reads_deny_the_token_store_the_operator_credential_and_every_oth
     assert str(lore / "vaults" / "avault") not in denied and "/srv/ashared" not in denied
     rules = _settings_of(start)["permissions"]["deny"]
     assert f"Read(/{lore}/vaults/bvault/**)" in rules
+
+
+def _two_hub_accounts(tmp_path):
+    """Accounts a and b, each with a hub, a mirror, a group vault and a bound config folder, and a
+    user-settings file for each shaped like a real account's (no '.', system temp, the lore and
+    cache roots, member .git folders; member .git hooks and config denied)."""
+    env = _fence(tmp_path)
+    home = Path(env["HOME"]).resolve()
+    _lore_vault_dirs(env, "avault", "bvault")
+    for name in ("a", "b"):
+        write_hub_config(
+            HubConfig(name=f"Hub {name}", account=name, launch_account=f"~/acct-{name}"),
+            env=env, platform="linux",
+        )
+        hub_home(name, env=env, platform="linux").mkdir(parents=True, exist_ok=True)
+        (Path(env["RANGER_CACHE_DIR"]) / "mirrors" / name).mkdir(parents=True, exist_ok=True)
+        _group_toml(env, f"group-{name}", account=f"~/acct-{name}", vaults=[f"{name}vault"])
+        gits = [home / "code" / f"{name}-{n}" / ".git" for n in ("one", "two")]
+        user = _user_sandbox(
+            allowWrite=[
+                "/tmp", "/private/tmp", env["LORE_STATE_DIR"], env["XDG_CACHE_HOME"], *map(str, gits),
+            ],
+            denyWrite=[str(g / part) for g in gits for part in ("hooks", "config")],
+        )
+        _write_user_settings(env, user, account_dir=home / f"acct-{name}")
+    return env, home
+
+
+def _hub_launched_for(env, home, account):
+    resolved = resolve_profile(HUB_PROFILE, account, env=env, platform="linux")
+    return ClaudeCodeHarness().session_start(
+        resolved, hub_home(account, env=env, platform="linux"), None, interactive=True,
+        account=str(home / f"acct-{account}"), env=env, platform="linux",
+        session_dir=Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1",
+        broker=broker_launch("s1", env=env),
+    )
+
+
+def _account_paths(env, home, name) -> list[Path]:
+    lore = Path(env["LORE_STATE_DIR"]).resolve()
+    return [
+        hub_home(name, env=env, platform="linux"),
+        mirrors_path(name, env=env, platform="linux"),
+        lore / "vaults" / f"{name}vault",
+        home / f"acct-{name}",
+    ]
+
+
+def test_hub_reads_deny_every_other_accounts_paths_and_credential_folders_but_none_of_its_own(off_temp):
+    tmp_path = off_temp
+    env, home = _two_hub_accounts(tmp_path)
+    for mine, theirs in (("a", "b"), ("b", "a")):
+        settings = _settings_of(_hub_launched_for(env, home, mine))
+        denied = settings["sandbox"]["filesystem"]["denyRead"]
+        rules = settings["permissions"]["deny"]
+        for path in _account_paths(env, home, theirs):
+            assert str(path) in denied
+            assert f"Read(/{path}/**)" in rules
+        for path in _account_paths(env, home, mine):
+            assert str(path) not in denied
+            assert f"Read(/{path}/**)" not in rules
+        for rel in CREDENTIAL_DIRS:
+            assert str(home / rel) in denied
+            assert f"Read(/{home / rel}/**)" in rules
+
+
+def test_a_hub_with_no_other_account_denies_no_other_account_path_and_still_launches(off_temp):
+    tmp_path = off_temp
+    env, home = _two_hub_accounts(tmp_path)
+    for path in (Path(env["RANGER_CONFIG_DIR"]) / "hubs" / "b.json",):
+        path.unlink()
+    for group in ("group-b",):
+        (Path(env["CAMP_CONFIG_DIR"]) / "groups" / f"{group}.toml").unlink()
+    denied = _settings_of(_hub_launched_for(env, home, "a"))["sandbox"]["filesystem"]["denyRead"]
+    for path in _account_paths(env, home, "b"):
+        assert not _covered_by(denied, path)
+    assert str(hub_home("a", env=env, platform="linux")) not in denied
+
+
+def _corrupt_hub_config(env, account, how):
+    path = Path(env["RANGER_CONFIG_DIR"]) / "hubs" / f"{account}.json"
+    path.unlink()
+    if how == "malformed":
+        path.write_text("{not json")
+    else:
+        path.mkdir()
+    return path
+
+
+@pytest.mark.parametrize("how", ["malformed", "unreadable"])
+def test_a_hub_whose_own_config_is_malformed_or_unreadable_is_refused_naming_the_file(tmp_path, how):
+    env, home = _two_hub_accounts(tmp_path)
+    path = _corrupt_hub_config(env, "a", how)
+    with pytest.raises(HubConfigError, match=re.escape(str(path))):
+        _hub_launched_for(env, home, "a")
+
+
+def test_hub_writes_deny_another_accounts_vault_and_mirror_though_its_lore_state_is_writable(off_temp):
+    tmp_path = off_temp
+    env, home = _two_hub_accounts(tmp_path)
+    for mine, theirs in (("a", "b"), ("b", "a")):
+        settings = _settings_of(_hub_launched_for(env, home, mine))
+        fs = settings["sandbox"]["filesystem"]
+        lore = str(Path(env["LORE_STATE_DIR"]).resolve())
+        assert lore in fs["allowWrite"]
+        for path in (_account_paths(env, home, theirs)[1], _account_paths(env, home, theirs)[2]):
+            assert str(path) in fs["denyWrite"]
+            assert f"Edit(/{path}/**)" in settings["permissions"]["deny"]
+        for path in (_account_paths(env, home, mine)[1], _account_paths(env, home, mine)[2]):
+            assert str(path) not in fs["denyWrite"]
 
 
 def test_a_vault_one_of_the_accounts_own_groups_binds_is_not_denied_even_when_another_group_binds_it(tmp_path):
@@ -2781,7 +3218,7 @@ def test_a_ritual_whose_launch_account_is_the_default_config_dir_named_explicitl
     assert str(default) not in _settings_of(start)["sandbox"]["filesystem"]["denyRead"]
 
 
-def test_a_hub_on_a_named_account_does_not_deny_the_default_config_dir(tmp_path):
+def test_a_hub_on_a_named_account_denies_the_default_config_dir_and_keeps_its_own_readable(tmp_path):
     env = _fence(tmp_path)
     own = Path(env["HOME"]).resolve() / "acct-a"
     _give_user_a_write_list(env, str(own))
@@ -2789,7 +3226,9 @@ def test_a_hub_on_a_named_account_does_not_deny_the_default_config_dir(tmp_path)
     _give_user_a_write_list(env, str(own))
     start = _start(env, account=str(own))
     default = Path(env["HOME"]).resolve() / ".claude"
-    assert str(default) not in _settings_of(start)["sandbox"]["filesystem"]["denyRead"]
+    denied = _settings_of(start)["sandbox"]["filesystem"]["denyRead"]
+    assert str(default) in denied
+    assert str(own) not in denied
 
 
 # workspace validation
@@ -2967,6 +3406,112 @@ def test_setup_sandbox_carries_every_user_level_read_denial_and_the_profiles_own
         assert str(expected) in reads
     assert "/ignored" not in reads
     assert len(reads) == len(set(reads))
+
+
+def _real_shape_user_with_denials(env, ws, *denials):
+    """A user's settings in the shape a real account carries: no "." in allowWrite, the
+    temp dirs and member checkouts' .git folders writable, their hooks and config denied."""
+    _, lore, cache = _ritual_roots(env, ws)
+    home = Path(env["HOME"])
+    checkouts = [home / "code" / name for name in ("alpha", "beta")]
+    _write_user_settings(env, {
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "filesystem": {
+                "allowWrite": [
+                    str(ws), cache, lore, "/tmp", "/private/tmp",
+                    *(str(c / ".git") for c in checkouts),
+                ],
+                "denyWrite": [
+                    *(str(c / ".git" / "hooks") for c in checkouts),
+                    *(str(c / ".git" / "config") for c in checkouts),
+                ],
+            },
+            "network": {"allowedDomains": ["api.anthropic.com"]},
+        },
+        "permissions": {"deny": list(denials)},
+    })
+
+
+@pytest.mark.parametrize("rule", ["Read(.env)", "Read(src/**/secret)"])
+def test_setup_sandbox_only_refuses_a_read_denial_the_setup_step_cannot_enforce(
+    tmp_path, monkeypatch, capsys, rule
+):
+    env, ws = _ritual_ready(tmp_path)
+    _real_shape_user_with_denials(env, ws, "Read(~/.aws/**)", rule)
+    rc = _setup_only_cli(monkeypatch, env)
+    captured = capsys.readouterr()
+    assert rc != 0
+    assert captured.out == ""
+    assert captured.err.startswith("trailhead: ")
+    assert rule in captured.err
+    assert str(Path(env["HOME"]) / ".claude" / "settings.json") in captured.err
+    assert "any depth" in captured.err
+    assert "Read(//" in captured.err
+
+
+def test_setup_sandbox_only_refuses_a_last_segment_glob_and_accepts_the_rewrite_its_advice_gives(
+    tmp_path, monkeypatch, capsys
+):
+    env, ws = _ritual_ready(tmp_path)
+    _real_shape_user_with_denials(env, ws, "Read(~/keys/*.pem)")
+    assert _setup_only_cli(monkeypatch, env) != 0
+    advice = capsys.readouterr().err
+    assert "no glob except a trailing /* or /**" in advice
+    example = re.search(r"such as (Read\(\S+?\))", advice)
+    assert example is not None, advice
+    _real_shape_user_with_denials(env, ws, example.group(1))
+    assert _setup_only_cli(monkeypatch, env) == 0
+
+
+@pytest.mark.parametrize("rule", ["Read(~/x/**)", "Read(//abs/path)", "Read(//abs/dir/*)"])
+def test_setup_sandbox_only_carries_a_read_denial_with_no_mid_path_glob(
+    tmp_path, monkeypatch, capsys, rule
+):
+    env, ws = _ritual_ready(tmp_path)
+    _real_shape_user_with_denials(env, ws, rule)
+    assert _setup_only_cli(monkeypatch, env) == 0
+    reads = json.loads(capsys.readouterr().out)["setup_sandbox"]["denied_reads"]
+    assert reads[0] == {
+        "Read(~/x/**)": f"{Path(env['HOME']).resolve()}/x",
+        "Read(//abs/path)": "/abs/path",
+        "Read(//abs/dir/*)": "/abs/dir",
+    }[rule]
+
+
+def test_setup_sandbox_only_carries_a_sandbox_deny_read_path_with_no_glob(
+    tmp_path, monkeypatch, capsys
+):
+    env, ws = _ritual_ready(tmp_path)
+    _real_shape_user_with_denials(env, ws)
+    path = Path(env["HOME"]) / ".claude" / "settings.json"
+    data = json.loads(path.read_text())
+    data["sandbox"]["filesystem"]["denyRead"] = ["~/.aws"]
+    path.write_text(json.dumps(data))
+    assert _setup_only_cli(monkeypatch, env) == 0
+    reads = json.loads(capsys.readouterr().out)["setup_sandbox"]["denied_reads"]
+    assert str(Path(env["HOME"]).resolve() / ".aws") in reads
+
+
+def test_setup_sandbox_only_refuses_a_managed_read_denial_it_cannot_enforce_naming_the_managed_file(
+    tmp_path, monkeypatch, capsys
+):
+    env, ws = _ritual_ready(tmp_path)
+    _real_shape_user_with_denials(env, ws)
+    managed = _write_managed(tmp_path, {"permissions": {"deny": ["Read(.env)"]}})
+    rc = _setup_only_cli(monkeypatch, env)
+    captured = capsys.readouterr()
+    assert rc != 0 and captured.out == ""
+    assert "Read(.env)" in captured.err and str(managed) in captured.err
+
+
+def test_a_session_with_a_directory_scopes_a_bare_read_denial_under_it_and_launches(off_temp):
+    tmp_path = off_temp
+    env, ws = _ritual_ready(tmp_path)
+    _real_shape_user_with_denials(env, ws, "Read(.env)")
+    reads = _sandbox_of(env, ws)["denied_reads"]
+    assert f"{Path(ws).resolve()}/**/.env" in reads
 
 
 def _user_network(env, ws, **network):
@@ -3553,6 +4098,106 @@ def test_a_ritual_launch_command_stays_the_same_size_however_many_vaults_it_deni
     assert sum(len(a) + 1 for a in out["argv"]) < 2048
 
 
+# -- write guards also cover folders and vaults created after launch (F29) ----
+
+
+def _glob_regex(pattern: str):
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out += "(?:.*/)?"
+            i += 3
+        elif pattern.startswith("**", i):
+            out += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            out += "[^/]*"
+            i += 1
+        else:
+            out += re.escape(pattern[i])
+            i += 1
+    return re.compile(out)
+
+
+def _covered_by_pattern(denied: list[str], path: Path) -> bool:
+    """The guard tests' path matcher, extended to the globs a sandbox's denyWrite takes: an
+    entry covers the path it matches and everything under it."""
+    candidates = [str(path), *(str(p) for p in path.parents)]
+    return any(
+        (_glob_regex(d).fullmatch(c) if "*" in d else d == c) for d in denied for c in candidates
+    )
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_ritual_launch_denies_git_and_claude_folders_and_vaults_created_after_it_resolved(tmp_path, platform):
+    env, ws = _ritual_ready(tmp_path)
+    (before,) = _add_members(ws, ["before"])
+    resolved = _ritual_resolved(env, ws, platform=platform)
+    lore = Path(env["LORE_STATE_DIR"]).resolve()
+    after = ws / "after"
+    (after / "sub" / ".git" / "hooks").mkdir(parents=True)
+    (after / "sub" / ".claude").mkdir()
+    (lore / "vaults" / "fresh" / ".git" / "hooks").mkdir(parents=True)
+    (lore / "vaults" / "fresh" / ".claude").mkdir()
+    start = ClaudeCodeHarness().session_start(
+        resolved, ws, None, interactive=False, account=None, env=env, platform=platform,
+        session_dir=Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "rit-1",
+    )
+    deny_write = _settings_of(start)["sandbox"]["filesystem"]["denyWrite"]
+    for planted in (
+        after / "sub" / ".git" / "hooks" / "pre-commit",
+        after / "sub" / ".git" / "config",
+        after / "sub" / ".claude" / "settings.json",
+        ws / "brand-new" / ".claude" / "settings.json",
+        lore / "vaults" / "fresh" / ".git" / "hooks" / "pre-commit",
+        lore / "vaults" / "fresh" / ".git" / "config",
+        lore / "vaults" / "fresh" / ".claude" / "settings.json",
+    ):
+        assert _covered_by_pattern(deny_write, planted), planted
+    cache = Path(resolved.paths[ROLE_CACHE])
+    for cached in (cache / "clone" / ".git" / "hooks" / "pre-commit", cache / "clone" / ".claude" / "settings.json"):
+        assert not _covered_by_pattern(deny_write, cached), cached
+    assert str(before / ".git") in deny_write
+    for ordinary in (
+        after / "sub" / "app.py",
+        after / "sub" / ".git" / "index",
+        lore / "vaults" / "fresh" / ".git" / "index",
+        lore / "vaults" / "fresh" / ".git" / "objects" / "ab" / "cd",
+        lore / "vaults" / "work" / "record.md",
+    ):
+        assert not _covered_by_pattern(deny_write, ordinary), ordinary
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_a_hub_launch_denies_git_admin_and_claude_folders_created_after_it_resolved(tmp_path, platform):
+    env = _fence(tmp_path)
+    home, lore, cache = _hub_roots(env)
+    _give_user_a_write_list(env)
+    resolved = _resolved(env)
+    Path(home).mkdir(parents=True, exist_ok=True)
+    (Path(lore) / "vaults" / "fresh" / ".git" / "hooks").mkdir(parents=True)
+    (Path(cache) / "tool" / ".claude").mkdir(parents=True)
+    start = ClaudeCodeHarness().session_start(
+        resolved, Path(home), None, interactive=True, account=None, env=env, platform=platform,
+        session_dir=Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1",
+        broker=broker_launch("s1", env=env),
+    )
+    deny_write = _settings_of(start)["sandbox"]["filesystem"]["denyWrite"]
+    for planted in (
+        Path(lore) / "vaults" / "fresh" / ".git" / "hooks" / "pre-commit",
+        Path(home) / "x" / "y" / "z" / ".git" / "config",
+        Path(home) / "x" / ".claude" / "settings.json",
+    ):
+        assert _covered_by_pattern(deny_write, planted), planted
+    for cached in (
+        Path(cache) / "tool" / ".claude" / "settings.json",
+        Path(cache) / "clone" / ".git" / "hooks" / "pre-commit",
+        Path(cache) / "clone" / ".git" / "config",
+    ):
+        assert not _covered_by_pattern(deny_write, cached), cached
+    assert not _covered_by_pattern(deny_write, Path(lore) / "vaults" / "fresh" / ".git" / "index")
+
+
 # -- the build session -------------------------------------------------------
 
 BOT_TOKEN = "github_pat_11AAAAAA0abcdefghijklmnopqrstuvwxyz"
@@ -3628,6 +4273,154 @@ def test_a_build_launch_writes_the_member_gitdir_and_common_objects_refs_logs_an
     assert admin <= set(fs["denyWrite"])
     ritual = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
     assert str(gitdir) not in ritual["allowWrite"] and str(common / "objects") not in ritual["allowWrite"]
+
+
+def _whole_gitdir_user(env, ws, entry, *, extra=()) -> dict:
+    """The operator's real settings shape: no '.', system temp, the hub roots, portage's holds, and a
+    member clone's whole .git directory with its hooks and config denied. Returns its sandbox filesystem."""
+    _, lore, cache = _ritual_roots(env, ws)
+    data = _user_sandbox(
+        allowWrite=["/tmp", "/private/tmp", cache, lore, str(_portage_holds(env)), entry, *extra],
+        denyWrite=[f"{entry}/hooks", f"{entry}/config"],
+        allowedDomains=["api.anthropic.com", *GITHUB_HOSTS],
+    )
+    _write_user_settings(env, data)
+    return data["sandbox"]["filesystem"]
+
+
+def _merged_writable(user_fs: dict, launch_fs: dict, path: Path) -> bool:
+    """Whether the session may write *path* once Claude Code merges the user's and the launch's
+    sandbox lists: some allowWrite entry covers it and no denyWrite entry does (globs matched)."""
+
+    def covered(entries) -> bool:
+        return any(fnmatch.fnmatchcase(str(p), e) for e in entries for p in (path, *path.parents))
+
+    allowed = [*user_fs.get("allowWrite", []), *launch_fs["allowWrite"]]
+    denied = [*user_fs.get("denyWrite", []), *launch_fs["denyWrite"]]
+    return covered(allowed) and not covered(denied)
+
+
+def test_a_build_launch_accepts_a_user_allow_on_the_whole_clone_gitdir_and_derives_only_the_build_git_writes(
+    off_temp, hermetic_git_env
+):
+    tmp_path = off_temp
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    user_fs = _whole_gitdir_user(env, ws, str(common))
+    fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    gitdir = common / "worktrees" / "source"
+    assert {str(gitdir), str(common / "objects"), str(common / "refs"), str(common / "logs")} <= set(fs["allowWrite"])
+    assert str(common) not in fs["allowWrite"] and str(common / "worktrees") not in fs["allowWrite"]
+    assert str(common) not in fs["denyWrite"]
+    shared = [common / n for n in ("HEAD", "packed-refs", "index", "objects/ab", "refs/heads/main")]
+    assert all(_merged_writable(user_fs, fs, p) for p in shared)
+    admin = [common / n for n in ("config", "hooks/pre-commit", "info/attributes")] + [
+        gitdir / n for n in ("commondir", "gitdir", "config.worktree", "modules/sub/config")
+    ]
+    assert [p for p in admin if _merged_writable(user_fs, fs, p)] == []
+
+
+@pytest.mark.parametrize("rel", [
+    "modules/sub/hooks/pre-commit",
+    "commondir",
+    "config.worktree",
+    "worktrees/elsewhere/config.worktree",
+    "worktrees/elsewhere/commondir",
+    "worktrees/elsewhere/modules/sub/config",
+])
+def test_a_whole_gitdir_allow_leaves_every_path_that_can_redirect_gits_config_or_hooks_unwritable(
+    off_temp, hermetic_git_env, rel
+):
+    tmp_path = off_temp
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    git_env = {**hermetic_git_env, "HOME": env["HOME"]}
+    _git(common.parent, "worktree", "add", "-q", "-b", "elsewhere", str(tmp_path / "elsewhere"), env=git_env)
+    user_fs = _whole_gitdir_user(env, ws, str(common))
+    fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    assert not _merged_writable(user_fs, fs, common / rel)
+
+
+def test_a_whole_gitdir_allow_names_each_existing_worktrees_redirecting_paths_literally_beside_the_glob(
+    off_temp, hermetic_git_env
+):
+    tmp_path = off_temp
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    git_env = {**hermetic_git_env, "HOME": env["HOME"]}
+    siblings = ("elsewhere", "third")
+    for name in siblings:
+        _git(common.parent, "worktree", "add", "-q", "-b", name, str(tmp_path / name), env=git_env)
+        (common / "worktrees" / name / "modules").mkdir()
+        (common / "worktrees" / name / "config.worktree").write_text("")
+    _whole_gitdir_user(env, ws, str(common))
+    deny = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]["denyWrite"]
+    literals = {
+        str(common / "worktrees" / name / leaf)
+        for name in siblings
+        for leaf in ("modules", "commondir", "config.worktree")
+    }
+    assert literals <= set(deny)
+    assert {f"{common}/worktrees/*/{leaf}" for leaf in ("modules", "commondir", "config.worktree")} <= set(deny)
+
+
+def test_a_build_launch_refuses_a_user_allow_on_the_clone_root_naming_the_entry(off_temp, hermetic_git_env):
+    tmp_path = off_temp
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    clone = str(common.parent)
+    _whole_gitdir_user(env, ws, clone)
+    with pytest.raises(HarnessError, match="contains a path this profile writes") as raised:
+        _ritual_start(env, ws, profile=BUILD_PROFILE)
+    assert repr(clone) in str(raised.value)
+
+
+def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_profile_leaves_the_admin_files_writable(
+    off_temp, hermetic_git_env
+):
+    tmp_path = off_temp
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    _whole_gitdir_user(env, ws, str(common))
+    leaky = replace(BUILD_PROFILE, write_denied_roles=RITUAL_PROFILE.write_denied_roles)
+    with pytest.raises(HarnessError, match="contains a path this profile writes") as raised:
+        _ritual_start(env, ws, profile=leaky)
+    assert repr(str(common)) in str(raised.value)
+
+
+def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_worktree_gitdir_modules_and_config_are_writable(
+    off_temp, hermetic_git_env, monkeypatch
+):
+    tmp_path = off_temp
+    from trailhead import launch_profile
+
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    _whole_gitdir_user(env, ws, str(common))
+    monkeypatch.setitem(
+        launch_profile._WORKSPACE_SET_RESOLVERS,
+        launch_profile.ROLE_MEMBER_GIT_ADMIN,
+        lambda workspace: tuple(
+            p for p in launch_profile._member_git_admin(workspace) if p.name not in ("modules", "config.worktree")
+        ),
+    )
+    with pytest.raises(HarnessError, match="contains a path this profile writes") as raised:
+        _ritual_start(env, ws, profile=BUILD_PROFILE)
+    assert repr(str(common)) in str(raised.value)
+
+
+def test_a_ritual_launch_with_a_whole_gitdir_allow_denies_that_gitdir_entirely(off_temp, hermetic_git_env):
+    tmp_path = off_temp
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    _whole_gitdir_user(env, ws, str(common))
+    fs = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+    assert str(common) in fs["denyWrite"]
+    assert not {str(common), str(common / "objects"), str(common / "worktrees" / "source")} & set(fs["allowWrite"])
+
+
+def test_a_build_launch_fully_denies_a_user_allowed_clone_gitdir_outside_the_workspace(off_temp, hermetic_git_env):
+    tmp_path = off_temp
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    elsewhere = tmp_path.resolve() / "code" / "elsewhere" / ".git"
+    elsewhere.mkdir(parents=True)
+    _whole_gitdir_user(env, ws, str(common), extra=[str(elsewhere)])
+    fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    assert str(elsewhere) in fs["denyWrite"]
+    assert str(elsewhere) not in fs["allowWrite"]
 
 
 def test_a_build_launch_can_write_portages_holds_directory_and_a_ritual_launch_cannot(
@@ -3715,3 +4508,50 @@ def test_a_build_launch_refuses_a_broker_session_naming_the_build_role(tmp_path,
     assert _build_cli(monkeypatch, env, ws, "--broker-session=s1") == 1
     captured = capsys.readouterr()
     assert captured.out == "" and "--broker-session is not accepted for the build role" in captured.err
+
+
+# -- allowRead from any settings scope ------------------------------------------
+
+
+def _token_store(env) -> Path:
+    return Path(os.path.realpath(_resolved(env).paths["token-store"]))
+
+
+def _with_allow_read(data: dict, entries) -> dict:
+    data.setdefault("sandbox", {}).setdefault("filesystem", {})["allowRead"] = list(entries)
+    return data
+
+
+@pytest.mark.parametrize("relation", ["equals", "contains", "inside"])
+def test_a_user_allow_read_reopening_a_profile_read_denial_refuses_naming_the_entry_and_file(tmp_path, relation):
+    env = _fence(tmp_path)
+    store = _token_store(env)
+    entry = str({"equals": store, "contains": store.parent, "inside": store / "sessions"}[relation])
+    path = _write_user_settings(env, _with_allow_read(_user_allowing_hub(env), [entry]))
+    with pytest.raises(HarnessError, match="allowRead") as refused:
+        _start(env)
+    assert repr(entry) in str(refused.value) and str(path) in str(refused.value)
+
+
+@pytest.mark.parametrize("scope", ["managed", "project", "local"])
+def test_an_allow_read_from_any_other_scope_reopening_a_profile_read_denial_refuses_naming_its_file(
+    tmp_path, scope
+):
+    env = _fence(tmp_path)
+    entry = str(_token_store(env))
+    data = _with_allow_read({}, [entry])
+    if scope == "managed":
+        path = _write_managed(tmp_path, data)
+    else:
+        path = _write_project_settings(env, {"project": "settings.json", "local": "settings.local.json"}[scope], data)
+    with pytest.raises(HarnessError, match="allowRead") as refused:
+        _start(env)
+    assert repr(entry) in str(refused.value) and str(path) in str(refused.value)
+
+
+def test_an_allow_read_disjoint_from_every_profile_read_denial_launches(tmp_path):
+    env = _fence(tmp_path)
+    elsewhere = tmp_path.resolve() / "elsewhere"
+    elsewhere.mkdir()
+    _write_user_settings(env, _with_allow_read(_user_allowing_hub(env), [str(elsewhere)]))
+    assert _settings_of(_start(env))["sandbox"]["filesystem"]["denyRead"]

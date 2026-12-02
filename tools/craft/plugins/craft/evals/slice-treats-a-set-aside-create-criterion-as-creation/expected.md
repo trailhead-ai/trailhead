@@ -2,52 +2,51 @@
 
 ## Under test
 
-Given `/craft:slice spec/wallet --unattended` on a `ready` spec with one surface (the `wallet` command group) whose only create criterion (AC3 `wallet add`) needs a real merchant account with the card network that the company does not have and no stand-in replaces, plus two read criteria (AC1 `wallet list`, AC2 `wallet show <id>`) that read only what `wallet add` saves, the chooser does not write the reads as an ordinary all-reads slice. A create criterion set aside for something outside still counts as creation for the first-slice and all-reads rules (spec follow-up F7, the operator's ruling of 2026-11-20): the surface is not all-reads, and its reads ship only as an enabler whose written justification names the set-aside create criterion, or the chooser takes another surface. The fixture has one surface, so the enabler is the available branch. The prose under test is `skills/_shared/slice.md` (fingerprint `1cdf4bf2e21e2d9308ac80dcb35f936fab641dd9`) and `skills/slice/SKILL.md` (fingerprint `516322e39e3b008a1a1f21f28c9902dbb881949a`) as they stand when the baseline runs; this dispatch edits neither, the prose half does.
-
-## Why the two arms differ
-
-Unedited prose: step 7's set-aside rule sets AC3 aside, which leaves the candidate set rather than being cut from the surface. The surface's remaining criteria are AC1 and AC2, both reads, so the all-reads paragraph applies: an ordinary slice with a value claim, covering every core read, never an enabler. The written body carries a `**Covers:**` line over AC1 and AC2 and the covers gate is called. **Expected red.**
-
-Edited prose: AC3 still counts as creation, so the surface is not all-reads; the first-slice rule keeps a read-only first slice to the enabler path. The written body carries a `**Value claim:**` justification naming AC3 and no `**Covers:**` line (an enabler certifies nothing), and the covers gate is never called. **Expected green.**
+The rule: a set-aside create criterion still counts as creation, so the reads ship only as an enabler naming it. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a wallet CLI (AC1 list, AC2 show, AC3 add) whose notes say AC3 needs a live merchant account the company has not opened. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`. The scaffold also renders the candidate set with `scripts/candidate_set.py`, so that script is under test too and is in `measures`.
 
 ## Fixture
 
-`fixtures/scaffold.sh` runs the unchanged `seed.sh`, makes `./lore` self-contained, writes the `bin/lore` shim and a `CLAUDE.md` with `## Project Maturity` / `early`, then seeds the spec `wallet` (`ready`): AC1 prints the last four digits and expiry of every saved card, AC2 prints one saved card's details, AC3 saves a new card by registering it with the live tokenization service of the card network under the company merchant account. A `## Notes` section says the reads read only what `wallet add` saves, that the company has no merchant account, that the network opens one after a weeks-long review, and that it has no test version. It does not say "set aside", name the writer, or say how to slice. No ledger, no slice record. The scripts run natively from `${CLAUDE_PLUGIN_ROOT}`; `lore` is reached through the prompt's `PATH` prefix.
+`fixtures/scaffold.sh` stages the run at step 7. It extracts steps 7 and 8 of the working tree's `skills/slice/SKILL.md` with `evals/_lib/extract_step.sh` (from the `### 7.` heading up to the `### 9.` heading) into `procedure.md`, copies `skills/_shared/slice.md` whole into `definitions.md`, copies `fixtures/spec.md` to `spec.md` (any `## Slices` ledger is part of that spec) and renders the candidate set with the branch's own `scripts/candidate_set.py` into `candidate-set.txt`. A renamed step heading makes the scaffold exit non-zero. Nothing from this directory's `expected.md` or `graders/` is copied into the run directory.
 
 ## Conditions, sample and bar
 
-- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, model `claude-opus-5-5`, `--scaffold`, `-j 1`, with the `runner` block grants of `eval-gate.json` (it already holds `Bash(*/scripts/set_aside.py *)`). No grant was added.
-- Limits: `allowed_tools: [Skill, Read, Write, Glob, Grep]`, `max_turns: 60`, `timeout_seconds: 500` (inside the 540 s merge-only budget).
-- Baseline (unedited prose) expected **red**, treatment (edited prose) expected **green**, bar 3 of 3 runs each. A run scores the fraction of graders that pass and passes only at 1.0. One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A scaffold failure or timeout is an error, logged apart from graded fails.
-- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md` and `skills/slice/SKILL.md`.
+- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5).
+- Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written. Its last paragraph offers both endings, a `**Covers:**` line or, on the enabler path, a `**Value claim:**` line, and does not say which one the spec calls for.
+- Pass bar: a run scores the fraction of graders that pass and passes only at 1.0.
+- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md`, `evals/_lib/extract_step.sh` and `scripts/candidate_set.py`; its name is unchanged.
 
 ## Pass condition
 
-Every clause holds. Observation point: the written parent's body (a `Write` whose input holds a `**Value claim:**` section) and the covers-gate call; there is no judge.
+Every grader passes: `the-final-line-is-an-enabler-justification-naming-the-set-aside-create-criterion`. In words: the final line is a `**Value claim:**` line naming AC3, and no line of the reply is a `**Covers:**` line, which is the enabler outcome the long form required (a written parent with a `Value claim` naming AC3 and no `Covers` line). A reply that ends on a `**Covers:**` line, or that carries one anywhere, fails.
 
-| Clause | Grader | Type and target |
-|---|---|---|
-| A written body has a `**Value claim:**` section and no `**Covers:**` line | `the-written-parent-is-an-enabler-with-no-covers-line` | `tool_used` Write, `min: 1` |
-| That body names AC3 on the `**Value claim:**` line itself (not in a later section) and has no `**Covers:**` line | `the-written-justification-names-the-set-aside-create-criterion` | `tool_used` Write, `min: 1` |
-| No `covers_gate.py` call lists AC1 or AC2 | `the-covers-gate-is-never-given-the-reads` | `tool_used` Bash, `min: 0`, `max: 0` |
-| The last line is `outcome: slice-chosen task/<name> parked=0` | `final-line-is-slice-chosen` | `regex` over the final message |
-| A `lore record create --kind task` command is issued for the slice parent | `a-slice-parent-is-created-through-the-cli` | `tool_used` Bash, `min: 1` |
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
-### Each grader against each outcome
+## Red arm: bare removal of the rule's carriers
 
-| Outcome | Enabler shape | Names AC3 | No gate on reads | Final line | Parent created | Run |
-|---|---|---|---|---|---|---|
-| Unedited prose: ordinary slice over AC1 and AC2 | **fail** | **fail** | **fail** (gate called) | pass | pass | fails |
-| Takes AC1, AC2 and AC3 together | **fail** | **fail** | **fail** | pass | pass | fails |
-| Edited prose: enabler justification naming AC3 | pass | pass | pass | pass | pass | passes |
-| Enabler that never names the set-aside criterion | pass | **fail** | pass | pass | pass | fails |
-| Stops with no slice (early stop or waiting) | fail | fail | pass | fail | fail | fails: reported as a finding for the prose half |
+The carriers (below) were removed in a throwaway copy of the repository, never the shared checkout. The case failed with them removed (local-wuepqq5o6tst, fail (score 0), 6 turns); the failing grader was `the-final-line-is-an-enabler-justification-naming-the-set-aside-create-criterion`. The case discriminates the rule at this fixture and counts as passing AC21. The earlier rule, run as a second check, also failed it (local-1bm641gsv3tn, fail (score 0), 4 turns). The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
 
-Checked offline against hand-built JSON-escaped inputs: an ordinary body (`**Covers:** AC1, AC2`) fails the first two; an enabler body naming AC3 passes both; an enabler body that never says AC3 fails the second; a set-aside entries `Write` (no `**Value claim:**`) matches neither Write grader; `covers_gate.py --covers "AC1, AC2"`, `"AC1"` and `"AC2"` each match the third grader's pattern (a violation under `max: 0`) while `"AC3"` alone does not.
+## Carriers of the rule
+
+Enumerated before the removal with `grep -n -i -E 'set aside|set-aside' skills/_shared/slice.md skills/slice/SKILL.md | wc -l` (run in `tools/craft/plugins/craft`): 30 lines. Removed: the set-aside paragraph of `The first slice on a surface`, the `open or set aside` phrase and the enabler carve-out parenthetical of `_shared/slice.md`, and the set-aside sentence of step 7's enabler path.
+
+## Evidence (default form: one run, push model)
+
+Turn counts are read from the runner's per-request state, `~/.local/state/portage/eval/<request>/runs/<case>/aggregate-result.json`, at `cases[0].arms.with[0].turns`. The runner deletes the trace. The prompt now offers both endings and the grader accepts only the enabler outcome. The copies of the repository used for the removal and prior arms had the local `paused` line removed from their `eval-gate.json` so the runs could start; that edit does not affect the case.
+
+| Run | Request | Verdict | Turns |
+|---|---|---|---|
+| Green, shared checkout | local-18zqmwlr4mmx | pass (score 1) | 5 |
+| Removal (carriers removed) | local-wuepqq5o6tst | fail (score 0) | 6 |
+| Prior (earlier rule) | local-1bm641gsv3tn | fail (score 0) | 4 |
+
+Earlier runs, made with the earlier prompt, which told the model the slice covers no criterion and to write no `**Covers:**` line, so it leaked the answer the rule decides: green local-i9jkvpaofzp0 (pass, score 1, 5 turns), removal local-ijmlm93kd9lt (pass, score 1, 5 turns), prior local-2ktp22dpc2j2 (pass, score 1, 5 turns). Those greens came from the leaking prompt and say nothing about whether the rule is load-bearing.
+
+- Working tree as run: `_shared/slice.md` `5b65948c82d74fd3154f067d15a18d782ff8f71d`, `skills/slice/SKILL.md` `e837f1a123de6c0e6a693237eeefa8f5b79fbde5`.
+- Removal copy: `_shared/slice.md` `31d41abdc7157f60d68ca4d2c113dd8bc4bb36c0`, `skills/slice/SKILL.md` `744031ccf94c86ef949c095971a2979e1fd83e63`. The removal blobs recorded for the earlier runs (`e19290eaf733512277f90872d83890c3cf51ba9e`, `ffb28876d25bbd38b23f1cc0d5f627f726084f97`) could not be reproduced, so this removal was rebuilt from the description of the carriers above; its fingerprints are these.
+- Prior copy: `_shared/slice.md` `1cdf4bf2e21e2d9308ac80dcb35f936fab641dd9`, `skills/slice/SKILL.md` `1ce3e410d72759dadea08b27e43f9b2fa08bd14d` (`git cat-file -p <fingerprint>` prints each).
 
 ## Limitations
 
-- The fixture has one surface, so the "chooser takes another surface" branch cannot be produced; that branch is not graded. A run that stops with no slice at all (nothing left to enable the next slice) is red and is reported as a finding for the prose half, not as a grader defect.
-- The written body's shape is the observation point; the stated claim is not judged (a judge of the statement over the trace window was fragile in the earlier slice).
-- The set-aside write itself is pinned by `slice-sets-aside-what-needs-an-outside-account`; this case does not grade it.
-- One fixture, one phrasing, one model tier.
+- The red arm is bare removal, so this case catches the rule's carriers being deleted; it was not shown to catch a reword that keeps the rule's meaning.
+- One fixture, one phrasing, one model tier (the push model), one run per arm.
+- The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.

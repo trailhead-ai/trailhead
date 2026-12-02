@@ -750,7 +750,17 @@ and follow it in full. The two placements below are routine and are made and log
 unless the only fix for the entry would change the spec's objectives, non-goals or acceptance
 criteria, cannot be undone, or lies outside that rule's allowed actions. Then neither placement is
 made: put the blocking prompt that file defines about the entry and end the turn, writing nothing
-about it until the answer arrives.
+about it until the answer arrives. A routine placement with more than one defensible outcome is made
+under an assumption, stated in the decision document's `assumption` field as that rule says. A step
+of this pass that has failed twice in the session is put to the operator through that rule's
+failed-twice trigger and is not tried a third time. After the answer: a spec change the operator
+states is carried out as an amend with the operator's reason (`/lore:correct` on the spec where it
+is loaded, else the direct `lore record amend` that file gives), after which the spec is read fresh
+and the pass goes on; an answer that needs new thinking writes the blocker onto the record it
+concerns and prints the command that owns it, as that file's "An answer in the operator's own words"
+says (for this pass's own parent: a note and `blocked`, and `/craft:plan task/<id>`); a drop of an
+urgent entry carries the operator's reply as `operator_answer`, as that file's "The operator's
+answer to an urgent-drop question" says.
 
 - **Make it part of a task.** Name it in that child's **Delivers** on a line of its own that begins
   `Resolves spec/<spec-name>#F<n>: <title>`, with the title as `entries` printed it, flattened to
