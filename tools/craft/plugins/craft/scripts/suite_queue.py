@@ -38,9 +38,14 @@ and dies with run, though only the command itself, not processes it spawned.
 On macOS there is no such facility, so a SIGKILLed run leaves its suite
 running; this is a current limitation.
 
-When the command ends in the foreground, run prints the suite's own output (the
-full contents of output.log, which stays on disk as the record), then the line
-wait prints for the finished job, and exits with the same code.
+When the command ends in the foreground, run writes the exit record, releases
+the alive lock and then the queue lock, restores its signal mask, and only then
+prints the suite's own output (the full contents of output.log, which stays on
+disk as the record) and the line wait prints for the finished job, formatted
+from the record it wrote rather than re-read from disk. It exits with the same
+code. A reader that stops draining run's stdout therefore cannot hold the queue.
+The git calls that read HEAD and cleanliness time out after 30 seconds; a timed
+out call counts as head none and clean false.
 
 Lock dir: $CRAFT_SUITE_QUEUE_DIR, else $XDG_CACHE_HOME/craft, else
 ~/.cache/craft. Created 0700 only when absent (an existing dir's mode is left
@@ -50,6 +55,19 @@ by the current user are refused. A lock that cannot be opened is a refusal,
 never an unshared run. The job dir must be owned by the current user; output.log
 and the exit record's temporary file are created exclusively and never through a
 symlink.
+
+Trust boundary: the queue defends against accidents, other users and link
+confusion. Every file it opens in a job dir or the lock dir is opened without
+following links and without blocking, and is used only as a regular file owned
+by the current user; output.log is echoed only on that condition, and a
+malformed or nested exit record or holder is treated as lost or unknown, the
+holder capped at 200 characters. A process of the same user that can write the
+job dir is outside the model, since it can already rewrite the repo the suite
+tests, so forging the job dir's own files is not defended.
+
+Best-effort edges: descendants that leave the process group (below), and a
+signal landing in the few bytecodes around the command's spawn and the
+exit-record write.
 
 Process groups: the kill on timeout or signal reaches the command's process
 group. A descendant that leaves the group (setsid, a daemon, a container
@@ -98,6 +116,8 @@ from pathlib import Path
 
 LOCK_NAME = "suite-queue.lock"
 DEFAULT_MAX_SECONDS = 3600.0
+GIT_TIMEOUT_SECONDS = 30.0
+HOLDER_MAX_CHARS = 200
 POLL_SECONDS = 0.1
 EXIT_RUNNING = 75
 EXIT_LOST = 76
@@ -163,12 +183,16 @@ def _job_dir(opts: dict[str, str]) -> Path:
 
 def _git_state(cwd: Path | None = None) -> tuple[str | None, bool]:
     try:
-        head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=cwd)
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=cwd, timeout=GIT_TIMEOUT_SECONDS
+        )
         if head.returncode != 0:
             return None, False
-        status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, cwd=cwd)
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], capture_output=True, text=True, cwd=cwd, timeout=GIT_TIMEOUT_SECONDS
+        )
         return head.stdout.strip(), status.returncode == 0 and not status.stdout.strip()
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None, False
 
 
@@ -344,26 +368,33 @@ def cmd_run(argv: list[str], env, getuid) -> int:
                 signal.signal(s, handler)
             os.close(log_fd)
         end_head, end_clean = _git_state()
-        _write_exit(
-            job,
-            {
-                "code": code,
-                "head": head,
-                "clean": clean,
-                "end_head": end_head,
-                "end_clean": end_clean,
-                "timed_out": timed_out,
-            },
-        )
-        _echo_log(job)
-        print(_read_exit(job, getuid)[0], flush=True)
+        record = {
+            "code": code,
+            "head": head,
+            "clean": clean,
+            "end_head": end_head,
+            "end_clean": end_clean,
+            "timed_out": timed_out,
+        }
+        _write_exit(job, record)
+        done_line = _done_line(record)[0]
+        os.close(liveness_fd)
+        liveness_fd = None
+        if lock_fd is not None:
+            os.close(lock_fd)
+            lock_fd = None
+        signal.pthread_sigmask(signal.SIG_SETMASK, outer_mask)
+        outer_mask = None
+        _echo_log(job, getuid)
+        print(done_line, flush=True)
         return code
     finally:
         if outer_mask is not None:
             signal.pthread_sigmask(signal.SIG_SETMASK, outer_mask)
         if lock_fd is not None:
             os.close(lock_fd)
-        os.close(liveness_fd)
+        if liveness_fd is not None:
+            os.close(liveness_fd)
 
 
 def _supervise(proc: subprocess.Popen, max_seconds: float, outer_mask: set[int]) -> tuple[int, bool]:
@@ -389,23 +420,41 @@ def _supervise(proc: subprocess.Popen, max_seconds: float, outer_mask: set[int])
     return code, timed_out
 
 
-def _echo_log(job: Path) -> None:
+def _open_plain_file(path: Path, getuid) -> int | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != getuid():
+        os.close(fd)
+        return None
+    return fd
+
+
+def _echo_log(job: Path, getuid) -> None:
     sys.stdout.flush()
-    with open(job / "output.log", "rb") as log:
+    fd = _open_plain_file(job / "output.log", getuid)
+    if fd is None:
+        return
+    with os.fdopen(fd, "rb") as log:
         shutil.copyfileobj(log, sys.stdout.buffer)
     sys.stdout.buffer.flush()
 
 
 def _run_is_dead(job: Path, getuid) -> bool:
     try:
-        fd = os.open(job / LIVENESS_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(job / LIVENESS_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
         return False
     except OSError:
         raise Refusal("job-dir-untrusted", f"{job / LIVENESS_NAME} is not a plain file; use a job directory run created.")
     try:
-        if os.fstat(fd).st_uid != getuid():
-            raise Refusal("job-dir-untrusted", f"{job / LIVENESS_NAME} is not owned by you; use a job directory you own.")
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != getuid():
+            raise Refusal(
+                "job-dir-untrusted", f"{job / LIVENESS_NAME} is not a regular file owned by you; use a job directory you own."
+            )
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -418,7 +467,7 @@ def _run_is_dead(job: Path, getuid) -> bool:
 def _exit_record(raw: bytes) -> dict | None:
     try:
         rec = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(rec, dict):
         return None
@@ -428,6 +477,12 @@ def _exit_record(raw: bytes) -> dict | None:
     if head is not None and not (isinstance(head, str) and FULL_HEAD.fullmatch(head)):
         return None
     return rec
+
+
+def _done_line(rec: dict) -> tuple[str, int]:
+    clean = bool(rec.get("clean")) and bool(rec.get("end_clean")) and rec.get("head") == rec.get("end_head")
+    head = rec.get("head") or "none"
+    return f"done {rec['code']} head={head} clean={'true' if clean else 'false'}", rec["code"]
 
 
 def _read_exit(job: Path, getuid) -> tuple[str, int] | None:
@@ -448,9 +503,7 @@ def _read_exit(job: Path, getuid) -> tuple[str, int] | None:
     rec = _exit_record(raw)
     if rec is None:
         return "lost", EXIT_LOST
-    clean = bool(rec.get("clean")) and bool(rec.get("end_clean")) and rec.get("head") == rec.get("end_head")
-    head = rec.get("head") or "none"
-    return f"done {rec['code']} head={head} clean={'true' if clean else 'false'}", rec["code"]
+    return _done_line(rec)
 
 
 def _read_float(path: Path) -> float | None:
@@ -465,19 +518,18 @@ def _minutes_since(path: Path) -> int:
     return 0 if ts is None else max(0, int((time.time() - ts) // 60))
 
 
-def _holder(env) -> str:
-    try:
-        fd = os.open(_lock_dir(env) / LOCK_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:
+def _holder(env, getuid) -> str:
+    fd = _open_plain_file(_lock_dir(env) / LOCK_NAME, getuid)
+    if fd is None:
         return "unknown"
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError:
             holder = json.loads(os.pread(fd, 65536, 0) or b"{}").get("job", "unknown")
-            return UNSAFE_HOLDER_CHARS.sub("?", str(holder))
+            return UNSAFE_HOLDER_CHARS.sub("?", str(holder))[:HOLDER_MAX_CHARS]
         return "unknown"
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return "unknown"
     finally:
         os.close(fd)
@@ -507,7 +559,7 @@ def cmd_wait(argv: list[str], env, getuid) -> int:
     if (job / "started-at").exists():
         print(f"running for {_minutes_since(job / 'started-at')}m")
     else:
-        print(f"queued behind {_holder(env)} for {_minutes_since(job / 'queued-at')}m")
+        print(f"queued behind {_holder(env, getuid)} for {_minutes_since(job / 'queued-at')}m")
     return EXIT_RUNNING
 
 

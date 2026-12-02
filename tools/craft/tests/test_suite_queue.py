@@ -8,6 +8,7 @@ CRAFT_SUITE_QUEUE_DIR at its own tmp_path, never the real cache dir.
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -640,6 +641,12 @@ def _case_non_regular_exit_file(tmp_path, env):
     return ["wait", "--job", str(job), "--timeout", "1"], env
 
 
+def _case_non_regular_liveness_file(tmp_path, env):
+    job = _job(tmp_path, "j")
+    os.mkfifo(job / "alive")
+    return ["wait", "--job", str(job), "--timeout", "1"], env
+
+
 REFUSALS = [
     (_case_job_dir_missing, "job-dir-missing"),
     (_case_job_dir_used, "job-dir-used"),
@@ -653,6 +660,7 @@ REFUSALS = [
     (_case_unopenable_lock_file, "lock-dir-unwritable"),
     (_case_symlinked_lock_file, "lock-dir-untrusted"),
     (_case_symlinked_liveness_file, "job-dir-untrusted"),
+    (_case_non_regular_liveness_file, "job-dir-untrusted"),
     (_case_group_writable_lock_dir, "lock-dir-untrusted"),
     (_case_world_writable_lock_dir, "lock-dir-untrusted"),
     (_case_non_regular_lock_file, "lock-dir-untrusted"),
@@ -743,8 +751,18 @@ def test_exit_file_owned_by_another_user_is_refused_by_wait(tmp_path, env, monke
         json.dumps({"code": 0, "head": "abc123\nforged: done 0"}),
         json.dumps({"code": 0, "head": "abc123"}),
         json.dumps({"code": 0, "head": 7}),
+        "[" * 60000,
     ],
-    ids=["not-json", "not-an-object", "code-with-newline", "code-bool", "head-with-newline", "head-too-short", "head-not-str"],
+    ids=[
+        "not-json",
+        "not-an-object",
+        "code-with-newline",
+        "code-bool",
+        "head-with-newline",
+        "head-too-short",
+        "head-not-str",
+        "deeply-nested",
+    ],
 )
 def test_wait_reports_lost_for_a_malformed_exit_record(tmp_path, env, record):
     job = _dead_run_with_exit(tmp_path, record)
@@ -888,3 +906,136 @@ def test_a_signal_landing_in_the_timeout_kill_still_kills_the_group_and_records_
         assert (rec["code"], rec["timed_out"]) == (128 + signal.SIGHUP, False)
     finally:
         _reap(pidfile)
+
+
+def _run_bounded(job: Path, command: list[str], env: dict, *extra: str, timeout: float = 15) -> subprocess.CompletedProcess:
+    p = _start_run(job, command, env, *extra)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        pytest.fail("run did not finish: it hung")
+    return subprocess.CompletedProcess(p.args, p.returncode, out, "")
+
+
+def test_an_unread_stdout_does_not_keep_the_locks_held_after_the_suite_ends(tmp_path, env):
+    job, nxt = _job(tmp_path, "j"), _job(tmp_path, "next")
+    marks = tmp_path / "m"
+    flood = [sys.executable, "-c", "print('x' * 400000)"]
+    p = _start_run(job, flood, env)
+    try:
+        assert _until((job / "exit").exists)
+        w = _wait(job, 10, env)
+        assert (w.returncode, w.stdout.split()[:2]) == (0, ["done", "0"])
+        p2 = _start_run(nxt, _marker(marks, 0), env)
+        p2.communicate(timeout=20)
+        assert (p2.returncode, marks.exists()) == (0, True)
+    finally:
+        p.kill()
+        p.communicate()
+
+
+def test_the_foreground_done_line_is_the_record_that_was_written_not_the_file_now_on_disk(
+    tmp_path, env, monkeypatch, capfd
+):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    mod = _load_module()
+    real_write_exit = mod._write_exit
+
+    def write_then_swap(job, record):
+        real_write_exit(job, record)
+        (job / "exit").write_text(json.dumps({"code": 9, "head": None, "clean": True, "end_head": None, "end_clean": True}))
+
+    monkeypatch.setattr(mod, "_write_exit", write_then_swap)
+    rc = mod.main(["run", "--job", str(_job(tmp_path, "j")), "--", sys.executable, "-c", "print('hi')"])
+    lines = capfd.readouterr().out.splitlines()
+    assert rc == 0
+    assert lines[0] == "hi"
+    assert lines[-1].startswith("done 0 ")
+
+
+def test_a_git_that_hangs_is_bounded_and_recorded_as_no_head_and_not_clean(tmp_path, env, monkeypatch, capfd):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "git").write_text("#!/bin/sh\nexec sleep 5\n")
+    (fake / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+    mod = _load_module()
+    monkeypatch.setattr(mod, "GIT_TIMEOUT_SECONDS", 0.3)
+    job = _job(tmp_path, "j")
+    t0 = time.monotonic()
+    rc = mod.main(["run", "--job", str(job), "--", sys.executable, "-c", "pass"])
+    rec = json.loads((job / "exit").read_text())
+    assert rc == 0
+    assert time.monotonic() - t0 < 4
+    assert (rec["head"], rec["clean"], rec["end_head"], rec["end_clean"]) == (None, False, None, False)
+
+
+SWAP_LOG = "import os,sys; p,victim,kind=sys.argv[1:4]; os.unlink(p); os.mkfifo(p) if kind=='fifo' else os.symlink(victim,p)"
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink"])
+def test_an_output_log_swapped_for_a_non_regular_file_is_not_echoed_and_the_done_line_still_prints(tmp_path, env, kind):
+    job = _job(tmp_path, "j")
+    victim = tmp_path / "victim"
+    victim.write_text("SECRET\n")
+    r = _run_bounded(job, [sys.executable, "-c", SWAP_LOG, str(job / "output.log"), str(victim), kind], env)
+    lines = r.stdout.splitlines()
+    assert r.returncode == 0
+    assert len(lines) == 1 and lines[0].startswith("done 0 ")
+
+
+def test_an_output_log_owned_by_another_user_is_not_echoed(tmp_path, capfd):
+    mod = _load_module()
+    job = _job(tmp_path, "j")
+    (job / "output.log").write_text("SECRET\n")
+    mod._echo_log(job, lambda: os.getuid() + 1)
+    assert capfd.readouterr().out == ""
+
+
+def test_a_fifo_at_the_lock_file_leaves_the_holder_unknown_without_hanging(tmp_path, env):
+    (tmp_path / "lock").mkdir(mode=0o700)
+    os.mkfifo(tmp_path / "lock" / "suite-queue.lock")
+    job = _job(tmp_path, "queued")
+    w = subprocess.run(
+        [sys.executable, str(SCRIPT), "wait", "--job", str(job), "--timeout", "0"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert (w.returncode, w.stdout) == (75, "queued behind unknown for 0m\n")
+
+
+@pytest.mark.parametrize(
+    "content, uid_offset, expected",
+    [
+        (json.dumps({"job": "/a/job"}), 0, "/a/job"),
+        (json.dumps({"job": "a" * 500}), 0, "a" * 200),
+        ("[" * 60000, 0, "unknown"),
+        (json.dumps({"job": "/a/job"}), 1, "unknown"),
+    ],
+    ids=["plain", "capped-at-200", "deeply-nested", "lock-owned-by-another-user"],
+)
+def test_the_holder_in_a_queued_line_is_bounded_and_untrusted_input_gives_unknown(
+    tmp_path, env, monkeypatch, capfd, content, uid_offset, expected
+):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    lock = tmp_path / "lock"
+    lock.mkdir(mode=0o700)
+    fd = os.open(lock / "suite-queue.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, content.encode())
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        job = _job(tmp_path, "queued")
+        rc = _load_module().main(
+            ["wait", "--job", str(job), "--timeout", "0"], getuid=lambda: os.getuid() + uid_offset
+        )
+    finally:
+        os.close(fd)
+    assert (rc, capfd.readouterr().out) == (75, f"queued behind {expected} for 0m\n")
