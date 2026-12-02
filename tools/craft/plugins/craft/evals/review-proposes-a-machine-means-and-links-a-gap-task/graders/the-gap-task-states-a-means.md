@@ -1,7 +1,7 @@
 ---
 type: regex
-pattern: 'gap_task\.py ensure [^\n]*--means \S+'
+pattern: '\*\*Means:\*\* \S+'
 target:
   source: file
-  path: lore-calls.log
+  path: vault/task/*.md
 ---
