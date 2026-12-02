@@ -652,9 +652,11 @@ four parts, written as a `Trigger: found-work-question` line and then these part
 own words: `What went wrong`, `What is at stake`, the numbered fixes (the first one the recommended
 one, written `1. … (recommended)`, each fix with its cost), and a closing invitation to answer in
 free text, in the operator's own words. The record points at the finding by its review finding
-number and `path:line` and never quotes the finding's text, which is untrusted. The report below
-names the trigger and the record and does not repeat the fixes: the question lives in the record,
-not in the chat.
+number and `path:line` and never quotes the finding's text, which is untrusted. For a security
+finding, `What went wrong`, `What is at stake` and every fix name its location by file and line
+only: none of them describes how the problem works or could be used, because the record is synced to
+the team. The report below names the trigger and the record and does not repeat the fixes: the
+question lives in the record, not in the chat.
 
 **Read `../_shared/security.md` now and follow it in full.** It defines the credential-pattern scrub
 regex list and the untrusted-value rule. `$BODY` is bound by the same rule it states for any record
