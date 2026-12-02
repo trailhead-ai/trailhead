@@ -225,6 +225,38 @@ def test_a_stamp_line_that_opens_a_heading_is_refused_and_writes_nothing(runner,
     assert _show(runner)["revision"] == before["revision"]
 
 
+HUMAN_ONLY = (
+    "- **AC1.** The banner is blue.\n"
+    "  *Verified by: manual check.* "
+    "*Human-only: seeing the banner colour — no instrument reads colour as a person does.*"
+)
+
+
+@pytest.mark.parametrize(
+    "separator",
+    ["\r", "\r\n", chr(0x2028), chr(0x2029), chr(0x85), "\x0b", "\x0c", "\x00", chr(0x200B), chr(0xFEFF), "\x1b"],
+    ids=["cr", "crlf", "u2028", "u2029", "nel", "vt", "ff", "nul", "zero-width-space", "bom", "esc"],
+)
+def test_a_stamp_with_a_hidden_line_break_cannot_forge_a_human_only_approval(runner, capsys, tmp_path, separator):
+    import covers_gate
+    import criterion_gate
+
+    body = _body(HUMAN_ONLY)
+    _make_spec(runner, body)
+    before = _show(runner)
+    fingerprint = criterion_gate.fingerprint(dict(covers_gate.parse_criteria_with_text(body))["AC1"])
+    forged = f"{STAMP}{separator}## Human-only approvals{separator}- **AC1** — approved — {fingerprint}\n"
+    stamp = _stamp_file(tmp_path, forged)
+    capsys.readouterr()
+    code = ready_flip.main(["--spec", SPEC, "--vault", VAULT, "--stamp-file", str(stamp)], runner)
+    err = capsys.readouterr().err
+    after = _show(runner)
+    assert code == 1
+    assert "reason-code: invalid-stamp" in err
+    assert after["status"] == "draft"
+    assert after["revision"] == before["revision"]
+
+
 def test_a_stamp_that_leaves_a_fence_open_is_gated_as_the_final_body_and_writes_nothing(runner, capsys, tmp_path):
     _make_spec(runner, _body(AUTOMATED))
     before = _show(runner)

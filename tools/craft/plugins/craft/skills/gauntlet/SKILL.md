@@ -651,7 +651,9 @@ already written stay, and a criterion already set aside is left alone.
 
 **The provenance stamp is a separate bullet, written only once the spec has passed the ready gate**
 — a refused spec carries no stamp. Write it to a file (`$STAMP`) with the file-writing tool, as the
-last bullet of the section; no line of it may start with `#`, which the flip refuses:
+last bullet of the section; no line of it may start with `#`, and it may carry no control, format or
+line-separator character besides the newline ending each line, and the flip refuses either as
+`invalid-stamp`:
 
 ```markdown
 - Adversarial spec review (gauntlet, <date>): 8 passes — maturity: production (basis: stamp);

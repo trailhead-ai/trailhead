@@ -11,8 +11,11 @@ run `criterion_gate.py --ready` makes, gap-task reads included). Only a pass wri
 overwritten and the body is never rewritten. A write that does not take is decided by re-reading:
 a spec that is now `ready` landed; a changed revision is `stale-spec`; otherwise `spec-write-failed`.
 
-With `--stamp-file` (UTF-8, at most 64 KiB; a line starting with `#` is `invalid-stamp`, exit 1, and an
-unreadable file is `unreadable-stamp`, exit 2), the file's lines (the review provenance stamp) are
+With `--stamp-file` (UTF-8, at most 64 KiB; a line starting with `#`, or any control, format or
+line-separator character other than the line-ending newline (a lone carriage return, U+2028,
+U+0085, a zero-width space: each can hide a line break from this check that the gate and the
+section writer still see) is `invalid-stamp`, exit 1, and an unreadable file is
+`unreadable-stamp`, exit 2), the file's lines (the review provenance stamp) are
 appended to the spec's `## Gauntlet` section in the same `--base` write as the status, and the ready
 gate runs over that final stamped body, so only a pass leaves a stamp; a refusal leaves the spec
 exactly as it was.
@@ -41,6 +44,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import criterion_gate  # noqa: E402
 import followup_gather as gather  # noqa: E402
+import gap_task  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
@@ -63,9 +67,16 @@ def _read_stamp(stamp_file: str) -> list[str]:
             raw = f.read(MAX_STAMP_BYTES + 1)
         if len(raw) > MAX_STAMP_BYTES:
             raise ValueError("over the size cap")
-        lines = raw.decode("utf-8").rstrip("\n").split("\n")
+        text = raw.decode("utf-8").rstrip("\n")
     except (OSError, ValueError) as e:
         raise Refusal(f"--stamp-file could not be read: {type(e).__name__}", "unreadable-stamp", 2)
+    if any(ch != "\n" and gap_task._breaks_line(ch) for ch in text):
+        raise Refusal(
+            "--stamp-file carries a control, format or line-separator character other than a newline",
+            "invalid-stamp",
+            1,
+        )
+    lines = text.split("\n")
     if any(line.lstrip().startswith("#") for line in lines):
         raise Refusal("--stamp-file has a line that starts with '#', which would open a heading", "invalid-stamp", 1)
     return lines
