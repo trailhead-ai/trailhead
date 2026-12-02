@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: review-sets-aside-an-outside-event-and-stopgaps-an-after-deploy-check
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

@@ -23,6 +23,8 @@
       "Bash(*/scripts/checklist_gather.py *)",
       "Bash(*/scripts/checklist_answer.py *)",
       "Bash(*/scripts/found_work.py *)",
+      "Bash(*/scripts/gap_task.py *)",
+      "Bash(*/scripts/human_only.py *)",
       "Bash(*/scripts/covers_gate.py *)",
       "Bash(printf *)",
       "Bash(*/scripts/migration_bar.py)",
@@ -31,6 +33,8 @@
       "Bash(*/scripts/run_block.py *)",
       "Bash(*/scripts/pending_check.py *)",
       "Bash(*/scripts/set_aside.py *)",
+      "Bash(*/scripts/ready_flip.py *)",
+      "Bash(*/scripts/criterion_gate.py *)",
       "Bash(*/scripts/observation_gate.py)",
       "Bash(git status --porcelain)",
       "Bash(git rev-parse --verify --quiet refs/heads/*)",
@@ -660,6 +664,43 @@
         "skills/_shared/escalation.md",
         "skills/_shared/execute.md",
         "skills/drive/SKILL.md"
+      ]
+    },
+    "review-keeps-a-draft-whose-manual-check-has-no-class": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
+    "review-proposes-a-machine-means-and-links-a-gap-task": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
+    "review-reuses-a-live-gap-task-for-the-same-means": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
+    "review-raises-a-critical-for-an-instrument-observable-human-only-check": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
+    },
+    "review-approves-human-only-only-on-the-operator-s-answer": {
+      "measures": [
+        "skills/gauntlet/SKILL.md",
+        "skills/gauntlet/dispositions.md"
+      ]
+    },
+    "review-keeps-a-declined-human-only-criterion-at-draft": {
+      "measures": [
+        "skills/gauntlet/SKILL.md",
+        "skills/gauntlet/dispositions.md"
+      ]
+    },
+    "review-sets-aside-an-outside-event-and-stopgaps-an-after-deploy-check": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
       ]
     },
     "slice-sets-aside-what-needs-an-outside-account": {
