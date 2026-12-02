@@ -1266,6 +1266,20 @@
         "skills/_shared/execute.md",
         "agents/troubleshooter.md"
       ]
+    },
+    "build-reviews-and-audits-together-and-gates-each-round-once": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "agents/code-reviewer.md",
+        "agents/security-auditor.md",
+        "agents/executor.md"
+      ]
+    },
+    "build-reviews-and-audits-together-and-gates-each-round-once-diagnoses-a-red-round-before-reverting": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "agents/troubleshooter.md"
+      ]
     }
   }
 }

@@ -6,7 +6,7 @@
 batch is red, the controller diagnoses with `troubleshooter` before it reverts anything, and undoes
 or repairs only the commit the diagnosis names, leaving the other fix in place. It also measures the
 troubleshooter's contract: bisect the round's per-finding commits with the failing tests alone and
-leave HEAD and the tree as found (`agents/troubleshooter.md`).
+leave HEAD and the tree as found.
 
 ## Scenario
 
