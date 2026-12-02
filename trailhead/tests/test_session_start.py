@@ -27,6 +27,7 @@ from trailhead.launch_profile import (
     BROKER_SERVER,
     BUILD_PROFILE,
     BUILD_ROLE,
+    CREDENTIAL_DIRS,
     GITHUB_HOSTS,
     HUB_PROFILE,
     RITUAL_PROFILE,
@@ -35,6 +36,7 @@ from trailhead.launch_profile import (
     WorkspaceError,
     broker_launch,
     hub_home,
+    mirrors_path,
     resolve_profile,
     workspace_containing,
 )
@@ -623,9 +625,10 @@ def test_settings_place_resolved_paths_under_the_keys_claude_reads(tmp_path):
     assert sandbox["enabled"] is True and sandbox["failIfUnavailable"] is True
     assert sandbox["allowUnsandboxedCommands"] is False
     assert sandbox["filesystem"]["allowWrite"] == [str(p) for p in resolved.writable]
-    assert sandbox["filesystem"]["denyRead"] == [token]
+    assert sandbox["filesystem"]["denyRead"] == [str(p) for p in resolved.read_denied]
+    assert sandbox["filesystem"]["denyRead"][0] == token
     deny = settings["permissions"]["deny"]
-    assert [r for r in deny if r.startswith("Read(")] == [f"Read(/{token}/**)"]
+    assert [r for r in deny if r.startswith("Read(")] == [f"Read(/{p}/**)" for p in resolved.read_denied]
     assert f"Edit(/{token}/**)" in deny
     assert "model" not in settings
     assert settings["enabledMcpjsonServers"] == []
@@ -1773,7 +1776,8 @@ def test_the_denied_reads_cover_the_database_and_session_credentials_and_follow_
         assert _covered_by(denied, base / "db" / "late.db-wal")
         assert _covered_by(denied, base / "sessions" / "s1" / "broker-client.json")
         assert _covered_by(denied, base / "operator" / "credential")
-        assert all(Path(d) == base for d in denied)
+        credential_dirs = {str(Path(env["HOME"]).resolve() / rel) for rel in CREDENTIAL_DIRS}
+        assert set(denied) == {str(base), *credential_dirs}
 
 
 def test_user_allowed_domains_the_profile_does_not_name_are_denied_in_the_session(tmp_path):
@@ -2673,6 +2677,95 @@ def test_ritual_reads_deny_the_token_store_the_operator_credential_and_every_oth
     assert f"Read(/{lore}/vaults/bvault/**)" in rules
 
 
+def _two_hub_accounts(tmp_path):
+    """Accounts a and b, each with a hub, a mirror, a group vault and a bound config folder, and a
+    user-settings file for each shaped like a real account's (no '.', system temp, the lore and
+    cache roots, member .git folders; member .git hooks and config denied)."""
+    env = _fence(tmp_path)
+    home = Path(env["HOME"]).resolve()
+    _lore_vault_dirs(env, "avault", "bvault")
+    for name in ("a", "b"):
+        write_hub_config(
+            HubConfig(name=f"Hub {name}", account=name, launch_account=f"~/acct-{name}"),
+            env=env, platform="linux",
+        )
+        hub_home(name, env=env, platform="linux").mkdir(parents=True, exist_ok=True)
+        (Path(env["RANGER_CACHE_DIR"]) / "mirrors" / name).mkdir(parents=True, exist_ok=True)
+        _group_toml(env, f"group-{name}", account=f"~/acct-{name}", vaults=[f"{name}vault"])
+        gits = [home / "code" / f"{name}-{n}" / ".git" for n in ("one", "two")]
+        user = _user_sandbox(
+            allowWrite=[
+                "/tmp", "/private/tmp", env["LORE_STATE_DIR"], env["XDG_CACHE_HOME"], *map(str, gits),
+            ],
+            denyWrite=[str(g / part) for g in gits for part in ("hooks", "config")],
+        )
+        _write_user_settings(env, user, account_dir=home / f"acct-{name}")
+    return env, home
+
+
+def _hub_launched_for(env, home, account):
+    resolved = resolve_profile(HUB_PROFILE, account, env=env, platform="linux")
+    return ClaudeCodeHarness().session_start(
+        resolved, hub_home(account, env=env, platform="linux"), None, interactive=True,
+        account=str(home / f"acct-{account}"), env=env, platform="linux",
+        session_dir=Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1",
+        broker=broker_launch("s1", env=env),
+    )
+
+
+def _account_paths(env, home, name) -> list[Path]:
+    lore = Path(env["LORE_STATE_DIR"]).resolve()
+    return [
+        hub_home(name, env=env, platform="linux"),
+        mirrors_path(name, env=env, platform="linux"),
+        lore / "vaults" / f"{name}vault",
+        home / f"acct-{name}",
+    ]
+
+
+def test_hub_reads_deny_every_other_accounts_paths_and_credential_folders_but_none_of_its_own(tmp_path):
+    env, home = _two_hub_accounts(tmp_path)
+    for mine, theirs in (("a", "b"), ("b", "a")):
+        settings = _settings_of(_hub_launched_for(env, home, mine))
+        denied = settings["sandbox"]["filesystem"]["denyRead"]
+        rules = settings["permissions"]["deny"]
+        for path in _account_paths(env, home, theirs):
+            assert str(path) in denied
+            assert f"Read(/{path}/**)" in rules
+        for path in _account_paths(env, home, mine):
+            assert str(path) not in denied
+            assert f"Read(/{path}/**)" not in rules
+        for rel in CREDENTIAL_DIRS:
+            assert str(home / rel) in denied
+            assert f"Read(/{home / rel}/**)" in rules
+
+
+def test_a_hub_with_no_other_account_denies_no_other_account_path_and_still_launches(tmp_path):
+    env, home = _two_hub_accounts(tmp_path)
+    for path in (Path(env["RANGER_CONFIG_DIR"]) / "hubs" / "b.json",):
+        path.unlink()
+    for group in ("group-b",):
+        (Path(env["CAMP_CONFIG_DIR"]) / "groups" / f"{group}.toml").unlink()
+    denied = _settings_of(_hub_launched_for(env, home, "a"))["sandbox"]["filesystem"]["denyRead"]
+    for path in _account_paths(env, home, "b")[:1] + _account_paths(env, home, "b")[2:]:
+        assert not _covered_by(denied, path)
+    assert str(hub_home("a", env=env, platform="linux")) not in denied
+
+
+def test_hub_writes_deny_another_accounts_vault_and_mirror_though_its_lore_state_is_writable(tmp_path):
+    env, home = _two_hub_accounts(tmp_path)
+    for mine, theirs in (("a", "b"), ("b", "a")):
+        settings = _settings_of(_hub_launched_for(env, home, mine))
+        fs = settings["sandbox"]["filesystem"]
+        lore = str(Path(env["LORE_STATE_DIR"]).resolve())
+        assert lore in fs["allowWrite"]
+        for path in (_account_paths(env, home, theirs)[1], _account_paths(env, home, theirs)[2]):
+            assert str(path) in fs["denyWrite"]
+            assert f"Edit(/{path}/**)" in settings["permissions"]["deny"]
+        for path in (_account_paths(env, home, mine)[1], _account_paths(env, home, mine)[2]):
+            assert str(path) not in fs["denyWrite"]
+
+
 def test_a_vault_one_of_the_accounts_own_groups_binds_is_not_denied_even_when_another_group_binds_it(tmp_path):
     env, ws = _ritual_ready(tmp_path)
     _other_account(env)
@@ -2781,7 +2874,7 @@ def test_a_ritual_whose_launch_account_is_the_default_config_dir_named_explicitl
     assert str(default) not in _settings_of(start)["sandbox"]["filesystem"]["denyRead"]
 
 
-def test_a_hub_on_a_named_account_does_not_deny_the_default_config_dir(tmp_path):
+def test_a_hub_on_a_named_account_denies_the_default_config_dir_and_keeps_its_own_readable(tmp_path):
     env = _fence(tmp_path)
     own = Path(env["HOME"]).resolve() / "acct-a"
     _give_user_a_write_list(env, str(own))
@@ -2789,7 +2882,9 @@ def test_a_hub_on_a_named_account_does_not_deny_the_default_config_dir(tmp_path)
     _give_user_a_write_list(env, str(own))
     start = _start(env, account=str(own))
     default = Path(env["HOME"]).resolve() / ".claude"
-    assert str(default) not in _settings_of(start)["sandbox"]["filesystem"]["denyRead"]
+    denied = _settings_of(start)["sandbox"]["filesystem"]["denyRead"]
+    assert str(default) in denied
+    assert str(own) not in denied
 
 
 # workspace validation

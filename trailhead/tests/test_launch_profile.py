@@ -12,6 +12,7 @@ import pytest
 
 from trailhead.launch_profile import (
     BUILD_PROFILE,
+    CREDENTIAL_DIRS,
     HUB_PROFILE,
     RITUAL_PROFILE,
     InvalidAccountError,
@@ -52,7 +53,22 @@ def test_hub_profile_resolves_every_role_under_the_injected_roots(tmp_path):
 def test_hub_profile_writes_are_an_allow_list_of_roles_and_token_store_is_read_denied(tmp_path):
     r = resolve_profile(HUB_PROFILE, "a", env=_env(tmp_path), platform="linux")
     assert set(r.writable) == {r.paths["hub-home"], r.paths["lore-state"], r.paths["cache"]}
-    assert r.read_denied == (r.paths["token-store"],)
+    home = tmp_path / "home"
+    assert r.read_denied == (r.paths["token-store"], *(home / rel for rel in CREDENTIAL_DIRS))
+
+
+def test_hub_profile_denies_the_other_hubs_home_and_mirror_for_each_account_in_turn(tmp_path):
+    env = _env(tmp_path)
+    for name in ("a", "b"):
+        write_hub_config(HubConfig(name=name, account=name, launch_account=f"~/acct-{name}"), env=env, platform="linux")
+    for mine, theirs in (("a", "b"), ("b", "a")):
+        r = resolve_profile(HUB_PROFILE, mine, env=env, platform="linux")
+        for denied in (r.read_denied, r.write_denied):
+            assert mirrors_path(theirs, env=env, platform="linux") in denied
+            assert mirrors_path(mine, env=env, platform="linux") not in denied
+        assert hub_home(theirs, env=env, platform="linux") in r.read_denied
+        assert hub_home(mine, env=env, platform="linux") not in r.read_denied
+        assert hub_home(theirs, env=env, platform="linux") not in r.write_denied
 
 
 def test_changing_one_override_moves_exactly_the_roles_it_governs(tmp_path):

@@ -484,9 +484,14 @@ def _group_vaults(group: dict, env, platform) -> list[Path]:
 
 
 def _own_launch_account(account: str, env, platform) -> str | None:
-    from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, read_hub_config
+    """The account's launch directory, or ``None`` for the default account and for an account whose
+    hub is not configured (such a launch is refused before it starts)."""
+    from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, HubConfigError, read_hub_config
 
-    launch = read_hub_config(account, env=env, platform=platform).launch_account
+    try:
+        launch = read_hub_config(account, env=env, platform=platform).launch_account
+    except HubConfigError:
+        return None
     return None if launch == DEFAULT_LAUNCH_ACCOUNT else _expand_home(launch, env)
 
 
@@ -680,7 +685,15 @@ HUB_ROLE_INSTRUCTIONS = (
 HUB_PROFILE = LaunchProfile(
     writable_roles=(ROLE_HUB_HOME, ROLE_LORE_STATE, ROLE_CACHE),
     git_guarded_roles=(ROLE_LORE_STATE,),
-    read_denied_roles=(ROLE_TOKEN_STORE,),
+    read_denied_roles=(
+        ROLE_TOKEN_STORE,
+        ROLE_OTHER_HUB_HOMES,
+        ROLE_OTHER_MIRRORS,
+        ROLE_OTHER_VAULTS,
+        ROLE_OTHER_ACCOUNT_CONFIGS,
+        ROLE_CREDENTIAL_DIRS,
+    ),
+    write_denied_roles=(ROLE_OTHER_MIRRORS, ROLE_OTHER_VAULTS),
     network_allowed_hosts=(),
     mcp_servers=(BROKER_SERVER,),
     # The hub drives a spec through the broker's drive tool, which runs the slice loop in its
