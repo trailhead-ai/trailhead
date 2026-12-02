@@ -27,6 +27,7 @@ _spec.loader.exec_module(fw)
 import criterion_gate  # noqa: E402
 
 SECRET = "AKIAABCDEFGHIJKLMNOP"
+RUN = "chk-0a1b2c3d"
 SID = "11111111-2222-3333-4444-555555555555"
 
 
@@ -358,7 +359,40 @@ def test_a_decision_with_no_spec_is_refused_and_nothing_is_captured(capsys, spec
     assert entries(lore) == []
 
 
-@pytest.mark.parametrize("bad", ["not json", "[]", '{"decision": "folded"}', json.dumps(decision(decision="nope"))])
+def _checked(kind="deferred", **check):
+    return json.dumps(decision(decision=kind, check=check))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not json",
+        "[]",
+        '{"decision": "folded"}',
+        json.dumps(decision(decision="nope")),
+        _checked(verdict="nope", run=RUN),
+        _checked(verdict="merge", reason="same ground", run=RUN),
+        _checked(verdict="merge", reason="same ground", merge_into="task/x", run=RUN),
+        _checked(verdict="merge", reason="same ground", merge_into="F1", run=RUN),
+        _checked(unchecked=""),
+        _checked(unchecked="whatever"),
+        _checked(verdict="drop", run=RUN),
+        _checked(verdict="drop", reason="  ", run=RUN),
+        _checked(verdict="drop", reason="two\nlines", run=RUN),
+        _checked(verdict="drop", reason="same ground", run="chk-XYZ"),
+        _checked(verdict="drop", reason="same ground"),
+        _checked(verdict="keep"),
+        _checked(verdict="kept by operator", run=RUN),
+        _checked(verdict="keep", run=RUN, unchecked="no-verdict"),
+        _checked("folded", verdict="keep", run=RUN),
+        _checked("dropped", unchecked="no-verdict"),
+        json.dumps(decision(decision="deferred", check="keep")),
+        json.dumps(decision(decision="deferred", held="yes")),
+        json.dumps(decision(decision="checker-dropped")),
+        _checked("checker-dropped", verdict="keep", run=RUN),
+        _checked("checker-dropped", unchecked="no-verdict"),
+    ],
+)
 def test_malformed_input_is_refused(capsys, bad, tmp_path):
     lore = session_lore(tmp_path)
     code, _, err = run_decide(bad, lore, capsys)
@@ -3934,3 +3968,193 @@ def test_a_failed_run_capture_still_prints_the_verdicts_and_exits_two(capsys, tm
     assert code == 2
     assert "reason-code: capture-failed" in err
     assert [(l["id"], l["kind"]) for l in lines] == [("I1", "keep")]
+
+
+
+# --- the check object ---------------------------------------------------------
+
+import followups as fu  # noqa: E402
+
+CHECKER_REASON = "attacker-free duplicate of the parser work in F1"
+SESSION_REASON = "it is part of this change"
+
+
+def checker_drop(verdict="drop", **over):
+    check = {"verdict": verdict, "reason": CHECKER_REASON, "run": RUN}
+    if verdict == "merge":
+        check["merge_into"] = "F1"
+    check.update(over.pop("check", {}))
+    return decision(decision="checker-dropped", check=check, **over)
+
+
+def deferral_with(check, **over):
+    return decision(decision="deferred", check=check, **over)
+
+
+KEEP = {"verdict": "keep", "run": RUN}
+DROP = {"verdict": "drop", "reason": CHECKER_REASON, "run": RUN}
+UNCHECKED = {"unchecked": "no-verdict"}
+OPERATOR = {"verdict": "kept by operator"}
+CHECK_CASES = [
+    pytest.param(KEEP, [("keep", None)], "check: keep", id="keep"),
+    pytest.param(
+        DROP, [("drop", f"checker {RUN}: {CHECKER_REASON}")], f"check: drop {RUN}: {CHECKER_REASON}", id="drop"
+    ),
+    pytest.param(UNCHECKED, [], "check: unchecked no-verdict", id="unchecked"),
+    pytest.param(OPERATOR, [("kept by operator", None)], "check: kept by operator", id="kept-by-operator"),
+]
+
+
+def _written_entry(lore):
+    return {e.id: e for e in fu.parse_followups(spec_now(lore))}["F2"]
+
+
+@pytest.mark.parametrize("check,verdicts,prefix", CHECK_CASES)
+def test_a_deferral_writes_the_verdict_its_check_names(capsys, tmp_path, check, verdicts, prefix):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(check), lore, capsys)
+    assert code == 0, err
+    entry = _written_entry(lore)
+    assert list(entry.verdicts) == verdicts
+    assert entry.governing_verdict == (verdicts[-1] if verdicts else None)
+    if not verdicts:
+        assert "  - verdict:" not in spec_now(lore)
+
+
+@pytest.mark.parametrize("check,verdicts,prefix", CHECK_CASES)
+def test_a_check_rides_the_why_field_and_the_decision_line_keeps_six_fields(
+    capsys, tmp_path, check, verdicts, prefix
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    doc = deferral_with(dict(check, **({"reason": "same | ground"} if "reason" in check else {})))
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert len(body.split(" | ")) == 6
+    (logged,) = fw.parse_log(log_text(lore))
+    expected = prefix.replace(CHECKER_REASON, "same \\| ground")
+    assert (logged.kind, logged.why) == ("deferred", f"{expected}; {SESSION_REASON}")
+    assert logged.result_status == "written"
+
+
+def test_the_decision_line_with_its_check_is_captured_before_a_write_that_raises(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+
+    def write(d, r, rec):
+        raise RuntimeError("the write blew up")
+
+    handlers = {"deferred": fw.Handler(prepare=lambda d, r: d.parent, write=write)}
+    with pytest.raises(RuntimeError):
+        run_decide(deferral_with(DROP), lore, capsys, handlers=handlers)
+    (body,) = bodies(lore, "found-work")
+    assert f"why: check: drop {RUN}: {CHECKER_REASON}; {SESSION_REASON}" in body
+
+
+def test_a_held_security_deferral_with_a_drop_verdict_never_writes_the_checkers_detail(capsys, tmp_path):
+    lore, _, code, _, err = _defer_security(tmp_path, capsys, doc_over={"check": DROP, "held": True})
+    assert code == 0, err
+    assert list(_new_entry(lore).verdicts) == [("drop", f"checker {RUN}: {fw.SECURITY_REPLACEMENT}")]
+    assert "attacker" not in spec_now(lore) + log_text(lore)
+
+
+@pytest.mark.parametrize("check,verdicts,prefix", CHECK_CASES)
+@pytest.mark.parametrize("kind", ["separate", "brainstorm"])
+def test_a_task_body_records_the_check_as_its_own_line(kind, check, verdicts, prefix):
+    d = fw.build_decision(json.dumps(decision(decision=kind, check=check)))
+    lines = fw._task_body(d, fw._found_work_key(d), kind == "brainstorm").splitlines()
+    assert prefix in lines
+    assert f"why: {SESSION_REASON}" in lines
+
+
+def test_a_checker_drop_captures_one_line_naming_the_run_and_writes_nothing(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    before = spec_now(lore)
+    code, _, err = run_decide(checker_drop(), lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert body.splitlines() == [
+        "found-work: checker-dropped | parent: task/X | record: task/X | finding: Handle the empty case"
+        f" | where: src/a.py | why: nowhere: checker {RUN}: {CHECKER_REASON}",
+        "what: it crashes on empty input",
+    ]
+    assert update_calls(lore) == [] and spec_now(lore) == before
+    assert not any(argv[:2] == ["record", "create"] for argv in argvs(lore))
+
+
+def test_a_checker_drop_is_found_in_the_log_by_its_run_id_and_only_that_runs_drops(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    for title, run in (("First", RUN), ("Second", "chk-ffffffff"), ("Third", RUN)):
+        doc = checker_drop(finding={"title": title}, check={"run": run})
+        assert run_decide(doc, lore, capsys)[0] == 0
+    mine = [b.splitlines()[0] for b in bodies(lore, "found-work") if f"checker {RUN}:" in b]
+    assert [re.search(r"finding: (\w+)", b).group(1) for b in mine] == ["First", "Third"]
+
+
+def test_a_checker_drop_reads_back_through_the_log_parser_with_its_what(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    assert run_decide(checker_drop(), lore, capsys)[0] == 0
+    (logged,) = fw.parse_log(log_text(lore))
+    assert (logged.kind, logged.title, logged.where, logged.what) == (
+        "checker-dropped", "Handle the empty case", "src/a.py", "it crashes on empty input",
+    )
+    assert logged.why == f"nowhere: checker {RUN}: {CHECKER_REASON}"
+    assert logged.result_status == "written"
+
+
+def test_a_checker_merge_names_the_entry_it_was_merged_into_and_leaves_the_spec_alone(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    before = spec_now(lore)
+    code, _, err = run_decide(checker_drop("merge"), lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert f"why: nowhere: checker {RUN}: merged into F1: {CHECKER_REASON}" in body.splitlines()[0]
+    assert update_calls(lore) == [] and spec_now(lore) == before
+
+
+def test_the_same_checker_drop_twice_is_captured_once(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    run_decide(checker_drop(), lore, capsys)
+    code, _, err = run_decide(checker_drop(), lore, capsys)
+    assert code == 0, err
+    assert len(bodies(lore, "found-work")) == 1
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        checker_drop(finding={"security": True, "where": ["src/a.py:3"]}),
+        checker_drop(finding={"security": True}),
+        checker_drop(held=True),
+    ],
+    ids=["security-with-location", "security-without-location", "held"],
+)
+def test_a_checker_drop_of_a_security_or_held_item_needs_the_operator_and_captures_nothing(capsys, tmp_path, doc):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "drop-needs-operator"
+    assert entries(lore) == []
+
+
+def test_a_credential_in_a_checker_drops_title_what_or_reason_is_logged_scrubbed(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = checker_drop(
+        finding={"title": f"key {SECRET}", "what": f"uses {SECRET}"}, check={"reason": f"leaks {SECRET}"}
+    )
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert SECRET not in log_text(lore)
+    first, detail = body.splitlines()
+    assert first.startswith("found-work: checker-dropped | parent: task/X | record: task/X | finding: key ")
+    assert detail.startswith("what: uses ") and detail != "what: uses "
+
+
+def test_report_reads_a_log_with_an_older_decision_line_and_a_checker_drop_without_listing_the_drop(
+    capsys, tmp_path
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    seed(lore, "deferred", "task/X", "Older", "spec/s#F1", result="written")
+    assert run_decide(checker_drop(), lore, capsys)[0] == 0
+    _, out, _ = run_report("task/X", lore, capsys)
+    assert out == "Deferred to spec/s#F1: Older, because because.\n"

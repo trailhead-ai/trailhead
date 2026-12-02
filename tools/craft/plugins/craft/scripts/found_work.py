@@ -16,9 +16,9 @@ Usage:
     {"decision": "folded"|"deferred"|"separate"|"brainstorm"|"dropped",
      "parent": "task/<id>", "spec": "spec/<id>",
      "finding": {"title", "what", "where": [paths], "found", "security": bool, "severity", "category"},
-     "reason": "<why>"}
+     "reason": "<why>", "held": bool, "check": <check>}
 
-Pipeline, in this order, for every decision:
+`decision` may also be `checker-dropped` (see "The check object"). Pipeline, in this order, for every decision:
     validate -> scrub -> neutralize -> idempotency check -> prepare ->
     capture the decision line -> write -> capture the result line
 
@@ -31,6 +31,25 @@ decision line was captured with exit 0 and returns a `WriteResult`. `folded` and
 "Writing paths". The `runner` is
 `runner(argv, stdin=None) -> subprocess.CompletedProcess` running `lore <argv>`;
 tests inject a fake.
+
+The check object (optional in this version; accepted on `deferred`, `separate`, `brainstorm` and `checker-dropped` only,
+refused `malformed-input` anywhere else or when outside this closed vocabulary), exactly one of:
+    {"verdict": "keep", "run": "chk-<8 hex>"}            (`reason` / `merge_into` may be null)
+    {"verdict": "drop", "reason": "<why>", "run": "chk-<8 hex>"}
+    {"verdict": "merge", "reason": "<why>", "merge_into": "F<n>", "run": "chk-<8 hex>"}   (`checker-dropped` only)
+    {"verdict": "kept by operator"}
+    {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`)
+`run` is the `run_id` `verdicts` printed. The check rides the log's `why:` as a prefix, joined to the session's own
+reason by "; " (the six-field line never gains a " | "): `check: keep`, `check: drop <run>: <reason>`,
+`check: unchecked <code>`, `check: kept by operator`. A `deferred` decision writes the matching verdict line on the entry
+it creates (`verdict: keep`, `verdict: drop: checker <run>: <reason>`, `verdict: kept by operator`; none for unchecked);
+`separate` and `brainstorm` put the same prefix in their task body as a `check:` line. `held: true` marks a security,
+urgent or operator-owned item. `checker-dropped` (a `drop` or `merge` check, required) writes nothing: its `why` is
+`nowhere: checker <run>: <reason>` (a merge: `nowhere: checker <run>: merged into F<n>: <reason>`), the document's own
+`reason` is not used, and the candidate holds a second line `what: <what>` so the item can still be written for
+later. It is refused `drop-needs-operator` for a security finding or a `held` item, before anything is captured. A
+security finding's checker reason is replaced like its session reason. `parse_log` reads the kind as a `Logged`
+with `what` set; `report` leaves it out.
 
 `--session` is required on `decide`, `entry` and `reopen-abandoned` and accepted only from the fixed set
 `build|slice|plan`; it names the session making the call, and every line the call logs is captured with
@@ -352,7 +371,9 @@ EXIT_REFUSED = 1
 EXIT_CAPTURE_FAILED = 2
 EXIT_WRITE_FAILED = 3
 
-KNOWN_DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped")
+CHECKER_DROPPED = "checker-dropped"
+KNOWN_DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped", CHECKER_DROPPED)
+CHECKED_DECISIONS = ("deferred", "separate", "brainstorm", CHECKER_DROPPED)
 TRANSITIONS = {
     "fold": "entry-folded",
     "done": "entry-done",
@@ -368,6 +389,7 @@ PHASE_OF = {name: name.capitalize() for name in SESSIONS}
 NO_DECISIONS_LINES = {name: f"The {name} made no decisions about found work." for name in SESSIONS}
 NO_DECISIONS_LINE = NO_DECISIONS_LINES["build"]
 NOWHERE_PREFIX = "nowhere:"
+WHAT_PREFIX = "what: "
 CONFIRMED_NOTE = " (operator confirmed)"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
@@ -397,6 +419,7 @@ _DELIVERS_RE = re.compile(r"^\*\*Delivers:\*\*")
 _SECTION_END_RE = re.compile(r"^(?:\*\*[^*\n]+:\*\*|#{1,6} )")
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 _RESOLVES_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)*Resolves[ \t]+(?P<spec>[^\s#]+)#(?P<entry>[A-Za-z0-9]+)(?::|\s*$)")
+_RUN_RE = re.compile(r"chk-[0-9a-f]{8}")
 _ARG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _NEUTRALIZE_CATEGORIES = {"Cc", "Cf", "Zl", "Zp", "Zs"}
 
@@ -421,6 +444,9 @@ class Decision:
     reason: str
     severity: str | None = None
     category: str | None = None
+    check_text: str | None = None
+    verdict: tuple[str, str | None] | None = None
+    held: bool = False
 
     @property
     def where_text(self) -> str:
@@ -433,6 +459,10 @@ class Decision:
 
     @property
     def why_text(self) -> str:
+        """The log's `why`: the check state (when there is one) as a prefix of the session's reason, joined by "; " so
+        the field never holds the " | " that separates fields."""
+        if self.check_text:
+            return f"{self.check_text}; {self.reason}" if self.reason else self.check_text
         return self.reason or "-"
 
 
@@ -531,6 +561,7 @@ class _Deferral:
                 d.found or "while building " + d.parent,
                 severity=d.severity,
                 category=d.category,
+                verdicts=(d.verdict,) if d.verdict else (),
             )
         except followups.FollowupsError as exc:
             return _failure(record, exc.reason_code)
@@ -564,10 +595,11 @@ def _task_body(d: Decision, key: str, brainstorm: bool) -> str:
         f"what: {d.what or d.title}",
         f"where: {', '.join(f'`{w}`' for w in d.where) or '-'}",
         f"found: {d.found or '-'}",
-        f"why: {d.why_text}",
-        "",
-        f"found-work-key: {key}",
+        f"why: {d.reason or '-'}",
     ]
+    if d.check_text:
+        lines.append(d.check_text)
+    lines += ["", f"found-work-key: {key}"]
     return "\n".join(lines) + "\n"
 
 
@@ -625,6 +657,7 @@ _log_only = Handler(prepare=lambda d, r: d.parent, write=_no_write)
 HANDLERS: dict[str, Handler] = {
     "folded": _log_only,
     "dropped": _log_only,
+    CHECKER_DROPPED: _log_only,
     "deferred": Handler(prepare=_deferral.prepare, write=_deferral.write),
     "separate": Handler(prepare=(_sep := _TaskWriter(False)).prepare, write=_sep.write),
     "brainstorm": Handler(prepare=(_brain := _TaskWriter(True)).prepare, write=_brain.write),
@@ -726,6 +759,88 @@ def _rating_field(finding: dict, name: str, allowed: tuple[str, ...], security: 
     return value
 
 
+@dataclass(frozen=True)
+class _Check:
+    state: str
+    run: str | None = None
+    reason: str = ""
+    merge_into: str | None = None
+    code: str | None = None
+
+
+def _optional_str(raw: dict, name: str) -> str | None:
+    value = raw.get(name)
+    if value is not None and not isinstance(value, str):
+        raise Refusal(f"check.{name} must be a string", "malformed-input")
+    return value
+
+
+def _parse_check(raw, kind: str) -> _Check | None:
+    """The `check` object, shape-checked against its closed vocabulary; None when the document carries none."""
+    if raw is None:
+        if kind == CHECKER_DROPPED:
+            raise Refusal("a checker-dropped decision needs a check", "malformed-input")
+        return None
+    if kind not in CHECKED_DECISIONS:
+        raise Refusal(f"a {kind} decision takes no check", "malformed-input")
+    if not isinstance(raw, dict):
+        raise Refusal("check must be an object", "malformed-input")
+    if "unchecked" in raw:
+        code = raw["unchecked"]
+        if kind == CHECKER_DROPPED or set(raw) != {"unchecked"} or code not in UNCHECKED_CODES:
+            raise Refusal(f"check.unchecked must be one of {', '.join(sorted(UNCHECKED_CODES))}", "malformed-input")
+        return _Check("unchecked", code=code)
+    verdict = raw.get("verdict")
+    allowed = ("drop", "merge") if kind == CHECKER_DROPPED else ("keep", "drop", "kept by operator")
+    if set(raw) - {"verdict", "reason", "merge_into", "run"} or verdict not in allowed:
+        raise Refusal(f"check.verdict must be one of {', '.join(allowed)}", "malformed-input")
+    reason, merge_into, run = (_optional_str(raw, n) for n in ("reason", "merge_into", "run"))
+    if verdict == "kept by operator":
+        if (reason, merge_into, run) != (None, None, None):
+            raise Refusal("a kept-by-operator check carries only its verdict", "malformed-input")
+        return _Check(verdict)
+    if run is None or not _RUN_RE.fullmatch(run):
+        raise Refusal("check.run must be the checker's chk-<8 hex> run id", "malformed-input")
+    if verdict == "keep":
+        if merge_into is not None:
+            raise Refusal("a keep check carries no merge_into", "malformed-input")
+        return _Check(verdict, run)
+    if reason is None or followups.reason_is_blank(reason):
+        raise Refusal(f"a {verdict} check needs a reason", "malformed-input")
+    try:
+        followups.check_reason(reason, "check")
+    except followups.FollowupsError as exc:
+        raise Refusal(str(exc), "malformed-input")
+    if verdict == "drop":
+        if merge_into is not None:
+            raise Refusal("a drop check carries no merge_into", "malformed-input")
+    elif merge_into is None or not _ENTRY_ID_RE.fullmatch(merge_into):
+        raise Refusal("a merge check needs merge_into: an entry id such as F1", "malformed-input")
+    return _Check(verdict, run, reason.strip(), merge_into)
+
+
+def _check_texts(check: _Check | None, kind: str, security: bool) -> tuple[str | None, tuple[str, str | None] | None]:
+    """(the `why` prefix, the verdict line the entry takes) for a validated check. A security finding's checker
+    reason is replaced like the session's own, so no detail reaches a log line or an entry."""
+    if check is None:
+        return None, None
+    if check.state == "unchecked":
+        return f"check: unchecked {check.code}", None
+    if check.state == "kept by operator":
+        return "check: kept by operator", ("kept by operator", None)
+    if check.state == "keep":
+        return "check: keep", ("keep", None)
+    reason = _clean(SECURITY_REPLACEMENT if security else check.reason)
+    named = f"checker {check.run}: " + (f"merged into {check.merge_into}: " if check.state == "merge" else "") + reason
+    try:
+        followups.check_reason(named, "check")
+    except followups.FollowupsError as exc:
+        raise Refusal(str(exc), "malformed-input")
+    if kind == CHECKER_DROPPED:
+        return f"nowhere: {named}", None
+    return f"check: drop {check.run}: {reason}", ("drop", f"checker {check.run}: {reason}")
+
+
 def build_decision(raw: str) -> Decision:
     try:
         doc = json.loads(raw)
@@ -757,6 +872,14 @@ def build_decision(raw: str) -> Decision:
     category = _rating_field(finding, "category", followups.CATEGORIES, security)
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
+    held = doc.get("held", False)
+    if not isinstance(held, bool):
+        raise Refusal("held must be a boolean", "malformed-input")
+    check = _parse_check(doc.get("check"), kind)
+    if kind == CHECKER_DROPPED and (security or held):
+        raise Refusal(
+            "the checker cannot drop a security or held item; the operator decides it", "drop-needs-operator"
+        )
 
     if not spec:
         raise Refusal("a found-work decision needs a spec; only spec-linked builds log found work", "no-spec")
@@ -785,6 +908,7 @@ def build_decision(raw: str) -> Decision:
             "a finding that is not a security finding cannot start with the wording that marks one",
             "reserved-security-prefix",
         )
+    check_text, verdict = _check_texts(check, kind, security)
     return Decision(
         kind=kind,
         parent=parent,
@@ -794,17 +918,23 @@ def build_decision(raw: str) -> Decision:
         where=where,
         found=found,
         security=security,
-        reason=clean(reason),
+        reason="" if kind == CHECKER_DROPPED else clean(reason),
         severity=severity,
         category=category,
+        check_text=check_text,
+        verdict=verdict,
+        held=held,
     )
 
 
 def decision_line(d: Decision, record: str) -> str:
-    return (
+    line = (
         f"found-work: {d.kind} | parent: {d.parent} | record: {record} | finding: {d.title}"
         f" | where: {d.where_text} | why: {d.why_text}"
     )
+    if d.kind == CHECKER_DROPPED:
+        line += f"\n{WHAT_PREFIX}{d.what or '-'}"
+    return line
 
 
 def result_line(d: Decision, record: str, reason_code: str | None) -> str:
@@ -862,6 +992,7 @@ class Logged:
     result_code: str | None = None
     result_line: str | None = None
     phase: str = "Build"
+    what: str = ""
 
 
 def _fields(line: str, prefix: str, keys: list[str]) -> list[str] | None:
@@ -880,10 +1011,12 @@ def parse_log(body: str) -> list[Logged]:
     entries: list[Logged] = []
     kind = None
     phase = "Build"
+    detailed: Logged | None = None
     for raw in body.splitlines():
         header = _ENTRY_HEADER_RE.fullmatch(raw)
         if header:
             kind, phase = header.group(1), header.group(2)
+            detailed = None
             continue
         if not raw.startswith("  "):
             kind = None
@@ -894,6 +1027,9 @@ def parse_log(body: str) -> list[Logged]:
             known = f and f[0] in KNOWN_DECISIONS + ENTRY_KINDS
             if known and _ID_RE.fullmatch(f[1]) and _RECORD_RE.fullmatch(f[2]) and f[3]:
                 entries.append(Logged(f[0], f[1], f[2], f[3], f[4], f[5], phase=phase))
+                detailed = entries[-1] if f[0] == CHECKER_DROPPED else None
+            elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
+                detailed.what = "" if line == WHAT_PREFIX + "-" else line[len(WHAT_PREFIX):]
         elif kind == "found-work-result":
             f = _fields(line, "found-work-result: ", ["parent", "finding", "record", "reason-code"])
             if not (f and f[0] in ("written", "failed") and _ID_RE.fullmatch(f[1])):
@@ -1021,7 +1157,9 @@ def _sentence(e: Logged) -> str:
 def report(parent: str | None, runner, session_id: str | None, session: str = "build") -> str:
     phase = PHASE_OF[session]
     entries = [
-        e for e in _read_log(runner, session_id) if e.phase == phase and (parent is None or e.parent == parent)
+        e
+        for e in _read_log(runner, session_id)
+        if e.phase == phase and e.kind != CHECKER_DROPPED and (parent is None or e.parent == parent)
     ]
     if not entries:
         return NO_DECISIONS_LINES[session]

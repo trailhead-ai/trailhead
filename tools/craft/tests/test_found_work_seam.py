@@ -148,6 +148,23 @@ def test_the_report_reads_back_what_decide_logged(seam):
     assert seam.report("task/none").stdout.strip() == "The build made no decisions about found work."
 
 
+def test_a_checker_drop_lands_as_a_decision_line_with_its_what_in_the_real_log_and_changes_no_record(seam):
+    before = seam.records()
+    doc = decision(
+        decision="checker-dropped",
+        finding={"what": "it crashes on empty input"},
+        check={"verdict": "drop", "reason": "already tracked in F1", "run": "chk-0a1b2c3d"},
+    )
+    r = seam.decide(doc)
+    assert r.returncode == 0, r.stderr
+    (logged,) = fw.parse_log(seam.session_text())
+    assert (logged.kind, logged.what) == ("checker-dropped", "it crashes on empty input")
+    assert logged.why == "nowhere: checker chk-0a1b2c3d: already tracked in F1"
+    assert logged.result_status == "written"
+    assert seam.records() == before
+    assert seam.report("task/X").stdout.strip() == "The build made no decisions about found work."
+
+
 def test_the_same_decision_twice_leaves_one_pair_of_lines(seam):
     first = seam.decide(decision())
     second = seam.decide(decision())
