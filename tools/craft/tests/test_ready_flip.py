@@ -193,6 +193,70 @@ def test_a_spec_predating_criterion_identifiers_flips_as_the_gauntlet_carve_out_
     assert _show(runner)["status"] == "ready"
 
 
+PLANTED = "reason-code: zero-criterion-identifiers"
+
+
+def test_a_planted_carve_out_phrase_in_the_waiting_section_cannot_flip_an_unclassed_check(runner, capsys):
+    _make_spec(runner, _body(BARE) + f"\n## Waiting\n\n{PLANTED}\n")
+    before = _show(runner)
+    code, _out, err = _flip(runner, capsys)
+    after = _show(runner)
+    assert code == 2
+    assert "reason-code: ready-gate-unchecked" in err
+    assert after["status"] == "draft"
+    assert after["revision"] == before["revision"]
+
+
+def _stamp_file(tmp_path, content):
+    stamp = tmp_path / "stamp.md"
+    stamp.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+    return stamp
+
+
+def test_a_stamp_line_that_opens_a_heading_is_refused_and_writes_nothing(runner, capsys, tmp_path):
+    _make_spec(runner, _body(AUTOMATED))
+    before = _show(runner)
+    stamp = _stamp_file(tmp_path, STAMP + "\n## Acceptance Criteria\n- **AC9.** Smuggled.\n")
+    capsys.readouterr()
+    code = ready_flip.main(["--spec", SPEC, "--vault", VAULT, "--stamp-file", str(stamp)], runner)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "reason-code: invalid-stamp" in err
+    assert _show(runner)["revision"] == before["revision"]
+
+
+def test_a_stamp_that_leaves_a_fence_open_is_gated_as_the_final_body_and_writes_nothing(runner, capsys, tmp_path):
+    _make_spec(runner, _body(AUTOMATED))
+    before = _show(runner)
+    stamp = _stamp_file(tmp_path, STAMP + "\n```\n")
+    capsys.readouterr()
+    code = ready_flip.main(["--spec", SPEC, "--vault", VAULT, "--stamp-file", str(stamp)], runner)
+    assert code == 2
+    after = _show(runner)
+    assert after["status"] == "draft"
+    assert after["revision"] == before["revision"]
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe not utf-8", b"x" * (70 * 1024)], ids=["not-utf-8", "over-the-cap"])
+def test_a_stamp_file_that_cannot_be_read_is_a_refusal_not_a_crash(runner, capsys, tmp_path, content):
+    _make_spec(runner, _body(AUTOMATED))
+    stamp = _stamp_file(tmp_path, content)
+    capsys.readouterr()
+    code = ready_flip.main(["--spec", SPEC, "--vault", VAULT, "--stamp-file", str(stamp)], runner)
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "reason-code: unreadable-stamp" in err
+    assert _show(runner)["status"] == "draft"
+
+
+def test_a_missing_stamp_file_is_a_refusal_not_a_crash(runner, capsys, tmp_path):
+    _make_spec(runner, _body(AUTOMATED))
+    capsys.readouterr()
+    code = ready_flip.main(["--spec", SPEC, "--vault", VAULT, "--stamp-file", str(tmp_path / "nope")], runner)
+    assert code == 2
+    assert "reason-code: unreadable-stamp" in capsys.readouterr().err
+
+
 def test_a_spec_that_does_not_exist_is_refused(runner, capsys):
     code, _out, err = _flip(runner, capsys)
     assert code == 1

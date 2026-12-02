@@ -11,13 +11,16 @@ run `criterion_gate.py --ready` makes, gap-task reads included). Only a pass wri
 overwritten and the body is never rewritten. A write that does not take is decided by re-reading:
 a spec that is now `ready` landed; a changed revision is `stale-spec`; otherwise `spec-write-failed`.
 
-With `--stamp-file`, the file's lines (the review provenance stamp) are appended to the spec's
-`## Gauntlet` section in the same `--base` write as the status, so only a pass leaves a stamp; a refusal
-leaves the spec exactly as it was.
+With `--stamp-file` (UTF-8, at most 64 KiB; a line starting with `#` is `invalid-stamp`, exit 1, and an
+unreadable file is `unreadable-stamp`, exit 2), the file's lines (the review provenance stamp) are
+appended to the spec's `## Gauntlet` section in the same `--base` write as the status, and the ready
+gate runs over that final stamped body, so only a pass leaves a stamp; a refusal leaves the spec
+exactly as it was.
 
 A refusal prints the gate's own `ready-refusal: ACn: [code] message` lines (and its `reason:`
 lines) on stderr, one per held criterion, and writes nothing. A spec with no `**ACn.**`
-identifiers is the gauntlet's legacy carve-out and flips without a class check.
+identifiers is the gauntlet's legacy carve-out and flips without a class check; the carve-out is
+decided from the reason code `criterion_gate.certify_outcome` returns, never from printed text.
 
 Exit codes: 0 flipped; 1 refused (`ready-gate-refused`, `spec-not-draft`, `spec-not-found`);
 2 could not complete (the gate could not check, e.g. an unreadable gap task; `ready-gate-unchecked`,
@@ -42,19 +45,34 @@ import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "ready-flip"
-_LEGACY_CARVE_OUT = f"reason-code: {criterion_gate._ZERO_CRITERIA_REASON_CODE}"
+MAX_STAMP_BYTES = 64 * 1024
 
 
-def _run_gate(body: str, runner) -> tuple[int, str]:
+def _run_gate(body: str, runner) -> tuple[int, str | None, str]:
+    """The gate's exit code, its structured reason code (only the no-identifiers carve-out has
+    one), and its stderr for display; the carve-out is never read from the text."""
     err = io.StringIO()
     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-        code = criterion_gate.certify(True, body.encode("utf-8"), runner)
-    return code, err.getvalue()
+        code, reason = criterion_gate.certify_outcome(True, body.encode("utf-8"), runner)
+    return code, reason, err.getvalue()
+
+
+def _read_stamp(stamp_file: str) -> list[str]:
+    try:
+        with open(stamp_file, "rb") as f:
+            raw = f.read(MAX_STAMP_BYTES + 1)
+        if len(raw) > MAX_STAMP_BYTES:
+            raise ValueError("over the size cap")
+        lines = raw.decode("utf-8").rstrip("\n").split("\n")
+    except (OSError, ValueError) as e:
+        raise Refusal(f"--stamp-file could not be read: {type(e).__name__}", "unreadable-stamp", 2)
+    if any(line.lstrip().startswith("#") for line in lines):
+        raise Refusal("--stamp-file has a line that starts with '#', which would open a heading", "invalid-stamp", 1)
+    return lines
 
 
 def _stamped_body(body: str, stamp_file: str) -> str:
-    stamp = Path(stamp_file).read_text(encoding="utf-8").rstrip("\n").split("\n")
-    return sw.append_to_section(body, "## Gauntlet", "duplicate-gauntlet-heading", stamp)
+    return sw.append_to_section(body, "## Gauntlet", "duplicate-gauntlet-heading", _read_stamp(stamp_file))
 
 
 def _flip(args, runner) -> None:
@@ -63,13 +81,14 @@ def _flip(args, runner) -> None:
     sidecar, body, revision, _ = sw.read_record(runner, args.vault, spec_id, "spec-not-found")
     if sidecar.get("status") != "draft":
         raise Refusal(f"{spec_id} is not a draft, so it has already advanced", "spec-not-draft", 1)
-    code, stderr = _run_gate(body, runner)
-    if code != 0 and not (code == 2 and _LEGACY_CARVE_OUT in stderr):
+    final = _stamped_body(body, args.stamp_file) if args.stamp_file else body
+    code, reason, stderr = _run_gate(final, runner)
+    if code != 0 and not (code == 2 and reason == criterion_gate._ZERO_CRITERIA_REASON_CODE):
         sys.stderr.write(stderr)
         if code == 1:
             raise Refusal(f"{spec_id} stays a draft: the ready gate refused it", "ready-gate-refused", 1)
         raise Refusal(f"{spec_id} stays a draft: the ready gate could not check it", "ready-gate-unchecked", 2)
-    stdin = _stamped_body(body, args.stamp_file) if args.stamp_file else ""
+    stdin = final if args.stamp_file else ""
     done = sw.write_record(runner, [*sw.update_argv(spec_id, args.vault, revision), "--status", "ready"], stdin)
     if done is not None and done.returncode == 0:
         return

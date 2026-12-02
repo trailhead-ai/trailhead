@@ -667,28 +667,30 @@ def main(argv: list[str], runner=None) -> int:
     return certify(READY_FLAG in argv, sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1), runner)
 
 
-def certify(ready: bool, raw: bytes, runner=None) -> int:
+def certify_outcome(ready: bool, raw: bytes, runner=None) -> tuple[int, str | None]:
     """The gate's whole run over `raw`, the spec body as read from stdin (at most one byte
     over the cap, so an oversized body is still refused): prints to stdout and stderr and
-    returns the exit code. `ready_flip.py` calls it in-process with its own lore runner."""
+    returns the exit code and, for the one refusal a caller may decide on, its reason code: only a spec
+    with no `**ACn.**` identifiers returns `_ZERO_CRITERIA_REASON_CODE`, every other outcome None.
+    `ready_flip.py` calls it in-process with its own lore runner and never reads the printed text."""
     if len(raw) > _MAX_STDIN_BYTES:
         _err(
             f"reason: spec body on stdin exceeds the {_MAX_STDIN_BYTES}-byte "
             "cap — refusing rather than certifying a truncated document"
         )
         _err(f"reason-code: {_STDIN_TOO_LARGE_REASON_CODE}")
-        return 2
+        return 2, None
 
     try:
         spec_body = raw.decode("utf-8")
     except UnicodeDecodeError as e:
         _err(f"reason: spec body on stdin is not valid UTF-8: {e}")
         _err(f"reason-code: {_NON_UTF8_STDIN_REASON_CODE}")
-        return 2
+        return 2, None
     if not spec_body.strip():
         _err("reason: spec body on stdin is empty")
         _err(f"reason-code: {_EMPTY_STDIN_REASON_CODE}")
-        return 2
+        return 2, None
 
     lines = covers_gate._COMMONMARK_LINE_RE.split(spec_body)
     if _ends_inside_masked_region(lines):
@@ -698,17 +700,17 @@ def certify(ready: bool, raw: bytes, runner=None) -> int:
             "criterion might carry"
         )
         _err(f"reason-code: {_UNTERMINATED_MASKED_REGION_REASON_CODE}")
-        return 2
+        return 2, None
 
     try:
         entries = covers_gate.parse_criteria_with_text(spec_body)
     except covers_gate.DuplicateHeadingError as e:
         _err(f"reason: {e}")
         _err(f"reason-code: {e.reason_code}")
-        return 2
+        return 2, None
     except ValueError as e:
         _err(f"reason: {e}")
-        return 2
+        return 2, None
 
     identified = [identifier for identifier, _text in entries if identifier is not None]
     if not identified:
@@ -718,7 +720,7 @@ def certify(ready: bool, raw: bytes, runner=None) -> int:
             "carries"
         )
         _err(f"reason-code: {_ZERO_CRITERIA_REASON_CODE}")
-        return 2
+        return 2, _ZERO_CRITERIA_REASON_CODE
 
     ready_result: ReadyResult | None = None
     if ready:
@@ -727,11 +729,11 @@ def certify(ready: bool, raw: bytes, runner=None) -> int:
         except waiting.WaitingParseError as e:
             _err(f"reason: {_clean(str(e), 200)}")
             _err(f"reason-code: {READY_WAITING_UNREADABLE}")
-            return 2
+            return 2, None
         except covers_gate.DuplicateHeadingError as e:
             _err(f"reason: {e}")
             _err(f"reason-code: {READY_DUPLICATE_APPROVALS_HEADING}")
-            return 2
+            return 2, None
 
     gap_unreadable = False
     if ready_result is not None and ready_result.stopgaps:
@@ -783,14 +785,14 @@ def certify(ready: bool, raw: bytes, runner=None) -> int:
             _err(f"ready-refusal: {_scrub_credential_shaped(_neutralize_control_chars(line))}")
 
     if gap_unreadable:
-        return 2
+        return 2, None
     if violations or (ready_result is not None and ready_result.refusals):
-        return 1
+        return 1, None
 
     if ready_result is None:
         for identifier, method in certified:
             print(f"{identifier}: {method}")
-        return 0
+        return 0, None
 
     classes = dict(ready_result.classes)
     links = {i: f"{v}/task/{n}" for i, v, n in ready_result.stopgaps}
@@ -799,7 +801,12 @@ def certify(ready: bool, raw: bytes, runner=None) -> int:
         if klass == "stopgap":
             klass = f"stopgap {links[identifier]}"
         print(f"{identifier}: {method} [{klass}]")
-    return 0
+    return 0, None
+
+
+def certify(ready: bool, raw: bytes, runner=None) -> int:
+    """`certify_outcome`'s exit code alone."""
+    return certify_outcome(ready, raw, runner)[0]
 
 
 if __name__ == "__main__":
