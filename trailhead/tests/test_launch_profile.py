@@ -229,8 +229,20 @@ def test_build_profile_writes_the_member_gitdir_and_the_common_objects_refs_logs
     )
     assert {
         common / "config", common / "hooks", common / "info",
-        gitdir / "commondir", gitdir / "gitdir", gitdir / "config.worktree",
+        gitdir / "commondir", gitdir / "gitdir", gitdir / "config.worktree", gitdir / "modules",
     } <= set(build.write_denied)
+
+
+def test_build_profile_writes_exactly_portages_holds_directory_of_portages_state_and_ritual_writes_none(
+    tmp_path, hermetic_git_env
+):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    portage_state = tmp_path / "xdg/state/portage"
+    holds = portage_state / "holds"
+    build = _resolved_in(BUILD_PROFILE, tmp_path, workspace)
+    assert holds in build.writable
+    assert portage_state not in build.writable and holds not in build.write_denied
+    assert holds not in _resolved_in(RITUAL_PROFILE, tmp_path, workspace).writable
 
 
 def test_ritual_profile_grants_no_write_under_the_common_git_directory(tmp_path, hermetic_git_env):

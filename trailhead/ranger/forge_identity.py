@@ -135,6 +135,11 @@ def read_forge_identity(
         raise ForgeIdentityError(
             f"{path}: malformed forge identity; run {set_command(account)} again with the token on stdin"
         )
+    if not _LOGIN_RE.fullmatch(data["login"]) or not _TOKEN_RE.fullmatch(data["token"]):
+        raise ForgeIdentityError(
+            f"{path}: the stored identity holds a login or token a forge would not issue; "
+            f"run {set_command(account)} again with the token on stdin"
+        )
     return ForgeIdentity(login=data["login"], token=data["token"])
 
 

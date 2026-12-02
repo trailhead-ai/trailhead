@@ -38,6 +38,7 @@ from trailhead.launch_profile import (
     resolve_profile,
     workspace_containing,
 )
+from trailhead.paths import state_dir
 from trailhead.ranger import outpost_client
 from trailhead.ranger.config import HubConfig, write_hub_config
 from trailhead.ranger.forge_identity import write_forge_identity
@@ -3560,6 +3561,10 @@ def _git(cwd: Path, *args: str, env: dict[str, str]) -> None:
     subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
 
 
+def _portage_holds(env) -> Path:
+    return Path(os.path.realpath(state_dir("portage", env=env, platform="linux"))) / "holds"
+
+
 def _build_ready(tmp_path, hermetic_git_env, *, identity=True):
     """A fenced env, a camp workspace holding a real linked worktree of a source repository, and a
     user whose settings allow what a build session writes and reaches."""
@@ -3579,7 +3584,7 @@ def _build_ready(tmp_path, hermetic_git_env, *, identity=True):
     write = [".", *(str(common / n) for n in ("objects", "refs", "logs", "worktrees/source"))]
     _, lore, cache = _ritual_roots(env, ws)
     data = _user_sandbox(
-        allowWrite=[*write, cache, lore], allowedDomains=["api.anthropic.com", *GITHUB_HOSTS]
+        allowWrite=[*write, cache, lore, str(_portage_holds(env))], allowedDomains=["api.anthropic.com", *GITHUB_HOSTS]
     )
     _write_user_settings(env, data)
     if identity:
@@ -3617,11 +3622,22 @@ def test_a_build_launch_writes_the_member_gitdir_and_common_objects_refs_logs_an
     assert {str(gitdir), str(common / "objects"), str(common / "refs"), str(common / "logs")} <= set(fs["allowWrite"])
     assert not {str(common), str(common / "worktrees")} & set(fs["allowWrite"])
     admin = {str(common / n) for n in ("config", "hooks", "info")} | {
-        str(gitdir / n) for n in ("commondir", "gitdir", "config.worktree")
+        str(gitdir / n) for n in ("commondir", "gitdir", "config.worktree", "modules")
     }
     assert admin <= set(fs["denyWrite"])
     ritual = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
     assert str(gitdir) not in ritual["allowWrite"] and str(common / "objects") not in ritual["allowWrite"]
+
+
+def test_a_build_launch_can_write_portages_holds_directory_and_a_ritual_launch_cannot(
+    tmp_path, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    holds = str(_portage_holds(env))
+    build = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    assert holds in build["allowWrite"] and holds not in build["denyWrite"]
+    ritual = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
+    assert holds not in ritual["allowWrite"]
 
 
 def test_a_build_session_may_read_its_own_session_directory_and_a_ritual_may_not(tmp_path, hermetic_git_env):

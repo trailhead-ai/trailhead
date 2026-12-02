@@ -55,11 +55,14 @@ common directory's ``objects``, ``refs`` and ``logs``: enough to stage, commit, 
 push a named branch, and no more (``git push -u``, ``gc`` and deleting a packed branch need the common
 directory's config or packed-refs and are refused). As write-denied it contributes the common directory's
 ``config``, ``hooks`` and ``info`` and the worktree git directory's ``commondir``, ``gitdir`` and
-``config.worktree``: a planted config, hook or repointed ``commondir`` would later run unsandboxed in whatever
+``config.worktree`` and ``modules`` (the submodule git directories, each with its own config and hooks): a planted config, hook or repointed ``commondir`` would later run unsandboxed in whatever
 tool next touches the repository. A member created after launch, or whose ``.git`` is a directory (already
 inside the workspace and write-denied by ``workspace-guards``), is not named. These roles lie outside camp's
 state folder, so ``session_write_roots`` does not list them: they sit under a source repository's ``.git``,
 which never holds a helper's code.
+
+``portage-holds`` is portage's holds directory alone (``state_dir("portage")/holds``), writable by the build role so the
+unattended pull-request step can place its merge hold before pushing; the rest of portage's state stays closed.
 
 ``session_dir_readable`` lets the session read its own session directory although Outpost's whole state directory
 is read-denied: the build role's gh config lives there.
@@ -99,6 +102,7 @@ ROLE_CAMP_LOCKS = "camp-locks"
 ROLE_INJECT_QUEUES = "inject-queues"
 ROLE_MEMBER_GIT_WRITES = "member-git-writes"
 ROLE_MEMBER_GIT_ADMIN = "member-git-admin"
+ROLE_PORTAGE_HOLDS = "portage-holds"
 _WORKSPACE_DERIVED_ROLES = (ROLE_CAMP_LOCKS, ROLE_INJECT_QUEUES)
 
 #: Credential stores under the account's home that a session may neither read nor send to an
@@ -552,7 +556,7 @@ def _member_git_admin(workspace: Path) -> tuple[Path, ...]:
     paths = []
     for git_dir, common in _member_worktrees(workspace):
         paths += [*(common / name for name in ("config", "hooks", "info"))]
-        paths += [git_dir / name for name in ("commondir", "gitdir", "config.worktree")]
+        paths += [git_dir / name for name in ("commondir", "gitdir", "config.worktree", "modules")]
     return tuple(dict.fromkeys(paths))
 
 
@@ -581,6 +585,7 @@ _ROLE_RESOLVERS = {
     ROLE_LORE_STATE: lambda a, e, p: state_dir("lore", env=e, platform=p),
     ROLE_CACHE: lambda a, e, p: cache_home(env=e, platform=p),
     ROLE_TOKEN_STORE: lambda a, e, p: outpost_state(env=e, platform=p),
+    ROLE_PORTAGE_HOLDS: lambda a, e, p: state_dir("portage", env=e, platform=p) / "holds",
 }
 
 
@@ -714,7 +719,7 @@ RITUAL_PROFILE = LaunchProfile(
 
 BUILD_PROFILE = replace(
     RITUAL_PROFILE,
-    writable_roles=(*RITUAL_PROFILE.writable_roles, ROLE_MEMBER_GIT_WRITES),
+    writable_roles=(*RITUAL_PROFILE.writable_roles, ROLE_MEMBER_GIT_WRITES, ROLE_PORTAGE_HOLDS),
     write_denied_roles=(*RITUAL_PROFILE.write_denied_roles, ROLE_MEMBER_GIT_ADMIN),
     network_allowed_hosts=GITHUB_HOSTS,
     session_dir_readable=True,

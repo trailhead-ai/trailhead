@@ -399,6 +399,24 @@ def test_reading_an_account_with_no_identity_names_the_command_that_fixes_it(tmp
         read_forge_identity("a", env=_env(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"login": "acme-bot", "token": 'abc"\n    git_protocol: ssh'},
+        {"login": 'bot"\nevil: 1', "token": "token_ok_1"},
+        {"login": "acme-bot", "token": "has space"},
+    ],
+    ids=["token-injects-a-key", "login-injects-a-key", "token-with-a-space"],
+)
+def test_reading_a_hand_edited_identity_a_forge_would_not_issue_refuses_naming_the_fix(tmp_path, stored):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    identity_path("a", env=env).write_text(json.dumps(stored))
+    with pytest.raises(ForgeIdentityError, match=r"ranger forge-identity set --account a --login") as exc:
+        read_forge_identity("a", env=env)
+    assert stored["token"] not in str(exc.value)
+
+
 def test_reading_a_malformed_identity_file_is_a_named_error_that_does_not_echo_its_content(tmp_path):
     env = _env(tmp_path)
     assert _set_identity(env) == 0
