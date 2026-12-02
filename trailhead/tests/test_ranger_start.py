@@ -277,6 +277,8 @@ def test_start_goes_over_outposts_socket_with_the_bearer_and_nothing_goes_to_tcp
             pass
 
         def do_POST(self):
+            # Drain the request body: closing with it unread resets the connection and the client loses the reply.
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             seen.append((self.path, self.headers.get("Authorization")))
             self.send_response(200)
             self.send_header("Content-Length", "2")
