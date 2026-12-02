@@ -484,14 +484,14 @@ def _group_vaults(group: dict, env, platform) -> list[Path]:
 
 
 def _own_launch_account(account: str, env, platform) -> str | None:
-    """The account's launch directory, or ``None`` for the default account and for an account whose
-    hub is not configured (such a launch is refused before it starts)."""
-    from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, HubConfigError, read_hub_config
+    """The account's launch directory, or ``None`` for the default account and for an account with
+    no hub config file (such a launch is refused before it starts). A config that exists but is
+    unreadable or malformed raises, so it never resolves as the default account."""
+    from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, read_hub_config
 
-    try:
-        launch = read_hub_config(account, env=env, platform=platform).launch_account
-    except HubConfigError:
+    if not os.path.lexists(hub_config_path(account, env=env, platform=platform)):
         return None
+    launch = read_hub_config(account, env=env, platform=platform).launch_account
     return None if launch == DEFAULT_LAUNCH_ACCOUNT else _expand_home(launch, env)
 
 

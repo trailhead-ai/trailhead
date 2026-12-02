@@ -42,7 +42,7 @@ from trailhead.launch_profile import (
 )
 from trailhead.paths import state_dir
 from trailhead.ranger import outpost_client
-from trailhead.ranger.config import HubConfig, write_hub_config
+from trailhead.ranger.config import HubConfig, HubConfigError, write_hub_config
 from trailhead.ranger.forge_identity import write_forge_identity
 from trailhead.tests.test_ranger_start import OUTPOST_REFUSAL_BODIES, _Stub
 
@@ -2747,9 +2747,27 @@ def test_a_hub_with_no_other_account_denies_no_other_account_path_and_still_laun
     for group in ("group-b",):
         (Path(env["CAMP_CONFIG_DIR"]) / "groups" / f"{group}.toml").unlink()
     denied = _settings_of(_hub_launched_for(env, home, "a"))["sandbox"]["filesystem"]["denyRead"]
-    for path in _account_paths(env, home, "b")[:1] + _account_paths(env, home, "b")[2:]:
+    for path in _account_paths(env, home, "b"):
         assert not _covered_by(denied, path)
     assert str(hub_home("a", env=env, platform="linux")) not in denied
+
+
+def _corrupt_hub_config(env, account, how):
+    path = Path(env["RANGER_CONFIG_DIR"]) / "hubs" / f"{account}.json"
+    path.unlink()
+    if how == "malformed":
+        path.write_text("{not json")
+    else:
+        path.mkdir()
+    return path
+
+
+@pytest.mark.parametrize("how", ["malformed", "unreadable"])
+def test_a_hub_whose_own_config_is_malformed_or_unreadable_is_refused_naming_the_file(tmp_path, how):
+    env, home = _two_hub_accounts(tmp_path)
+    path = _corrupt_hub_config(env, "a", how)
+    with pytest.raises(HubConfigError, match=re.escape(str(path))):
+        _hub_launched_for(env, home, "a")
 
 
 def test_hub_writes_deny_another_accounts_vault_and_mirror_though_its_lore_state_is_writable(tmp_path):
