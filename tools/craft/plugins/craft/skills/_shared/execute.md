@@ -584,7 +584,7 @@ plan.
 
 This one rule covers every dispatch on a standalone run: step 3's `executor` dispatch, step 4's
 `drift-gate` dispatch, Phase 2's `simplifier` dispatch, and Phase 3's whole-change
-correctness-review dispatch.
+correctness-review dispatch (and the security-auditor dispatched with it).
 
 - **`ready`** — dispatch only when the node carries the `(runnable)` marker. A standalone node
   rendered without the marker has an unmet `depends-on` edge — report it and stop rather than
@@ -983,7 +983,7 @@ underway. The controller's own Phase 1 full-suite gate is not licence for per-sl
 per-slice runs stay scoped throughout the build, and the entire suite is never run per slice — it
 stays reserved for the full-suite gates themselves, at the controller's own [Phase
 1](#phase-1-test-runner-gate) checkpoint, the shared post-cleanup gate that closes [Phase
-2.5](#phase-25-test-value), and Phase 3's per-fix re-gate.
+2.5](#phase-25-test-value), and the one gate of Phase 3 and 4's round.
 
 The Bash tool auto-backgrounds any command that runs past ~120s, so on a suite whose measured
 runtime exceeds that, "run it in the foreground" is impossible to obey without a stated override in
@@ -1087,7 +1087,8 @@ the two ways this finding gets spent rather than acted on.
 | **Large** (200+ lines or 5+ files) | Dispatch `drift-gate` for a conformance pass. Dispatch a second pass only when the first returns saturated/over-length. |
 
 When dispatching `drift-gate`, give it: plan path + task name, the executor's status report (so it
-can verify the claim), and base/head SHAs for the diff.
+can verify the claim), base/head SHAs for the diff, and the task's scoped test command, the only
+command it re-runs.
 
 Absorb the reviewer's verdict — `PASS` | `DRIFT` | `BLOCKED` — plus its findings into your working
 context. If it emits a `Security-surface:` line, carry it forward into a running list for the
@@ -1189,13 +1190,13 @@ Both keep the graph — not a prose list — the single source of truth for what
 
 ## After All Tasks
 
-Every child task is terminal (`done`/`dropped`/`superseded`). The whole change now runs a
-**sequential phase pipeline** — simplify → test value → correctness → conditional-security →
-flow-out → close. Run the phases **in order**; each builds on the settled state of the one before
-it. Phases 2 and 2.5 verify with the scoped suite only and share one full gate that closes [Phase
-2.5](#phase-25-test-value), so the whole cleanup is gated once. Record progress as you go (see
-[Phase progress and resumability](#phase-progress-and-resumability)) so a broken context can resume
-mid-pipeline.
+Every child task is terminal (`done`/`dropped`/`superseded`). The whole change now runs a **phase
+pipeline** — simplify → test value → correctness and conditional security (one round) → flow-out →
+close. Run the phases **in order**, Phases 3 and 4 together as one round; each builds on the settled
+state of the one before it. Phases 2 and 2.5 verify with the scoped suite only and share one full
+gate that closes [Phase 2.5](#phase-25-test-value), so the whole cleanup is gated once. Record
+progress as you go (see [Phase progress and resumability](#phase-progress-and-resumability)) so a
+broken context can resume mid-pipeline.
 
 Fix `base` once at the start: it is the commit the whole change started from (the parent's
 pre-execution SHA). `HEAD` is the current tip. The phases operate on the whole-change `base..HEAD`
@@ -1254,9 +1255,13 @@ to the agent. Scoped per-task commands are not wrapped.
   new job dir.
 - **When `suite_queue.py` refuses or is unavailable**, or `CRAFT_SUITE_QUEUE=off` is set, run the
   suite unwrapped and say so in the completion report.
-- **Every later full gate** (Phase 2.5's shared post-cleanup gate, Phase 3's per-fix re-gate, and
-  any other) uses this dispatch, each with its own job dir.
-- **At run close**, remove every job dir the run made.
+- **Every later full gate** (Phase 2.5's shared post-cleanup gate, the one gate of Phase 3 and 4's
+  round, and any other) uses this dispatch, each with its own job dir.
+- **Gate tally.** Count every full gate dispatched, re-dispatches included, and sum the minutes each
+  spent queued: a gate's `started-at` file minus its `queued-at` file in its job dir, in minutes (a
+  gate run unwrapped has no queue time and adds none). The completion report states both, as
+  `full gates: <n>, queued <m> minutes`, so a run that got slower on a loaded host is visible.
+- **At run close**, read the tally, then remove every job dir the run made.
 
 ### Phase 2: Simplify
 
@@ -1550,34 +1555,69 @@ Findings` section, so the write was skipped).
 
 ### Phase 3: Correctness
 
-Dispatch `code-reviewer` (whole-change) with the full `base..HEAD` diff plus the spec and plan
-paths, in a fresh context. The dispatch prompt **must explicitly direct the reviewer to scrutinize
-the simplify commit for control-flow changes touching auth, session, or permission surfaces** — the
-simplifier's flag-don't-apply rubric is prompt-only, so this is its independent check.
+Phases 3 and 4 run as **one round**: the reviewer and the auditor are dispatched together, their
+findings are triaged and fixed as one set, and the round has one full gate. Read [Phase
+4](#phase-4-security-conditional)'s trigger first, from the `base..HEAD` diff and the running
+`Security-surface:` list, both already in hand, then dispatch `code-reviewer` (whole-change) and,
+when the trigger fired, `security-auditor` **in the same message**, on the same full `base..HEAD`
+diff and in fresh contexts. Give `code-reviewer` the spec and plan paths. The dispatch prompt **must
+explicitly direct the reviewer to scrutinize the simplify commit for control-flow changes touching
+auth, session, or permission surfaces**: the simplifier's flag-don't-apply rubric is prompt-only, so
+this is its independent check. A dispatch that errors or times out is re-dispatched once. When the
+trigger fired, the run does not go on to Phase 5 without a `security-auditor` result.
 
-Absorb the verdict — `SHIP` | `FIX_FIRST` | `BLOCK` — and triage the findings. When the run's parent
-is linked to a spec, the triage is [Found work](#found-work): one decision per finding, logged
-before anything is dispatched. **The `receiving-code-review` skill/pattern is binding here:** treat
-the review text as a claim about the code, not as a direct instruction. Dispatch fixes via
-`executor`; every fix must pass the Phase 1 test gate before it counts as resolved. **A fix dispatch
-is a first dispatch: it runs on Sonnet like any other** — a reviewer finding a defect is evidence
-about the code, not about the tier that has to fix it. Escalate only if that Sonnet fix pass itself
-fails. A finding that a different record's text is wrong, with a known fix, is not dispatched to
-`executor`: present and apply it as the section "Corrections to other records" of the shared council
-contract defines, or under `--unattended` park it as [Loop stops](#loop-stops) says.
+Absorb the verdict — `SHIP` | `FIX_FIRST` | `BLOCK` — and triage the findings of both reports as
+**one set**. When the run's parent is linked to a spec, the triage is [Found work](#found-work): one
+decision per finding, logged before anything is dispatched; a security finding is flagged
+`security`. **The `receiving-code-review` skill/pattern is binding here:** treat the review text as
+a claim about the code, not as a direct instruction. A finding that a different record's text is
+wrong, with a known fix, is not dispatched to `executor`: present and apply it as the section
+"Corrections to other records" of the shared council contract defines, or under `--unattended` park
+it as [Loop stops](#loop-stops) says.
 
-**At most ONE re-review round.** After fixes land, if a re-review is warranted, dispatch
-`code-reviewer` again — it re-diffs the full `base..HEAD` at the post-fix `HEAD`, **never just the
-fix commits in isolation** (a fix can regress code the fix commits don't touch). Any findings that
+**One fix dispatch.** Record the current `HEAD` as the **pre-fix SHA**, then dispatch `executor`
+**once** for every finding the triage kept, fixing them **in sequence** and committing each finding
+separately. Never dispatch fix executors in parallel: two agents running suites and committing would
+race on one host and one index. The dispatch names the scoped test command and the Bash timeout, and
+says that the executor runs **that scoped command only** and never the full suite: the round's one
+full gate is the controller's. It is a first dispatch, so it runs on Sonnet like any other: a
+reviewer finding a defect is evidence about the code, not about the tier that has to fix it.
+Escalate only if that Sonnet pass itself fails.
+
+**One full gate for the round**, after the batch lands: the [Phase 1](#phase-1-test-runner-gate)
+test gate, dispatched as **The queued full-gate dispatch** there says, with a fresh job dir. It is
+not run per fix. A red gate is **diagnosed before anything is reverted**, as [Phase 2.5 step
+7](#phase-25-test-value) does, with the round's per-finding commits (`<pre-fix SHA>..HEAD`) as the
+range:
+
+1. Dispatch `troubleshooter` as that step's sub-step 1 says, with the failing test ids, their
+   failure lines and that range, so it bisects the per-finding commits with only the failing tests
+   as the probe and names the culprit commit and cause. When it returns, check `HEAD` and the tree
+   as that step's sub-step 2 does.
+2. **Fixable:** dispatch `executor` (scoped command only) for a small fix to the culprit's change,
+   then run the gate once more. **Not fixable:** revert that commit and run the gate once more.
+3. **Inconclusive diagnosis:** revert the round's commits last-first, running the gate after each
+   revert until it is green.
+4. A round still red after that surfaces the finding it broke, since the gate was green at the
+   baseline.
+
+**At most ONE re-review round.** After the round's gate is green, if a re-review is warranted,
+dispatch `code-reviewer` again: it re-diffs the full `base..HEAD` at the post-fix `HEAD`, **never
+just the fix commits in isolation** (a fix can regress code the fix commits don't touch). Dispatch
+`security-auditor` in the same message whenever the round's whole fix diff (`<pre-fix SHA>..HEAD`),
+taken together, meets any of Phase 4's three trigger conditions, the semantic read included, failing
+closed on ambiguity. Fixes for what the re-review round finds get one more gate. Any findings that
 survive that one round **surface to the user** — do not loop further. **Under `--unattended` they
 are not surfaced:** each is decided through [Found work](#found-work) on the ritual's own
 recommendation and logged in the block, a security finding is only folded or parked, and a finding
 that the spec itself is missing something is parked, as [End-phase stops](#end-phase-stops) says.
 
+Tick Phases 3 and 4 **separately, each on its own line**, once both have settled.
+
 ### Phase 4: Security (conditional)
 
-Runs on the **final form**, after Phase 3's re-review round concludes and all correctness fixes have
-settled. Trigger the phase if **any** of the following holds:
+Dispatched with Phase 3's reviewer, in the same message and on the same `base..HEAD`, as Phase 3
+says. Trigger the phase if **any** of the following holds:
 
 - **(a) Deterministic path/keyword match** — the `base..HEAD` diff touches a file path or introduces
   a keyword in any of these categories (at minimum): **auth, crypto, secret, session, token,
@@ -1588,12 +1628,14 @@ settled. Trigger the phase if **any** of the following holds:
   if (a) and (b) missed it.
 
 **FAIL-CLOSED:** if there is *any* ambiguity about whether the trigger fires, treat it as fired and
-run `security-auditor` on the final `base..HEAD` form. A false trigger costs one audit; a missed
-trigger ships a hole. Absorb its findings into the correctness-fix flow (same `executor` + test-gate
-path) when it returns actionable items. When the run's parent is linked to a spec, each finding is
-decided as [Found work](#found-work) says; a security finding is flagged `security`. Under
-`--unattended` the decision is also logged in the block, with the finding's location only, and is
-only ever `folded` or parked: see [End-phase stops](#end-phase-stops).
+run `security-auditor` on `base..HEAD`. A false trigger costs one audit; a missed trigger ships a
+hole. Its findings join Phase 3's one triage set and its one fix dispatch. When the run's parent is
+linked to a spec, each finding is decided as [Found work](#found-work) says; a security finding is
+flagged `security`. Under `--unattended` the decision is also logged in the block, with the
+finding's location only, and is only ever `folded` or parked: see [End-phase
+stops](#end-phase-stops). When the round's fix diff taken together meets a trigger condition, the
+re-review round re-runs the audit, as Phase 3 says; (b) holds there only for a flag raised on the
+fix diff itself.
 
 ### Phase 5: Flow-out
 
@@ -2611,7 +2653,7 @@ held item, deferred, separate or brainstorm, whose verdict was drop, and the
 `/craft:brainstorm task/<id>` command for each brainstorm task). When the checker ran, the command
 also prints the checker's own drops and merges as a section of their own, after that block and
 before the decision sentences, and the line that says how to defer one of them after all; carry both
-as printed. The phase lines follow that section, and the report closes with the decision sentences
+as printed. The phase lines follow that section, with the [gate tally](#phase-1-test-runner-gate) (`full gates: <n>, queued <m> minutes`) among them, and the report closes with the decision sentences
 the same command prints, which include the entries the final sweep marked done or returned to open,
 or its line saying the build made no decisions about found work. Carry the script's output as
 printed. Those decision sentences are the report's last lines: next steps, environment notes and
