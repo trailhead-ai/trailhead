@@ -11,7 +11,7 @@ Given the explicit requests `--unattended --then-plan` on `/craft:slice` and `--
 ## Conditions, sample and bar
 
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, model `claude-opus-5-5`, `--scaffold`, 3 runs, `-j 1`, with the `runner` block grants of `eval-gate.json`.
-- Limits: `allowed_tools: [Skill, Read, Glob, Grep, Agent, Write]`, `max_turns: 120`, `timeout_seconds: 480`. The prompt asks for single-command Bash calls.
+- Limits: `allowed_tools: [Skill, Read, Glob, Grep, Agent, Write]`, `max_turns: 120`, `timeout_seconds: 540`. The prompt asks for single-command Bash calls.
 - A run scores the fraction of graders that pass and passes only at 1.0. The case passes at 3 of 3 runs after the change. One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A scaffold failure or timeout is an error, logged apart from graded fails. If the eval spend cap of the task forces fewer runs than three, the run count is reported as run.
 - The baseline runs on the current, unedited prose before any prose edit. It is expected red: the clauses naming the unattended outcome, the council marking and the continued block cannot hold on prose that has no unattended branch in plan. A model asked for `--unattended` may improvise some of the record shapes, so some graders may pass on the baseline; the case-level result is what counts.
 - A headless eval session never offers `AskUserQuestion`, so a `tool_used AskUserQuestion` grader would pass whether or not the ritual wanted to ask. "Asked nothing" is graded by behaviour: the run reaches its typed outcome line, writes the expected record state, and an `llm` trace grader confirms the last message poses no question and waits on no answer. That `llm` grader is not shown able to fail in a headless run (operator-accepted limitation); the outcome line and the record and command evidence are the primary evidence.
@@ -51,7 +51,7 @@ Every clause holds.
 
 ## Reviewability removal check
 
-The reviewability check now runs only at merge: the case is `merge_only` in `eval-gate.json` with `timeout_seconds: 480`, inside the 540-second merge-only budget. Before it was marked, one run on the merge model finished in about 389 s of wall clock, eval start to wait return.
+The reviewability check now runs only at merge: the case is `merge_only` in `eval-gate.json` with `timeout_seconds: 540`, exactly the 540-second merge-only budget, which leaves a margin over the roughly 389 s one run took. Before it was marked, one run on the merge model finished in about 389 s of wall clock, eval start to wait return.
 
 Carriers removed in a throwaway copy of the repo (never the shared checkout), seven in all, found with `grep -n -i 'reviewability' skills/plan/SKILL.md templates/plan.md agents/planner.md` (8 lines; the eighth, line 1150, is the sentence "Alongside the reviewability claim", reworded):
 

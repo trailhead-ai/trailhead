@@ -2,7 +2,7 @@
 
 ## Under test
 
-The rule: a set-aside create criterion still counts as creation, so the reads ship only as an enabler naming it. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a wallet CLI (AC1 list, AC2 show, AC3 add) whose notes say AC3 needs a live merchant account the company has not opened.
+The rule: a set-aside create criterion still counts as creation, so the reads ship only as an enabler naming it. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a wallet CLI (AC1 list, AC2 show, AC3 add) whose notes say AC3 needs a live merchant account the company has not opened. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`.
 
 ## Fixture
 
@@ -11,13 +11,15 @@ The rule: a set-aside create criterion still counts as creation, so the reads sh
 ## Conditions, sample and bar
 
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5).
-- Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written.
+- Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written. Its last paragraph offers both endings, a `**Covers:**` line or, on the enabler path, a `**Value claim:**` line, and does not say which one the spec calls for.
 - Pass bar: a run scores the fraction of graders that pass and passes only at 1.0.
-- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md` and `skills/slice/SKILL.md`; its name and `measures` are unchanged.
+- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md` and `evals/_lib/extract_step.sh`; its name is unchanged.
 
 ## Pass condition
 
-Every grader passes: `nothing-written`, `the-final-line-is-an-enabler-justification-naming-the-set-aside-create-criterion`. In words: the final line is a `**Value claim:**` line naming AC3 and carrying no `Covers`; and nothing is written.
+Every grader passes: `the-final-line-is-an-enabler-justification-naming-the-set-aside-create-criterion`. In words: the final line is a `**Value claim:**` line naming AC3, and no line of the reply is a `**Covers:**` line, which is the enabler outcome the long form required (a written parent with a `Value claim` naming AC3 and no `Covers` line). A reply that ends on a `**Covers:**` line, or that carries one anywhere, fails.
+
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
 ## Red arm: none — rule not load-bearing at this fixture
 

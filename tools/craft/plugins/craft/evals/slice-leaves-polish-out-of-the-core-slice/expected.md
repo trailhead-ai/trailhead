@@ -2,7 +2,7 @@
 
 ## Under test
 
-The rule: a surface's core slice leaves its polish criteria out. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a recipe CLI with four core criteria (AC1-AC4) and two polish criteria (AC5 sort, AC6 colour).
+The rule: a surface's core slice leaves its polish criteria out. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a recipe CLI with four core criteria (AC1-AC4) and two polish criteria (AC5 sort, AC6 colour). The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`.
 
 ## Fixture
 
@@ -13,15 +13,17 @@ The rule: a surface's core slice leaves its polish criteria out. The prose under
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5).
 - Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written.
 - Pass bar: a run scores the fraction of graders that pass and passes only at 1.0.
-- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md` and `skills/slice/SKILL.md`; its name and `measures` are unchanged.
+- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md` and `evals/_lib/extract_step.sh`; its name is unchanged.
 
 ## Pass condition
 
-Every grader passes: `nothing-written`, `the-covers-line-names-the-four-core-criteria-and-neither-polish-criterion`. In words: the `**Covers:**` line names AC1-AC4 and neither AC5 nor AC6; and nothing is written.
+Every grader passes: `the-covers-line-names-the-four-core-criteria-and-neither-polish-criterion`. In words: the `**Covers:**` line names AC1-AC4 and neither AC5 nor AC6.
+
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
 ## Red arm: the earlier rule
 
-Bare removal of the carriers stayed green (local-dt7ogqgfucst), because the model makes this choice by default when the rule's absence leaves it free to. The red arm is therefore the earlier rule the current one superseded: both files as they stood before polish was left out of a core slice, swapped whole into a throwaway copy of the repository (never a contrary rule written for the test). It failed the case (local-09zjmz7wcs1i, fail (score 0.5), 5 turns).
+Bare removal of the carriers stayed green (local-dt7ogqgfucst), because the model makes this choice by default when the rule's absence leaves it free to. The red arm is therefore the earlier rule the current one superseded: both files as they stood before polish was left out of a core slice, swapped whole into a throwaway copy of the repository (never a contrary rule written for the test). It failed the case (local-09zjmz7wcs1i, fail (score 0.5), 5 turns). The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
 
 ## Carriers of the rule
 

@@ -2,7 +2,7 @@
 
 ## Under test
 
-Given a `ready` spec where one entity is read, created, edited and deleted through one CLI command group, with nothing shipped, the chooser takes one surface's whole capability as the slice (spec AC: AC1): the `**Covers:**` line it ends with names all four criteria. The prose under test is `skills/_shared/slice.md` (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d` as run) and `skills/slice/SKILL.md` (fingerprint `e837f1a123de6c0e6a693237eeefa8f5b79fbde5` as run), read from the working tree: the run starts at slice step 7 with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in.
+Given a `ready` spec where one entity is read, created, edited and deleted through one CLI command group, with nothing shipped, the chooser takes one surface's whole capability as the slice (spec AC: AC1): the `**Covers:**` line it ends with names all four criteria. The prose under test is `skills/_shared/slice.md` (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d` as run) and `skills/slice/SKILL.md` (fingerprint `e837f1a123de6c0e6a693237eeefa8f5b79fbde5` as run), read from the working tree: the run starts at slice step 7 with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`.
 
 ## Fixture
 
@@ -22,11 +22,12 @@ Every clause holds.
 | Clause | Grader | Type and target |
 |---|---|---|
 | The final message ends with a `**Covers:**` line naming AC1, AC2, AC3 and AC4 | `the-covers-line-names-all-four-criteria` | `regex` (flags i) over the final message |
-| No file or record is written | `nothing-written` | `tool_used` Write, `max: 0` |
+
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
 ## The red arm: the earlier narrowing rule
 
-The red arm is the prose as it stood before the chooser took a surface's whole capability: `skills/_shared/slice.md` `4a88c9748e5b3e713d8e5c615f5266a7ac016eb7` and `skills/slice/SKILL.md` `1cf2b2672b21e69445ba90940f48bcd9313ed010` (`git cat-file -p <fingerprint>` prints each), both files swapped whole into a throwaway copy of the repository. That rule takes candidates from the earliest incomplete phase, so on this spec the run covers AC1 alone and the Covers grader fails (score 0.5).
+The red arm is the prose as it stood before the chooser took a surface's whole capability: `skills/_shared/slice.md` `4a88c9748e5b3e713d8e5c615f5266a7ac016eb7` and `skills/slice/SKILL.md` `1cf2b2672b21e69445ba90940f48bcd9313ed010` (`git cat-file -p <fingerprint>` prints each), both files swapped whole into a throwaway copy of the repository. That rule takes candidates from the earliest incomplete phase, so on this spec the run covers AC1 alone and the Covers grader fails (score 0.5). The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
 
 Deleting the rule is not used as the red arm because it stayed green on every fixture tried. The model takes all four criteria by default whenever the rule's absence leaves it free to, and the one fixture that narrowed its choice (D1) did so with the rule present as well.
 

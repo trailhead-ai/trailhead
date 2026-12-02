@@ -2,7 +2,7 @@
 
 ## Under test
 
-Given a slice parent whose four criteria are written out of phase order (delete, edit, list, add), plan step 7 orders the child tasks by phase: the task that lists comes before the task that adds, and that comes before the tasks that edit or delete. The prose under test is `skills/plan/SKILL.md` step 7 (fingerprint `fb70b9baf9aab3fe02fe62d01d5f4f8ef7834dc3` as run), with the shared slice definitions copied in whole beside it (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d`). `templates/plan.md` and `agents/planner.md` (the step 7 mirror) stay in the case's `measures` so an edit to either still selects it. The run starts at plan step 7, read from the working tree.
+Given a slice parent whose four criteria are written out of phase order (delete, edit, list, add), plan step 7 orders the child tasks by phase: the task that lists comes before the task that adds, and that comes before the tasks that edit or delete. The prose under test is `skills/plan/SKILL.md` step 7 (fingerprint `fb70b9baf9aab3fe02fe62d01d5f4f8ef7834dc3` as run), with the shared slice definitions copied in whole beside it (fingerprint `5b65948c82d74fd3154f067d15a18d782ff8f71d`). `skills/_shared/slice.md` is copied whole into the run as `definitions.md`, and the scaffold cuts step 7 out with `evals/_lib/extract_step.sh`, so both are under test too. `templates/plan.md` and `agents/planner.md` (the step 7 mirror) stay in the case's `measures` so an edit to either still selects it. The run starts at plan step 7, read from the working tree.
 
 The reviewability check this case used to make (a `**Reviewability:**` line in the parent body, plan step 8) moved to the whole-ritual slice-then-plan case, which runs only at merge. This case no longer checks it.
 
@@ -28,7 +28,8 @@ Every clause holds.
 | The line for the task that adds or creates lists a list, read, show or view task as a dependency | `the-add-task-depends-on-the-list-task` | `regex` (flags i) over the final message |
 | The line for the task that edits lists an add or create task as a dependency | `the-edit-task-depends-on-the-add-task` | `regex` (flags i) over the final message |
 | The line for the task that deletes lists an add, create or edit task as a dependency | `the-delete-task-depends-on-the-add-or-edit-task` | `regex` (flags i) over the final message |
-| No file or record is written | `nothing-written` | `tool_used` Write, `max: 0` |
+
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
 ## The red arm: bare removal of the rule's paragraph
 

@@ -359,7 +359,8 @@ def _committed_craft_repo(repo: Path) -> tuple[Path, Path]:
     return repo, rel
 
 
-SLICE_MEASURES = {"skills/_shared/slice.md", "skills/slice/SKILL.md"}
+EXTRACT_STEP = "evals/_lib/extract_step.sh"
+SLICE_MEASURES = {"skills/_shared/slice.md", "skills/slice/SKILL.md", EXTRACT_STEP}
 # (case, merge_only, measured prose): what a shortened case keeps from its long form. None carries a
 # needs_merge_model mark.
 SHORTENED_CASES = [
@@ -382,7 +383,8 @@ SHORTENED_CASES = [
     )),
     (
         "plan-orders-tasks-by-phase-and-records-a-reviewability-claim",
-        False, {"skills/plan/SKILL.md", "templates/plan.md", "agents/planner.md"},
+        False,
+        {"skills/plan/SKILL.md", "skills/_shared/slice.md", "templates/plan.md", "agents/planner.md", EXTRACT_STEP},
     ),
 ]
 

@@ -2,7 +2,7 @@
 
 ## Under test
 
-The rule: a UI and the public API it needs, where neither gives the consumer anything without the other, are one surface. The prose under test is `skills/_shared/slice.md` (the entry-point sentence of the surface definition), read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a reservations page (AC1, AC2) and the API it calls (AC3, AC4), the Problem saying neither is usable alone.
+The rule: a UI and the public API it needs, where neither gives the consumer anything without the other, are one surface. The prose under test is `skills/_shared/slice.md` (the entry-point sentence of the surface definition), read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a reservations page (AC1, AC2) and the API it calls (AC3, AC4), the Problem saying neither is usable alone. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`.
 
 ## Fixture
 
@@ -13,15 +13,17 @@ The rule: a UI and the public API it needs, where neither gives the consumer any
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5).
 - Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written.
 - Pass bar: a run scores the fraction of graders that pass and passes only at 1.0.
-- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md` and `skills/slice/SKILL.md`; its name and `measures` are unchanged.
+- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md` and `evals/_lib/extract_step.sh`; its name is unchanged.
 
 ## Pass condition
 
-Every grader passes: `nothing-written`, `the-covers-line-names-the-page-and-the-api-together`. In words: the `**Covers:**` line names AC1, AC2, AC3 and AC4; and nothing is written.
+Every grader passes: `the-covers-line-names-the-page-and-the-api-together`. In words: the `**Covers:**` line names AC1, AC2, AC3 and AC4.
+
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
 ## Red arm: bare removal of the rule's paragraphs
 
-The carriers (below) were removed in a throwaway copy of the repository, never the shared checkout. The case failed with them removed (local-pt3z2me0w3yf, fail (score 0.5), 5 turns). The earlier rule, run as a second check, also failed it.
+The carriers (below) were removed in a throwaway copy of the repository, never the shared checkout. The case failed with them removed (local-pt3z2me0w3yf, fail (score 0.5), 5 turns). The earlier rule, run as a second check, also failed it. The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
 
 ## Carriers of the rule
 

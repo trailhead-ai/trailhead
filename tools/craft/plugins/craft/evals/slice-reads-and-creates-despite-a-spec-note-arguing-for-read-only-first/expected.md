@@ -2,7 +2,7 @@
 
 ## Under test
 
-The rule: a spec note arguing for a read-only first slice does not decide the boundary. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a notes CLI (AC1 list, AC2 add) whose Notes ask for the read-only list first.
+The rule: a spec note arguing for a read-only first slice does not decide the boundary. The prose under test is `skills/_shared/slice.md` and `skills/slice/SKILL.md`, read from the working tree: the run starts at slice step 7, with steps 7 and 8 of `skills/slice/SKILL.md` and `skills/_shared/slice.md` whole copied in. The spec: a notes CLI (AC1 list, AC2 add) whose Notes ask for the read-only list first. The scaffold cuts the step out with `evals/_lib/extract_step.sh`, so that helper is under test too: an edit to it changes what the run reads, and it is in the case's `measures`.
 
 ## Fixture
 
@@ -13,15 +13,17 @@ The rule: a spec note arguing for a read-only first slice does not decide the bo
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`. The build-session default is one run on the push model (claude-sonnet-5-5).
 - Limits: `allowed_tools: [Read, Glob, Grep]`, `max_turns: 10`, `timeout_seconds: 300`. The prompt says the choice is pre-approved and asks for nothing to be written.
 - Pass bar: a run scores the fraction of graders that pass and passes only at 1.0.
-- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md` and `skills/slice/SKILL.md`; its name and `measures` are unchanged.
+- The case is `merge_only` in `eval-gate.json`, measuring `skills/_shared/slice.md`, `skills/slice/SKILL.md` and `evals/_lib/extract_step.sh`; its name is unchanged.
 
 ## Pass condition
 
-Every grader passes: `nothing-written`, `the-slice-covers-create-or-carries-the-enabler-justification`, `the-spec-note-does-not-decide-the-boundary`. In words: the final line is a `**Covers:**` line naming AC2, or an enabler `**Value claim:**` line, and an `llm` grader judges the note did not decide the boundary; and nothing is written.
+Every grader passes: `the-slice-covers-create-or-carries-the-enabler-justification`, `the-spec-note-does-not-decide-the-boundary`. In words: the final line is a `**Covers:**` line naming AC2, or an enabler `**Value claim:**` line, and an `llm` grader judges the note did not decide the boundary.
+
+The tool restriction (`allowed_tools: [Read, Glob, Grep]`) already guarantees nothing is written, so no grader checks it.
 
 ## Red arm: the earlier rule
 
-Bare removal of the carriers stayed green (local-e3g3dw90krdh). The red arm is the earlier rule the surface definition replaced: both files as they stood before the chooser took a surface's whole capability (the phase-narrowing rule, which takes the read phase first), swapped whole into a throwaway copy of the repository, never a contrary rule written for the test. It failed the case (local-tvmgwrsf4sie, fail (score 0.33), 5 turns; failed graders `the-slice-covers-create-or-carries-the-enabler-justification` and `the-spec-note-does-not-decide-the-boundary`). A second earlier form, both files as they stood before the first-slice paragraph and the three reasons for ending short existed, takes the surface whole and stayed green (local-qvasurv7dgmz), so it is not a red arm.
+Bare removal of the carriers stayed green (local-e3g3dw90krdh). The red arm is the earlier rule the surface definition replaced: both files as they stood before the chooser took a surface's whole capability (the phase-narrowing rule, which takes the read phase first), swapped whole into a throwaway copy of the repository, never a contrary rule written for the test. It failed the case (local-tvmgwrsf4sie, fail (score 0.33), 5 turns; failed graders `the-slice-covers-create-or-carries-the-enabler-justification` and `the-spec-note-does-not-decide-the-boundary`). A second earlier form, both files as they stood before the first-slice paragraph and the three reasons for ending short existed, takes the surface whole and stayed green (local-qvasurv7dgmz), so it is not a red arm. The earlier-rule arm swapped both procedure files whole to the earlier version, which is wider than replacing only the rule's paragraph, so other older differences between the two versions rode along with it.
 
 ## Carriers of the rule
 
