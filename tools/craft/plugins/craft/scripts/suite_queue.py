@@ -11,7 +11,8 @@ Usage:
     suite_queue.py wait --job <dir> --timeout <seconds>
 
 Job dir: must exist and be empty. Files written into it:
-    pid          the run process's pid
+    alive        held under an exclusive flock by run from before it queues until
+                 it exits (0600); wait reads the lock to tell a dead run from a live one
     queued-at    epoch seconds when run started
     started-at   epoch seconds when run took the lock (absent while queued)
     output.log   the command's stdout and stderr (0600)
@@ -26,6 +27,18 @@ in its own process group, and exits with its code. Past --max-seconds
 killed, exit code 124 is recorded with timed_out true, and the lock is
 released. The lock fd is close-on-exec, so the command never inherits it.
 
+If run receives SIGTERM, SIGHUP or SIGINT it sends the command's process
+group SIGTERM, SIGKILL after a 2-second grace, records exit code 128 plus the
+signal number (timed_out false) and exits with it, so the next queued suite
+never overlaps one that is still running. SIGKILL cannot be caught: on Linux
+the command is started with a parent-death signal (PR_SET_PDEATHSIG, SIGKILL)
+and dies with run, though only the command itself, not processes it spawned.
+On macOS there is no such facility, so a SIGKILLed run leaves its suite
+running; this is a current limitation.
+
+When the command ends in the foreground, run prints exactly what wait prints
+for the finished job and exits with the same code.
+
 Lock dir: $CRAFT_SUITE_QUEUE_DIR, else $XDG_CACHE_HOME/craft, else
 ~/.cache/craft. Created 0700 only when absent (an existing dir's mode is left
 alone); a dir not owned by the current user, or a symlinked lock file, is
@@ -38,14 +51,17 @@ wait blocks until <job>/exit exists or --timeout seconds pass, then prints:
     lost                                        exit 76
 clean is true only when the tree was clean at start and at end and HEAD did
 not move; a caller accepts a result only when head is the current HEAD and
-clean is true. lost means <job>/pid names a dead process and no exit exists.
+clean is true. lost means no exit exists and nothing holds the flock on <job>/alive. The
+lock is the evidence, not a pid, because a pid means nothing across PID
+namespaces. A job without an alive file has not started and is never lost.
 
 CRAFT_SUITE_QUEUE=off skips the lock (job files are still written) and run
 and wait print "queue: off".
 
 Refusals exit 2 and print to stderr a "reason-code: <code>" line then one
 plain sentence. Codes: job-dir-missing, job-dir-used, no-command,
-invalid-timeout, lock-dir-unwritable, lock-dir-untrusted.
+invalid-timeout, lock-dir-unwritable, lock-dir-untrusted, job-dir-untrusted
+(the alive file is a symlink or not owned by you).
 """
 
 from __future__ import annotations
@@ -66,6 +82,9 @@ POLL_SECONDS = 0.1
 EXIT_RUNNING = 75
 EXIT_LOST = 76
 EXIT_TIMED_OUT = 124
+TERM_GRACE_SECONDS = 2.0
+CATCH = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+LIVENESS_NAME = "alive"
 
 
 class Refusal(Exception):
@@ -166,11 +185,54 @@ def _open_lock(env, getuid) -> int:
         raise Refusal("lock-dir-unwritable", f"Make {d} a writable directory or point CRAFT_SUITE_QUEUE_DIR elsewhere.")
 
 
-def _kill_group(proc: subprocess.Popen) -> None:
+class _Signalled(Exception):
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def _raise_signalled(signum, _frame) -> None:
+    raise _Signalled(signum)
+
+
+def _signal_group(proc: subprocess.Popen, signum: int) -> None:
     try:
-        os.killpg(proc.pid, signal.SIGKILL)
+        os.killpg(proc.pid, signum)
     except ProcessLookupError:
         pass
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    _signal_group(proc, signal.SIGKILL)
+
+
+def _terminate_group(proc: subprocess.Popen) -> None:
+    _signal_group(proc, signal.SIGTERM)
+    try:
+        proc.wait(timeout=TERM_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    _kill_group(proc)
+    proc.wait()
+
+
+def _die_with_parent() -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    import ctypes
+
+    parent = os.getppid()
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL, 0, 0, 0)
+    if os.getppid() != parent:
+        os._exit(1)
+
+
+def _open_liveness(job: Path) -> int:
+    tmp = job / ".alive.tmp"
+    fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    os.replace(tmp, job / LIVENESS_NAME)
+    return fd
 
 
 def _exit_code(returncode: int) -> int:
@@ -187,7 +249,7 @@ def cmd_run(argv: list[str], env, getuid) -> int:
     job = _job_dir(opts)
     if any(job.iterdir()):
         raise Refusal("job-dir-used", "Use a new empty job directory; a reused one could replay an old result.")
-    _write_private(job / "pid", str(os.getpid()))
+    liveness_fd = _open_liveness(job)
     _write_private(job / "queued-at", repr(time.time()))
 
     lock_fd = None
@@ -203,22 +265,40 @@ def cmd_run(argv: list[str], env, getuid) -> int:
         head, clean = _git_state()
         log_fd = os.open(job / "output.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         timed_out = False
+        old_handlers = {s: signal.signal(s, _raise_signalled) for s in CATCH}
+        signal.pthread_sigmask(signal.SIG_BLOCK, CATCH)
         try:
             proc = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=log_fd, stderr=subprocess.STDOUT, start_new_session=True
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fd,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                preexec_fn=_die_with_parent,
             )
         except OSError as e:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, CATCH)
             os.write(log_fd, f"suite_queue: cannot start command: {e}\n".encode())
             code = 127
         else:
+            code = None
             try:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, CATCH)
                 proc.wait(timeout=max_seconds)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 _kill_group(proc)
                 proc.wait()
-            code = EXIT_TIMED_OUT if timed_out else _exit_code(proc.returncode)
+            except _Signalled as caught:
+                for s in CATCH:
+                    signal.signal(s, signal.SIG_IGN)
+                _terminate_group(proc)
+                code = 128 + caught.signum
+            if code is None:
+                code = EXIT_TIMED_OUT if timed_out else _exit_code(proc.returncode)
         finally:
+            for s, handler in old_handlers.items():
+                signal.signal(s, handler)
             os.close(log_fd)
         end_head, end_clean = _git_state()
         _write_exit(
@@ -232,20 +312,31 @@ def cmd_run(argv: list[str], env, getuid) -> int:
                 "timed_out": timed_out,
             },
         )
+        print(_state(job)[0], flush=True)
         return code
     finally:
         if lock_fd is not None:
             os.close(lock_fd)
+        os.close(liveness_fd)
 
 
-def _pid_alive(pid: int) -> bool:
+def _run_is_dead(job: Path, getuid) -> bool:
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        fd = os.open(job / LIVENESS_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
         return False
-    except PermissionError:
-        pass
-    return True
+    except OSError:
+        raise Refusal("job-dir-untrusted", f"{job / LIVENESS_NAME} is not a plain file; use a job directory run created.")
+    try:
+        if os.fstat(fd).st_uid != getuid():
+            raise Refusal("job-dir-untrusted", f"{job / LIVENESS_NAME} is not owned by you; use a job directory you own.")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
+    finally:
+        os.close(fd)
 
 
 def _read_float(path: Path) -> float | None:
@@ -277,15 +368,14 @@ def _holder(env) -> str:
         os.close(fd)
 
 
-def _state(job: Path) -> tuple[str, int] | None:
+def _state(job: Path, getuid=os.getuid) -> tuple[str, int] | None:
     exit_file = job / "exit"
     if exit_file.exists():
         rec = json.loads(exit_file.read_text())
         clean = bool(rec.get("clean")) and bool(rec.get("end_clean")) and rec.get("head") == rec.get("end_head")
         head = rec.get("head") or "none"
         return f"done {rec['code']} head={head} clean={'true' if clean else 'false'}", int(rec["code"])
-    pid = _read_float(job / "pid")
-    if pid is not None and not _pid_alive(int(pid)):
+    if _run_is_dead(job, getuid):
         return "lost", EXIT_LOST
     return None
 
@@ -298,7 +388,7 @@ def cmd_wait(argv: list[str], env, getuid) -> int:
         print("queue: off")
     deadline = time.monotonic() + timeout
     while True:
-        state = _state(job)
+        state = _state(job, getuid)
         if state:
             print(state[0])
             return state[1]

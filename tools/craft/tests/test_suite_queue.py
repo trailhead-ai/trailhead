@@ -228,28 +228,119 @@ def test_wait_reports_the_live_holder_when_the_job_is_still_queued(tmp_path, env
     assert (w.returncode, w.stdout.strip()) == (75, f"queued behind {holder} for 0m")
 
 
-def test_wait_reports_lost_when_the_holder_is_killed_and_the_next_run_starts(tmp_path, env):
-    holder, queued = _job(tmp_path, "holder"), _job(tmp_path, "queued")
-    pidfile, marks2 = tmp_path / "cmd.pid", tmp_path / "m2"
-    hang = [
+def _hang(pidfile: Path, extra: str = "") -> list[str]:
+    return [
         sys.executable,
         "-c",
-        "import os,sys,time;open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(30)",
+        f"import os,sys,time,signal;{extra}open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(30)",
         str(pidfile),
     ]
-    p1 = _start_run(holder, hang, env)
+
+
+def test_wait_reports_lost_when_run_is_killed_even_if_a_live_pid_is_on_file(tmp_path, env):
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "cmd.pid"
+    p = _start_run(job, _hang(pidfile), env)
     try:
         assert _until(pidfile.exists)
-        p2 = _start_run(queued, _marker(marks2, 0), env)
-        assert _until(lambda: (queued / "queued-at").exists())
-        p1.send_signal(signal.SIGKILL)
-        p1.wait(timeout=60)
-        w = _wait(holder, 2, env)
+        p.send_signal(signal.SIGKILL)
+        p.wait(timeout=60)
+        (job / "pid").write_text(str(os.getpid()))
+        w = _wait(job, 2, env)
         assert (w.returncode, w.stdout.strip()) == (76, "lost")
-        assert _until(marks2.exists)
-        assert p2.wait(timeout=60) == 0
     finally:
         _reap(pidfile)
+
+
+PROBE = (
+    "import sys\n"
+    "try:\n"
+    "    state = open('/proc/%d/stat' % int(open(sys.argv[1]).read())).read().rsplit(')', 1)[1].split()[0]\n"
+    "except OSError:\n"
+    "    state = 'Z'\n"
+    "open(sys.argv[2], 'w').write('gone' if state == 'Z' else 'alive')\n"
+)
+
+SIGNALS = [
+    pytest.param(
+        signal.SIGKILL,
+        marks=pytest.mark.skipif(not sys.platform.startswith("linux"), reason="parent-death signal is Linux only"),
+    ),
+    signal.SIGTERM,
+    signal.SIGHUP,
+    signal.SIGINT,
+]
+
+
+@pytest.mark.parametrize("sig", SIGNALS)
+def test_the_suite_is_gone_before_the_queued_run_starts_when_run_is_signalled(tmp_path, env, sig):
+    holder, queued = _job(tmp_path, "holder"), _job(tmp_path, "queued")
+    pidfile, verdict = tmp_path / "cmd.pid", tmp_path / "verdict"
+    p1 = _start_run(holder, _hang(pidfile), env)
+    try:
+        assert _until(pidfile.exists)
+        p2 = _start_run(queued, [sys.executable, "-c", PROBE, str(pidfile), str(verdict)], env)
+        assert _until(lambda: (queued / "queued-at").exists())
+        p1.send_signal(sig)
+        p1.wait(timeout=60)
+        assert p2.wait(timeout=60) == 0
+        assert verdict.read_text() == "gone"
+    finally:
+        _reap(pidfile)
+
+
+def test_a_signalled_run_records_the_signal_as_its_exit_and_prints_it(tmp_path, env):
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "cmd.pid"
+    p = _start_run(job, _hang(pidfile), env)
+    try:
+        assert _until(pidfile.exists)
+        p.send_signal(signal.SIGTERM)
+        out, _ = p.communicate(timeout=60)
+        w = _wait(job, 2, env)
+        assert (p.returncode, w.returncode) == (143, 143)
+        assert out.strip() == w.stdout.strip() and out.startswith("done 143 head=")
+    finally:
+        _reap(pidfile)
+
+
+def test_a_suite_ignoring_term_is_killed_once_the_grace_has_passed(tmp_path, env):
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "cmd.pid"
+    p = _start_run(job, _hang(pidfile, "signal.signal(signal.SIGTERM, signal.SIG_IGN);"), env)
+    try:
+        assert _until(pidfile.exists)
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=10)
+        assert _until(lambda: not _alive(int(pidfile.read_text())), timeout=5)
+    finally:
+        _reap(pidfile)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
+def test_a_signalled_run_kills_the_suites_whole_process_group(tmp_path, env, sig):
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "grand.pid"
+    spawn = (
+        "import subprocess,sys,time;"
+        "g=subprocess.Popen(['sleep','30']);open(sys.argv[1],'w').write(str(g.pid));time.sleep(30)"
+    )
+    p = _start_run(job, [sys.executable, "-c", spawn, str(pidfile)], env)
+    try:
+        assert _until(pidfile.exists)
+        p.send_signal(sig)
+        p.wait(timeout=60)
+        assert _until(lambda: not _alive(int(pidfile.read_text())), timeout=5)
+    finally:
+        _reap(pidfile)
+
+
+def test_run_prints_what_wait_prints_for_a_finished_red_job(tmp_path, env, repo):
+    job = _job(tmp_path, "j")
+    r = _run(job, [sys.executable, "-c", "print('FAILED x');raise SystemExit(3)"], env, cwd=repo)
+    w = _wait(job, 5, env)
+    assert r.returncode == w.returncode == 3
+    assert r.stdout == w.stdout == f"done 3 head={_git(repo, 'rev-parse', 'HEAD')} clean=true\n"
 
 
 def test_a_command_outliving_the_hold_bound_is_killed_with_its_grandchild(tmp_path, env):
@@ -354,11 +445,11 @@ def test_an_existing_lock_dir_keeps_its_mode(tmp_path, env):
     assert stat.S_IMODE(lock.stat().st_mode) == 0o755
 
 
-def test_output_log_and_exit_file_are_private(tmp_path, env):
+def test_output_log_exit_and_liveness_files_are_private(tmp_path, env):
     job = _job(tmp_path, "j")
     _run(job, [sys.executable, "-c", "print('x')"], env)
-    modes = {n: stat.S_IMODE((job / n).stat().st_mode) for n in ("output.log", "exit")}
-    assert modes == {"output.log": 0o600, "exit": 0o600}
+    modes = {n: stat.S_IMODE((job / n).stat().st_mode) for n in ("output.log", "exit", "alive")}
+    assert modes == {"output.log": 0o600, "exit": 0o600, "alive": 0o600}
 
 
 def test_output_log_holds_stdout_and_stderr_of_the_command(tmp_path, env):
@@ -426,6 +517,14 @@ def _case_symlinked_lock_file(tmp_path, env):
     return ["run", "--job", str(_job(tmp_path, "j")), "--", "true"], env
 
 
+def _case_symlinked_liveness_file(tmp_path, env):
+    job = _job(tmp_path, "j")
+    target = tmp_path / "elsewhere"
+    target.write_text("")
+    (job / "alive").symlink_to(target)
+    return ["wait", "--job", str(job), "--timeout", "1"], env
+
+
 REFUSALS = [
     (_case_job_dir_missing, "job-dir-missing"),
     (_case_job_dir_used, "job-dir-used"),
@@ -438,6 +537,7 @@ REFUSALS = [
     (_case_lock_dir_unwritable, "lock-dir-unwritable"),
     (_case_unopenable_lock_file, "lock-dir-unwritable"),
     (_case_symlinked_lock_file, "lock-dir-untrusted"),
+    (_case_symlinked_liveness_file, "job-dir-untrusted"),
 ]
 
 
@@ -462,3 +562,13 @@ def test_lock_dir_owned_by_another_user_is_refused_and_the_command_does_not_run(
     assert rc == 2
     assert capsys.readouterr().err.splitlines()[0] == "reason-code: lock-dir-untrusted"
     assert not marks.exists()
+
+
+def test_liveness_file_owned_by_another_user_is_refused_by_wait(tmp_path, env, monkeypatch, capsys):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    job = _job(tmp_path, "j")
+    (job / "alive").touch(mode=0o600)
+    rc = _load_module().main(["wait", "--job", str(job), "--timeout", "1"], getuid=lambda: os.getuid() + 1)
+    assert rc == 2
+    assert capsys.readouterr().err.splitlines()[0] == "reason-code: job-dir-untrusted"
