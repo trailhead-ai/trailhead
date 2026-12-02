@@ -22,7 +22,12 @@ from trailhead.paths import state_dir
 from trailhead.ranger.cli import main
 from trailhead.ranger.config import HubConfig, write_hub_config
 from trailhead.ranger.outpost_client import tmux_attach_argv
-from trailhead.tests._gateway_support import denied_socket_folder, gateway_socket_path, short_state_dir, unix_http_server
+from trailhead.tests._gateway_support import (
+    denied_socket_folder,
+    gateway_socket_path,
+    short_state_dir,
+    unix_http_server,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ranger-contract.json"
 CREDENTIAL = "s3cret-operator-credential"

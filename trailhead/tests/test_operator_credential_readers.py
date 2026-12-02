@@ -60,7 +60,9 @@ def test_ranger_reads_a_private_operator_credential(tmp_path):
 @pytest.mark.parametrize("shape", UNSAFE)
 def test_open_refuses_an_operator_credential_that_is_not_private(tmp_path, monkeypatch, shape):
     env = _ranger_env(tmp_path)
-    path = state_dir(outpost_lifecycle.APP, env=env) / outpost_lifecycle.OPERATOR_DIR / outpost_lifecycle.CREDENTIAL_NAME
+    path = (
+        state_dir(outpost_lifecycle.APP, env=env) / outpost_lifecycle.OPERATOR_DIR / outpost_lifecycle.CREDENTIAL_NAME
+    )
     _plant(path, shape, monkeypatch, outpost_lifecycle, SECRET)
     with pytest.raises(OutpostLifecycleError) as raised:
         outpost_lifecycle._mint_open_code(env, 1.0)
@@ -70,7 +72,9 @@ def test_open_refuses_an_operator_credential_that_is_not_private(tmp_path, monke
 
 def test_open_reads_a_private_operator_credential(tmp_path):
     env = _ranger_env(tmp_path)
-    path = state_dir(outpost_lifecycle.APP, env=env) / outpost_lifecycle.OPERATOR_DIR / outpost_lifecycle.CREDENTIAL_NAME
+    path = (
+        state_dir(outpost_lifecycle.APP, env=env) / outpost_lifecycle.OPERATOR_DIR / outpost_lifecycle.CREDENTIAL_NAME
+    )
     path.parent.mkdir(parents=True)
     path.write_text(SECRET)
     path.chmod(0o600)

@@ -96,7 +96,10 @@ def test_an_exhausted_reach_budget_names_the_socket_of_the_env_the_caller_passed
 
 
 def _as_socket(real_lstat, socket_path, *, uid=None, folder_uid=None):
-    """An lstat that reports *socket_path* as a socket (a bind is impossible in some sandboxes), optionally owned by *uid*."""
+    """An lstat that reports *socket_path* as a socket (a bind is impossible in some sandboxes).
+
+    Optionally owned by *uid*.
+    """
 
     def lstat(path):
         info = real_lstat(path)

@@ -81,7 +81,7 @@ def _run(launcher, tmp_path, state, argv=("run", "list"), *, seed=True, extra_en
 
 class TestRunList:
     def test_prints_the_stub_s_runs_as_a_table(self, launcher, tmp_path, state):
-        with StubOutpost(state, workspace="trailhead/ws", runs=RUNS) as stub:
+        with StubOutpost(state, workspace="trailhead/ws", runs=RUNS):
             r = _run(launcher, tmp_path, state)
         assert r.proc.returncode == 0, r.proc.stderr
         lines = r.proc.stdout.splitlines()
@@ -92,13 +92,13 @@ class TestRunList:
         assert lines[2].split() == ["2", "lint", "in_progress", "-", "-", "2026-11-10T09:05:00Z"]
 
     def test_json_flag_prints_the_workspace_and_runs(self, launcher, tmp_path, state):
-        with StubOutpost(state, workspace="trailhead/ws", runs=RUNS) as stub:
+        with StubOutpost(state, workspace="trailhead/ws", runs=RUNS):
             r = _run(launcher, tmp_path, state, ("run", "list", "--json"))
         assert r.proc.returncode == 0, r.proc.stderr
         assert json.loads(r.proc.stdout) == {"workspace": "trailhead/ws", "runs": RUNS}
 
     def test_no_runs_line_names_the_workspace(self, launcher, tmp_path, state):
-        with StubOutpost(state, workspace="acme/feature-x", runs=[]) as stub:
+        with StubOutpost(state, workspace="acme/feature-x", runs=[]):
             r = _run(launcher, tmp_path, state)
         assert r.proc.returncode == 0, r.proc.stderr
         assert r.proc.stdout == "No runs in workspace acme/feature-x\n"
@@ -125,7 +125,7 @@ class TestRunList:
         assert runs_req.headers["authorization"] == "Bearer a-different-token"
 
     def test_requests_ignore_proxy_environment(self, launcher, tmp_path, state):
-        with StubOutpost(state, runs=RUNS) as stub:
+        with StubOutpost(state, runs=RUNS):
             r = _run(
                 launcher, tmp_path, state,
                 extra_env={
@@ -238,19 +238,19 @@ class TestFailurePaths:
 
     def test_credential_missing_refusal_is_named_by_its_reason_code(self, launcher, tmp_path, state):
         body = {"reason": "credential_missing", "message": "No credential was presented."}
-        with StubOutpost(state, runs_reply=(401, body)) as stub:
+        with StubOutpost(state, runs_reply=(401, body)):
             r = _run(launcher, tmp_path, state)
         self._fails_with(r, "outpost-gateway: credential_missing: No credential was presented.")
 
     def test_credential_unrecognised_refusal_is_named_by_its_reason_code(self, launcher, tmp_path, state):
         body = {"reason": "credential_unrecognised", "message": "The token is not recognised."}
-        with StubOutpost(state, runs_reply=(401, body)) as stub:
+        with StubOutpost(state, runs_reply=(401, body)):
             r = _run(launcher, tmp_path, state)
         self._fails_with(r, "outpost-gateway: credential_unrecognised: The token is not recognised.")
 
     def test_403_refusal_is_named_by_its_reason_code(self, launcher, tmp_path, state):
         body = {"reason": "workspace_missing", "message": "No workspace.", "kind": "operator"}
-        with StubOutpost(state, runs_reply=(403, body)) as stub:
+        with StubOutpost(state, runs_reply=(403, body)):
             r = _run(launcher, tmp_path, state)
         self._fails_with(r, "outpost-gateway: workspace_missing: No workspace.")
 
@@ -265,7 +265,7 @@ class TestFailurePaths:
             "error": "invalid_client",
             "error_description": "credential_revoked: This session has ended: start a new one.",
         }
-        with StubOutpost(state, token_reply=(401, refusal)) as stub:
+        with StubOutpost(state, token_reply=(401, refusal)):
             r = _run(launcher, tmp_path, state)
         self._fails_with(
             r,
@@ -302,7 +302,7 @@ class TestHygiene:
         spec = dict(self.SCENARIOS[name])
         argv = spec.pop("argv", ("run", "list"))
         spec.setdefault("runs", RUNS)
-        with StubOutpost(state, **spec) as stub:
+        with StubOutpost(state, **spec):
             r = _run(launcher, tmp_path, state, argv)
         for secret in (CLIENT_SECRET, TOKEN):
             assert secret not in r.proc.stdout
@@ -326,7 +326,7 @@ class TestHygiene:
         assert "AssertionError" not in r.proc.stderr, "the command started a subprocess"
 
     def test_a_reply_of_the_wrong_shape_is_reported_as_unreadable(self, launcher, tmp_path, state):
-        with StubOutpost(state, runs_reply=(200, {"workspace": 7, "runs": "x"})) as stub:
+        with StubOutpost(state, runs_reply=(200, {"workspace": 7, "runs": "x"})):
             r = _run(launcher, tmp_path, state)
         assert r.proc.returncode != 0
         assert r.proc.stderr.strip() == "outpost-gateway: Outpost answered with a reply this command cannot read"
@@ -721,25 +721,25 @@ class TestRunStart:
 
     def test_the_matrix_combination_chosen_goes_to_stderr(self, cli, repo):
         reply = (202, {"id": 9, "state": "queued", "matrix": {"os": "linux", "node": "20"}, "not_run": 0})
-        with StubOutpost(start_reply=reply) as stub:
+        with StubOutpost(start_reply=reply):
             rc, out, err = cli("run", "start", "build", cwd=repo)
         assert (rc, out) == (0, "9\n")
         assert err == "outpost-gateway: matrix combination: os=linux, node=20\n"
 
     def test_other_combinations_not_run_are_counted_on_stderr(self, cli, repo):
         reply = (202, {"id": 9, "state": "queued", "matrix": {"os": "linux"}, "not_run": 3})
-        with StubOutpost(start_reply=reply) as stub:
+        with StubOutpost(start_reply=reply):
             _, _, err = cli("run", "start", "build", cwd=repo)
         assert "3 other matrix combinations not run" in err
 
     def test_a_single_other_combination_is_still_reported(self, cli, repo):
         reply = (202, {"id": 9, "state": "queued", "matrix": {"os": "linux"}, "not_run": 1})
-        with StubOutpost(start_reply=reply) as stub:
+        with StubOutpost(start_reply=reply):
             _, _, err = cli("run", "start", "build", cwd=repo)
         assert "1 other matrix combinations not run" in err
 
     def test_no_note_without_a_matrix(self, cli, repo):
-        with StubOutpost() as stub:
+        with StubOutpost():
             _, _, err = cli("run", "start", "build", cwd=repo)
         assert err == ""
 
@@ -784,14 +784,14 @@ class TestRunStart:
         ],
     )
     def test_outposts_refusal_is_printed_with_its_reason_and_message(self, status, body, cli, repo):
-        with StubOutpost(start_reply=(status, body)) as stub:
+        with StubOutpost(start_reply=(status, body)):
             rc, out, err = cli("run", "start", "build", cwd=repo)
         assert rc == 2
         assert out == ""
         assert err == f"outpost-gateway: {body['reason']}: {body['message']}\n"
 
     def test_a_start_reply_without_an_integer_id_is_refused(self, cli, repo):
-        with StubOutpost(start_reply=(202, {"id": "7; rm", "state": "queued"})) as stub:
+        with StubOutpost(start_reply=(202, {"id": "7; rm", "state": "queued"})):
             rc, out, err = cli("run", "start", "build", cwd=repo)
         assert (rc, out) == (2, "")
         assert "cannot read" in err
@@ -849,7 +849,7 @@ class TestRunWatch:
 
         tap = Tap()
         monkeypatch.setattr(outpost_http, "IDLE_TIMEOUT_SECONDS", 3.0)
-        with StubOutpost(view=view(), log_steps=["first line\n", first_printed, "second line\n"]) as stub:
+        with StubOutpost(view=view(), log_steps=["first line\n", first_printed, "second line\n"]):
             monkeypatch.setattr(sys, "stdout", tap)
             rc = command.main(["run", "watch", "7"])
         assert rc == 0
@@ -947,40 +947,40 @@ class TestRunWatch:
         assert len(follows) == 1
 
     def test_a_non_numeric_id_is_a_usage_error(self, cli):
-        with StubOutpost() as stub, pytest.raises(SystemExit) as stop:
+        with StubOutpost(), pytest.raises(SystemExit) as stop:
             cli("run", "watch", "abc")
         assert stop.value.code == 2
 
 
 class TestRunView:
     def test_a_cancelled_run_is_shown(self, cli):
-        with StubOutpost(view=view(result="cancelled", exit_code=None)) as stub:
+        with StubOutpost(view=view(result="cancelled", exit_code=None)):
             rc, out, _ = cli("run", "view", "7")
         assert rc == 0
         assert "result:   cancelled" in out.splitlines()
 
     def test_a_run_cancelled_because_its_session_ended_says_so(self, cli):
         v = view(result="cancelled", exit_code=None, cancel_reason="session_ended")
-        with StubOutpost(view=v) as stub:
+        with StubOutpost(view=v):
             rc, out, _ = cli("run", "view", "7")
         assert rc == 0
         assert "result:   cancelled: the session that started it ended" in out.splitlines()
 
     def test_a_cancel_reason_it_does_not_know_leaves_the_result_as_plain_cancelled(self, cli):
         v = view(result="cancelled", exit_code=None, cancel_reason="something_new")
-        with StubOutpost(view=v) as stub:
+        with StubOutpost(view=v):
             _, out, _ = cli("run", "view", "7")
         assert "result:   cancelled" in out.splitlines()
 
     def test_a_cancel_reason_that_is_not_text_is_refused(self, cli):
-        with StubOutpost(view=view(result="cancelled", exit_code=None, cancel_reason=5)) as stub:
+        with StubOutpost(view=view(result="cancelled", exit_code=None, cancel_reason=5)):
             rc, out, err = cli("run", "view", "7")
         assert (rc, out) == (2, "")
         assert "cannot read" in err
 
     def test_prints_state_result_reason_job_workflow_and_matrix(self, cli):
         v = view(result="failure", reason="no runner", matrix={"os": "linux", "node": "20"}, job="test")
-        with StubOutpost(view=v) as stub:
+        with StubOutpost(view=v):
             rc, out, _ = cli("run", "view", "7")
         assert rc == 0
         assert out.splitlines() == [
@@ -994,24 +994,24 @@ class TestRunView:
         ]
 
     def test_empty_fields_print_a_dash(self, cli):
-        with StubOutpost(view=view(state="queued", result=None)) as stub:
+        with StubOutpost(view=view(state="queued", result=None)):
             _, out, _ = cli("run", "view", "7")
         assert "result:   -" in out and "reason:   -" in out and "matrix:   -" in out
 
     def test_an_unknown_run_prints_no_run_in_this_workspace(self, cli):
-        with StubOutpost(view_reply=NOT_FOUND) as stub:
+        with StubOutpost(view_reply=NOT_FOUND):
             rc, out, err = cli("run", "view", "99")
         assert (rc, out) == (2, "")
         assert err == "outpost-gateway: no run 99 in this workspace\n"
 
     def test_a_refusal_is_printed_with_its_reason_and_message(self, cli):
         reply = (403, {"reason": "scope_missing", "message": "No scope."})
-        with StubOutpost(view_reply=reply) as stub:
+        with StubOutpost(view_reply=reply):
             rc, _, err = cli("run", "view", "7")
         assert (rc, err) == (2, "outpost-gateway: scope_missing: No scope.\n")
 
     def test_a_state_outside_the_known_values_is_refused(self, cli):
-        with StubOutpost(view=view(state="finished", result=None)) as stub:
+        with StubOutpost(view=view(state="finished", result=None)):
             rc, out, err = cli("run", "view", "7")
         assert (rc, out) == (2, "")
         assert "cannot read" in err
@@ -1220,7 +1220,7 @@ class TestRunCancel:
         assert "Outpost is unreachable" in err
 
     def test_a_non_numeric_id_is_a_usage_error(self, cli):
-        with StubOutpost() as stub, pytest.raises(SystemExit) as stop:
+        with StubOutpost(), pytest.raises(SystemExit) as stop:
             cli("run", "cancel", "abc")
         assert stop.value.code == 2
 
@@ -1228,14 +1228,14 @@ class TestRunCancel:
 class TestRunListRefusals:
     def test_a_state_outside_the_known_values_is_refused_not_listed(self, cli):
         bad = [{**RUNS[1], "state": "finished"}]
-        with StubOutpost(runs=bad) as stub:
+        with StubOutpost(runs=bad):
             rc, out, err = cli("run", "list")
         assert (rc, out) == (2, "")
         assert "cannot read" in err
 
     def test_a_cancelled_run_is_listed_with_the_others(self, cli):
         runs = [*RUNS, {**RUNS[1], "id": 3, "job": "docs", "state": "completed", "result": "cancelled"}]
-        with StubOutpost(runs=runs) as stub:
+        with StubOutpost(runs=runs):
             rc, out, err = cli("run", "list")
         assert rc == 0, err
         rows = [ln.split() for ln in out.splitlines()[1:]]
@@ -1244,14 +1244,14 @@ class TestRunListRefusals:
 
     def test_a_result_outside_the_known_values_is_refused_not_listed(self, cli):
         bad = [{**RUNS[0], "result": "aborted"}]
-        with StubOutpost(runs=bad) as stub:
+        with StubOutpost(runs=bad):
             rc, out, err = cli("run", "list")
         assert (rc, out) == (2, "")
         assert "cannot read" in err
 
     def test_every_refusal_reason_is_printed_and_exits_2(self, cli):
         reply = (501, {"reason": "runs_not_configured", "message": "runs are not configured on this host"})
-        with StubOutpost(runs_reply=reply) as stub:
+        with StubOutpost(runs_reply=reply):
             rc, _, err = cli("run", "list")
         assert (rc, err) == (2, "outpost-gateway: runs_not_configured: runs are not configured on this host\n")
 
@@ -1279,14 +1279,14 @@ class TestHygieneAcrossVerbs:
         ],
     )
     def test_secret_and_token_appear_in_no_output_or_environment(self, argv, stub_kwargs, cli, repo):
-        with StubOutpost(**stub_kwargs) as stub:
+        with StubOutpost(**stub_kwargs):
             _, out, err = cli(*argv, cwd=repo)
         for secret in (CLIENT_SECRET, TOKEN):
             assert secret not in out and secret not in err
             assert all(secret not in k and secret not in v for k, v in os.environ.items())
 
     def test_the_exit_code_reaches_the_process_through_the_real_entry_point(self, launcher, tmp_path, state):
-        with StubOutpost(state, view=view(result="failure", exit_code=1), log_steps=["boom\n"]) as stub:
+        with StubOutpost(state, view=view(result="failure", exit_code=1), log_steps=["boom\n"]):
             r = _run(launcher, tmp_path, state, ("run", "watch", "7", "--exit-status"))
         assert r.proc.returncode == 1
         assert r.proc.stdout == "boom\n"
@@ -1312,7 +1312,7 @@ class TestRegistersOnDemand:
             write_credential(state, key)
 
         write_credential(state, HARNESS_KEY).write_text("{not json")
-        with StubOutpost(state, runs=RUNS, on_register=rewrite) as stub:
+        with StubOutpost(state, runs=RUNS, on_register=rewrite):
             rc, out, err = unregistered(*self.LIST)
         assert rc == 0, err
 
@@ -1347,13 +1347,13 @@ class TestRegistersOnDemand:
 
     def test_a_reason_and_next_step_carrying_control_characters_are_printed_cleaned(self, unregistered):
         body = {"reason": "process_mismatch", "message": "Try\x1b[2J again\x07\x9b."}
-        with StubOutpost(register_reply=(409, body)) as stub:
+        with StubOutpost(register_reply=(409, body)):
             rc, _, err = unregistered(*self.LIST)
         assert rc == 2
         assert err == "outpost-gateway: this session is not registered: process_mismatch: Try[2J again.\n"
 
     def test_a_reason_the_command_does_not_know_is_not_echoed(self, unregistered):
-        with StubOutpost(register_reply=(409, {"reason": "who\x1b[31mknows", "message": "m"})) as stub:
+        with StubOutpost(register_reply=(409, {"reason": "who\x1b[31mknows", "message": "m"})):
             rc, _, err = unregistered(*self.LIST)
         assert rc == 2
         assert err.startswith("outpost-gateway: this session is not registered: unexpected_reply")
@@ -1369,7 +1369,7 @@ class TestRegistersOnDemand:
 
     def test_a_session_outside_any_camp_workspace_is_told_such_sessions_have_no_gateway(self, unregistered):
         refusal = {"reason": "not_in_workspace", "message": "The process was not started in a camp workspace."}
-        with StubOutpost(register_reply=(422, refusal)) as stub:
+        with StubOutpost(register_reply=(422, refusal)):
             rc, out, err = unregistered(*self.LIST)
         assert (rc, out) == (2, "")
         assert err == (
@@ -1383,7 +1383,7 @@ class TestRegistersOnDemand:
         assert err == f"outpost-gateway: Outpost is unreachable at {gateway_socket_path(state)}; is it running?\n"
 
     def test_registering_but_getting_no_credential_file_is_reported(self, unregistered):
-        with StubOutpost() as stub:
+        with StubOutpost():
             rc, _, err = unregistered(*self.LIST)
         assert rc == 2
         assert err == "outpost-gateway: this session registered but Outpost left it no gateway credential\n"
@@ -1394,7 +1394,7 @@ class TestDocketWorkspaces:
 
     @pytest.mark.parametrize("shape", sorted(DOCKET_FIXTURE))
     def test_prints_the_body_outpost_answered_with_as_json(self, shape, cli):
-        with StubOutpost(docket_workspaces=DOCKET_FIXTURE[shape]) as stub:
+        with StubOutpost(docket_workspaces=DOCKET_FIXTURE[shape]):
             rc, out, err = cli(*self.ARGV)
         assert (rc, err) == (0, "")
         assert json.loads(out) == DOCKET_FIXTURE[shape]
@@ -1406,14 +1406,14 @@ class TestDocketWorkspaces:
         assert [(q.method, q.headers["authorization"]) for q in asked] == [("GET", "Bearer a-different-token")]
 
     def test_a_refusal_is_named_by_its_reason_code(self, cli):
-        with StubOutpost(docket_reply=(403, {"reason": "scope_missing", "message": "Nope."})) as stub:
+        with StubOutpost(docket_reply=(403, {"reason": "scope_missing", "message": "Nope."})):
             rc, out, err = cli(*self.ARGV)
         assert (rc, out) == (2, "")
         assert err == "outpost-gateway: scope_missing: Nope.\n"
 
     @pytest.mark.parametrize("reply", ["<<not json>>", "[1, 2]", {"rows": []}, {"available": "yes"}])
     def test_a_reply_of_the_wrong_shape_is_reported_as_unreadable(self, reply, cli):
-        with StubOutpost(docket_reply=(200, reply)) as stub:
+        with StubOutpost(docket_reply=(200, reply)):
             rc, out, err = cli(*self.ARGV)
         assert (rc, out) == (2, "")
         assert err == f"outpost-gateway: {command.CANNOT_READ}\n"
@@ -1423,7 +1423,7 @@ class TestDocketWorkspaces:
     ):
         import time
 
-        with StubOutpost(docket_delay=60) as stub:
+        with StubOutpost(docket_delay=60):
             started = time.monotonic()
             rc, out, err = cli(*self.ARGV)
             elapsed = time.monotonic() - started
@@ -1478,7 +1478,7 @@ class TestWorkspaceNew:
     @pytest.mark.parametrize("shape", ["created", "existing"])
     def test_prints_the_path_outpost_answered_with_and_exits_zero(self, shape, cli):
         answer = WORKSPACE_FIXTURE[shape]
-        with StubOutpost(workspace_reply=(answer["status"], answer["body"])) as stub:
+        with StubOutpost(workspace_reply=(answer["status"], answer["body"])):
             rc, out, err = cli(*self.ARGV)
         assert (rc, err) == (0, "")
         assert json.loads(out) == answer["body"]
@@ -1495,7 +1495,7 @@ class TestWorkspaceNew:
     @pytest.mark.parametrize("shape", REFUSALS)
     def test_a_refusal_prints_its_reason_and_message_and_exits_nonzero(self, shape, cli):
         answer = WORKSPACE_FIXTURE[shape]
-        with StubOutpost(workspace_reply=(answer["status"], answer["body"])) as stub:
+        with StubOutpost(workspace_reply=(answer["status"], answer["body"])):
             rc, out, err = cli(*self.ARGV)
         assert (rc, out) == (2, "")
         assert err == f"outpost-gateway: {answer['body']['reason']}: {answer['body']['message']}\n"
@@ -1504,14 +1504,14 @@ class TestWorkspaceNew:
     def test_a_setup_failure_names_where_the_workspace_folder_is_when_it_exists(self, shape, cli):
         answer = WORKSPACE_FIXTURE[shape]
         body = answer["body"]
-        with StubOutpost(workspace_reply=(answer["status"], body)) as stub:
+        with StubOutpost(workspace_reply=(answer["status"], body)):
             rc, out, err = cli(*self.ARGV)
         assert (rc, out) == (2, "")
         assert err.startswith(f"outpost-gateway: {body['reason']}: {body['message']}")
         assert (f"path: {body['path']}" in err) == body["workspace_exists"]
 
     def test_an_outpost_without_the_route_is_too_old_and_the_operator_is_given_camp_new(self, cli):
-        with StubOutpost() as stub:
+        with StubOutpost():
             rc, out, err = cli(*self.ARGV)
         assert (rc, out) == (2, "")
         assert err == (
@@ -1565,7 +1565,7 @@ class TestWorkspaceNew:
         ["<<not json>>", "[1, 2]", {"created": True}, {"path": "", "created": True}, {"path": "/x", "created": "yes"}],
     )
     def test_a_reply_of_the_wrong_shape_is_reported_as_unreadable(self, reply, cli):
-        with StubOutpost(workspace_reply=(200, reply)) as stub:
+        with StubOutpost(workspace_reply=(200, reply)):
             rc, out, err = cli(*self.ARGV)
         assert (rc, out) == (2, "")
         assert err == f"outpost-gateway: {command.CANNOT_READ}\n"
@@ -1580,14 +1580,14 @@ class TestWorkspaceNew:
 
         monkeypatch.setattr(command.outpost_http, "request", spy)
         answer = WORKSPACE_FIXTURE["created"]
-        with StubOutpost(workspace_reply=(answer["status"], answer["body"])) as stub:
+        with StubOutpost(workspace_reply=(answer["status"], answer["body"])):
             cli(*self.ARGV)
         (timeout,) = [t for p, t in seen if p == "/gateway/workspaces"]
         assert timeout > 480
 
     def test_an_outpost_that_does_not_answer_in_time_is_reported_with_where_to_look(self, cli, monkeypatch):
         monkeypatch.setattr(command, "WORKSPACE_NEW_TIMEOUT_SECONDS", 0.5)
-        with StubOutpost(workspace_reply=(200, WORKSPACE_FIXTURE["created"]["body"]), workspace_delay=30) as stub:
+        with StubOutpost(workspace_reply=(200, WORKSPACE_FIXTURE["created"]["body"]), workspace_delay=30):
             rc, out, err = cli(*self.ARGV)
         assert (rc, out) == (2, "")
         assert err == (
@@ -1614,7 +1614,7 @@ class TestReachingOutpost:
         monkeypatch.setattr(outpost_http, "REACH_BUDGET_SECONDS", 1.2)
         with StubOutpost(
             runs=RUNS, register_delay=0.7, token_delay=0.7, on_register=lambda key: write_credential(state, key)
-        ) as stub:
+        ):
             rc, out, err = unregistered("run", "list")
         assert (rc, out) == (2, "")
         assert "Outpost is unreachable" in err
@@ -1624,7 +1624,7 @@ class TestReachingOutpost:
         monkeypatch.setattr(outpost_http, "IDLE_TIMEOUT_SECONDS", 0.8)
         with StubOutpost(
             view=view(result="failure", exit_code=1), log_connections=[["one\n", threading.Event()]]
-        ) as stub:
+        ):
             rc, out, err = cli("run", "watch", "7", "--exit-status")
         assert (rc, out) == (1, "one\n"), err
 
@@ -1698,7 +1698,7 @@ class TestReachBudgetAndTheTar:
             return real(tree, spool)
 
         monkeypatch.setattr(command.tree_upload, "write_tar", slow)
-        with StubOutpost() as stub:
+        with StubOutpost():
             rc, out, err = cli("run", "start", "build", cwd=repo)
         assert (rc, out) == (0, "7\n"), err
 
@@ -1774,7 +1774,7 @@ class TestReplacedToken:
             expiry_reason="token_replaced",
             log_connections=[["one\n", threading.Event()], ["one\n", "two\n"]],
             view_sequence=[view(state="in_progress", result=None, exit_code=None), view(result="failure", exit_code=1)],
-        ) as stub:
+        ):
             rc, out, err = cli("run", "watch", "7", "--exit-status")
         assert (rc, out) == (1, "one\ntwo\n"), err
 
@@ -1789,32 +1789,32 @@ class TestReplacedToken:
 class TestServerTextIsCleaned:
     def test_a_log_viewed_whole_reaches_stdout_with_no_control_sequence_and_keeps_newlines_and_tabs(self, cli):
         log = "ok \x1b[31mred\x1b[0m\x1b]0;title\x07\tafter tab\r\nsecond \u009b31m line\x00\x7f\n"
-        with StubOutpost(view=view(), log_steps=[log]) as stub:
+        with StubOutpost(view=view(), log_steps=[log]):
             rc, out, err = cli("run", "view", "7", "--log")
         assert rc == 0, err
         assert out == "ok [31mred[0m]0;title\tafter tab\nsecond 31m line\n"
 
     def test_a_watched_log_reaches_stdout_with_no_control_sequence_and_keeps_newlines_and_tabs(self, cli):
         log = "ok \x1b[31mred\x1b]0;title\x07\tafter tab\r\nsecond \u009b31m line\x00\x7f\n"
-        with StubOutpost(view=view(), log_steps=[log]) as stub:
+        with StubOutpost(view=view(), log_steps=[log]):
             rc, out, err = cli("run", "watch", "7")
         assert rc == 0, err
         assert out == "ok [31mred]0;title\tafter tab\nsecond 31m line\n"
 
     def test_a_log_line_split_across_reads_is_cleaned_whole(self, cli):
-        with StubOutpost(view=view(), log_steps=["a\x1b", "[2Jb\n"]) as stub:
+        with StubOutpost(view=view(), log_steps=["a\x1b", "[2Jb\n"]):
             rc, out, _ = cli("run", "watch", "7")
         assert (rc, out) == (0, "a[2Jb\n")
 
     def test_a_refusal_code_and_reason_with_control_characters_are_printed_cleaned(self, cli):
         body = {"reason": "cred\x1b[2Jential_missing", "message": "No\x07 credential\x9b."}
-        with StubOutpost(runs_reply=(401, body)) as stub:
+        with StubOutpost(runs_reply=(401, body)):
             rc, _, err = cli("run", "list")
         assert (rc, err) == (2, "outpost-gateway: cred[2Jential_missing: No credential.\n")
 
     def test_a_token_refusal_with_control_characters_is_printed_cleaned(self, cli):
         refusal = {"error": "invalid_client", "error_description": "credential_revoked: Gone\x1b[31m!"}
-        with StubOutpost(token_reply=(401, refusal)) as stub:
+        with StubOutpost(token_reply=(401, refusal)):
             rc, _, err = cli("run", "list")
         assert (rc, err) == (2, "outpost-gateway: Outpost refused the credential: credential_revoked: Gone[31m!\n")
 
@@ -1858,7 +1858,7 @@ class TestAuthHeader:
     ARGV = ()
 
     def test_prints_only_the_authorization_header_for_the_session_s_token(self, header):
-        with StubOutpost() as stub:
+        with StubOutpost():
             rc, out, err = header()
         assert rc == 0, err
         assert json.loads(out) == {"Authorization": f"Bearer {TOKEN}"}
@@ -1876,7 +1876,7 @@ class TestAuthHeader:
         assert paths == ["/gateway/sessions", "/broker/token"]
 
     def test_a_credential_written_after_a_run_with_none_is_used_by_the_next_run(self, header_unregistered, state):
-        with StubOutpost(state) as stub:
+        with StubOutpost(state):
             first = header_unregistered(authority=False)
             write_credential(state, HARNESS_KEY)
             second = header_unregistered(authority=False)
@@ -1900,7 +1900,7 @@ class TestAuthHeader:
     ):
         if authority:
             write_credential(state, HARNESS_KEY)
-        with StubOutpost(state, **stub_kwargs) as stub:
+        with StubOutpost(state, **stub_kwargs):
             rc, out, err = header_unregistered(authority=False)
         assert (rc, json.loads(out)) == (0, {})
         assert says in err
@@ -1926,7 +1926,7 @@ class TestAuthHeader:
         import time
 
         monkeypatch.setattr(outpost_http, "REACH_BUDGET_SECONDS", 0.05)
-        with StubOutpost() as stub:
+        with StubOutpost():
             rc, _, err = header()
             time.sleep(0.1)
             later = outpost_http.request("GET", "/nothing-here")
@@ -1936,7 +1936,7 @@ class TestAuthHeader:
     def test_the_header_reaches_a_real_process_through_the_entry_point_with_nothing_in_its_arguments(
         self, launcher, tmp_path, state
     ):
-        with StubOutpost(state) as stub:
+        with StubOutpost(state):
             r = _run(launcher, tmp_path, state, self.ARGV, extra_env={"GATEWAY_RUNNER_ENTRY": "auth_header"})
         assert r.proc.returncode == 0, r.proc.stderr
         assert json.loads(r.proc.stdout) == {"Authorization": f"Bearer {TOKEN}"}

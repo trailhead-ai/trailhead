@@ -18,8 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def make_trusted_checkout(dest: Path, source: Path = REPO_ROOT) -> Path:
-    """Copy what the pinned scripts run (``bin/``, the ``trailhead`` package, the portage plugin ``portage-eval`` imports,
-    ``pyproject.toml``) of *source* to
+    """Copy what the pinned scripts run (``bin/``, the ``trailhead`` package, the portage plugin
+    ``portage-eval`` imports, ``pyproject.toml``) of *source* to
     *dest*, closed to group and others."""
     dest.mkdir(parents=True)
     shutil.copytree(

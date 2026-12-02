@@ -32,7 +32,12 @@ import trailhead
 from trailhead import cli, outpost_lifecycle
 from trailhead import outpost_supervisor as osup
 from trailhead.gateway import outpost_http
-from trailhead.tests._gateway_support import denied_socket_folder, gateway_socket_path, short_state_dir, unix_http_server
+from trailhead.tests._gateway_support import (
+    denied_socket_folder,
+    gateway_socket_path,
+    short_state_dir,
+    unix_http_server,
+)
 from trailhead.outpost_lifecycle import (
     EXIT_FAILED,
     EXIT_RESTARTING,
@@ -914,7 +919,7 @@ class _TestOutpost:
 
 @pytest.fixture()
 def tcp_outpost(outpost):
-    """Outpost's TCP side only (health, the browser sign-in page), with the operator credential on disk and no socket."""
+    """Outpost's TCP side only (health, the browser sign-in page), with the operator credential on disk, no socket."""
     t = _TestOutpost()
     cred = outpost.state_dir / "operator" / "credential"
     cred.parent.mkdir(parents=True)

@@ -106,7 +106,10 @@ def start_hub(
     env: dict[str, str] | None = None,
     timeout: float = START_TIMEOUT_SECONDS,
 ) -> None:
-    """Ask Outpost, over its gateway socket, to start the hub for ``account``; returns on 200, raises OutpostRefusal otherwise."""
+    """Ask Outpost, over its gateway socket, to start the hub for ``account``.
+
+    Returns on 200, raises OutpostRefusal otherwise.
+    """
     validate_account(account)
     try:
         reply = outpost_http.request(

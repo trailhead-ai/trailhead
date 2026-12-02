@@ -95,7 +95,7 @@ class TestRequest:
 
     def test_success_prints_nothing_and_writes_no_log(self, run, outpost_state, trailhead_state):
         write_authority(outpost_state)
-        with StubOutpost(outpost_state) as stub:
+        with StubOutpost(outpost_state):
             proc, _ = run()
         assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
         assert _log_lines(trailhead_state) == []
@@ -157,7 +157,7 @@ class TestFailurePaths:
         self, run, outpost_state, trailhead_state, status, reason
     ):
         write_authority(outpost_state)
-        with StubOutpost(outpost_state, register_reply=(status, {"reason": reason, "message": ECHOED_SECRET})) as stub:
+        with StubOutpost(outpost_state, register_reply=(status, {"reason": reason, "message": ECHOED_SECRET})):
             proc, harness = run()
         assert proc.returncode == 0
         message = _hook_output(proc)
@@ -191,7 +191,7 @@ class TestFailurePaths:
         self, run, outpost_state, trailhead_state
     ):
         write_authority(outpost_state)
-        with StubOutpost(outpost_state, register_reply=(422, {"reason": ECHOED_SECRET, "message": ECHOED_SECRET})) as stub:
+        with StubOutpost(outpost_state, register_reply=(422, {"reason": ECHOED_SECRET, "message": ECHOED_SECRET})):
             proc, _ = run()
         assert proc.returncode == 0
         assert proc.stderr.strip() == "unexpected_reply"
@@ -213,7 +213,9 @@ class TestFailurePaths:
         if scenario == "missing":
             (outpost_state / "registration" / "credential").unlink()
         if scenario == "refused":
-            with StubOutpost(outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": ECHOED_SECRET})) as stub:
+            with StubOutpost(
+                outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": ECHOED_SECRET})
+            ):
                 proc, _ = run()
         else:
             proc, _ = run()
@@ -240,7 +242,7 @@ class TestNoCredentialMessage:
     def test_a_refusal_carries_outposts_reason_and_its_next_step(self, run, outpost_state):
         write_authority(outpost_state)
         reply = (403, {"reason": "host_not_allowed", "message": "Open Outpost from the host."})
-        with StubOutpost(outpost_state, register_reply=reply) as stub:
+        with StubOutpost(outpost_state, register_reply=reply):
             proc, _ = run()
         message = _hook_output(proc)
         assert "host_not_allowed" in message
@@ -248,7 +250,7 @@ class TestNoCredentialMessage:
 
     def test_a_refusal_without_a_message_carries_the_reasons_next_step(self, run, outpost_state):
         write_authority(outpost_state)
-        with StubOutpost(outpost_state, register_reply=(500, {"reason": "internal"})) as stub:
+        with StubOutpost(outpost_state, register_reply=(500, {"reason": "internal"})):
             proc, _ = run()
         message = _hook_output(proc)
         assert "internal" in message
@@ -257,14 +259,14 @@ class TestNoCredentialMessage:
         from trailhead.gateway.register import NO_GATEWAY_OUTSIDE_WORKSPACE
 
         write_authority(outpost_state)
-        with StubOutpost(outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": ECHOED_SECRET})) as stub:
+        with StubOutpost(outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": ECHOED_SECRET})):
             proc, _ = run()
         message = _hook_output(proc)
         assert NO_GATEWAY_OUTSIDE_WORKSPACE in message
         assert ECHOED_SECRET not in message
 
     def test_a_local_failure_names_its_reason_and_next_step(self, run, outpost_state):
-        with StubOutpost(outpost_state) as stub:
+        with StubOutpost(outpost_state):
             proc, _ = run()
         message = _hook_output(proc)
         assert "authority_missing" in message
@@ -273,7 +275,7 @@ class TestNoCredentialMessage:
     def test_a_message_with_control_characters_and_newlines_stays_one_clean_line(self, run, outpost_state):
         write_authority(outpost_state)
         dirty = "Do this.\nThen\tthat\x1b[31m now\x07."
-        with StubOutpost(outpost_state, register_reply=(403, {"reason": "host_not_allowed", "message": dirty})) as stub:
+        with StubOutpost(outpost_state, register_reply=(403, {"reason": "host_not_allowed", "message": dirty})):
             proc, _ = run()
         message = _hook_output(proc)
         assert "Do this. Then that" in message
@@ -374,14 +376,14 @@ class TestAuthorityIsReadSafely:
 class TestWithoutHookFlag:
     def test_reports_success_and_exit_zero(self, run, outpost_state):
         write_authority(outpost_state)
-        with StubOutpost(outpost_state) as stub:
+        with StubOutpost(outpost_state):
             proc, harness = run(("gateway", "register"))
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.strip() == f"registered ws-{harness[0]}-{harness[1]}"
 
     def test_reports_failure_with_a_nonzero_exit(self, run, outpost_state):
         write_authority(outpost_state)
-        with StubOutpost(outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": "x"})) as stub:
+        with StubOutpost(outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": "x"})):
             proc, _ = run(("gateway", "register"))
         assert proc.returncode == 1
         assert "not_in_workspace" in proc.stderr
@@ -411,7 +413,7 @@ class TestAuthorityProblems:
 
     def test_an_unforeseen_failure_exits_zero_with_a_generic_reason(self, run, outpost_state, trailhead_state):
         write_authority(outpost_state, "authority-日本語")
-        with StubOutpost(outpost_state) as stub:
+        with StubOutpost(outpost_state):
             proc, _ = run()
         assert proc.returncode == 0
         assert proc.stderr.strip() == "unexpected_failure"
@@ -435,7 +437,7 @@ class TestRefusalCarriesOutpostsNextStep:
     def test_a_refusal_holds_the_message_outpost_sent_with_its_reason(self, message, monkeypatch, outpost_state):
         from trailhead.gateway import register
 
-        with StubOutpost(outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": message})) as stub:
+        with StubOutpost(outpost_state, register_reply=(422, {"reason": "not_in_workspace", "message": message})):
             with pytest.raises(register.Refused) as refused:
                 self._register(monkeypatch, outpost_state)
         assert (refused.value.reason, refused.value.message) == ("not_in_workspace", message)
@@ -443,7 +445,7 @@ class TestRefusalCarriesOutpostsNextStep:
     def test_a_refusal_without_a_message_holds_none(self, monkeypatch, outpost_state):
         from trailhead.gateway import register
 
-        with StubOutpost(outpost_state, register_reply=(500, {"reason": "internal"})) as stub:
+        with StubOutpost(outpost_state, register_reply=(500, {"reason": "internal"})):
             with pytest.raises(register.Refused) as refused:
                 self._register(monkeypatch, outpost_state)
         assert (refused.value.reason, refused.value.message) == ("internal", None)

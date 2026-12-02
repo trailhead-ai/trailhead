@@ -122,8 +122,8 @@ def _read_authority() -> str:
 def register(*, timeout: float | None = TIMEOUT_SECONDS) -> str:
     """Register this process's harness; return the session key or raise :class:`Refused`.
 
-    The call goes over Outpost's gateway socket. A *timeout* of ``None`` leaves the call to the reach budget of the command that runs
-    it."""
+    The call goes over Outpost's gateway socket. A *timeout* of ``None`` leaves the call to the reach budget of the
+    command that runs it."""
     found = harness_process()
     if found is None:
         raise Refused(NO_HARNESS)
@@ -163,7 +163,10 @@ def no_credential_line(reason: str, message: str | None = None) -> str:
     if reason == OUTPOST_UNREACHABLE:
         why = "Outpost is unreachable; it will register on the first gateway call once Outpost is back"
     elif reason == SOCKET_NOT_REACHABLE:
-        why = "Outpost's gateway socket is not reachable from here (permission denied); it will register on the first gateway call from where it is"
+        why = (
+            "Outpost's gateway socket is not reachable from here (permission denied); "
+            "it will register on the first gateway call from where it is"
+        )
     elif reason == "not_in_workspace":
         why = NO_GATEWAY_OUTSIDE_WORKSPACE
     else:

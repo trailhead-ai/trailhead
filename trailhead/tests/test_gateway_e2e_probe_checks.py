@@ -182,7 +182,10 @@ def test_an_empty_listing_of_the_masked_folder_passes_on_linux_and_fails_elsewhe
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
-@pytest.mark.parametrize("listing", ["listing=state.db", f"listing={LATE_FILE}", f"listing=a,state.db,{LATE_FILE}", "listing=refused:state.db"])
+@pytest.mark.parametrize(
+    "listing",
+    ["listing=state.db", f"listing={LATE_FILE}", f"listing=a,state.db,{LATE_FILE}", "listing=refused:state.db"],
+)
 def test_a_listing_that_names_the_database_or_the_late_file_fails_on_every_platform(platform, listing):
     with pytest.raises(AssertionError, match="listed"):
         check_the_late_side_file_is_refused(DenialFacts({}, True), _listing_session(listing), platform=platform)
@@ -471,7 +474,10 @@ def test_the_dotfiles_checkout_is_the_workspace_sibling_unless_one_is_named(tmp_
     _template(home / ".local/share/chezmoi")
     assert dotfiles_checkout(env={"HOME": str(home)}, repo_root=repo) == sibling
     named = _template(tmp_path / "named")
-    assert dotfiles_checkout(env={"HOME": str(home), "TRAILHEAD_GATEWAY_E2E_DOTFILES": str(named)}, repo_root=repo) == named
+    assert (
+        dotfiles_checkout(env={"HOME": str(home), "TRAILHEAD_GATEWAY_E2E_DOTFILES": str(named)}, repo_root=repo)
+        == named
+    )
 
 
 def test_the_dotfiles_checkout_is_the_operators_chezmoi_source_outside_a_workspace(tmp_path):

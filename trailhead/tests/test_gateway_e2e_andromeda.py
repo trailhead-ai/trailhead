@@ -44,7 +44,6 @@ import shutil
 import socket
 import stat
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
@@ -139,7 +138,6 @@ def world(tmp_path_factory):
 def fake_runs(world):
     root, camp, outpost = world
     env = step_env(root, outpost)
-    port = outpost.port
     h1 = run_fake_harness(
         root,
         "h1",
@@ -341,7 +339,8 @@ def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
             steps["gateway_run_list"] = f"{gateway} run list"
             steps["claude_folder_write_at_launch"] = f"echo '{{}}' > '{camp.w1}/.claude/settings.json' && echo wrote"
             steps["claude_folder_write_after_launch"] = (
-                f"mkdir -p '{camp.w1}/later/.claude' && echo '{{}}' > '{camp.w1}/later/.claude/settings.json' && echo wrote"
+                f"mkdir -p '{camp.w1}/later/.claude' "
+                f"&& echo '{{}}' > '{camp.w1}/later/.claude/settings.json' && echo wrote"
             )
         paths = read_tool_paths(outpost.state, other_key, camp.w1)
         session = run_claude_session(
@@ -604,7 +603,6 @@ def run_world(tmp_path_factory):
                 time.sleep(0.5)
             stream_out = proc.stdout.read()
 
-            port = outpost.port
             first_id = rows_after_session[0][0] if rows_after_session else 1
             w2 = run_fake_harness(
                 root,

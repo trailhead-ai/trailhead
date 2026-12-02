@@ -101,7 +101,9 @@ def test_the_token_recorder_relays_a_request_and_learns_the_tokens_both_ways(mon
             time.sleep(0.1)
         assert reply.body["access_token"] == TOKEN, "the recorder did not relay the origin's answer"
         assert recorder.tokens == {TOKEN, "bearer-PLANTED-5c"}
-        assert outpost_http.request("POST", "/broker/token", form={"x": "y"}).status == 200, "the socket was not put back"
+        assert outpost_http.request("POST", "/broker/token", form={"x": "y"}).status == 200, (
+            "the socket was not put back"
+        )
 
 
 def test_the_stored_run_logs_are_read_by_name_and_a_token_in_one_is_found(tmp_path):

@@ -177,7 +177,9 @@ def test_a_config_that_is_missing_is_a_problem_naming_the_path(tmp_path):
 # --- require_run_host: each setup check, driven through injected probes -----------------------------------
 
 
-def _require(tmp_path: Path, *, groups=(1000, GID), known=True, answers=lambda path: True, home_mode=0o750, config=None):
+def _require(
+    tmp_path: Path, *, groups=(1000, GID), known=True, answers=lambda path: True, home_mode=0o750, config=None
+):
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     home.chmod(home_mode)

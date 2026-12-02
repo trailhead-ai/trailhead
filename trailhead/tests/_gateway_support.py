@@ -1,7 +1,8 @@
 """Shared fixtures for tests of the Outpost gateway commands.
 
 ``StubOutpost`` is a stand-in for the Outpost routes the gateway
-commands call, served on the unix socket Outpost serves them on (``<state>/gateway/gateway.sock``); ``run_under_harness`` runs a shell command as a child of a fake
+commands call, served on the unix socket Outpost serves them on (``<state>/gateway/gateway.sock``);
+``run_under_harness`` runs a shell command as a child of a fake
 harness process, so the command finds a real harness ancestor and a real session
 key; ``run_gateway_runner`` uses it to run ``_gateway_runner.py`` and returns what
 the command printed. The ``*_cmd`` builders are the shell commands that run the two

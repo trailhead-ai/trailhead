@@ -187,7 +187,8 @@ class TestHarnessCwd:
         working folder as *cwd*."""
         return (
             '#!/bin/sh\nif [ "$5" = txt ]; then\n'
-            f'  if [ "$3" = 50 ]; then printf "ftxt\\nn{launcher.resolve()}\\n"; else printf "ftxt\\nn/bin/zsh\\n"; fi\n'
+            f'  if [ "$3" = 50 ]; then printf "ftxt\\nn{launcher.resolve()}\\n"; '
+            'else printf "ftxt\\nn/bin/zsh\\n"; fi\n'
             f'else printf "p50\\nfcwd\\nn{cwd}\\n"; fi\n'
         )
 

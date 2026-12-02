@@ -1386,8 +1386,9 @@ class TestLocalBackendFromInsideTheSandbox:
         assert out.count("next step: stop and report") == 2
         assert "interrupted" not in out and "resubmit" not in out
 
-    def test_a_request_started_where_the_detector_sees_no_sandbox_whose_worker_is_gone_is_interrupted_even_with_the_marker(
-            self, ws, monkeypatch):
+    def test_a_request_started_where_the_detector_sees_no_sandbox_whose_worker_is_gone_is_interrupted_even_with_the_marker(  # noqa: E501
+        self, ws, monkeypatch
+    ):
         _outside_sandbox(ws, monkeypatch)
         monkeypatch.setenv("SANDBOX_RUNTIME", "1")
         request_id = self._killed(ws)

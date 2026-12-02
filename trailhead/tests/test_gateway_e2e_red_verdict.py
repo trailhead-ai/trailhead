@@ -20,10 +20,17 @@ MARKER = "invalid choice: 'start'"
 
 
 def _junit(failures: list[str] = (), errors: list[str] = (), passed: list[str] = ()) -> str:
-    cases = [f'<testcase name="t_fail{i}"><failure message={quoteattr(m)}>{escape(m)}</failure></testcase>' for i, m in enumerate(failures)]
-    cases += [f'<testcase name="t_err{i}"><error message={quoteattr(m.splitlines()[0])}>{escape(m)}</error></testcase>' for i, m in enumerate(errors)]
+    cases = [
+        f'<testcase name="t_fail{i}"><failure message={quoteattr(m)}>{escape(m)}</failure></testcase>'
+        for i, m in enumerate(failures)
+    ]
+    cases += [
+        f'<testcase name="t_err{i}"><error message={quoteattr(m.splitlines()[0])}>{escape(m)}</error></testcase>'
+        for i, m in enumerate(errors)
+    ]
     cases += [f'<testcase name="{n}"/>' for n in passed]
-    return f'<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="{len(errors)}" failures="{len(failures)}">{"".join(cases)}</testsuite></testsuites>'
+    suite = f'<testsuite name="pytest" errors="{len(errors)}" failures="{len(failures)}">{"".join(cases)}</testsuite>'
+    return f'<?xml version="1.0"?><testsuites>{suite}</testsuites>'
 
 
 def test_setup_errors_name_the_first_setup_check_that_failed():
@@ -36,7 +43,10 @@ def test_setup_errors_name_the_first_setup_check_that_failed():
 
 def test_an_error_that_is_not_a_setup_report_is_named_by_its_own_first_line():
     xml = _junit(errors=["RuntimeError: outpost did not boot\ntraceback"])
-    assert red_verdict(xml, "", expect_fail=5, markers=(MARKER,)) == (False, "setup failed: RuntimeError: outpost did not boot")
+    assert red_verdict(xml, "", expect_fail=5, markers=(MARKER,)) == (
+        False,
+        "setup failed: RuntimeError: outpost did not boot",
+    )
 
 
 def test_exactly_the_expected_failures_with_the_marker_are_a_valid_red():
@@ -58,7 +68,14 @@ def test_one_failure_either_side_of_the_expected_count_is_invalid(failures):
 
 def test_each_failure_must_carry_one_of_the_signals_when_asked():
     xml = _junit(failures=["invalid choice: 'cancel'", "boom"], passed=["test_no_secret_or_token"])
-    ok, text = red_verdict(xml, "", expect_fail=2, markers=("invalid choice: 'cancel'",), per_failure=True, allow_pass=("no_secret_or_token",))
+    ok, text = red_verdict(
+        xml,
+        "",
+        expect_fail=2,
+        markers=("invalid choice: 'cancel'",),
+        per_failure=True,
+        allow_pass=("no_secret_or_token",),
+    )
     assert not ok and "t_fail1" in text
     assert "2 failures" in text and "0 errors" in text
 
@@ -73,14 +90,28 @@ def test_a_failure_carries_its_signal_in_either_its_message_or_its_body(where):
 
 def test_a_passing_test_that_is_not_allowed_to_pass_is_invalid_when_each_failure_is_checked():
     xml = _junit(failures=["invalid choice: 'cancel'"], passed=["test_other"])
-    ok, text = red_verdict(xml, "", expect_fail=1, markers=("invalid choice: 'cancel'",), per_failure=True, allow_pass=("no_secret_or_token",))
+    ok, text = red_verdict(
+        xml,
+        "",
+        expect_fail=1,
+        markers=("invalid choice: 'cancel'",),
+        per_failure=True,
+        allow_pass=("no_secret_or_token",),
+    )
     assert not ok and "test_other" in text
 
 
 def test_every_failure_carrying_a_signal_with_only_the_allowed_pass_is_valid():
-    xml = _junit(failures=["unrecognized arguments: --log", "invalid choice: 'cancel'"], passed=["test_no_secret_or_token"])
+    xml = _junit(
+        failures=["unrecognized arguments: --log", "invalid choice: 'cancel'"], passed=["test_no_secret_or_token"]
+    )
     assert red_verdict(
-        xml, "", expect_fail=2, markers=("invalid choice: 'cancel'", "unrecognized arguments: --log"), per_failure=True, allow_pass=("no_secret_or_token",)
+        xml,
+        "",
+        expect_fail=2,
+        markers=("invalid choice: 'cancel'", "unrecognized arguments: --log"),
+        per_failure=True,
+        allow_pass=("no_secret_or_token",),
     ) == (True, "red valid")
 
 
@@ -91,8 +122,23 @@ def test_the_command_prints_the_verdict_and_exits_by_it(tmp_path):
         log = tmp_path / "red.log"
         log.write_text(MARKER)
         return subprocess.run(
-            [sys.executable, "-m", "trailhead.tests._gateway_e2e_support", "red-verdict", "--xml", str(report), "--log", str(log), "--expect-fail", "2", "--marker", MARKER],
-            capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2],
+            [
+                sys.executable,
+                "-m",
+                "trailhead.tests._gateway_e2e_support",
+                "red-verdict",
+                "--xml",
+                str(report),
+                "--log",
+                str(log),
+                "--expect-fail",
+                "2",
+                "--marker",
+                MARKER,
+            ],
+            capture_output=True,
+            text=True,
+            cwd=Path(__file__).resolve().parents[2],
         )
 
     good = run(_junit(failures=["f", "f"]))
@@ -100,7 +146,22 @@ def test_the_command_prints_the_verdict_and_exits_by_it(tmp_path):
     bad = run(_junit(errors=[SETUP_ERROR]))
     assert bad.returncode == 1 and bad.stdout.strip().startswith("setup failed: there is no outpost-run group")
     missing = subprocess.run(
-        [sys.executable, "-m", "trailhead.tests._gateway_e2e_support", "red-verdict", "--xml", str(tmp_path / "none.xml"), "--log", str(tmp_path / "none.log"), "--expect-fail", "2", "--marker", MARKER],
-        capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2],
+        [
+            sys.executable,
+            "-m",
+            "trailhead.tests._gateway_e2e_support",
+            "red-verdict",
+            "--xml",
+            str(tmp_path / "none.xml"),
+            "--log",
+            str(tmp_path / "none.log"),
+            "--expect-fail",
+            "2",
+            "--marker",
+            MARKER,
+        ],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[2],
     )
     assert missing.returncode == 1 and missing.stdout.startswith("invalid: no pytest report")

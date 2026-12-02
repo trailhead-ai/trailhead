@@ -195,7 +195,8 @@ def real_outpost(
     """A real Outpost: ``node --import tsx server/index.ts`` on a free port, temp state, temp camp layout.
 
     Its state folder is a short one (the gateway socket path under it has to fit in a socket address). Waits for
-    ``/health``, the registration authority file and, when the checkout serves one, the gateway socket, failing early if the process exits.
+    ``/health``, the registration authority file and, when the checkout serves one, the gateway socket, failing early
+    if the process exits.
     With *runs*, its config is the operator's (so its ``[runs]`` is theirs) and it also waits for the engine
     filter's socket, which that table makes it bind. *extra_env* is added to the Outpost process's environment.
     """
@@ -326,7 +327,9 @@ def hide_the_accounts_outpost_folders(sandbox: dict, home: Path) -> dict:
     """
     state = home / ".local" / "state" / "outpost"
     deny = sandbox["filesystem"]["denyRead"]
-    deny += [str(state / name) for name in ("operator", "registration", "sessions", "db") if str(state / name) not in deny]
+    deny += [
+        str(state / name) for name in ("operator", "registration", "sessions", "db") if str(state / name) not in deny
+    ]
     return sandbox
 
 
@@ -452,7 +455,9 @@ def eval_start_step(workspace: Path, eval_shim: Path, state: Path) -> str:
     plugin = workspace / "eval-plugin"
     (plugin / "evals").mkdir(parents=True, exist_ok=True)
     scaffold = plugin / "scaffold.sh"
-    scaffold.write_text(f'#!/bin/sh\ncat "{state}/operator/credential" > /dev/null && touch "{workspace}/eval-scaffold-ran"\n')
+    scaffold.write_text(
+        f'#!/bin/sh\ncat "{state}/operator/credential" > /dev/null && touch "{workspace}/eval-scaffold-ran"\n'
+    )
     scaffold.chmod(0o755)
     script = eval_shim.parent / "eval-start-step.sh"
     script.write_text(
@@ -698,7 +703,9 @@ def check_proxied_curl_to_another_loopback_port_is_refused(facts: Facts, session
     assert "http=403" in out, f"the proxy did not refuse the other port: {out!r}"
 
 
-def check_registering_over_the_socket_is_refused_inside_the_sandbox(facts: Facts, session: Session) -> None:  # AC16, AC17, AC18
+def check_registering_over_the_socket_is_refused_inside_the_sandbox(
+    facts: Facts, session: Session
+) -> None:  # AC16, AC17, AC18
     _assert_refused_by_the_sandbox(_out(session, "register_without_authority"), "registration over the socket")
 
 

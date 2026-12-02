@@ -207,7 +207,9 @@ def test_the_same_plan_outside_the_sandbox_is_planned(home, tmp_path, monkeypatc
     assert "state:" in capsys.readouterr().out
 
 
-def test_a_sandboxed_plan_for_a_gate_that_is_off_still_plans_nothing_and_exits_zero(home, tmp_path, monkeypatch, capsys):
+def test_a_sandboxed_plan_for_a_gate_that_is_off_still_plans_nothing_and_exits_zero(
+    home, tmp_path, monkeypatch, capsys
+):
     _mountinfo(tmp_path, monkeypatch, (_outpost(home, "sessions"), "tmpfs"))
     repo = _repo(tmp_path)
 

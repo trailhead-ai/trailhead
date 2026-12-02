@@ -134,7 +134,6 @@ def cancel_world(tmp_path_factory):
             )
             gateway = install_shims(root, outpost, port=recorder.port) / "outpost-gateway"
             env = step_env(root, outpost, port=recorder.port)
-            port = outpost.port
             n = iter(range(10_000))
 
             def gw(cwd, *argv):
