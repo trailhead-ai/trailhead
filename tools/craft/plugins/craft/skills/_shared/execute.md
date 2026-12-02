@@ -2653,10 +2653,11 @@ held item, deferred, separate or brainstorm, whose verdict was drop, and the
 `/craft:brainstorm task/<id>` command for each brainstorm task). When the checker ran, the command
 also prints the checker's own drops and merges as a section of their own, after that block and
 before the decision sentences, and the line that says how to defer one of them after all; carry both
-as printed. The phase lines follow that section, with the [gate tally](#phase-1-test-runner-gate) (`full gates: <n>, queued <m> minutes`) among them, and the report closes with the decision sentences
-the same command prints, which include the entries the final sweep marked done or returned to open,
-or its line saying the build made no decisions about found work. Carry the script's output as
-printed. Those decision sentences are the report's last lines: next steps, environment notes and
+as printed. The phase lines follow that section, with the [gate tally](#phase-1-test-runner-gate)
+(`full gates: <n>, queued <m> minutes`) among them, and the report closes with the decision
+sentences the same command prints, which include the entries the final sweep marked done or returned
+to open, or its line saying the build made no decisions about found work. Carry the script's output
+as printed. Those decision sentences are the report's last lines: next steps, environment notes and
 anything else the report says go between the needs-the-operator block and them, never after them,
 and a finding's decision is said there and not also in a phase line or a table above.
 
