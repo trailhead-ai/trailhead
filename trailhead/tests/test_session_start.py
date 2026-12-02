@@ -2926,7 +2926,8 @@ def _account_paths(env, home, name) -> list[Path]:
     ]
 
 
-def test_hub_reads_deny_every_other_accounts_paths_and_credential_folders_but_none_of_its_own(tmp_path):
+def test_hub_reads_deny_every_other_accounts_paths_and_credential_folders_but_none_of_its_own(off_temp):
+    tmp_path = off_temp
     env, home = _two_hub_accounts(tmp_path)
     for mine, theirs in (("a", "b"), ("b", "a")):
         settings = _settings_of(_hub_launched_for(env, home, mine))
@@ -2943,7 +2944,8 @@ def test_hub_reads_deny_every_other_accounts_paths_and_credential_folders_but_no
             assert f"Read(/{home / rel}/**)" in rules
 
 
-def test_a_hub_with_no_other_account_denies_no_other_account_path_and_still_launches(tmp_path):
+def test_a_hub_with_no_other_account_denies_no_other_account_path_and_still_launches(off_temp):
+    tmp_path = off_temp
     env, home = _two_hub_accounts(tmp_path)
     for path in (Path(env["RANGER_CONFIG_DIR"]) / "hubs" / "b.json",):
         path.unlink()
@@ -2973,7 +2975,8 @@ def test_a_hub_whose_own_config_is_malformed_or_unreadable_is_refused_naming_the
         _hub_launched_for(env, home, "a")
 
 
-def test_hub_writes_deny_another_accounts_vault_and_mirror_though_its_lore_state_is_writable(tmp_path):
+def test_hub_writes_deny_another_accounts_vault_and_mirror_though_its_lore_state_is_writable(off_temp):
+    tmp_path = off_temp
     env, home = _two_hub_accounts(tmp_path)
     for mine, theirs in (("a", "b"), ("b", "a")):
         settings = _settings_of(_hub_launched_for(env, home, mine))
@@ -3383,7 +3386,8 @@ def test_setup_sandbox_only_refuses_a_managed_read_denial_it_cannot_enforce_nami
     assert "Read(.env)" in captured.err and str(managed) in captured.err
 
 
-def test_a_session_with_a_directory_scopes_a_bare_read_denial_under_it_and_launches(tmp_path):
+def test_a_session_with_a_directory_scopes_a_bare_read_denial_under_it_and_launches(off_temp):
+    tmp_path = off_temp
     env, ws = _ritual_ready(tmp_path)
     _real_shape_user_with_denials(env, ws, "Read(.env)")
     reads = _sandbox_of(env, ws)["denied_reads"]
@@ -4077,8 +4081,9 @@ def _merged_writable(user_fs: dict, launch_fs: dict, path: Path) -> bool:
 
 
 def test_a_build_launch_accepts_a_user_allow_on_the_whole_clone_gitdir_and_derives_only_the_build_git_writes(
-    tmp_path, hermetic_git_env
+    off_temp, hermetic_git_env
 ):
+    tmp_path = off_temp
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     user_fs = _whole_gitdir_user(env, ws, str(common))
     fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
@@ -4103,8 +4108,9 @@ def test_a_build_launch_accepts_a_user_allow_on_the_whole_clone_gitdir_and_deriv
     "worktrees/elsewhere/modules/sub/config",
 ])
 def test_a_whole_gitdir_allow_leaves_every_path_that_can_redirect_gits_config_or_hooks_unwritable(
-    tmp_path, hermetic_git_env, rel
+    off_temp, hermetic_git_env, rel
 ):
+    tmp_path = off_temp
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     git_env = {**hermetic_git_env, "HOME": env["HOME"]}
     _git(common.parent, "worktree", "add", "-q", "-b", "elsewhere", str(tmp_path / "elsewhere"), env=git_env)
@@ -4114,8 +4120,9 @@ def test_a_whole_gitdir_allow_leaves_every_path_that_can_redirect_gits_config_or
 
 
 def test_a_whole_gitdir_allow_names_each_existing_worktrees_redirecting_paths_literally_beside_the_glob(
-    tmp_path, hermetic_git_env
+    off_temp, hermetic_git_env
 ):
+    tmp_path = off_temp
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     git_env = {**hermetic_git_env, "HOME": env["HOME"]}
     siblings = ("elsewhere", "third")
@@ -4134,7 +4141,8 @@ def test_a_whole_gitdir_allow_names_each_existing_worktrees_redirecting_paths_li
     assert {f"{common}/worktrees/*/{leaf}" for leaf in ("modules", "commondir", "config.worktree")} <= set(deny)
 
 
-def test_a_build_launch_refuses_a_user_allow_on_the_clone_root_naming_the_entry(tmp_path, hermetic_git_env):
+def test_a_build_launch_refuses_a_user_allow_on_the_clone_root_naming_the_entry(off_temp, hermetic_git_env):
+    tmp_path = off_temp
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     clone = str(common.parent)
     _whole_gitdir_user(env, ws, clone)
@@ -4144,8 +4152,9 @@ def test_a_build_launch_refuses_a_user_allow_on_the_clone_root_naming_the_entry(
 
 
 def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_profile_leaves_the_admin_files_writable(
-    tmp_path, hermetic_git_env
+    off_temp, hermetic_git_env
 ):
+    tmp_path = off_temp
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     _whole_gitdir_user(env, ws, str(common))
     leaky = replace(BUILD_PROFILE, write_denied_roles=RITUAL_PROFILE.write_denied_roles)
@@ -4155,8 +4164,9 @@ def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_profile_leaves_the
 
 
 def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_worktree_gitdir_modules_and_config_are_writable(
-    tmp_path, hermetic_git_env, monkeypatch
+    off_temp, hermetic_git_env, monkeypatch
 ):
+    tmp_path = off_temp
     from trailhead import launch_profile
 
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
@@ -4173,7 +4183,8 @@ def test_a_build_launch_refuses_a_whole_gitdir_allow_when_the_worktree_gitdir_mo
     assert repr(str(common)) in str(raised.value)
 
 
-def test_a_ritual_launch_with_a_whole_gitdir_allow_denies_that_gitdir_entirely(tmp_path, hermetic_git_env):
+def test_a_ritual_launch_with_a_whole_gitdir_allow_denies_that_gitdir_entirely(off_temp, hermetic_git_env):
+    tmp_path = off_temp
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     _whole_gitdir_user(env, ws, str(common))
     fs = _settings_of(_ritual_start(env, ws))["sandbox"]["filesystem"]
@@ -4181,7 +4192,8 @@ def test_a_ritual_launch_with_a_whole_gitdir_allow_denies_that_gitdir_entirely(t
     assert not {str(common), str(common / "objects"), str(common / "worktrees" / "source")} & set(fs["allowWrite"])
 
 
-def test_a_build_launch_fully_denies_a_user_allowed_clone_gitdir_outside_the_workspace(tmp_path, hermetic_git_env):
+def test_a_build_launch_fully_denies_a_user_allowed_clone_gitdir_outside_the_workspace(off_temp, hermetic_git_env):
+    tmp_path = off_temp
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
     elsewhere = tmp_path.resolve() / "code" / "elsewhere" / ".git"
     elsewhere.mkdir(parents=True)
