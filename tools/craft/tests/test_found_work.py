@@ -4505,6 +4505,51 @@ def test_a_decision_carrying_the_flags_of_the_verdict_line_it_cites_is_accepted(
     assert code == 0, err
 
 
+@pytest.mark.parametrize("flag", ["security", "held"])
+def test_an_unchecked_decision_whose_flags_contradict_the_verdict_line_it_cites_is_refused(capsys, tmp_path, flag):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_decide(deferral_with({**UNCHECKED, flag: True}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "check-flags-contradict"
+    assert entries(lore) == []
+
+
+def test_an_unchecked_decision_carrying_the_flags_of_the_verdict_line_it_cites_is_accepted(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = deferral_with(
+        {**UNCHECKED, "security": True, "held": True}, held=True, finding={"security": True, "where": ["src/a.py:3"]}
+    )
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+
+
+@pytest.mark.parametrize("flag", ["security", "held"])
+def test_an_unchecked_check_with_a_non_boolean_flag_is_refused_as_malformed(capsys, tmp_path, flag):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(deferral_with({**UNCHECKED, flag: "yes"}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert f"check.{flag} must be a boolean" in err
+
+
+def test_an_unchecked_check_with_an_unexpected_key_is_refused_naming_the_key_not_the_code(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(deferral_with({**UNCHECKED, "run": RUN}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert "run" in err
+    assert "must be one of" not in err
+
+
+def test_an_unchecked_check_with_an_unknown_code_is_refused_listing_the_allowed_codes(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(deferral_with({"unchecked": "whatever"}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert "check.unchecked must be one of" in err
+    assert "no-verdict" in err
+
+
 @pytest.mark.parametrize("extra,truncated", [(0, False), (1, True)])
 def test_a_checker_drops_what_is_cut_with_an_ellipsis_past_the_log_budget(capsys, tmp_path, extra, truncated):
     lore = spec_lore(tmp_path, spec_body(entry_md(1)))

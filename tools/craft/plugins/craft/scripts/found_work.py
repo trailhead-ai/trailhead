@@ -38,10 +38,10 @@ The check object (required on `deferred`, `separate` and `brainstorm`, refused `
     {"verdict": "drop", "reason": "<why>", "run": "chk-<8 hex>"}
     {"verdict": "merge", "reason": "<why>", "merge_into": "F<n>", "run": "chk-<8 hex>"}   (`checker-dropped` only)
     {"verdict": "kept by operator"}                       (or with the "run" and "reason" of the checker's drop it overruled)
-    {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`)
+    {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`; may carry `security` / `held`)
 `run` is the `run_id` `verdicts` printed. `check-required` is a guardrail against a forgotten check, not proof of one: a
 run id is the session's own claim, and nothing here confirms the checker ran or that the verdict is the one it returned.
-A verdict object may also carry the `security` and `held` flags of the verdict line it copies; `decide` refuses
+A verdict or unchecked object may also carry the `security` and `held` flags of the verdict line it copies; `decide` refuses
 `check-flags-contradict` a decision that leaves `finding.security` or `held` false where that line sets it, so an item
 the verdict line marks held or security cannot be dropped or written as if it were not. A check that carries neither flag
 is not cross-checked. The check rides the log's `why:` as a prefix, joined to the session's own
@@ -811,6 +811,16 @@ def _require_check_reason(text: str) -> None:
         raise Refusal(str(exc), "malformed-input")
 
 
+def _check_flags(raw: dict) -> dict[str, bool]:
+    """The check's optional boolean `security` and `held` flags, False when absent."""
+    flags = {}
+    for name in ("security", "held"):
+        flags[name] = raw.get(name, False)
+        if not isinstance(flags[name], bool):
+            raise Refusal(f"check.{name} must be a boolean", "malformed-input")
+    return flags
+
+
 def _parse_check(raw, kind: str) -> _Check | None:
     """The `check` object, shape-checked against its closed vocabulary; None when the document carries none."""
     if raw is None:
@@ -827,18 +837,20 @@ def _parse_check(raw, kind: str) -> _Check | None:
         raise Refusal("check must be an object", "malformed-input")
     if "unchecked" in raw:
         code = raw["unchecked"]
-        if kind == CHECKER_DROPPED or set(raw) != {"unchecked"} or code not in UNCHECKED_CODES:
+        if kind == CHECKER_DROPPED or code not in UNCHECKED_CODES:
             raise Refusal(f"check.unchecked must be one of {', '.join(sorted(UNCHECKED_CODES))}", "malformed-input")
-        return _Check("unchecked", code=code)
+        extra = sorted(set(raw) - {"unchecked", "security", "held"})
+        if extra:
+            raise Refusal(
+                f"an unchecked check takes only unchecked, security and held, not {', '.join(extra)}",
+                "malformed-input",
+            )
+        return _Check("unchecked", code=code, **_check_flags(raw))
     verdict = raw.get("verdict")
     allowed = ("drop", "merge") if kind == CHECKER_DROPPED else ("keep", "drop", "kept by operator")
     if set(raw) - {"verdict", "reason", "merge_into", "run", "security", "held"} or verdict not in allowed:
         raise Refusal(f"check.verdict must be one of {', '.join(allowed)}", "malformed-input")
-    flags = {}
-    for name in ("security", "held"):
-        flags[name] = raw.get(name, False)
-        if not isinstance(flags[name], bool):
-            raise Refusal(f"check.{name} must be a boolean", "malformed-input")
+    flags = _check_flags(raw)
     reason, merge_into, run = (_optional_str(raw, n) for n in ("reason", "merge_into", "run"))
     if verdict == "kept by operator":
         if merge_into is not None or (reason is None) != (run is None):
