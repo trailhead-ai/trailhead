@@ -35,13 +35,17 @@ Public API:
     excise_section(body) -> str            the body without the section
     has_section(body) -> bool              whether the section heading is present
     section_is_last(body) -> bool          whether only blank lines follow the section
-    compose_entry(id, title, what, where, found) -> str
+    compose_entry(id, title, what, where, found, severity=None, category=None) -> str
                                            one `status: open` entry in the grammar
                                            above, the only place it is written;
                                            raises FollowupsError when parsing
                                            the result would not read back the
                                            same fields (a line break in a field,
-                                           an empty field, a bad id or path)
+                                           an empty field, a bad id or path, a
+                                           field or verdict reason that renders
+                                           blank); severity and category are
+                                           written as their own lines only when
+                                           given
     append_entry(body, entry_text) -> str  the body with the entry added: the
                                            section is created at the end when
                                            absent, otherwise the entry lands

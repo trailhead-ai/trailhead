@@ -90,7 +90,8 @@ and is followed by a result line):
                next `F<n>` (one above the highest id present, dropped entries
                included; `F1` when absent) is the decision line's
                `record: spec/<id>#F<n>`. The entry (`status: open`, `what`, `where`,
-               `found`, no `from`) keeps bare paths in `where` (a trailing
+               `found`, no `from`, and the optional `severity` and `category` lines
+               when the finding carries them) keeps bare paths in `where` (a trailing
                `:<line>` or `:<line>-<line>` is stripped, repeats dropped; the
                decision line keeps `path:line`, and a path with a `:` left after the
                strip is refused as `path-outside-repository` before any capture)

@@ -2324,7 +2324,9 @@ a security finding, give the security auditor's severity, lowercased, as `severi
 as `category`; a security finding with no reviewer severity leaves both out, and a category outside
 the auditor's list is sent as `other`. Neither goes on a finding with `security` false. If the
 script refuses the severity with `reason-code: malformed-input`, send the document again without it:
-the entry is then written unrated and stays urgent. Write the document with a file-write tool to a
+the entry is then written unrated and stays urgent. If it refuses the category the same way, send
+the document again with category `other` (and without severity if that is refused too), so the
+deferral still lands and the entry stays urgent. Write the document with a file-write tool to a
 temporary file outside the repository, never with a shell heredoc or `echo`. A `folded` or `dropped`
 decision writes nothing beyond the log; make the fix only after the script exits 0. A retry after an
 error sends the same document again; the script returns an earlier `written` result instead of

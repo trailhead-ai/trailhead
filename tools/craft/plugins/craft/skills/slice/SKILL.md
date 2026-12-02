@@ -735,9 +735,11 @@ either of these holds:
 - **Security.** The listing prints `security-urgent: yes` for it. That line sits outside the fence
   and is the script's own reading of the entry's marker and its recorded severity: `yes` for a
   security entry rated medium or above, or rated nothing. A security entry rated low or
-  informational prints `security-urgent: no` and is not urgent for this tier, so it is chosen only
-  by the selection order below. It still counts as a security finding for the drop question next:
-  the `security:` line stays `yes`, and it is never dropped or moved out without the operator.
+  informational prints `security-urgent: no`: it is not urgent on its security marker alone, but it
+  is urgent when it qualifies under the Judged kind below with its evidence in hand, and otherwise
+  it is chosen only by the selection order below. It still counts as a security finding for the drop
+  question next: the `security:` line stays `yes`, and it is never dropped or moved out without the
+  operator.
 - **Judged.** From the code at its `where` paths and the spec's `## Slices` ledger, the entry shows
   that a slice already on the ledger shipped something broken (the code does not do what that
   slice's value claim, or a criterion it covered, says it does), or that it blocks a remaining
