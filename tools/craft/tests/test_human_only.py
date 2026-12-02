@@ -18,6 +18,8 @@ HUMAN_ONLY = SCRIPTS / "human_only.py"
 GATE = SCRIPTS / "criterion_gate.py"
 
 sys.path.insert(0, str(SCRIPTS))
+import covers_gate  # noqa: E402
+import criterion_gate  # noqa: E402
 import human_only  # noqa: E402
 
 VAULT = "beta"
@@ -62,9 +64,17 @@ def _replace(runner, body):
     assert runner(["record", "update", SPEC_ID, "--vault", VAULT], body).returncode == 0
 
 
-def _approve(runner, capsys, tmp_path, criteria, reply, *, vault=VAULT):
+def _shown(runner, ids):
+    """`ACn=<fingerprint>` for each id, as the criterion's text reads in the spec right now."""
+    texts = dict(covers_gate.parse_criteria_with_text(_show(runner)["body"]))
+    return ",".join(f"{i}={criterion_gate.fingerprint(texts[i])}" for i in ids.split(","))
+
+
+def _approve(runner, capsys, tmp_path, criteria, reply, *, vault=VAULT, shown=None, raw=False):
     path = tmp_path / "reply.txt"
     path.write_text(reply, encoding="utf-8")
+    if not raw:
+        criteria = shown if shown is not None else _shown(runner, criteria)
     capsys.readouterr()
     code = human_only.main(
         ["approve", "--spec", SPEC, "--vault", vault, "--criteria", criteria, "--reply", str(path)], runner
@@ -80,7 +90,7 @@ def _gate(body, tmp_path):
 def test_an_approval_it_writes_is_accepted_by_the_ready_gate_until_the_criterion_is_reworded(runner, capsys, tmp_path):
     _make(runner, _body(BANNER))
     assert _gate(_show(runner)["body"], tmp_path).returncode == 1
-    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "Yes, I approve AC7.")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "approve AC7")
     assert code == 0, err
     approved = _gate(_show(runner)["body"], tmp_path)
     assert (approved.returncode, approved.stdout.strip()) == (0, "AC7: manual-check [human-only]"), approved.stderr
@@ -91,7 +101,7 @@ def test_an_approval_it_writes_is_accepted_by_the_ready_gate_until_the_criterion
 
 def test_a_reply_naming_one_criterion_approves_only_that_one_and_prints_the_other_as_left(runner, capsys, tmp_path):
     _make(runner, _body(BANNER, CHIME))
-    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", "I approve AC7 as written.")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", "approve AC7")
     assert code == 0, err
     assert out.splitlines() == ["approved: AC7", "left unapproved: AC9"]
     gate = _gate(_show(runner)["body"], tmp_path)
@@ -109,9 +119,21 @@ def test_a_reply_naming_one_criterion_approves_only_that_one_and_prints_the_othe
         "go",
         "AC7 is fine, AC9 too",
         "approve AC17",
+        "Yes, I approve AC7.",
+        "do not approve AC7",
+        "do *not* approve AC7",
+        "I refuse to approve AC7",
+        "no. approve AC7",
+        "To approve AC7, reply approve AC7.",
+        "Approve AC7? No.",
+        "I would not, on reflection, approve AC7",
+        "do not, approve AC7",
+        "approve AC7, not AC9",
+        "approve AC7 as written",
+        "approve AC7. Actually, I do not approve AC7.",
     ],
 )
-def test_a_reply_that_does_not_name_the_criterion_exactly_writes_nothing(runner, capsys, tmp_path, reply):
+def test_a_reply_with_no_line_that_is_exactly_the_approve_form_writes_nothing(runner, capsys, tmp_path, reply):
     _make(runner, _body(BANNER, CHIME))
     revision = _show(runner)["revision"]
     code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", reply)
@@ -123,44 +145,34 @@ def test_a_reply_that_does_not_name_the_criterion_exactly_writes_nothing(runner,
 @pytest.mark.parametrize(
     "reply",
     [
-        "do not approve AC7",
-        "Don't approve AC7",
-        "I will never approve AC7",
-        "not approve AC7",
-        "I cannot approve AC7 as written",
-        "approve AC7. Actually, I do not approve AC7.",
+        "approve AC7\nAC9 is a bare mention.",
+        "I do not approve AC9\n  Approve ac7.  ",
+        "AC9? Not yet.\nAPPROVE AC7!",
+        "approve AC7,   AC11",
+        "approve AC7 and AC11;",
     ],
 )
-def test_a_reply_that_refuses_the_criterion_in_the_asked_for_form_writes_nothing(runner, capsys, tmp_path, reply):
-    _make(runner, _body(BANNER))
-    revision = _show(runner)["revision"]
-    code, out, err = _approve(runner, capsys, tmp_path, "AC7", reply)
-    assert code == 1 and "reason-code: reply-names-no-criterion" in err
-    assert out.splitlines() == ["left unapproved: AC7"]
-    assert _show(runner)["revision"] == revision
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "approve AC7, not AC9",
-        "Approve ac7. AC9 is a bare mention.",
-        "I do not approve AC9 but approve AC7",
-        "AC9? Not yet. approve AC7",
-    ],
-)
-def test_only_the_criterion_asked_for_by_approve_form_is_approved_when_others_are_declined_or_bare(
-    runner, capsys, tmp_path, reply
-):
+def test_only_a_criterion_on_an_exact_approve_line_is_approved_and_the_rest_are_left(runner, capsys, tmp_path, reply):
     _make(runner, _body(BANNER, CHIME))
     code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", reply)
     assert code == 0, err
     assert out.splitlines() == ["approved: AC7", "left unapproved: AC9"]
 
 
+@pytest.mark.parametrize(
+    "reply",
+    ["approve AC7, AC9", "Approve AC7 and AC9.", "approve AC7, and AC9", "approve AC9\napprove AC7"],
+)
+def test_an_approve_line_may_list_several_criteria(runner, capsys, tmp_path, reply):
+    _make(runner, _body(BANNER, CHIME))
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", reply)
+    assert code == 0, err
+    assert sorted(out.splitlines()) == ["approved: AC7", "approved: AC9"]
+
+
 def test_a_criterion_whose_id_prefixes_a_longer_id_the_reply_names_is_left_unapproved(runner, capsys, tmp_path):
     _make(runner, _body(BANNER.replace("AC7", "AC1"), BANNER))
-    code, out, err = _approve(runner, capsys, tmp_path, "AC1,AC7", "I approve AC17 and approve AC7, yes.")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC1,AC7", "approve AC17\napprove AC7")
     assert code == 0 and out.splitlines() == ["approved: AC7", "left unapproved: AC1"], err
 
 
@@ -174,7 +186,8 @@ def test_approve_refuses_a_criterion_with_no_human_only_qualifier_and_writes_not
 ):
     _make(runner, _body(*body_criteria))
     revision = _show(runner)["revision"]
-    code, out, err = _approve(runner, capsys, tmp_path, criteria, f"I approve {criteria}.")
+    shown = f"{criteria}={HEX}" if criteria == "AC8" else None
+    code, out, err = _approve(runner, capsys, tmp_path, criteria, f"approve {criteria}", shown=shown)
     assert code == 1 and "reason-code: not-human-only" in err
     assert _show(runner)["revision"] == revision
 
@@ -182,7 +195,7 @@ def test_approve_refuses_a_criterion_with_no_human_only_qualifier_and_writes_not
 def test_approve_on_a_spec_that_is_not_a_draft_is_refused_and_writes_nothing(runner, capsys, tmp_path):
     _make(runner, _body(BANNER), status="ready")
     revision = _show(runner)["revision"]
-    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "I approve AC7.")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "approve AC7")
     assert code == 1 and "reason-code: spec-not-draft" in err
     assert _show(runner)["revision"] == revision
 
@@ -198,7 +211,7 @@ def test_a_spec_changed_between_the_read_and_the_write_is_refused_not_overwritte
             _replace(runner, rival)
         return runner(argv, stdin)
 
-    code, out, err = _approve(racing, capsys, tmp_path, "AC7", "I approve AC7.")
+    code, out, err = _approve(racing, capsys, tmp_path, "AC7", "approve AC7")
     assert code == 2 and "reason-code: stale-spec" in err
     assert _show(runner)["body"] == rival
 
@@ -207,7 +220,7 @@ def test_approving_again_after_a_reword_replaces_the_old_line_and_the_gate_accep
     _make(runner, _body(BANNER))
     _approve(runner, capsys, tmp_path, "AC7", "approve AC7")
     _replace(runner, _show(runner)["body"].replace("The banner is blue.", "The banner is green."))
-    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "approve AC7 again")
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7", "approve AC7")
     assert code == 0, err
     body = _show(runner)["body"]
     assert body.count("- **AC7** — approved — ") == 1
@@ -223,20 +236,78 @@ def test_approving_a_criterion_whose_approval_is_current_writes_nothing(runner, 
     assert [argv for argv, _ in runner.calls if argv[:2] == ["record", "update"]] == []
 
 
-@pytest.mark.parametrize("criteria", ["", "ac7", "7", "AC0", "AC7;AC9", "AC7,", "AC7 AC9"])
-def test_a_criteria_argument_that_is_not_a_list_of_ids_never_reaches_lore(runner, capsys, tmp_path, criteria):
+HEX = "a" * 64
+
+
+@pytest.mark.parametrize(
+    "criteria",
+    ["", "AC7", "AC7=abc", f"ac7={HEX}", f"AC0={HEX}", f"AC7={HEX};AC9={HEX}", f"AC7={HEX},", f"AC7={HEX} AC9={HEX}"],
+)
+def test_a_criteria_argument_that_is_not_a_list_of_id_fingerprint_pairs_never_reaches_lore(
+    runner, capsys, tmp_path, criteria
+):
     _make(runner, _body(BANNER))
     before = len(runner.calls)
-    code, out, err = _approve(runner, capsys, tmp_path, criteria, "AC7")
+    code, out, err = _approve(runner, capsys, tmp_path, criteria, "approve AC7", raw=True)
     assert code == 1 and "reason-code: invalid-arguments" in err
     assert len(runner.calls) == before
+
+
+def test_a_criterion_reworded_after_the_operator_saw_it_is_refused_whole_and_writes_nothing(runner, capsys, tmp_path):
+    _make(runner, _body(BANNER, CHIME))
+    shown = _shown(runner, "AC7,AC9")
+    _replace(runner, _show(runner)["body"].replace("The banner is blue.", "The banner is green."))
+    revision = _show(runner)["revision"]
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", "approve AC7\napprove AC9", shown=shown)
+    assert code == 1 and "reason-code: stale-criterion" in err
+    assert out == ""
+    assert _show(runner)["revision"] == revision
+
+
+def test_a_criterion_the_reply_does_not_approve_but_was_reworded_still_refuses_the_call(runner, capsys, tmp_path):
+    _make(runner, _body(BANNER, CHIME))
+    shown = _shown(runner, "AC7,AC9")
+    _replace(runner, _show(runner)["body"].replace("The chime sounds.", "The chime is silent."))
+    revision = _show(runner)["revision"]
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", "approve AC7", shown=shown)
+    assert code == 1 and "reason-code: stale-criterion" in err
+    assert _show(runner)["revision"] == revision
+
+
+def test_the_fingerprints_the_fingerprint_command_prints_are_the_ones_approve_accepts(runner, capsys, tmp_path):
+    _make(runner, _body(BANNER, CHIME))
+    capsys.readouterr()
+    code = human_only.main(["fingerprint", "--spec", SPEC, "--vault", VAULT, "--criteria", "AC7,AC9"], runner)
+    shown = capsys.readouterr().out.strip()
+    assert code == 0
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", "approve AC7, AC9", shown=shown)
+    assert code == 0, err
+    assert _gate(_show(runner)["body"], tmp_path).returncode == 0
+
+
+def test_the_fingerprint_command_names_a_criterion_the_spec_does_not_have(runner, capsys):
+    _make(runner, _body(BANNER))
+    capsys.readouterr()
+    code = human_only.main(["fingerprint", "--spec", SPEC, "--vault", VAULT, "--criteria", "AC7,AC8"], runner)
+    out = capsys.readouterr()
+    assert code == 1 and "reason-code: unknown-criterion" in out.err and out.out == ""
 
 
 def test_a_reply_file_that_cannot_be_read_writes_nothing(runner, capsys, tmp_path):
     _make(runner, _body(BANNER))
     revision = _show(runner)["revision"]
     code = human_only.main(
-        ["approve", "--spec", SPEC, "--vault", VAULT, "--criteria", "AC7", "--reply", str(tmp_path / "missing.txt")],
+        [
+            "approve",
+            "--spec",
+            SPEC,
+            "--vault",
+            VAULT,
+            "--criteria",
+            _shown(runner, "AC7"),
+            "--reply",
+            str(tmp_path / "missing.txt"),
+        ],
         runner,
     )
     assert code == 2 and _show(runner)["revision"] == revision
@@ -256,7 +327,7 @@ def test_the_approve_command_writes_the_approval_through_the_real_lore(runner, t
             "--vault",
             VAULT,
             "--criteria",
-            "AC7",
+            _shown(runner, "AC7"),
             "--reply",
             str(reply),
         ],
