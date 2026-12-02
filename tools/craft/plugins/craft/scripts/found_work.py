@@ -1279,7 +1279,7 @@ def _sentence(e: Logged) -> str:
 _CHECKER_WHY_RE = re.compile(
     rf"nowhere: checker (?P<run>{_RUN_RE.pattern}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S
 )
-_HELD_DROP_RE = re.compile(rf"check: drop (?P<run>{_RUN_RE.pattern}): (?P<reason>.*)", re.S)
+_HELD_DROP_RE = re.compile(rf"check: drop (?P<run>{_RUN_RE.pattern}): (?P<reason>.*?)(?:; (?P<rest>.*))?", re.S)
 _UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?:;|$)")
 _CHECKED_PREFIXES = ("check: keep", "check: drop ", "check: unchecked ")
 

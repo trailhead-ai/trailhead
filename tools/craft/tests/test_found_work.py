@@ -892,8 +892,8 @@ def test_report_lists_a_deferral_carrying_a_drop_verdict_with_its_reason_and_loc
     lines = out.splitlines()
     assert lines[0] == fw.NEEDS_OPERATOR_HEADING
     assert lines[1] == (
-        f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1;"
-        " too big), but it was deferred to spec/s#F1."
+        f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1),"
+        " but it was deferred to spec/s#F1."
     )
 
 
@@ -4426,8 +4426,8 @@ def test_report_lists_a_separate_or_brainstorm_item_with_a_drop_verdict_among_wh
     assert lines[0] == fw.NEEDS_OPERATOR_HEADING
     held = [l for l in lines if l.startswith("Held drop verdict:")]
     assert held == [
-        f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1;"
-        f" too big), but it was written as task/new."
+        f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1),"
+        f" but it was written as task/new."
     ]
 
 
