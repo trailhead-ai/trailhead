@@ -383,6 +383,10 @@ TRANSITIONS = {
 }
 ENTRY_KINDS = tuple(TRANSITIONS.values())
 NEEDS_OPERATOR_HEADING = "Needs the operator:"
+CHECKER_DROPS_HEADING = "Checker drops and merges:"
+DEFER_AFTER_ALL_POINTER = (
+    "To defer one of these after all, tell the build to defer it: it is written with `kept by operator`."
+)
 RECOVERED_NOTE = " An earlier attempt failed and left a task candidate; discard it at flush."
 SESSIONS = ("build", "slice", "plan")
 PHASE_OF = {name: name.capitalize() for name in SESSIONS}
@@ -1128,7 +1132,9 @@ _FAILURE_DEFAULT = (
 
 
 def _because(why: str) -> str:
-    return "" if why == "-" else f", because {why}"
+    if why == "-":
+        return ""
+    return f", because {_neutralize(why) if why.startswith("check: ") else why}"
 
 
 def _sentence(e: Logged) -> str:
@@ -1154,12 +1160,26 @@ def _sentence(e: Logged) -> str:
     return f"Needs a brainstorm: {e.title}{_because(e.why)}."
 
 
+_CHECKER_WHY_RE = re.compile(r"nowhere: checker (?P<run>chk-[0-9a-f]{8}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S)
+_HELD_DROP_RE = re.compile(r"check: drop (?P<run>chk-[0-9a-f]{8}): (?P<reason>.*)", re.S)
+_UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?:;|$)")
+_CHECKED_PREFIXES = ("check: keep", "check: drop ", "check: unchecked ")
+
+
+def _checker_drop_sentence(e: Logged) -> str | None:
+    m = _CHECKER_WHY_RE.fullmatch(e.why)
+    if m is None:
+        return None
+    verb = f"Merged by the checker into {m['into']}" if m["into"] else "Dropped by the checker"
+    return f"{verb}: {e.title}, because {_neutralize(m['reason'])} (checker {m['run']})."
+
+
 def report(parent: str | None, runner, session_id: str | None, session: str = "build") -> str:
     phase = PHASE_OF[session]
     entries = [
         e
         for e in _read_log(runner, session_id)
-        if e.phase == phase and e.kind != CHECKER_DROPPED and (parent is None or e.parent == parent)
+        if e.phase == phase and (parent is None or e.parent == parent)
     ]
     if not entries:
         return NO_DECISIONS_LINES[session]
@@ -1180,6 +1200,10 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
             failed_before.add(key)
         latest[key] = e
     entries = [e for e in entries if latest[key_of(e)] is e]
+    dropped = [s for e in entries if e.kind == CHECKER_DROPPED and (s := _checker_drop_sentence(e))]
+    sent = sum(1 for e in entries if e.kind == CHECKER_DROPPED or e.why.startswith(_CHECKED_PREFIXES))
+    unchecked = sum(1 for e in entries if e.kind != CHECKER_DROPPED and _UNCHECKED_RE.match(e.why))
+    entries = [e for e in entries if e.kind != CHECKER_DROPPED]
     for e in entries:
         if e.result_status == "failed":
             guide = _FAILURE_GUIDE.get(e.result_code, _FAILURE_DEFAULT)
@@ -1196,11 +1220,27 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
         else:
             if e.kind == "brainstorm" and e.result_record and _TASK_RECORD_RE.fullmatch(e.result_record):
                 operator.append(f"Needs a brainstorm: {e.title}. Run `/craft:brainstorm {e.result_record}`.")
+            if e.kind in ("deferred", "separate", "brainstorm"):
+                if m := _UNCHECKED_RE.match(e.why):
+                    operator.append(
+                        f"Not checked: {e.title} ({e.kind}) at {e.where}: it was written without a value check"
+                        f" ({m['code']})."
+                    )
+                elif e.kind == "deferred" and (m := _HELD_DROP_RE.fullmatch(e.why)):
+                    operator.append(
+                        f"Held drop verdict: {e.title} at {e.where}: the checker said to drop it"
+                        f" (checker {m['run']}: {_neutralize(m['reason'])}), but it was deferred to"
+                        f" {e.result_record or e.record}."
+                    )
             plain.append(_sentence(e) + (RECOVERED_NOTE if id(e) in recovered else ""))
     lines: list[str] = []
+    if sent and unchecked * 2 > sent:
+        lines += [f"Warning: {unchecked} of {sent} items sent to the checker came back unchecked.", ""]
     if operator:
         lines += [NEEDS_OPERATOR_HEADING, *operator, ""]
     lines += plain
+    if dropped:
+        lines += ["", CHECKER_DROPS_HEADING, *dropped, DEFER_AFTER_ALL_POINTER]
     return "\n".join(lines).rstrip("\n")
 
 

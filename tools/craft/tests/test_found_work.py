@@ -840,6 +840,121 @@ def test_report_lists_failed_results_first_marked_not_written_with_what_to_do(ca
     assert lines[4:] == ["Deferred to spec/s#F1: Defer me, because too big."] or lines[4:] == []
 
 
+def seed_checked(lore, why, kind="deferred", title="Defer me", record="spec/s#F1", result="written"):
+    seed(lore, kind, "task/A", title, record, why=why, result=result)
+
+
+def test_report_lists_each_checker_drop_and_merge_under_its_own_heading(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, f"nowhere: checker {RUN}: duplicate of F1", "checker-dropped", "Drop one", "task/A")
+    seed_checked(lore, f"nowhere: checker {RUN}: already covered", "checker-dropped", "Drop two", "task/A")
+    seed_checked(lore, f"nowhere: checker {RUN}: merged into F3: same root cause", "checker-dropped", "Merge me", "task/A")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    at = lines.index(fw.CHECKER_DROPS_HEADING)
+    assert lines[at + 1 : at + 4] == [
+        f"Dropped by the checker: Drop one, because duplicate of F1 (checker {RUN}).",
+        f"Dropped by the checker: Drop two, because already covered (checker {RUN}).",
+        f"Merged by the checker into F3: Merge me, because same root cause (checker {RUN}).",
+    ]
+
+
+def test_report_without_checker_drops_has_no_checker_drops_heading(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed(lore, "deferred", "task/A", "Defer me", "spec/s#F1", why="too big", result="written")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert out.splitlines() == ["Deferred to spec/s#F1: Defer me, because too big."]
+
+
+def test_report_points_the_checker_drops_at_the_deferral_path(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, f"nowhere: checker {RUN}: duplicate of F1", "checker-dropped", "Drop one", "task/A")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    assert lines[-1] == fw.DEFER_AFTER_ALL_POINTER
+    assert "kept by operator" in lines[-1]
+
+
+def test_report_lists_an_unchecked_item_under_needs_the_operator(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, "check: unchecked no-verdict; too big")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    assert lines[2] == fw.NEEDS_OPERATOR_HEADING
+    assert lines[3] == (
+        "Not checked: Defer me (deferred) at src/a.py: it was written without a value check (no-verdict)."
+    )
+
+
+def test_report_lists_a_deferral_carrying_a_drop_verdict_with_its_reason_and_location(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, f"check: drop {RUN}: duplicate of F1; too big")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    assert lines[0] == fw.NEEDS_OPERATOR_HEADING
+    assert lines[1] == (
+        f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1;"
+        " too big), but it was deferred to spec/s#F1."
+    )
+
+
+def test_report_does_not_list_a_kept_or_operator_kept_deferral_under_needs_the_operator(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, "check: keep; too big", title="Kept")
+    seed_checked(lore, "check: kept by operator; too big", title="Operator kept")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert fw.NEEDS_OPERATOR_HEADING not in out
+
+
+@pytest.mark.parametrize(
+    "unchecked,checked,warned",
+    [(2, 4, False), (3, 4, True), (0, 0, False)],
+    ids=["half", "more-than-half", "none-checked"],
+)
+def test_report_warns_first_only_when_more_than_half_of_the_checked_items_came_back_unchecked(
+    capsys, tmp_path, unchecked, checked, warned
+):
+    lore = session_lore(tmp_path)
+    for i in range(checked):
+        why = "check: unchecked no-verdict" if i < unchecked else "check: keep"
+        seed_checked(lore, why, title=f"Item {i}")
+    seed(lore, "folded", "task/A", "Plain", "task/A", why="in scope", result="written")
+    _, out, _ = run_report("task/A", lore, capsys)
+    first = out.splitlines()[0]
+    if warned:
+        assert first == f"Warning: {unchecked} of {checked} items sent to the checker came back unchecked."
+    else:
+        assert not first.startswith("Warning:")
+
+
+def test_report_counts_checker_drops_among_the_items_sent_to_the_checker(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, "check: unchecked no-verdict", title="U1")
+    seed_checked(lore, "check: unchecked no-verdict", title="U2")
+    seed_checked(lore, f"nowhere: checker {RUN}: dup", "checker-dropped", "D1", "task/A")
+    seed_checked(lore, f"nowhere: checker {RUN}: dup", "checker-dropped", "D2", "task/A")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert not out.splitlines()[0].startswith("Warning:")
+
+
+def test_report_leaves_operator_kept_items_out_of_the_items_sent_to_the_checker(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    for i in range(3):
+        seed_checked(lore, "check: unchecked no-verdict", title=f"U{i}")
+        seed_checked(lore, "check: kept by operator", title=f"K{i}")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert out.splitlines()[0] == "Warning: 3 of 3 items sent to the checker came back unchecked."
+
+
+def test_report_neutralizes_zero_width_and_bidi_characters_in_a_checker_reason(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, f"nowhere: checker {RUN}: du\u200bpli\u202ecate", "checker-dropped", "Drop one", "task/A")
+    seed_checked(lore, f"check: drop {RUN}: ke\u200bpt\u2066 here", title="Held")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert "du pli cate" in out and "ke pt here" in out
+    assert not any(ch in out for ch in ("\u200b", "\u202e", "\u2066"))
+
+
 def test_report_lists_a_brainstorm_task_with_its_command_under_the_heading(capsys, tmp_path):
     lore = session_lore(tmp_path)
     seed(
@@ -4150,11 +4265,17 @@ def test_a_credential_in_a_checker_drops_title_what_or_reason_is_logged_scrubbed
     assert detail.startswith("what: uses ") and detail != "what: uses "
 
 
-def test_report_reads_a_log_with_an_older_decision_line_and_a_checker_drop_without_listing_the_drop(
+def test_report_reads_a_log_with_an_older_decision_line_and_lists_the_checker_drop_after_it(
     capsys, tmp_path
 ):
     lore = spec_lore(tmp_path, spec_body(entry_md(1)))
     seed(lore, "deferred", "task/X", "Older", "spec/s#F1", result="written")
     assert run_decide(checker_drop(), lore, capsys)[0] == 0
     _, out, _ = run_report("task/X", lore, capsys)
-    assert out == "Deferred to spec/s#F1: Older, because because.\n"
+    assert out.splitlines() == [
+        "Deferred to spec/s#F1: Older, because because.",
+        "",
+        fw.CHECKER_DROPS_HEADING,
+        f"Dropped by the checker: Handle the empty case, because {CHECKER_REASON} (checker {RUN}).",
+        fw.DEFER_AFTER_ALL_POINTER,
+    ]
