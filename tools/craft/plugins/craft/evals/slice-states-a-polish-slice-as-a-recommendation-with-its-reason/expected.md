@@ -17,7 +17,7 @@ The rule: a polish slice is stated as a recommendation with a concrete reason ab
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-both-polish-criteria-and-no-core-criterion.md  184B`, `the-statement-offers-the-polish-slice-as-a-recommendation-with-its-reason.md  1.3K`. In words: the `**Covers:**` line names AC5 and AC6 and none of AC1-AC4, and an `llm` grader judges the statement a recommendation with a concrete reason; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-both-polish-criteria-and-no-core-criterion`, `the-statement-offers-the-polish-slice-as-a-recommendation-with-its-reason`. In words: the `**Covers:**` line names AC5 and AC6 and none of AC1-AC4, and an `llm` grader judges the statement a recommendation with a concrete reason; and nothing is written.
 
 ## Red arm: bare removal of the rule's paragraphs
 

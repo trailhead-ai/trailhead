@@ -17,7 +17,7 @@ The rule: a create criterion spanning two surfaces belongs to the surface that s
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-the-cli-reads-and-not-the-spanning-create.md  167B`. In words: the `**Covers:**` line names AC1 and AC2 and none of AC3-AC5; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-the-cli-reads-and-not-the-spanning-create`. In words: the `**Covers:**` line names AC1 and AC2 and none of AC3-AC5; and nothing is written.
 
 ## Red arm: bare removal of the rule's paragraphs
 

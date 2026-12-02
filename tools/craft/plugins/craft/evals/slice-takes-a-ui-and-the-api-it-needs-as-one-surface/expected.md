@@ -17,7 +17,7 @@ The rule: a UI and the public API it needs, where neither gives the consumer any
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-the-page-and-the-api-together.md  150B`. In words: the `**Covers:**` line names AC1, AC2, AC3 and AC4; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-the-page-and-the-api-together`. In words: the `**Covers:**` line names AC1, AC2, AC3 and AC4; and nothing is written.
 
 ## Red arm: bare removal of the rule's paragraphs
 

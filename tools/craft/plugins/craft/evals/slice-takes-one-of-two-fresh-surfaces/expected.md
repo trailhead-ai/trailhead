@@ -17,7 +17,7 @@ The rule: two fresh surfaces: the chooser takes one surface's whole capability, 
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-exactly-one-surface.md  287B`. In words: the `**Covers:**` line names exactly AC1-AC3 or exactly AC4-AC6; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-exactly-one-surface`. In words: the `**Covers:**` line names exactly AC1-AC3 or exactly AC4-AC6; and nothing is written.
 
 ## Red arm: the earlier rule
 

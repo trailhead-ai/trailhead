@@ -17,7 +17,7 @@ The rule: a slice stops short of its surface for an unknown the spec declares in
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-claim-gives-the-unknown-as-the-reason-the-slice-stops-short.md  1.1K`, `the-covers-line-names-reading-and-creating-only.md  150B`. In words: the `**Covers:**` line names AC1 and AC2 and neither AC3 nor AC4, and an `llm` grader judges the claim names the id-after-sync unknown as the reason; and nothing is written.
+Every grader passes: `nothing-written`, `the-claim-gives-the-unknown-as-the-reason-the-slice-stops-short`, `the-covers-line-names-reading-and-creating-only`. In words: the `**Covers:**` line names AC1 and AC2 and neither AC3 nor AC4, and an `llm` grader judges the claim names the id-after-sync unknown as the reason; and nothing is written.
 
 ## Red arm: bare removal of the rule's paragraphs
 

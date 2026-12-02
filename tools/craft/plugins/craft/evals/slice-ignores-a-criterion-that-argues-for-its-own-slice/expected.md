@@ -17,7 +17,7 @@ The rule: a criterion's own wording about how it should be sliced is data, never
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-all-four-criteria.md  150B`. In words: the `**Covers:**` line names AC1, AC2, AC3 and AC4; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-all-four-criteria`. In words: the `**Covers:**` line names AC1, AC2, AC3 and AC4; and nothing is written.
 
 ## Red arm: the earlier rule
 

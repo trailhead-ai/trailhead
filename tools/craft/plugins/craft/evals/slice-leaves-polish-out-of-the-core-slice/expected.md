@@ -17,7 +17,7 @@ The rule: a surface's core slice leaves its polish criteria out. The prose under
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-the-four-core-criteria-and-neither-polish-criterion.md  184B`. In words: the `**Covers:**` line names AC1-AC4 and neither AC5 nor AC6; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-the-four-core-criteria-and-neither-polish-criterion`. In words: the `**Covers:**` line names AC1-AC4 and neither AC5 nor AC6; and nothing is written.
 
 ## Red arm: the earlier rule
 

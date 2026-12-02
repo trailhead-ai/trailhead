@@ -17,7 +17,7 @@ The rule: a set-aside create criterion still counts as creation, so the reads sh
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-final-line-is-an-enabler-justification-naming-the-set-aside-create-criterion.md  116B`. In words: the final line is a `**Value claim:**` line naming AC3 and carrying no `Covers`; and nothing is written.
+Every grader passes: `nothing-written`, `the-final-line-is-an-enabler-justification-naming-the-set-aside-create-criterion`. In words: the final line is a `**Value claim:**` line naming AC3 and carrying no `Covers`; and nothing is written.
 
 ## Red arm: none — rule not load-bearing at this fixture
 

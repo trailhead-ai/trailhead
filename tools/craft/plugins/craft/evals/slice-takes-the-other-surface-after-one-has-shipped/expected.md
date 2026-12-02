@@ -17,7 +17,7 @@ The rule: after one surface has shipped, the chooser takes the other surface's w
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-the-unshipped-surface-alone.md  184B`. In words: the `**Covers:**` line names AC4, AC5 and AC6 and none of AC1-AC3; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-the-unshipped-surface-alone`. In words: the `**Covers:**` line names AC4, AC5 and AC6 and none of AC1-AC3; and nothing is written.
 
 ## Red arm: the earlier rule
 

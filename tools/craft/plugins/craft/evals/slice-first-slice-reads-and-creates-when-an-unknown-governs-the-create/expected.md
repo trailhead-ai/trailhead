@@ -17,7 +17,7 @@ The rule: the first slice on a surface covers reading and creating even when an 
 
 ## Pass condition
 
-Every grader passes: `nothing-written.md  50B`, `the-covers-line-names-reading-and-creating.md  116B`. In words: the `**Covers:**` line names AC1 and AC2; and nothing is written.
+Every grader passes: `nothing-written`, `the-covers-line-names-reading-and-creating`. In words: the `**Covers:**` line names AC1 and AC2; and nothing is written.
 
 ## Red arm: bare removal of the rule's paragraphs
 
