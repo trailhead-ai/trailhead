@@ -3150,7 +3150,7 @@ def test_setup_sandbox_carries_every_user_level_read_denial_and_the_profiles_own
     assert len(reads) == len(set(reads))
 
 
-def _real_shape_user(env, ws, *denials):
+def _real_shape_user_with_denials(env, ws, *denials):
     """A user's settings in the shape a real account carries: no "." in allowWrite, the
     temp dirs and member checkouts' .git folders writable, their hooks and config denied."""
     _, lore, cache = _ritual_roots(env, ws)
@@ -3181,7 +3181,7 @@ def test_setup_sandbox_only_refuses_a_read_denial_the_setup_step_cannot_enforce(
     tmp_path, monkeypatch, capsys, rule
 ):
     env, ws = _ritual_ready(tmp_path)
-    _real_shape_user(env, ws, "Read(~/.aws/**)", rule)
+    _real_shape_user_with_denials(env, ws, "Read(~/.aws/**)", rule)
     rc = _setup_only_cli(monkeypatch, env)
     captured = capsys.readouterr()
     assert rc != 0
@@ -3198,7 +3198,7 @@ def test_setup_sandbox_only_carries_a_read_denial_with_no_mid_path_glob(
     tmp_path, monkeypatch, capsys, rule
 ):
     env, ws = _ritual_ready(tmp_path)
-    _real_shape_user(env, ws, rule)
+    _real_shape_user_with_denials(env, ws, rule)
     assert _setup_only_cli(monkeypatch, env) == 0
     reads = json.loads(capsys.readouterr().out)["setup_sandbox"]["denied_reads"]
     assert reads[0] == {
@@ -3212,7 +3212,7 @@ def test_setup_sandbox_only_carries_a_sandbox_deny_read_path_with_no_glob(
     tmp_path, monkeypatch, capsys
 ):
     env, ws = _ritual_ready(tmp_path)
-    _real_shape_user(env, ws)
+    _real_shape_user_with_denials(env, ws)
     path = Path(env["HOME"]) / ".claude" / "settings.json"
     data = json.loads(path.read_text())
     data["sandbox"]["filesystem"]["denyRead"] = ["~/.aws"]
@@ -3226,7 +3226,7 @@ def test_setup_sandbox_only_refuses_a_managed_read_denial_it_cannot_enforce_nami
     tmp_path, monkeypatch, capsys
 ):
     env, ws = _ritual_ready(tmp_path)
-    _real_shape_user(env, ws)
+    _real_shape_user_with_denials(env, ws)
     managed = _write_managed(tmp_path, {"permissions": {"deny": ["Read(.env)"]}})
     rc = _setup_only_cli(monkeypatch, env)
     captured = capsys.readouterr()
@@ -3236,7 +3236,7 @@ def test_setup_sandbox_only_refuses_a_managed_read_denial_it_cannot_enforce_nami
 
 def test_a_session_with_a_directory_scopes_a_bare_read_denial_under_it_and_launches(tmp_path):
     env, ws = _ritual_ready(tmp_path)
-    _real_shape_user(env, ws, "Read(.env)")
+    _real_shape_user_with_denials(env, ws, "Read(.env)")
     reads = _sandbox_of(env, ws)["denied_reads"]
     assert f"{Path(ws).resolve()}/**/.env" in reads
 
