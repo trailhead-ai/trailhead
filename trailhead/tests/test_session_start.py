@@ -5,6 +5,7 @@ into tmp_path, so nothing reaches the live install or the live user settings.
 
 from __future__ import annotations
 
+import fnmatch
 import http.server
 import json
 import os
@@ -2437,11 +2438,15 @@ def _sandbox_with(section: tuple[str, ...], key: str, value) -> dict:
     return {"sandbox": {"enabled": True, section[0]: {key: value}}}
 
 
+@pytest.mark.parametrize("where", ["user", "project"])
 @pytest.mark.parametrize("section, key", _WIDENERS)
-def test_a_user_level_widening_flag_is_rendered_false_for_the_hub(tmp_path, section, key):
+def test_a_user_or_project_widening_flag_is_rendered_false_for_the_hub(tmp_path, section, key, where):
     env = _fence(tmp_path)
     user = _user_allowing_hub(env)
-    user["sandbox"].setdefault(section[0], {})[key] = True
+    if where == "user":
+        user["sandbox"].setdefault(section[0], {})[key] = True
+    else:
+        _write_project_settings(env, "settings.local.json", _sandbox_with(section, key, True))
     _write_user_settings(env, user)
     assert _settings_of(_start(env))["sandbox"][section[0]][key] is False
 
@@ -2467,7 +2472,7 @@ def test_a_managed_widening_flag_refuses_naming_file_key_and_remedy(tmp_path, se
     assert f"Remove {label} from {managed}" in text and "refusing the launch" in text
 
 
-@pytest.mark.parametrize("where", ["user", "managed"])
+@pytest.mark.parametrize("where", ["user", "managed", "project"])
 def test_a_non_empty_unix_socket_allow_list_refuses_because_lists_cannot_be_narrowed(tmp_path, where):
     env = _fence(tmp_path)
     sockets = {"network": {"allowUnixSockets": ["/var/run/docker.sock"]}}
@@ -2475,6 +2480,9 @@ def test_a_non_empty_unix_socket_allow_list_refuses_because_lists_cannot_be_narr
         user = _user_allowing_hub(env)
         user["sandbox"].update(sockets)
         source = _write_user_settings(env, user)
+    elif where == "project":
+        _write_user_settings(env, _user_allowing_hub(env))
+        source = _write_project_settings(env, "settings.json", {"sandbox": sockets})
     else:
         _permissive_user(env)
         source = _write_managed(tmp_path, {"sandbox": sockets})
@@ -3310,6 +3318,20 @@ def test_setup_sandbox_only_refuses_a_read_denial_the_setup_step_cannot_enforce(
     assert "Read(//" in captured.err
 
 
+def test_setup_sandbox_only_refuses_a_last_segment_glob_and_accepts_the_rewrite_its_advice_gives(
+    tmp_path, monkeypatch, capsys
+):
+    env, ws = _ritual_ready(tmp_path)
+    _real_shape_user_with_denials(env, ws, "Read(~/keys/*.pem)")
+    assert _setup_only_cli(monkeypatch, env) != 0
+    advice = capsys.readouterr().err
+    assert "no glob except a trailing /* or /**" in advice
+    example = re.search(r"such as (Read\(\S+?\))", advice)
+    assert example is not None, advice
+    _real_shape_user_with_denials(env, ws, example.group(1))
+    assert _setup_only_cli(monkeypatch, env) == 0
+
+
 @pytest.mark.parametrize("rule", ["Read(~/x/**)", "Read(//abs/path)", "Read(//abs/dir/*)"])
 def test_setup_sandbox_only_carries_a_read_denial_with_no_mid_path_glob(
     tmp_path, monkeypatch, capsys, rule
@@ -4019,9 +4041,9 @@ def test_a_build_launch_writes_the_member_gitdir_and_common_objects_refs_logs_an
     assert str(gitdir) not in ritual["allowWrite"] and str(common / "objects") not in ritual["allowWrite"]
 
 
-def _whole_gitdir_user(env, ws, entry, *, extra=()):
+def _whole_gitdir_user(env, ws, entry, *, extra=()) -> dict:
     """The operator's real settings shape: no '.', system temp, the hub roots, portage's holds, and a
-    member clone's whole .git directory with its hooks and config denied."""
+    member clone's whole .git directory with its hooks and config denied. Returns its sandbox filesystem."""
     _, lore, cache = _ritual_roots(env, ws)
     data = _user_sandbox(
         allowWrite=["/tmp", "/private/tmp", cache, lore, str(_portage_holds(env)), entry, *extra],
@@ -4029,22 +4051,56 @@ def _whole_gitdir_user(env, ws, entry, *, extra=()):
         allowedDomains=["api.anthropic.com", *GITHUB_HOSTS],
     )
     _write_user_settings(env, data)
+    return data["sandbox"]["filesystem"]
+
+
+def _merged_writable(user_fs: dict, launch_fs: dict, path: Path) -> bool:
+    """Whether the session may write *path* once Claude Code merges the user's and the launch's
+    sandbox lists: some allowWrite entry covers it and no denyWrite entry does (globs matched)."""
+
+    def covered(entries) -> bool:
+        return any(fnmatch.fnmatchcase(str(p), e) for e in entries for p in (path, *path.parents))
+
+    allowed = [*user_fs.get("allowWrite", []), *launch_fs["allowWrite"]]
+    denied = [*user_fs.get("denyWrite", []), *launch_fs["denyWrite"]]
+    return covered(allowed) and not covered(denied)
 
 
 def test_a_build_launch_accepts_a_user_allow_on_the_whole_clone_gitdir_and_derives_only_the_build_git_writes(
     tmp_path, hermetic_git_env
 ):
     env, ws, common = _build_ready(tmp_path, hermetic_git_env)
-    _whole_gitdir_user(env, ws, str(common))
+    user_fs = _whole_gitdir_user(env, ws, str(common))
     fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
     gitdir = common / "worktrees" / "source"
     assert {str(gitdir), str(common / "objects"), str(common / "refs"), str(common / "logs")} <= set(fs["allowWrite"])
     assert str(common) not in fs["allowWrite"] and str(common / "worktrees") not in fs["allowWrite"]
-    admin = {str(common / n) for n in ("config", "hooks", "info")} | {
-        str(gitdir / n) for n in ("commondir", "gitdir", "config.worktree", "modules")
-    }
-    assert admin <= set(fs["denyWrite"])
     assert str(common) not in fs["denyWrite"]
+    shared = [common / n for n in ("HEAD", "packed-refs", "index", "objects/ab", "refs/heads/main")]
+    assert all(_merged_writable(user_fs, fs, p) for p in shared)
+    admin = [common / n for n in ("config", "hooks/pre-commit", "info/attributes")] + [
+        gitdir / n for n in ("commondir", "gitdir", "config.worktree", "modules/sub/config")
+    ]
+    assert [p for p in admin if _merged_writable(user_fs, fs, p)] == []
+
+
+@pytest.mark.parametrize("rel", [
+    "modules/sub/hooks/pre-commit",
+    "commondir",
+    "config.worktree",
+    "worktrees/elsewhere/config.worktree",
+    "worktrees/elsewhere/commondir",
+    "worktrees/elsewhere/modules/sub/config",
+])
+def test_a_whole_gitdir_allow_leaves_every_path_that_can_redirect_gits_config_or_hooks_unwritable(
+    tmp_path, hermetic_git_env, rel
+):
+    env, ws, common = _build_ready(tmp_path, hermetic_git_env)
+    git_env = {**hermetic_git_env, "HOME": env["HOME"]}
+    _git(common.parent, "worktree", "add", "-q", "-b", "elsewhere", str(tmp_path / "elsewhere"), env=git_env)
+    user_fs = _whole_gitdir_user(env, ws, str(common))
+    fs = _settings_of(_ritual_start(env, ws, profile=BUILD_PROFILE))["sandbox"]["filesystem"]
+    assert not _merged_writable(user_fs, fs, common / rel)
 
 
 def test_a_build_launch_refuses_a_user_allow_on_the_clone_root_naming_the_entry(tmp_path, hermetic_git_env):

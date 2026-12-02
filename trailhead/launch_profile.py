@@ -593,7 +593,7 @@ def _operator_checkouts(
     for checkout, toml_file in _group_member_checkouts(env, platform):
         if checkout in exempt:
             continue
-        held = next((p for p in (install, *own) if checkout == p or checkout in p.parents), None)
+        held = next((p for p in (*exempt, *own) if checkout == p or checkout in p.parents), None)
         if held is not None:
             raise CheckoutError(
                 f"{toml_file}: the member checkout {checkout} contains {held}, so denying the hub its "
@@ -630,8 +630,10 @@ def _member_worktrees(workspace: Path) -> tuple[tuple[Path, Path], ...]:
     """``(git directory, common directory)`` of each member whose ``.git`` points at a linked worktree.
 
     A session can write inside the workspace, so what a member says about itself is not trusted: a
-    member that is a symlink, or whose pointer names a worktree that does not record that ``.git``
-    file back, would otherwise turn another repository's git data into write grants.
+    member that is a symlink, whose pointer names a worktree that does not record that ``.git``
+    file back, or whose git directory is not directly in its common directory's ``worktrees``
+    folder (one forged inside the workspace, say, naming another clone as its common directory),
+    would otherwise turn another repository's git data into write grants.
     """
     found = []
     for member in sorted(p for p in workspace.iterdir() if p.is_dir() and not p.is_symlink()):
@@ -640,7 +642,12 @@ def _member_worktrees(workspace: Path) -> tuple[tuple[Path, Path], ...]:
             continue
         git_dir = git_dir_of(dot_git)
         common = common_dir_of(git_dir) if git_dir is not None else None
-        if git_dir is not None and common is not None and _points_back(git_dir, dot_git):
+        if (
+            git_dir is not None
+            and common is not None
+            and git_dir.parent == common / "worktrees"
+            and _points_back(git_dir, dot_git)
+        ):
             found.append((git_dir, common))
     return tuple(found)
 

@@ -229,6 +229,31 @@ def test_a_member_checkout_holding_one_of_the_hubs_own_roots_refuses_the_launch_
     assert str(holder.resolve()) in str(refused.value)
 
 
+def test_a_member_checkout_holding_the_clone_of_a_linked_worktree_trailhead_refuses_the_launch_naming_both(
+    tmp_path, hermetic_git_env
+):
+    env = _env(tmp_path)
+    git_env = {**os.environ, **hermetic_git_env}
+
+    def git(cwd: Path, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=cwd, env=git_env, check=True, capture_output=True)
+
+    parent = tmp_path / "code"
+    clone = parent / "trailhead"
+    clone.mkdir(parents=True)
+    git(clone, "init", "-q", "-b", "main")
+    (clone / "a.txt").write_text("a\n")
+    git(clone, "add", "a.txt")
+    git(clone, "commit", "-q", "-m", "init")
+    worktree = tmp_path / "linked" / "trailhead"
+    git(clone, "worktree", "add", "-q", "-b", "other", str(worktree))
+    group = _write_group(env, "g", [parent])
+    with pytest.raises(LaunchProfileError) as refused:
+        resolve_profile(HUB_PROFILE, "a", env=env, platform="linux", install_root=worktree)
+    message = str(refused.value)
+    assert str(parent.resolve()) in message and str(clone.resolve()) in message and str(group) in message
+
+
 def test_ritual_and_build_launches_deny_no_member_checkout(tmp_path, hermetic_git_env):
     env = _env(tmp_path)
     workspace, worktree, common = _member_worktree(tmp_path, hermetic_git_env)
@@ -473,6 +498,23 @@ def test_a_member_whose_git_pointer_names_a_worktree_that_does_not_point_back_gr
     forged = workspace / "forged"
     forged.mkdir()
     (forged / ".git").write_text(f"gitdir: {victim_common / 'worktrees' / 'victim-wt'}\n")
+    build = _resolved_in(BUILD_PROFILE, tmp_path, workspace)
+    assert not _under(build.writable, victim_common)
+    assert not _under(build.write_denied, victim_common)
+    assert common / "objects" in build.writable
+
+
+def test_a_worktree_gitdir_forged_inside_the_workspace_grants_no_git_write_in_the_repository_it_names(
+    tmp_path, hermetic_git_env
+):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    _, victim_common = _victim_worktree(tmp_path, hermetic_git_env)
+    evil, forged_gitdir = workspace / "evil", workspace / ".forged-gitdir"
+    evil.mkdir()
+    forged_gitdir.mkdir()
+    (evil / ".git").write_text(f"gitdir: {forged_gitdir}\n")
+    (forged_gitdir / "gitdir").write_text(f"{evil / '.git'}\n")
+    (forged_gitdir / "commondir").write_text(f"{victim_common}\n")
     build = _resolved_in(BUILD_PROFILE, tmp_path, workspace)
     assert not _under(build.writable, victim_common)
     assert not _under(build.write_denied, victim_common)
