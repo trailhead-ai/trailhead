@@ -310,9 +310,7 @@
       "measures": [
         "skills/_shared/escalation.md",
         "skills/slice/SKILL.md",
-        "scripts/found_work.py",
-        "scripts/record_operator_reply.py",
-        "hooks/hooks.json"
+        "scripts/found_work.py"
       ]
     },
     "slice-asks-again-on-a-free-text-answer-that-cannot-be-undone": {
