@@ -12,8 +12,12 @@ none::
     request.json          {"schema_version": 1, "id", "backend", "repo", "plugin_root",
                            "started_in_sandbox": bool (the sandbox marker was set when it started),
                            "cases": [{"case", "runs", "pass_at",
+                                      "mapping_runs", "mapping_pass_at" (both only when the mapping's
+                                      build_session_runs lowered runs; the mapping's own values),
                                       "runner": {"model", "allow_tools", "max_cost_usd",
-                                                 "push_model" (only when the mapping sets it)}}, ...]}
+                                                 "push_model" (only when the mapping sets it and does not
+                                                 set build_session_runs: an opted-in request carries the
+                                                 resolved runner, which never has it)}}, ...]}
     results/<case>.json   one case's result, written when that case is decided (below)
     result.json           {"schema_version": 1, "cases": [<case result>, ...]}, in request order,
                           written last and always: the request is finished exactly when it exists

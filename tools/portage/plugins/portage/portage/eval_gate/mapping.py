@@ -4,7 +4,7 @@ Shape::
 
     {"schema_version": 1,
      "runner": {"model": str, "allow_tools": [str, ...], "max_cost_usd": number,
-                "push_model": str (optional)},
+                "push_model": str (optional), "build_session_runs": int (optional)},
      "cases": {"<case>": {"measures": ["<plugin-relative path>", ...],
                           "entry": "<plugin-relative .md path>" (optional),
                           "branches": ["<plugin-relative .md path>", ...] (optional, needs entry),
@@ -35,6 +35,9 @@ refuses its cases and the gate does not run them), false or absent means not pau
 ``merge_only`` marks a case the push tier leaves out; it must be a boolean.
 ``runner.push_model`` is the model the push tier runs every case on (same shape as ``runner.model``,
 which the merge tier uses); it is carried in the runner dict only when configured.
+``runner.build_session_runs`` is how many times ``portage eval start`` runs a build session on the push model, an
+integer in 1..10 (a boolean is not one); it needs ``push_model`` and is carried in the runner dict only when set. The
+eval gate never reads it: the plan's runner block and the pass-cache key are the same with or without it.
 ``needs_merge_model`` marks a case the push tier cannot trust to the cheaper model and states why: a
 reason of 1-200 characters, one line, starting with a letter or digit and otherwise letters, digits,
 space and ``.,;'()_-``, and never containing ``www.`` in any case. A GitHub autolink needs a scheme (``:``),
@@ -76,7 +79,8 @@ ECHO_SAFE = re.compile(r"^[A-Za-z0-9._/-]{1,120}\Z")
 
 _TOP_KEYS = {"schema_version", "runner", "cases", "paused"}
 _RUNNER_REQUIRED = {"model", "allow_tools", "max_cost_usd"}
-_RUNNER_KEYS = _RUNNER_REQUIRED | {"push_model"}
+_RUNNER_KEYS = _RUNNER_REQUIRED | {"push_model", "build_session_runs"}
+MAX_BUILD_SESSION_RUNS = 10
 _CASE_KEYS = {"measures", "entry", "branches", "runs", "pass_at", "merge_only", "needs_merge_model"}
 
 
@@ -208,6 +212,13 @@ def _runner(obj, file: str) -> dict:
     runner = {"model": obj["model"], "allow_tools": list(tools), "max_cost_usd": cost}
     if "push_model" in obj:
         runner["push_model"] = _model_id(obj, "push_model", file)
+    if "build_session_runs" in obj:
+        count = obj["build_session_runs"]
+        if not _is_int(count) or not 1 <= count <= MAX_BUILD_SESSION_RUNS:
+            raise MappingError(file, f"runner.build_session_runs must be an integer in 1..{MAX_BUILD_SESSION_RUNS}")
+        if "push_model" not in obj:
+            raise MappingError(file, "runner.build_session_runs requires runner.push_model")
+        runner["build_session_runs"] = count
     return runner
 
 
