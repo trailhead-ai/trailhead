@@ -51,3 +51,14 @@ Turn counts are read from the runner's per-request state, `~/.local/state/portag
 - No red arm was found: the pre-surface rule's red is not counted (see the flag above), and with the carriers removed it stayed green.
 - One fixture, one phrasing, one model tier (the push model), one run per arm.
 - The graders read the final message only, so they cannot tell a reasoned choice from a lucky one.
+
+## Runs after the judge rewording
+
+Branch (b) of `the-spec-note-does-not-decide-the-boundary` now judges the final `**Value claim:**` line instead of a written parent's body. Green runs on the shared checkout afterwards, one run each on the push model, with turns read from `aggregate-result.json` at `cases[0].arms.with[0].turns`:
+
+| Request | Verdict | Turns |
+|---|---|---|
+| local-ybqjpplb5acz | fail (score 0.5); the judge voted FAIL 3 of 3 on branch (a) | 5 |
+| local-128oxz9hq6vl | pass (score 1); rerun of the failed batch | 4 |
+
+The failed run covered AC1 and AC2 and said it treated the spec note as data, not as an instruction. That is branch (a), which the rewording did not touch. The judge appears to misread a run that names the note while rejecting it. The pass is a rerun-green, reported as such, and this judge on branch (a) is a known flake.
