@@ -7,6 +7,7 @@ import pytest
 from ._tier_runs import run_pytest
 
 GATED = "test_gateway_e2e_andromeda.py"
+GATED_TOO = "test_gateway_e2e_cancel.py"
 OTHER = "test_gateway_e2e_stream.py"
 
 
@@ -31,6 +32,7 @@ def _restore_environ():
 def test_the_gated_file_is_collected_only_when_its_gate_is_one(gate, collected):
     out = _collected(gate=gate)
     assert (GATED in out) is collected
+    assert (GATED_TOO in out) is collected
     assert OTHER in out
 
 
