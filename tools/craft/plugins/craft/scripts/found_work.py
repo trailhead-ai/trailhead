@@ -10,15 +10,16 @@ Usage:
     found_work.py reopen-abandoned --spec spec/<id> --session build|slice|plan [--session-id ID] [--vault NAME]
     found_work.py scrub [--cap N] < text
     found_work.py task-line task/<id> [--vault NAME]
+    found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
 
 `decide` reads ONE JSON document on stdin — never a command-line argument:
 
     {"decision": "folded"|"deferred"|"separate"|"brainstorm"|"dropped",
      "parent": "task/<id>", "spec": "spec/<id>",
      "finding": {"title", "what", "where": [paths], "found", "security": bool, "severity", "category"},
-     "reason": "<why>", "assumption": "<optional one line>"}
+     "reason": "<why>", "assumption": "<optional one line>", "held": bool, "check": <check>}
 
-Pipeline, in this order, for every decision:
+`decision` may also be `checker-dropped` (see "The check object"). Pipeline, in this order, for every decision:
     validate -> scrub -> neutralize -> idempotency check -> prepare ->
     capture the decision line -> write -> capture the result line
 
@@ -31,6 +32,33 @@ decision line was captured with exit 0 and returns a `WriteResult`. `folded` and
 "Writing paths". The `runner` is
 `runner(argv, stdin=None) -> subprocess.CompletedProcess` running `lore <argv>`;
 tests inject a fake.
+
+The check object (required on `deferred`, `separate` and `brainstorm`, refused `check-required` when absent, and on
+`checker-dropped`; refused `malformed-input` on any other decision or when outside this closed vocabulary), exactly one of:
+    {"verdict": "keep", "run": "chk-<8 hex>"}            (`reason` / `merge_into` may be null)
+    {"verdict": "drop", "reason": "<why>", "run": "chk-<8 hex>"}
+    {"verdict": "merge", "reason": "<why>", "merge_into": "F<n>", "run": "chk-<8 hex>"}   (`checker-dropped` only)
+    {"verdict": "kept by operator"}                       (or with the "run" and "reason" of the checker's drop it overruled)
+    {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`; may carry `security` / `held`)
+`run` is the `run_id` `verdicts` printed. `check-required` is a guardrail against a forgotten check, not proof of one: a
+run id is the session's own claim, and nothing here confirms the checker ran or that the verdict is the one it returned.
+A verdict or unchecked object may also carry the `security` and `held` flags of the verdict line it copies; `decide` refuses
+`check-flags-contradict` a decision that leaves `finding.security` or `held` false where that line sets it, so an item
+the verdict line marks held or security cannot be dropped or written as if it were not. A check that carries neither flag
+is not cross-checked. The check rides the log's `why:` as a prefix, joined to the session's own
+reason by "; " (the six-field line never gains a " | "): `check: keep <run>` (`check: keep <run>: <reason>` when the checker gave one), `check: drop <run>: <reason>`,
+`check: unchecked <code>`, `check: kept by operator`. A "; " inside a checker reason is written ", " on the log line, so the report can split the checker's reason from the session's; a drop's reason that would overflow the parser's 500-character limit once its `checker <run>: ` label is added is cut with an ellipsis. A `deferred` decision writes the matching verdict line on the entry
+it creates (`verdict: keep`, `verdict: drop: checker <run>: <reason>`, `verdict: kept by operator`; none for unchecked);
+`separate` and `brainstorm` put the same prefix in their task body as a `check:` line. `held: true` marks a security,
+urgent or operator-owned item. A `drop` check on a `deferred`, `separate` or `brainstorm` decision is refused
+`drop-check-needs-held` unless the item is held or a security finding: the checker drops only an item nothing holds. A
+`merge` check is never on one of them; a held merge rides as a `drop` whose reason begins `merged into F<n>: `, and a
+security finding's replaced reason keeps that prefix. `checker-dropped` (a `drop` or `merge` check, required) writes nothing: its `why` is
+`nowhere: checker <run>: <reason>` (a merge: `nowhere: checker <run>: merged into F<n>: <reason>`), the document's own
+`reason` is not used, and the candidate holds a second line `what: <what>` so the item can still be written for
+later. It is refused `drop-needs-operator` for a security finding or a `held` item, before anything is captured. A
+security finding's checker reason is replaced like its session reason. `parse_log` reads the kind as a `Logged`
+with `what` set; `report` leaves it out.
 
 `--session` is required on `decide`, `entry` and `reopen-abandoned` and accepted only from the fixed set
 `build|slice|plan`; it names the session making the call, and every line the call logs is captured with
@@ -168,7 +196,10 @@ alone sees a parent's Build, Slice and Plan lines together, each still rendered 
 misreported. Without `--parent`, two decisions of one kind on one finding under different parents stay two
 lines. Output: first, under `NEEDS_OPERATOR_HEADING`, each `failed` result not later retried to `written` marked not
 written (what happened, what to do; flush files it as a task) and each brainstorm task with its
-`/craft:brainstorm task/<id>` command; then each decision as a plain sentence;
+`/craft:brainstorm task/<id>` command, each unchecked item and each deferred, separate or brainstorm item carrying a held drop
+verdict; then the checker's drops and merges under `CHECKER_DROPS_HEADING` (one a later write of the same finding
+supersedes is left out); then each decision as a plain sentence, the checker's verdict said in words. A line before all of
+these warns when more than half of the items sent to the checker came back unchecked;
 or exactly `NO_DECISIONS_LINE`. A session that does not exist yet reads as no
 decisions; any other failure to read it exits 2 `session-unreadable` rather than
 claiming there were none.
@@ -266,6 +297,37 @@ None prints `no entries are folded into task/<id>` (`no open entries in spec/<id
 Lookups fail closed: exit 2 with `reason-code:` (`spec-unreadable`, the section
 parser's own code, or `lookup-failed`) and nothing on stdout; unusable arguments
 exit 1.
+
+`verdicts` turns the follow-up checker's reply into one normalized verdict per item. `--items` is a JSON array of
+`{"id", "title", "what", "where", "found", "security", "held"?, "severity"?, "category"?}` (ids distinct, `^[A-Za-z0-9._-]+$`;
+an empty array is refused `no-items`, an unreadable file or repeated id `malformed-input`, both exit 1);
+`--open-entries` is a JSON array of `{"id": "F<n>", ...}`, the spec's open entries (may be empty). stdin is the
+reply: exactly one fenced ```json block holding `{"verdicts": [{"id", "verdict": "keep"|"drop"|"merge", "reason",
+"merge_into", "severity"}]}`. A drop and a merge need a reason; a merge needs a `merge_into` that is an open entry id.
+It mints a run id `chk-<8 hex>`, captures one candidate `found-work-check: run: <run id> | items: <n>` (kind
+`found-work-check`, the phase `--session` names) and prints exactly one JSON object per item, in item order, one
+line each, with these keys always present:
+
+    {"id": <item id>, "kind": "keep"|"drop"|"merge"|"unchecked", "reason": <text|null>, "reason_code": <code|null>,
+     "merge_into": <"F<n>"|null>, "severity": <critical|high|medium|null>, "run_id": "chk-<8 hex>",
+     "security": <bool>, "held": <bool>}
+
+`security` and `held` are the item's own flags from the items file. A security item's `reason` is printed as
+`SECURITY_REPLACEMENT` (the location-only text `decide` gives such a finding), so the checker's detail never reaches the
+operator, a log line or an entry.
+
+`reason` is checked with `followups.check_reason` as received (a control or blank-rendering character, a line
+break or over 500 characters fails), then scrubbed and neutralized; `null` for a keep without one and for an
+unchecked item. `severity` is the checker's rating, carried only for an item with `security: true` and no recorded
+severity and only when it is one of `followups.URGENT_SEVERITIES`: the checker can raise an unrated security finding's
+severity but never lower it, so a `low` or `informational` rating is dropped and the finding stays unrated and urgent.
+Otherwise `null`. `merge_into` is set for a merge only. An item with no
+verdict, two verdicts, an unrecognised kind, a bad reason or a bad merge target is `unchecked` with `reason_code`
+one of `UNCHECKED_CODES` (no-verdict, duplicate-verdict, unreadable-verdict, bad-reason, bad-merge-target); a reply
+that is empty, has no json block, has more than one, or is not `{"verdicts": [...]}` makes every item unchecked
+(empty-reply, no-json-block, multiple-json-blocks, unreadable-reply). A verdict for an id not given adds no line.
+Exit 0 (the session carries on whatever the reply was); 2 `capture-failed` when the run line could not be captured,
+with the verdicts still printed.
 """
 
 from __future__ import annotations
@@ -346,6 +408,10 @@ REASON_CODES = frozenset(
         "drop-needs-operator",
         "answered-drop-names-several-entries",
         "drop-target-closed",
+        "drop-check-needs-held",
+        "check-required",
+        "check-flags-contradict",
+        "no-items",
     }
     | GATE_CODES
 )
@@ -355,7 +421,10 @@ EXIT_REFUSED = 1
 EXIT_CAPTURE_FAILED = 2
 EXIT_WRITE_FAILED = 3
 
-KNOWN_DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped")
+CHECKER_DROPPED = "checker-dropped"
+KNOWN_DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped", CHECKER_DROPPED)
+WRITE_FOR_LATER = ("deferred", "separate", "brainstorm")
+CHECKED_DECISIONS = (*WRITE_FOR_LATER, CHECKER_DROPPED)
 TRANSITIONS = {
     "fold": "entry-folded",
     "done": "entry-done",
@@ -365,12 +434,18 @@ TRANSITIONS = {
 }
 ENTRY_KINDS = tuple(TRANSITIONS.values())
 NEEDS_OPERATOR_HEADING = "Needs the operator:"
+CHECKER_DROPS_HEADING = "Checker drops and merges:"
+DEFER_AFTER_ALL_POINTER = (
+    "To defer one of these after all, tell the build to defer it: it is written with `kept by operator`."
+)
 RECOVERED_NOTE = " An earlier attempt failed and left a task candidate; discard it at flush."
 SESSIONS = ("build", "slice", "plan")
 PHASE_OF = {name: name.capitalize() for name in SESSIONS}
 NO_DECISIONS_LINES = {name: f"The {name} made no decisions about found work." for name in SESSIONS}
 NO_DECISIONS_LINE = NO_DECISIONS_LINES["build"]
 NOWHERE_PREFIX = "nowhere:"
+WHAT_PREFIX = "what: "
+WHAT_MAX = 500
 OPERATOR_ANSWER_CAP = 300
 REF_SECRET_NAME = "found-work-ref-secret"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
@@ -404,6 +479,7 @@ _DELIVERS_RE = re.compile(r"^\*\*Delivers:\*\*")
 _SECTION_END_RE = re.compile(r"^(?:\*\*[^*\n]+:\*\*|#{1,6} )")
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 _RESOLVES_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)*Resolves[ \t]+(?P<spec>[^\s#]+)#(?P<entry>[A-Za-z0-9]+)(?::|\s*$)")
+_RUN_RE = re.compile(r"chk-[0-9a-f]{8}")
 _ARG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _NEUTRALIZE_CATEGORIES = {"Cc", "Cf", "Zl", "Zp", "Zs"}
 
@@ -429,6 +505,8 @@ class Decision:
     assumption: str = ""
     severity: str | None = None
     category: str | None = None
+    check_text: str | None = None
+    verdicts: tuple[tuple[str, str | None], ...] = ()
 
     @property
     def where_text(self) -> str:
@@ -441,6 +519,10 @@ class Decision:
 
     @property
     def why_text(self) -> str:
+        """The log's `why`: the check state (when there is one) as a prefix of the session's reason, joined by "; " so
+        the field never holds the " | " that separates fields."""
+        if self.check_text:
+            return f"{self.check_text}; {self.reason}" if self.reason else self.check_text
         return self.reason or "-"
 
 
@@ -547,6 +629,7 @@ class _Deferral:
                 d.found or "while building " + d.parent,
                 severity=d.severity,
                 category=d.category,
+                verdicts=d.verdicts,
             )
         except followups.FollowupsError as exc:
             return _failure(record, exc.reason_code)
@@ -580,10 +663,11 @@ def _task_body(d: Decision, key: str, brainstorm: bool) -> str:
         f"what: {d.what or d.title}",
         f"where: {', '.join(f'`{w}`' for w in d.where) or '-'}",
         f"found: {d.found or '-'}",
-        f"why: {d.why_text}",
-        "",
-        f"found-work-key: {key}",
+        f"why: {d.reason or '-'}",
     ]
+    if d.check_text:
+        lines.append(d.check_text)
+    lines += ["", f"found-work-key: {key}"]
     return "\n".join(lines) + "\n"
 
 
@@ -641,6 +725,7 @@ _log_only = Handler(prepare=lambda d, r: d.parent, write=_no_write)
 HANDLERS: dict[str, Handler] = {
     "folded": _log_only,
     "dropped": _log_only,
+    CHECKER_DROPPED: _log_only,
     "deferred": Handler(prepare=_deferral.prepare, write=_deferral.write),
     "separate": Handler(prepare=(_sep := _TaskWriter(False)).prepare, write=_sep.write),
     "brainstorm": Handler(prepare=(_brain := _TaskWriter(True)).prepare, write=_brain.write),
@@ -740,6 +825,162 @@ def _rating_field(finding: dict, name: str, allowed: tuple[str, ...], security: 
     if value not in allowed:
         raise Refusal(f"finding.{name} must be one of {', '.join(allowed)}", "malformed-input")
     return value
+
+
+@dataclass(frozen=True)
+class _Check:
+    state: str
+    run: str | None = None
+    reason: str = ""
+    merge_into: str | None = None
+    code: str | None = None
+    security: bool = False
+    held: bool = False
+
+
+def _optional_str(raw: dict, name: str) -> str | None:
+    value = raw.get(name)
+    if value is not None and not isinstance(value, str):
+        raise Refusal(f"check.{name} must be a string", "malformed-input")
+    return value
+
+
+def _require_check_reason(text: str) -> None:
+    """Refuse (malformed-input) a check reason the follow-up parser would not read back."""
+    try:
+        followups.check_reason(text, "check")
+    except followups.FollowupsError as exc:
+        raise Refusal(str(exc), "malformed-input")
+
+
+def _check_flags(raw: dict) -> dict[str, bool]:
+    """The check's optional boolean `security` and `held` flags, False when absent."""
+    flags = {}
+    for name in ("security", "held"):
+        flags[name] = raw.get(name, False)
+        if not isinstance(flags[name], bool):
+            raise Refusal(f"check.{name} must be a boolean", "malformed-input")
+    return flags
+
+
+def _parse_check(raw, kind: str) -> _Check | None:
+    """The `check` object, shape-checked against its closed vocabulary; None when the document carries none."""
+    if raw is None:
+        if kind == CHECKER_DROPPED:
+            raise Refusal("a checker-dropped decision needs a check", "malformed-input")
+        if kind in WRITE_FOR_LATER:
+            raise Refusal(
+                f"a {kind} decision needs a check: the checker's verdict, or an unchecked marker", "check-required"
+            )
+        return None
+    if kind not in CHECKED_DECISIONS:
+        raise Refusal(f"a {kind} decision takes no check", "malformed-input")
+    if not isinstance(raw, dict):
+        raise Refusal("check must be an object", "malformed-input")
+    if "unchecked" in raw:
+        code = raw["unchecked"]
+        if kind == CHECKER_DROPPED or code not in UNCHECKED_CODES:
+            raise Refusal(f"check.unchecked must be one of {', '.join(sorted(UNCHECKED_CODES))}", "malformed-input")
+        extra = sorted(set(raw) - {"unchecked", "security", "held"})
+        if extra:
+            raise Refusal(
+                f"an unchecked check takes only unchecked, security and held, not {', '.join(extra)}",
+                "malformed-input",
+            )
+        return _Check("unchecked", code=code, **_check_flags(raw))
+    verdict = raw.get("verdict")
+    allowed = ("drop", "merge") if kind == CHECKER_DROPPED else ("keep", "drop", "kept by operator")
+    if set(raw) - {"verdict", "reason", "merge_into", "run", "security", "held"} or verdict not in allowed:
+        raise Refusal(f"check.verdict must be one of {', '.join(allowed)}", "malformed-input")
+    flags = _check_flags(raw)
+    reason, merge_into, run = (_optional_str(raw, n) for n in ("reason", "merge_into", "run"))
+    if verdict == "kept by operator":
+        if merge_into is not None or (reason is None) != (run is None):
+            raise Refusal(
+                "a kept-by-operator check carries only its verdict, or the checker's drop it overruled: run and reason",
+                "malformed-input",
+            )
+        if run is None:
+            return _Check(verdict)
+        if not _RUN_RE.fullmatch(run) or followups.reason_is_blank(reason):
+            raise Refusal("the overruled drop needs the checker's chk-<8 hex> run id and a reason", "malformed-input")
+        _require_check_reason(reason)
+        return _Check(verdict, run, reason.strip(), **flags)
+    if run is None or not _RUN_RE.fullmatch(run):
+        raise Refusal("check.run must be the checker's chk-<8 hex> run id", "malformed-input")
+    if verdict == "keep":
+        if merge_into is not None:
+            raise Refusal("a keep check carries no merge_into", "malformed-input")
+        if reason is None or followups.reason_is_blank(reason):
+            return _Check(verdict, run, **flags)
+        _require_check_reason(reason)
+        return _Check(verdict, run, reason.strip(), **flags)
+    if reason is None or followups.reason_is_blank(reason):
+        raise Refusal(f"a {verdict} check needs a reason", "malformed-input")
+    _require_check_reason(reason)
+    if verdict == "drop":
+        if merge_into is not None:
+            raise Refusal("a drop check carries no merge_into", "malformed-input")
+    elif merge_into is None or not _ENTRY_ID_RE.fullmatch(merge_into):
+        raise Refusal("a merge check needs merge_into: an entry id such as F1", "malformed-input")
+    return _Check(verdict, run, reason.strip(), merge_into, **flags)
+
+
+_MERGE_PREFIX_RE = re.compile(r"merged into F\d+: ")
+_ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
+
+
+def _cut(text: str, limit: int) -> str:
+    """`text` cut, with an ellipsis, to at most `limit` characters."""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip().rstrip("\\") + _ELLIPSIS
+
+
+def _joinable(reason: str) -> str:
+    """A checker reason as it rides the log's `why`: no "; ", the separator that splits it from the session's reason."""
+    return reason.replace("; ", ", ")
+
+
+def _fit(named_prefix: str, reason: str) -> str:
+    """`reason` cut, with an ellipsis, to the room the follow-up parser leaves after `named_prefix`; one
+    `verdicts` accepted (up to the parser's own limit on the bare reason) is always writable."""
+    room = followups.REASON_MAX - len(named_prefix)
+    if len(reason.strip()) <= room:
+        return reason
+    return reason[: room - 1].rstrip().rstrip("\\") + _ELLIPSIS
+
+
+def _check_texts(
+    check: _Check | None, kind: str, security: bool
+) -> tuple[str | None, tuple[tuple[str, str | None], ...]]:
+    """(the `why` prefix, the verdict lines the entry takes) for a validated check. A security finding's checker
+    reason is replaced like the session's own, so no detail reaches a log line or an entry. A drop (or an operator
+    keep of one) cuts a checker reason that would overflow the parser's limit once its `checker <run>: ` label is
+    added."""
+    if check is None:
+        return None, ()
+    if check.state == "unchecked":
+        return f"check: unchecked {check.code}", ()
+    if check.state == "keep":
+        reason = _clean(SECURITY_REPLACEMENT if security else check.reason) if check.reason else ""
+        return f"check: keep {check.run}" + (f": {_joinable(reason)}" if reason else ""), (("keep", None),)
+    if check.state == "kept by operator" and check.run is None:
+        return "check: kept by operator", (("kept by operator", None),)
+    reason = _clean(SECURITY_REPLACEMENT if security else check.reason)
+    carried = _MERGE_PREFIX_RE.match(check.reason) if security and check.state != "merge" else None
+    if carried:
+        reason = f"{carried.group()}{reason}"
+    label = f"checker {check.run}: " + (f"merged into {check.merge_into}: " if check.state == "merge" else "")
+    reason = _fit(label, reason)
+    named = label + reason
+    _require_check_reason(named)
+    if kind == CHECKER_DROPPED:
+        return f"nowhere: {named}", ()
+    drop_line = ("drop", f"checker {check.run}: {reason}")
+    if check.state == "kept by operator":
+        return "check: kept by operator", (drop_line, ("kept by operator", None))
+    return f"check: drop {check.run}: {_joinable(reason)}", (drop_line,)
 
 
 def _parse_json(raw: str):
@@ -846,6 +1087,25 @@ def build_decision(raw: str, env=None) -> Decision:
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
     assumption = _str_field(doc.get("assumption"), "assumption").strip()
+    held = doc.get("held", False)
+    if not isinstance(held, bool):
+        raise Refusal("held must be a boolean", "malformed-input")
+    check = _parse_check(doc.get("check"), kind)
+    if check is not None and ((check.security and not security) or (check.held and not held)):
+        raise Refusal(
+            "the decision's security or held flag is unset where the verdict line it cites sets it",
+            "check-flags-contradict",
+        )
+    if kind in WRITE_FOR_LATER and check is not None and check.state == "drop" and not (held or security):
+        raise Refusal(
+            "a drop check on a write-for-later decision needs held: true or a security finding; the checker drops"
+            " only an item nothing holds",
+            "drop-check-needs-held",
+        )
+    if kind == CHECKER_DROPPED and (security or held):
+        raise Refusal(
+            "the checker cannot drop a security or held item; the operator decides it", "drop-needs-operator"
+        )
 
     if not spec:
         raise Refusal("a found-work decision needs a spec; only spec-linked builds log found work", "no-spec")
@@ -876,6 +1136,7 @@ def build_decision(raw: str, env=None) -> Decision:
             "a finding that is not a security finding cannot start with the wording that marks one",
             "reserved-security-prefix",
         )
+    check_text, verdicts = _check_texts(check, kind, security)
     return Decision(
         kind=kind,
         parent=parent,
@@ -885,10 +1146,12 @@ def build_decision(raw: str, env=None) -> Decision:
         where=where,
         found=found,
         security=security,
-        reason=clean(reason),
+        reason="" if kind == CHECKER_DROPPED else clean(reason),
         assumption=clean(assumption),
         severity=severity,
         category=category,
+        check_text=check_text,
+        verdicts=verdicts,
     )
 
 
@@ -897,7 +1160,11 @@ def decision_line(d: Decision, record: str) -> str:
         f"found-work: {d.kind} | parent: {d.parent} | record: {record} | finding: {d.title}"
         f" | where: {d.where_text} | why: {d.why_text}"
     )
-    return f"{line} | assumption: {d.assumption}" if d.assumption else line
+    if d.assumption:
+        line += f" | assumption: {d.assumption}"
+    if d.kind == CHECKER_DROPPED:
+        line += f"\n{WHAT_PREFIX}{_cut(d.what, WHAT_MAX) or '-'}"
+    return line
 
 
 def result_line(d: Decision, record: str, reason_code: str | None) -> str:
@@ -956,6 +1223,7 @@ class Logged:
     result_code: str | None = None
     result_line: str | None = None
     phase: str = "Build"
+    what: str = ""
 
 
 def _fields(line: str, prefix: str, keys: list[str], optional: str | None = None) -> list[str] | None:
@@ -977,10 +1245,12 @@ def parse_log(body: str) -> list[Logged]:
     entries: list[Logged] = []
     kind = None
     phase = "Build"
+    detailed: Logged | None = None
     for raw in body.splitlines():
         header = _ENTRY_HEADER_RE.fullmatch(raw)
         if header:
             kind, phase = header.group(1), header.group(2)
+            detailed = None
             continue
         if not raw.startswith("  "):
             kind = None
@@ -991,6 +1261,9 @@ def parse_log(body: str) -> list[Logged]:
             known = f and f[0] in KNOWN_DECISIONS + ENTRY_KINDS
             if known and _ID_RE.fullmatch(f[1]) and _RECORD_RE.fullmatch(f[2]) and f[3]:
                 entries.append(Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase))
+                detailed = entries[-1] if f[0] == CHECKER_DROPPED else None
+            elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
+                detailed.what = "" if line == WHAT_PREFIX + "-" else line[len(WHAT_PREFIX):]
         elif kind == "found-work-result":
             f = _fields(line, "found-work-result: ", ["parent", "finding", "record", "reason-code"])
             if not (f and f[0] in ("written", "failed") and _ID_RE.fullmatch(f[1])):
@@ -1088,8 +1361,32 @@ _FAILURE_DEFAULT = (
 )
 
 
+_CHECK_WHY_RE = re.compile(
+    rf"check: (?:keep(?: {_RUN_RE.pattern})?(?:: (?P<keep>.*?))?|drop {_RUN_RE.pattern}: (?P<drop>.*?)"
+    r"|unchecked (?P<code>[a-z-]+)|(?P<operator>kept by operator))(?:; (?P<rest>.*))?",
+    re.S,
+)
+
+
+def _check_words(m: re.Match, why: str) -> str:
+    if m["drop"] is not None:
+        return f"the checker said to drop it: {m['drop']}"
+    if m["code"]:
+        return f"it was written without a value check: {m['code']}"
+    if m["operator"]:
+        return "the operator kept it after the checker said to drop it"
+    return "the checker kept it" + (f": {m['keep']}" if m["keep"] else "")
+
+
 def _because(why: str) -> str:
-    return "" if why == "-" else f", because {why}"
+    if why == "-":
+        return ""
+    if not why.startswith("check: "):
+        return f", because {why}"
+    m = _CHECK_WHY_RE.fullmatch(why)
+    if m is None:
+        return f", because {_neutralize(why)}"
+    return (f", because {_neutralize(m['rest'])}" if m["rest"] else "") + f" ({_neutralize(_check_words(m, why))})"
 
 
 def _sentence(e: Logged) -> str:
@@ -1113,6 +1410,25 @@ def _sentence(e: Logged) -> str:
     if e.kind == "separate":
         return f"Made a separate task {record}: {e.title}{_because(e.why)}."
     return f"Needs a brainstorm: {e.title}{_because(e.why)}."
+
+
+_CHECKER_WHY_RE = re.compile(
+    rf"nowhere: checker (?P<run>{_RUN_RE.pattern}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S
+)
+_HELD_DROP_RE = re.compile(rf"check: drop (?P<run>{_RUN_RE.pattern}): (?P<reason>.*?)(?:; (?P<rest>.*))?", re.S)
+_UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?:;|$)")
+_CHECKED_PREFIXES = ("check: keep", "check: drop ", "check: unchecked ")
+
+
+_WRITTEN_AS = {"deferred": "deferred to", "separate": "written as", "brainstorm": "written as"}
+
+
+def _checker_drop_sentence(e: Logged) -> str | None:
+    m = _CHECKER_WHY_RE.fullmatch(e.why)
+    if m is None:
+        return None
+    verb = f"Merged by the checker into {m['into']}" if m["into"] else "Dropped by the checker"
+    return f"{verb}: {e.title}, because {_neutralize(m['reason'])} (checker {m['run']})."
 
 
 def report(parent: str | None, runner, session_id: str | None, session: str = "build") -> str:
@@ -1139,6 +1455,18 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
             failed_before.add(key)
         latest[key] = e
     entries = [e for e in entries if latest[key_of(e)] is e]
+    later_deferrals: set[tuple[str, str]] = set()
+    dropped: list[str] = []
+    for e in reversed(entries):
+        if e.kind in WRITE_FOR_LATER:
+            later_deferrals.add((e.title, e.where))
+        elif e.kind == CHECKER_DROPPED and (e.title, e.where) not in later_deferrals:
+            if sentence := _checker_drop_sentence(e):
+                dropped.append(sentence)
+    dropped.reverse()
+    sent = sum(1 for e in entries if e.kind == CHECKER_DROPPED or e.why.startswith(_CHECKED_PREFIXES))
+    unchecked = sum(1 for e in entries if e.kind != CHECKER_DROPPED and _UNCHECKED_RE.match(e.why))
+    entries = [e for e in entries if e.kind != CHECKER_DROPPED]
     for e in entries:
         if e.result_status == "failed":
             guide = _FAILURE_GUIDE.get(e.result_code, _FAILURE_DEFAULT)
@@ -1155,10 +1483,26 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
         else:
             if e.kind == "brainstorm" and e.result_record and _TASK_RECORD_RE.fullmatch(e.result_record):
                 operator.append(f"Needs a brainstorm: {e.title}. Run `/craft:brainstorm {e.result_record}`.")
+            if e.kind in WRITE_FOR_LATER:
+                if m := _UNCHECKED_RE.match(e.why):
+                    operator.append(
+                        f"Not checked: {e.title} ({e.kind}) at {e.where}: it was written without a value check"
+                        f" ({m['code']})."
+                    )
+                elif m := _HELD_DROP_RE.fullmatch(e.why):
+                    operator.append(
+                        f"Held drop verdict: {e.title} at {e.where}: the checker said to drop it"
+                        f" (checker {m['run']}: {_neutralize(m['reason'])}), but it was"
+                        f" {_WRITTEN_AS[e.kind]} {e.result_record or e.record}."
+                    )
             plain.append(_sentence(e) + (RECOVERED_NOTE if id(e) in recovered else ""))
     lines: list[str] = []
+    if sent and unchecked * 2 > sent:
+        lines += [f"Warning: {unchecked} of {sent} items sent to the checker came back unchecked.", ""]
     if operator:
         lines += [NEEDS_OPERATOR_HEADING, *operator, ""]
+    if dropped:
+        lines += [CHECKER_DROPS_HEADING, *dropped, DEFER_AFTER_ALL_POINTER, ""]
     lines += plain
     return "\n".join(lines).rstrip("\n")
 
@@ -1496,6 +1840,12 @@ def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -
             'document as "operator_answer"',
             "drop-needs-operator",
         )
+    if followups.reason_is_blank(move.reason):
+        raise Refusal("a dropped decision needs a reason", "drop-without-reason")
+    try:
+        followups.check_reason(move.reason, entry.id)
+    except followups.FollowupsError as exc:
+        raise Refusal(str(exc), exc.reason_code)
     _check_targets(move.reason, runner, vault)
 
 
@@ -1877,6 +2227,157 @@ def _entry_command(args, raw: str, runner, env) -> int:
     return code
 
 
+# --- verdicts -----------------------------------------------------------------
+
+CHECK_KINDS = ("keep", "drop", "merge")
+UNCHECKED_CODES = frozenset(
+    {
+        "empty-reply",
+        "no-json-block",
+        "multiple-json-blocks",
+        "unreadable-reply",
+        "no-verdict",
+        "duplicate-verdict",
+        "unreadable-verdict",
+        "bad-reason",
+        "bad-merge-target",
+    }
+)
+_ITEM_ID_RE = re.compile(r"[A-Za-z0-9._-]+")
+_ENTRY_ID_RE = re.compile(r"F[1-9][0-9]*")
+_JSON_FENCE_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL | re.IGNORECASE)
+
+
+def _read_json_array(path: str, what: str) -> list:
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refusal(f"{what} file is not readable JSON: {type(e).__name__}", "malformed-input")
+    if not isinstance(doc, list):
+        raise Refusal(f"{what} file must hold a JSON array", "malformed-input")
+    return doc
+
+
+def _ids_of(rows: list, pattern: re.Pattern, what: str) -> list[dict]:
+    seen: set[str] = set()
+    for row in rows:
+        rid = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(rid, str) or not pattern.fullmatch(rid) or rid in seen:
+            raise Refusal(f"every {what} needs its own id matching {pattern.pattern}", "malformed-input")
+        seen.add(rid)
+    return rows
+
+
+def _checked_reason(raw, kind: str) -> str | None:
+    """The verdict's reason, scrubbed and neutralized, or None when it is not one the follow-up parser accepts."""
+    if raw is None and kind == "keep":
+        return ""
+    if not isinstance(raw, str):
+        return None
+    try:
+        followups.check_reason(raw, "verdict")
+    except followups.FollowupsError:
+        return None
+    if followups.reason_is_blank(raw):
+        return "" if kind == "keep" else None
+    cleaned = _clean(raw)
+    try:
+        followups.check_reason(cleaned, "verdict")
+    except followups.FollowupsError:
+        return None
+    return cleaned
+
+
+def _read_verdict(raw: dict, item: dict, open_ids: set[str]) -> tuple[dict | None, str | None]:
+    kind = raw.get("verdict")
+    if kind not in CHECK_KINDS:
+        return None, "unreadable-verdict"
+    reason = _checked_reason(raw.get("reason"), kind)
+    if reason is None:
+        return None, "bad-reason"
+    if reason and item.get("security") is True:
+        reason = SECURITY_REPLACEMENT
+    target = None
+    if kind == "merge":
+        target = raw.get("merge_into")
+        if not isinstance(target, str) or target not in open_ids:
+            return None, "bad-merge-target"
+    severity = None
+    given = raw.get("severity")
+    if item.get("security") is True and not item.get("severity") and isinstance(given, str):
+        given = given.strip().lower()
+        severity = given if given in followups.URGENT_SEVERITIES else None
+    return {"kind": kind, "reason": reason or None, "merge_into": target, "severity": severity}, None
+
+
+def _verdict_blocks(reply: str) -> tuple[list | None, str | None]:
+    """The verdict list of the reply's one fenced JSON block, or None and the code naming why there is none."""
+    if not reply.strip():
+        return None, "empty-reply"
+    blocks = _JSON_FENCE_RE.findall(reply)
+    if not blocks:
+        return None, "no-json-block"
+    if len(blocks) > 1:
+        return None, "multiple-json-blocks"
+    try:
+        doc = json.loads(blocks[0])
+    except ValueError:
+        return None, "unreadable-reply"
+    verdicts = doc.get("verdicts") if isinstance(doc, dict) else None
+    if not isinstance(verdicts, list):
+        return None, "unreadable-reply"
+    return verdicts, None
+
+
+def read_verdicts(items: list[dict], open_ids: set[str], reply: str, run_id: str) -> list[dict]:
+    """One normalized verdict per item, in item order: a keep, drop or merge the reply gave, or `unchecked` with the
+    code that says why not."""
+    verdicts, why_not = _verdict_blocks(reply)
+    by_id: dict[str, list[dict]] = {}
+    for raw in verdicts or []:
+        rid = raw.get("id") if isinstance(raw, dict) else None
+        if isinstance(rid, str):
+            by_id.setdefault(rid, []).append(raw)
+    lines = []
+    for item in items:
+        row = {"id": item["id"], "kind": "unchecked", "reason": None, "reason_code": None, "merge_into": None,
+               "severity": None, "run_id": run_id, "security": item.get("security") is True,
+               "held": item.get("held") is True}
+        given = by_id.get(item["id"], [])
+        if why_not:
+            row["reason_code"] = why_not
+        elif not given:
+            row["reason_code"] = "no-verdict"
+        elif len(given) > 1:
+            row["reason_code"] = "duplicate-verdict"
+        else:
+            read, code = _read_verdict(given[0], item, open_ids)
+            if read is None:
+                row["reason_code"] = code
+            else:
+                row.update(read)
+        lines.append(row)
+    return lines
+
+
+def verdicts_command(args, reply: str, runner) -> int:
+    items = _ids_of(_read_json_array(args.items, "items"), _ITEM_ID_RE, "item")
+    if not items:
+        raise Refusal("the items file holds no items", "no-items")
+    open_entries = _ids_of(_read_json_array(args.open_entries, "open-entries"), _ENTRY_ID_RE, "open entry")
+    run_id = "chk-" + secrets.token_hex(4)
+    logged = _capture(
+        runner, "found-work-check", f"found-work-check: run: {run_id} | items: {len(items)}",
+        args.session_id, PHASE_OF[args.session],
+    )
+    for row in read_verdicts(items, {e["id"] for e in open_entries}, reply, run_id):
+        print(json.dumps(row))
+    if not logged:
+        print("reason-code: capture-failed", file=sys.stderr)
+        return EXIT_CAPTURE_FAILED
+    return EXIT_DONE
+
+
 # --- CLI ----------------------------------------------------------------------
 
 
@@ -1909,6 +2410,11 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--spec", required=True)
     a.add_argument("--session-id", default=None)
     a.add_argument("--vault", default=None)
+    v = sub.add_parser("verdicts")
+    v.add_argument("--items", required=True)
+    v.add_argument("--open-entries", required=True)
+    v.add_argument("--session", choices=SESSIONS, required=True)
+    v.add_argument("--session-id", default=None)
     sc = sub.add_parser("scrub")
     sc.add_argument("--cap", type=_cap, default=None)
     tl = sub.add_parser("task-line")
@@ -2029,6 +2535,8 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
             if code == EXIT_CAPTURE_FAILED:
                 print("reason-code: capture-failed", file=sys.stderr)
             return code
+        if args.command == "verdicts":
+            return verdicts_command(args, _read_stdin(stdin), runner)
         if args.command == "entries":
             return _entries_command(args, runner)
         if args.command == "reopen-abandoned":

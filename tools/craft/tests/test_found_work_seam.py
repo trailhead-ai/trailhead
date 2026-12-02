@@ -148,6 +148,25 @@ def test_the_report_reads_back_what_decide_logged(seam):
     assert seam.report("task/none").stdout.strip() == "The build made no decisions about found work."
 
 
+def test_a_checker_drop_lands_as_a_decision_line_with_its_what_in_the_real_log_and_changes_no_record(seam):
+    before = seam.records()
+    doc = decision(
+        decision="checker-dropped",
+        finding={"what": "it crashes on empty input"},
+        check={"verdict": "drop", "reason": "already tracked in F1", "run": "chk-0a1b2c3d"},
+    )
+    r = seam.decide(doc)
+    assert r.returncode == 0, r.stderr
+    (logged,) = fw.parse_log(seam.session_text())
+    assert (logged.kind, logged.what) == ("checker-dropped", "it crashes on empty input")
+    assert logged.why == "nowhere: checker chk-0a1b2c3d: already tracked in F1"
+    assert logged.result_status == "written"
+    assert seam.records() == before
+    report = seam.report("task/X").stdout
+    assert "Dropped by the checker: Handle the empty case, because already tracked in F1" in report
+    assert "Needs the operator" not in report
+
+
 def test_the_same_decision_twice_leaves_one_pair_of_lines(seam):
     first = seam.decide(decision())
     second = seam.decide(decision())
@@ -306,12 +325,18 @@ def go(seam, doc, lore=None, *extra):
 
 
 def deferral(**over):
-    base = {"decision": "deferred", "spec": "spec/fixture-spec", "reason": "it would balloon this slice"}
+    base = {
+        "decision": "deferred", "spec": "spec/fixture-spec", "reason": "it would balloon this slice",
+        "check": {"unchecked": "no-verdict"},
+    }
     return decision(**{**base, **over})
 
 
 def task_decision(kind="separate", **over):
-    base = {"decision": kind, "spec": "spec/fixture-spec", "reason": "it belongs elsewhere"}
+    base = {
+        "decision": kind, "spec": "spec/fixture-spec", "reason": "it belongs elsewhere",
+        "check": {"unchecked": "no-verdict"},
+    }
     return decision(**{**base, **over})
 
 
@@ -429,9 +454,10 @@ def test_retrying_a_deferral_after_a_stale_base_refusal_writes_the_entry(seam):
             assert seam.lore("record", "update", spec_id, stdin=body).returncode == 0
         return None
 
-    code, out, _ = go(seam, deferral(), RealLore(seam, before=change_spec))
+    kept = {"verdict": "keep", "run": "chk-0a1b2c3d"}
+    code, out, _ = go(seam, deferral(check=kept), RealLore(seam, before=change_spec))
     assert code == 3 and reason_code_of(out) == "stale-base"
-    code, out, err = go(seam, deferral())
+    code, out, err = go(seam, deferral(check=kept))
     assert code == 0, err
     assert out.strip().startswith("found-work-result: written")
     assert [e.id for e in _entries(seam, spec_id)] == ["F1"]
@@ -767,6 +793,20 @@ def test_a_task_that_only_mentions_the_key_in_prose_is_not_the_prior_task(seam):
     assert code == 0, err
     assert len(all_tasks(seam)) == 2
     assert "record: task/unrelated" not in out
+
+
+def test_a_write_for_later_decision_with_no_check_captures_and_writes_nothing(seam):
+    spec_id = make_spec(seam)
+    lore = RealLore(seam)
+    doc = deferral()
+    doc.pop("check", None)
+    before = show(seam, spec_id)["body"]
+    code, out, err = go(seam, doc, lore)
+    assert code == 1
+    assert "reason-code: check-required" in err
+    assert lore.calls_with("session", "candidate") == []
+    assert show(seam, spec_id)["body"] == before
+    assert all_tasks(seam) == []
 
 
 def test_a_deferred_decision_needs_a_spec_record_id_and_captures_nothing(seam):

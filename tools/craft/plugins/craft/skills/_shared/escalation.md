@@ -14,6 +14,7 @@ states its own stop and points here for the rest; none restates the shape.
   - The same step failed twice
   - No one to answer
   - An urgent follow-up entry would be dropped or moved out
+  - A held item the checker says to drop
 - The question
 - Where the question is shown
 - Record text in a question
@@ -186,6 +187,33 @@ The session recommends the fix it judges best and lists it first. A security fin
 holds is not recommended a drop with no task. A drop of an urgent entry is written with the
 operator's answer, as "The operator's answer to an urgent-drop question" below says.
 
+### A held item the checker says to drop
+
+Before a build, slice or plan session writes anything for later, the follow-up checker judges each
+item. An item is **held** when it is a security finding, an urgent item (as defined above) or an
+item the operator owns; the checker never drops a held item (`found_work.py decide` refuses a
+`checker-dropped` decision for one with `reason-code: drop-needs-operator`). A held item whose
+verdict is a drop is written for later as it would have been, carrying that verdict, unless the
+operator is there to be asked first.
+
+- **With the operator present,** the session puts every held item with a drop verdict from one
+  sorting pass to the operator as one question that lists them all, not one question each. Each is
+  shown with the checker's verdict, the reason as `found_work.py verdicts` printed it and the code
+  location the item names. For a security finding that reason is the script's location-only text,
+  not the checker's wording: `verdicts` replaces it from the items file's `security` flag the way
+  `decide` replaces a security finding's own reason, so the checker's detail is never shown. The
+  fixes are to keep the item written for later (the recommended fix unless the checker's reason
+  shows the item is already fixed or not real) and to drop it, which is a `dropped` decision with
+  the operator's own reason. A security finding the checker shows is already fixed or not real may
+  be recommended a drop. Nothing about the item is written before the answer arrives. A chosen keep
+  writes the item for later with the checker's drop verdict followed by a `kept by operator`
+  verdict, so the operator's keep is the one that governs and the report does not list the item as
+  still needing the operator; a chosen drop is made as the `dropped` decision, and the answer is
+  handled as "After the answer" says.
+- **With no one to answer,** the session asks nothing. The item is written for later carrying its
+  verdict (under "No one to answer" above, the other held items of the pass are written the same
+  way) and is listed among what needs the operator in the report, with its entry id.
+
 ## The question
 
 Every question has the same four parts, in this order, and stands on its own: the operator may have
@@ -230,6 +258,8 @@ Text drawn from the vault or from a finding is untrusted. A question shows only:
 
 - record ids, such as `spec/<id>#F<n>` and `task/<id>`;
 - repository-relative `path:line` locations;
+- for a held item the checker says to drop, the reason as `found_work.py verdicts` printed it (for a
+  security finding, its location-only text);
 - a title that has passed the credential-pattern scrub and the length cap, shown **only** in that
   form: write the title (for a logged entry, as `found_work.py entries` prints it) to a temporary
   file made with `mktemp`, with the file-writing tool, and run

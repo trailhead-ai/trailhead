@@ -30,6 +30,7 @@ _spec.loader.exec_module(fw)
 import criterion_gate  # noqa: E402
 
 SECRET = "AKIAABCDEFGHIJKLMNOP"
+RUN = "chk-0a1b2c3d"
 SID = "11111111-2222-3333-4444-555555555555"
 
 
@@ -265,6 +266,8 @@ def decision(**over):
     finding_over = over.pop("finding", {})
     doc["finding"] = {**doc["finding"], **finding_over}
     doc.update(over)
+    if doc["decision"] in fw.WRITE_FOR_LATER and "check" not in over:
+        doc["check"] = {"unchecked": "no-verdict"}
     return doc
 
 
@@ -368,13 +371,59 @@ def test_a_decision_with_no_spec_is_refused_and_nothing_is_captured(capsys, spec
     assert entries(lore) == []
 
 
-@pytest.mark.parametrize("bad", ["not json", "[]", '{"decision": "folded"}', json.dumps(decision(decision="nope"))])
+def _checked(kind="deferred", **check):
+    return json.dumps(decision(decision=kind, check=check))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not json",
+        "[]",
+        '{"decision": "folded"}',
+        json.dumps(decision(decision="nope")),
+        _checked(verdict="nope", run=RUN),
+        _checked(verdict="merge", reason="same ground", run=RUN),
+        _checked(verdict="merge", reason="same ground", merge_into="task/x", run=RUN),
+        _checked(verdict="merge", reason="same ground", merge_into="F1", run=RUN),
+        _checked(unchecked=""),
+        _checked(unchecked="whatever"),
+        _checked(verdict="drop", run=RUN),
+        _checked(verdict="drop", reason="  ", run=RUN),
+        _checked(verdict="drop", reason="two\nlines", run=RUN),
+        _checked(verdict="drop", reason="same ground", run="chk-XYZ"),
+        _checked(verdict="drop", reason="same ground"),
+        _checked(verdict="keep"),
+        _checked(verdict="kept by operator", run=RUN),
+        _checked(verdict="keep", run=RUN, unchecked="no-verdict"),
+        _checked("folded", verdict="keep", run=RUN),
+        _checked("dropped", unchecked="no-verdict"),
+        json.dumps(decision(decision="deferred", check="keep")),
+        json.dumps(decision(decision="deferred", held="yes")),
+        json.dumps(decision(decision="checker-dropped")),
+        _checked("checker-dropped", verdict="keep", run=RUN),
+        _checked("checker-dropped", unchecked="no-verdict"),
+    ],
+)
 def test_malformed_input_is_refused(capsys, bad, tmp_path):
     lore = session_lore(tmp_path)
     code, _, err = run_decide(bad, lore, capsys)
     assert code == 1
     assert reason_of(err) == "malformed-input"
     assert entries(lore) == []
+
+
+@pytest.mark.parametrize("kind", ["deferred", "separate", "brainstorm"])
+def test_a_write_for_later_decision_with_no_check_is_refused_and_nothing_is_captured_or_written(capsys, kind, tmp_path):
+    lore = session_lore(tmp_path)
+    doc = decision(decision=kind)
+    del doc["check"]
+    code, out, err = run_decide(doc, lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "check-required"
+    assert out == ""
+    assert entries(lore) == []
+    assert lore.calls == []
 
 
 # --- capture failure ----------------------------------------------------------
@@ -816,6 +865,105 @@ def test_report_lists_failed_results_first_marked_not_written_with_what_to_do(ca
     assert lines[4:] == ["Deferred to spec/s#F1: Defer me, because too big."] or lines[4:] == []
 
 
+def seed_checked(lore, why, kind="deferred", title="Defer me", record="spec/s#F1", result="written"):
+    seed(lore, kind, "task/A", title, record, why=why, result=result)
+
+
+def test_report_lists_each_checker_drop_and_merge_under_its_own_heading(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, f"nowhere: checker {RUN}: duplicate of F1", "checker-dropped", "Drop one", "task/A")
+    seed_checked(lore, f"nowhere: checker {RUN}: already covered", "checker-dropped", "Drop two", "task/A")
+    seed_checked(lore, f"nowhere: checker {RUN}: merged into F3: same root cause", "checker-dropped", "Merge me", "task/A")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    at = lines.index(fw.CHECKER_DROPS_HEADING)
+    assert lines[at + 1 : at + 4] == [
+        f"Dropped by the checker: Drop one, because duplicate of F1 (checker {RUN}).",
+        f"Dropped by the checker: Drop two, because already covered (checker {RUN}).",
+        f"Merged by the checker into F3: Merge me, because same root cause (checker {RUN}).",
+    ]
+
+
+def test_report_lists_an_unchecked_item_under_needs_the_operator(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, "check: unchecked no-verdict; too big")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    assert lines[2] == fw.NEEDS_OPERATOR_HEADING
+    assert lines[3] == (
+        "Not checked: Defer me (deferred) at src/a.py: it was written without a value check (no-verdict)."
+    )
+
+
+def test_report_lists_a_deferral_carrying_a_drop_verdict_with_its_reason_and_location(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, f"check: drop {RUN}: duplicate of F1; too big")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    assert lines[0] == fw.NEEDS_OPERATOR_HEADING
+    assert lines[1] == (
+        f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1),"
+        " but it was deferred to spec/s#F1."
+    )
+
+
+def test_report_does_not_list_a_kept_or_operator_kept_deferral_under_needs_the_operator(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, "check: keep; too big", title="Kept")
+    seed_checked(lore, "check: kept by operator; too big", title="Operator kept")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert fw.NEEDS_OPERATOR_HEADING not in out
+
+
+@pytest.mark.parametrize(
+    "unchecked,checked,warned",
+    [(2, 4, False), (3, 4, True), (0, 0, False)],
+    ids=["half", "more-than-half", "none-checked"],
+)
+def test_report_warns_first_only_when_more_than_half_of_the_checked_items_came_back_unchecked(
+    capsys, tmp_path, unchecked, checked, warned
+):
+    lore = session_lore(tmp_path)
+    for i in range(checked):
+        why = "check: unchecked no-verdict" if i < unchecked else "check: keep"
+        seed_checked(lore, why, title=f"Item {i}")
+    seed(lore, "folded", "task/A", "Plain", "task/A", why="in scope", result="written")
+    _, out, _ = run_report("task/A", lore, capsys)
+    first = out.splitlines()[0]
+    if warned:
+        assert first == f"Warning: {unchecked} of {checked} items sent to the checker came back unchecked."
+    else:
+        assert not first.startswith("Warning:")
+
+
+def test_report_counts_checker_drops_among_the_items_sent_to_the_checker(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, "check: unchecked no-verdict", title="U1")
+    seed_checked(lore, "check: unchecked no-verdict", title="U2")
+    seed_checked(lore, f"nowhere: checker {RUN}: dup", "checker-dropped", "D1", "task/A")
+    seed_checked(lore, f"nowhere: checker {RUN}: dup", "checker-dropped", "D2", "task/A")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert not out.splitlines()[0].startswith("Warning:")
+
+
+def test_report_leaves_operator_kept_items_out_of_the_items_sent_to_the_checker(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    for i in range(3):
+        seed_checked(lore, "check: unchecked no-verdict", title=f"U{i}")
+        seed_checked(lore, "check: kept by operator", title=f"K{i}")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert out.splitlines()[0] == "Warning: 3 of 3 items sent to the checker came back unchecked."
+
+
+def test_report_neutralizes_zero_width_and_bidi_characters_in_a_checker_reason(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, f"nowhere: checker {RUN}: du\u200bpli\u202ecate", "checker-dropped", "Drop one", "task/A")
+    seed_checked(lore, f"check: drop {RUN}: ke\u200bpt\u2066 here", title="Held")
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert "du pli cate" in out and "ke pt here" in out
+    assert not any(ch in out for ch in ("\u200b", "\u202e", "\u2066"))
+
+
 def test_report_lists_a_brainstorm_task_with_its_command_under_the_heading(capsys, tmp_path):
     lore = session_lore(tmp_path)
     seed(
@@ -969,7 +1117,7 @@ def test_a_written_result_is_replayed_only_for_the_same_decision_kind(capsys, tm
 def test_the_report_after_a_recovered_retry_shows_the_finding_once_and_not_under_the_operator(capsys, tmp_path):
     lore = session_lore(tmp_path)
     handlers, _ = flaky_handlers([fw.WriteResult("spec/s#F1", "stale-base"), fw.WriteResult("spec/s#F1")])
-    doc = decision(decision="deferred", finding={"title": "Defer me"})
+    doc = decision(decision="deferred", finding={"title": "Defer me"}, check={"verdict": "keep", "run": RUN})
     run_decide(doc, lore, capsys, handlers=handlers)
     run_decide(doc, lore, capsys, handlers=handlers)
     _, out, _ = run_report("task/X", lore, capsys)
@@ -2793,6 +2941,36 @@ def test_drop_without_a_reason_is_refused_reason_required(capsys, reason, tmp_pa
     assert entries(lore) == [] and update_calls(lore) == []
 
 
+@pytest.mark.parametrize("reason", ["\u3164", "\u2800", "\u3164 \u2800", "\u2d7f\U00016fe4"])
+def test_drop_whose_reason_is_only_blank_rendering_characters_is_refused_drop_without_reason_and_spec_unchanged(
+    capsys, reason, tmp_path,
+):
+    lore = drop_lore(tmp_path)
+    code, out, err = run_entry(transition("drop", reason=reason), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "drop-without-reason"
+    assert entries(lore) == [] and update_calls(lore) == []
+
+
+@pytest.mark.parametrize("reason", ["nowhere: blank\u3164inside", "nowhere: " + "ab " * 200])
+def test_drop_whose_reason_a_parser_check_would_refuse_is_refused_malformed_entry_and_spec_unchanged(
+    capsys, reason, tmp_path,
+):
+    lore = drop_lore(tmp_path, statuses={})
+    code, out, err = run_entry(transition("drop", reason=reason), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "malformed-entry"
+    assert entries(lore) == [] and update_calls(lore) == []
+
+
+def test_drop_whose_reason_has_ordinary_text_and_accented_letters_is_written(capsys, tmp_path):
+    reason = "nowhere: café déjà vu is obsolete"
+    lore = drop_lore(tmp_path, statuses={})
+    code, _, err = run_entry(transition("drop", reason=reason), lore, capsys)
+    assert code == 0, err
+    assert statuses(spec_now(lore))["F1"] == ("dropped", reason)
+
+
 @pytest.mark.parametrize("prior", ["folded into task/OTHER", "done by task/p", "dropped: moved to task/else"])
 def test_drop_of_an_entry_in_another_state_is_refused_with_the_wrong_status_code(capsys, prior, tmp_path):
     lore = drop_lore(tmp_path, prior)
@@ -3740,6 +3918,717 @@ def test_a_prefix_that_only_appears_later_in_the_text_is_accepted(capsys, tmp_pa
     )
     code, _, err = run_decide(doc, lore, capsys)
     assert code == 0, err
+
+
+# --- verdicts -----------------------------------------------------------------
+
+RUN_ID = re.compile(r"chk-[0-9a-f]{8}")
+
+
+def check_item(n, **over):
+    doc = {
+        "id": f"I{n}", "title": f"Item {n}", "what": f"what {n}", "where": [f"src/m{n}.py"],
+        "found": "during review", "security": False,
+    }
+    doc.update(over)
+    return doc
+
+
+def keep(n, **over):
+    return {"id": f"I{n}", "verdict": "keep", **over}
+
+
+def drop(n, reason="the premise is false: the guard exists", **over):
+    return {"id": f"I{n}", "verdict": "drop", "reason": reason, **over}
+
+
+def merge(n, target, reason="repeats the open entry", **over):
+    return {"id": f"I{n}", "verdict": "merge", "merge_into": target, "reason": reason, **over}
+
+
+def fenced(verdicts):
+    return "Verdicts:\n```json\n" + json.dumps({"verdicts": verdicts}) + "\n```\n"
+
+
+def run_verdicts(tmp_path, capsys, items, reply, *, open_entries=(), lore=None, extra=("--session", "build")):
+    items_path = tmp_path / "items.json"
+    open_path = tmp_path / "open.json"
+    items_path.write_text(items if isinstance(items, str) else json.dumps(items), encoding="utf-8")
+    open_path.write_text(json.dumps([{"id": e, "title": f"entry {e}"} for e in open_entries]), encoding="utf-8")
+    lore = lore or session_lore(tmp_path)
+    code = fw.main(
+        ["verdicts", "--items", str(items_path), "--open-entries", str(open_path), *extra], stdin=reply, runner=lore
+    )
+    out = capsys.readouterr()
+    return code, [json.loads(line) for line in out.out.splitlines()], out.err
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_verdicts_prints_one_verdict_per_item_in_item_order_each_with_the_run_id(capsys, tmp_path, n):
+    items = [check_item(i) for i in range(1, n + 1)]
+    reply = fenced([drop(i) if i % 2 else keep(i) for i in reversed(range(1, n + 1))])
+    code, lines, err = run_verdicts(tmp_path, capsys, items, reply)
+    assert code == 0, err
+    assert [(l["id"], l["kind"]) for l in lines] == [(f"I{i}", "drop" if i % 2 else "keep") for i in range(1, n + 1)]
+    assert len({l["run_id"] for l in lines}) == 1 and RUN_ID.fullmatch(lines[0]["run_id"])
+    assert lines[0]["reason"] == "the premise is false: the guard exists"
+    assert lines[0]["reason_code"] is None
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_verdicts_logs_the_run_id_and_item_count_as_one_candidate_under_the_calling_phase(capsys, tmp_path, n):
+    lore = session_lore(tmp_path)
+    items = [check_item(i) for i in range(1, n + 1)]
+    code, lines, err = run_verdicts(
+        tmp_path, capsys, items, fenced([keep(i) for i in range(1, n + 1)]), lore=lore, extra=("--session", "slice")
+    )
+    assert code == 0, err
+    assert phases(lore) == [("found-work-check", "Slice")]
+    (body,) = bodies(lore, "found-work-check")
+    assert body == f"found-work-check: run: {lines[0]['run_id']} | items: {n}"
+
+
+def test_a_reply_missing_one_items_verdict_leaves_that_item_unchecked_and_the_others_as_given(capsys, tmp_path):
+    items = [check_item(i) for i in (1, 2, 3)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1), drop(3)]))
+    assert code == 0, err
+    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+        ("I1", "keep", None), ("I2", "unchecked", "no-verdict"), ("I3", "drop", None),
+    ]
+    assert lines[1]["reason"] is None and lines[1]["run_id"] == lines[0]["run_id"]
+
+
+def test_two_verdicts_for_one_item_leave_that_item_unchecked_and_the_others_as_given(capsys, tmp_path):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1), drop(1), keep(2)]))
+    assert code == 0, err
+    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+        ("I1", "unchecked", "duplicate-verdict"), ("I2", "keep", None),
+    ]
+
+
+def test_a_verdict_for_an_id_that_was_not_given_adds_no_line(capsys, tmp_path):
+    code, lines, err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([keep(1), keep(9)]))
+    assert code == 0, err
+    assert [l["id"] for l in lines] == ["I1"]
+
+
+REPLY_FAILURES = [
+    ("", "empty-reply"),
+    ("   \n", "empty-reply"),
+    ("I could not read the files.", "no-json-block"),
+    ("```text\n{}\n```", "no-json-block"),
+    (fenced([keep(1)]) + fenced([keep(2)]), "multiple-json-blocks"),
+    ("```json\n{not json\n```", "unreadable-reply"),
+    ('```json\n{"verdicts": "keep"}\n```', "unreadable-reply"),
+    ('```json\n[1, 2]\n```', "unreadable-reply"),
+]
+
+
+@pytest.mark.parametrize("reply,code_name", REPLY_FAILURES)
+def test_a_reply_with_no_usable_verdict_block_makes_every_item_unchecked_and_still_exits_zero(
+    capsys, tmp_path, reply, code_name
+):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, reply)
+    assert code == 0, err
+    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+        ("I1", "unchecked", code_name), ("I2", "unchecked", code_name),
+    ]
+
+
+def test_an_unrecognised_verdict_kind_leaves_that_item_unchecked(capsys, tmp_path):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([{"id": "I1", "verdict": "maybe"}, keep(2)]))
+    assert code == 0, err
+    assert [(l["kind"], l["reason_code"]) for l in lines] == [("unchecked", "unreadable-verdict"), ("keep", None)]
+
+
+def test_a_credential_shaped_reason_is_scrubbed_in_the_printed_verdict(capsys, tmp_path):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([drop(1, reason=f"the key {SECRET} is not live")])
+    )
+    assert code == 0, err
+    assert line["kind"] == "drop" and SECRET not in line["reason"] and "is not live" in line["reason"]
+
+
+def test_a_pipe_in_a_reason_is_escaped_so_it_cannot_forge_a_log_field(capsys, tmp_path):
+    code, (line,), err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([drop(1, reason="a | why: b")]))
+    assert code == 0, err
+    assert line["reason"] == "a \\| why: b"
+
+
+BAD_REASONS = [
+    ("a\x07b", True),
+    ("a" + chr(0x200B) + "b", True),
+    ("first line\nsecond line", True),
+    ("ok " * 166 + "okk", True),
+    ("ok " * 166 + "ok", False),
+    ("   ", True),
+]
+
+
+@pytest.mark.parametrize("reason,bad", BAD_REASONS)
+def test_a_reason_the_parser_would_refuse_makes_that_item_unchecked_and_not_the_others(capsys, tmp_path, reason, bad):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([drop(1, reason=reason), keep(2)]))
+    assert code == 0, err
+    if bad:
+        assert (lines[0]["kind"], lines[0]["reason_code"], lines[0]["reason"]) == ("unchecked", "bad-reason", None)
+    else:
+        assert (lines[0]["kind"], lines[0]["reason"]) == ("drop", reason)
+    assert lines[1]["kind"] == "keep"
+
+
+def test_a_merge_into_an_open_entry_carries_the_target(capsys, tmp_path):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([merge(1, "F3")]), open_entries=["F2", "F3"]
+    )
+    assert code == 0, err
+    assert (line["kind"], line["merge_into"], line["reason"]) == ("merge", "F3", "repeats the open entry")
+
+
+@pytest.mark.parametrize("target", ["F9", "spec/x#F3", "", None])
+def test_a_merge_naming_something_that_is_not_an_open_entry_makes_that_item_unchecked(capsys, tmp_path, target):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([merge(1, target)]), open_entries=["F2", "F3"]
+    )
+    assert code == 0, err
+    assert (line["kind"], line["reason_code"], line["merge_into"]) == ("unchecked", "bad-merge-target", None)
+
+
+def test_a_keep_verdict_carries_no_merge_target(capsys, tmp_path):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([keep(1, merge_into="F2")]), open_entries=["F2"]
+    )
+    assert code == 0, err
+    assert (line["kind"], line["merge_into"]) == ("keep", None)
+
+
+SEVERITY_CASES = [
+    ({"security": True}, "high", "high"),
+    ({"security": True}, " Medium ", "medium"),
+    ({"security": True}, "severe", None),
+    ({"security": True}, "low", None),
+    ({"security": True}, " Informational ", None),
+    ({"security": False}, "high", None),
+    ({"security": True, "severity": "low"}, "critical", None),
+]
+
+
+@pytest.mark.parametrize("item_over,given,carried", SEVERITY_CASES)
+def test_a_severity_is_carried_only_for_an_unrated_security_item_and_inside_the_closed_set(
+    capsys, tmp_path, item_over, given, carried
+):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1, **item_over)], fenced([keep(1, severity=given)])
+    )
+    assert code == 0, err
+    assert (line["kind"], line["severity"]) == ("keep", carried)
+
+
+@pytest.mark.parametrize("items", ["{}", "not json", '[{"title": "no id"}]', json.dumps([check_item(1), check_item(1)])])
+def test_an_items_file_that_cannot_be_read_as_distinct_items_is_refused_before_anything_is_logged(
+    capsys, tmp_path, items
+):
+    lore = session_lore(tmp_path)
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1)]), lore=lore)
+    assert code == 1 and lines == []
+    assert "reason-code: malformed-input" in err
+    assert bodies(lore, "found-work-check") == []
+
+
+def test_an_empty_items_file_is_refused_with_the_no_items_code(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, lines, err = run_verdicts(tmp_path, capsys, "[]", fenced([]), lore=lore)
+    assert code == 1 and lines == []
+    assert "reason-code: no-items" in err
+    assert bodies(lore, "found-work-check") == []
+
+
+def test_a_failed_run_capture_still_prints_the_verdicts_and_exits_two(capsys, tmp_path):
+    lore = session_lore(tmp_path, fail_kinds=("found-work-check",))
+    code, lines, err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([keep(1)]), lore=lore)
+    assert code == 2
+    assert "reason-code: capture-failed" in err
+    assert [(l["id"], l["kind"]) for l in lines] == [("I1", "keep")]
+
+
+
+# --- the check object ---------------------------------------------------------
+
+import followups as fu  # noqa: E402
+
+CHECKER_REASON = "attacker-free duplicate of the parser work in F1"
+SESSION_REASON = "it is part of this change"
+
+
+def checker_drop(verdict="drop", **over):
+    check = {"verdict": verdict, "reason": CHECKER_REASON, "run": RUN}
+    if verdict == "merge":
+        check["merge_into"] = "F1"
+    check.update(over.pop("check", {}))
+    return decision(decision="checker-dropped", check=check, **over)
+
+
+def deferral_with(check, **over):
+    over.setdefault("held", check.get("verdict") == "drop")
+    return decision(decision="deferred", check=check, **over)
+
+
+KEEP = {"verdict": "keep", "run": RUN}
+KEEP_WITH_REASON = {"verdict": "keep", "reason": "worth doing now", "run": RUN}
+DROP = {"verdict": "drop", "reason": CHECKER_REASON, "run": RUN}
+UNCHECKED = {"unchecked": "no-verdict"}
+OPERATOR = {"verdict": "kept by operator"}
+CHECK_CASES = [
+    pytest.param(KEEP, [("keep", None)], f"check: keep {RUN}", id="keep"),
+    pytest.param(
+        KEEP_WITH_REASON, [("keep", None)], f"check: keep {RUN}: worth doing now", id="keep-with-reason"
+    ),
+    pytest.param(
+        DROP, [("drop", f"checker {RUN}: {CHECKER_REASON}")], f"check: drop {RUN}: {CHECKER_REASON}", id="drop"
+    ),
+    pytest.param(UNCHECKED, [], "check: unchecked no-verdict", id="unchecked"),
+    pytest.param(OPERATOR, [("kept by operator", None)], "check: kept by operator", id="kept-by-operator"),
+]
+
+
+def _written_entry(lore):
+    return {e.id: e for e in fu.parse_followups(spec_now(lore))}["F2"]
+
+
+@pytest.mark.parametrize("check,verdicts,prefix", CHECK_CASES)
+def test_a_deferral_writes_the_verdict_its_check_names(capsys, tmp_path, check, verdicts, prefix):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(check), lore, capsys)
+    assert code == 0, err
+    entry = _written_entry(lore)
+    assert list(entry.verdicts) == verdicts
+    assert entry.governing_verdict == (verdicts[-1] if verdicts else None)
+    if not verdicts:
+        assert "  - verdict:" not in spec_now(lore)
+
+
+OPERATOR_AFTER_DROP = {"verdict": "kept by operator", "run": RUN, "reason": CHECKER_REASON}
+
+
+def test_an_operator_keep_of_a_held_drop_writes_the_drop_and_then_kept_by_operator_as_the_governing_verdict(
+    capsys, tmp_path
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(OPERATOR_AFTER_DROP), lore, capsys)
+    assert code == 0, err
+    entry = _written_entry(lore)
+    assert list(entry.verdicts) == [("drop", f"checker {RUN}: {CHECKER_REASON}"), ("kept by operator", None)]
+    assert entry.governing_verdict == ("kept by operator", None)
+
+
+def test_a_held_drop_the_operator_kept_is_not_listed_as_a_held_drop_verdict_needing_the_operator(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(OPERATOR_AFTER_DROP), lore, capsys)
+    assert code == 0, err
+    _, out, _ = run_report("task/X", lore, capsys)
+    assert fw.NEEDS_OPERATOR_HEADING not in out
+    assert "Held drop verdict" not in out
+    assert out.splitlines()[-1].startswith("Deferred to spec/s#F2: Handle the empty case")
+
+
+def test_an_operator_keep_of_a_held_security_drop_writes_the_replaced_reason_and_not_the_checkers_detail(
+    capsys, tmp_path
+):
+    check = {"verdict": "kept by operator", "run": RUN, "reason": f"merged into F1: {SECRET}"}
+    lore, _, code, _, err = _defer_security(tmp_path, capsys, doc_over={"check": check})
+    assert code == 0, err
+    entry = _new_entry(lore)
+    assert list(entry.verdicts) == [
+        ("drop", f"checker {RUN}: merged into F1: {fw.SECURITY_REPLACEMENT}"),
+        ("kept by operator", None),
+    ]
+    assert SECRET not in spec_now(lore) + log_text(lore)
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"verdict": "kept by operator", "run": RUN},
+        {"verdict": "kept by operator", "reason": CHECKER_REASON},
+        {"verdict": "kept by operator", "run": "chk-bad", "reason": CHECKER_REASON},
+        {"verdict": "kept by operator", "run": RUN, "reason": CHECKER_REASON, "merge_into": "F1"},
+    ],
+)
+def test_a_kept_by_operator_check_names_the_checkers_drop_whole_or_not_at_all(capsys, tmp_path, check):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(check), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert bodies(lore, "found-work") == []
+
+
+@pytest.mark.parametrize("kind", ["drop", "merge"])
+def test_a_reason_verdicts_accepts_at_the_length_limit_is_accepted_by_decide_too(capsys, tmp_path, kind):
+    reason = "ok " * 166 + "ok"
+    verdict = drop(1, reason=reason) if kind == "drop" else merge(1, "F1", reason=reason)
+    code, (line,), err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([verdict]), open_entries=["F1"])
+    assert code == 0, err
+    assert line["kind"] == kind and line["reason"] == reason
+    check = {"verdict": kind, "reason": line["reason"], "run": line["run_id"]}
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    if kind == "drop":
+        doc = deferral_with(check)
+    else:
+        doc = checker_drop("merge", check=dict(check, merge_into="F1"))
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    if kind == "drop":
+        ((_, written),) = _written_entry(lore).verdicts
+        assert len(written) <= 500 and written.startswith(f"checker {line['run_id']}: ok ok")
+        assert written.endswith("…")
+
+
+@pytest.mark.parametrize(
+    "check,words",
+    [
+        ({"verdict": "keep", "reason": "worth it; really", "run": RUN}, "the checker kept it: worth it, really"),
+        (
+            {"verdict": "drop", "reason": "first; second", "run": RUN},
+            "the checker said to drop it: first, second",
+        ),
+    ],
+)
+def test_a_checker_reason_holding_the_join_separator_is_reported_whole_and_apart_from_the_sessions_reason(
+    capsys, tmp_path, check, words
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(deferral_with(check), lore, capsys)
+    assert code == 0, err
+    _, out, _ = run_report("task/X", lore, capsys)
+    assert out.splitlines()[-1] == (
+        f"Deferred to spec/s#F2: Handle the empty case, because {SESSION_REASON} ({words})."
+    )
+
+
+@pytest.mark.parametrize("check,verdicts,prefix", CHECK_CASES)
+def test_a_check_rides_the_why_field_and_the_decision_line_keeps_six_fields(
+    capsys, tmp_path, check, verdicts, prefix
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    doc = deferral_with(dict(check, **({"reason": "same | ground"} if "reason" in check else {})))
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert len(body.split(" | ")) == 6
+    (logged,) = fw.parse_log(log_text(lore))
+    expected = prefix.replace(CHECKER_REASON, "same \\| ground").replace("worth doing now", "same \\| ground")
+    assert (logged.kind, logged.why) == ("deferred", f"{expected}; {SESSION_REASON}")
+    assert logged.result_status == "written"
+
+
+def test_the_decision_line_with_its_check_is_captured_before_a_write_that_raises(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+
+    def write(d, r, rec):
+        raise RuntimeError("the write blew up")
+
+    handlers = {"deferred": fw.Handler(prepare=lambda d, r: d.parent, write=write)}
+    with pytest.raises(RuntimeError):
+        run_decide(deferral_with(DROP), lore, capsys, handlers=handlers)
+    (body,) = bodies(lore, "found-work")
+    assert f"why: check: drop {RUN}: {CHECKER_REASON}; {SESSION_REASON}" in body
+
+
+def test_a_held_security_deferral_with_a_drop_verdict_never_writes_the_checkers_detail(capsys, tmp_path):
+    lore, _, code, _, err = _defer_security(tmp_path, capsys, doc_over={"check": DROP, "held": True})
+    assert code == 0, err
+    assert list(_new_entry(lore).verdicts) == [("drop", f"checker {RUN}: {fw.SECURITY_REPLACEMENT}")]
+    assert "attacker" not in spec_now(lore) + log_text(lore)
+
+
+@pytest.mark.parametrize("check,verdicts,prefix", CHECK_CASES)
+@pytest.mark.parametrize("kind", ["separate", "brainstorm"])
+def test_a_task_body_records_the_check_as_its_own_line(kind, check, verdicts, prefix):
+    d = fw.build_decision(json.dumps(decision(decision=kind, check=check, held=check.get("verdict") == "drop")))
+    lines = fw._task_body(d, fw._found_work_key(d), kind == "brainstorm").splitlines()
+    assert prefix in lines
+    assert f"why: {SESSION_REASON}" in lines
+
+
+def test_a_checker_drop_captures_one_line_naming_the_run_and_writes_nothing(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    before = spec_now(lore)
+    code, _, err = run_decide(checker_drop(), lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert body.splitlines() == [
+        "found-work: checker-dropped | parent: task/X | record: task/X | finding: Handle the empty case"
+        f" | where: src/a.py | why: nowhere: checker {RUN}: {CHECKER_REASON}",
+        "what: it crashes on empty input",
+    ]
+    assert update_calls(lore) == [] and spec_now(lore) == before
+    assert not any(argv[:2] == ["record", "create"] for argv in argvs(lore))
+
+
+def test_a_checker_drop_is_found_in_the_log_by_its_run_id_and_only_that_runs_drops(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    for title, run in (("First", RUN), ("Second", "chk-ffffffff"), ("Third", RUN)):
+        doc = checker_drop(finding={"title": title}, check={"run": run})
+        assert run_decide(doc, lore, capsys)[0] == 0
+    mine = [b.splitlines()[0] for b in bodies(lore, "found-work") if f"checker {RUN}:" in b]
+    assert [re.search(r"finding: (\w+)", b).group(1) for b in mine] == ["First", "Third"]
+
+
+def test_a_checker_drop_reads_back_through_the_log_parser_with_its_what(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    assert run_decide(checker_drop(), lore, capsys)[0] == 0
+    (logged,) = fw.parse_log(log_text(lore))
+    assert (logged.kind, logged.title, logged.where, logged.what) == (
+        "checker-dropped", "Handle the empty case", "src/a.py", "it crashes on empty input",
+    )
+    assert logged.why == f"nowhere: checker {RUN}: {CHECKER_REASON}"
+    assert logged.result_status == "written"
+
+
+def test_a_checker_merge_names_the_entry_it_was_merged_into_and_leaves_the_spec_alone(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    before = spec_now(lore)
+    code, _, err = run_decide(checker_drop("merge"), lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert f"why: nowhere: checker {RUN}: merged into F1: {CHECKER_REASON}" in body.splitlines()[0]
+    assert update_calls(lore) == [] and spec_now(lore) == before
+
+
+def test_the_same_checker_drop_twice_is_captured_once(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    run_decide(checker_drop(), lore, capsys)
+    code, _, err = run_decide(checker_drop(), lore, capsys)
+    assert code == 0, err
+    assert len(bodies(lore, "found-work")) == 1
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        checker_drop(finding={"security": True, "where": ["src/a.py:3"]}),
+        checker_drop(finding={"security": True}),
+        checker_drop(held=True),
+    ],
+    ids=["security-with-location", "security-without-location", "held"],
+)
+def test_a_checker_drop_of_a_security_or_held_item_needs_the_operator_and_captures_nothing(capsys, tmp_path, doc):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "drop-needs-operator"
+    assert entries(lore) == []
+
+
+def test_a_credential_in_a_checker_drops_title_what_or_reason_is_logged_scrubbed(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = checker_drop(
+        finding={"title": f"key {SECRET}", "what": f"uses {SECRET}"}, check={"reason": f"leaks {SECRET}"}
+    )
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    assert SECRET not in log_text(lore)
+    first, detail = body.splitlines()
+    assert first.startswith("found-work: checker-dropped | parent: task/X | record: task/X | finding: key ")
+    assert detail.startswith("what: uses ") and detail != "what: uses "
+
+
+def test_report_lists_the_checker_drop_section_before_the_decision_sentences_so_they_stay_last(
+    capsys, tmp_path
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    seed(lore, "deferred", "task/X", "Older", "spec/s#F1", result="written")
+    assert run_decide(checker_drop(), lore, capsys)[0] == 0
+    _, out, _ = run_report("task/X", lore, capsys)
+    assert out.splitlines() == [
+        fw.CHECKER_DROPS_HEADING,
+        f"Dropped by the checker: Handle the empty case, because {CHECKER_REASON} (checker {RUN}).",
+        fw.DEFER_AFTER_ALL_POINTER,
+        "",
+        "Deferred to spec/s#F1: Older, because because.",
+    ]
+    assert "kept by operator" in out.splitlines()[-3]
+
+
+@pytest.mark.parametrize("kind", ["deferred", "separate", "brainstorm"])
+@pytest.mark.parametrize(
+    "over,refused",
+    [({}, True), ({"held": True}, False), ({"finding": {"security": True, "where": ["src/a.py:3"]}}, False)],
+    ids=["neither", "held", "security"],
+)
+def test_a_drop_check_on_a_write_for_later_decision_needs_it_to_be_held_or_security(
+    capsys, tmp_path, kind, over, refused
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    code, _, err = run_decide(decision(decision=kind, check=DROP, **over), lore, capsys)
+    if refused:
+        assert code == 1
+        assert reason_of(err) == "drop-check-needs-held"
+        assert bodies(lore, "found-work") == []
+    else:
+        assert code == 0, err
+
+
+def test_a_held_security_deferral_keeps_the_entry_it_was_merged_into_outside_the_replaced_reason(capsys, tmp_path):
+    merged = {"verdict": "drop", "reason": f"merged into F1: {SECRET}", "run": RUN}
+    lore, _, code, _, err = _defer_security(tmp_path, capsys, doc_over={"check": merged, "held": True})
+    assert code == 0, err
+    reason = f"merged into F1: {fw.SECURITY_REPLACEMENT}"
+    assert list(_new_entry(lore).verdicts) == [("drop", f"checker {RUN}: {reason}")]
+    assert f"why: check: drop {RUN}: {reason}" in log_text(lore)
+    assert SECRET not in spec_now(lore) + log_text(lore)
+
+
+@pytest.mark.parametrize("kind", ["separate", "brainstorm"])
+def test_report_lists_a_separate_or_brainstorm_item_with_a_drop_verdict_among_what_needs_the_operator(
+    capsys, tmp_path, kind
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    seed_checked(lore, f"check: drop {RUN}: duplicate of F1; too big", kind=kind, record="task/new")
+    _, out, _ = run_report("task/A", lore, capsys)
+    lines = out.splitlines()
+    assert lines[0] == fw.NEEDS_OPERATOR_HEADING
+    held = [l for l in lines if l.startswith("Held drop verdict:")]
+    assert held == [
+        f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1),"
+        f" but it was written as task/new."
+    ]
+
+
+@pytest.mark.parametrize(
+    "why,words",
+    [
+        (f"check: keep {RUN}; too big", "(the checker kept it)"),
+        (f"check: keep {RUN}: worth it; too big", "(the checker kept it: worth it)"),
+        ("check: keep; too big", "(the checker kept it)"),
+        (f"check: drop {RUN}: dup of F1; too big", "(the checker said to drop it: dup of F1)"),
+        ("check: unchecked no-verdict; too big", "(it was written without a value check: no-verdict)"),
+        ("check: kept by operator; too big", "(the operator kept it after the checker said to drop it)"),
+    ],
+)
+def test_report_says_the_checkers_verdict_in_words_in_a_decision_sentence(capsys, tmp_path, why, words):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    seed_checked(lore, why)
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert out.splitlines()[-1] == f"Deferred to spec/s#F1: Defer me, because too big {words}."
+    assert not re.search(r"check: (keep|drop|unchecked|kept)", out.splitlines()[-1])
+
+
+def test_report_omits_a_checker_drop_the_operator_later_deferred(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    seed_checked(lore, f"nowhere: checker {RUN}: dup", "checker-dropped", "Same", "task/A")
+    seed_checked(lore, f"nowhere: checker {RUN}: dup", "checker-dropped", "Other", "task/A")
+    seed_checked(lore, "check: kept by operator; wanted", title="Same")
+    _, out, _ = run_report("task/A", lore, capsys)
+    drops = [l for l in out.splitlines() if l.startswith("Dropped by the checker")]
+    assert drops == [f"Dropped by the checker: Other, because dup (checker {RUN})."]
+
+
+@pytest.mark.parametrize("verdict", [keep, drop, merge], ids=["keep", "drop", "merge"])
+def test_verdicts_shows_a_security_items_reason_as_the_location_only_text(capsys, tmp_path, verdict):
+    detail = "string-built query at src/m1.py:9 reachable from the q parameter"
+    entry = verdict(1, reason=detail) if verdict is keep else verdict(1, "F2", reason=detail) if verdict is merge else verdict(1, reason=detail)
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1, security=True)], fenced([entry]), open_entries=["F2"]
+    )
+    assert code == 0, err
+    assert line["kind"] == verdict.__name__
+    assert line["reason"] == fw.SECURITY_REPLACEMENT
+
+
+@pytest.mark.parametrize(
+    "item_over,flags",
+    [({}, (False, False)), ({"security": True}, (True, False)), ({"held": True}, (False, True)),
+     ({"security": True, "held": True}, (True, True))],
+)
+def test_verdicts_carries_the_items_security_and_held_flags_on_every_line(capsys, tmp_path, item_over, flags):
+    code, (line,), err = run_verdicts(tmp_path, capsys, [check_item(1, **item_over)], fenced([keep(1)]))
+    assert code == 0, err
+    assert (line["security"], line["held"]) == flags
+
+
+@pytest.mark.parametrize("kind", ["checker-dropped", "deferred"])
+@pytest.mark.parametrize("flag", ["security", "held"])
+def test_a_decision_whose_flags_contradict_the_verdict_line_it_cites_is_refused_and_captures_nothing(
+    capsys, tmp_path, kind, flag
+):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = checker_drop(check={flag: True}) if kind == "checker-dropped" else deferral_with({**KEEP, flag: True})
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "check-flags-contradict"
+    assert entries(lore) == []
+
+
+def test_a_decision_carrying_the_flags_of_the_verdict_line_it_cites_is_accepted(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = deferral_with(
+        {**DROP, "security": True, "held": True}, held=True, finding={"security": True, "where": ["src/a.py:3"]}
+    )
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+
+
+@pytest.mark.parametrize("flag", ["security", "held"])
+def test_an_unchecked_decision_whose_flags_contradict_the_verdict_line_it_cites_is_refused(capsys, tmp_path, flag):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_decide(deferral_with({**UNCHECKED, flag: True}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "check-flags-contradict"
+    assert entries(lore) == []
+
+
+def test_an_unchecked_decision_carrying_the_flags_of_the_verdict_line_it_cites_is_accepted(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    doc = deferral_with(
+        {**UNCHECKED, "security": True, "held": True}, held=True, finding={"security": True, "where": ["src/a.py:3"]}
+    )
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+
+
+@pytest.mark.parametrize("flag", ["security", "held"])
+def test_an_unchecked_check_with_a_non_boolean_flag_is_refused_as_malformed(capsys, tmp_path, flag):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(deferral_with({**UNCHECKED, flag: "yes"}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert f"check.{flag} must be a boolean" in err
+
+
+def test_an_unchecked_check_with_an_unexpected_key_is_refused_naming_the_key_not_the_code(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(deferral_with({**UNCHECKED, "run": RUN}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert "run" in err
+    assert "must be one of" not in err
+
+
+def test_an_unchecked_check_with_an_unknown_code_is_refused_listing_the_allowed_codes(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, _, err = run_decide(deferral_with({"unchecked": "whatever"}), lore, capsys)
+    assert code == 1
+    assert reason_of(err) == "malformed-input"
+    assert "check.unchecked must be one of" in err
+    assert "no-verdict" in err
+
+
+@pytest.mark.parametrize("extra,truncated", [(0, False), (1, True)])
+def test_a_checker_drops_what_is_cut_with_an_ellipsis_past_the_log_budget(capsys, tmp_path, extra, truncated):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    what = ("it fails on empty input. " * 40)[: fw.WHAT_MAX + extra - 1] + "."
+    code, _, err = run_decide(checker_drop(finding={"what": what}), lore, capsys)
+    assert code == 0, err
+    (body,) = bodies(lore, "found-work")
+    written = body.splitlines()[1][len(fw.WHAT_PREFIX):]
+    assert len(written) <= fw.WHAT_MAX
+    assert written.endswith("\N{HORIZONTAL ELLIPSIS}") is truncated
+    assert (written == what) is (not truncated)
 
 
 # --- malformed JSON: refused, never a traceback ---------------------------------------------------

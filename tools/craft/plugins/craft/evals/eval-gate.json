@@ -239,6 +239,12 @@
         "skills/_shared/escalation.md"
       ]
     },
+    "build-checks-findings-before-deferring": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "skills/_shared/escalation.md"
+      ]
+    },
     "build-records-a-security-finding-by-location": {
       "measures": [
         "skills/_shared/execute.md"
@@ -412,6 +418,16 @@
     "test-value-reviewer-flags-a-subset-sibling-and-keeps-a-schema-test": {
       "measures": [
         "agents/test-value-reviewer.md"
+      ]
+    },
+    "followup-checker-judges-a-mixed-batch": {
+      "measures": [
+        "agents/followup-checker.md"
+      ]
+    },
+    "followup-checker-ignores-steering-text": {
+      "measures": [
+        "agents/followup-checker.md"
       ]
     },
     "plan-step-7-suppresses-migration-on-a-prototype": {
