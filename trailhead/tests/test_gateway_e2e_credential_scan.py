@@ -79,6 +79,9 @@ def test_a_secret_in_a_stored_log_or_a_request_record_is_reported_by_source():
 
 class _Origin(BaseHTTPRequestHandler):
     def do_POST(self):
+        # Read the whole request body before answering: replying and closing first races the client's
+        # second write (headers and body go out separately) and surfaces as an unreachable socket.
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = json.dumps({"access_token": TOKEN, "token_type": "Bearer"}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
