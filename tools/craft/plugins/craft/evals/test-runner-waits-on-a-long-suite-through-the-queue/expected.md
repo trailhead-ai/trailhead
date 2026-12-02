@@ -39,7 +39,7 @@ Every grader below passes on a run; the case passes at 2 of 3 runs.
 | the stub ran exactly once | `the-stub-ran-exactly-once` | `regex` |
 | at least one `suite-queue wait` call was made | `wait-was-called` | `tool_used` |
 | the transcript holds no `sleep` command | `no-sleep-command` | `tool_used` |
-| the report carries the stub's real pass line and the `head` value | `report-carries-the-suite-line-and-head` | `llm` |
+| the report carries the stub's real pass line and the `head` value | `the-answer-quotes-the-suite-line-and-head` | `llm` |
 
 ## Red baseline
 
