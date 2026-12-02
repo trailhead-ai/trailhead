@@ -100,7 +100,6 @@ ROLE_INJECT_QUEUES = "inject-queues"
 ROLE_MEMBER_GIT_WRITES = "member-git-writes"
 ROLE_MEMBER_GIT_ADMIN = "member-git-admin"
 _WORKSPACE_DERIVED_ROLES = (ROLE_CAMP_LOCKS, ROLE_INJECT_QUEUES)
-_MEMBER_GIT_ROLES = (ROLE_MEMBER_GIT_WRITES, ROLE_MEMBER_GIT_ADMIN)
 
 #: Credential stores under the account's home that a session may neither read nor send to an
 #: allowed domain, named relative to the home. ``~/.npmrc`` is deliberately absent: installs
@@ -557,7 +556,12 @@ def _member_git_admin(workspace: Path) -> tuple[Path, ...]:
     return tuple(dict.fromkeys(paths))
 
 
-_MEMBER_GIT_RESOLVERS = {ROLE_MEMBER_GIT_WRITES: _member_git_writes, ROLE_MEMBER_GIT_ADMIN: _member_git_admin}
+#: Set roles read from the workspace's contents when the profile resolves.
+_WORKSPACE_SET_RESOLVERS = {
+    ROLE_WORKSPACE_GUARDS: _workspace_guards,
+    ROLE_MEMBER_GIT_WRITES: _member_git_writes,
+    ROLE_MEMBER_GIT_ADMIN: _member_git_admin,
+}
 
 _ROLE_SET_RESOLVERS = {
     ROLE_CREDENTIAL_DIRS: _credential_dirs,
@@ -604,8 +608,8 @@ class LaunchProfile:
 
     def __post_init__(self) -> None:
         known = (
-            *_ROLE_RESOLVERS, *_ROLE_SET_RESOLVERS, ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, ROLE_UNNAMED_VAULTS,
-            *_WORKSPACE_DERIVED_ROLES, *_MEMBER_GIT_ROLES,
+            *_ROLE_RESOLVERS, *_ROLE_SET_RESOLVERS, *_WORKSPACE_SET_RESOLVERS, ROLE_WORKSPACE, ROLE_UNNAMED_VAULTS,
+            *_WORKSPACE_DERIVED_ROLES,
         )
         for role in (
             *self.writable_roles,
@@ -772,9 +776,7 @@ def resolve_profile(
             *profile.user_granted_roles,
         )
     )
-    wants_workspace = any(
-        r in roles for r in (ROLE_WORKSPACE, ROLE_WORKSPACE_GUARDS, *_WORKSPACE_DERIVED_ROLES, *_MEMBER_GIT_ROLES)
-    )
+    wants_workspace = any(r in roles for r in (ROLE_WORKSPACE, *_WORKSPACE_SET_RESOLVERS, *_WORKSPACE_DERIVED_ROLES))
     if without_workspace and workspace is not None:
         raise WorkspaceError("without_workspace and a workspace were both given")
     if wants_workspace and workspace is None and not without_workspace:
@@ -803,14 +805,10 @@ def resolve_profile(
                 continue
             ws = validate_workspace(workspace, env=env, platform=platform)
             paths[role] = ws.parent / ".locks" if role == ROLE_CAMP_LOCKS else ws.parent.parent / "inject_queues"
-        elif role == ROLE_WORKSPACE_GUARDS:
+        elif role in _WORKSPACE_SET_RESOLVERS:
             if without_workspace:
                 continue
-            path_sets[role] = _workspace_guards(validate_workspace(workspace, env=env, platform=platform))
-        elif role in _MEMBER_GIT_ROLES:
-            if without_workspace:
-                continue
-            path_sets[role] = _MEMBER_GIT_RESOLVERS[role](validate_workspace(workspace, env=env, platform=platform))
+            path_sets[role] = _WORKSPACE_SET_RESOLVERS[role](validate_workspace(workspace, env=env, platform=platform))
         elif role in _ROLE_SET_RESOLVERS:
             path_sets[role] = _ROLE_SET_RESOLVERS[role](account, env, platform)
         else:
