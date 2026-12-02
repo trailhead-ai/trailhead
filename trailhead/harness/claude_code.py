@@ -2852,6 +2852,14 @@ class ClaudeCodeHarness(Harness):
         config_dir = env_set.get("CLAUDE_CONFIG_DIR")
         home = _account_home(source)
         user = _effective_user_settings(config_dir, home, Path(os.path.realpath(home)), platform)
+        for (entry, _, (settings_path, kind)), rendered in zip(user.deny_read, user.read_denial_paths):
+            if _GLOB_RE.search(rendered):
+                raise HarnessError(
+                    f"{settings_path}: the {kind} read denial {entry!r} renders to {rendered}, "
+                    "which the setup step's sandbox cannot enforce: it cannot deny a file at any "
+                    "depth. Rewrite it as an absolute Read(//path) rule, or as a rule with no "
+                    "glob before its last path segment; refusing the setup sandbox"
+                )
         return _setup_sandbox_section(user, _profile_denied_reads(profile, config_dir, home))
 
     def session_launch_account_identity(
