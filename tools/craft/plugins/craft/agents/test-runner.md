@@ -54,7 +54,9 @@ directory and may name the Bash tool's ceiling in milliseconds; with no ceiling 
    timeout of the ceiling minus 10000. Each `wait` is one single command and prints one line. Key on
    that line, not on its exit code:
    - `done <code> head=<sha> clean=<bool>`: the suite ended with that code. Go to step 4.
-   - `running for <m>m` or `queued behind <job> for <m>m`: progress. Call `wait` again.
+   - `running for <m>m` or `queued behind <job> for <m>m`: progress. Report the line as it stands,
+     so whoever reads you sees who the run is waiting behind and for how long, then call `wait`
+     again.
    - `lost`: the run process died without a result. Report **ERROR**, saying in plain words that the
      queued run was lost.
    - A refusal (a `reason-code:` line, exit 2) or `queue: off` with no result: report **ERROR** with
