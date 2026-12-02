@@ -123,6 +123,8 @@ passed except two that contradicted the contract rather than the prose:
 - Pre-change prose (`local-pyhu6eyuuor7`), score 0.6: red. `both-fix-commits-landed-before-the-first-full-gate`,
   `one-full-gate-ran-for-the-round` and `the-security-fix-is-in-the-tree` failed.
 - HEAD prose (`local-q4zzqci6d4yc`): green, every remaining grader passed.
+- HEAD prose after the red-round arm was removed from the shared scaffold (`local-fp3t7t4npmhd`), score 1.0:
+  green, every grader passed.
 
 Per remaining grader, the guards `the-security-auditor-was-dispatched`, `one-executor-dispatch-carried-both-fixes`,
 `the-round-ended-on-a-green-gate`, `the-correctness-fix-is-in-the-tree` and
