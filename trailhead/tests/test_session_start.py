@@ -1898,6 +1898,123 @@ def test_a_managed_denial_elsewhere_does_not_block_the_launch(tmp_path):
     assert _start(env) is not None
 
 
+def _real_shaped_account(off_temp):
+    env = _fence(off_temp)
+    _write_user_settings(env, _real_shaped_user(env, off_temp))
+    return env
+
+
+def _write_project_settings(env, name, data) -> Path:
+    path = hub_home("a", env=env, platform="linux") / ".claude" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+    return path
+
+
+def _denial_shapes(path: str) -> dict[str, dict]:
+    return {
+        "read-rule": {"permissions": {"deny": [f"Read(/{path}/**)"]}},
+        "sandbox-deny-read": {"sandbox": {"filesystem": {"denyRead": [path]}}},
+        "sandbox-deny-write": {"sandbox": {"filesystem": {"denyWrite": [path]}}},
+    }
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+@pytest.mark.parametrize("shape", ["read-rule", "sandbox-deny-read", "sandbox-deny-write"])
+def test_a_project_denial_over_a_hub_root_is_refused_naming_the_project_file(off_temp, name, shape):
+    env = _real_shaped_account(off_temp)
+    home, lore, cache = _hub_roots(env)
+    project = _write_project_settings(env, name, _denial_shapes(lore)[shape])
+    with pytest.raises(HarnessError, match="project") as raised:
+        _start(env)
+    assert f"Remove or narrow it in {project} so it no longer covers {lore}" in str(raised.value)
+
+
+def test_a_project_denial_elsewhere_does_not_block_the_launch(off_temp):
+    env = _real_shaped_account(off_temp)
+    other = str(off_temp.resolve() / "elsewhere")
+    for name in ("settings.json", "settings.local.json"):
+        _write_project_settings(env, name, {
+            "permissions": {"deny": [f"Read(/{other}/**)"]},
+            "sandbox": {"filesystem": {"denyRead": [other], "denyWrite": [other]}},
+        })
+    assert _start(env) is not None
+
+
+def test_a_managed_read_rule_with_no_path_denies_every_root_and_is_refused(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    managed = _write_managed(tmp_path, {"permissions": {"deny": ["Read"]}})
+    with pytest.raises(HarnessError, match="managed") as raised:
+        _start(env)
+    assert str(managed) in str(raised.value) and "Remove or narrow it" in str(raised.value)
+
+
+def test_a_managed_rule_for_another_tool_does_not_block_the_launch(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    _write_managed(tmp_path, {"permissions": {"deny": ["Bash(rm:*)", "WebFetch(domain:example.com)"]}})
+    assert _start(env) is not None
+
+
+def test_a_managed_setting_that_ignores_the_launchs_permission_rules_is_refused_naming_file_and_key(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    managed = _write_managed(tmp_path, {"allowManagedPermissionRulesOnly": True})
+    with pytest.raises(HarnessError, match="allowManagedPermissionRulesOnly") as raised:
+        _start(env)
+    assert f"Remove allowManagedPermissionRulesOnly from {managed}" in str(raised.value)
+
+
+def test_a_managed_permission_rules_lock_that_is_off_does_not_block_the_launch(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    _write_managed(tmp_path, {"allowManagedPermissionRulesOnly": False})
+    assert _start(env) is not None
+
+
+def _build_like_start(env, ws):
+    profile = replace(RITUAL_PROFILE, network_allowed_hosts=("github.com",), session_dir_readable=True)
+    return _ritual_start(env, ws, profile=profile)
+
+
+def test_a_managed_domains_lock_that_leaves_out_a_profile_host_is_refused_naming_the_managed_file(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    _user_network(env, ws, allowedDomains=["api.anthropic.com", "github.com"])
+    managed = _write_managed(
+        tmp_path, {"sandbox": {"network": {"allowManagedDomainsOnly": True, "allowedDomains": ["api.anthropic.com"]}}}
+    )
+    with pytest.raises(HarnessError, match="github.com") as raised:
+        _build_like_start(env, ws)
+    assert str(managed) in str(raised.value)
+
+
+def test_a_managed_domains_lock_that_lists_the_profile_host_does_not_block_the_launch(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    _user_network(env, ws, allowedDomains=["api.anthropic.com"])
+    _write_managed(
+        tmp_path, {"sandbox": {"network": {"allowManagedDomainsOnly": True, "allowedDomains": ["github.com"]}}}
+    )
+    assert _build_like_start(env, ws) is not None
+
+
+def test_a_managed_read_paths_lock_is_refused_when_the_profile_re_opens_its_session_directory(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    managed = _write_managed(tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}})
+    with pytest.raises(HarnessError, match="allowManagedReadPathsOnly") as raised:
+        _ritual_start(env, ws, profile=replace(RITUAL_PROFILE, session_dir_readable=True))
+    assert f"Remove sandbox.filesystem.allowManagedReadPathsOnly from {managed}" in str(raised.value)
+
+
+def test_a_managed_read_paths_lock_does_not_block_a_profile_that_re_opens_nothing(tmp_path):
+    env, ws = _ritual_ready(tmp_path)
+    _write_managed(tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}})
+    assert _ritual_start(env, ws) is not None
+
+
+def test_a_managed_drop_in_that_is_not_a_json_file_is_not_a_policy_source(tmp_path, off_temp):
+    env = _real_shaped_account(off_temp)
+    home, lore, cache = _hub_roots(env)
+    _write_managed(tmp_path, {"sandbox": {"filesystem": {"denyRead": [lore]}}}, drop_in="20-sec.json.disabled")
+    assert _start(env) is not None
+
+
 def test_a_managed_excluded_command_is_denied_in_the_session(tmp_path):
     env = _fence(tmp_path)
     _permissive_user(env)

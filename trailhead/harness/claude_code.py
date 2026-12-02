@@ -952,7 +952,15 @@ def _host_allowed(host: str, allowed: list[str]) -> bool:
     return False
 
 
-_Source = tuple[Path, str]  # (settings file, "user-level" | "managed")
+_Source = tuple[Path, str]  # (settings file, "user-level" | "managed" | "project")
+
+#: Managed-only switches that make Claude Code ignore what the launch's own ``--settings`` carries,
+#: as (label, section of the settings file, key).
+_MANAGED_LOCKS = (
+    ("allowManagedPermissionRulesOnly", "", "allowManagedPermissionRulesOnly"),
+    ("sandbox.filesystem.allowManagedReadPathsOnly", "filesystem", "allowManagedReadPathsOnly"),
+    ("sandbox.network.allowManagedDomainsOnly", "network", "allowManagedDomainsOnly"),
+)
 
 #: Boolean sandbox settings a launch must pin, with the value that widens the session. A
 #: managed value outranks the session's ``--settings`` and cannot be overridden, so it refuses
@@ -1154,9 +1162,18 @@ class _UserSettings:
             (e, source)
             for e in self._strings(path, fs, "denyWrite", "sandbox.filesystem.denyWrite") or []
         ]
-        self.allowed_domains = self._strings(
+        self._allowed_domains = self._strings(
             path, net, "allowedDomains", "sandbox.network.allowedDomains"
         )
+        self._managed_allowed_domains: list[str] | None = None
+        self.locks: dict[str, _Source] = {}
+        if kind == "managed":
+            for label, holder, key in _MANAGED_LOCKS:
+                value = {"": data, "filesystem": fs, "network": net}[holder].get(key, False)
+                if not isinstance(value, bool):
+                    raise HarnessError(f"{path}: {label!r} must be true or false; refusing the launch")
+                if value:
+                    self.locks[label] = source
         self.denied_domains = (
             self._strings(path, net, "deniedDomains", "sandbox.network.deniedDomains") or []
         )
@@ -1177,6 +1194,10 @@ class _UserSettings:
             else:
                 self.deny_read.append((entry, lambda root, d=denied: _covers(d, root), source))
         for rule in rules:
+            if rule == "Read":
+                self.read_denial_paths.append("/**")
+                self.deny_read.append((rule, lambda root: True, source))
+                continue
             match = _READ_RULE_RE.match(rule)
             if match:
                 pattern = _read_rule_pattern(
@@ -1199,9 +1220,23 @@ class _UserSettings:
         self.deny_read += other.deny_read
         self.read_denial_paths += other.read_denial_paths
         self.excluded_commands += [c for c in other.excluded_commands if c not in self.excluded_commands]
-        if other.allowed_domains is not None:
-            self.allowed_domains = [*(self.allowed_domains or []), *other.allowed_domains]
+        if other.kind == "managed":
+            if other._allowed_domains is not None:
+                self._managed_allowed_domains = [*(self._managed_allowed_domains or []), *other._allowed_domains]
+            self.locks.update(other.locks)
+        elif other._allowed_domains is not None:
+            self._allowed_domains = [*(self._allowed_domains or []), *other._allowed_domains]
         self.denied_domains += other.denied_domains
+
+    @property
+    def allowed_domains(self) -> list[str] | None:
+        """The network allow-list in force: user and managed lists union, unless a managed
+        ``allowManagedDomainsOnly`` leaves only the managed one (empty when it lists nothing)."""
+        if "sandbox.network.allowManagedDomainsOnly" in self.locks:
+            return list(self._managed_allowed_domains or [])
+        if self._allowed_domains is None and self._managed_allowed_domains is None:
+            return None
+        return [*(self._allowed_domains or []), *(self._managed_allowed_domains or [])]
 
     @staticmethod
     def _load(path: Path, kind: str) -> dict:
@@ -1579,11 +1614,17 @@ def _check_reads_and_network(
                 f"{covered}; refusing the launch"
             )
     if user.allowed_domains is not None:
+        lock = user.locks.get("sandbox.network.allowManagedDomainsOnly")
         for host in hosts:
             if not _host_allowed(host, user.allowed_domains):
+                where = (
+                    f"the managed network allow-list in {lock[0]} (allowManagedDomainsOnly leaves only it in force)"
+                    if lock
+                    else f"the network allow-list in {user.path}"
+                )
                 raise HarnessError(
-                    f"the profile reaches {host!r}, which the network allow-list in "
-                    f"{user.path} does not include (a profile may narrow it, never widen it)"
+                    f"the profile reaches {host!r}, which {where} does not include "
+                    "(a profile may narrow it, never widen it)"
                 )
 
 
@@ -1655,6 +1696,44 @@ def _effective_user_settings(
         user.absorb(managed)
     _refuse_unconfinable_sandbox(user)
     return user
+
+
+def _refuse_ignored_launch_settings(user: _UserSettings, *, re_opens_reads: bool) -> None:
+    """Refuse managed switches that make Claude Code ignore what the launch's own ``--settings`` renders.
+
+    ``allowManagedPermissionRulesOnly`` drops the launch's permission rules (the ``Edit`` denials over
+    the helper's code and Outpost's state, the denied commands and skills), and
+    ``allowManagedReadPathsOnly`` drops its ``allowRead``, which a profile that reads its session
+    directory needs inside the read denial of Outpost's state. Neither can be overridden by the launch.
+    """
+    key = "allowManagedPermissionRulesOnly"
+    if key in user.locks:
+        path = user.locks[key][0]
+        raise HarnessError(
+            f"{path}: the managed setting {key} is true, so Claude Code ignores the permission rules in "
+            "the hub's own settings (the Edit denials over the helper's code and Outpost's state, the "
+            f"denied commands and skills) and the session would run without them. Remove {key} from "
+            f"{path}; refusing the launch"
+        )
+    key = "sandbox.filesystem.allowManagedReadPathsOnly"
+    if re_opens_reads and key in user.locks:
+        path = user.locks[key][0]
+        raise HarnessError(
+            f"{path}: the managed setting {key} is true, so Claude Code ignores the allowRead in the "
+            "launch's own settings that lets this profile read its session directory inside the read "
+            f"denial of Outpost's state. Remove {key} from {path}; refusing the launch"
+        )
+
+
+def _project_settings(user: _UserSettings, launch_dir: Path, platform: str | None) -> list[_UserSettings]:
+    """The project and local settings files in the launch directory, which Claude Code applies
+    beneath managed and above user settings; lists in them merge with every other scope's."""
+    found = []
+    for name in ("settings.json", "settings.local.json"):
+        path = launch_dir / ".claude" / name
+        if os.path.lexists(path) and Path(os.path.realpath(path)) != Path(os.path.realpath(user.path)):
+            found.append(_UserSettings(path, user.home, launch_dir, kind="project", platform=platform))
+    return found
 
 
 def _profile_denied_reads(
@@ -2650,6 +2729,9 @@ class ClaudeCodeHarness(Harness):
         home = _account_home(source)
         launch_dir = Path(os.path.realpath(directory))
         user = _effective_user_settings(config_dir, home, launch_dir, platform)
+        for project in _project_settings(user, launch_dir, platform):
+            user.absorb(project)
+        _refuse_ignored_launch_settings(user, re_opens_reads=profile.profile.session_dir_readable)
         roots = [Path(os.path.realpath(p)) for p in profile.writable]
         roots += [p for p in map(Path, map(os.path.realpath, profile.user_granted)) if _user_allows_write(user, p)]
         if wants_broker:

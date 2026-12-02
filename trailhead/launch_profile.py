@@ -617,16 +617,30 @@ def _workspace_guards(workspace: Path) -> tuple[Path, ...]:
     return tuple(guarded)
 
 
+def _points_back(git_dir: Path, dot_git: Path) -> bool:
+    """True when the linked worktree *git_dir* records *dot_git* as the ``.git`` file that owns it."""
+    try:
+        recorded = (git_dir / "gitdir").read_text().strip()
+    except OSError:
+        return False
+    return bool(recorded) and Path(os.path.realpath(recorded)) == Path(os.path.realpath(dot_git))
+
+
 def _member_worktrees(workspace: Path) -> tuple[tuple[Path, Path], ...]:
-    """``(git directory, common directory)`` of each member whose ``.git`` points at a linked worktree."""
+    """``(git directory, common directory)`` of each member whose ``.git`` points at a linked worktree.
+
+    A session can write inside the workspace, so what a member says about itself is not trusted: a
+    member that is a symlink, or whose pointer names a worktree that does not record that ``.git``
+    file back, would otherwise turn another repository's git data into write grants.
+    """
     found = []
-    for member in sorted(p for p in workspace.iterdir() if p.is_dir()):
+    for member in sorted(p for p in workspace.iterdir() if p.is_dir() and not p.is_symlink()):
         dot_git = member / ".git"
         if dot_git.is_symlink() or not dot_git.is_file():
             continue
         git_dir = git_dir_of(dot_git)
         common = common_dir_of(git_dir) if git_dir is not None else None
-        if git_dir is not None and common is not None:
+        if git_dir is not None and common is not None and _points_back(git_dir, dot_git):
             found.append((git_dir, common))
     return tuple(found)
 

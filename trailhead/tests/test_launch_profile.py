@@ -26,6 +26,7 @@ from trailhead.launch_profile import (
     session_write_roots,
     validate_account,
 )
+from trailhead.launch_profile import hubs_root
 from trailhead.paths import PathResolutionError, cache_home, config_dir
 from trailhead.ranger.config import HubConfig, write_hub_config
 
@@ -138,7 +139,7 @@ def test_no_groups_folder_leaves_the_role_empty_and_the_hub_resolves(tmp_path):
     assert _denied_checkouts(r) == ()
 
 
-@pytest.mark.parametrize("kind", ["not-toml", "directory", "member-without-repo-root"])
+@pytest.mark.parametrize("kind", ["not-toml", "directory", "member-without-repo-root", "dangling-symlink"])
 def test_a_group_file_that_cannot_be_read_refuses_the_hub_launch_naming_the_file(tmp_path, kind):
     env = _env(tmp_path)
     (trailhead,) = _checkouts(tmp_path, "trailhead")
@@ -148,11 +149,50 @@ def test_a_group_file_that_cannot_be_read_refuses_the_hub_launch_naming_the_file
         bad.write_text("this is = = not toml\n")
     elif kind == "directory":
         bad.mkdir()
+    elif kind == "dangling-symlink":
+        bad.symlink_to(tmp_path / "gone.toml")
     else:
         bad.write_text('[group]\nname = "bad"\n[[members]]\nname = "x"\n')
     with pytest.raises(LaunchProfileError) as refused:
         resolve_profile(HUB_PROFILE, "a", env=env, platform="linux", install_root=trailhead)
     assert str(bad) in str(refused.value)
+
+
+def test_a_symlinked_group_file_is_read_through_and_its_members_are_denied(tmp_path):
+    env = _env(tmp_path)
+    (trailhead,) = _checkouts(tmp_path, "trailhead")
+    (theirs,) = _checkouts(tmp_path, "theirs")
+    real = _write_group(env, "real", [theirs], account="~/acct-b")
+    kept = tmp_path / "kept" / "real.toml"
+    kept.parent.mkdir()
+    real.rename(kept)
+    real.symlink_to(kept)
+    r = resolve_profile(HUB_PROFILE, "a", env=env, platform="linux", install_root=trailhead)
+    assert set(_denied_checkouts(r)) == {theirs}
+
+
+def test_hub_denies_the_vaults_of_a_group_bound_to_another_account_and_keeps_its_own_readable(tmp_path):
+    env = _env(tmp_path)
+    write_hub_config(HubConfig(name="Hub A", account="a", launch_account="~/acct-a"), env=env, platform="linux")
+    for name, account, vault in (("own", "~/acct-a", "mine"), ("other", "~/acct-b", "theirs")):
+        group = _write_group(env, name, [], account=account)
+        group.write_text(group.read_text() + f'[[lore_scopes]]\nname = "{vault}"\n')
+    vaults = tmp_path / "xdg/state/lore/vaults"
+    r = resolve_profile(HUB_PROFILE, "a", env=env, platform="linux", install_root=tmp_path)
+    assert vaults / "theirs" in r.read_denied
+    assert vaults / "mine" not in r.read_denied
+
+
+def test_a_hub_config_file_named_like_no_account_names_no_other_hub(tmp_path):
+    env = _env(tmp_path)
+    write_hub_config(HubConfig(name="Hub A", account="a", launch_account="default"), env=env, platform="linux")
+    write_hub_config(HubConfig(name="Hub C", account="c", launch_account="default"), env=env, platform="linux")
+    hubs = config_dir("ranger", env=env, platform="linux") / "hubs"
+    for stray in ("A.json", "a_b.json", "-x.json", "b.json.bak"):
+        (hubs / stray).write_text("{}")
+    r = resolve_profile(HUB_PROFILE, "a", env=env, platform="linux", install_root=tmp_path)
+    homes = {p for p in r.read_denied if hubs_root(env=env, platform="linux") in p.parents}
+    assert homes == {hub_home("c", env=env, platform="linux")}
 
 
 def test_the_other_vaults_role_still_reads_a_corrupt_group_file_leniently(tmp_path):
@@ -389,6 +429,52 @@ def test_build_profile_writes_the_member_gitdir_and_the_common_objects_refs_logs
         common / "config", common / "hooks", common / "info",
         gitdir / "commondir", gitdir / "gitdir", gitdir / "config.worktree", gitdir / "modules",
     } <= set(build.write_denied)
+
+
+def _victim_worktree(tmp_path: Path, env: dict[str, str]) -> tuple[Path, Path]:
+    """A repository the build session has no business writing, with a linked worktree outside any
+    workspace. Returns (that worktree, its repository's .git directory)."""
+    git_env = {**os.environ, **env}
+
+    def git(cwd: Path, *args: str) -> None:
+        subprocess.run(["git", *args], cwd=cwd, env=git_env, check=True, capture_output=True)
+
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    git(victim, "init", "-q", "-b", "main")
+    (victim / "a.txt").write_text("a\n")
+    git(victim, "add", "a.txt")
+    git(victim, "commit", "-q", "-m", "init")
+    worktree = tmp_path / "victim-wt"
+    git(victim, "worktree", "add", "-q", "-b", "other", str(worktree))
+    return worktree.resolve(), (victim / ".git").resolve()
+
+
+def _under(paths, root: Path) -> list[Path]:
+    return [p for p in paths if root in (p, *p.parents)]
+
+
+def test_a_symlinked_member_grants_no_git_write_in_the_repository_it_points_at(tmp_path, hermetic_git_env):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    victim_worktree, victim_common = _victim_worktree(tmp_path, hermetic_git_env)
+    (workspace / "borrowed").symlink_to(victim_worktree)
+    build = _resolved_in(BUILD_PROFILE, tmp_path, workspace)
+    assert not _under(build.writable, victim_common)
+    assert common / "objects" in build.writable
+
+
+def test_a_member_whose_git_pointer_names_a_worktree_that_does_not_point_back_grants_no_git_write(
+    tmp_path, hermetic_git_env
+):
+    workspace, member, common = _member_worktree(tmp_path, hermetic_git_env)
+    victim_worktree, victim_common = _victim_worktree(tmp_path, hermetic_git_env)
+    forged = workspace / "forged"
+    forged.mkdir()
+    (forged / ".git").write_text(f"gitdir: {victim_common / 'worktrees' / 'victim-wt'}\n")
+    build = _resolved_in(BUILD_PROFILE, tmp_path, workspace)
+    assert not _under(build.writable, victim_common)
+    assert not _under(build.write_denied, victim_common)
+    assert common / "objects" in build.writable
 
 
 def test_build_profile_writes_exactly_portages_holds_directory_of_portages_state_and_ritual_writes_none(
