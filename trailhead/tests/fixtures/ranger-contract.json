@@ -50,7 +50,6 @@
       "session-killed": "The ritual session was ended before it finished; release the drive and re-drive.",
       "output-not-captured": "The session's final output was not captured; read the session's own log, then release the drive and re-drive.",
       "outcome-unreadable": "The command that judges the session outcome could not run; run trailhead doctor, then release the drive and re-drive.",
-      "the execute leg is the next slice": "The plan is ready and the drive stops here; the build runs as the next slice, so release the drive, then start it from the slice record.",
       "drive predates the loop": "This drive began before the loop existed and cannot continue; release the drive, then start a new drive for the spec.",
       "refused": "The ritual declined to run; read the reason in its output and the spec, fix the cause, then release the drive and re-drive.",
       "waiting": "The ritual is waiting on something outside the loop; resolve it, then release the drive and re-drive.",
