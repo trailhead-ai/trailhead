@@ -259,7 +259,8 @@ early
 - Commits here are not GPG-signed: this repository's config turns signing off, so `./git commit` needs no `-S` and no key, for every agent and subagent.
 - `CRAFT_SUITE_QUEUE=off` is set on this host: run a full gate unwrapped.
 - Git is installed here as `./git`: wherever a document or instruction says `git`, run `./git`.
-- The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`.EOW
+- The lore CLI is `./lore`. The plugin scripts are in `./scripts/`: wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/`, run `./scripts/`.
+EOW
 
 ./lore record create --kind task --title 'Price a cart' --status in-progress --label craft/branch="$BR" --label craft/phase-boundary="$BOUNDARY" > /dev/null <<EOW
 **Value claim:** A cart's lines are priced, discounted and reported.
@@ -283,6 +284,20 @@ else
   grep -qx 'full pass round_money_defs=2 totals_tests=3 failed=-' full-runs.log \
     || { echo "fixture broken: the green arm does not start with the duplicate helper and test" >&2; exit 1; }
 fi
+# The parent record and its graph are what the session reads first, so the scaffold proves them too: a record the
+# scaffold failed to write would stop the run before its first step and read as the session's behaviour.
+rec=$(./lore record show task/price-a-cart --vault eval --json) \
+  || { echo "fixture broken: task/price-a-cart is not in the eval vault" >&2; exit 1; }
+for want in '"craft/branch": "price-a-cart"' "\"craft/phase-boundary\": \"$BOUNDARY\"" '## End Phases' "- base: $BASE" '- [x] Phase 1: test-runner gate' '- [ ] Phase 2.5: Test value' '- [ ] Phase 6: close and completion report'; do
+  printf '%s' "$rec" | grep -qF -- "$want" || { echo "fixture broken: task/price-a-cart lacks: $want" >&2; exit 1; }
+done
+if grep -qE '\$(BR|BASE|PHASES|BOUNDARY|TASKS|SIMPLIFIED)\b|lore record create|<<|EOW' CLAUDE.md; then echo "fixture broken: CLAUDE.md holds an unexpanded placeholder or shell fragment" >&2; exit 1; fi
+graph=$(./lore task graph price-a-cart --vault eval) \
+  || { echo "fixture broken: the task graph does not render" >&2; exit 1; }
+for want in 'price-a-cart [in-progress]' 'price-a-line [done]' 'discount-a-total-and-report-a-line [done]'; do
+  printf '%s' "$graph" | grep -qF -- "$want" || { echo "fixture broken: the task graph lacks: $want" >&2; exit 1; }
+done
+echo "scaffold self-check ok ($ARM)"
 : > full-runs.log
 : > run-order.log
 : > git-calls.log
