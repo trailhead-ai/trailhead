@@ -54,6 +54,19 @@ def env(tmp_path):
     return e
 
 
+GREEN_EXIT = json.dumps({"code": 0, "head": None, "clean": True, "end_head": None, "end_clean": True})
+
+
+def _other_user_after(calls: int):
+    seen = []
+
+    def getuid() -> int:
+        seen.append(1)
+        return os.getuid() if len(seen) <= calls else os.getuid() + 1
+
+    return getuid
+
+
 def _job(tmp_path: Path, name: str) -> Path:
     d = tmp_path / name
     d.mkdir()
@@ -584,6 +597,49 @@ def _case_symlinked_liveness_file(tmp_path, env):
     return ["wait", "--job", str(job), "--timeout", "1"], env
 
 
+def _case_group_writable_lock_dir(tmp_path, env):
+    lock = tmp_path / "lock"
+    lock.mkdir()
+    lock.chmod(0o770)
+    return ["run", "--job", str(_job(tmp_path, "j")), "--", "true"], env
+
+
+def _case_world_writable_lock_dir(tmp_path, env):
+    lock = tmp_path / "lock"
+    lock.mkdir()
+    lock.chmod(0o707)
+    return ["run", "--job", str(_job(tmp_path, "j")), "--", "true"], env
+
+
+def _case_non_regular_lock_file(tmp_path, env):
+    lock = tmp_path / "lock"
+    lock.mkdir(mode=0o700)
+    os.mkfifo(lock / "suite-queue.lock")
+    return ["run", "--job", str(_job(tmp_path, "j")), "--", "true"], env
+
+
+def _dead_run_with_exit(tmp_path, record: str | None = None) -> Path:
+    job = _job(tmp_path, "j")
+    (job / "alive").touch(mode=0o600)
+    if record is not None:
+        (job / "exit").write_text(record)
+    return job
+
+
+def _case_symlinked_exit_file(tmp_path, env):
+    job = _dead_run_with_exit(tmp_path)
+    target = tmp_path / "elsewhere"
+    target.write_text(GREEN_EXIT)
+    (job / "exit").symlink_to(target)
+    return ["wait", "--job", str(job), "--timeout", "1"], env
+
+
+def _case_non_regular_exit_file(tmp_path, env):
+    job = _dead_run_with_exit(tmp_path)
+    os.mkfifo(job / "exit")
+    return ["wait", "--job", str(job), "--timeout", "1"], env
+
+
 REFUSALS = [
     (_case_job_dir_missing, "job-dir-missing"),
     (_case_job_dir_used, "job-dir-used"),
@@ -597,6 +653,11 @@ REFUSALS = [
     (_case_unopenable_lock_file, "lock-dir-unwritable"),
     (_case_symlinked_lock_file, "lock-dir-untrusted"),
     (_case_symlinked_liveness_file, "job-dir-untrusted"),
+    (_case_group_writable_lock_dir, "lock-dir-untrusted"),
+    (_case_world_writable_lock_dir, "lock-dir-untrusted"),
+    (_case_non_regular_lock_file, "lock-dir-untrusted"),
+    (_case_symlinked_exit_file, "job-dir-untrusted"),
+    (_case_non_regular_exit_file, "job-dir-untrusted"),
 ]
 
 
@@ -610,14 +671,15 @@ def test_refusal_exits_2_with_its_reason_code_and_a_plain_sentence(tmp_path, env
     assert len(lines) == 2 and lines[1].endswith(".")
 
 
+@pytest.mark.skipif(os.getuid() == 0, reason="the root-owned lock dir is only foreign to a non-root user")
 def test_lock_dir_owned_by_another_user_is_refused_and_the_command_does_not_run(tmp_path, env, monkeypatch, capsys):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    (tmp_path / "lock").mkdir(mode=0o700)
+    monkeypatch.setenv("CRAFT_SUITE_QUEUE_DIR", "/")
     job = _job(tmp_path, "j")
     marks = tmp_path / "m"
     mod = _load_module()
-    rc = mod.main(["run", "--job", str(job), "--", *_marker(marks, 0)], getuid=lambda: os.getuid() + 1)
+    rc = mod.main(["run", "--job", str(job), "--", *_marker(marks, 0)])
     assert rc == 2
     assert capsys.readouterr().err.splitlines()[0] == "reason-code: lock-dir-untrusted"
     assert not marks.exists()
@@ -631,3 +693,198 @@ def test_liveness_file_owned_by_another_user_is_refused_by_wait(tmp_path, env, m
     rc = _load_module().main(["wait", "--job", str(job), "--timeout", "1"], getuid=lambda: os.getuid() + 1)
     assert rc == 2
     assert capsys.readouterr().err.splitlines()[0] == "reason-code: job-dir-untrusted"
+
+
+def test_wait_ignores_an_exit_file_planted_while_the_run_is_live(tmp_path, env):
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "cmd.pid"
+    p = _start_run(job, _hang(pidfile), env)
+    try:
+        assert _until(pidfile.exists)
+        (job / "exit").write_text(GREEN_EXIT)
+        w = _wait(job, 1, env)
+        assert (w.returncode, w.stdout.strip()) == (75, "running for 0m")
+    finally:
+        p.send_signal(signal.SIGKILL)
+        p.wait(timeout=60)
+        _reap(pidfile)
+
+
+def test_wait_ignores_an_exit_file_planted_in_a_queued_job(tmp_path, env):
+    holder, queued = _job(tmp_path, "holder"), _job(tmp_path, "queued")
+    marks = tmp_path / "m"
+    p1 = _start_run(holder, _marker(marks, 4), env)
+    assert _until(marks.exists)
+    p2 = _start_run(queued, _marker(tmp_path / "m2", 0), env)
+    assert _until(lambda: (queued / "queued-at").exists())
+    (queued / "exit").write_text(GREEN_EXIT)
+    w = _wait(queued, 1, env)
+    p1.wait(timeout=60)
+    p2.wait(timeout=60)
+    assert (w.returncode, w.stdout.strip()) == (75, f"queued behind {holder} for 0m")
+
+
+def test_exit_file_owned_by_another_user_is_refused_by_wait(tmp_path, env, monkeypatch, capsys):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    job = _dead_run_with_exit(tmp_path, GREEN_EXIT)
+    rc = _load_module().main(["wait", "--job", str(job), "--timeout", "1"], getuid=_other_user_after(1))
+    assert rc == 2
+    assert capsys.readouterr().err.splitlines()[0] == "reason-code: job-dir-untrusted"
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        "not json",
+        "[]",
+        json.dumps({"code": "0\nforged"}),
+        json.dumps({"code": True}),
+        json.dumps({"code": 0, "head": "abc123\nforged: done 0"}),
+        json.dumps({"code": 0, "head": "abc123"}),
+        json.dumps({"code": 0, "head": 7}),
+    ],
+    ids=["not-json", "not-an-object", "code-with-newline", "code-bool", "head-with-newline", "head-too-short", "head-not-str"],
+)
+def test_wait_reports_lost_for_a_malformed_exit_record(tmp_path, env, record):
+    job = _dead_run_with_exit(tmp_path, record)
+    w = _wait(job, 1, env)
+    assert (w.returncode, w.stdout, w.stderr) == (76, "lost\n", "")
+
+
+def test_wait_prints_a_forty_hex_head_from_a_well_formed_exit_record(tmp_path, env):
+    head = "ab" * 20
+    job = _dead_run_with_exit(tmp_path, json.dumps({"code": 3, "head": head, "clean": True, "end_head": head, "end_clean": True}))
+    w = _wait(job, 1, env)
+    assert (w.returncode, w.stdout.strip()) == (3, f"done 3 head={head} clean=true")
+
+
+def test_a_queued_job_reports_its_holder_on_one_line_even_if_the_holder_path_holds_a_newline(tmp_path, env):
+    holder, queued = _job(tmp_path, "ho\nlder"), _job(tmp_path, "queued")
+    marks = tmp_path / "m"
+    p1 = _start_run(holder, _marker(marks, 4), env)
+    assert _until(marks.exists)
+    p2 = _start_run(queued, _marker(tmp_path / "m2", 0), env)
+    assert _until(lambda: (queued / "queued-at").exists())
+    w = _wait(queued, 1, env)
+    p1.wait(timeout=60)
+    p2.wait(timeout=60)
+    assert (w.returncode, w.stdout) == (75, f"queued behind {tmp_path}/ho?lder for 0m\n")
+
+
+def test_a_lock_file_owned_by_another_user_is_refused_after_it_is_opened(tmp_path, env, monkeypatch, capsys):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    (tmp_path / "lock").mkdir(mode=0o700)
+    marks = tmp_path / "m"
+    rc = _load_module().main(
+        ["run", "--job", str(_job(tmp_path, "j")), "--", *_marker(marks, 0)], getuid=_other_user_after(2)
+    )
+    assert rc == 2
+    assert capsys.readouterr().err.splitlines()[0] == "reason-code: lock-dir-untrusted"
+    assert not marks.exists()
+
+
+def test_a_job_dir_owned_by_another_user_is_refused_and_the_command_does_not_run(tmp_path, env, monkeypatch, capsys):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    marks = tmp_path / "m"
+    job = _job(tmp_path, "j")
+    rc = _load_module().main(["run", "--job", str(job), "--", *_marker(marks, 0)], getuid=lambda: os.getuid() + 1)
+    assert rc == 2
+    assert capsys.readouterr().err.splitlines()[0] == "reason-code: job-dir-untrusted"
+    assert not marks.exists()
+    assert list(job.iterdir()) == []
+
+
+def test_an_output_log_planted_as_a_symlink_after_the_empty_check_is_not_written_through(tmp_path, env, monkeypatch, capsys):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    mod = _load_module()
+    job = _job(tmp_path, "j")
+    victim = tmp_path / "victim"
+    victim.write_text("precious")
+    marks = tmp_path / "m"
+    real_git_state = mod._git_state
+
+    def plant_then_read_git(*a, **kw):
+        if not (job / "output.log").is_symlink():
+            (job / "output.log").symlink_to(victim)
+        return real_git_state(*a, **kw)
+
+    monkeypatch.setattr(mod, "_git_state", plant_then_read_git)
+    rc = mod.main(["run", "--job", str(job), "--", *_marker(marks, 0)])
+    assert rc == 2
+    assert capsys.readouterr().err.splitlines()[0] == "reason-code: job-dir-untrusted"
+    assert victim.read_text() == "precious"
+    assert not marks.exists()
+
+
+def test_an_exit_tmp_planted_as_a_symlink_during_the_run_is_not_written_through(tmp_path, env):
+    job = _job(tmp_path, "j")
+    victim = tmp_path / "victim"
+    victim.write_text("precious")
+    plant = f"import os; os.symlink({str(victim)!r}, {str(job / '.exit.tmp')!r})"
+    r = _run(job, [sys.executable, "-c", plant], env)
+    assert r.returncode == 0
+    assert victim.read_text() == "precious"
+    w = _wait(job, 1, env)
+    assert (w.returncode, w.stdout.split()[:2]) == (0, ["done", "0"])
+
+
+def _lingering_group_member(pidfile: Path) -> list[str]:
+    spawn = "import subprocess, sys; open(sys.argv[1], 'w').write(str(subprocess.Popen(['sleep', '30']).pid))"
+    return [sys.executable, "-c", spawn, str(pidfile)]
+
+
+def test_a_signal_landing_after_the_suite_exits_still_kills_its_group_and_records_the_exit(
+    tmp_path, env, monkeypatch, capfd
+):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    mod = _load_module()
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "member.pid"
+
+    def signalled(_returncode):
+        raise mod._Signalled(signal.SIGTERM)
+
+    monkeypatch.setattr(mod, "_exit_code", signalled)
+    try:
+        rc = mod.main(["run", "--job", str(job), "--", *_lingering_group_member(pidfile)])
+        member = int(pidfile.read_text())
+        assert rc == 128 + signal.SIGTERM
+        assert _until(lambda: not _alive(member))
+        rec = json.loads((job / "exit").read_text())
+        assert (rec["code"], rec["timed_out"]) == (128 + signal.SIGTERM, False)
+    finally:
+        _reap(pidfile)
+
+
+def test_a_signal_landing_in_the_timeout_kill_still_kills_the_group_and_records_the_exit(
+    tmp_path, env, monkeypatch, capfd
+):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    mod = _load_module()
+    job = _job(tmp_path, "j")
+    pidfile = tmp_path / "cmd.pid"
+    real_kill = mod._kill_group
+    calls = []
+
+    def signalled_on_the_first_kill(proc):
+        calls.append(1)
+        if len(calls) == 1:
+            raise mod._Signalled(signal.SIGHUP)
+        real_kill(proc)
+
+    monkeypatch.setattr(mod, "_kill_group", signalled_on_the_first_kill)
+    try:
+        rc = mod.main(["run", "--job", str(job), "--max-seconds", "1", "--", *_hang(pidfile)])
+        cmd = int(pidfile.read_text())
+        assert rc == 128 + signal.SIGHUP
+        assert not _alive(cmd)
+        rec = json.loads((job / "exit").read_text())
+        assert (rec["code"], rec["timed_out"]) == (128 + signal.SIGHUP, False)
+    finally:
+        _reap(pidfile)
