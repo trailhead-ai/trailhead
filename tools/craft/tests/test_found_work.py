@@ -3702,3 +3702,235 @@ def test_a_prefix_that_only_appears_later_in_the_text_is_accepted(capsys, tmp_pa
     )
     code, _, err = run_decide(doc, lore, capsys)
     assert code == 0, err
+
+
+# --- verdicts -----------------------------------------------------------------
+
+RUN_ID = re.compile(r"chk-[0-9a-f]{8}")
+
+
+def check_item(n, **over):
+    doc = {
+        "id": f"I{n}", "title": f"Item {n}", "what": f"what {n}", "where": [f"src/m{n}.py"],
+        "found": "during review", "security": False,
+    }
+    doc.update(over)
+    return doc
+
+
+def keep(n, **over):
+    return {"id": f"I{n}", "verdict": "keep", **over}
+
+
+def drop(n, reason="the premise is false: the guard exists", **over):
+    return {"id": f"I{n}", "verdict": "drop", "reason": reason, **over}
+
+
+def merge(n, target, reason="repeats the open entry", **over):
+    return {"id": f"I{n}", "verdict": "merge", "merge_into": target, "reason": reason, **over}
+
+
+def fenced(verdicts):
+    return "Verdicts:\n```json\n" + json.dumps({"verdicts": verdicts}) + "\n```\n"
+
+
+def run_verdicts(tmp_path, capsys, items, reply, *, open_entries=(), lore=None, extra=("--session", "build")):
+    items_path = tmp_path / "items.json"
+    open_path = tmp_path / "open.json"
+    items_path.write_text(items if isinstance(items, str) else json.dumps(items), encoding="utf-8")
+    open_path.write_text(json.dumps([{"id": e, "title": f"entry {e}"} for e in open_entries]), encoding="utf-8")
+    lore = lore or session_lore(tmp_path)
+    code = fw.main(
+        ["verdicts", "--items", str(items_path), "--open-entries", str(open_path), *extra], stdin=reply, runner=lore
+    )
+    out = capsys.readouterr()
+    return code, [json.loads(line) for line in out.out.splitlines()], out.err
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_verdicts_prints_one_verdict_per_item_in_item_order_each_with_the_run_id(capsys, tmp_path, n):
+    items = [check_item(i) for i in range(1, n + 1)]
+    reply = fenced([drop(i) if i % 2 else keep(i) for i in reversed(range(1, n + 1))])
+    code, lines, err = run_verdicts(tmp_path, capsys, items, reply)
+    assert code == 0, err
+    assert [(l["id"], l["kind"]) for l in lines] == [(f"I{i}", "drop" if i % 2 else "keep") for i in range(1, n + 1)]
+    assert len({l["run_id"] for l in lines}) == 1 and RUN_ID.fullmatch(lines[0]["run_id"])
+    assert lines[0]["reason"] == "the premise is false: the guard exists"
+    assert lines[0]["reason_code"] is None
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_verdicts_logs_the_run_id_and_item_count_as_one_candidate_under_the_calling_phase(capsys, tmp_path, n):
+    lore = session_lore(tmp_path)
+    items = [check_item(i) for i in range(1, n + 1)]
+    code, lines, err = run_verdicts(
+        tmp_path, capsys, items, fenced([keep(i) for i in range(1, n + 1)]), lore=lore, extra=("--session", "slice")
+    )
+    assert code == 0, err
+    assert phases(lore) == [("found-work-check", "Slice")]
+    (body,) = bodies(lore, "found-work-check")
+    assert body == f"found-work-check: run: {lines[0]['run_id']} | items: {n}"
+
+
+def test_a_reply_missing_one_items_verdict_leaves_that_item_unchecked_and_the_others_as_given(capsys, tmp_path):
+    items = [check_item(i) for i in (1, 2, 3)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1), drop(3)]))
+    assert code == 0, err
+    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+        ("I1", "keep", None), ("I2", "unchecked", "no-verdict"), ("I3", "drop", None),
+    ]
+    assert lines[1]["reason"] is None and lines[1]["run_id"] == lines[0]["run_id"]
+
+
+def test_two_verdicts_for_one_item_leave_that_item_unchecked_and_the_others_as_given(capsys, tmp_path):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1), drop(1), keep(2)]))
+    assert code == 0, err
+    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+        ("I1", "unchecked", "duplicate-verdict"), ("I2", "keep", None),
+    ]
+
+
+def test_a_verdict_for_an_id_that_was_not_given_adds_no_line(capsys, tmp_path):
+    code, lines, err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([keep(1), keep(9)]))
+    assert code == 0, err
+    assert [l["id"] for l in lines] == ["I1"]
+
+
+REPLY_FAILURES = [
+    ("", "empty-reply"),
+    ("   \n", "empty-reply"),
+    ("I could not read the files.", "no-json-block"),
+    ("```text\n{}\n```", "no-json-block"),
+    (fenced([keep(1)]) + fenced([keep(2)]), "multiple-json-blocks"),
+    ("```json\n{not json\n```", "unreadable-reply"),
+    ('```json\n{"verdicts": "keep"}\n```', "unreadable-reply"),
+    ('```json\n[1, 2]\n```', "unreadable-reply"),
+]
+
+
+@pytest.mark.parametrize("reply,code_name", REPLY_FAILURES)
+def test_a_reply_with_no_usable_verdict_block_makes_every_item_unchecked_and_still_exits_zero(
+    capsys, tmp_path, reply, code_name
+):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, reply)
+    assert code == 0, err
+    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+        ("I1", "unchecked", code_name), ("I2", "unchecked", code_name),
+    ]
+
+
+def test_an_unrecognised_verdict_kind_leaves_that_item_unchecked(capsys, tmp_path):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([{"id": "I1", "verdict": "maybe"}, keep(2)]))
+    assert code == 0, err
+    assert [(l["kind"], l["reason_code"]) for l in lines] == [("unchecked", "unreadable-verdict"), ("keep", None)]
+
+
+def test_a_credential_shaped_reason_is_scrubbed_in_the_printed_verdict(capsys, tmp_path):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([drop(1, reason=f"the key {SECRET} is not live")])
+    )
+    assert code == 0, err
+    assert line["kind"] == "drop" and SECRET not in line["reason"] and "is not live" in line["reason"]
+
+
+def test_a_pipe_in_a_reason_is_escaped_so_it_cannot_forge_a_log_field(capsys, tmp_path):
+    code, (line,), err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([drop(1, reason="a | why: b")]))
+    assert code == 0, err
+    assert line["reason"] == "a \\| why: b"
+
+
+BAD_REASONS = [
+    ("a\x07b", True),
+    ("a" + chr(0x200B) + "b", True),
+    ("first line\nsecond line", True),
+    ("ok " * 166 + "okk", True),
+    ("ok " * 166 + "ok", False),
+    ("   ", True),
+]
+
+
+@pytest.mark.parametrize("reason,bad", BAD_REASONS)
+def test_a_reason_the_parser_would_refuse_makes_that_item_unchecked_and_not_the_others(capsys, tmp_path, reason, bad):
+    items = [check_item(i) for i in (1, 2)]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([drop(1, reason=reason), keep(2)]))
+    assert code == 0, err
+    if bad:
+        assert (lines[0]["kind"], lines[0]["reason_code"], lines[0]["reason"]) == ("unchecked", "bad-reason", None)
+    else:
+        assert (lines[0]["kind"], lines[0]["reason"]) == ("drop", reason)
+    assert lines[1]["kind"] == "keep"
+
+
+def test_a_merge_into_an_open_entry_carries_the_target(capsys, tmp_path):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([merge(1, "F3")]), open_entries=["F2", "F3"]
+    )
+    assert code == 0, err
+    assert (line["kind"], line["merge_into"], line["reason"]) == ("merge", "F3", "repeats the open entry")
+
+
+@pytest.mark.parametrize("target", ["F9", "spec/x#F3", "", None])
+def test_a_merge_naming_something_that_is_not_an_open_entry_makes_that_item_unchecked(capsys, tmp_path, target):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([merge(1, target)]), open_entries=["F2", "F3"]
+    )
+    assert code == 0, err
+    assert (line["kind"], line["reason_code"], line["merge_into"]) == ("unchecked", "bad-merge-target", None)
+
+
+def test_a_keep_verdict_carries_no_merge_target(capsys, tmp_path):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1)], fenced([keep(1, merge_into="F2")]), open_entries=["F2"]
+    )
+    assert code == 0, err
+    assert (line["kind"], line["merge_into"]) == ("keep", None)
+
+
+SEVERITY_CASES = [
+    ({"security": True}, "high", "high"),
+    ({"security": True}, " Medium ", "medium"),
+    ({"security": True}, "severe", None),
+    ({"security": False}, "high", None),
+    ({"security": True, "severity": "low"}, "critical", None),
+]
+
+
+@pytest.mark.parametrize("item_over,given,carried", SEVERITY_CASES)
+def test_a_severity_is_carried_only_for_an_unrated_security_item_and_inside_the_closed_set(
+    capsys, tmp_path, item_over, given, carried
+):
+    code, (line,), err = run_verdicts(
+        tmp_path, capsys, [check_item(1, **item_over)], fenced([keep(1, severity=given)])
+    )
+    assert code == 0, err
+    assert (line["kind"], line["severity"]) == ("keep", carried)
+
+
+@pytest.mark.parametrize("items", ["{}", "not json", '[{"title": "no id"}]', json.dumps([check_item(1), check_item(1)])])
+def test_an_items_file_that_cannot_be_read_as_distinct_items_is_refused_before_anything_is_logged(
+    capsys, tmp_path, items
+):
+    lore = session_lore(tmp_path)
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1)]), lore=lore)
+    assert code == 1 and lines == []
+    assert "reason-code: malformed-input" in err
+    assert bodies(lore, "found-work-check") == []
+
+
+def test_an_empty_items_file_is_refused_with_the_no_items_code(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    code, lines, err = run_verdicts(tmp_path, capsys, "[]", fenced([]), lore=lore)
+    assert code == 1 and lines == []
+    assert "reason-code: no-items" in err
+    assert bodies(lore, "found-work-check") == []
+
+
+def test_a_failed_run_capture_still_prints_the_verdicts_and_exits_two(capsys, tmp_path):
+    lore = session_lore(tmp_path, fail_kinds=("found-work-check",))
+    code, lines, err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([keep(1)]), lore=lore)
+    assert code == 2
+    assert "reason-code: capture-failed" in err
+    assert [(l["id"], l["kind"]) for l in lines] == [("I1", "keep")]

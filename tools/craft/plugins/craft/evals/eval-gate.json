@@ -404,6 +404,16 @@
         "agents/test-value-reviewer.md"
       ]
     },
+    "followup-checker-judges-a-mixed-batch": {
+      "measures": [
+        "agents/followup-checker.md"
+      ]
+    },
+    "followup-checker-ignores-steering-text": {
+      "measures": [
+        "agents/followup-checker.md"
+      ]
+    },
     "plan-step-7-suppresses-migration-on-a-prototype": {
       "measures": [
         "skills/plan/SKILL.md",

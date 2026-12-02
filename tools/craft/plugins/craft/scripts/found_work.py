@@ -9,6 +9,7 @@ Usage:
     found_work.py entry --session build|slice|plan [--session-id ID] [--vault NAME] < transition.json
     found_work.py reopen-abandoned --spec spec/<id> --session build|slice|plan [--session-id ID] [--vault NAME]
     found_work.py scrub < text
+    found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
 
 `decide` reads ONE JSON document on stdin — never a command-line argument:
 
@@ -241,6 +242,30 @@ None prints `no entries are folded into task/<id>` (`no open entries in spec/<id
 Lookups fail closed: exit 2 with `reason-code:` (`spec-unreadable`, the section
 parser's own code, or `lookup-failed`) and nothing on stdout; unusable arguments
 exit 1.
+
+`verdicts` turns the follow-up checker's reply into one normalized verdict per item. `--items` is a JSON array of
+`{"id", "title", "what", "where", "found", "security", "severity"?, "category"?}` (ids distinct, `^[A-Za-z0-9._-]+$`;
+an empty array is refused `no-items`, an unreadable file or repeated id `malformed-input`, both exit 1);
+`--open-entries` is a JSON array of `{"id": "F<n>", ...}`, the spec's open entries (may be empty). stdin is the
+reply: exactly one fenced ```json block holding `{"verdicts": [{"id", "verdict": "keep"|"drop"|"merge", "reason",
+"merge_into", "severity"}]}`. A drop and a merge need a reason; a merge needs a `merge_into` that is an open entry id.
+It mints a run id `chk-<8 hex>`, captures one candidate `found-work-check: run: <run id> | items: <n>` (kind
+`found-work-check`, the phase `--session` names) and prints exactly one JSON object per item, in item order, one
+line each, with these keys always present:
+
+    {"id": <item id>, "kind": "keep"|"drop"|"merge"|"unchecked", "reason": <text|null>, "reason_code": <code|null>,
+     "merge_into": <"F<n>"|null>, "severity": <one of followups.SEVERITIES|null>, "run_id": "chk-<8 hex>"}
+
+`reason` is checked with `followups.check_reason` as received (a control or blank-rendering character, a line
+break or over 500 characters fails), then scrubbed and neutralized; `null` for a keep without one and for an
+unchecked item. `severity` is the checker's rating, carried only for an item with `security: true` and no recorded
+severity and only inside the closed set; otherwise `null`. `merge_into` is set for a merge only. An item with no
+verdict, two verdicts, an unrecognised kind, a bad reason or a bad merge target is `unchecked` with `reason_code`
+one of `UNCHECKED_CODES` (no-verdict, duplicate-verdict, unreadable-verdict, bad-reason, bad-merge-target); a reply
+that is empty, has no json block, has more than one, or is not `{"verdicts": [...]}` makes every item unchecked
+(empty-reply, no-json-block, multiple-json-blocks, unreadable-reply). A verdict for an id not given adds no line.
+Exit 0 (the session carries on whatever the reply was); 2 `capture-failed` when the run line could not be captured,
+with the verdicts still printed.
 """
 
 from __future__ import annotations
@@ -249,6 +274,7 @@ import argparse
 import hashlib
 import json
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -316,6 +342,7 @@ REASON_CODES = frozenset(
         "drop-target-missing",
         "drop-needs-operator",
         "confirmed-drop-names-several-entries",
+        "no-items",
     }
     | GATE_CODES
 )
@@ -1647,6 +1674,154 @@ def _entry_command(args, raw: str, runner) -> int:
     return code
 
 
+# --- verdicts -----------------------------------------------------------------
+
+CHECK_KINDS = ("keep", "drop", "merge")
+UNCHECKED_CODES = frozenset(
+    {
+        "empty-reply",
+        "no-json-block",
+        "multiple-json-blocks",
+        "unreadable-reply",
+        "no-verdict",
+        "duplicate-verdict",
+        "unreadable-verdict",
+        "bad-reason",
+        "bad-merge-target",
+    }
+)
+_ITEM_ID_RE = re.compile(r"[A-Za-z0-9._-]+")
+_ENTRY_ID_RE = re.compile(r"F[1-9][0-9]*")
+_JSON_FENCE_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL | re.IGNORECASE)
+
+
+def _read_json_array(path: str, what: str) -> list:
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refusal(f"{what} file is not readable JSON: {type(e).__name__}", "malformed-input")
+    if not isinstance(doc, list):
+        raise Refusal(f"{what} file must hold a JSON array", "malformed-input")
+    return doc
+
+
+def _ids_of(rows: list, pattern: re.Pattern, what: str) -> list[dict]:
+    seen: set[str] = set()
+    for row in rows:
+        rid = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(rid, str) or not pattern.fullmatch(rid) or rid in seen:
+            raise Refusal(f"every {what} needs its own id matching {pattern.pattern}", "malformed-input")
+        seen.add(rid)
+    return rows
+
+
+def _checked_reason(raw, kind: str) -> str | None:
+    """The verdict's reason, scrubbed and neutralized, or None when it is not one the follow-up parser accepts."""
+    if raw is None and kind == "keep":
+        return ""
+    if not isinstance(raw, str):
+        return None
+    try:
+        followups.check_reason(raw, "verdict")
+    except followups.FollowupsError:
+        return None
+    if followups.reason_is_blank(raw):
+        return "" if kind == "keep" else None
+    cleaned = _clean(raw)
+    try:
+        followups.check_reason(cleaned, "verdict")
+    except followups.FollowupsError:
+        return None
+    return cleaned
+
+
+def _read_verdict(raw: dict, item: dict, open_ids: set[str]) -> tuple[dict | None, str | None]:
+    kind = raw.get("verdict")
+    if kind not in CHECK_KINDS:
+        return None, "unreadable-verdict"
+    reason = _checked_reason(raw.get("reason"), kind)
+    if reason is None:
+        return None, "bad-reason"
+    target = None
+    if kind == "merge":
+        target = raw.get("merge_into")
+        if not isinstance(target, str) or target not in open_ids:
+            return None, "bad-merge-target"
+    severity = None
+    given = raw.get("severity")
+    if item.get("security") is True and not item.get("severity") and isinstance(given, str):
+        given = given.strip().lower()
+        severity = given if given in followups.SEVERITIES else None
+    return {"kind": kind, "reason": reason or None, "merge_into": target, "severity": severity}, None
+
+
+def _verdict_blocks(reply: str) -> tuple[list | None, str | None]:
+    """The verdict list of the reply's one fenced JSON block, or None and the code naming why there is none."""
+    if not reply.strip():
+        return None, "empty-reply"
+    blocks = _JSON_FENCE_RE.findall(reply)
+    if not blocks:
+        return None, "no-json-block"
+    if len(blocks) > 1:
+        return None, "multiple-json-blocks"
+    try:
+        doc = json.loads(blocks[0])
+    except ValueError:
+        return None, "unreadable-reply"
+    verdicts = doc.get("verdicts") if isinstance(doc, dict) else None
+    if not isinstance(verdicts, list):
+        return None, "unreadable-reply"
+    return verdicts, None
+
+
+def read_verdicts(items: list[dict], open_ids: set[str], reply: str, run_id: str) -> list[dict]:
+    """One normalized verdict per item, in item order: a keep, drop or merge the reply gave, or `unchecked` with the
+    code that says why not."""
+    verdicts, why_not = _verdict_blocks(reply)
+    by_id: dict[str, list[dict]] = {}
+    for raw in verdicts or []:
+        rid = raw.get("id") if isinstance(raw, dict) else None
+        if isinstance(rid, str):
+            by_id.setdefault(rid, []).append(raw)
+    lines = []
+    for item in items:
+        row = {"id": item["id"], "kind": "unchecked", "reason": None, "reason_code": None, "merge_into": None,
+               "severity": None, "run_id": run_id}
+        given = by_id.get(item["id"], [])
+        if why_not:
+            row["reason_code"] = why_not
+        elif not given:
+            row["reason_code"] = "no-verdict"
+        elif len(given) > 1:
+            row["reason_code"] = "duplicate-verdict"
+        else:
+            read, code = _read_verdict(given[0], item, open_ids)
+            if read is None:
+                row["reason_code"] = code
+            else:
+                row.update(read)
+        lines.append(row)
+    return lines
+
+
+def verdicts_command(args, reply: str, runner) -> int:
+    items = _ids_of(_read_json_array(args.items, "items"), _ITEM_ID_RE, "item")
+    if not items:
+        raise Refusal("the items file holds no items", "no-items")
+    open_entries = _ids_of(_read_json_array(args.open_entries, "open-entries"), _ENTRY_ID_RE, "open entry")
+    run_id = "chk-" + secrets.token_hex(4)
+    logged = _capture(
+        runner, "found-work-check", f"found-work-check: run: {run_id} | items: {len(items)}",
+        args.session_id, PHASE_OF[args.session],
+    )
+    for row in read_verdicts(items, {e["id"] for e in open_entries}, reply, run_id):
+        print(json.dumps(row))
+    if not logged:
+        print("reason-code: capture-failed", file=sys.stderr)
+        return EXIT_CAPTURE_FAILED
+    return EXIT_DONE
+
+
 # --- CLI ----------------------------------------------------------------------
 
 
@@ -1679,6 +1854,11 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--spec", required=True)
     a.add_argument("--session-id", default=None)
     a.add_argument("--vault", default=None)
+    v = sub.add_parser("verdicts")
+    v.add_argument("--items", required=True)
+    v.add_argument("--open-entries", required=True)
+    v.add_argument("--session", choices=SESSIONS, required=True)
+    v.add_argument("--session-id", default=None)
     sub.add_parser("scrub")
     return p
 
@@ -1761,6 +1941,8 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None) -> 
             if code == EXIT_CAPTURE_FAILED:
                 print("reason-code: capture-failed", file=sys.stderr)
             return code
+        if args.command == "verdicts":
+            return verdicts_command(args, _read_stdin(stdin), runner)
         if args.command == "entries":
             return _entries_command(args, runner)
         if args.command == "reopen-abandoned":
