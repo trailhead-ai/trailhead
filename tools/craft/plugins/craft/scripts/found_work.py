@@ -172,9 +172,11 @@ reads ONE JSON document on stdin:
     {"transition": "fold"|"done"|"reopen"|"drop"|"restore", "parent": "task/<id>", "spec": "spec/<id>",
      "entries": ["F2", ...], "reason": "<why>", "operator_answer": "<the operator's reply, in their words>"}
 
-`operator_answer` (optional string, read by `drop` only) is what the operator said when asked whether to drop a
-security finding. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
-the answer in each drop's decision line is how the operator, and a reviewer, can see what was recorded.
+`operator_answer` (optional string, read by `drop` only) is what the operator said when asked whether to drop an
+urgent entry. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
+the answer in each drop's decision line is how the operator, and a reviewer, can see what was recorded. A document
+that carries one names exactly one entry, else it is refused `answered-drop-names-several-entries`: send one document
+per entry, each with the answer the operator gave about that entry.
 
 `--vault NAME` names the vault whose task listing `done` reads (as `entries --folded-into` does); `done`
 without it is refused `malformed-input`. When given, it is also the vault the spec is read from, updated in and
@@ -189,11 +191,13 @@ read back from, in `entries`, `entry` and `reopen-abandoned` alike. `reason` is 
 must begin `nowhere:` or name a `task/<id>` that `lore record show` can read (else `drop-target-missing`); an entry
 whose `found:` or title marks a security finding is refused `drop-needs-operator` unless the document carries an
 `operator_answer`: a string that is not empty once stripped. The refusal says to ask the operator and put their reply
-in `operator_answer`. The answer passes the credential scrub and the neutralizer like any finding text, is cut to
-`OPERATOR_ANSWER_CAP` characters with each backtick printed as a straight quote (as `scrub --cap` prints it), and ends
-the drop's decision line `why` as ` (operator answered: "<answer>")`, on this path only; the stored entry never carries
-it. A drop of any other entry ignores `operator_answer`, whatever it holds. A drop that fails after its decision line
-was captured captures a `failed` result line and exits 3; the `retry:` line carries the scrubbed `operator_answer`.
+in `operator_answer`. The answer passes the credential scrub and the neutralizer like any finding text, then is
+defanged (`](` becomes `)(`, `@` becomes `(at)`, `<` and `>` become single angle quotes), is cut to
+`OPERATOR_ANSWER_CAP` characters with each backtick printed as a straight quote (as `scrub --cap` prints it), and
+ends the drop's decision line `why` as
+` (operator answered: "<answer>")`, for any entry that drop names; the stored entry never carries it. A drop that
+fails after its decision line was captured captures a `failed` result line and exits 3; the `retry:` line carries the
+answer as scrubbed, so a replay logs the same text.
 An entry already `dropped` with the same reason is a no-op. `restore` needs a `dropped` entry (else
 `entry-not-dropped`) and appends a new `open` entry under the next unused id (dropped ids included) carrying its
 title, `what` and `where`, with `found: restored from F<n>`; the dropped entry is left as it is. Its decision and
@@ -264,6 +268,7 @@ import os
 import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -328,6 +333,7 @@ REASON_CODES = frozenset(
         "entry-not-dropped",
         "drop-target-missing",
         "drop-needs-operator",
+        "answered-drop-names-several-entries",
         "drop-target-closed",
     }
     | GATE_CODES
@@ -725,7 +731,7 @@ def _cache_dir(env) -> Path | None:
     if xdg and os.path.isabs(xdg):
         return Path(xdg) / "craft"
     home = env.get("HOME", "")
-    return Path(home) / ".cache" / "craft" if home else None
+    return Path(home) / ".cache" / "craft" if home and os.path.isabs(home) else None
 
 
 def _create_ref_secret(base: Path, path: Path) -> None:
@@ -744,6 +750,13 @@ def _create_ref_secret(base: Path, path: Path) -> None:
         staged.unlink()
 
 
+def _check_owned(path: Path, kind) -> None:
+    """Refuse `path` unless it is, without following a link, an object of `kind` owned by this user."""
+    info = path.lstat()
+    if not kind(info.st_mode) or info.st_uid != os.getuid():
+        raise Refusal("the security ref secret's location is not private to this user", "write-failed")
+
+
 def _ref_secret(env) -> bytes:
     """The local secret a security ref is keyed with, created on first use. It keeps a reader of the vault from
     confirming a guessed title against the stored ref; it is not a secret from the agent."""
@@ -752,8 +765,16 @@ def _ref_secret(env) -> bytes:
         raise Refusal("no cache directory resolves, so a security finding's ref cannot be keyed", "write-failed")
     path = base / REF_SECRET_NAME
     try:
-        if not path.exists():
+        if os.path.lexists(base):
+            _check_owned(base, stat.S_ISDIR)
+            if stat.S_IMODE(base.lstat().st_mode) & 0o077:
+                base.chmod(0o700)
+        if not os.path.lexists(path):
             _create_ref_secret(base, path)
+        _check_owned(base, stat.S_ISDIR)
+        _check_owned(path, stat.S_ISREG)
+        if stat.S_IMODE(path.lstat().st_mode) & 0o077:
+            raise Refusal("the security ref secret is readable by others", "write-failed")
         secret = path.read_bytes()
     except OSError:
         raise Refusal("the security ref secret could not be created or read", "write-failed")
@@ -1324,9 +1345,9 @@ class Planned:
 
     @property
     def answered(self) -> bool:
-        """Whether the operator's answer is part of this move: only a drop carries one, and only a marked entry's
-        decision line records it."""
-        return self.move.answer is not None and _is_marked(self.entry)
+        """Whether the operator's answer is part of this move: only a drop carries one, and its decision line records
+        it whatever the entry."""
+        return self.move.answer is not None
 
     @property
     def decision(self) -> Decision:
@@ -1468,6 +1489,9 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
             m = replace(m, reason=_generic_drop_reason(m.reason))
         changes = _classify(m, e)
         new_id = None
+        if m.kind == "restore" and m.where is not None and _is_marked(e):
+            if not any(_LOCATION_RE.fullmatch(w) for w in m.where):
+                raise Refusal("a security finding needs a path:line location in where", "security-detail-without-location")
         if m.kind == "restore":
             prior = [r.id for r in parsed if r.status_kind == "open" and r.found == _restored_found(e)]
             if prior:
@@ -1693,12 +1717,23 @@ def _settled_lines(spec: str, moves: list[Move]) -> list[str]:
     return lines
 
 
+_LINK_OPEN_RE = re.compile(r"\]\(")
+_DEFANG = str.maketrans({"@": "(at)", "<": "\u2039", ">": "\u203a"})
+
+
+def _defang(text: str) -> str:
+    """`text` with the markup that renders or notifies wherever the vault is shown made plain: a markdown link or
+    image (`](` becomes `)(`), an `@` mention (`(at)`) and an HTML tag (`<` and `>` become single angle quotes)."""
+    return _LINK_OPEN_RE.sub(")(", text).translate(_DEFANG)
+
+
 def _operator_answer(value) -> str | None:
-    """The operator's reply as a drop records it: credential-scrubbed, on one line, cut to `OPERATOR_ANSWER_CAP` with
-    backticks printed as straight quotes. None when it is not a string or is empty once cleaned."""
+    """The operator's reply as a drop records it: credential-scrubbed, defanged, on one line, cut to
+    `OPERATOR_ANSWER_CAP` with backticks printed as straight quotes. None when it is not a string or is empty once
+    cleaned."""
     if not isinstance(value, str):
         return None
-    return _span_safe(_capped(_clean(value), OPERATOR_ANSWER_CAP)) or None
+    return _span_safe(_capped(_defang(_clean(value)), OPERATOR_ANSWER_CAP)) or None
 
 
 def build_moves(raw: str) -> tuple[str, list[Move], dict]:
@@ -1723,6 +1758,12 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     if not (isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids)):
         raise Refusal("entries must be a non-empty list of F<n>", "malformed-input")
     answer = _operator_answer(doc.get("operator_answer")) if kind == "drop" else None
+    if answer is not None and len(ids) > 1:
+        raise Refusal(
+            "an operator_answer is about one entry: send one document per entry, each with the answer the operator "
+            "gave about that entry",
+            "answered-drop-names-several-entries",
+        )
     text = _restore_text(doc, kind, len(ids))
     moves = [Move(kind, parent, i, _clean(reason), answer, assumption=_clean(assumption), **text) for i in ids]
     for m in moves:
@@ -1731,7 +1772,7 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     if assumption:
         retry_doc["assumption"] = _clean(assumption)
     if answer is not None:
-        retry_doc["operator_answer"] = answer
+        retry_doc["operator_answer"] = _scrub(doc["operator_answer"])
     for key in ("title", "what"):
         if key in doc:
             retry_doc[key] = _scrub(doc[key])

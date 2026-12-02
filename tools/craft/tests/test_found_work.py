@@ -2796,9 +2796,7 @@ def test_an_unconfirmed_drop_of_several_ordinary_entries_is_still_written(capsys
     assert statuses(spec_now(lore))["F2"][0] == "dropped"
 
 
-@pytest.mark.parametrize(
-    "document", [{}, {"operator_answer": 7}, {"operator_answer": "yes"}], ids=["none", "junk", "text"]
-)
+@pytest.mark.parametrize("document", [{}, {"operator_answer": 7}], ids=["none", "junk"])
 def test_an_ordinary_entry_needs_no_operators_answer_to_drop_and_logs_none(capsys, tmp_path, document):
     lore = drop_lore(tmp_path)
     code, _, err = run_entry(transition("drop", reason=DROP_REASON, **document), lore, capsys)
@@ -2807,19 +2805,55 @@ def test_an_ordinary_entry_needs_no_operators_answer_to_drop_and_logs_none(capsy
     assert "operator answered" not in bodies(lore, "found-work")[0]
 
 
-def test_the_retry_line_of_a_failed_answered_drop_carries_the_scrubbed_answer_and_replays_the_drop(capsys, tmp_path):
+def test_an_answer_carried_by_the_drop_of_an_ordinary_entry_is_logged_and_never_stored(capsys, tmp_path):
+    lore = drop_lore(tmp_path)
+    code, _, err = run_entry(answered_drop(answer="yes, drop it"), lore, capsys)
+    assert code == 0, err
+    assert statuses(spec_now(lore))["F1"] == ("dropped", DROP_REASON)
+    assert bodies(lore, "found-work")[0].endswith(f'why: {DROP_REASON} (operator answered: "yes, drop it")')
+    assert "operator answered" not in spec_now(lore)
+
+
+def test_an_answered_drop_naming_several_entries_is_refused_and_writes_nothing(capsys, tmp_path):
+    lore = drop_lore(tmp_path)
+    code, out, err = run_entry(answered_drop(("F1", "F2")), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "answered-drop-names-several-entries"
+    assert "one document per entry" in err
+    assert update_calls(lore) == []
+    assert statuses(spec_now(lore))["F1"] == ("open", None)
+
+
+def test_the_operators_answer_is_defanged_so_no_link_mention_or_tag_survives_in_the_shared_log(capsys, tmp_path):
+    lore = drop_lore(tmp_path)
+    code, _, err = run_entry(answered_drop(answer="[x](https://e.example) @someone <img src=x>"), lore, capsys)
+    assert code == 0, err
+    (line,) = bodies(lore, "found-work")
+    note = line.split("(operator answered: ")[1]
+    assert "](" not in note and "@" not in note and "<" not in note and ">" not in note
+    assert note == '"[x)(https://e.example) (at)someone ‹img src=x›")'
+
+
+def test_the_retry_line_of_a_failed_answered_drop_carries_the_scrubbed_answer_and_replays_to_the_same_line(
+    capsys, tmp_path,
+):
+    answer = f"yes `drop` it {SECRET} @someone"
     lore = spec_lore(tmp_path, spec_body(security_md(1)), statuses=TARGETS, update_mode="stale")
-    code, out, _ = run_entry(answered_drop(answer=f"yes `drop` it {SECRET}"), lore, capsys)
+    code, out, _ = run_entry(answered_drop(answer=answer), lore, capsys)
     assert code == 3
     (retry,) = [ln for ln in out.splitlines() if ln.startswith("retry: ")]
     replayed = json.loads(shlex.split(retry[len("retry: "):])[2])
-    assert replayed["operator_answer"] == "yes 'drop' it [redacted]"
+    assert replayed["operator_answer"] == "yes `drop` it [redacted] @someone"
     assert SECRET not in retry
-    lore = spec_lore(tmp_path / "again", spec_body(security_md(1)), statuses=TARGETS)
-    code, _, err = run_entry(replayed, lore, capsys)
-    assert code == 0, err
-    assert statuses(spec_now(lore))["F1"][0] == "dropped"
-    assert bodies(lore, "found-work")[0].endswith("(operator answered: \"yes 'drop' it [redacted]\")")
+    lines = []
+    for name in ("again", "third"):
+        lore = spec_lore(tmp_path / name, spec_body(security_md(1)), statuses=TARGETS)
+        code, _, err = run_entry(replayed, lore, capsys)
+        assert code == 0, err
+        assert statuses(spec_now(lore))["F1"][0] == "dropped"
+        lines.append(bodies(lore, "found-work")[0])
+    assert lines[0] == lines[1]
+    assert lines[0].endswith("(operator answered: \"yes 'drop' it [redacted] (at)someone\")")
 
 
 # --- urgent drops: the operator's own answer -------------------------------------------------------------------
@@ -3621,6 +3655,57 @@ def test_security_ref_falls_back_to_the_home_cache_when_no_cache_directory_is_se
     assert (tmp_path / "home" / ".cache" / "craft" / "found-work-ref-secret").is_file()
 
 
+def test_security_ref_ignores_a_relative_home_and_resolves_no_cache_directory(capsys, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    lore = session_lore(tmp_path)
+    raw = json.dumps(security_doc())
+    code = fw.main(["decide", "--session", "build"], stdin=raw, runner=lore, env={"HOME": "rel/home"})
+    assert code == 1 and reason_of(capsys.readouterr().err) == "write-failed"
+    assert not (tmp_path / "rel").exists() and lore.calls == []
+
+
+def test_security_ref_refuses_a_cache_directory_that_is_a_symlink(capsys, tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "craft").symlink_to(real)
+    lore = session_lore(tmp_path)
+    code = fw.main(["decide", "--session", "build"], stdin=json.dumps(security_doc()), runner=lore,
+                   env={"XDG_CACHE_HOME": str(cache)})
+    assert code == 1 and reason_of(capsys.readouterr().err) == "write-failed"
+    assert list(real.iterdir()) == [] and lore.calls == []
+
+
+def test_security_ref_refuses_a_secret_file_that_is_a_symlink(capsys, tmp_path):
+    cache = tmp_path / "cache"
+    (cache / "craft").mkdir(parents=True, mode=0o700)
+    target = tmp_path / "elsewhere"
+    target.write_text("a" * 64)
+    (cache / "craft" / "found-work-ref-secret").symlink_to(target)
+    lore = session_lore(tmp_path)
+    code = fw.main(["decide", "--session", "build"], stdin=json.dumps(security_doc()), runner=lore,
+                   env={"XDG_CACHE_HOME": str(cache)})
+    assert code == 1 and reason_of(capsys.readouterr().err) == "write-failed"
+    assert lore.calls == []
+
+
+def test_security_ref_tightens_a_looser_cache_directory_and_refuses_a_secret_others_can_read(capsys, tmp_path):
+    cache = tmp_path / "cache"
+    base = cache / "craft"
+    base.mkdir(parents=True)
+    base.chmod(0o755)
+    env = {"XDG_CACHE_HOME": str(cache)}
+    security_ref("anything", env)
+    assert stat.S_IMODE(base.stat().st_mode) == 0o700
+    secret = base / "found-work-ref-secret"
+    secret.chmod(0o644)
+    lore = session_lore(tmp_path)
+    code = fw.main(["decide", "--session", "build"], stdin=json.dumps(security_doc()), runner=lore, env=env)
+    assert code == 1 and reason_of(capsys.readouterr().err) == "write-failed"
+    assert lore.calls == []
+
+
 def test_security_ref_with_an_unwritable_cache_directory_is_refused_write_failed_before_anything_is_captured(
     capsys, tmp_path,
 ):
@@ -3966,6 +4051,15 @@ def test_restore_of_a_marked_entry_with_a_narrower_where_derives_its_title_and_w
     assert new.title == f"{fw.SECURITY_TITLE_PREFIX} src/a.py:7 (ref abcd1234)"
     assert new.what == "security finding — see src/a.py:7"
     assert "src/a.py:3" not in new.title and "SQLI-DETAIL" not in spec_now(lore)
+
+
+@pytest.mark.parametrize("where", [[], ["src/a.py"]], ids=["empty", "no-line"])
+def test_restore_of_a_marked_entry_with_a_narrower_where_that_has_no_line_is_refused_and_writes_nothing(
+    capsys, tmp_path, where,
+):
+    lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: x")), statuses=TARGETS)
+    doc = transition("restore", ("F1",), reason="narrower", where=where)
+    assert_refused(run_entry(doc, lore, capsys), "security-detail-without-location", lore)
 
 
 # --- the assumption a decision was made under ----------------------------------
