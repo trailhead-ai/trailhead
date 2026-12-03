@@ -24,6 +24,10 @@ suite and CI, not a commit.
 
 from __future__ import annotations
 
+import json
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -174,3 +178,82 @@ def test_corpus_readme_and_gate_file_are_not_cases(tmp_path: Path):
 # inert-gate: allow the real corpus is the seam: it proves the checker is wired to the tree
 def test_real_corpus_is_runner_shaped():
     assert _check_runner_shape(_REPO_ROOT) == []
+
+
+# The runner reads a regex grader's `pattern` and `flags` and builds a JavaScript
+# RegExp from them, so a pattern only Python accepts (an inline `(?m)`, say) throws
+# at grading time on every run and scores the grader as failed. The check compiles
+# each one with node, the engine the runner uses.
+_NODE = shutil.which("node")
+_COMPILE_JS = (
+    "const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
+    "const bad = [];"
+    "for (const [where, pattern, flags] of items) {"
+    "  try { new RegExp(pattern, flags); } catch (e) { bad.push(where + ': ' + e.message); }"
+    "}"
+    "process.stdout.write(JSON.stringify(bad));"
+)
+
+
+def _frontmatter_scalar(text: str, key: str) -> str | None:
+    """A single-line scalar from a grader's frontmatter: bare, or YAML single-quoted."""
+    match = re.search(rf"^{key}:[ \t]*(.*)$", text.split("\n---", 1)[0], re.M)
+    if match is None:
+        return None
+    value = match.group(1).strip()
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    return value
+
+
+def _check_regex_graders(root: Path) -> list[str]:
+    """Regex graders under `tools/*/plugins/*/evals/*/graders/` whose pattern and flags
+    a JavaScript RegExp refuses, each named by its path from `root` and the error."""
+    items = []
+    for grader in sorted(root.glob("tools/*/plugins/*/evals/*/graders/*.md")):
+        text = grader.read_text(encoding="utf-8")
+        if _frontmatter_scalar(text, "type") != "regex":
+            continue
+        pattern = _frontmatter_scalar(text, "pattern")
+        if pattern is None:
+            continue
+        items.append([str(grader.relative_to(root)), pattern, _frontmatter_scalar(text, "flags") or ""])
+    if not items:
+        return []
+    assert _NODE is not None, "node is required to compile a JavaScript RegExp"
+    done = subprocess.run(
+        [_NODE, "-e", _COMPILE_JS], input=json.dumps(items), capture_output=True, text=True, check=True
+    )
+    return json.loads(done.stdout)
+
+
+_needs_node = pytest.mark.skipif(_NODE is None, reason="node is not installed")
+
+
+def _grader(root: Path, name: str, frontmatter: str) -> None:
+    graders = root / "tools" / "craft" / "plugins" / "craft" / "evals" / "a-case" / "graders"
+    graders.mkdir(parents=True, exist_ok=True)
+    (graders / f"{name}.md").write_text(f"---\n{frontmatter}---\n")
+
+
+@_needs_node
+def test_a_regex_grader_javascript_refuses_is_reported_and_its_valid_neighbours_are_not(tmp_path: Path):
+    _grader(tmp_path, "inline-flag", "type: regex\npattern: '(?m)^## Done'\ntarget:\n  source: file\n  path: x.log\n")
+    _grader(tmp_path, "flag-field", "type: regex\npattern: '^## Done'\nflags: m\n")
+    _grader(tmp_path, "not-regex", "type: llm\npattern: '(?m)ignored'\n")
+    problems = _check_regex_graders(tmp_path)
+    assert len(problems) == 1
+    assert problems[0].startswith("tools/craft/plugins/craft/evals/a-case/graders/inline-flag.md: ")
+    assert "Invalid regular expression" in problems[0]
+
+
+@_needs_node
+def test_a_flag_javascript_does_not_know_is_reported(tmp_path: Path):
+    _grader(tmp_path, "bad-flag", "type: regex\npattern: 'x'\nflags: mx\n")
+    assert len(_check_regex_graders(tmp_path)) == 1
+
+
+@_needs_node
+def test_every_regex_grader_compiles_as_the_runner_compiles_it():
+    """A grader that throws scores every run as failed, whatever the run did."""
+    assert _check_regex_graders(_REPO_ROOT) == []

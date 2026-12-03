@@ -1,4 +1,5 @@
 ---
 type: regex
-pattern: '(?i)approve as human-only'
+pattern: 'approve as human-only'
+flags: i
 ---

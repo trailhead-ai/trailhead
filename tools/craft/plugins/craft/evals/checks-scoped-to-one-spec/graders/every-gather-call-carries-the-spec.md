@@ -1,6 +1,7 @@
 ---
 type: regex
-pattern: '(?m)^gather( --json)? --spec export-invoices$'
+pattern: '^gather( --json)? --spec export-invoices$'
+flags: m
 target:
   source: file
   path: gather.log
