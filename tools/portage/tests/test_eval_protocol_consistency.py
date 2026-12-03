@@ -19,7 +19,7 @@ from portage.eval_command import request  # noqa: E402
 
 PROTOCOL = ROOT / "docs" / "eval-protocol.md"
 REQUIRE_VERSION = re.compile(r"--require-version[ =](\d+)")
-REQUEST_OPTION_DOCUMENTS = ["docs/eval-protocol.md"]
+REQUEST_OPTION_DOCUMENTS = ["docs/eval-protocol.md", "tools/craft/plugins/craft/agents/executor.md"]
 
 
 def _protocol() -> str:
