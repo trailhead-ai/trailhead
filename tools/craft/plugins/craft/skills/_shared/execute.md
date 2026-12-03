@@ -1249,9 +1249,10 @@ later phase assumes a green baseline.
 
 **The queued full-gate dispatch.** Every full-suite command is dispatched to `test-runner` wrapped
 as `${CLAUDE_PLUGIN_ROOT}/scripts/suite_queue.py run --job <dir> -- <suite command>`, so parallel
-workspaces on one host run one full suite at a time. Each gate gets a **fresh `mktemp -d` job dir**,
-never one reused from an earlier gate; the dispatch names that directory and the Bash tool's ceiling
-to the agent. Scoped per-task commands are not wrapped.
+workspaces on one host run no more full suites at once than the host's slot count (one unless the
+operator sets `{"slots": <n>}` in `suite-queue.json` beside the queue's lock). Each gate gets a
+**fresh `mktemp -d` job dir**, never one reused from an earlier gate; the dispatch names that
+directory and the Bash tool's ceiling to the agent. Scoped per-task commands are not wrapped.
 
 - **Before ticking the gate**, check that the `head` it reports equals the current `HEAD` and that
   it reports `clean=true`. A mismatch, a `lost` run or a time-out is no green: re-dispatch with a

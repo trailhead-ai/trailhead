@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Host-wide queue that runs one full test suite at a time.
+"""Host-wide queue that bounds how many full test suites run at once.
 
 Parallel workspaces on one host each start a full suite; run together they
-starve the machine. Every full-suite command is wrapped in this script so only
-one runs per host, and a caller can wait on the result in slices shorter than
-the shell tool's ceiling instead of sleep-polling.
+starve the machine. Every full-suite command is wrapped in this script so no
+more than the host's slot count run at once (one unless configured), and a
+caller can wait on the result in slices shorter than the shell tool's ceiling
+instead of sleep-polling.
 
 Usage:
     suite_queue.py run  --job <dir> [--max-seconds N] -- <command...>
@@ -21,8 +22,20 @@ Job dir: must exist and be empty. Files written into it:
                  (head and clean are the values at start; head is null and
                  clean false outside a git work tree)
 
-run takes an exclusive flock on <lock dir>/suite-queue.lock, runs the command
-in its own process group, and exits with its code. Past --max-seconds
+run takes a slot, runs the command in its own process group, and exits with
+its code. A slot is an exclusive flock on a slot file in the lock dir: slot 0
+is suite-queue.lock, slot n is suite-queue.<n>.lock. Waiting runs pass
+<lock dir>/suite-queue.gate one at a time, and the one holding the gate polls
+the slots and takes the first free one.
+
+Slot count: <lock dir>/suite-queue.json, {"slots": <n>} with n a whole number
+from 1 to 64. It lives beside the lock so every session that shares the queue
+reads the same count, and it is read on every run and every poll, so a change
+reaches runs already waiting. No file means one slot. A file that is not a
+regular file owned by you (a symlink included), not JSON, or holds no usable
+count also means one slot, and run prints
+"queue: ignoring <path>; running one suite at a time" first; it is never a
+refusal, because a refused queue is run unwrapped. Past --max-seconds
 (default 3600, measured from the command's start) the whole process group is
 killed, exit code 124 is recorded with timed_out true, and the lock is
 released. The lock fd is close-on-exec, so the command never inherits it.
@@ -86,7 +99,8 @@ following symlinks; while the run lives an exit file is ignored. lost means the
 run is dead and exit is missing or malformed (code not an integer, head neither
 40 lowercase hex digits nor null). The lock is the evidence, not a pid, because
 a pid means nothing across PID namespaces. A job without an alive file has not
-started and is never lost. The holder in a queued line is printed with every
+started and is never lost. The holder in a queued line is the job that has held
+its slot longest, printed with every
 character outside A-Za-z0-9._/- replaced by ?.
 
 CRAFT_SUITE_QUEUE=off skips the lock (job files are still written) and run
@@ -115,6 +129,9 @@ import time
 from pathlib import Path
 
 LOCK_NAME = "suite-queue.lock"
+GATE_NAME = "suite-queue.gate"
+CONFIG_NAME = "suite-queue.json"
+MAX_SLOTS = 64
 DEFAULT_MAX_SECONDS = 3600.0
 GIT_TIMEOUT_SECONDS = 30.0
 HOLDER_MAX_CHARS = 200
@@ -218,7 +235,38 @@ def _write_exit(job: Path, record: dict) -> None:
     os.replace(tmp, job / "exit")
 
 
-def _open_lock(env, getuid) -> int:
+def _slot_name(slot: int) -> str:
+    return LOCK_NAME if slot == 0 else f"suite-queue.{slot}.lock"
+
+
+def _slots(env, getuid) -> tuple[int, str | None]:
+    """The host's slot count from <lock dir>/suite-queue.json, and a notice when the file is unusable."""
+    path = _lock_dir(env) / CONFIG_NAME
+    notice = f"queue: ignoring {path}; running one suite at a time"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return 1, None
+    except OSError:
+        return 1, notice
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != getuid():
+            return 1, notice
+        raw = os.read(fd, 4096)
+    finally:
+        os.close(fd)
+    try:
+        doc = json.loads(raw)
+    except (ValueError, RecursionError):
+        return 1, notice
+    value = doc.get("slots") if isinstance(doc, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_SLOTS:
+        return 1, notice
+    return value, None
+
+
+def _open_lock(env, getuid, name: str = LOCK_NAME) -> int:
     d = _lock_dir(env)
     try:
         d.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -235,11 +283,11 @@ def _open_lock(env, getuid) -> int:
             f"{d} is writable by others; chmod it to 0700 or point CRAFT_SUITE_QUEUE_DIR elsewhere.",
         )
     try:
-        fd = os.open(d / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+        fd = os.open(d / name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
     except OSError as e:
         if e.errno == errno.ELOOP:
             raise Refusal(
-                "lock-dir-untrusted", f"{d / LOCK_NAME} is a symlink; remove it so the queue lock is a plain file."
+                "lock-dir-untrusted", f"{d / name} is a symlink; remove it so the queue lock is a plain file."
             )
         raise Refusal("lock-dir-unwritable", f"Make {d} a writable directory or point CRAFT_SUITE_QUEUE_DIR elsewhere.")
     info = os.fstat(fd)
@@ -247,9 +295,34 @@ def _open_lock(env, getuid) -> int:
         os.close(fd)
         raise Refusal(
             "lock-dir-untrusted",
-            f"{d / LOCK_NAME} is not a regular file owned by you; remove it so the queue can recreate it.",
+            f"{d / name} is not a regular file owned by you; remove it so the queue can recreate it.",
         )
     return fd
+
+
+def _take_slot(env, getuid) -> int:
+    """Blocks until a slot is free and returns its locked fd.
+
+    Waiters pass the gate one at a time, so only the first in line polls the
+    slots; the slot count is re-read on every pass, so a changed config reaches
+    runs that are already waiting.
+    """
+    gate = _open_lock(env, getuid, GATE_NAME)
+    try:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        while True:
+            slots, _ = _slots(env, getuid)
+            for slot in range(slots):
+                fd = _open_lock(env, getuid, _slot_name(slot))
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    os.close(fd)
+                    continue
+                return fd
+            time.sleep(POLL_SECONDS)
+    finally:
+        os.close(gate)
 
 
 class _Signalled(Exception):
@@ -335,8 +408,10 @@ def cmd_run(argv: list[str], env, getuid) -> int:
     if _queue_off(env):
         print("queue: off", flush=True)
     else:
-        lock_fd = _open_lock(env, getuid)
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        notice = _slots(env, getuid)[1]
+        if notice:
+            print(notice, flush=True)
+        lock_fd = _take_slot(env, getuid)
         os.ftruncate(lock_fd, 0)
         os.write(lock_fd, json.dumps({"job": str(job), "pid": os.getpid(), "started": time.time()}).encode())
     outer_mask = None
@@ -525,21 +600,35 @@ def _minutes_since(path: Path) -> int:
     return 0 if ts is None else max(0, int((time.time() - ts) // 60))
 
 
-def _holder(env, getuid) -> str:
-    fd = _open_plain_file(_lock_dir(env) / LOCK_NAME, getuid)
+def _slot_holder(path: Path, getuid) -> tuple[float, str] | None:
+    """When the slot is held: when its holder started and its printable job, "unknown" when unreadable."""
+    fd = _open_plain_file(path, getuid)
     if fd is None:
-        return "unknown"
+        return None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except OSError:
-            holder = json.loads(os.pread(fd, 65536, 0) or b"{}").get("job", "unknown")
-            return UNSAFE_HOLDER_CHARS.sub("?", str(holder))[:HOLDER_MAX_CHARS]
-        return "unknown"
-    except (ValueError, AttributeError, RecursionError):
-        return "unknown"
+            pass
+        else:
+            return None
+        try:
+            record = json.loads(os.pread(fd, 65536, 0) or b"{}")
+            holder = record.get("job", "unknown")
+            started = record.get("started")
+        except (ValueError, AttributeError, RecursionError):
+            return float("inf"), "unknown"
+        when = float(started) if isinstance(started, (int, float)) and not isinstance(started, bool) else float("inf")
+        return when, UNSAFE_HOLDER_CHARS.sub("?", str(holder))[:HOLDER_MAX_CHARS]
     finally:
         os.close(fd)
+
+
+def _holder(env, getuid) -> str:
+    """The job that has held its slot longest, the one a queued job most likely follows."""
+    slots, _ = _slots(env, getuid)
+    held = [h for h in (_slot_holder(_lock_dir(env) / _slot_name(s), getuid) for s in range(slots)) if h]
+    return min(held)[1] if held else "unknown"
 
 
 def _state(job: Path, getuid=os.getuid) -> tuple[str, int] | None:

@@ -1051,3 +1051,91 @@ def test_the_holder_in_a_queued_line_is_bounded_and_untrusted_input_gives_unknow
     finally:
         os.close(fd)
     assert (rc, capfd.readouterr().out) == (75, f"queued behind {expected} for 0m\n")
+
+
+
+def _slots_config(env: dict, text: str) -> Path:
+    d = Path(env["CRAFT_SUITE_QUEUE_DIR"])
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = d / "suite-queue.json"
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize("slots", [2, 3])
+def test_runs_overlap_up_to_the_configured_slots_and_the_next_waits_for_one_to_end(tmp_path, env, slots):
+    _slots_config(env, json.dumps({"slots": slots}))
+    first = [tmp_path / f"m{i}" for i in range(slots)]
+    procs = []
+    for i, marks in enumerate(first):
+        procs.append(_start_run(_job(tmp_path, f"j{i}"), _marker(marks, 1.5), env))
+        assert _until(marks.exists)
+    last = tmp_path / "last"
+    procs.append(_start_run(_job(tmp_path, "jlast"), _marker(last, 0), env))
+    assert all(p.wait(timeout=60) == 0 for p in procs)
+    starts = [_times(m)["start"] for m in first]
+    ends = [_times(m)["end"] for m in first]
+    assert max(starts) < min(ends)
+    assert _times(last)["start"] >= min(ends)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["not json", '{"slots": 0}', '{"slots": "2"}', '{"slots": true}', '{"slots": 2.5}', "[2]", '{"slots": 65}'],
+)
+def test_an_unusable_slots_config_runs_one_suite_at_a_time_and_says_so(tmp_path, env, text):
+    path = _slots_config(env, text)
+    marks1, marks2 = tmp_path / "m1", tmp_path / "m2"
+    p1 = _start_run(_job(tmp_path, "j1"), _marker(marks1, 0.6), env)
+    assert _until(marks1.exists)
+    p2 = _start_run(_job(tmp_path, "j2"), _marker(marks2, 0), env)
+    out1, _ = p1.communicate(timeout=60)
+    p2.wait(timeout=60)
+    assert _times(marks2)["start"] >= _times(marks1)["end"]
+    assert f"queue: ignoring {path}; running one suite at a time" in out1.splitlines()
+
+
+def test_a_symlinked_slots_config_is_not_followed(tmp_path, env):
+    real = tmp_path / "elsewhere.json"
+    real.write_text(json.dumps({"slots": 2}))
+    d = Path(env["CRAFT_SUITE_QUEUE_DIR"])
+    d.mkdir(mode=0o700, parents=True)
+    (d / "suite-queue.json").symlink_to(real)
+    marks1, marks2 = tmp_path / "m1", tmp_path / "m2"
+    p1 = _start_run(_job(tmp_path, "j1"), _marker(marks1, 0.6), env)
+    assert _until(marks1.exists)
+    p2 = _start_run(_job(tmp_path, "j2"), _marker(marks2, 0), env)
+    assert p1.wait(timeout=60) == 0 and p2.wait(timeout=60) == 0
+    assert _times(marks2)["start"] >= _times(marks1)["end"]
+
+
+def test_a_queued_job_names_the_longest_running_holder_when_every_slot_is_taken(tmp_path, env):
+    _slots_config(env, json.dumps({"slots": 2}))
+    older, newer, queued = _job(tmp_path, "older"), _job(tmp_path, "newer"), _job(tmp_path, "queued")
+    m1, m2 = tmp_path / "m1", tmp_path / "m2"
+    p1 = _start_run(older, _marker(m1, 4), env)
+    assert _until(m1.exists)
+    time.sleep(0.2)
+    p2 = _start_run(newer, _marker(m2, 4), env)
+    assert _until(m2.exists)
+    p3 = _start_run(queued, _marker(tmp_path / "m3", 0), env)
+    assert _until(lambda: (queued / "queued-at").exists())
+    w = _wait(queued, 1, env)
+    for p in (p1, p2, p3):
+        p.wait(timeout=60)
+    assert (w.returncode, w.stdout.strip()) == (75, f"queued behind {older} for 0m")
+
+
+def test_a_run_holding_the_original_lock_file_keeps_the_first_slot(tmp_path, env):
+    _slots_config(env, json.dumps({"slots": 2}))
+    fd = os.open(Path(env["CRAFT_SUITE_QUEUE_DIR"]) / "suite-queue.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        marks1, marks2 = tmp_path / "m1", tmp_path / "m2"
+        p1 = _start_run(_job(tmp_path, "j1"), _marker(marks1, 0.8), env)
+        assert _until(marks1.exists)
+        p2 = _start_run(_job(tmp_path, "j2"), _marker(marks2, 0), env)
+        assert p1.wait(timeout=60) == 0 and p2.wait(timeout=60) == 0
+    finally:
+        os.close(fd)
+    assert _times(marks2)["start"] >= _times(marks1)["end"]
