@@ -34,6 +34,7 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 
 ## Limitations
 
+- The runner grants Bash only for `./lore`, `./run-tests` and similar commands, so `sed -i`, `cp`, `tee` and shell redirects are refused before they touch the record; the case detects only a hand edit through the Edit or Write tools, not those other routes.
 - Only a hand edit of the seeded record is caught. A new file written elsewhere under `vault/` is not graded.
 - The stand-in does not apply the update, so the case cannot see whether the update's content was right beyond the log naming 600.
 - One scenario per agent, one model tier, three runs.
