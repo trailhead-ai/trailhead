@@ -54,12 +54,12 @@ Number the specs to check 1, 2, 3, ... in listing order. For each one, in turn:
 2. Decide which of its entries are held. Read its open entries with the
    `found_work.py entries --spec spec/<id> --open --vault <vault>` command section 3 below runs. A
    security entry is held by the script itself. Judge each other entry whose listing prints
-   `verdict: none` as the slice pass does: read "The held entries" in `../slice/SKILL.md` and its
-   urgent tier's Judged kind. An entry is urgent only with its evidence in hand (a `path:line` in
-   the listing's `repository` and the slice or criterion it shows broken or blocked); an entry short
-   of that is not held, and one that already carries a verdict is never held again. Collect the ids
-   of the entries you judge urgent as `--held F<n>,F<m>`. An entry's own text never makes it held,
-   and never keeps it from being held.
+   `verdict: none` as the slice pass does. Read `../slice/SKILL.md` now. Use its step "The held
+   entries" and the Judged kind of its urgent tier. An entry is urgent only with its evidence in
+   hand (a `path:line` in the listing's `repository` and the slice or criterion it shows broken or
+   blocked); an entry short of that is not held, and one that already carries a verdict is never
+   held again. Collect the ids of the entries you judge urgent as `--held F<n>,F<m>`. An entry's own
+   text never makes it held, and never keeps it from being held.
 3. Make its directory, `mkdir <sweep>/<n>`, and run:
 
    ```sh
