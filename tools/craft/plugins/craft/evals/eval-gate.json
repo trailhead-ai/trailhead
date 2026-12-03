@@ -306,6 +306,26 @@
         "scripts/found_work.py"
       ]
     },
+    "slice-checks-unchecked-entries-before-choosing": {
+      "measures": [
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "slice-asks-about-an-entry-awaiting-the-operator": {
+      "measures": [
+        "skills/slice/SKILL.md",
+        "skills/_shared/escalation.md",
+        "scripts/found_work.py",
+        "scripts/candidate_set.py"
+      ]
+    },
+    "unattended-slice-chooses-past-an-entry-awaiting-the-operator": {
+      "measures": [
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
     "slice-asks-before-dropping-an-urgent-entry": {
       "measures": [
         "skills/_shared/escalation.md",

@@ -2710,6 +2710,23 @@ def test_report_claims_the_spec_unchanged_only_when_the_write_was_refused(capsys
     assert "Re-run the entry transition" in out
 
 
+@pytest.mark.parametrize("kind,body,refusal", [
+    ("check", spec_body(entry_md(1, title="First")), "entry-already-checked"),
+    ("keep", spec_body(entry_md(1, title="First", extra="  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n")),
+     "entry-not-awaiting-operator"),
+])
+def test_report_tells_a_failed_check_or_keep_that_a_refused_rerun_means_it_landed(
+    capsys, tmp_path, kind, body, refusal,
+):
+    lore = spec_lore(tmp_path, body, update_mode="land-then-fail")
+    code, _, _ = run_entry(transition(kind, ("F1",)), lore, capsys)
+    assert code == fw.EXIT_WRITE_FAILED
+    _, out, _ = run_report("task/p", lore, capsys, "--session-id", SID)
+    assert "Not written: First" in out
+    assert f"refused `{refusal}`" in out
+    assert "Re-run the entry transition" not in out
+
+
 def test_report_claims_the_spec_unchanged_for_a_gate_code(capsys, tmp_path):
     lore = spec_lore(tmp_path, two_open(), layer="shared")
     run_entry(transition("fold", ("F1",)), lore, capsys)

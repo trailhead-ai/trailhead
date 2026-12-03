@@ -288,6 +288,10 @@ security prefix (`reserved-security-prefix`), and a security row's reason is the
 `keep` reads `{"transition": "keep", "parent", "spec", "entries", "reason", "operator_answer"}` and appends
 `verdict: kept by operator` to each open entry awaiting the operator (else `entry-not-awaiting-operator`); without the
 operator's reply it is refused `keep-needs-operator`.
+A `check` or `keep` that exits 2 `capture-failed` or 3 may still have written: its `retry:` command does not converge,
+because a re-run is refused `entry-already-checked` (`check`) or `entry-not-awaiting-operator` (`keep`) once the
+verdict lines landed. That refusal means the write landed; the caller reads the spec back and goes on, and never loops on
+the `retry:` line. The report's failure guide for these two moves says so.
 A wrong `done by` is terminal: the gate refuses any change to it, and only `lore record amend` corrects it.
 `report --session` names the session in the no-decisions line ("The build made no decisions about found work.",
 likewise "The slice ..." and "The plan ..."); the default is `build`.
@@ -1396,6 +1400,11 @@ _ENTRY_RETRY = (
 _ENTRY_WRITE_REFUSED = GATE_CODES | {"gate-refused", "stale-base"}
 _ENTRY_FAILURE_REFUSED = ("the spec was not changed.", _ENTRY_RETRY)
 _ENTRY_FAILURE_MAYBE_LANDED = ("the spec may have changed.", _ENTRY_RETRY)
+_VERDICT_MOVE_RERUN_REFUSAL = {
+    "entry-checked": "entry-already-checked",
+    "entry-checker-dropped": "entry-already-checked",
+    "entry-kept": "entry-not-awaiting-operator",
+}
 _FAILURE_DEFAULT = (
     "the write did not land.",
     "Flush will file it as a task. If you retry the decision and it writes, discard that task candidate.",
@@ -1531,6 +1540,11 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
             if e.kind in ENTRY_KINDS:
                 refused = e.result_code in _ENTRY_WRITE_REFUSED
                 what, todo = _ENTRY_FAILURE_REFUSED if refused else _ENTRY_FAILURE_MAYBE_LANDED
+                if not refused and e.kind in _VERDICT_MOVE_RERUN_REFUSAL:
+                    todo = (
+                        f"Re-running its retry command is refused `{_VERDICT_MOVE_RERUN_REFUSAL[e.kind]}` once the"
+                        " write has landed: read the spec back, and when the entry carries the verdict, go on."
+                    )
             else:
                 what, todo = guide
             operator.append(f"Not written: {e.title} ({e.kind}): {what} {todo}")
