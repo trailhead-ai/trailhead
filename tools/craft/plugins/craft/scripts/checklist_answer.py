@@ -24,7 +24,8 @@ Order, which is the invariant:
        shown, never a fresh read's.
     3. The entry is found by (criterion, building slice): `entry-not-found`; a set-aside
        entry is `answer-not-pending-check`; a latest status other than `waiting` is
-       `entry-not-waiting`.
+       `entry-not-waiting`. The entry's class is resolved with `check_class.class_of`; an
+       unclassified check is refused as `answer-needs-a-class` before the words are read.
     4. The words are cleaned: flattened to one line, control and format characters removed,
        refused rather than redacted when over `MAX_WORDS_CHARS` (`words-too-long`) or
        credential-shaped (`credential-shaped-words`; a tripwire, not a guarantee). Empty
@@ -72,12 +73,14 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import checklist_gather  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import markdown_section  # noqa: E402
 import spec_write as sw  # noqa: E402
 import waiting  # noqa: E402
 import waiting_gate  # noqa: E402
 import words_file  # noqa: E402
+from check_class import UNCLASSIFIED, class_of  # noqa: E402
 from covers_gate import DuplicateHeadingError  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
@@ -95,6 +98,7 @@ EXIT_1_CODES = (
     "stale",
     "close-refused",
     "entry-not-found",
+    "answer-needs-a-class",
     "words-required",
     "words-too-long",
     "credential-shaped-words",
@@ -304,6 +308,12 @@ def _answer(args, runner) -> int:
     if revision != args.base:
         raise Refusal(f"{spec_id} changed after it was read", "stale", 1)
     entry = _find_entry(body, args.criterion, slice_)
+    if class_of(entry, checklist_gather.criterion_text_of(body, args.criterion)).kind == UNCLASSIFIED:
+        raise Refusal(
+            f"{args.criterion} has no class: give it one before it is answered passed or failed",
+            "answer-needs-a-class",
+            1,
+        )
     words = _clean_words(words_file.read_text(args.words_file, "--words-file"), args.answer)
     today = waiting_gate._today()
     proposed = _append_history(body, entry, f"  - {today.isoformat()} {args.answer}: {words}")

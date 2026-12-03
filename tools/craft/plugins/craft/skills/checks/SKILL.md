@@ -166,6 +166,8 @@ what the operator typed shown as a prefill:
 - `answer-not-pending-check` and `unknown-kind`: that entry is not a pending check, so it cannot be
   answered here.
 - `close-refused`: the criterion is already closed.
+- `answer-needs-a-class`: the check needs a class (a stopgap or human-only) before it can be
+  answered passed or failed.
 - `shared-vault`: the spec is in a shared vault the check list cannot answer yet.
 - `unsafe-name` and `bad-building-slice`: a name in the entry is not a safe value.
 - `spec-unreadable`: the spec could not be read, because lore is missing or did not answer.

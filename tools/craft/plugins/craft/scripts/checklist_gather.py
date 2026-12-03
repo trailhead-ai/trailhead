@@ -278,6 +278,19 @@ def _criterion_texts(body: str) -> dict[str, str]:
     return texts
 
 
+def flat_criterion_text(text: str | None) -> str:
+    """A criterion's text on one line, trailers and qualifiers kept: the form `class_of` reads."""
+    return " ".join((text or "").split())
+
+
+def criterion_text_of(body: str, criterion: str) -> str:
+    """The flattened text of `criterion` in the spec `body`, or "" when the spec has no such criterion."""
+    try:
+        return flat_criterion_text(_criterion_texts(body).get(criterion))
+    except DuplicateHeadingError:
+        return ""
+
+
 def _words(text: str | None) -> str | None:
     """A criterion's words as the check list shows them: one line, without its id prefix or its
     `Verified by` trailer."""
@@ -334,7 +347,7 @@ def _process_spec(doc: dict | None, vault: str, name: str, unreadable: set, rows
         return
     for entry in waiting:
         text = texts.get(entry.criterion_id)
-        rows.append(Row(vault, name, entry, _words(text), revision, shared, " ".join((text or "").split())))
+        rows.append(Row(vault, name, entry, _words(text), revision, shared, flat_criterion_text(text)))
 
 
 class Row(NamedTuple):

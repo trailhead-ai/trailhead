@@ -42,6 +42,7 @@ Prose.
   - check: the banner shows 3
   - how: open the app
   - changed behaviour: no
+  - class: stopgap — default/task/the-gap
   - 2026-11-08 waiting: set by slice
 """
 
