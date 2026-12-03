@@ -819,6 +819,10 @@ HUB_PROFILE = LaunchProfile(
 )
 
 
+# A hub that holds a merge identity reaches the forge, and nothing else beyond its broker.
+HUB_MERGE_PROFILE = replace(HUB_PROFILE, network_allowed_hosts=GITHUB_HOSTS)
+
+
 RITUAL_PROFILE = LaunchProfile(
     writable_roles=(ROLE_WORKSPACE, ROLE_LORE_STATE, ROLE_CACHE),
     git_guarded_roles=(ROLE_LORE_STATE,),

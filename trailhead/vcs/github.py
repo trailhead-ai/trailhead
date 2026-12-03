@@ -2096,6 +2096,53 @@ class ForgeReadError(Exception):
 
 
 _RULESET_PAGE_SIZE = 100
+_STATUS_PROBE_SHA = "0" * 40
+
+
+def merge_identity_refusal(repo_path: str, *, runner: rp.Runner) -> tuple[str, str] | None:
+    """Why the identity `runner` authenticates as may not merge for *repo_path*'s repository, or None.
+
+    Returns `(owner/repo, reason)`. The identity must read the repository and must hold neither admin nor
+    maintain on it; push is required to merge and is never refused. A status write to a commit that does not
+    exist answers 422 for an identity that can write statuses and 403 or 404 for one that cannot, so 422 (or
+    a write that succeeds) refuses, and any answer the probe cannot read refuses too.
+    """
+    repo = _forge_repo(repo_path, runner)
+    try:
+        read = rp.run(["gh", "api", f"repos/{repo}"], cwd=repo_path, runner=runner)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return repo, f"could not tell whether it can read the repository: {exc}"
+    if read.returncode != 0:
+        return repo, "it cannot read the repository, so its role could not be read"
+    try:
+        permissions = json.loads(read.stdout)["permissions"]
+        admin, maintain, pull = permissions["admin"], permissions["maintain"], permissions["pull"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return repo, "could not tell its role: the forge answered no permissions"
+    if admin:
+        return repo, "it holds the admin role on the repository"
+    if maintain:
+        return repo, "it holds the maintain role on the repository"
+    if not pull:
+        return repo, "it cannot read the repository, so its role could not be read"
+    try:
+        probe = rp.run(
+            [
+                "gh", "api", "--method", "POST", f"repos/{repo}/statuses/{_STATUS_PROBE_SHA}",
+                "-f", "state=success", "-f", "context=trailhead-merge-identity-probe",
+            ],
+            cwd=repo_path,
+            runner=runner,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return repo, f"could not tell its status rights: {exc}"
+    answer = probe.stderr or ""
+    if probe.returncode == 0 or "HTTP 422" in answer:
+        return repo, "it can write a commit status"
+    if "HTTP 403" in answer or "HTTP 404" in answer:
+        return None
+    return repo, "could not tell its status rights: the forge's answer to a status write was unexpected"
+
 _CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 
 

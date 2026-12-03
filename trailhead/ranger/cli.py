@@ -9,7 +9,15 @@ import sys
 
 from trailhead.launch_profile import LaunchProfileError, hub_config_path, validate_account
 from trailhead.paths import PathResolutionError
-from trailhead.ranger.forge_identity import ForgeIdentityError, write_forge_identity
+from trailhead.ranger.forge_identity import (
+    PURPOSE_BUILD,
+    PURPOSE_MERGE,
+    PURPOSES,
+    ForgeIdentity,
+    ForgeIdentityError,
+    identity_runner,
+    write_forge_identity,
+)
 from trailhead.ranger.config import (
     DEFAULT_LAUNCH_ACCOUNT,
     HubConfig,
@@ -22,6 +30,8 @@ from trailhead.ranger.config import (
 )
 from trailhead.ranger import outpost_client
 from trailhead.ranger.outpost_client import OutpostRefusal
+from trailhead.vcs import runner as rp
+from trailhead.vcs.github import ForgeReadError, merge_identity_refusal
 
 
 class _Parser(argparse.ArgumentParser):
@@ -47,15 +57,52 @@ def _build_parser() -> argparse.ArgumentParser:
     identity_sub = identity.add_subparsers(dest="identity_command", required=True, parser_class=_Parser)
     identity_set = identity_sub.add_parser("set", help="Store the bot's login and its token (read from stdin).")
     identity_set.add_argument("--account", required=True, help="Account short name.")
-    identity_set.add_argument("--login", required=True, help="The bot identity's forge login.")
+    identity_set.add_argument("--login", required=True, help="The identity's forge login.")
+    identity_set.add_argument(
+        "--purpose", choices=PURPOSES, default=PURPOSE_BUILD, help="Which slot to store: the build bot or the hub's merge identity."
+    )
+    identity_set.add_argument("--operator-login", help="The operator's own forge login (merge purpose only; required there).")
+    identity_set.add_argument(
+        "--repo", action="append", default=[], metavar="PATH",
+        help="A driven repository checkout the merge identity is probed against; repeatable (merge purpose only).",
+    )
     return parser
 
 
-def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin) -> int:
+def _probe_merge_identity(args: argparse.Namespace, token: str, env: dict[str, str], runner) -> None:
+    """Refuse, before anything is stored, a merge identity that is over-privileged on any driven repository."""
+    identity = ForgeIdentity(login=args.login, token=token)
+    refusals = []
+    with identity_runner(identity, env=env, runner=runner) as run_as_merger:
+        for repo in args.repo:
+            try:
+                refusal = merge_identity_refusal(repo, runner=run_as_merger)
+            except ForgeReadError as exc:
+                refusal = (repo, f"could not tell its role: {exc}")
+            if refusal is not None:
+                refusals.append(refusal)
+    if refusals:
+        raise ForgeIdentityError(
+            "refusing the merge identity: " + "; ".join(f"{repo}: {reason}" for repo, reason in refusals)
+        )
+
+
+def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin, runner) -> int:
     validate_account(args.account)
     token = stdin.read().strip()
-    write_forge_identity(args.account, args.login, token, env=env)
-    print(f"stored the forge identity {args.login!r} for account {args.account!r}")
+    if args.purpose == PURPOSE_MERGE:
+        if not args.operator_login:
+            raise ForgeIdentityError("a merge identity needs --operator-login, the operator's own forge login")
+        if not args.repo:
+            raise ForgeIdentityError("a merge identity is probed before it is stored; name each driven repository with --repo")
+        if token:
+            _probe_merge_identity(args, token, env, runner)
+    elif args.operator_login or args.repo:
+        raise ForgeIdentityError("--operator-login and --repo belong to --purpose merge")
+    write_forge_identity(
+        args.account, args.login, token, env=env, purpose=args.purpose, operator_login=args.operator_login
+    )
+    print(f"stored the {args.purpose} forge identity {args.login!r} for account {args.account!r}")
     return 0
 
 
@@ -129,6 +176,7 @@ def main(
     request_timeout: float = outpost_client.START_TIMEOUT_SECONDS,
     exec_fn=_exec,
     stdin=None,
+    runner: rp.Runner | None = None,
 ) -> int:
     try:
         args = _build_parser().parse_args(argv)
@@ -139,7 +187,9 @@ def main(
         if args.command == "setup":
             return _setup(args, environ)
         if args.command == "forge-identity":
-            return _forge_identity_set(args, environ, stdin if stdin is not None else sys.stdin)
+            return _forge_identity_set(
+                args, environ, stdin if stdin is not None else sys.stdin, runner
+            )
         if args.command == "start":
             return _start(args, environ, port=port, request_timeout=request_timeout, exec_fn=exec_fn)
     except (OutpostRefusal, ForgeIdentityError, HubConfigError, LaunchProfileError, PathResolutionError) as exc:

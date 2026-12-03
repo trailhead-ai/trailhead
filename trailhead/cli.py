@@ -37,6 +37,7 @@ from trailhead.launch_profile import (
     BUILD_PROFILE,
     BUILD_ROLE,
     DRIVE_GROUPS_OUTPUT_KEYS,
+    HUB_MERGE_PROFILE,
     HUB_PROFILE,
     RITUAL_PROFILE,
     RITUAL_ROLE,
@@ -64,6 +65,10 @@ from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, HubConfig, HubConfig
 from trailhead.ranger.drive_groups import DriveGroupsError, drive_groups
 from trailhead.ranger.forge_identity import (
     AMBIENT_GH_TOKEN_VARS,
+    ForgeIdentityAbsent,
+    PURPOSE_MERGE,
+    read_merge_identity,
+    set_command,
     GH_HOSTS_FILE,
     ForgeIdentityError,
     bot_runner,
@@ -317,6 +322,17 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     session_dir = broker_mcp_config_path(args.session, env=env).parent if ritual else None
     config = read_hub_config(args.account, env=env)
     identity = read_forge_identity(args.account, env=env) if args.role == BUILD_ROLE else None
+    forge_dir = None
+    if args.role == "hub" and launch is not None:
+        try:
+            identity = read_merge_identity(args.account, env=env)
+            forge_dir = broker_mcp_config_path(args.broker_session, env=env).parent / "forge"
+        except ForgeIdentityAbsent:
+            print(
+                "trailhead: the hub starts with no forge access: no merge identity is stored for account "
+                f"{args.account!r}; run {set_command(args.account, PURPOSE_MERGE)}",
+                file=sys.stderr,
+            )
     if ritual:
         profile = resolve_profile(
             RITUAL_PROFILE if args.role == RITUAL_ROLE else BUILD_PROFILE,
@@ -324,7 +340,7 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         )
         directory = profile.paths[ROLE_WORKSPACE]
     else:
-        profile = resolve_profile(HUB_PROFILE, args.account, env=env)
+        profile = resolve_profile(HUB_MERGE_PROFILE if forge_dir else HUB_PROFILE, args.account, env=env)
         directory = hub_home(args.account, env=env)
     prompt = None
     if args.prompt_file:
@@ -346,6 +362,7 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         env=env,
         broker=launch,
         session_dir=session_dir,
+        forge_config_dir=forge_dir,
     )
     if start is None:
         print(
@@ -361,9 +378,10 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     }
     files = [{"path": f.path, "content": f.content, "mode": f.mode} for f in start.files]
     if identity is not None:
-        output["env_set"] = {**start.env_set, **session_forge_env(session_dir)}
+        config_dir = forge_dir if forge_dir is not None else session_dir
+        output["env_set"] = {**start.env_set, **session_forge_env(config_dir)}
         output["env_unset"] = [*start.env_unset, *AMBIENT_GH_TOKEN_VARS]
-        files.append({"path": str(session_dir / GH_HOSTS_FILE), "content": gh_hosts_yml(identity), "mode": "0600"})
+        files.append({"path": str(config_dir / GH_HOSTS_FILE), "content": gh_hosts_yml(identity), "mode": "0600"})
     if ritual:
         output["files"] = files
         output["setup_sandbox"] = start.setup_sandbox

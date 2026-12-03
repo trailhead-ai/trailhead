@@ -4555,3 +4555,87 @@ def test_an_allow_read_disjoint_from_every_profile_read_denial_launches(tmp_path
     elsewhere.mkdir()
     _write_user_settings(env, _with_allow_read(_user_allowing_hub(env), [str(elsewhere)]))
     assert _settings_of(_start(env))["sandbox"]["filesystem"]["denyRead"]
+
+
+# -- the hub's merge identity ----------------------------------------------------
+
+MERGE_BOT_TOKEN = "github_pat_11MERGE_hubsecret789"
+
+
+def _hub_with_merge(tmp_path, *, merge=True, bot=False):
+    env = _fence(tmp_path)
+    _configure_hub(env)
+    _write_user_settings(env, _user_allowing_hub(env))
+    if merge:
+        write_forge_identity(
+            "a", "acme-merger", MERGE_BOT_TOKEN, env=env, purpose="merge", operator_login="tom-duffield"
+        )
+    if bot:
+        write_forge_identity("a", "tduffield-bot", BOT_TOKEN, env=env)
+    return env
+
+
+def _hub_launch(monkeypatch, capsys, env):
+    assert _run_cli(monkeypatch, env, [*_HUB_ARGV, "--headless"]) == 0
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    named = out["argv"][out["argv"].index("--settings") + 1]
+    (settings_file,) = [f for f in out["files"] if f["path"] == named]
+    return out, json.loads(settings_file["content"]), captured.err
+
+
+def test_a_hub_launch_hands_gh_the_merge_login_through_its_own_config_directory_and_reaches_only_the_github_hosts(
+    tmp_path, monkeypatch, capsys
+):
+    env = _hub_with_merge(tmp_path, bot=True)
+    out, settings, _ = _hub_launch(monkeypatch, capsys, env)
+    forge_dir = Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1" / "forge"
+    assert out["env_set"]["GH_CONFIG_DIR"] == str(forge_dir)
+    assert {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} <= set(out["env_unset"])
+    (hosts,) = [f for f in out["files"] if f["path"] == str(forge_dir / "hosts.yml")]
+    assert hosts["mode"] == "0600"
+    assert 'user: "acme-merger"' in hosts["content"] and f'oauth_token: "{MERGE_BOT_TOKEN}"' in hosts["content"]
+    assert BOT_TOKEN not in json.dumps(out)
+    assert MERGE_BOT_TOKEN not in json.dumps({k: out[k] for k in ("argv", "env_set", "env_unset")})
+    assert settings["sandbox"]["network"]["allowedDomains"] == list(GITHUB_HOSTS)
+    assert settings["sandbox"]["filesystem"]["allowRead"] == [str(forge_dir)]
+
+
+def test_a_hub_launch_with_a_merge_identity_changes_only_the_network_and_the_forge_read_from_one_without(
+    tmp_path, monkeypatch, capsys
+):
+    env = _hub_with_merge(tmp_path, merge=False)
+    without = _hub_launch(monkeypatch, capsys, env)[1]
+    write_forge_identity("a", "acme-merger", MERGE_BOT_TOKEN, env=env, purpose="merge", operator_login="tom-duffield")
+    with_merge = _hub_launch(monkeypatch, capsys, env)[1]
+    fs_with, fs_without = with_merge["sandbox"]["filesystem"], without["sandbox"]["filesystem"]
+    assert fs_with.pop("allowRead")
+    assert fs_with == fs_without
+    assert with_merge["permissions"] == without["permissions"]
+    assert with_merge["sandbox"]["network"]["allowedDomains"] == list(GITHUB_HOSTS)
+    assert "allowedDomains" not in without["sandbox"].get("network", {})
+
+
+def test_a_hub_launch_with_no_merge_identity_still_launches_with_no_network_no_gh_file_and_names_the_command(
+    tmp_path, monkeypatch, capsys
+):
+    env = _hub_with_merge(tmp_path, merge=False, bot=True)
+    out, settings, err = _hub_launch(monkeypatch, capsys, env)
+    assert "network" not in settings["sandbox"] or "allowedDomains" not in settings["sandbox"]["network"]
+    assert "allowRead" not in settings["sandbox"]["filesystem"]
+    assert "GH_CONFIG_DIR" not in out["env_set"]
+    assert not any(f["path"].endswith("hosts.yml") for f in out["files"])
+    assert "ranger forge-identity set --purpose merge --account a" in err
+
+
+def test_a_build_launch_never_carries_the_merge_identity_and_a_ritual_launch_carries_no_forge_file(
+    tmp_path, monkeypatch, capsys, hermetic_git_env
+):
+    env, ws, _ = _build_ready(tmp_path, hermetic_git_env)
+    write_forge_identity("a", "acme-merger", MERGE_BOT_TOKEN, env=env, purpose="merge", operator_login="tom-duffield")
+    assert _build_cli(monkeypatch, env, ws, "--headless") == 0
+    build = capsys.readouterr().out
+    assert BOT_TOKEN in build and MERGE_BOT_TOKEN not in build and "acme-merger" not in build
+    assert _ritual_cli(monkeypatch, env, ws, "--headless") == 0
+    ritual = capsys.readouterr().out
+    assert MERGE_BOT_TOKEN not in ritual and "hosts.yml" not in ritual

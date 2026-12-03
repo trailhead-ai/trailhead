@@ -29,6 +29,11 @@ from trailhead.vcs import runner as rp
 
 FORGE_IDENTITY_DIR = "forge-identity"
 IDENTITY_FILE = "identity.json"
+MERGE_IDENTITY_FILE = "merge-identity.json"
+PURPOSE_BUILD = "build"
+PURPOSE_MERGE = "merge"
+PURPOSES = (PURPOSE_BUILD, PURPOSE_MERGE)
+_PURPOSE_FILES = {PURPOSE_BUILD: IDENTITY_FILE, PURPOSE_MERGE: MERGE_IDENTITY_FILE}
 GH_HOST = "github.com"
 GH_HOSTS_FILE = "hosts.yml"
 MAX_IDENTITY_BYTES = 16 * 1024
@@ -42,13 +47,44 @@ class ForgeIdentityError(Exception):
     """The identity is absent, malformed, or cannot be stored; the message names the fix."""
 
 
+class ForgeIdentityAbsent(ForgeIdentityError):
+    """No identity is stored in the slot asked for."""
+
+
 @dataclass(frozen=True)
 class ForgeIdentity:
+    """A forge login and token; construction refuses a value a gh config file could not hold safely."""
+
     login: str
     token: str = field(repr=False)
 
+    def __post_init__(self) -> None:
+        if not _LOGIN_RE.fullmatch(self.login):
+            raise ForgeIdentityError(f"login {self.login!r} is not a forge login (letters, digits and hyphens)")
+        if not _TOKEN_RE.fullmatch(self.token):
+            raise ForgeIdentityError("the token has characters a forge token never holds; paste only the token")
 
-def set_command(account: str) -> str:
+
+@dataclass(frozen=True)
+class MergeIdentity(ForgeIdentity):
+    """The identity the hub merges as, with the operator's own forge login.
+
+    The operator login is how merge-check tells the operator's text from everyone else's.
+    """
+
+    operator_login: str = ""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not _LOGIN_RE.fullmatch(self.operator_login):
+            raise ForgeIdentityError(
+                f"operator login {self.operator_login!r} is not a forge login (letters, digits and hyphens)"
+            )
+
+
+def set_command(account: str, purpose: str = PURPOSE_BUILD) -> str:
+    if purpose == PURPOSE_MERGE:
+        return f"ranger forge-identity set --purpose merge --account {account} --login <merger> --operator-login <you> --repo <checkout>"
     return f"ranger forge-identity set --account {account} --login <bot>"
 
 
@@ -60,9 +96,13 @@ def identity_dir(
 
 
 def identity_path(
-    account: str, *, env: dict[str, str] | None = None, platform: str | None = None
+    account: str,
+    *,
+    env: dict[str, str] | None = None,
+    platform: str | None = None,
+    purpose: str = PURPOSE_BUILD,
 ) -> Path:
-    return identity_dir(account, env=env, platform=platform) / IDENTITY_FILE
+    return identity_dir(account, env=env, platform=platform) / _PURPOSE_FILES[purpose]
 
 
 def _private_dir(path: Path) -> None:
@@ -84,25 +124,37 @@ def write_forge_identity(
     *,
     env: dict[str, str] | None = None,
     platform: str | None = None,
+    purpose: str = PURPOSE_BUILD,
+    operator_login: str | None = None,
 ) -> Path:
-    """Store *login* and *token* for *account*, replacing any earlier identity."""
+    """Store *login* and *token* in *account*'s *purpose* slot, replacing any earlier identity there.
+
+    The merge slot also stores *operator_login*; the build slot stores none.
+    """
     if not _LOGIN_RE.fullmatch(login):
         raise ForgeIdentityError(f"login {login!r} is not a forge login (letters, digits and hyphens)")
     if not token.strip():
         raise ForgeIdentityError(
-            f"no token on stdin; pipe it in: printf %s \"$TOKEN\" | {set_command(account).replace('<bot>', login)}"
+            f"no token on stdin; pipe it in: printf %s \"$TOKEN\" | {set_command(account, purpose).replace('<bot>', login)}"
         )
-    if not _TOKEN_RE.fullmatch(token):
-        raise ForgeIdentityError("the token has characters a forge token never holds; paste only the token")
+    record = {"login": login, "token": token}
+    if purpose == PURPOSE_MERGE:
+        if not operator_login:
+            raise ForgeIdentityError("a merge identity needs --operator-login, the operator's own forge login")
+        MergeIdentity(login=login, token=token, operator_login=operator_login)
+        record["operator_login"] = operator_login
+    else:
+        ForgeIdentity(login=login, token=token)
     directory = identity_dir(account, env=env, platform=platform)
     _private_dir(directory)
-    final = directory / IDENTITY_FILE
-    tmp = directory / f".{IDENTITY_FILE}.tmp"
+    name = _PURPOSE_FILES[purpose]
+    final = directory / name
+    tmp = directory / f".{name}.tmp"
     try:
         tmp.unlink(missing_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as handle:
-            handle.write(json.dumps({"login": login, "token": token}) + "\n")
+            handle.write(json.dumps(record) + "\n")
         os.replace(tmp, final)
     except OSError as exc:
         tmp.unlink(missing_ok=True)
@@ -110,13 +162,13 @@ def write_forge_identity(
     return final
 
 
-def _read_private(path: Path, account: str) -> str:
+def _read_private(path: Path, account: str, purpose: str = PURPOSE_BUILD) -> str:
     """The identity file's text, read only when it is a private regular file in a private directory.
 
     Nothing is followed: the directory and the file are lstat'ed first, and the open refuses a
     symlink and never blocks on a FIFO.
     """
-    remedy = f"run {set_command(account)} with the token on stdin, or chmod the directory 700 and the file 600"
+    remedy = f"run {set_command(account, purpose)} with the token on stdin, or chmod the directory 700 and the file 600"
     directory = path.parent
     for node, kind, mode in ((directory, "directory", 0o700), (path, "file", 0o600)):
         info = node.lstat()
@@ -138,16 +190,14 @@ def _read_private(path: Path, account: str) -> str:
     return data.decode("utf-8", "replace")
 
 
-def read_forge_identity(
-    account: str, *, env: dict[str, str] | None = None, platform: str | None = None
-) -> ForgeIdentity:
-    """The stored identity for *account*; the plain reader the CLI and the build role share."""
-    path = identity_path(account, env=env, platform=platform)
+def _read_slot(account: str, purpose: str, env, platform) -> dict:
+    path = identity_path(account, env=env, platform=platform, purpose=purpose)
+    command = set_command(account, purpose)
     try:
-        text = _read_private(path, account)
+        text = _read_private(path, account, purpose)
     except FileNotFoundError:
-        raise ForgeIdentityError(
-            f"no forge identity is stored for account {account!r}; run {set_command(account)} "
+        raise ForgeIdentityAbsent(
+            f"no {purpose} forge identity is stored for account {account!r}; run {command} "
             "with the token on stdin"
         )
     except OSError as exc:
@@ -162,15 +212,43 @@ def read_forge_identity(
         or not isinstance(data.get("token"), str)
         or not data["token"]
     ):
+        raise ForgeIdentityError(f"{path}: malformed forge identity; run {command} again with the token on stdin")
+    return data
+
+
+def read_forge_identity(
+    account: str, *, env: dict[str, str] | None = None, platform: str | None = None
+) -> ForgeIdentity:
+    """The stored build identity for *account*; the plain reader the CLI and the build role share."""
+    data = _read_slot(account, PURPOSE_BUILD, env, platform)
+    try:
+        return ForgeIdentity(login=data["login"], token=data["token"])
+    except ForgeIdentityError:
         raise ForgeIdentityError(
-            f"{path}: malformed forge identity; run {set_command(account)} again with the token on stdin"
-        )
-    if not _LOGIN_RE.fullmatch(data["login"]) or not _TOKEN_RE.fullmatch(data["token"]):
+            f"{identity_path(account, env=env, platform=platform)}: the stored identity holds a login or token "
+            f"a forge would not issue; run {set_command(account)} again with the token on stdin"
+        ) from None
+
+
+def read_merge_identity(
+    account: str, *, env: dict[str, str] | None = None, platform: str | None = None
+) -> MergeIdentity:
+    """The stored merge identity for *account*: its login, token and the operator's login.
+
+    Only the hub launch and merge-check read this slot; no other role's launch does.
+    """
+    data = _read_slot(account, PURPOSE_MERGE, env, platform)
+    operator = data.get("operator_login")
+    try:
+        if not isinstance(operator, str):
+            raise ForgeIdentityError("no operator login")
+        return MergeIdentity(login=data["login"], token=data["token"], operator_login=operator)
+    except ForgeIdentityError:
         raise ForgeIdentityError(
-            f"{path}: the stored identity holds a login or token a forge would not issue; "
-            f"run {set_command(account)} again with the token on stdin"
-        )
-    return ForgeIdentity(login=data["login"], token=data["token"])
+            f"{identity_path(account, env=env, platform=platform, purpose=PURPOSE_MERGE)}: the stored merge "
+            f"identity is incomplete or holds a value a forge would not issue; run "
+            f"{set_command(account, PURPOSE_MERGE)} again with the token on stdin"
+        ) from None
 
 
 def gh_hosts_yml(identity: ForgeIdentity) -> str:
@@ -212,18 +290,27 @@ def session_forge_env(config_dir: Path) -> dict[str, str]:
 
 
 @contextmanager
-def bot_runner(
-    account: str, *, env: dict[str, str], runner: rp.Runner | None = None
-) -> Iterator[tuple[rp.Runner, ForgeIdentity]]:
-    """A runner whose every call authenticates as *account*'s bot, through a private gh config."""
-    identity = read_forge_identity(account, env=env)
+def identity_runner(
+    identity: ForgeIdentity, *, env: dict[str, str], runner: rp.Runner | None = None
+) -> Iterator[rp.Runner]:
+    """A runner whose every call authenticates as *identity*, through a private gh config."""
     base = {k: v for k, v in env.items() if k not in AMBIENT_GH_TOKEN_VARS}
     inner = runner if runner is not None else rp._default_runner
     with tempfile.TemporaryDirectory(prefix="trailhead-gh-") as config_dir:
         write_gh_config(Path(config_dir), identity)
         run_env = {**base, "GH_CONFIG_DIR": config_dir, "GH_PROMPT_DISABLED": "1"}
 
-        def run_as_bot(cmd: list[str], **kwargs):
+        def run_as_identity(cmd: list[str], **kwargs):
             return inner(cmd, **{**kwargs, "env": run_env})
 
+        yield run_as_identity
+
+
+@contextmanager
+def bot_runner(
+    account: str, *, env: dict[str, str], runner: rp.Runner | None = None
+) -> Iterator[tuple[rp.Runner, ForgeIdentity]]:
+    """A runner whose every call authenticates as *account*'s bot, through a private gh config."""
+    identity = read_forge_identity(account, env=env)
+    with identity_runner(identity, env=env, runner=runner) as run_as_bot:
         yield run_as_bot, identity

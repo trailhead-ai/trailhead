@@ -2754,6 +2754,7 @@ class ClaudeCodeHarness(Harness):
         uid: int | None = None,
         broker: BrokerLaunch | None = None,
         session_dir: Path | None = None,
+        forge_config_dir: Path | None = None,
         platform: str | None = None,
     ) -> SessionStart:
         """Render *profile* into a confined, never-prompting ``claude`` launch.
@@ -2819,6 +2820,10 @@ class ClaudeCodeHarness(Harness):
 
         Every glob entry of the rendered ``denyWrite`` is followed by the paths it matches at launch, as
         literals (see :func:`_with_glob_matches`): the sandbox drops write globs on Linux.
+
+        A launch given *forge_config_dir* (the directory holding the gh config the caller places for the
+        session) adds just that directory to ``sandbox.filesystem.allowRead``, so gh can read it though
+        the rest of Outpost's state, the broker credentials included, stays denied.
 
         A profile with ``session_dir_readable`` adds the session directory to
         ``sandbox.filesystem.allowRead``, which re-allows it inside the read denial of Outpost's state
@@ -2983,6 +2988,8 @@ class ClaudeCodeHarness(Harness):
             if session_dir is None:
                 raise HarnessError("a profile that reads its session directory needs the session directory")
             settings["sandbox"]["filesystem"]["allowRead"] = [os.path.realpath(session_dir)]
+        if forge_config_dir is not None:
+            settings["sandbox"]["filesystem"].setdefault("allowRead", []).append(os.path.realpath(forge_config_dir))
         network: dict = {}
         if hosts:
             network["allowedDomains"] = list(hosts)
