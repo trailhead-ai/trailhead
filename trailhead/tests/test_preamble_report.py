@@ -263,6 +263,33 @@ def test_symlinked_transcript_is_not_followed(tmp_path):
     assert out["types"] == {}
 
 
+_LINE_CAP = 64 * 1024 * 1024
+
+
+def _run_with_first_line(root, name, first_line):
+    d = root / "proj" / "sess" / "subagents"
+    d.mkdir(parents=True)
+    (d / f"agent-{name}.jsonl").write_text(
+        first_line + "\n" + json.dumps(_asst("m1", _usage(read=10_000))) + "\n", encoding="utf-8"
+    )
+    (d / f"agent-{name}.meta.json").write_text('{"agentType": "builder"}', encoding="utf-8")
+    return _json(_run(root, "--json"))
+
+
+def test_a_line_over_the_cap_is_one_malformed_line_and_a_line_at_the_cap_is_read(tmp_path):
+    def prompt_line(size):
+        return json.dumps(_prompt(size))
+
+    at = _run_with_first_line(tmp_path / "a", "at", prompt_line(_LINE_CAP))
+    assert at["skipped"]["malformed-line"] == 0
+    assert at["types"]["builder"]["opening_parts"]["tokens"]["user_prompt"]["median"] == _LINE_CAP // 4
+    for extra in (1, 1000):
+        over = _run_with_first_line(tmp_path / f"over{extra}", "over", prompt_line(_LINE_CAP + extra))
+        assert over["skipped"]["malformed-line"] == 1
+        assert "user_prompt" not in over["types"]["builder"]["opening_parts"]["tokens"]
+        assert over["types"]["builder"]["runs"] == 1
+
+
 def _load_script():
     loader = importlib.machinery.SourceFileLoader("preamble_report_under_test", str(_SCRIPT))
     spec = importlib.util.spec_from_loader(loader.name, loader)

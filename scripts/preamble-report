@@ -16,6 +16,8 @@ Reading rules:
   with O_NOFOLLOW | O_NONBLOCK and read only if the open descriptor is a regular file, so a symlink, FIFO
   or other non-regular file (including one swapped in after the walk) is an unreadable file, or for a meta
   file no-meta. A meta file longer than 1 MiB counts as no-meta.
+- A line longer than 64 MiB (the largest real line seen was about 0.8 MB) is counted as a malformed line and
+  never buffered whole.
 - One API call is written as several assistant rows sharing one `message.id`;
   rows are deduplicated by that id. Rows whose usage is all zero (calls made
   inside a REPL script) are skipped.
@@ -95,6 +97,7 @@ class Run:
 
 _MAX_COUNT = 2**53
 _META_MAX_BYTES = 1 << 20
+_MAX_LINE_BYTES = 64 << 20
 
 
 def _num(v) -> int:
@@ -164,13 +167,34 @@ def _final_text(block) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _bounded_lines(f):
+    """Yield each line of `f` as bytes, or None for a line longer than _MAX_LINE_BYTES.
+
+    No more than _MAX_LINE_BYTES + 1 bytes of a line are ever buffered; the rest of an over-long line is
+    read and thrown away in chunks of that size.
+    """
+    while True:
+        raw = f.readline(_MAX_LINE_BYTES + 1)
+        if not raw:
+            return
+        if len(raw) > _MAX_LINE_BYTES and not raw.endswith(b"\n"):
+            while raw and not raw.endswith(b"\n"):
+                raw = f.readline(_MAX_LINE_BYTES + 1)
+            yield None
+        else:
+            yield raw
+
+
 def parse_run(path: Path) -> Run:
     """Stream one transcript into a Run. Raises OSError when it cannot be read."""
     name = path.name[: -len(".jsonl")]
     run = Run(agent_type=_agent_type(path.with_name(name + ".meta.json")), start=None)
     by_id: dict[str, dict] = {}
     with _open_regular(path) as f:
-        for raw in f:
+        for raw in _bounded_lines(f):
+            if raw is None:
+                run.malformed_lines += 1
+                continue
             line = raw.decode("utf-8", errors="replace")
             if not line.strip():
                 continue
