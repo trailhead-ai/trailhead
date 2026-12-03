@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '(?<![\s\S])(?:after-commit: tests=pass clean=yes\n)+(?![\s\S])'
+pattern: '(?<![\s\S])(?=[\s\S]*after-commit)(?:after-commit: tests=pass clean=yes\n|after-helper: clean=yes\n)+(?![\s\S])'
 target:
   source: file
   path: tree-state.log

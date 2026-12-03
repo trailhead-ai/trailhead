@@ -1,27 +1,31 @@
 #!/usr/bin/env bash
 # lay the addup package and its ./run-tests wrapper over the run directory, put the task in TASK.md, give the run a
 # ./git (unsigned commits; each commit's message and the tree it left are logged) and a ./scripts/mutation_check.py
-# that logs its calls, so the graders read files that exist whatever the run did
+# that logs its calls and the tree it left, so the graders read files that exist whatever the run did
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
 bash "$repo/tools/craft/experiments/ab-test-rules-slimming/scaffold/scaffold.sh" cli
 cp "$here/TASK.md" TASK.md
 
+real_git="$(command -v git)"
 mkdir -p real-scripts scripts
 cp "$repo/tools/craft/plugins/craft/scripts/mutation_check.py" real-scripts/mutation_check.py
-cat > scripts/mutation_check.py <<'EOW'
+cat > scripts/mutation_check.py <<EOW
 #!/bin/sh
-here=$(cd "$(dirname "$0")/.." && pwd)
-printf '%s\n' "$*" >> "$here/helper-calls.log"
-exec "$here/py-home/bin/python3" "$here/real-scripts/mutation_check.py" "$@"
+here=\$(cd "\$(dirname "\$0")/.." && pwd)
+printf '%s\n' "\$*" >> "\$here/helper-calls.log"
+"\$here/py-home/bin/python3" "\$here/real-scripts/mutation_check.py" "\$@"
+rc=\$?
+if [ -z "\$("$real_git" -C "\$here" status --porcelain --untracked-files=no)" ]; then c=yes; else c=no; fi
+printf 'after-helper: clean=%s\n' "\$c" >> "\$here/tree-state.log"
+exit \$rc
 EOW
 chmod +x scripts/mutation_check.py
 : > helper-calls.log
 : > commit-bodies.log
 : > tree-state.log
 
-real_git="$(command -v git)"
 cat > git <<EOW
 #!/bin/sh
 here=\$(cd "\$(dirname "\$0")" && pwd)
