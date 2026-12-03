@@ -835,7 +835,19 @@ def test_a_dry_run_prints_the_block_and_leaves_the_spec_byte_identical(lore, tmp
     assert out.splitlines()[-1] == "status: nothing-written"
     assert updates(lore) == []
     assert spec_state(lore) == before
-    assert not (s.sweep / "result-1.json").exists()
+
+
+def test_the_summary_after_a_dry_run_prints_the_spec_block_and_the_warning(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete code"), row("F2", "unchecked", code="no-verdict"),
+           row("F3", "unchecked", code="no-verdict"))
+    assert s.apply(capsys, "--dry-run")[0] == 0
+
+    code, out, err = run_summary(s.sweep, capsys)
+
+    assert code == 0, err
+    assert out.splitlines()[0] == "Warning: 2 of 3 items sent to the checker came back unchecked."
+    assert "F1" in out and "obsolete code" in out and RUN in out
 
 
 @pytest.mark.parametrize("breakage", ["rows-symlink", "read-symlink", "dir-symlink", "read-names-another-spec"])

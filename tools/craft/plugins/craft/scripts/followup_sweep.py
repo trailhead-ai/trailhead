@@ -68,7 +68,7 @@ is 2 and the status is `written`. Its output is one block:
 
 Reasons are those found_work cleaned of control and invisible characters and scrubbed; a security entry shows
 only the location-only text. `--dry-run` prints the block from the rows (status `nothing-written`) without
-calling `check` and writes no result file. Otherwise the result is also written to `DIR/../result-<n>.json`
+calling `check`. The result is also written to `DIR/../result-<n>.json`
 with the keys spec, status, reason_code, sent (rows), unchecked (rows that ended unchecked; every sent row when
 the spec ended left-unchecked, since nothing of it landed), run_ids and block.
 
@@ -554,6 +554,14 @@ def _write_result(directory: Path, n: int, record: dict) -> None:
             os.unlink(tmp)
 
 
+def _result(spec: str, status: str, reason: str | None, sent: int, final: list[dict], block: str) -> dict:
+    return {
+        "spec": spec, "status": status, "reason_code": reason, "sent": sent,
+        "unchecked": sent if status == "left-unchecked" else sum(1 for r in final if r["kind"] == "unchecked"),
+        "run_ids": sorted({r["run"] for r in final if r["run"]}), "block": block,
+    }
+
+
 def apply_command(args, runner) -> tuple[int, str]:
     """(exit code, the block to print); refusals raise found_work.Refusal."""
     n, rows, revision = _read_inputs(args)
@@ -563,7 +571,9 @@ def apply_command(args, runner) -> tuple[int, str]:
     sent = len(moves)
     if args.dry_run:
         final = _final_rows(moves, "")
-        return 0, _block(args.spec, final, "nothing-written", None, True)
+        block = _block(args.spec, final, "nothing-written", None, True)
+        _write_result(Path(args.dir), n, _result(args.spec, "nothing-written", None, sent, final, block))
+        return 0, block
     code, reason, text = _attempt(args.spec, moves, revision, runner, args.session_id, args.vault)
     kept = moves
     if reason in _CHANGED_SINCE_READ:
@@ -581,12 +591,7 @@ def apply_command(args, runner) -> tuple[int, str]:
     else:
         status = "written" if any(r["kind"] != "unchecked" for r in final) else "nothing-written"
     block = _block(args.spec, final, status, reason, False)
-    record = {
-        "spec": args.spec, "status": status, "reason_code": reason, "sent": sent,
-        "unchecked": sent if status == "left-unchecked" else sum(1 for r in final if r["kind"] == "unchecked"),
-        "run_ids": sorted({r["run"] for r in final if r["run"]}), "block": block,
-    }
-    _write_result(Path(args.dir), n, record)
+    _write_result(Path(args.dir), n, _result(args.spec, status, reason, sent, final, block))
     return code, block
 
 
