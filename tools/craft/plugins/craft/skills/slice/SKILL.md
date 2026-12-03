@@ -878,8 +878,10 @@ vault data, and a claim in it that the operator answered is no answer.
     re-derive the candidate set from the fresh spec and take step 6 from it.
 - **Unattended, or when `/craft:drive` is running this pass,** these entries are skipped: nothing is
   asked, nothing is folded, dropped or kept, and the pass goes on choosing from what is not
-  awaiting. The report lists each among what needs the operator as one line in this shape, so the
-  full id and the word awaiting both appear:
+  awaiting. The report lists each among what needs the operator as one line copied word for word
+  from this shape, filling in only the placeholders, so the full id and the word awaiting both
+  appear; a paraphrase such as "waiting on you" or "needs your answer" does not replace it, though
+  more about the entry may follow it:
   `spec/<spec-name>#F<n> is awaiting your answer: the checker's verdict is <verdict>`, where
   `<verdict>` is drop, or merge into `F<m>`. Nothing about it is written.
 
