@@ -1419,7 +1419,7 @@ _FAILURE_DEFAULT = (
 
 _CHECK_WHY_RE = re.compile(
     rf"check: (?:keep(?: {_RUN_RE.pattern})?(?:: (?P<keep>.*?))?|drop {_RUN_RE.pattern}: (?P<drop>.*?)"
-    r"|unchecked (?P<code>[a-z-]+)|(?P<operator>kept by operator))(?:; (?P<rest>.*))?",
+    r"|unchecked (?P<code>[a-z-]+)(?: \((?P<shape>[a-z ]+)\))?|(?P<operator>kept by operator))(?:; (?P<rest>.*))?",
     re.S,
 )
 
@@ -1476,7 +1476,7 @@ _CHECKER_WHY_RE = re.compile(
     rf"nowhere: checker (?P<run>{_RUN_RE.pattern}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S
 )
 _HELD_DROP_RE = re.compile(rf"check: drop (?P<run>{_RUN_RE.pattern}): (?P<reason>.*?)(?:; (?P<rest>.*))?", re.S)
-_UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?:;|$)")
+_UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?: \((?P<shape>[a-z ]+)\))?(?:;|$)")
 _CHECKED_PREFIXES = ("check: keep", "check: drop ", "check: unchecked ")
 
 
@@ -2097,8 +2097,8 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
     if row.kind == "keep":
         why = f"check: keep {row.run}" + (f": {_joinable(reason)}" if reason else "")
         return replace(m, why=why, verdicts=(("keep", None),), severity=row.severity)
-    if row.kind == "merge" and _check_merge_target(row.merge_into, e, by_id, batch):
-        return replace(m, why="check: unchecked bad-merge-target")
+    if row.kind == "merge" and (shape := _check_merge_target(row.merge_into, e, by_id, batch)):
+        return replace(m, why=f"check: unchecked bad-merge-target ({shape})")
     merged = f"merged into {row.merge_into}: " if row.kind == "merge" else ""
     label = f"checker {row.run}: {merged}"
     reason = _fit(label, reason)
