@@ -607,3 +607,15 @@ def test_prompt_snapshot_attachments_are_not_parts_and_fall_into_the_residual(tm
     assert "prompt_snapshot" not in opening and "prompt_snapshot" not in growth
     assert opening[RESIDUAL]["median"] == 10_000 - 100
     assert growth[RESIDUAL]["median"] == 4000 - 100 - growth["turn_1_output"]["median"]
+
+
+def test_nested_memory_is_estimated_from_one_copy_of_the_memory(tmp_path):
+
+    def memory_row(n):
+        att = {"type": "nested_memory", "content": "m" * n, "rawContent": "m" * n}
+        return {"type": "attachment", "attachment": att}
+
+    _turn_run(tmp_path, "a", rows_before=[memory_row(4000)])
+    _turn_run(tmp_path, "b", rows_before=[memory_row(400)], agent_type="reviewer")
+    assert _type(tmp_path)["opening_parts"]["tokens"]["nested_memory"]["median"] == 1000
+    assert _type(tmp_path, "reviewer")["opening_parts"]["tokens"]["nested_memory"]["median"] == 100

@@ -141,8 +141,10 @@ def parse_run(path: Path) -> Run:
             if run.start is None and isinstance(ts, str):
                 run.start = ts
             row_size = len(line.rstrip("\r\n"))
+            att = row.get("attachment")
+            if isinstance(att, dict) and att.get("type") == "nested_memory" and isinstance(att.get("content"), str):
+                row_size = len(att["content"])
             if row.get("type") != "assistant":
-                att = row.get("attachment")
                 run.rows.append(
                     {
                         "type": row.get("type"),
