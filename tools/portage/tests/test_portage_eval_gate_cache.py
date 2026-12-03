@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import shutil
 from pathlib import Path
 
@@ -18,7 +19,9 @@ import pytest
 import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
 from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 
+from portage.eval_command import local, request
 from portage.eval_gate import cache
+from test_portage_eval_command import _short_home
 from test_portage_eval_gate_run import ERR, FAIL, PASS, RUNNER, Env, _result
 
 
@@ -159,6 +162,11 @@ def _pass_at(env):
     env.plan()
 
 
+def _runs(env):
+    env.cases[0]["runs"] = 2
+    env.plan()
+
+
 class TestMisses:
     @pytest.mark.parametrize("change", [
         pytest.param(_edit(lambda e: e.plugin / "skills/s/SKILL.md"), id="measured-prose-file"),
@@ -171,6 +179,7 @@ class TestMisses:
         pytest.param(_chmod_x(lambda e: e.plugin / "evals/scaffold.sh"), id="scaffold-exec-bit"),
         pytest.param(_runner_model, id="runner-model"),
         pytest.param(_pass_at, id="pass-at"),
+        pytest.param(_runs, id="runs"),
     ])
     def test_a_change_to_an_input_calls_the_runner_again(self, env, change):
         _, second, runner_calls = _run_twice(env, lambda: change(env))
@@ -465,3 +474,81 @@ class TestCrossModelReuse:
         cache.store(fp[stored], result, cdir)
         assert cache.lookup(fp[stored], cdir) is not None
         assert cache.lookup(fp[looked_up], cdir) is None
+
+
+TIER_MODELS = {"push": "sonnet", "merge": "opus"}
+CACHE_HOMES = ["xdg-cache-home", "portage-cache-dir", "home-fallback"]
+
+
+@pytest.fixture
+def cheap(env, monkeypatch):
+    """The gate and an eval-command worker sharing one short throwaway HOME, the gate's runner unpinned.
+
+    The worker refuses a HOME under /tmp and a long one, so the home comes from the eval-command
+    tests' own helper, based on the account's home because the ``env`` fixture has already moved HOME; the gate case has no ``measures``, so a request case (which carries none)
+    computes the same key the gate does."""
+    home = _short_home(Path(pwd.getpwuid(os.getuid()).pw_dir) / ".cache")
+    for var in ("XDG_STATE_HOME", "XDG_CACHE_HOME", "PORTAGE_CACHE_DIR", "PORTAGE_EVAL_RUNNER"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    del env.cases[0]["measures"]
+    env.home = home
+    yield env
+    shutil.rmtree(home, ignore_errors=True)
+
+
+def _use_tier(env, tier):
+    env.cases[0]["runner"] = {**RUNNER, "model": TIER_MODELS[tier]}
+    env.plan()
+
+
+def _cache_lives_at(env, monkeypatch, where):
+    if where == "xdg-cache-home":
+        monkeypatch.setenv("XDG_CACHE_HOME", str(env.home / "x"))
+    elif where == "portage-cache-dir":
+        monkeypatch.setenv("PORTAGE_CACHE_DIR", str(env.home / "c"))
+
+
+def _cheap_request_passes(env):
+    """Run an eval-command request for the gate's case C: one run on the tier's model, the mapping's bar riding along."""
+    entry = env.cases[0]
+    case = {"case": entry["case"], "runs": 1, "pass_at": 1, "runner": entry["runner"],
+            "mapping_runs": entry["runs"], "mapping_pass_at": entry["pass_at"]}
+    _, path = request.create_request({"repo": str(env.repo), "plugin_root": entry["plugin_root"],
+                                      "cases": [case], "started_in_sandbox": False})
+    local.run_worker(path)
+    result = json.loads((path / "result.json").read_text())["cases"][0]
+    assert result["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("tier", TIER_MODELS)
+@pytest.mark.parametrize("where", CACHE_HOMES)
+class TestACheapPassNeverAnswersAGateLookup:
+    def test_a_pass_seeded_under_the_gates_key_is_answered_from_the_cache(self, cheap, monkeypatch, where, tier):
+        _cache_lives_at(cheap, monkeypatch, where)
+        _use_tier(cheap, tier)
+        cache.store(cache.fingerprint(cheap.plugin, cheap.cases[0]),
+                    {"verdict": "pass", "passed": 2, "failed": 0, "errored": 0, "runs": []}, dict(os.environ))
+        assert cheap.run() == 0
+        assert (cheap.result()["cached"], len(cheap.case_calls)) == (True, 0)
+
+    def test_a_case_passed_through_the_eval_command_still_starts_the_gates_runner(
+            self, cheap, monkeypatch, where, tier):
+        _cache_lives_at(cheap, monkeypatch, where)
+        _use_tier(cheap, tier)
+        _cheap_request_passes(cheap)
+        before = len(cheap.case_calls)
+        assert cheap.run() == 0
+        assert (cheap.result()["cached"], len(cheap.case_calls) - before) == (False, 1)
+
+
+class TestAPassForOneTierNeverAnswersTheOther:
+    def test_a_push_tier_pass_in_the_cache_does_not_answer_the_merge_tier_run(self, cheap):
+        _use_tier(cheap, "push")
+        cache.store(cache.fingerprint(cheap.plugin, cheap.cases[0]),
+                    {"verdict": "pass", "passed": 2, "failed": 0, "errored": 0, "runs": []}, dict(os.environ))
+        assert cheap.run() == 0
+        assert (cheap.result()["cached"], len(cheap.case_calls)) == (True, 0)
+        _use_tier(cheap, "merge")
+        assert cheap.run() == 0
+        assert (cheap.result()["cached"], len(cheap.case_calls) >= 1) == (False, True)
