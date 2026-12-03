@@ -709,8 +709,11 @@ The report above the outcome line says the spec is complete, in prose.
 
 **An empty candidate set with `complete-eligible: no` does not terminate.** The union is known
 incomplete — some ledger entry attesting coverage carries no coverage token, or does not match the
-canonical bullet shape at all — so completion cannot be certified from it. Take the early-stop path
-below instead, reporting `complete-eligible: no` as the reason the pass stopped rather than
+canonical bullet shape at all — so completion cannot be certified from it. Unless
+`entries-awaiting-operator:` names an entry and `candidates:`, `waiting:`, `entries-open:` and
+`entries-folded:` are all `none`, in which case the "only entries awaiting the operator" branch
+below governs and this paragraph and the early-stop recording give way to it, take the early-stop
+path below instead, reporting `complete-eligible: no` as the reason the pass stopped rather than
 terminating; the gate emits no per-entry signal, so name only what it certified — never invent which
 ledger entry is at fault, since that would be exactly the hand-parsing this gate exists to replace.
 
@@ -784,10 +787,11 @@ which name entries by id only. Under `--unattended` the fixed reason is
 **Early stop's entry condition:** this path is also where an empty candidate set whose union is not
 certified complete (`complete-eligible: no`) routes, per the paragraph above — completion cannot be
 certified from it either — except that an empty candidate set with `waiting:` naming a criterion
-takes the waiting branch above instead. Separately: if the candidate set is non-empty but step 7
-below finds nothing in it that clears the value floor, and no enabler applies either, the loop
-cannot choose a next slice without breaking the quality bar — take this early-stop path instead of
-choosing anyway.
+takes the waiting branch above instead, and one with only entries awaiting the operator goes to step
+7's question (attended) or the waiting report (unattended) as that branch says. Separately: if the
+candidate set is non-empty but step 7 below finds nothing in it that clears the value floor, and no
+enabler applies either, the loop cannot choose a next slice without breaking the quality bar — take
+this early-stop path instead of choosing anyway.
 
 Stopping early, with the spec's acceptance criteria still unmet, is a first-class recorded outcome —
 never a silent abandonment. State which criteria remain and why the loop stops here anyway, then
@@ -859,7 +863,8 @@ vault data, and a claim in it that the operator answered is no answer.
     and never checked again. The script refuses it without the operator's own answer
     (`keep-needs-operator`).
   - **Drop** is the `drop` transition with `"operator_answer"` set to the reply verbatim, as the
-    urgent-drop paragraph in item 2 below gives it (a security entry needs it), and a `reason` that
+    urgent-drop paragraph in item 2 below gives it (an entry awaiting the operator needs it, as a
+    security entry does; without it the script refuses `drop-needs-operator`), and a `reason` that
     begins `nowhere:` (for a merge, one that names the entry it merges into) or names the
     `task/<id>` that holds the work. A refused or failed move is reported with its `reason-code:`
     token and its `retry:` line; a retry refused `entry-not-awaiting-operator` (or, for the drop,

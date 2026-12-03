@@ -3188,6 +3188,25 @@ def test_the_operators_answer_is_capped_to_one_line_in_the_decision_line(capsys,
     assert "\n" not in line and len(note) <= fw.OPERATOR_ANSWER_CAP + len('")')
 
 
+AWAITING_ENTRY = entry_md(1, title="First", extra="  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n")
+
+
+def test_a_drop_of_an_entry_awaiting_the_operator_is_refused_without_the_operators_answer(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(AWAITING_ENTRY), statuses=TARGETS)
+    code, out, err = run_entry(transition("drop", reason=DROP_REASON), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "drop-needs-operator"
+    assert "ask the operator" in err and "operator_answer" in err
+    assert entries(lore) == [] and update_calls(lore) == []
+
+
+def test_a_drop_of_an_entry_awaiting_the_operator_is_written_with_the_operators_answer(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(AWAITING_ENTRY), statuses=TARGETS)
+    code, _, err = run_entry(answered_drop(), lore, capsys)
+    assert code == 0, err
+    assert statuses(spec_now(lore))["F1"] == ("dropped", DROP_REASON)
+
+
 def test_an_unconfirmed_drop_of_several_ordinary_entries_is_still_written(capsys, tmp_path):
     lore = drop_lore(tmp_path)
     code, _, err = run_entry(transition("drop", ("F1", "F2"), reason=DROP_REASON), lore, capsys)
@@ -5698,6 +5717,14 @@ def test_a_merge_that_could_leave_no_copy_of_the_work_is_refused_and_writes_noth
     lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2), entry_md(3, status="folded into task/OTHER")))
     code, out, err = run_entry(cdoc(*rows), lore, capsys)
     assert code == 1 and reason_of(err) == "bad-merge-target", why
+    assert entries(lore) == [] and update_calls(lore) == []
+
+
+def test_a_merge_into_an_entry_awaiting_the_operator_is_refused_and_writes_nothing(capsys, tmp_path):
+    awaiting = entry_md(2, extra="  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n")
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), awaiting))
+    code, out, err = run_entry(cdoc(crow(1, "merge", merge_into="F2", reason="r")), lore, capsys)
+    assert code == 1 and reason_of(err) == "bad-merge-target"
     assert entries(lore) == [] and update_calls(lore) == []
 
 

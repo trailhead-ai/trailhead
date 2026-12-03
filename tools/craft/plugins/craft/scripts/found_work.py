@@ -241,7 +241,8 @@ read back from, in `entries`, `entry` and `reopen-abandoned` alike. `reason` is 
     read back and parse -> capture one result line per changing entry.
 `drop` needs `open` or `folded into` this parent (else `entry-not-open`) and sets `dropped: <reason>`. The reason
 must begin `nowhere:` or name a `task/<id>` that `lore record show` can read (else `drop-target-missing`); an entry
-whose `found:` or title marks a security finding is refused `drop-needs-operator` unless the document carries an
+whose `found:` or title marks a security finding, or that awaits the operator's answer on a checker verdict, is
+refused `drop-needs-operator` unless the document carries an
 `operator_answer`: a string that is not empty once stripped. The refusal says to ask the operator and put their reply
 in `operator_answer`. The answer passes the credential scrub and the neutralizer like any finding text, then is
 defanged (`](` becomes `)(`, `@` becomes `(at)`, `<` and `>` become single angle quotes), is cut to
@@ -281,7 +282,7 @@ appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appen
 verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held, or
 whose entry is a security finding, appends only `verdict: drop: checker <run>: ...` (a merge's reason prefixed
 `merged into F<n>: `) and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
-nothing and is only logged. A merge target must be another open entry that no other row drops or merges
+nothing and is only logged. A merge target must be another open entry, not one awaiting the operator, that no other row drops or merges
 (`bad-merge-target`). A `severity` is written only on a security entry that has none, else `malformed-input`. A
 reason is scrubbed and neutralized before it is judged; a row that is not a security row may not carry the reserved
 security prefix (`reserved-security-prefix`), and a security row's reason is the replacement text exactly or none.
@@ -2005,11 +2006,13 @@ def _compose(body: str, planned: list[Planned]) -> str:
 
 
 def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -> None:
-    """Refuse a drop of a security finding that carries no answer from the operator, and one whose reason does not
-    say where the work went: it begins `nowhere:` or names a `task/<id>` that lore can read."""
-    if _is_marked(entry) and move.answer is None:
+    """Refuse a drop of a security finding or of an entry awaiting the operator that carries no answer from the
+    operator, and one whose reason does not say where the work went: it begins `nowhere:` or names a `task/<id>`
+    that lore can read."""
+    if (_is_marked(entry) or entry.awaits_operator) and move.answer is None:
+        what = "a security finding" if _is_marked(entry) else "awaiting the operator's answer on a checker verdict"
         raise Refusal(
-            f"{entry.id} is a security finding; ask the operator whether to drop it, then put their reply in the "
+            f"{entry.id} is {what}; ask the operator whether to drop it, then put their reply in the "
             'document as "operator_answer"',
             "drop-needs-operator",
         )
@@ -2040,11 +2043,12 @@ def _check_targets(reason: str, runner, vault: str | None) -> None:
 
 
 def _check_merge_target(target: str, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> None:
-    """Refuse (bad-merge-target) a merge whose target is the entry itself, is not an open entry of the spec, or is
-    dropped or merged by another row of the batch, so no batch can retire every copy of a piece of work."""
+    """Refuse (bad-merge-target) a merge whose target is the entry itself, is not an open entry of the spec, awaits
+    the operator's answer on its own drop, or is dropped or merged by another row of the batch, so no batch can
+    retire every copy of a piece of work."""
     others = {m.entry_id: m.row.kind for m in batch if m.kind == "check" and m.entry_id != e.id}
     found = by_id.get(target)
-    if found is None or found.id == e.id or found.status_kind != "open" or others.get(target) in ("drop", "merge"):
+    if found is None or found.id == e.id or found.status_kind != "open" or found.awaits_operator or others.get(target) in ("drop", "merge"):
         raise Refusal(f"{e.id} cannot be merged into {target}", "bad-merge-target")
 
 
