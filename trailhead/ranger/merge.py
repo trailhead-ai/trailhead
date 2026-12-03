@@ -117,5 +117,6 @@ def merge_pull_request(
         return _refused(
             MERGE_REFUSED, _forge_text(reason), checked.head, also=(HEAD_MOVED,) if github.head_moved(reason) else ()
         )
-    deleted = github.delete_repository_branch(repo, state["branch"], runner)
+    same_repo = state["head_repo"] is not None and state["head_repo"] == state["base_repo"]
+    deleted = same_repo and github.delete_repository_branch(repo, state["branch"], runner)
     return MergeResult(True, head=checked.head, strategy=strategy, branch_deleted=deleted)

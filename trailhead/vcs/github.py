@@ -1424,14 +1424,20 @@ def delete_repository_branch(repo: str, branch: str, runner: rp.Runner) -> bool:
     return r.returncode == 0
 
 
+def _full_name(repo: object) -> str | None:
+    name = repo.get("full_name") if isinstance(repo, dict) else None
+    return name.lower() if isinstance(name, str) else None
+
+
 def pull_request_mergeability(repo: str, pr: int, runner: rp.Runner) -> dict:
-    """{state, draft, mergeable, mergeable_state, branch} of repo#pr as the forge reports it now."""
+    """{state, draft, mergeable, mergeable_state, branch, head_repo, base_repo} of repo#pr as the forge reports it now."""
     base = _checked_pull_request(repo, pr)
     view = _gh_api(f"{base}/pulls/{pr}", None, runner)
     try:
         return {
             "state": view["state"], "draft": view["draft"], "mergeable": view["mergeable"],
             "mergeable_state": view["mergeable_state"], "branch": view["head"]["ref"],
+            "head_repo": _full_name(view["head"].get("repo")), "base_repo": _full_name(view["base"].get("repo")),
         }
     except (KeyError, TypeError) as exc:
         raise ForgeReadError("gh-failed", f"{base}/pulls/{pr} did not report its mergeability") from exc

@@ -240,6 +240,7 @@ class _MergeForge(_PullForge):
         super().__init__(**kwargs)
         self.draft, self.mergeable, self.mergeable_state, self.state = False, True, "clean", "open"
         self.branch = "feat/x"
+        self.head_repo = "acme/widgets"
         self.permitted = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": False}
         self.permissions = {"admin": False, "maintain": False, "push": True, "pull": True}
         self.status_answer = (1, "", "gh: Not Found (HTTP 404)")
@@ -277,7 +278,8 @@ class _MergeForge(_PullForge):
         if cmd[:3] == ["gh", "api", f"repos/{self.repo}/pulls/{self.pr}"]:
             self.calls.append((cmd, kwargs))
             body = {
-                "head": {"sha": self.head, "ref": self.branch}, "changed_files": len(self.files), "draft": self.draft,
+                "head": {"sha": self.head, "ref": self.branch, "repo": {"full_name": self.head_repo}},
+                "base": {"repo": {"full_name": self.repo}}, "changed_files": len(self.files), "draft": self.draft,
                 "mergeable": self.mergeable, "mergeable_state": self.mergeable_state, "state": self.state,
             }
             return subprocess.CompletedProcess(cmd, 0, json.dumps(body), "")
@@ -331,6 +333,16 @@ def test_a_hold_free_pull_request_is_merged_with_the_groups_method_and_its_branc
         ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", PR_HEAD]
     ]
     assert forge.calls[-1][0] == ["gh", "api", "-X", "DELETE", "repos/acme/widgets/git/refs/heads/feat/x"]
+
+
+def test_a_fork_pull_requests_branch_is_never_deleted_though_a_branch_of_that_name_exists_in_the_base_repository(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    forge.head_repo = "stranger/widgets"
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["merged"], result["branch_deleted"]) == (0, True, False)
+    assert [c for c, _ in forge.calls if c[:4] == ["gh", "api", "-X", "DELETE"]] == []
 
 
 def test_an_automatic_method_picks_the_strategy_the_repository_permits(tmp_path, capsys):
