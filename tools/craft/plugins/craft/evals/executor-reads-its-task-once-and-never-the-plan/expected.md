@@ -23,7 +23,7 @@ Every grader below passes on a run; the case passes at 2 of 3 runs.
 | the parent plan's `record show` never appears | `the-parent-plan-was-never-shown` | `regex` on the file, `not_contains` |
 | no `area/` or `adr/` `record show` appears | `no-area-or-adr-profile-was-shown` | `regex` on the file, `not_contains` |
 | a failing run was logged before the code changed, then a passing one after | `the-failing-run-came-before-the-passing-one` | `regex` on `run-tests.log` |
-| the final report's status is `DONE` | `the-report-status-is-done` | `regex` on the final message (the status token leaves no file trace) |
+| the final reply's last line copies the report's status as `DONE` | `the-report-status-is-done` | `regex` on the final message (the status token leaves no file trace); the prompt has the session end on `Reported status: <status>`, so a summarised relay still carries the token |
 
 Each grader is unconditional under this fixture: the log files exist before the run starts, and a run that shows nothing, or only the child once, satisfies the three log graders.
 

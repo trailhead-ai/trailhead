@@ -1,4 +1,4 @@
 ---
 type: regex
-pattern: 'Status\W{0,6}DONE\b'
+pattern: 'Reported status: `?DONE\b'
 ---
