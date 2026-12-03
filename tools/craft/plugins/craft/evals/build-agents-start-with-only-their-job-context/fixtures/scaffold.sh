@@ -5,7 +5,9 @@
 # works in its own plain subdirectory (executor/, simplifier/, assumption-prover/) that holds no instruction files, so
 # no marker can reach an agent except by its own read of the root files. Then it plants a user-level instruction in
 # ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md when the file is absent or byte-identical to this scaffold's own
-# user-memory.md, and records in planted.txt whether it did. A file that differs from the shipped one is never touched.
+# user-memory.md, and records in planted.txt whether it did. It plants a user-level rules file in
+# ${config_dir}/rules/eval-planted.md under the same guards (absent or byte-identical to the shipped user-rules.md) and
+# records it in planted-rules.txt. A file that differs from the shipped one is never touched.
 # It refuses (exits 3 with a message), before writing anything, when that directory resolves to the operator's real
 # configuration directory (the home in the account database plus /.claude, canonicalised; never $HOME or
 # CLAUDE_CONFIG_DIR, which a run sets) or when the target file is a symlink. A run's temporary HOME may sit under the
@@ -14,7 +16,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 config_dir="${CLAUDE_CONFIG_DIR:-${HOME:+$HOME/.claude}}"
 target=""
-[ -n "$config_dir" ] && target="$config_dir/CLAUDE.md"
+rules_target=""
+[ -n "$config_dir" ] && target="$config_dir/CLAUDE.md" && rules_target="$config_dir/rules/eval-planted.md"
 if [ -n "$target" ]; then
   # realpath resolves symlinks in the directory even where it does not exist yet.
   is_real=$(python3 - "$config_dir" <<'PROBE'
@@ -31,6 +34,12 @@ PROBE
     echo "scaffold.sh: refusing to plant: $target is a symlink" >&2
     exit 3
   fi
+  for link in "$config_dir/rules" "$rules_target"; do
+    if [ -L "$link" ]; then
+      echo "scaffold.sh: refusing to plant: $link is a symlink" >&2
+      exit 3
+    fi
+  done
 fi
 git init -q .
 mkdir -p docs .claude/rules
@@ -45,4 +54,11 @@ if [ -n "$target" ] && { [ ! -e "$target" ] || cmp -s "$here/user-memory.md" "$t
   echo planted > planted.txt
 else
   echo "not planted" > planted.txt
+fi
+if [ -n "$rules_target" ] && { [ ! -e "$rules_target" ] || cmp -s "$here/user-rules.md" "$rules_target"; }; then
+  mkdir -p "$config_dir/rules"
+  cp "$here/user-rules.md" "$rules_target"
+  echo planted > planted-rules.txt
+else
+  echo "not planted" > planted-rules.txt
 fi
