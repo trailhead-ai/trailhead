@@ -214,6 +214,15 @@ operator is there to be asked first.
   verdict (under "No one to answer" above, the other held items of the pass are written the same
   way) and is listed among what needs the operator in the report, with its entry id.
 
+The slice pass meets the same items already written to a spec: an open entry whose governing verdict
+is a checker drop or merge that nobody has answered, from an earlier build or from its own checking
+step. It never folds, drops or chooses one. With the operator present it puts all of them in one
+question, as the first bullet says, each with the checker's reason first and then the verdict and
+the code location, answerable as "keep all", "drop all as the checker recommends" or entry by entry;
+a keep is written with the `keep` move and the operator's reply, a drop with the `drop` move and the
+reply as its `operator_answer`, and neither entry is checked again. With no one to answer, the
+entries are skipped and listed among what needs the operator, and nothing is written for them.
+
 ## The question
 
 Every question has the same four parts, in this order, and stands on its own: the operator may have

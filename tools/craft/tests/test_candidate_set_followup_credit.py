@@ -153,9 +153,9 @@ def test_open_entry_carrying_verdict_severity_and_category_lines_is_read_as_open
 def test_no_followups_section_output_matches_base_gate(ledger):
     body = _body(ledger)
     new, old = _run(GATE, body), _run(BASE_GATE, body)
-    entry_lines = ("entries-open: none\n", "entries-folded: none\n")
+    entry_lines = ("entries-open: none\n", "entries-awaiting-operator: none\n", "entries-folded: none\n")
     assert all(line in new.stdout for line in entry_lines)
-    without_entry_lines = new.stdout.replace(entry_lines[0], "").replace(entry_lines[1], "")
+    without_entry_lines = new.stdout.replace(entry_lines[0], "").replace(entry_lines[1], "").replace(entry_lines[2], "")
     assert (new.returncode, without_entry_lines, new.stderr) == (old.returncode, old.stdout, old.stderr)
 
 

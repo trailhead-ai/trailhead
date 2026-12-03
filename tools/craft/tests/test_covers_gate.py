@@ -586,6 +586,27 @@ def test_folds_naming_a_non_open_or_absent_entry_exits_1_naming_it(fid):
     assert fid in r.stderr
 
 
+AWAITING_SPEC = (
+    NINE_CRITERIA_SPEC
+    + "\n## Follow-ups\n\n"
+    + _entry("F1", "open") + "  - verdict: drop: nowhere: a duplicate\n"
+    + _entry("F2", "open") + "  - verdict: drop: nowhere: a duplicate\n  - verdict: kept by operator\n"
+    + _entry("F3", "open") + "  - verdict: merge into F2: the same finding\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("fid", "code", "named"),
+    [("F1", 1, "F1"), ("F3", 1, "F3"), ("F2", 0, None)],
+    ids=["governing-drop", "governing-merge", "kept-by-operator"],
+)
+def test_folds_naming_an_entry_awaiting_the_operator_exits_1_naming_it(fid, code, named):
+    r = _run_folds(fid, AWAITING_SPEC)
+    assert r.returncode == code, r.stderr + r.stdout
+    if named:
+        assert named in r.stderr and "awaiting the operator" in r.stderr
+
+
 def test_folds_with_one_open_and_one_non_open_names_only_the_bad_one():
     r = _run_folds("F1, F2", WITH_FOLLOWUPS_SPEC)
     assert r.returncode == 1, r.stderr + r.stdout

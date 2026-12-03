@@ -1108,6 +1108,7 @@ _NO_FLAG_BASELINE = {
         "partial: none\n"
         "waiting: none\n"
         "entries-open: none\n"
+        "entries-awaiting-operator: none\n"
         "entries-folded: none\n"
         "complete-eligible: yes\n"
     ),
@@ -1118,6 +1119,7 @@ _NO_FLAG_BASELINE = {
         "partial: none\n"
         "waiting: none\n"
         "entries-open: none\n"
+        "entries-awaiting-operator: none\n"
         "entries-folded: none\n"
         "complete-eligible: yes\n"
     ),
@@ -1128,6 +1130,7 @@ _NO_FLAG_BASELINE = {
         "partial: none\n"
         "waiting: none\n"
         "entries-open: none\n"
+        "entries-awaiting-operator: none\n"
         "entries-folded: none\n"
         "complete-eligible: yes\n"
     ),
@@ -1138,6 +1141,7 @@ _NO_FLAG_BASELINE = {
         "partial: none\n"
         "waiting: none\n"
         "entries-open: none\n"
+        "entries-awaiting-operator: none\n"
         "entries-folded: none\n"
         "complete-eligible: yes\n"
     ),
@@ -1205,12 +1209,13 @@ def test_the_base_lines_keep_their_positions_and_void_and_the_two_close_lines_fo
     r = _run_flag(VOID_BODY, _state(tmp_path, ["AC1", "AC3"], ["AC2"]))
     lines = r.stdout.splitlines()
     assert [ln.split(":")[0] for ln in lines] == [
-        "criteria", "covered", "candidates", "partial", "waiting", "entries-open", "entries-folded",
+        "criteria", "covered", "candidates", "partial", "waiting", "entries-open",
+        "entries-awaiting-operator", "entries-folded",
         "complete-eligible", "void",
         "closed", "closed-uncounted",
     ]
     assert lines[-2:] == ["closed: none", "closed-uncounted: none"]
-    assert lines[:8] == _run(_spec(["AC1", "AC3"], [_entry(1, "covers AC1, AC3")])).stdout.splitlines()
+    assert lines[:9] == _run(_spec(["AC1", "AC3"], [_entry(1, "covers AC1, AC3")])).stdout.splitlines()
 
 
 def test_the_same_input_without_the_flag_is_undeclared_with_a_hint_naming_the_flag():
@@ -1287,8 +1292,8 @@ def test_void_ids_are_deduplicated_and_in_numeric_order(tmp_path):
 def test_empty_removed_with_a_matching_declared_prints_void_none(tmp_path):
     r = _run_flag(FULL_COVERAGE, _state(tmp_path, [f"AC{i}" for i in range(1, 10)], []))
     assert r.returncode == 0, r.stderr
-    assert r.stdout.splitlines()[8] == "void: none"
-    assert r.stdout.splitlines()[:8] == _NO_FLAG_BASELINE["spec_candidate_full_coverage.md"].splitlines()
+    assert r.stdout.splitlines()[9] == "void: none"
+    assert r.stdout.splitlines()[:9] == _NO_FLAG_BASELINE["spec_candidate_full_coverage.md"].splitlines()
 
 
 def test_a_declared_id_is_never_voided_even_when_the_state_lists_it_as_removed(tmp_path):
@@ -1563,6 +1568,7 @@ def test_a_state_carrying_both_marks_exits_zero_and_acts_on_them(tmp_path):
         "partial": "none",
         "waiting": "none",
         "entries-open": "none",
+        "entries-awaiting-operator": "none",
         "entries-folded": "none",
         "complete-eligible": "yes",
         "void": "AC2 (reopened by amend)",
@@ -1807,7 +1813,7 @@ def test_the_waiting_line_sits_after_partial_and_before_complete_eligible():
     r = _run(_with_waiting(_spec(_THREE, _AC1_COVERED), _waiting_entry("AC2")))
     assert [ln.split(":")[0] for ln in r.stdout.splitlines()] == [
         "criteria", "covered", "candidates", "partial",
-        "waiting", "entries-open", "entries-folded", "complete-eligible",
+        "waiting", "entries-open", "entries-awaiting-operator", "entries-folded", "complete-eligible",
     ]
 
 
@@ -1918,7 +1924,8 @@ def test_a_spec_with_no_waiting_section_prints_todays_lines_plus_waiting_none():
     r = _run(spec)
     assert r.returncode == 0, r.stderr
     assert r.stdout == expected.replace(
-        "complete-eligible", "waiting: none\nentries-open: none\nentries-folded: none\ncomplete-eligible"
+        "complete-eligible",
+        "waiting: none\nentries-open: none\nentries-awaiting-operator: none\nentries-folded: none\ncomplete-eligible",
     )
 
 
@@ -1928,7 +1935,7 @@ def test_the_criteria_state_lines_still_follow_complete_eligible_in_order(tmp_pa
     assert r.returncode == 0, r.stderr
     assert [ln.split(":")[0] for ln in r.stdout.splitlines()] == [
         "criteria", "covered", "candidates", "partial",
-        "waiting", "entries-open", "entries-folded", "complete-eligible",
+        "waiting", "entries-open", "entries-awaiting-operator", "entries-folded", "complete-eligible",
         "void", "closed", "closed-uncounted",
     ]
     assert _tokens(r.stdout)["waiting"] == "AC3"
@@ -2004,6 +2011,7 @@ def test_a_spec_with_no_followups_section_prints_none_for_both_and_its_other_lin
         "partial: none\n"
         "waiting: none\n"
         "entries-open: none\n"
+        "entries-awaiting-operator: none\n"
         "entries-folded: none\n"
         "complete-eligible: yes\n"
     )
@@ -2015,6 +2023,23 @@ def test_open_entries_do_not_change_the_candidates_of_uncovered_criteria():
     assert with_entries["candidates"] == without["candidates"] == "AC2, AC3"
     assert with_entries["entries-open"] == "F1"
     assert with_entries["entries-folded"] == "F2"
+
+
+_DROP = "  - verdict: drop: nowhere: a duplicate\n"
+_KEPT = "  - verdict: kept by operator\n"
+
+
+def test_an_open_entry_awaiting_the_operator_is_listed_apart_and_keeps_completion_blocked():
+    awaiting = _followups_run(_ALL_COVERED, _followup(1, "open") + _DROP, _followup(2, "open"))
+    assert awaiting["entries-awaiting-operator"] == "F1"
+    assert awaiting["entries-open"] == "F2"
+    only = _followups_run(_ALL_COVERED, _followup(1, "open") + _DROP)
+    assert only["entries-awaiting-operator"] == "F1"
+    assert only["entries-open"] == "none"
+    assert only["complete-eligible"] == "no"
+    kept = _followups_run(_ALL_COVERED, _followup(1, "open") + _DROP + _KEPT)
+    assert kept["entries-awaiting-operator"] == "none"
+    assert kept["entries-open"] == "F1"
 
 
 @pytest.mark.parametrize(
@@ -2032,7 +2057,9 @@ def test_the_entry_lines_sit_between_waiting_and_complete_eligible_and_list_the_
     r = _run_flag(body, _state(tmp_path, _THREE, []))
     pairs = [ln.split(": ", 1) for ln in r.stdout.splitlines()]
     keys = [k for k, _ in pairs]
-    assert keys[keys.index("waiting") + 1 : keys.index("complete-eligible")] == ["entries-open", "entries-folded"]
+    assert keys[keys.index("waiting") + 1 : keys.index("complete-eligible")] == [
+        "entries-open", "entries-awaiting-operator", "entries-folded",
+    ]
     values = dict(pairs)
     assert (values["entries-open"], values["entries-folded"]) == (open_ids, folded_ids)
 

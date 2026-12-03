@@ -99,11 +99,12 @@ Stdout on success (exit 0), one token per line, in this order:
     partial: AC7
     waiting: AC2
     entries-open: F1
+    entries-awaiting-operator: F4
     entries-folded: F2, F3
     complete-eligible: yes
 
-`covered:`, `candidates:`, `partial:`, `waiting:`, `entries-open:` and
-`entries-folded:` print `none` when empty.
+`covered:`, `candidates:`, `partial:`, `waiting:`, `entries-open:`,
+`entries-awaiting-operator:` and `entries-folded:` print `none` when empty.
 `candidates:` is computed against the fully covered set and the waiting set —
 a criterion covered only partially remains a candidate on every subsequent
 pass, and it is never listed on `partial:` once a later entry fully covers it.
@@ -113,12 +114,14 @@ declared identifiers in declared order; entries whose latest status is
 `passed`, `failed` or `released` exclude nothing. The `## Waiting` section is
 read only through `waiting.parse_waiting`. Any waiting entry, including one
 naming an identifier the spec does not declare, makes `complete-eligible:`
-`no` whatever the ledger says. `entries-open:` and `entries-folded:` list, in
-section order, the ids of the spec's `## Follow-ups` entries whose status is
-`open` and `folded into task/<id>`; `done by` and `dropped` entries appear in
-neither, and a spec with no such section prints `none` for both. Any entry in
-either list makes `complete-eligible:` `no`, and neither list changes
-`candidates:`. `complete-eligible:` is `yes` only when every
+`no` whatever the ledger says. `entries-open:`, `entries-awaiting-operator:` and
+`entries-folded:` list, in section order, the ids of the spec's `## Follow-ups` entries whose status is
+`open` with no checker drop or merge as its governing verdict, `open` with one
+(an entry awaiting the operator's answer), and `folded into task/<id>`;
+`done by` and `dropped` entries appear in none, and a spec with no such section
+prints `none` for all three. Any entry in any of the lists makes
+`complete-eligible:` `no`, and none of them changes `candidates:`.
+`complete-eligible:` is `yes` only when every
 ledger entry carries at least one coverage token
 (`covers`, `partially covers`, or both) and every non-blank line in the
 section either belongs to a canonical entry (its bullet or one of its
@@ -250,6 +253,7 @@ STDOUT_LINE_KEYS = (
     "partial",
     "waiting",
     "entries-open",
+    "entries-awaiting-operator",
     "entries-folded",
     "complete-eligible",
 )
@@ -950,9 +954,10 @@ def main(argv: list[str]) -> int:
         _err(f"reason: the spec's `## Follow-ups` section is not readable ({e.reason_code})")
         _err(f"reason-code: {_MALFORMED_FOLLOWUPS_REASON_CODE}")
         return 2
-    entries_open = [e.id for e in followups if e.status_kind == "open"]
+    entries_open = [e.id for e in followups if e.status_kind == "open" and not e.awaits_operator]
+    entries_awaiting = [e.id for e in followups if e.awaits_operator]
     entries_folded = [e.id for e in followups if e.status_kind == "folded"]
-    if entries_open or entries_folded:
+    if entries_open or entries_awaiting or entries_folded:
         eligible = False
 
     candidates = [c for c in criteria if c not in covered and c not in waiting_ids]
@@ -964,6 +969,7 @@ def main(argv: list[str]) -> int:
         ", ".join(partial) if partial else "none",
         ", ".join(waiting) if waiting else "none",
         ", ".join(entries_open) if entries_open else "none",
+        ", ".join(entries_awaiting) if entries_awaiting else "none",
         ", ".join(entries_folded) if entries_folded else "none",
         "yes" if eligible else "no",
     )

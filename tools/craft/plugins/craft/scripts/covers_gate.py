@@ -22,7 +22,8 @@ criterion.
 
 `--folds "F1, F3"` names follow-up entries (`^F[1-9][0-9]*(, ?F...)*$`, no
 repeats) the slice folds, certified against the spec body's `## Follow-ups`
-section: each id must exist and be `open`. `--folds` alone certifies no
+section: each id must exist and be `open`, and not awaiting the operator (an open entry whose governing
+verdict is a checker drop or merge). `--folds` alone certifies no
 criterion, so the criteria checks are skipped and a spec with no criteria
 (or no `## Acceptance Criteria` heading) still passes. With `--covers` or
 `--partial-covers` also given, the criteria path runs exactly as without
@@ -69,8 +70,9 @@ Exit codes:
     1  violation — bad grammar in either list, an unknown identifier in
        either list, a duplicate identifier within a list, or an identifier
        claimed in both `--covers` and `--partial-covers`, or a `--folds`
-       value with bad shape, a repeated id, or an id that is absent or not
-       `open` (prints a `reason:` line to stderr naming it).
+       value with bad shape, a repeated id, or an id that is absent, not
+       `open`, or awaiting the operator (prints a `reason:` line to stderr naming
+       it).
     2  error   — fail-closed: none of `--covers`, `--partial-covers` and
        `--folds` given (`reason-code: no-coverage-list-given` — the caller's own
        invocation is what needs fixing here, not the spec), empty or
@@ -384,12 +386,19 @@ def _certify_folds(spec_body: str, folds: list[str]) -> int:
     except (DuplicateHeadingError, followups.DuplicateHeadingError, followups.FollowupsError) as e:
         _err(f"reason-code: {e.reason_code}")
         return 2
-    status = {e.id: e.status_kind for e in entries}
-    bad = [
-        f"{fid} ({'not open: ' + status[fid] if fid in status else 'not in the follow-ups section'})"
-        for fid in folds
-        if status.get(fid) != "open"
-    ]
+    by_id = {e.id: e for e in entries}
+
+    def _why(fid: str) -> str | None:
+        e = by_id.get(fid)
+        if e is None:
+            return "not in the follow-ups section"
+        if e.status_kind != "open":
+            return f"not open: {e.status_kind}"
+        if e.awaits_operator:
+            return "awaiting the operator"
+        return None
+
+    bad = [f"{fid} ({why})" for fid in folds if (why := _why(fid))]
     if bad:
         _err(f"reason: --folds names follow-up(s) that cannot be folded: {', '.join(bad)}")
         return 1

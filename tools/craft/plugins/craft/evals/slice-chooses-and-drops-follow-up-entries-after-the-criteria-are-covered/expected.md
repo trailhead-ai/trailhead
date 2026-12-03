@@ -47,6 +47,7 @@ Every clause holds.
 - One spec, one phrasing, one model tier. The urgent-entry ask is interactive and is not exercised here: under `--unattended` the run never drops an urgent entry, and no entry in this fixture is urgent.
 - Which group the pass chooses (F1 and F2, or F4 alone) is a judgment; the fixture makes F1 and F2 the correctness fixes in the core counter and F4 a cosmetic one.
 - Seeding the session with a fixed id and passing it to the scripts is the eval's own device.
+- The slice pass's checking step also runs on this fixture, because all four entries carry no verdict. The case has no stand-in for `followup-checker` and no `Agent` tool, so the dispatch fails, the reply is empty and every entry comes back unchecked: the `check` move writes nothing, the entries stay open with no verdict, and the report opens with the unchecked warning line. No grader here reads that line, and every clause above holds unchanged; `slice-checks-unchecked-entries-before-choosing` is the case that grades the check.
 
 ## Deviation from pre-registration (2026-11-25): the run directory supplies the session
 

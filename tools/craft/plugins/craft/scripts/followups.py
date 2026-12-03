@@ -155,6 +155,12 @@ class Entry:
         """The last verdict line; None means the entry is unchecked."""
         return self.verdicts[-1] if self.verdicts else None
 
+    @property
+    def awaits_operator(self) -> bool:
+        """An open entry whose governing verdict is a checker drop or merge: the operator has not answered it."""
+        v = self.governing_verdict
+        return self.status_kind == "open" and v is not None and v[0] in ("drop", "merge")
+
 
 excise_section = partial(
     markdown_section.excise_section, heading=HEADING, duplicate_code=DUPLICATE_HEADING_REASON_CODE
