@@ -13,7 +13,7 @@ only: never message text, descriptions, paths, session ids or exception text.
 
 Reading rules:
 - Files are streamed line by line; the walk does not follow symlinks and skips
-  non-regular files.
+  non-regular files. A meta file that is not a regular file, or is longer than 1 MiB, counts as no-meta.
 - One API call is written as several assistant rows sharing one `message.id`;
   rows are deduplicated by that id. Rows whose usage is all zero (calls made
   inside a REPL script) are skipped.
@@ -30,8 +30,13 @@ Reading rules:
 deduplicated nonzero-usage calls with their usage, the ordered non-assistant rows
 with the number of calls before each, and the last assistant message) so further
 measurements can be added without re-walking files. `--json` prints
-{"skipped": {reason: n}, "types": {type: {"runs": n, "opening": {...},
-"calls": {"median": n}}}}, calls being deduplicated nonzero-usage API calls per run.
+{"skipped": {reason: n}, "types": {type: {...}}} where each type carries "runs"; "opening" (p25 / median / p75);
+"calls" ({"median": n}, deduplicated nonzero-usage API calls per run); "opening_parts" (estimated median tokens
+per part of the rows before the first call, plus the residual not in transcript rows); "turn2" (runs, no_turn_2,
+shrunk, and the context summary); "growth" (turn-2 context minus opening, shrunk runs left out); "growth_parts"
+(the same split for the rows between calls 1 and 2, plus turn 1's output); and "outcomes" (see below).
+Token counts above 2**53 are not numbers, and a part's size is its row's line length, or for a nested_memory
+attachment the length of its content; prompt_snapshot attachments are no part and fall into the residual.
 
 Each run's outcome is read from its last assistant message among the nonzero-usage calls, a final text
 block or the `message` of a `SubagentHandback` tool call (rows sharing one message.id are read whole): a `Status:` line value or a leading `BLOCKED:` / `NEEDS_CONTEXT:` token, classed done
