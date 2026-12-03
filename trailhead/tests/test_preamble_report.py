@@ -7,7 +7,6 @@ under tmp_path, and runs the real script as a subprocess, asserting on exit code
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -63,7 +62,6 @@ def _run(root, *args):
         capture_output=True,
         text=True,
         timeout=60,
-        env={k: v for k, v in os.environ.items()},
     )
 
 
@@ -437,7 +435,7 @@ def _ending(root, name, final_text, agent_type="builder", earlier_text="working"
 
 
 def _outcomes(root, agent_type="builder"):
-    return _json(_run(root, "--json"))["types"][agent_type]["outcomes"]
+    return _type(root, agent_type)["outcomes"]
 
 
 def test_final_messages_classify_into_blocked_needs_context_done_and_unknown(tmp_path):
@@ -472,7 +470,7 @@ def test_unknown_runs_count_in_all_runs_share_but_not_classified_share(tmp_path)
     _ending(tmp_path, "b", "Status: DONE")
     _ending(tmp_path, "c", "no status here")
     _ending(tmp_path, "d", "none either")
-    t = _json(_run(tmp_path, "--json"))["types"]["builder"]
+    t = _type(tmp_path)
     o = t["outcomes"]
     assert t["runs"] == 4
     assert o["unknown"] == 2
