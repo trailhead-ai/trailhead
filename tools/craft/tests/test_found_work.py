@@ -1743,7 +1743,9 @@ def test_each_transition_changes_exactly_the_named_entries_status_lines(
     assert [ln.split(" | ")[0] for ln in bodies(lore, "found-work")] == [f"found-work: {decision_kind}"] * 2
 
 
-CHECK_LINES = "  - verdict: keep\n  - verdict: drop: moot\n  - severity: high\n  - category: secrets\n"
+CHECK_LINES = (
+    "  - verdict: keep\n  - verdict: drop: moot\n  - verdict: kept by operator\n  - severity: high\n  - category: secrets\n"
+)
 
 
 @pytest.mark.parametrize("kind,prior,expected,line,decision_kind", TRANSITIONS)
@@ -1760,7 +1762,7 @@ def test_a_transition_on_an_entry_with_check_lines_lands_and_leaves_them_byte_id
     import followups as fu
     first = fu.parse_followups(now)[0]
     assert (first.verdicts, first.severity, first.category) == (
-        (("keep", None), ("drop", "moot")), "high", "secrets")
+        (("keep", None), ("drop", "moot"), ("kept by operator", None)), "high", "secrets")
 
 
 def test_a_drop_on_an_entry_with_check_lines_lands_and_leaves_them_byte_identical(capsys, tmp_path):
@@ -1893,23 +1895,27 @@ def test_an_unreadable_spec_fails_closed_with_exit_2(capsys, tmp_path):
 
 
 WRONG_PRIOR = [
-    ("fold", "folded into task/OTHER", "entry-not-open"),
-    ("fold", "done by task/OTHER", "entry-not-open"),
-    ("fold", "dropped: not worth it", "entry-not-open"),
-    ("done", "folded into task/OTHER", "entry-not-folded-here"),
-    ("reopen", "folded into task/OTHER", "entry-not-folded-here"),
-    ("done", "open", "entry-not-folded-here"),
-    ("done", "dropped: no", "entry-not-folded-here"),
-    ("reopen", "done by task/p", "entry-not-folded-here"),
-    ("reopen", "dropped: no", "entry-not-folded-here"),
+    ("fold", "folded into task/OTHER", "entry-not-open", ""),
+    ("fold", "done by task/OTHER", "entry-not-open", ""),
+    ("fold", "dropped: not worth it", "entry-not-open", ""),
+    ("done", "folded into task/OTHER", "entry-not-folded-here", ""),
+    ("reopen", "folded into task/OTHER", "entry-not-folded-here", ""),
+    ("done", "open", "entry-not-folded-here", ""),
+    ("done", "dropped: no", "entry-not-folded-here", ""),
+    ("reopen", "done by task/p", "entry-not-folded-here", ""),
+    ("reopen", "dropped: no", "entry-not-folded-here", ""),
+    ("fold", "open", "entry-awaits-operator", "  - verdict: drop: nowhere: a duplicate\n"),
+    ("fold", "open", "entry-awaits-operator", "  - verdict: merge into F2: the same finding\n"),
 ]
 
 
-@pytest.mark.parametrize("kind,status,code_", WRONG_PRIOR)
+@pytest.mark.parametrize("kind,status,code_,extra", WRONG_PRIOR)
 def test_a_wrong_prior_status_is_refused_with_its_code_and_nothing_captured_or_written(
-    capsys, kind, status, code_, tmp_path
+    capsys, kind, status, code_, extra, tmp_path
 ):
-    lore = spec_lore(tmp_path, spec_body(entry_md(1, status=status)), tasks=BUILT, task_bodies=BUILT_BODIES)
+    lore = spec_lore(
+        tmp_path, spec_body(entry_md(1, status=status, extra=extra), entry_md(2)), tasks=BUILT, task_bodies=BUILT_BODIES
+    )
     code, out, err = run_entry(transition(kind), lore, capsys)
     assert code == 1
     assert reason_of(err) == code_
@@ -3808,6 +3814,38 @@ def test_security_urgent_is_yes_only_for_a_marked_entry_rated_medium_or_above_or
     assert [ln for ln in lines[o + 1:c] if ln.startswith(("  severity:", "  category:", "  security-urgent:"))] == []
 
 
+VERDICT_CASES = [
+    pytest.param("", "none", "no", id="no-verdict-line"),
+    pytest.param("  - verdict: keep\n", "keep", "no", id="keep"),
+    pytest.param("  - verdict: drop: nowhere: a duplicate\n", "drop", "yes", id="drop"),
+    pytest.param("  - verdict: merge into F2: the same finding\n", "merge", "yes", id="merge"),
+    pytest.param(
+        "  - verdict: drop: nowhere: a duplicate\n  - verdict: kept by operator\n",
+        "kept by operator", "no", id="drop-then-kept-by-operator",
+    ),
+    pytest.param(
+        "  - verdict: drop: nowhere: a duplicate\n  - verdict: restored by operator\n",
+        "restored by operator", "no", id="drop-then-restored-by-operator",
+    ),
+]
+
+
+@pytest.mark.parametrize("extra,verdict,awaits", VERDICT_CASES)
+def test_the_open_listing_names_the_governing_verdict_and_whether_the_entry_awaits_the_operator(
+    capsys, tmp_path, extra, verdict, awaits
+):
+    body = spec_body(entry_md(1, extra=extra), entry_md(2))
+    code, out, err = run_entries(spec_lore(tmp_path, spec=body), capsys, "--open")
+    assert code == 0, err
+    lines, o, c = fence_span(out, "F1")
+    outside = lines[:o] + lines[c + 1:]
+    assert f"  verdict: {verdict}" in outside
+    assert f"  awaits-operator: {awaits}" in outside
+    assert [ln for ln in lines[o + 1:c] if ln.startswith(("  verdict:", "  awaits-operator:"))] == []
+    other = block(out, "F2")
+    assert "  verdict: none" in other and "  awaits-operator: no" in other
+
+
 @pytest.mark.parametrize("args,status", MODES)
 def test_found_is_a_line_inside_the_fence_after_what_and_nowhere_outside(capsys, tmp_path, args, status):
     body = spec_body(entry_md(1, status=status, found="reviewing the parser"))
@@ -3853,7 +3891,7 @@ def test_open_listing_puts_security_right_after_where(capsys, tmp_path):
     assert code == 0, err
     lines, o, _ = fence_span(out, "F1")
     assert [ln.split(":")[0].strip() for ln in lines[:o]] == [
-        "where", "security", "severity", "category", "security-urgent",
+        "where", "security", "severity", "category", "security-urgent", "verdict", "awaits-operator",
     ]
 
 

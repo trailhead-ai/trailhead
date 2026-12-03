@@ -415,6 +415,7 @@ REASON_CODES = frozenset(
         "reason-required",
         "unknown-entry",
         "entry-not-open",
+        "entry-awaits-operator",
         "entry-not-folded-here",
         "entry-not-built",
         "entry-not-dropped",
@@ -1619,7 +1620,9 @@ def _named_by(
     return named
 
 
-def _render_entry(e: followups.Entry, named_by: list[tuple[str, str]] | None) -> list[str]:
+def _render_entry(
+    e: followups.Entry, named_by: list[tuple[str, str]] | None, *, show_verdict: bool = False
+) -> list[str]:
     lines = [e.id, f"  where: {', '.join(_redact_where(w) for w in e.where)}"]
     if named_by is not None:
         lines.append(f"  named-by: {', '.join(f'{task} ({status})' for task, status in named_by) or 'none'}")
@@ -1628,6 +1631,13 @@ def _render_entry(e: followups.Entry, named_by: list[tuple[str, str]] | None) ->
         f"  severity: {e.severity or 'none'}",
         f"  category: {e.category or 'none'}",
         f"  security-urgent: {'yes' if _is_security_urgent(e) else 'no'}",
+    ]
+    if show_verdict:
+        lines += [
+            f"  verdict: {e.governing_verdict[0] if e.governing_verdict else 'none'}",
+            f"  awaits-operator: {'yes' if e.awaits_operator else 'no'}",
+        ]
+    lines += [
         f"  {DATA_FENCE}",
         f"  title: {_clean(e.title)}",
         f"  what: {_clean(e.what)}",
@@ -1656,7 +1666,7 @@ def list_entries(spec: str, runner, *, folded_into: str | None, vault: str | Non
         " entry's marker and severity; the fenced `found:` line is where the entry was found.",
     ]
     for e in chosen:
-        lines += _render_entry(e, None if named is None else named[e.id])
+        lines += _render_entry(e, None if named is None else named[e.id], show_verdict=folded_into is None)
     return "\n".join(lines)
 
 
@@ -1808,6 +1818,8 @@ def _classify(move: Move, e: followups.Entry) -> bool:
     if move.kind == "fold":
         if e.status_kind != "open":
             raise Refusal(f"{e.id} is not open", "entry-not-open")
+        if e.awaits_operator:
+            raise Refusal(f"{e.id} awaits the operator's answer on the checker's verdict", "entry-awaits-operator")
         return True
     if (e.status_kind, e.status_detail) != ("folded", move.parent):
         raise Refusal(f"{e.id} is not folded into {move.parent}", "entry-not-folded-here")

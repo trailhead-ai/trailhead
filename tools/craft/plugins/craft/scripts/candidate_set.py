@@ -250,6 +250,7 @@ STDOUT_LINE_KEYS = (
     "partial",
     "waiting",
     "entries-open",
+    "entries-awaiting-operator",
     "entries-folded",
     "complete-eligible",
 )
@@ -950,9 +951,10 @@ def main(argv: list[str]) -> int:
         _err(f"reason: the spec's `## Follow-ups` section is not readable ({e.reason_code})")
         _err(f"reason-code: {_MALFORMED_FOLLOWUPS_REASON_CODE}")
         return 2
-    entries_open = [e.id for e in followups if e.status_kind == "open"]
+    entries_open = [e.id for e in followups if e.status_kind == "open" and not e.awaits_operator]
+    entries_awaiting = [e.id for e in followups if e.awaits_operator]
     entries_folded = [e.id for e in followups if e.status_kind == "folded"]
-    if entries_open or entries_folded:
+    if entries_open or entries_awaiting or entries_folded:
         eligible = False
 
     candidates = [c for c in criteria if c not in covered and c not in waiting_ids]
@@ -964,6 +966,7 @@ def main(argv: list[str]) -> int:
         ", ".join(partial) if partial else "none",
         ", ".join(waiting) if waiting else "none",
         ", ".join(entries_open) if entries_open else "none",
+        ", ".join(entries_awaiting) if entries_awaiting else "none",
         ", ".join(entries_folded) if entries_folded else "none",
         "yes" if eligible else "no",
     )

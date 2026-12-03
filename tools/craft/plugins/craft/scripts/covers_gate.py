@@ -384,12 +384,19 @@ def _certify_folds(spec_body: str, folds: list[str]) -> int:
     except (DuplicateHeadingError, followups.DuplicateHeadingError, followups.FollowupsError) as e:
         _err(f"reason-code: {e.reason_code}")
         return 2
-    status = {e.id: e.status_kind for e in entries}
-    bad = [
-        f"{fid} ({'not open: ' + status[fid] if fid in status else 'not in the follow-ups section'})"
-        for fid in folds
-        if status.get(fid) != "open"
-    ]
+    by_id = {e.id: e for e in entries}
+
+    def _why(fid: str) -> str | None:
+        e = by_id.get(fid)
+        if e is None:
+            return "not in the follow-ups section"
+        if e.status_kind != "open":
+            return f"not open: {e.status_kind}"
+        if e.awaits_operator:
+            return "awaiting the operator"
+        return None
+
+    bad = [f"{fid} ({why})" for fid in folds if (why := _why(fid))]
     if bad:
         _err(f"reason: --folds names follow-up(s) that cannot be folded: {', '.join(bad)}")
         return 1
