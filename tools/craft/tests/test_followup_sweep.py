@@ -671,6 +671,55 @@ class ChangesBeforeEveryRead:
         return self.lore(argv, stdin)
 
 
+def test_a_write_that_landed_is_reported_written_when_only_its_result_line_could_not_be_logged(
+    lore, tmp_path, capsys
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"), row("F2"))
+    lore.inject(["session", "candidate", "--kind", "found-work-result"], returncode=1, stderr="boom")
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 2
+    assert len(updates(lore)) == 1
+    assert entries_of(lore)["F1"].status_kind == "dropped"
+    assert out.splitlines()[-1] == "status: written"
+    assert s.result()["status"] == "written"
+    assert s.result()["unchecked"] == 0
+
+
+def test_a_write_that_failed_is_left_unchecked_even_when_its_result_line_could_not_be_logged_either(
+    lore, tmp_path, capsys
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    lore.inject(["record", "update"], returncode=1, stderr="boom")
+    lore.inject(["session", "candidate", "--kind", "found-work-result"], returncode=1, stderr="boom")
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 2
+    assert entries_of(lore)["F1"].status_kind == "open"
+    assert out.splitlines()[-1] == "status: left-unchecked write-failed"
+
+
+def test_a_decision_line_that_could_not_be_logged_leaves_the_spec_unchecked_and_writes_nothing(
+    lore, tmp_path, capsys
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    lore.inject(["session", "candidate", "--kind", "found-work"], returncode=1, stderr="boom")
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 2
+    assert updates(lore) == []
+    assert out.splitlines()[-1] == "status: left-unchecked capture-failed"
+    assert s.result()["unchecked"] == s.result()["sent"] == 1
+
+
 def test_a_spec_that_changes_again_on_the_retry_is_left_as_it_is_and_reported_left_unchecked(lore, tmp_path, capsys):
     s = Sweep(lore, tmp_path, five())
     s.rows(row("F1", "drop", "obsolete"))

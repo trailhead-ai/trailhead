@@ -57,7 +57,8 @@ whether refused before the capture or at write time, or an entry of it refused `
 open with no verdict and whose merge targets are still open are kept, and the write is tried once more against
 the new revision; if that is refused too, or the re-read fails, nothing is written and the spec is left
 unchecked. Exit codes are found_work's: 0 done, 1 refused, 2 the decision lines could not be captured or a
-lookup failed, 3 the write failed. Its output is one block:
+lookup failed, 3 the write failed. When the write landed and only the result lines could not be captured, the exit
+is 2 and the status is `written`. Its output is one block:
 
     spec/<id>
     Checker drops and merges:        (non-held drops and merges, with the checker run id)
@@ -464,6 +465,9 @@ def _attempt(spec, moves, revision, runner, session_id, vault) -> tuple[int, str
     except found_work.Refusal as refusal:
         lookup = refusal.reason_code in found_work.LOOKUP_CODES
         return (found_work.EXIT_LOOKUP_FAILED if lookup else found_work.EXIT_REFUSED), refusal.reason_code, ""
+    if code == found_work.EXIT_CAPTURE_FAILED and not text.startswith("capture-failed"):
+        failed = [c for c in _REASON_CODE_RE.findall(text) if c != "none"]
+        return code, (failed[-1] if failed else None), text
     return code, (_failure_code(code, text) if code else None), text
 
 
