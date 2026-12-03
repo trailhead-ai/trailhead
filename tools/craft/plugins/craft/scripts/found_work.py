@@ -34,26 +34,35 @@ decision line was captured with exit 0 and returns a `WriteResult`. `folded` and
 tests inject a fake.
 
 The check object (required on `deferred`, `separate` and `brainstorm`, refused `check-required` when absent, and on
-`checker-dropped`; refused `malformed-input` on any other decision or when outside this closed vocabulary), exactly one of:
+`checker-dropped`; refused `malformed-input` on any other decision or when outside this closed vocabulary), exactly
+one of:
     {"verdict": "keep", "run": "chk-<8 hex>"}            (`reason` / `merge_into` may be null)
     {"verdict": "drop", "reason": "<why>", "run": "chk-<8 hex>"}
     {"verdict": "merge", "reason": "<why>", "merge_into": "F<n>", "run": "chk-<8 hex>"}   (`checker-dropped` only)
-    {"verdict": "kept by operator"}                       (or with the "run" and "reason" of the checker's drop it overruled)
+    {"verdict": "kept by operator"}                       (or with the "run" and "reason" of the checker's drop it
+    overruled)
     {"unchecked": "<one of UNCHECKED_CODES>"}              (not on `checker-dropped`; may carry `security` / `held`)
 `run` is the `run_id` `verdicts` printed. `check-required` is a guardrail against a forgotten check, not proof of one: a
 run id is the session's own claim, and nothing here confirms the checker ran or that the verdict is the one it returned.
-A verdict or unchecked object may also carry the `security` and `held` flags of the verdict line it copies; `decide` refuses
+A verdict or unchecked object may also carry the `security` and `held` flags of the verdict line it copies; `decide`
+refuses
 `check-flags-contradict` a decision that leaves `finding.security` or `held` false where that line sets it, so an item
-the verdict line marks held or security cannot be dropped or written as if it were not. A check that carries neither flag
+the verdict line marks held or security cannot be dropped or written as if it were not. A check that carries neither
+flag
 is not cross-checked. The check rides the log's `why:` as a prefix, joined to the session's own
-reason by "; " (the six-field line never gains a " | "): `check: keep <run>` (`check: keep <run>: <reason>` when the checker gave one), `check: drop <run>: <reason>`,
-`check: unchecked <code>`, `check: kept by operator`. A "; " inside a checker reason is written ", " on the log line, so the report can split the checker's reason from the session's; a drop's reason that would overflow the parser's 500-character limit once its `checker <run>: ` label is added is cut with an ellipsis. A `deferred` decision writes the matching verdict line on the entry
+reason by "; " (the six-field line never gains a " | "): `check: keep <run>` (`check: keep <run>: <reason>` when the
+checker gave one), `check: drop <run>: <reason>`,
+`check: unchecked <code>`, `check: kept by operator`. A "; " inside a checker reason is written ", " on the log line,
+so the report can split the checker's reason from the session's; a drop's reason that would overflow the parser's
+500-character limit once its `checker <run>: ` label is added is cut with an ellipsis. A `deferred` decision writes
+the matching verdict line on the entry
 it creates (`verdict: keep`, `verdict: drop: checker <run>: <reason>`, `verdict: kept by operator`; none for unchecked);
 `separate` and `brainstorm` put the same prefix in their task body as a `check:` line. `held: true` marks a security,
 urgent or operator-owned item. A `drop` check on a `deferred`, `separate` or `brainstorm` decision is refused
 `drop-check-needs-held` unless the item is held or a security finding: the checker drops only an item nothing holds. A
 `merge` check is never on one of them; a held merge rides as a `drop` whose reason begins `merged into F<n>: `, and a
-security finding's replaced reason keeps that prefix. `checker-dropped` (a `drop` or `merge` check, required) writes nothing: its `why` is
+security finding's replaced reason keeps that prefix. `checker-dropped` (a `drop` or `merge` check, required) writes
+nothing: its `why` is
 `nowhere: checker <run>: <reason>` (a merge: `nowhere: checker <run>: merged into F<n>: <reason>`), the document's own
 `reason` is not used, and the candidate holds a second line `what: <what>` so the item can still be written for
 later. It is refused `drop-needs-operator` for a security finding or a `held` item, before anything is captured. A
@@ -98,7 +107,8 @@ or the decision is refused before anything is captured.
 A security finding is reduced to its locations before anything is scrubbed, captured or
 printed: `found` becomes "security finding — see location", `what` "security finding —
 see <where paths, line included>", `title` "Security finding at <where paths> (ref <8 hex
-digits of an HMAC-SHA256 of the location and raw title, keyed by a local secret>)", and a non-empty `reason` that same fixed "security
+digits of an HMAC-SHA256 of the location and raw title, keyed by a local secret>)", and a non-empty `reason` that same
+fixed "security
 finding — see location" sentence (still non-empty, so a dropped security finding keeps
 its reason). Only the `where` paths, the digest and those fixed sentences survive. The
 secret (`found-work-ref-secret`) is created on first use, owner-only (0600, in a 0700 `craft` directory) under
@@ -112,7 +122,8 @@ surrogate escape as `malformed-input`, before anything is captured or written.
 A `restore` of a security entry takes no `what` from the document, and a narrower `where` re-derives its title and
 `what` from that location, as above; a restore of any other entry takes the supplied text.
 `task-line task/<id>` prints `task/<id> | <status> | <title scrubbed, at most 80 characters>`; `scrub --cap N`
-caps its one line (and refuses non-UTF-8 input as `non-utf8-stdin`); both print each backtick as a straight quote, so the
+caps its one line (and refuses non-UTF-8 input as `non-utf8-stdin`); both print each backtick as a straight quote, so
+the
 line can sit inside a code span. A `drop` whose reason names a task that is done,
 dropped or superseded is refused as `drop-target-closed`, checked again just before the write.
 
@@ -196,9 +207,11 @@ alone sees a parent's Build, Slice and Plan lines together, each still rendered 
 misreported. Without `--parent`, two decisions of one kind on one finding under different parents stay two
 lines. Output: first, under `NEEDS_OPERATOR_HEADING`, each `failed` result not later retried to `written` marked not
 written (what happened, what to do; flush files it as a task) and each brainstorm task with its
-`/craft:brainstorm task/<id>` command, each unchecked item and each deferred, separate or brainstorm item carrying a held drop
+`/craft:brainstorm task/<id>` command, each unchecked item and each deferred, separate or brainstorm item carrying a
+held drop
 verdict; then the checker's drops and merges under `CHECKER_DROPS_HEADING` (one a later write of the same finding
-supersedes is left out); then each decision as a plain sentence, the checker's verdict said in words. A line before all of
+supersedes is left out); then each decision as a plain sentence, the checker's verdict said in words. A line before
+all of
 these warns when more than half of the items sent to the checker came back unchecked;
 or exactly `NO_DECISIONS_LINE`. A session that does not exist yet reads as no
 decisions; any other failure to read it exits 2 `session-unreadable` rather than
@@ -299,7 +312,8 @@ parser's own code, or `lookup-failed`) and nothing on stdout; unusable arguments
 exit 1.
 
 `verdicts` turns the follow-up checker's reply into one normalized verdict per item. `--items` is a JSON array of
-`{"id", "title", "what", "where", "found", "security", "held"?, "severity"?, "category"?}` (ids distinct, `^[A-Za-z0-9._-]+$`;
+`{"id", "title", "what", "where", "found", "security", "held"?, "severity"?, "category"?}` (ids distinct,
+`^[A-Za-z0-9._-]+$`;
 an empty array is refused `no-items`, an unreadable file or repeated id `malformed-input`, both exit 1);
 `--open-entries` is a JSON array of `{"id": "F<n>", ...}`, the spec's open entries (may be empty). stdin is the
 reply: exactly one fenced ```json block holding `{"verdicts": [{"id", "verdict": "keep"|"drop"|"merge", "reason",
@@ -1260,7 +1274,9 @@ def parse_log(body: str) -> list[Logged]:
             f = _fields(line, "found-work: ", ["parent", "record", "finding", "where", "why"], "assumption")
             known = f and f[0] in KNOWN_DECISIONS + ENTRY_KINDS
             if known and _ID_RE.fullmatch(f[1]) and _RECORD_RE.fullmatch(f[2]) and f[3]:
-                entries.append(Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase))
+                entries.append(
+                    Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase)
+                )
                 detailed = entries[-1] if f[0] == CHECKER_DROPPED else None
             elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
                 detailed.what = "" if line == WHAT_PREFIX + "-" else line[len(WHAT_PREFIX):]
@@ -1719,7 +1735,11 @@ class Planned:
         move, entry = self.move, self.entry
         if _is_marked(entry):
             if move.where is None:
-                title = entry.title if entry.title.startswith(SECURITY_TITLE_PREFIX) else _security_title(entry, entry.where)
+                title = (
+                    entry.title
+                    if entry.title.startswith(SECURITY_TITLE_PREFIX)
+                    else _security_title(entry, entry.where)
+                )
                 return title, _clean(entry.what), entry.where
             where = tuple(dict.fromkeys(_LINE_SUFFIX_RE.sub("", w) for w in move.where))
             what = f"{SECURITY_REPLACEMENT_PREFIX} {', '.join(move.where)}"
@@ -1885,7 +1905,9 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
         new_id = None
         if m.kind == "restore" and m.where is not None and _is_marked(e):
             if not any(_LOCATION_RE.fullmatch(w) for w in m.where):
-                raise Refusal("a security finding needs a path:line location in where", "security-detail-without-location")
+                raise Refusal(
+                    "a security finding needs a path:line location in where", "security-detail-without-location"
+                )
         if m.kind == "restore":
             prior = [r.id for r in parsed if r.status_kind == "open" and r.found == _restored_found(e)]
             if prior:
@@ -2182,7 +2204,9 @@ def _restore_text(doc: dict, kind: str, count: int) -> dict:
     if not keys:
         return {}
     if kind != "restore" or count != 1:
-        raise Refusal("title, what and where narrow one restored entry: only a restore of one entry takes them", "malformed-input")
+        raise Refusal(
+            "title, what and where narrow one restored entry: only a restore of one entry takes them", "malformed-input"
+        )
     out: dict = {}
     for key in ("title", "what"):
         if key in doc:

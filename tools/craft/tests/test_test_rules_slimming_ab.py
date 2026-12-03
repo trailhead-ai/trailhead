@@ -198,7 +198,8 @@ def test_the_grants_command_prints_what_shlex_parses_back_to_the_live_grants():
     assert shlex.split(done.stdout) == live
     printed = shlex.split(done.stdout)
     assert printed.count(WRAPPER_GRANT) == 1
-    assert [g for g in printed if "run-tests" in g] == [WRAPPER_GRANT]
+    assert [g for g in printed if g.startswith("Bash(./run-tests")] == [WRAPPER_GRANT]
+    assert not [g for g in printed if "run-tests" in g and "*" in g]
 
 
 def test_bar_text_is_the_text_between_the_delimiters(tmp_path):

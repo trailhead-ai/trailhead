@@ -20,7 +20,7 @@ named below, by name; the default installs them all.)
 | Area | What it covers |
 |---|---|
 | Planning | Turn fuzzy ideas into specs and implementation plans |
-| Execute | TDD subagent-driven implementation, task by task, gated per-task by a conformance check; once every task lands, a whole-change simplify → test-value → correctness → conditional-security pipeline runs before close |
+| Execute | TDD subagent-driven implementation, task by task, gated per-task by a conformance check; once every task lands, a whole-change simplify → test-value (one shared full gate after both) → correctness and conditional security (dispatched together, one fix batch, one full gate) pipeline runs before close |
 | Review | Whole-change/PR adversarial review, dispatched standalone before merge or as execute's correctness phase |
 | Council | Four-lens review panel (builder / reliability / security / advocate) |
 | Spec gauntlet | Adversarial spec review passes (premise, consistency, divergence) dispatched alongside the council quartet |
@@ -36,7 +36,7 @@ tests), `craft:executor` (TDD implementer), `craft:drift-gate` (per-task
 conformance gate — plan delivered, executor's status claim holds, next task
 unblocked; quality and style are explicitly out of scope), `craft:simplifier`
 (whole-change simplify-mutation phase in execute's After All Tasks pipeline —
-removes cross-task duplication and dead scaffolding, write-scope mechanically
+removes cross-task duplication and dead scaffolding, re-greens with the scoped suite, write-scope mechanically
 enforced by `footprint_guard.py`)
 
 **Review:** `craft:code-reviewer` — whole-change/PR reviewer. Dispatched

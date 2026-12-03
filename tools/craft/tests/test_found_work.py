@@ -873,7 +873,9 @@ def test_report_lists_each_checker_drop_and_merge_under_its_own_heading(capsys, 
     lore = session_lore(tmp_path)
     seed_checked(lore, f"nowhere: checker {RUN}: duplicate of F1", "checker-dropped", "Drop one", "task/A")
     seed_checked(lore, f"nowhere: checker {RUN}: already covered", "checker-dropped", "Drop two", "task/A")
-    seed_checked(lore, f"nowhere: checker {RUN}: merged into F3: same root cause", "checker-dropped", "Merge me", "task/A")
+    seed_checked(
+        lore, f"nowhere: checker {RUN}: merged into F3: same root cause", "checker-dropped", "Merge me", "task/A"
+    )
     _, out, _ = run_report("task/A", lore, capsys)
     lines = out.splitlines()
     at = lines.index(fw.CHECKER_DROPS_HEADING)
@@ -3969,8 +3971,8 @@ def test_verdicts_prints_one_verdict_per_item_in_item_order_each_with_the_run_id
     reply = fenced([drop(i) if i % 2 else keep(i) for i in reversed(range(1, n + 1))])
     code, lines, err = run_verdicts(tmp_path, capsys, items, reply)
     assert code == 0, err
-    assert [(l["id"], l["kind"]) for l in lines] == [(f"I{i}", "drop" if i % 2 else "keep") for i in range(1, n + 1)]
-    assert len({l["run_id"] for l in lines}) == 1 and RUN_ID.fullmatch(lines[0]["run_id"])
+    assert [(ln["id"], ln["kind"]) for ln in lines] == [(f"I{i}", "drop" if i % 2 else "keep") for i in range(1, n + 1)]
+    assert len({ln["run_id"] for ln in lines}) == 1 and RUN_ID.fullmatch(lines[0]["run_id"])
     assert lines[0]["reason"] == "the premise is false: the guard exists"
     assert lines[0]["reason_code"] is None
 
@@ -3992,7 +3994,7 @@ def test_a_reply_missing_one_items_verdict_leaves_that_item_unchecked_and_the_ot
     items = [check_item(i) for i in (1, 2, 3)]
     code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1), drop(3)]))
     assert code == 0, err
-    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+    assert [(ln["id"], ln["kind"], ln["reason_code"]) for ln in lines] == [
         ("I1", "keep", None), ("I2", "unchecked", "no-verdict"), ("I3", "drop", None),
     ]
     assert lines[1]["reason"] is None and lines[1]["run_id"] == lines[0]["run_id"]
@@ -4002,7 +4004,7 @@ def test_two_verdicts_for_one_item_leave_that_item_unchecked_and_the_others_as_g
     items = [check_item(i) for i in (1, 2)]
     code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([keep(1), drop(1), keep(2)]))
     assert code == 0, err
-    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+    assert [(ln["id"], ln["kind"], ln["reason_code"]) for ln in lines] == [
         ("I1", "unchecked", "duplicate-verdict"), ("I2", "keep", None),
     ]
 
@@ -4010,7 +4012,7 @@ def test_two_verdicts_for_one_item_leave_that_item_unchecked_and_the_others_as_g
 def test_a_verdict_for_an_id_that_was_not_given_adds_no_line(capsys, tmp_path):
     code, lines, err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([keep(1), keep(9)]))
     assert code == 0, err
-    assert [l["id"] for l in lines] == ["I1"]
+    assert [ln["id"] for ln in lines] == ["I1"]
 
 
 REPLY_FAILURES = [
@@ -4032,7 +4034,7 @@ def test_a_reply_with_no_usable_verdict_block_makes_every_item_unchecked_and_sti
     items = [check_item(i) for i in (1, 2)]
     code, lines, err = run_verdicts(tmp_path, capsys, items, reply)
     assert code == 0, err
-    assert [(l["id"], l["kind"], l["reason_code"]) for l in lines] == [
+    assert [(ln["id"], ln["kind"], ln["reason_code"]) for ln in lines] == [
         ("I1", "unchecked", code_name), ("I2", "unchecked", code_name),
     ]
 
@@ -4041,7 +4043,7 @@ def test_an_unrecognised_verdict_kind_leaves_that_item_unchecked(capsys, tmp_pat
     items = [check_item(i) for i in (1, 2)]
     code, lines, err = run_verdicts(tmp_path, capsys, items, fenced([{"id": "I1", "verdict": "maybe"}, keep(2)]))
     assert code == 0, err
-    assert [(l["kind"], l["reason_code"]) for l in lines] == [("unchecked", "unreadable-verdict"), ("keep", None)]
+    assert [(ln["kind"], ln["reason_code"]) for ln in lines] == [("unchecked", "unreadable-verdict"), ("keep", None)]
 
 
 def test_a_credential_shaped_reason_is_scrubbed_in_the_printed_verdict(capsys, tmp_path):
@@ -4127,7 +4129,9 @@ def test_a_severity_is_carried_only_for_an_unrated_security_item_and_inside_the_
     assert (line["kind"], line["severity"]) == ("keep", carried)
 
 
-@pytest.mark.parametrize("items", ["{}", "not json", '[{"title": "no id"}]', json.dumps([check_item(1), check_item(1)])])
+@pytest.mark.parametrize(
+    "items", ["{}", "not json", '[{"title": "no id"}]', json.dumps([check_item(1), check_item(1)])]
+)
 def test_an_items_file_that_cannot_be_read_as_distinct_items_is_refused_before_anything_is_logged(
     capsys, tmp_path, items
 ):
@@ -4151,7 +4155,7 @@ def test_a_failed_run_capture_still_prints_the_verdicts_and_exits_two(capsys, tm
     code, lines, err = run_verdicts(tmp_path, capsys, [check_item(1)], fenced([keep(1)]), lore=lore)
     assert code == 2
     assert "reason-code: capture-failed" in err
-    assert [(l["id"], l["kind"]) for l in lines] == [("I1", "keep")]
+    assert [(ln["id"], ln["kind"]) for ln in lines] == [("I1", "keep")]
 
 
 
@@ -4492,7 +4496,7 @@ def test_report_lists_a_separate_or_brainstorm_item_with_a_drop_verdict_among_wh
     _, out, _ = run_report("task/A", lore, capsys)
     lines = out.splitlines()
     assert lines[0] == fw.NEEDS_OPERATOR_HEADING
-    held = [l for l in lines if l.startswith("Held drop verdict:")]
+    held = [ln for ln in lines if ln.startswith("Held drop verdict:")]
     assert held == [
         f"Held drop verdict: Defer me at src/a.py: the checker said to drop it (checker {RUN}: duplicate of F1),"
         f" but it was written as task/new."
@@ -4524,14 +4528,20 @@ def test_report_omits_a_checker_drop_the_operator_later_deferred(capsys, tmp_pat
     seed_checked(lore, f"nowhere: checker {RUN}: dup", "checker-dropped", "Other", "task/A")
     seed_checked(lore, "check: kept by operator; wanted", title="Same")
     _, out, _ = run_report("task/A", lore, capsys)
-    drops = [l for l in out.splitlines() if l.startswith("Dropped by the checker")]
+    drops = [ln for ln in out.splitlines() if ln.startswith("Dropped by the checker")]
     assert drops == [f"Dropped by the checker: Other, because dup (checker {RUN})."]
 
 
 @pytest.mark.parametrize("verdict", [keep, drop, merge], ids=["keep", "drop", "merge"])
 def test_verdicts_shows_a_security_items_reason_as_the_location_only_text(capsys, tmp_path, verdict):
     detail = "string-built query at src/m1.py:9 reachable from the q parameter"
-    entry = verdict(1, reason=detail) if verdict is keep else verdict(1, "F2", reason=detail) if verdict is merge else verdict(1, reason=detail)
+    entry = (
+        verdict(1, reason=detail)
+        if verdict is keep
+        else verdict(1, "F2", reason=detail)
+        if verdict is merge
+        else verdict(1, reason=detail)
+    )
     code, (line,), err = run_verdicts(
         tmp_path, capsys, [check_item(1, security=True)], fenced([entry]), open_entries=["F2"]
     )
@@ -4708,7 +4718,9 @@ def test_security_ref_keeps_two_findings_at_one_location_apart(tmp_path):
 
 
 def test_security_ref_differs_under_a_different_secret(tmp_path):
-    assert security_ref("same finding", ref_env(tmp_path, "one")) != security_ref("same finding", ref_env(tmp_path, "two"))
+    assert security_ref("same finding", ref_env(tmp_path, "one")) != security_ref(
+        "same finding", ref_env(tmp_path, "two")
+    )
 
 
 def test_security_secret_is_reused_so_a_later_run_keeps_the_ref(tmp_path):
@@ -5093,7 +5105,9 @@ def test_restore_entry_text_scrubs_and_neutralizes_a_supplied_title_and_what(cap
     assert "\n" not in new.title
 
 
-@pytest.mark.parametrize("bad", ["../etc/passwd", "src/../../x.py", "/etc/passwd"], ids=["leading-dotdot", "inner-dotdot", "absolute"])
+@pytest.mark.parametrize(
+    "bad", ["../etc/passwd", "src/../../x.py", "/etc/passwd"], ids=["leading-dotdot", "inner-dotdot", "absolute"]
+)
 def test_restore_entry_text_refuses_a_where_outside_the_repository_and_writes_nothing(capsys, bad, tmp_path):
     lore = restore_lore(tmp_path)
     doc = transition("restore", ("F2",), reason="narrower", where=[bad])
@@ -5133,7 +5147,9 @@ def test_restore_of_a_marked_entry_stores_no_detail_from_a_supplied_what(capsys,
     assert "SQLI-DETAIL" not in spec_now(lore) and "SQLI-DETAIL" not in " ".join(bodies(lore, "found-work"))
 
 
-def test_restore_of_a_marked_entry_with_a_narrower_where_derives_its_title_and_what_from_that_location(capsys, tmp_path):
+def test_restore_of_a_marked_entry_with_a_narrower_where_derives_its_title_and_what_from_that_location(
+    capsys, tmp_path
+):
     lore = spec_lore(tmp_path, spec_body(security_md(1, status="dropped: nowhere: x")), statuses=TARGETS)
     doc = transition("restore", ("F1",), reason="narrower", what="SQLI-DETAIL", where=["src/a.py:7"])
     code, out, err = run_entry(doc, lore, capsys)

@@ -62,7 +62,8 @@ Rules:
 1. **Payload delivery** — read the task's `**Delivers:**`, `**Test contract:**`, and `**Files:**`
    from the plan (a standalone leaf carries the same three labels in its own body). Does the diff
    actually deliver them? Do the tests the test contract describes exist and pass (re-run them if
-   the executor's report doesn't already show a clean run)?
+   the executor's report doesn't already show a clean run, using only the task's scoped test command
+   the dispatch names, never the full suite)?
 2. **Status claim** — does the executor's reported status (DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT
    / BLOCKED) match what you find in the diff? A DONE claim with a missing delivered item is drift,
    not a pass with a caveat.

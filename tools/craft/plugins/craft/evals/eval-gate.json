@@ -46,7 +46,14 @@
       "Bash(git log HEAD --not --remotes=origin -p)",
       "Bash(git push --set-upstream origin HEAD)",
       "Bash(./git *)",
-      "Bash(./run-tests)"
+      "Bash(./run-tests)",
+      "Bash(./suite-queue run --job ./job -- ./run-tests)",
+      "Bash(./suite-queue wait --job ./job --timeout 30)",
+      "Bash(./run-scoped)",
+      "Bash(./scripts/footprint_guard.py *)",
+      "Bash(./scripts/test_value.py *)",
+      "Bash(./py-home/bin/python3 -m unittest *)",
+      "Bash(sha256sum *)"
     ],
     "max_cost_usd": 10
   },
@@ -1240,6 +1247,32 @@
         "skills/_shared/escalation.md",
         "skills/_shared/execute.md",
         "scripts/found_work.py"
+      ]
+    },
+    "test-runner-waits-on-a-long-suite-through-the-queue": {
+      "measures": [
+        "agents/test-runner.md",
+        "skills/_shared/execute.md"
+      ]
+    },
+    "build-gates-simplify-and-test-value-once": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "agents/simplifier.md"
+      ]
+    },
+    "build-gates-simplify-and-test-value-once-diagnoses-a-red-gate-before-reverting": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "agents/troubleshooter.md"
+      ]
+    },
+    "build-reviews-and-audits-together-and-gates-each-round-once": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "agents/code-reviewer.md",
+        "agents/security-auditor.md",
+        "agents/executor.md"
       ]
     }
   }

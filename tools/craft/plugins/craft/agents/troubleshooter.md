@@ -64,6 +64,15 @@ Follow systematic debugging discipline:
    caller to run or authorize)
 6. **If a fix is obvious** — note it, but do not apply it. The caller decides.
 
+## Range diagnosis
+
+When the caller hands you failing test ids, their failure lines and a commit range, bisect that
+range with `git bisect run` using **only those failing tests** as the probe, so each step costs
+seconds rather than a full suite. Read the culprit commit's diff against the failure, then return
+the commit, the cause, and whether a small fix would keep the commit's value. Leave the tree as you
+found it: `git bisect reset`, HEAD where it started, `git status --porcelain` empty. Report a probe
+that flakes or a range with no single culprit as inconclusive rather than naming a commit.
+
 ## Length
 
 Hard cap: 600 words. Lead with the verified symptom + leading hypothesis; everything else is

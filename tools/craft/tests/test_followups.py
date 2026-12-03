@@ -230,7 +230,24 @@ def test_a_verdict_reason_with_a_control_character_is_malformed_entry(reason):
 
 @pytest.mark.parametrize(
     "codepoint",
-    [0xA0, 0x2007, 0x202F, 0x3000, 0x34F, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x17B4, 0x180E, 0xFE0F, 0xE0100, 0x2D7F, 0x16FE4],
+    [
+        0xA0,
+        0x2007,
+        0x202F,
+        0x3000,
+        0x34F,
+        0x115F,
+        0x1160,
+        0x3164,
+        0xFFA0,
+        0x2800,
+        0x17B4,
+        0x180E,
+        0xFE0F,
+        0xE0100,
+        0x2D7F,
+        0x16FE4,
+    ],
 )
 def test_a_verdict_reason_with_a_blank_rendering_character_is_malformed_entry_naming_its_code_point(codepoint):
     named = f"U+{codepoint:04X}"

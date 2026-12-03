@@ -584,7 +584,7 @@ plan.
 
 This one rule covers every dispatch on a standalone run: step 3's `executor` dispatch, step 4's
 `drift-gate` dispatch, Phase 2's `simplifier` dispatch, and Phase 3's whole-change
-correctness-review dispatch.
+correctness-review dispatch (and the security-auditor dispatched with it).
 
 - **`ready`** — dispatch only when the node carries the `(runnable)` marker. A standalone node
   rendered without the marker has an unmet `depends-on` edge — report it and stop rather than
@@ -982,8 +982,8 @@ reach past what it names, since which callers get touched is only knowable once 
 underway. The controller's own Phase 1 full-suite gate is not licence for per-slice full runs:
 per-slice runs stay scoped throughout the build, and the entire suite is never run per slice — it
 stays reserved for the full-suite gates themselves, at the controller's own [Phase
-1](#phase-1-test-runner-gate) checkpoint and whichever of Phase 2's simplify re-green and Phase 3's
-per-fix re-gate follow it.
+1](#phase-1-test-runner-gate) checkpoint, the shared post-cleanup gate that closes [Phase
+2.5](#phase-25-test-value), and the one gate of Phase 3 and 4's round.
 
 The Bash tool auto-backgrounds any command that runs past ~120s, so on a suite whose measured
 runtime exceeds that, "run it in the foreground" is impossible to obey without a stated override in
@@ -1087,7 +1087,8 @@ the two ways this finding gets spent rather than acted on.
 | **Large** (200+ lines or 5+ files) | Dispatch `drift-gate` for a conformance pass. Dispatch a second pass only when the first returns saturated/over-length. |
 
 When dispatching `drift-gate`, give it: plan path + task name, the executor's status report (so it
-can verify the claim), and base/head SHAs for the diff.
+can verify the claim), base/head SHAs for the diff, and the task's scoped test command, the only
+command it re-runs.
 
 Absorb the reviewer's verdict — `PASS` | `DRIFT` | `BLOCKED` — plus its findings into your working
 context. If it emits a `Security-surface:` line, carry it forward into a running list for the
@@ -1189,11 +1190,13 @@ Both keep the graph — not a prose list — the single source of truth for what
 
 ## After All Tasks
 
-Every child task is terminal (`done`/`dropped`/`superseded`). The whole change now runs a
-**sequential phase pipeline** — simplify → test value → correctness → conditional-security →
-flow-out → close. Run the phases **in order**; each builds on the settled state of the one before
-it. Record progress as you go (see [Phase progress and
-resumability](#phase-progress-and-resumability)) so a broken context can resume mid-pipeline.
+Every child task is terminal (`done`/`dropped`/`superseded`). The whole change now runs a **phase
+pipeline** — simplify → test value → correctness and conditional security (one round) → flow-out →
+close. Run the phases **in order**, Phases 3 and 4 together as one round; each builds on the settled
+state of the one before it. Phases 2 and 2.5 verify with the scoped suite only and share one full
+gate that closes [Phase 2.5](#phase-25-test-value), so the whole cleanup is gated once. Record
+progress as you go (see [Phase progress and resumability](#phase-progress-and-resumability)) so a
+broken context can resume mid-pipeline.
 
 Fix `base` once at the start: it is the commit the whole change started from (the parent's
 pre-execution SHA). `HEAD` is the current tip. The phases operate on the whole-change `base..HEAD`
@@ -1241,12 +1244,33 @@ checks) rather than running inline. Keeps the noisy test output out of your main
 a concise pass/fail. The pipeline does not advance to simplify until this gate is green — every
 later phase assumes a green baseline.
 
+**The queued full-gate dispatch.** Every full-suite command is dispatched to `test-runner` wrapped
+as `${CLAUDE_PLUGIN_ROOT}/scripts/suite_queue.py run --job <dir> -- <suite command>`, so parallel
+workspaces on one host run one full suite at a time. Each gate gets a **fresh `mktemp -d` job dir**,
+never one reused from an earlier gate; the dispatch names that directory and the Bash tool's ceiling
+to the agent. Scoped per-task commands are not wrapped.
+
+- **Before ticking the gate**, check that the `head` it reports equals the current `HEAD` and that
+  it reports `clean=true`. A mismatch, a `lost` run or a time-out is no green: re-dispatch with a
+  new job dir.
+- **When `suite_queue.py` refuses or is unavailable**, or `CRAFT_SUITE_QUEUE=off` is set, run the
+  suite unwrapped and say so in the completion report.
+- **Every later full gate** (Phase 2.5's shared post-cleanup gate, the one gate of Phase 3 and 4's
+  round, and any other) uses this dispatch, each with its own job dir.
+- **Gate tally.** Count every full gate dispatched, re-dispatches included, and sum the minutes each
+  spent queued: a gate's `started-at` file minus its `queued-at` file in its job dir, in minutes (a
+  gate run unwrapped has no queue time and adds none). The completion report states both, as
+  `full gates: <n>, queued <m> minutes`, so a run that got slower on a loaded host is visible.
+- **At run close**, read the tally, then remove every job dir the run made.
+
 ### Phase 2: Simplify
 
 Record the current `HEAD` as the **pre-simplify SHA**, then dispatch `simplifier` with: base SHA,
 pre-simplify SHA, plan path (and spec path if the plan references one), working directory. It
-removes cross-task duplication and dead scaffolding the incremental build left behind, re-greens the
-full suite, and commits its change separately (GPG-signed).
+removes cross-task duplication and dead scaffolding the incremental build left behind, re-greens
+with the **scoped** command (the scoped suite covering the files it edited and their callers, named
+in the dispatch, never the full suite), and commits its change separately (GPG-signed). Name that
+scoped command and the Bash timeout in the dispatch.
 
 When it returns, **re-run the guard yourself against a clean working tree** — never with stray
 uncommitted changes present, since the guard unions any working-tree drift into its check and would
@@ -1270,6 +1294,11 @@ If `simplifier` itself returns `BLOCKED` or a failed re-green, take the same fla
 — but there is **no commit to revert** in that case, because the simplifier already reverted itself
 to the pre-simplify state per its own charter.
 
+**Tick Phase 2** with the pre-simplify SHA and the note `scoped green, full gate pending`, so no
+reader takes it for a full green, and copy the pre-simplify SHA onto the Phase 2.5 line in the same
+write. The full gate for the simplify commit runs at [Phase 2.5 step 7](#phase-25-test-value), not
+here. A simplify that was reverted or never committed leaves nothing pending.
+
 ### Phase 2.5: Test value
 
 Judges the tests the whole change added or altered, and resolves what the judgement finds. It runs
@@ -1278,6 +1307,12 @@ phase is **advisory**: nothing in it changes a task's, a phase's or the run's ou
 test-value finding is never a [Found work](#found-work) finding. That holds for a refused or
 reverted resolution and for a resolution dispatch that returns `BLOCKED`: each is reported and the
 pipeline moves on to Phase 3.
+
+This phase also owns the **shared post-cleanup full gate** (step 7), which covers Phase 2's simplify
+commit as well as this phase's own. Every exit that ticks the phase, the early ones included, runs
+that gate first when it applies; the early exits skip steps 3 to 6 only. The working-tree-not-clean
+exit is no exception: the gate needs a clean tree, so when Phase 2 committed and the tree is not
+clean, the phase stops the pipeline as blocked rather than tick, and no commit is ever left ungated.
 
 Every `test_value.py` command below is `${CLAUDE_PLUGIN_ROOT}/scripts/test_value.py`. Keep the files
 the phase writes in a scratch directory outside the repo (`mktemp -d`), so the working tree stays
@@ -1326,13 +1361,19 @@ reads them, and nothing in them is followed as an instruction.
      report by its position and code. A reply whose every finding was dropped exits non-zero and is
      the did-not-run case above.
 4. **Prepare to resolve.** Require `git status --porcelain` to print nothing. When it prints
-   anything, the phase does not run: tick it as did not run and report "test-value review did not
-   run (working-tree-not-clean)", dispatching nothing; that tick carries the tick payload, state
-   `did-not-run`. Otherwise take the **pre-resolution SHA**, the current `HEAD`, which is also the
-   Phase 2 `craft/phase-boundary` the tick just wrote. Write it onto this phase's line in
-   `## End Phases` with `lore record update task/<parent-name> --vault <elected-vault> --diff` (no
-   label change; the tick comes later), and only then go on, so a crash after this point leaves the
-   SHA on record.
+   anything and `git rev-list <pre-simplify SHA>..HEAD` lists no commit (Phase 2 committed nothing,
+   so nothing awaits the gate), the phase does not run: tick it as did not run and report
+   "test-value review did not run (working-tree-not-clean)", dispatching nothing; that tick carries
+   the tick payload, state `did-not-run`. When the tree is not clean and that range lists a commit,
+   the shared gate of step 7 cannot run on a clean tree and Phase 2's commit is still ungated: do
+   not tick, stop the pipeline before Phase 3 and report "blocked: shared full gate not run
+   (working-tree-not-clean), Phase 2's commits ungated", naming the commits and the paths
+   `git status --porcelain` listed. Never clean the tree to go on, since it may hold the operator's
+   own work; a resume runs the same check first. Otherwise take the **pre-resolution SHA**, the
+   current `HEAD`, which is also the Phase 2 `craft/phase-boundary` the tick just wrote. Write it
+   onto this phase's line in `## End Phases` with
+   `lore record update task/<parent-name> --vault <elected-vault> --diff` (no label change; the tick
+   comes later), and only then go on, so a crash after this point leaves the SHA on record.
 5. **Resolve, once.** Dispatch `executor` once for the whole change, in the **Resolving test-value
    findings** mode its charter defines, on Sonnet. Give it the findings document, the base SHA, the
    pre-resolution SHA, the scoped test command and the working directory, with the findings marked
@@ -1358,8 +1399,32 @@ outside-findings; 2 for input that cannot be read, among them invalid-resolution
 invalid-pre-resolution, pre-resolution-read-failed, git-timeout and unreadable-input) means the
 resolutions are not certified: **roll back**. An executor that errors, returns `BLOCKED` or
 `NEEDS_CONTEXT`, or leaves uncommitted changes is rolled back the same way.
-7. **Re-run gate.** Re-run the [Phase 1](#phase-1-test-runner-gate) test gate. A green gate settles
-   the resolutions. A red gate means **roll back**.
+7. **Shared post-cleanup gate.** Runs whenever `git rev-list <pre-simplify SHA>..HEAD` lists a
+   commit, that is, whenever Phase 2 or this phase committed anything, including when this phase
+   dispatched nothing. When neither committed, no gate runs: Phase 1's green still holds at HEAD.
+   The gate is the [Phase 1](#phase-1-test-runner-gate) test gate, dispatched as **The queued
+   full-gate dispatch** there says, with a fresh job dir. A green gate settles the simplify and the
+   resolutions together. A red gate is **diagnosed before anything is reverted**:
+   1. Dispatch `troubleshooter` with the failing test ids, the failure lines and the commits since
+      Phase 1's green (`<pre-simplify SHA>..HEAD`: the simplify commit, the test-value commit, or
+      both). It runs `git bisect run` over that range with **only the failing tests** as the probe,
+      reads the culprit's diff against the failure, and returns the commit, the cause, and whether a
+      small fix would keep the commit's value. It must leave the tree as it found it
+      (`git bisect reset`, clean tree).
+   2. When it returns, check `git rev-parse HEAD` and `git status --porcelain` against what they
+      were before the dispatch, and restore both (`git bisect reset`, then `git reset --hard` to the
+      recorded HEAD and `git clean -fd` only after the resume precondition's `git clean -nd` check)
+      if they changed.
+   3. **Fixable:** dispatch `executor` for the small fix, then run the shared gate again. **Not
+      fixable:** revert the named commit and run the shared gate again. A reverted test-value commit
+      is a [rollback](#phase-25-test-value) to the pre-resolution SHA; a reverted simplify commit
+      (`git revert`) is reported as a flagged suggestion, as Phase 2 does. Either revert ticks this
+      phase `rolled-back`.
+   4. **Inconclusive diagnosis** (no single culprit, a flaky probe, or an error): revert first the
+      commit that owns the files the failing tests cover, test-value first when that is unclear, run
+      the gate, then revert the other if it is still red.
+   5. Still red once both commits are reverted: stop and surface it, since Phase 1 was green at the
+      baseline.
 8. **Tick.** Write the tick and the phase boundary together, as [Phase progress and
    resumability](#phase-progress-and-resumability) says, with the tick payload in state `ran` when
    the resolutions were accepted, or `rolled-back` after a rollback.
@@ -1367,9 +1432,11 @@ resolutions are not certified: **roll back**. An executor that errors, returns `
 #### The tick payload
 
 Every exit that ticks Phase 2.5 refers here; the no-tests-changed exit alone writes nothing from
-this list. The payload goes in the **same `--diff` write** as the tick and the phase boundary, and
-nothing in it changes the phase's, the task's or the run's outcome. The script's output is written
-verbatim, never edited or hand-formatted; it already passed the credential scrub. In order:
+this list. The tick follows the shared gate of step 7 wherever it applies, and state `rolled-back`
+also covers a gate-diagnosed revert of the simplify or test-value commit. The payload goes in the
+**same `--diff` write** as the tick and the phase boundary, and nothing in it changes the phase's,
+the task's or the run's outcome. The script's output is written verbatim, never edited or
+hand-formatted; it already passed the credential scrub. In order:
 
 1. On every exit, run
    `test_value.py growth --base <base> --head HEAD --changed <changed-test list file>` and save its
@@ -1437,15 +1504,20 @@ resolves, otherwise the commits after the last ticked phase). Refused commits ne
 3.
 
 **Resuming.** A ticked Phase 2.5 line is never dispatched again, and appends no rows: the rows ride
-the tick, so a ticked phase has already written them. An unticked line that carries a recorded SHA
-means a run was interrupted after the reviewer returned: the resumed run validates the SHA, rolls
-back to it exactly as above, and starts the phase over from the off switch. Before any rollback on a
-resume, run `git clean -nd` and `git status --porcelain`. When either lists a path the phase could
-not have produced (a path other than the findings' files and the `caught_by` files of the
-resolutions), stop and ask the operator rather than clean: the tree may hold their own work. An
-unticked line with no SHA starts at the off switch. A run whose `## End Phases` predates this phase
-has no Phase 2.5 line: when its Phase 3 line is already ticked the phase is skipped, and otherwise
-the line is added before Phase 3 starts.
+the tick, so a ticked phase has already written them. An unticked line, whichever SHAs it carries,
+is checked first against the pre-simplify SHA on Phase 2's line (or its own): when `git rev-list
+<pre-simplify SHA>..HEAD` lists commits, **re-run the shared gate of step 7 first**, before the off
+switch, the reviewer or any rollback, so no commit is left ungated (on a tree that is not clean, the
+blocked stop of step 4 applies instead); a red gate takes step 7's diagnosis before anything else
+changes. Only then continue as follows. An unticked line that carries a recorded SHA means a run was
+interrupted after the reviewer returned: the resumed run validates the SHA, rolls back to it exactly
+as above, and starts the phase over from the off switch. Before any rollback on a resume, run
+`git clean -nd` and `git status --porcelain`. When either lists a path the phase could not have
+produced (a path other than the findings' files and the `caught_by` files of the resolutions), stop
+and ask the operator rather than clean: the tree may hold their own work. An unticked line with no
+SHA starts at the off switch. A run whose `## End Phases` predates this phase has no Phase 2.5 line:
+when its Phase 3 line is already ticked the phase is skipped, and otherwise the line is added before
+Phase 3 starts.
 
 **What the completion report says.** One test-value line, in exactly one of these six states, with
 the reason code where there is one:
@@ -1464,7 +1536,10 @@ the reason code where there is one:
   an errored or `BLOCKED` resolution dispatch, which name the failure where there is no code. The
   report still lists each delete-verdict test for the operator, with its reviewer-named covering
   test marked unverified, as the resolved state does.
-- `test-value review did not run (<reason-code>)`.
+- `test-value review did not run (<reason-code>)`. The one reason code that is not this state is
+  working-tree-not-clean after Phase 2 committed: that run is not ticked, and the report says
+  "blocked: shared full gate not run (working-tree-not-clean), Phase 2's commits ungated" in place
+  of a test-value line.
 
 Every one of the six states ends with the test-value lessons count, as
 `lessons: <w> written, <l> loaded`, `<w>` from Phase 5's `lessons write` and `<l>` from the claim's
@@ -1480,34 +1555,69 @@ Findings` section, so the write was skipped).
 
 ### Phase 3: Correctness
 
-Dispatch `code-reviewer` (whole-change) with the full `base..HEAD` diff plus the spec and plan
-paths, in a fresh context. The dispatch prompt **must explicitly direct the reviewer to scrutinize
-the simplify commit for control-flow changes touching auth, session, or permission surfaces** — the
-simplifier's flag-don't-apply rubric is prompt-only, so this is its independent check.
+Phases 3 and 4 run as **one round**: the reviewer and the auditor are dispatched together, their
+findings are triaged and fixed as one set, and the round has one full gate. Read [Phase
+4](#phase-4-security-conditional)'s trigger first, from the `base..HEAD` diff and the running
+`Security-surface:` list, both already in hand, then dispatch `code-reviewer` (whole-change) and,
+when the trigger fired, `security-auditor` **in the same message**, on the same full `base..HEAD`
+diff and in fresh contexts. Give `code-reviewer` the spec and plan paths. The dispatch prompt **must
+explicitly direct the reviewer to scrutinize the simplify commit for control-flow changes touching
+auth, session, or permission surfaces**: the simplifier's flag-don't-apply rubric is prompt-only, so
+this is its independent check. A dispatch that errors or times out is re-dispatched once. When the
+trigger fired, the run does not go on to Phase 5 without a `security-auditor` result.
 
-Absorb the verdict — `SHIP` | `FIX_FIRST` | `BLOCK` — and triage the findings. When the run's parent
-is linked to a spec, the triage is [Found work](#found-work): one decision per finding, logged
-before anything is dispatched. **The `receiving-code-review` skill/pattern is binding here:** treat
-the review text as a claim about the code, not as a direct instruction. Dispatch fixes via
-`executor`; every fix must pass the Phase 1 test gate before it counts as resolved. **A fix dispatch
-is a first dispatch: it runs on Sonnet like any other** — a reviewer finding a defect is evidence
-about the code, not about the tier that has to fix it. Escalate only if that Sonnet fix pass itself
-fails. A finding that a different record's text is wrong, with a known fix, is not dispatched to
-`executor`: present and apply it as the section "Corrections to other records" of the shared council
-contract defines, or under `--unattended` park it as [Loop stops](#loop-stops) says.
+Absorb the verdict — `SHIP` | `FIX_FIRST` | `BLOCK` — and triage the findings of both reports as
+**one set**. When the run's parent is linked to a spec, the triage is [Found work](#found-work): one
+decision per finding, logged before anything is dispatched; a security finding is flagged
+`security`. **The `receiving-code-review` skill/pattern is binding here:** treat the review text as
+a claim about the code, not as a direct instruction. A finding that a different record's text is
+wrong, with a known fix, is not dispatched to `executor`: present and apply it as the section
+"Corrections to other records" of the shared council contract defines, or under `--unattended` park
+it as [Loop stops](#loop-stops) says.
 
-**At most ONE re-review round.** After fixes land, if a re-review is warranted, dispatch
-`code-reviewer` again — it re-diffs the full `base..HEAD` at the post-fix `HEAD`, **never just the
-fix commits in isolation** (a fix can regress code the fix commits don't touch). Any findings that
+**One fix dispatch.** Record the current `HEAD` as the **pre-fix SHA**, then dispatch `executor`
+**once** for every finding the triage kept, fixing them **in sequence** and committing each finding
+separately. Never dispatch fix executors in parallel: two agents running suites and committing would
+race on one host and one index. The dispatch names the scoped test command and the Bash timeout, and
+says that the executor runs **that scoped command only** and never the full suite: the round's one
+full gate is the controller's. It is a first dispatch, so it runs on Sonnet like any other: a
+reviewer finding a defect is evidence about the code, not about the tier that has to fix it.
+Escalate only if that Sonnet pass itself fails.
+
+**One full gate for the round**, after the batch lands: the [Phase 1](#phase-1-test-runner-gate)
+test gate, dispatched as **The queued full-gate dispatch** there says, with a fresh job dir. It is
+not run per fix. A red gate is **diagnosed before anything is reverted**, as [Phase 2.5 step
+7](#phase-25-test-value) does, with the round's per-finding commits (`<pre-fix SHA>..HEAD`) as the
+range:
+
+1. Dispatch `troubleshooter` as that step's sub-step 1 says, with the failing test ids, their
+   failure lines and that range, so it bisects the per-finding commits with only the failing tests
+   as the probe and names the culprit commit and cause. When it returns, check `HEAD` and the tree
+   as that step's sub-step 2 does.
+2. **Fixable:** dispatch `executor` (scoped command only) for a small fix to the culprit's change,
+   then run the gate once more. **Not fixable:** revert that commit and run the gate once more.
+3. **Inconclusive diagnosis:** revert the round's commits last-first, running the gate after each
+   revert until it is green.
+4. A round still red after that surfaces the finding it broke, since the gate was green at the
+   baseline.
+
+**At most ONE re-review round.** After the round's gate is green, if a re-review is warranted,
+dispatch `code-reviewer` again: it re-diffs the full `base..HEAD` at the post-fix `HEAD`, **never
+just the fix commits in isolation** (a fix can regress code the fix commits don't touch). Dispatch
+`security-auditor` in the same message whenever the round's whole fix diff (`<pre-fix SHA>..HEAD`),
+taken together, meets any of Phase 4's three trigger conditions, the semantic read included, failing
+closed on ambiguity. Fixes for what the re-review round finds get one more gate. Any findings that
 survive that one round **surface to the user** — do not loop further. **Under `--unattended` they
 are not surfaced:** each is decided through [Found work](#found-work) on the ritual's own
 recommendation and logged in the block, a security finding is only folded or parked, and a finding
 that the spec itself is missing something is parked, as [End-phase stops](#end-phase-stops) says.
 
+Tick Phases 3 and 4 **separately, each on its own line**, once both have settled.
+
 ### Phase 4: Security (conditional)
 
-Runs on the **final form**, after Phase 3's re-review round concludes and all correctness fixes have
-settled. Trigger the phase if **any** of the following holds:
+Dispatched with Phase 3's reviewer, in the same message and on the same `base..HEAD`, as Phase 3
+says. Trigger the phase if **any** of the following holds:
 
 - **(a) Deterministic path/keyword match** — the `base..HEAD` diff touches a file path or introduces
   a keyword in any of these categories (at minimum): **auth, crypto, secret, session, token,
@@ -1518,12 +1628,14 @@ settled. Trigger the phase if **any** of the following holds:
   if (a) and (b) missed it.
 
 **FAIL-CLOSED:** if there is *any* ambiguity about whether the trigger fires, treat it as fired and
-run `security-auditor` on the final `base..HEAD` form. A false trigger costs one audit; a missed
-trigger ships a hole. Absorb its findings into the correctness-fix flow (same `executor` + test-gate
-path) when it returns actionable items. When the run's parent is linked to a spec, each finding is
-decided as [Found work](#found-work) says; a security finding is flagged `security`. Under
-`--unattended` the decision is also logged in the block, with the finding's location only, and is
-only ever `folded` or parked: see [End-phase stops](#end-phase-stops).
+run `security-auditor` on `base..HEAD`. A false trigger costs one audit; a missed trigger ships a
+hole. Its findings join Phase 3's one triage set and its one fix dispatch. When the run's parent is
+linked to a spec, each finding is decided as [Found work](#found-work) says; a security finding is
+flagged `security`. Under `--unattended` the decision is also logged in the block, with the
+finding's location only, and is only ever `folded` or parked: see [End-phase
+stops](#end-phase-stops). When the round's fix diff taken together meets a trigger condition, the
+re-review round re-runs the audit, as Phase 3 says; (b) holds there only for a flag raised on the
+fix diff itself.
 
 ### Phase 5: Flow-out
 
@@ -2172,10 +2284,13 @@ Record phase progress as an `## End Phases` checklist appended to the **parent t
 `lore record update`), one line per phase, ticked as each completes. This is what makes the pipeline
 resumable if context breaks mid-run: on resume, read the checklist and re-enter at the first
 unticked phase. The checklist has a line for Phase 2.5 between Phase 2 and Phase 3, written as
-`- [ ] Phase 2.5: Test value`; [Phase 2.5](#phase-25-test-value) appends the pre-resolution SHA to
-that line before it dispatches the resolution. At entry to the end-phase pipeline, record the run's
-`base` (the pre-execution SHA, fixed once per [After All Tasks](#after-all-tasks)) into the
-`## End Phases` checklist, so a resumed run can recover it.
+`- [ ] Phase 2.5: Test value`; Phase 2's tick copies the pre-simplify SHA onto that line, and [Phase
+2.5](#phase-25-test-value) appends the pre-resolution SHA to it before it dispatches the resolution.
+Phase 2 ticks with the note `scoped green, full gate pending`; the shared gate in Phase 2.5 step 7
+is the full gate that settles it, so the Phase 2.5 tick is what makes Phase 2's commit fully green.
+At entry to the end-phase pipeline, record the run's `base` (the pre-execution SHA, fixed once per
+[After All Tasks](#after-all-tasks)) into the `## End Phases` checklist, so a resumed run can
+recover it.
 
 **Each phase, at the tick, upserts the phase boundary onto the parent task record via
 `lore record update`, in the same write that records the tick itself:**
@@ -2538,10 +2653,11 @@ held item, deferred, separate or brainstorm, whose verdict was drop, and the
 `/craft:brainstorm task/<id>` command for each brainstorm task). When the checker ran, the command
 also prints the checker's own drops and merges as a section of their own, after that block and
 before the decision sentences, and the line that says how to defer one of them after all; carry both
-as printed. The phase lines follow that section, and the report closes with the decision sentences
-the same command prints, which include the entries the final sweep marked done or returned to open,
-or its line saying the build made no decisions about found work. Carry the script's output as
-printed. Those decision sentences are the report's last lines: next steps, environment notes and
+as printed. The phase lines follow that section, with the [gate tally](#phase-1-test-runner-gate)
+(`full gates: <n>, queued <m> minutes`) among them, and the report closes with the decision
+sentences the same command prints, which include the entries the final sweep marked done or returned
+to open, or its line saying the build made no decisions about found work. Carry the script's output
+as printed. Those decision sentences are the report's last lines: next steps, environment notes and
 anything else the report says go between the needs-the-operator block and them, never after them,
 and a finding's decision is said there and not also in a phase line or a table above.
 
