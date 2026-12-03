@@ -151,11 +151,18 @@ def test_caught_mutation_names_the_failing_test_and_assertion_and_restores_the_f
     assert r.returncode == 0, r.stdout + r.stderr
     assert "test_calc.py::CalcTest::test_adds" in r.stdout
     assert "AssertionError: -1 != 5" in r.stdout
-    assert "M1 [revert] expected test: test_calc.py::CalcTest::test_adds" in r.stdout
+    assert "M1 [revert] expected test: test_calc.py::CalcTest::test_adds (seen in failing output: yes)" in r.stdout
     assert "failing assertion" in r.stdout
     assert "Ran 1 test" not in r.stdout
     assert (proj / "calc.py").read_text() == CALC
     assert (proj / "calc.py").stat().st_mtime_ns == mtime
+
+
+def test_a_red_run_that_never_names_the_expected_test_says_so_in_the_entry_header(tmp_path: Path):
+    _project(tmp_path)
+    r = _run(tmp_path, _spec([_mutation(test="test_calc.py::CalcTest::test_subtracts")]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "expected test: test_calc.py::CalcTest::test_subtracts (seen in failing output: no)" in r.stdout
 
 
 def test_uncaught_mutation_exits_1_and_the_file_is_still_restored(tmp_path: Path):

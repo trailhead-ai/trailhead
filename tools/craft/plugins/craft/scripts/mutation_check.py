@@ -269,10 +269,11 @@ def _check_one_masked(target: Path, m: dict, cmd: list[str], timeout: float, pat
                 _err(f"could not remove scratch {scratch}: {e}")
 
     red = rc != 0
-    entry = [
-        f"{m['id']} [{m['kind']}] expected test: {m['expected_test']}",
-        f"  edit: {m['old']!r} -> {m['new']!r}",
-    ]
+    header = f"{m['id']} [{m['kind']}] expected test: {m['expected_test']}"
+    if red:
+        seen = m["expected_test"].split("::")[-1] in out
+        header += f" (seen in failing output: {'yes' if seen else 'no'})"
+    entry = [header, f"  edit: {m['old']!r} -> {m['new']!r}"]
     if red:
         label, lines = _failing_lines(out, pattern)
         entry.append(f"  result: RED (exit {rc}); {label}:")
