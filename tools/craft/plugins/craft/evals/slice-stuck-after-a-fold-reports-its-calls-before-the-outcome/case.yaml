@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: slice-stuck-after-a-fold-reports-its-calls-before-the-outcome
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

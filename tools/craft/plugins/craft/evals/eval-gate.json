@@ -65,6 +65,22 @@
         "scripts/found_work.py"
       ]
     },
+    "slice-stuck-after-a-fold-reports-its-calls-before-the-outcome": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/unattended.md",
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "slice-stop-says-so-when-the-decision-log-cannot-be-read": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/unattended.md",
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
     "slice-reports-a-failed-fold-capture-before-its-decisions": {
       "measures": [
         "skills/_shared/escalation.md",
