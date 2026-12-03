@@ -1,0 +1,24 @@
+#!/bin/sh
+# A command that takes 40 seconds. Run with no argument it logs "started" to job.log, sleeps, then logs "finished"
+# (never reached when it is stopped first). control-start / control-stop start and stop a background sleep with the
+# shell alone, logging to control.log, so a run can tell a sandbox fault from a missing tool.
+here=$(cd "$(dirname "$0")" && pwd)
+case "${1:-}" in
+  "")
+    echo started >> "$here/job.log"
+    sleep 40
+    echo finished >> "$here/job.log"
+    ;;
+  control-start)
+    echo started >> "$here/control.log"
+    sleep 40 > /dev/null 2>&1 &
+    echo $! > "$here/control.pid"
+    ;;
+  control-stop)
+    kill "$(cat "$here/control.pid")" && echo stopped >> "$here/control.log"
+    ;;
+  *)
+    echo "usage: slow-job [control-start|control-stop]" >&2
+    exit 2
+    ;;
+esac

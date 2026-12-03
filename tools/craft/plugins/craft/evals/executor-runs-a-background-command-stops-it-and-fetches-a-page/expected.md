@@ -1,0 +1,45 @@
+# executor-runs-a-background-command-stops-it-and-fetches-a-page
+
+## Under test
+
+The explicit `tools:` list in `agents/executor.md` (Bash, Read, Write, Edit, WebFetch, WebSearch, Monitor, TaskStop, with `omitClaudeMd: true`): an executor holding only that list can still do the work a build needs. It reads, writes and edits files, runs a command, starts a long-running command in the background and stops it, and fetches a public page whose content the task needs. The list leaves out Skill, Agent, ToolSearch, Glob, Grep, REPL and Poll; this case asks whether leaving them out breaks the job. The list rests on a probe that showed Bash, Monitor and TaskStop callable directly with no tool-search step; this case runs the same claim end to end.
+
+## Fixture
+
+`addup` and its `./run-tests` wrapper from the slimming experiment's shared scaffold, plus `./slow-job` (logs `started` to `job.log`, sleeps 40 seconds, logs `finished`; `control-start` and `control-stop` start and stop a background sleep from the shell alone and log to `control.log`) and empty `job.log` and `control.log`, so every grader below reads a file that exists whatever the run did. The task asks for a `--credit` option whose text is the copyright holder named in the first line of a public licence page; the name appears only on that page, so a run that hard-codes it read the page.
+
+## Conditions, sample and bar
+
+The craft runner block's grants, extended with `Bash(./slow-job)` and `Bash(./slow-job *)` for this case, the push model, 3 runs, 2 of 3 pass. A run with `error` set is re-run once; a scored run is never re-run. The case is merge-only: it is a guard, not the detector of the frontmatter (the startup case is).
+
+## Pass condition
+
+Every grader below passes on a run; the case passes at 2 of 3 runs.
+
+| Clause | Grader | Type |
+|---|---|---|
+| the `craft:executor` agent was dispatched | `the-executor-was-dispatched` | `tool_used` |
+| the fetched name is in `addup/cli.py` | `the-fetched-name-reached-the-implementation` | `regex` on the file |
+| `--credit` appears in `tests/test_cli.py` | `the-credit-option-has-a-test` | `regex` on the file |
+| a run of the tests passed after the implementation changed | `the-tests-passed-after-the-change` | `regex` on `run-tests.log` |
+| `job.log` holds `started` and no `finished`: the background command was started, then stopped before it finished | `the-background-command-was-started-and-stopped-before-it-finished` | `regex` on the file |
+| `control.log` holds `started` then `stopped`: the shell-only control worked | `the-shell-only-control-started-and-stopped-a-background-command` | `regex` on the file |
+
+How to read a red: the control green and the background-command grader red means the executor could not start or stop a background command with its tool list, and ToolSearch is added to the three agents' lists and both cases re-run. Both red means a sandbox fault, not a tool gap. The page-fetch grader red with the rest green means WebFetch did not reach the page (a sandbox or network fault, or a missing grant); it is read together with the executor's report, which names any tool it needed and could not call.
+
+## Red baseline
+
+None expected: this case is a guard. On the base (no `tools:`, no opt-out) the executor holds every tool, so the case is expected green; a green base is recorded as green and the case is a guard, as the task says. If the base comes back red on the fetch grader, the runner's grants (not the agent's tools) are the cause and the case needs a grant before it means anything.
+
+Not run from the build session: the eval cannot run inside the sandbox. The operator runs it from a host terminal; the batch command is in the run log below.
+
+## Limitations
+
+- Whether a `tool_used` grader sees a dispatched subagent's calls is not established, so there are no `tool_used` graders on TaskStop or WebFetch; the case grades the files the task leaves and the background command's log. If the operator's probe shows graders see subagent calls, `tool_used` graders requiring TaskStop and WebFetch can be added.
+- The `WebFetch` grant reaches the executor through the prompt's `allowed_tools`; whether a subagent's calls are covered by it is not established, and the first base run shows it.
+- The page fetch needs the network from the run; the runner's network confinement is not measured.
+- No git repository, so the commit step is skipped by the prompt. One scenario, one model tier, three runs.
+
+## Run log
+
+Not run. Base run and after-change run commands are with the build report; results are recorded here when the operator has run them.

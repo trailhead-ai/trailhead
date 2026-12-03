@@ -54,7 +54,9 @@
       "Bash(./scripts/test_value.py *)",
       "Bash(*/scripts/mutation_check.py *)",
       "Bash(./py-home/bin/python3 -m unittest *)",
-      "Bash(sha256sum *)"
+      "Bash(sha256sum *)",
+      "Bash(./slow-job)",
+      "Bash(./slow-job *)"
     ],
     "max_cost_usd": 10
   },
@@ -1350,6 +1352,12 @@
         "agents/simplifier.md",
         "agents/assumption-prover.md"
       ]
+    },
+    "executor-runs-a-background-command-stops-it-and-fetches-a-page": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "merge_only": true
     }
   }
 }
