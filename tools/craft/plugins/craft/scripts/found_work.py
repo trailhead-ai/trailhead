@@ -1856,8 +1856,8 @@ class Planned:
 
     @property
     def answered(self) -> bool:
-        """Whether the operator's answer is part of this move: only a drop carries one, and its decision line records
-        it whatever the entry."""
+        """Whether the operator's answer is part of this move: only a drop or a keep carries one, and its decision line
+        records it whatever the entry."""
         return self.move.answer is not None
 
     @property
@@ -2680,12 +2680,13 @@ def verdicts_command(args, reply: str, runner) -> int:
 # --- check-files --------------------------------------------------------------
 
 
+def _merge_target(e: followups.Entry) -> dict:
+    return {"id": e.id, "title": _clean(e.title), "what": _clean(e.what), "where": [_redact_where(w) for w in e.where]}
+
+
 def _check_item(e: followups.Entry, held: set[str]) -> dict:
     marked = _is_marked(e)
-    item = {
-        "id": e.id, "title": _clean(e.title), "what": _clean(e.what), "where": [_redact_where(w) for w in e.where],
-        "found": _clean(e.found), "security": marked,
-    }
+    item = {**_merge_target(e), "found": _clean(e.found), "security": marked}
     if e.severity:
         item["severity"] = e.severity
     item["held"] = marked or e.id in held
@@ -2710,10 +2711,7 @@ def check_files_command(args, runner) -> int:
             f"--held names no open unchecked entry: {', '.join(sorted(unknown))}", "malformed-input"
         )
     items = [_check_item(e, held) for e in unchecked]
-    targets = [
-        {"id": e.id, "title": _clean(e.title), "what": _clean(e.what), "where": [_redact_where(w) for w in e.where]}
-        for e in open_entries
-    ]
+    targets = [_merge_target(e) for e in open_entries]
     try:
         (out_dir / "items.json").write_text(json.dumps(items), encoding="utf-8")
         (out_dir / "open-entries.json").write_text(json.dumps(targets), encoding="utf-8")

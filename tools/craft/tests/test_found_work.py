@@ -1700,7 +1700,7 @@ def test_entries_refuses_an_unsafe_spec_id(capsys, tmp_path):
 
 def transition(kind="fold", entries=("F1",), **over):
     if kind == "check":
-        doc = {"transition": kind, "parent": "task/p", "spec": "spec/s", "verdicts": [crow(int(i[1:])) for i in entries]}
+        doc = cdoc(*(crow(int(i[1:])) for i in entries))
     else:
         doc = {"transition": kind, "parent": "task/p", "spec": "spec/s", "entries": list(entries),
                "reason": "it touches the same code"}
