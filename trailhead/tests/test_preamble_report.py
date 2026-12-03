@@ -6,8 +6,11 @@ under tmp_path, and runs the real script as a subprocess, asserting on exit code
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -258,6 +261,33 @@ def test_symlinked_transcript_is_not_followed(tmp_path):
     (d / "agent-link.meta.json").write_text('{"agentType": "builder"}')
     out = _json(_run(tmp_path / "proj", "--json"))
     assert out["types"] == {}
+
+
+def _load_script():
+    loader = importlib.machinery.SourceFileLoader("preamble_report_under_test", str(_SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def test_parse_run_refuses_a_transcript_that_is_a_symlink_or_a_fifo_without_blocking(tmp_path):
+    script = _load_script()
+    real = _simple(tmp_path / "elsewhere", "a", "builder", 5000)
+    link = tmp_path / "agent-link.jsonl"
+    link.symlink_to(real)
+    fifo = tmp_path / "agent-fifo.jsonl"
+    os.mkfifo(fifo)
+    signal.signal(signal.SIGALRM, lambda *_: pytest.fail("opening a transcript blocked"))
+    signal.alarm(10)
+    try:
+        for path in (link, fifo):
+            with pytest.raises(OSError):
+                script.parse_run(path)
+        assert script.parse_run(real).calls
+    finally:
+        signal.alarm(0)
 
 
 def test_missing_root_exits_two_with_a_clean_message(tmp_path):

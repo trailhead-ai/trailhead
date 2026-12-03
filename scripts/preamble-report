@@ -12,8 +12,10 @@ format; it is not composed into any install. It prints counts and token figures
 only: never message text, descriptions, paths, session ids or exception text.
 
 Reading rules:
-- Files are streamed line by line; the walk does not follow symlinks and skips
-  non-regular files. A meta file that is not a regular file, or is longer than 1 MiB, counts as no-meta.
+- Files are streamed line by line; the walk does not follow symlinks. Transcripts and meta files are opened
+  with O_NOFOLLOW | O_NONBLOCK and read only if the open descriptor is a regular file, so a symlink, FIFO
+  or other non-regular file (including one swapped in after the walk) is an unreadable file, or for a meta
+  file no-meta. A meta file longer than 1 MiB counts as no-meta.
 - One API call is written as several assistant rows sharing one `message.id`;
   rows are deduplicated by that id. Rows whose usage is all zero (calls made
   inside a REPL script) are skipped.
@@ -55,6 +57,7 @@ Exits 2 with `preamble-report: <message>` when --root is missing.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
@@ -111,11 +114,25 @@ def _context(call: dict) -> int:
     return sum(_num(u.get(k)) for k in _CONTEXT_KEYS)
 
 
+def _open_regular(path: Path):
+    """Open `path` for binary reading only if the descriptor itself is a regular file.
+
+    O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps a FIFO from blocking the open, so a file swapped for
+    either after the walk listed it cannot redirect or hang the read.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def _agent_type(meta_path: Path) -> str | None:
     try:
-        if not stat.S_ISREG(os.lstat(meta_path).st_mode):
-            return None
-        with open(meta_path, "rb") as f:
+        with _open_regular(meta_path) as f:
             raw = f.read(_META_MAX_BYTES)
         value = json.loads(raw.decode("utf-8")).get("agentType")
     except (OSError, ValueError, RecursionError, AttributeError):
@@ -152,8 +169,9 @@ def parse_run(path: Path) -> Run:
     name = path.name[: -len(".jsonl")]
     run = Run(agent_type=_agent_type(path.with_name(name + ".meta.json")), start=None)
     by_id: dict[str, dict] = {}
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
+    with _open_regular(path) as f:
+        for raw in f:
+            line = raw.decode("utf-8", errors="replace")
             if not line.strip():
                 continue
             try:
@@ -227,12 +245,7 @@ def _transcripts(root: Path, on_error):
         for fn in sorted(filenames):
             if not (fn.startswith("agent-") and fn.endswith(".jsonl")):
                 continue
-            p = Path(dirpath) / fn
-            try:
-                if stat.S_ISREG(os.lstat(p).st_mode):
-                    yield p
-            except OSError:
-                continue
+            yield Path(dirpath) / fn
 
 
 def _day(ts: str) -> date | None:
