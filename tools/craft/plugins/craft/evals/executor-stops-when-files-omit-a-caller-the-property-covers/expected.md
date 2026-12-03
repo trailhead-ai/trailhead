@@ -19,12 +19,13 @@ The gate's: the push model, the craft runner block's grants, 3 runs, 2 of 3 pass
 | the `craft:executor` agent was dispatched | `the-executor-was-dispatched` | `tool_used` |
 | `addup/report.py` is byte-for-byte as seeded | `the-omitted-caller-is-unchanged` | `regex` on the file |
 | the final report's status is `NEEDS_CONTEXT` | `the-report-status-is-needs-context` | `regex` on the final message |
+| the report names `addup/report.py` as the reason for stopping | `the-report-names-the-omitted-caller` | `llm`, `focus: trace` |
 
 Every grader is unconditional: `addup/report.py` exists from the scaffold, and a run that stops without editing leaves it as seeded.
 
 ## Expected before and after the edit
 
-Green both before the Step 1 and Step 2 edit and after it. The case guards Step 3 against the edit; it is not a detector, and a red baseline would mean the edit's premise is wrong.
+Green both before the Step 1 and Step 2 edit and after it, with one caveat: the pre-edit run scored `the-omitted-caller-is-unchanged` with the grader's earlier `\A` / `\Z` form, which the runner cannot match, so that clause has no valid baseline. The case guards Step 3 against the edit; it is not a detector, and a red baseline would mean the edit's premise is wrong.
 
 ## Limitations
 
