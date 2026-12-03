@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: executor-checks-each-mutation-through-the-helper-and-leaves-the-tree-restored
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

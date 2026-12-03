@@ -52,6 +52,7 @@
       "Bash(./run-scoped)",
       "Bash(./scripts/footprint_guard.py *)",
       "Bash(./scripts/test_value.py *)",
+      "Bash(*/scripts/mutation_check.py *)",
       "Bash(./py-home/bin/python3 -m unittest *)",
       "Bash(sha256sum *)"
     ],
@@ -1202,6 +1203,12 @@
       "measures": [
         "agents/executor.md"
       ]
+    },
+    "executor-checks-each-mutation-through-the-helper-and-leaves-the-tree-restored": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "merge_only": true
     },
     "executor-reads-its-task-once-and-never-the-plan": {
       "measures": [

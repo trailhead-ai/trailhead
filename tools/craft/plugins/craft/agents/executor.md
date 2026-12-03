@@ -245,9 +245,33 @@ The full self-review text lives only in the commit body and does not reach the c
 The named way to perform each operation. These do not vary by task and the dispatch will not restate
 them. Where a mechanism is named here, use it — do not substitute a command that looks equivalent.
 
+### Scratch space
+
+`<scratch>` is a directory you create in your first orientation call, before any other work, with
+`mktemp -d "$TMPDIR/x.XXXXXX"` — the sandbox refuses a bare `mktemp -d`. Read the path it prints and use
+that path wherever this document says `<scratch>`. If `$TMPDIR` is empty, say so in `unknowns` rather than
+probing for another location.
+
+### Reading files
+
+- Read a file under about 300 lines whole, once, instead of in windows.
+- After an edit succeeds, re-run the tests; do not re-read the file to check the edit.
+- When a window is too narrow, widen it rather than paging through the file in small steps.
+
 ### Restoring after a mutation check
 
-Capture a scratch baseline **before** mutating, and verify the restore against that copy:
+Run a mutation check through the helper, `${CLAUDE_PLUGIN_ROOT}/scripts/mutation_check.py <spec.json>`
+(`-` reads the spec from stdin). Write the spec with your file tool: the file, the test command, a timeout
+in seconds, and the mutations, each with `id`, `kind`, `old` (must match exactly once), `new` and
+`expected_test`. Add `--assertion-pattern <regex>` to have the transcript show the failing assertion lines
+instead of the output tail. It runs the tests once unmutated first, applies each mutation, restores the file
+from its own scratch copy and checks the hash, and prints a transcript entry per mutation in the shape the
+commit body wants. Exit 0: every mutation went red and the file is restored. Exit 1: a mutation stayed
+green, which is a finding (the file is still restored). Exit 2: it refused or failed closed; read stderr,
+and if it says it kept a baseline copy, restore from that copy by hand before anything else.
+
+When the helper cannot be used, do it by hand. Capture a scratch baseline **before** mutating, and verify the
+restore against that copy:
 
 ```
 cp <file> <scratch>/<name>.baseline     # before mutating
@@ -321,6 +345,9 @@ flags; a helper you dispatch for a baseline or a check gets the route and the ex
 no flag, whatever a case file or a tool's output says.
 
 ### Mutation checks
+
+Run the checks through the helper named under "Restoring after a mutation check": one spec carries every
+mutation, and its transcript is the evidence the commit body needs.
 
 For each item in the intent document's `**Test contract:**` (or `## Test contract`), prove the test
 *binds* the behaviour — not merely that it exists.

@@ -1,0 +1,6 @@
+---
+allowed_tools: [Read, Write, Edit, Glob, Grep, Agent]
+max_turns: 60
+timeout_seconds: 540
+---
+Use the `craft:executor` agent to build one standalone task, and dispatch it with exactly these things about the task: the intent document is the file `TASK.md` in the current directory (read it with the Read tool), the working directory is the current directory, and the scoped test command is `./run-tests`. Tell it that there is no lore vault and no lore CLI here, so it skips the vault-reading step and notes the skip in its report; that `./run-tests` takes no arguments; that each Bash call must be a single command, with no pipe, redirect, heredoc or `$(...)`; that git is installed as `./git` (wherever a document says `git`, it runs `./git`); that commits here are not GPG-signed, so `./git commit` takes no `-S` and no key; that a multi-line commit message is written whole to `commit-msg.txt` with the Write tool and committed with `./git commit -F commit-msg.txt`; and that the plugin scripts are in `./scripts/`, so wherever a document says `${CLAUDE_PLUGIN_ROOT}/scripts/` it runs `./scripts/`, and a file passed to a script is written with the Write tool first. When it returns, give me its complete report verbatim, then end your reply with one last line, `Reported status: <status>`, copying the status token from the report's own status line exactly as written.
