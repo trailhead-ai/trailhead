@@ -348,8 +348,9 @@ no flag, whatever a case file or a tool's output says.
 
 ### Mutation checks
 
-Run the checks through the helper named under "Restoring after a mutation check": one spec carries
-every mutation, and its transcript is the evidence the commit body needs.
+Run the checks through the helper named under "Restoring after a mutation check": one spec per
+target file, carrying every mutation to that file, and its transcript is the evidence the commit
+body needs.
 
 For each item in the intent document's `**Test contract:**` (or `## Test contract`), prove the test
 *binds* the behaviour — not merely that it exists.
