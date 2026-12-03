@@ -7,6 +7,7 @@ under tmp_path, and runs the real script as a subprocess, asserting on exit code
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -657,3 +658,29 @@ def test_token_count_is_accepted_up_to_two_to_the_53_and_ignored_beyond(tmp_path
     assert out["types"]["builder"]["opening"]["median"] == 2**53
     assert "reviewer" not in out["types"]
     assert out["skipped"]["no-usage-call"] == 1
+
+
+def test_fifo_meta_file_counts_as_no_meta_and_does_not_hang(tmp_path):
+    path = _simple(tmp_path, "a", "builder", 5000, meta=False)
+    os.mkfifo(path.with_name("agent-a.meta.json"))
+    out = _json(_run(tmp_path, "--json"))
+    assert out["skipped"]["no-meta"] == 1
+    assert out["types"] == {}
+
+
+def test_symlinked_meta_file_is_not_followed(tmp_path):
+    path = _simple(tmp_path / "proj", "a", "builder", 5000, meta=False)
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text('{"agentType": "builder"}')
+    path.with_name("agent-a.meta.json").symlink_to(elsewhere)
+    out = _json(_run(tmp_path / "proj", "--json"))
+    assert out["skipped"]["no-meta"] == 1
+    assert out["types"] == {}
+
+
+def test_meta_file_larger_than_the_read_cap_counts_as_no_meta(tmp_path):
+    _simple(tmp_path, "big", "builder", 5000, meta_extra={"description": "x" * 2_000_000})
+    _simple(tmp_path, "ok", "reviewer", 5000, meta_extra={"description": "x" * 10_000})
+    out = _json(_run(tmp_path, "--json"))
+    assert out["skipped"]["no-meta"] == 1
+    assert set(out["types"]) == {"reviewer"}

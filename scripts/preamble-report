@@ -81,6 +81,7 @@ class Run:
 
 
 _MAX_COUNT = 2**53
+_META_MAX_BYTES = 1 << 20
 
 
 def _num(v) -> int:
@@ -102,9 +103,12 @@ def _context(call: dict) -> int:
 
 def _agent_type(meta_path: Path) -> str | None:
     try:
-        with open(meta_path, encoding="utf-8") as f:
-            value = json.load(f).get("agentType")
-    except (OSError, ValueError, RecursionError, AttributeError, UnicodeDecodeError):
+        if not stat.S_ISREG(os.lstat(meta_path).st_mode):
+            return None
+        with open(meta_path, "rb") as f:
+            raw = f.read(_META_MAX_BYTES)
+        value = json.loads(raw.decode("utf-8")).get("agentType")
+    except (OSError, ValueError, RecursionError, AttributeError):
         return None
     return value if isinstance(value, str) else None
 
