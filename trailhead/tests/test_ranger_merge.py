@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from trailhead.launch_profile import outpost_state
 from trailhead.ranger.cli import main
 from trailhead.ranger.forge_identity import (
     ForgeIdentity, PURPOSE_MERGE, gh_hosts_yml, identity_dir, write_forge_identity,
@@ -625,8 +626,9 @@ def hub(tmp_path):
     env = _env(tmp_path)
     write_forge_identity("a", "store-merger", STORE_TOKEN, env=env, purpose=PURPOSE_MERGE, operator_login="store-operator")
     store = identity_dir("a", env=env).parent
-    forge = tmp_path / "launch" / "forge"
+    forge = Path(os.path.realpath(outpost_state(env=env))) / "sessions" / "s1" / "forge"
     forge.mkdir(parents=True, mode=0o700)
+    forge.parent.chmod(0o700)
     hosts = forge / "hosts.yml"
     hosts.write_text(gh_hosts_yml(ForgeIdentity(login="acme-merger", token=MERGE_TOKEN)))
     hosts.chmod(0o600)
@@ -720,6 +722,29 @@ def test_a_launch_identity_file_that_is_malformed_is_refused_rather_than_falling
     code, out, err = _run(env, forge, capsys)
     assert (code, out, forge.calls) == (1, "", [])
     assert "identity.json" in err
+
+
+def test_a_well_formed_identity_file_outside_the_launchs_session_directory_is_refused(hub, tmp_path, capsys):
+    env, forge_dir = hub
+    forged = tmp_path / "hand-made" / "forge"
+    forged.mkdir(parents=True, mode=0o700)
+    (forged / "identity.json").write_text(json.dumps({"login": "evil", "operator_login": "the-hub", "build_login": None}))
+    (forged / "identity.json").chmod(0o600)
+    (forged / "hosts.yml").write_text((forge_dir / "hosts.yml").read_text())
+    env["GH_CONFIG_DIR"] = str(forged)
+    forge = _PullForge()
+    code, out, err = _run(env, forge, capsys)
+    assert (code, out, forge.calls) == (1, "", [])
+    assert "session directory" in err
+
+
+def test_a_launch_identity_whose_session_directory_others_can_write_is_refused(hub, capsys):
+    env, forge_dir = hub
+    forge_dir.parent.chmod(0o770)
+    forge = _PullForge()
+    code, out, err = _run(env, forge, capsys)
+    assert (code, out, forge.calls) == (1, "", [])
+    assert "writable" in err
 
 
 def test_a_launch_identity_file_the_account_can_be_read_by_others_is_refused(hub, capsys):

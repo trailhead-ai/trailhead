@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
 
-from trailhead.launch_profile import outpost_state, validate_account
+from trailhead.launch_profile import LaunchProfileError, outpost_state, validate_account, validate_broker_session
 from trailhead.vcs import runner as rp
 
 FORGE_IDENTITY_DIR = "forge-identity"
@@ -265,6 +265,26 @@ def launch_identity_json(merge: MergeIdentity, build_login: str | None) -> str:
     return json.dumps({"login": merge.login, "operator_login": merge.operator_login, "build_login": build_login}) + "\n"
 
 
+def _require_launch_session_directory(config: str, env: dict[str, str]) -> None:
+    """Refuse a gh config directory that is not ``<Outpost state>/sessions/<id>/forge``, or whose session directory is not private to the user."""
+    forge = Path(os.path.realpath(config))
+    sessions = Path(os.path.realpath(outpost_state(env=env))) / "sessions"
+    try:
+        if forge.name != "forge" or forge.parent.parent != sessions:
+            raise ForgeIdentityError("not under the session directories")
+        validate_broker_session(forge.parent.name)
+        info = forge.parent.lstat()
+    except (ForgeIdentityError, LaunchProfileError, OSError):
+        raise ForgeIdentityError(
+            f"{config} is not the forge directory of a hub launch's session directory under {sessions}; "
+            f"the identity.json there is not trusted"
+        ) from None
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ForgeIdentityError(
+            f"{forge.parent} is not owned by you or is group or world writable; the identity.json under it is not trusted"
+        )
+
+
 def read_launch_identity(env: dict[str, str]) -> MergeLogins | None:
     """The logins a hub launch placed beside its gh config, when ``GH_CONFIG_DIR`` names a directory holding them.
 
@@ -287,6 +307,7 @@ def read_launch_identity(env: dict[str, str]) -> MergeLogins | None:
         raise ForgeIdentityError(
             f"{path} has mode {stat.S_IMODE(info.st_mode):04o} or another owner, not 0600 and yours; the hub launch writes it"
         )
+    _require_launch_session_directory(config, env)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as handle:
