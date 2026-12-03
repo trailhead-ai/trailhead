@@ -4624,6 +4624,27 @@ def test_a_hub_launch_hands_gh_the_merge_login_through_its_own_config_directory_
     assert settings["sandbox"]["filesystem"]["allowRead"] == [str(forge_dir)]
 
 
+def test_a_hub_launch_places_the_three_logins_and_no_secret_in_identity_json_beside_hosts_yml(
+    tmp_path, monkeypatch, capsys
+):
+    env = _hub_with_merge(tmp_path, bot=True)
+    out, _, _ = _hub_launch(monkeypatch, capsys, env)
+    forge_dir = Path(env["OUTPOST_STATE_DIR"]).resolve() / "sessions" / "s1" / "forge"
+    (identity,) = [f for f in out["files"] if f["path"] == str(forge_dir / "identity.json")]
+    assert identity["mode"] == "0600"
+    assert json.loads(identity["content"]) == {
+        "login": "acme-merger", "operator_login": "tom-duffield", "build_login": "tduffield-bot"
+    }
+    assert MERGE_BOT_TOKEN not in identity["content"] and BOT_TOKEN not in identity["content"]
+
+
+def test_a_hub_launch_with_no_build_identity_names_no_build_login(tmp_path, monkeypatch, capsys):
+    env = _hub_with_merge(tmp_path, bot=False)
+    out, _, _ = _hub_launch(monkeypatch, capsys, env)
+    (identity,) = [f for f in out["files"] if f["path"].endswith("forge/identity.json")]
+    assert json.loads(identity["content"])["build_login"] is None
+
+
 def test_a_hub_launch_with_a_merge_identity_changes_only_the_network_and_the_forge_read_from_one_without(
     tmp_path, monkeypatch, capsys
 ):

@@ -70,7 +70,9 @@ from trailhead.ranger.forge_identity import (
     read_merge_identity,
     set_command,
     GH_HOSTS_FILE,
+    IDENTITY_FILE,
     ForgeIdentityError,
+    launch_identity_json,
     bot_runner,
     gh_hosts_yml,
     read_forge_identity,
@@ -382,6 +384,14 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         output["env_set"] = {**start.env_set, **session_forge_env(config_dir)}
         output["env_unset"] = [*start.env_unset, *AMBIENT_GH_TOKEN_VARS]
         files.append({"path": str(config_dir / GH_HOSTS_FILE), "content": gh_hosts_yml(identity), "mode": "0600"})
+        if forge_dir is not None:
+            try:
+                build_login = read_forge_identity(args.account, env=env).login
+            except ForgeIdentityAbsent:
+                build_login = None
+            files.append(
+                {"path": str(forge_dir / IDENTITY_FILE), "content": launch_identity_json(identity, build_login), "mode": "0600"}
+            )
     if ritual:
         output["files"] = files
         output["setup_sandbox"] = start.setup_sandbox

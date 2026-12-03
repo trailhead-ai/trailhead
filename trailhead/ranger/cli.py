@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 import re
 import shutil
@@ -19,7 +21,9 @@ from trailhead.ranger.forge_identity import (
     ForgeIdentityAbsent,
     ForgeIdentityError,
     identity_runner,
+    launch_runner,
     read_forge_identity,
+    read_launch_identity,
     read_merge_identity,
     write_forge_identity,
 )
@@ -147,21 +151,50 @@ def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin, ru
     return 0
 
 
-def _merge_check(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -> int:
-    validate_account(args.account)
-    identity = read_merge_identity(args.account, env=env)
+@dataclass(frozen=True)
+class _Merger:
+    """Who the hub merges as: the logins, the build bot's login, a runner that authenticates as the merge identity, and any secret to scrub."""
+
+    identity: object
+    bot_login: str | None
+    runner: object
+    secret: str | None
+
+    def scrub(self, text: str) -> str:
+        return text.replace(self.secret, "***") if self.secret else text
+
+
+@contextmanager
+def _merger(account: str, env: dict[str, str], runner):
+    """The merge identity: the hub launch's gh config directory when GH_CONFIG_DIR holds its identity.json, else the token store.
+
+    Inside the hub the store is unreadable, so the logins come from identity.json and gh takes the token
+    from the launch's own config; ranger never reads that token.
+    """
+    logins = read_launch_identity(env)
+    if logins is not None:
+        with launch_runner(env=env, runner=runner) as run_as_merger:
+            yield _Merger(logins, logins.build_login, run_as_merger, None)
+        return
+    identity = read_merge_identity(account, env=env)
     try:
-        bot_login = read_forge_identity(args.account, env=env).login
+        bot_login = read_forge_identity(account, env=env).login
     except ForgeIdentityAbsent:
         bot_login = None
-    plan = plan_reader(args.task, args.vault, env)
-    try:
-        with identity_runner(identity, env=env, runner=runner) as run_as_merger:
+    with identity_runner(identity, env=env, runner=runner) as run_as_merger:
+        yield _Merger(identity, bot_login, run_as_merger, identity.token)
+
+
+def _merge_check(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -> int:
+    validate_account(args.account)
+    with _merger(args.account, env, runner) as merger:
+        plan = plan_reader(args.task, args.vault, env)
+        try:
             result = check_pull_request(
-                args.repo, args.pr, plan=plan, identity=identity, bot_login=bot_login, runner=run_as_merger
+                args.repo, args.pr, plan=plan, identity=merger.identity, bot_login=merger.bot_login, runner=merger.runner
             )
-    except (ForgeReadError, HoldCheckError) as exc:
-        raise HoldCheckError(str(exc).replace(identity.token, "***")) from None
+        except (ForgeReadError, HoldCheckError) as exc:
+            raise HoldCheckError(merger.scrub(str(exc))) from None
     print(json.dumps(result.as_json()))
     return 0
 
@@ -179,29 +212,24 @@ def _merge(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -
         group_toml = group_release(args.group, env)
     except ValueError as exc:
         raise HoldCheckError(str(exc)) from None
-    identity = read_merge_identity(args.account, env=env)
-    try:
-        bot_login = read_forge_identity(args.account, env=env).login
-    except ForgeIdentityAbsent:
-        bot_login = None
-    try:
-        with identity_runner(identity, env=env, runner=runner) as run_as_merger:
-            def check():
-                plan = plan_reader(args.task, args.vault, env)
-                return check_pull_request(
-                    args.repo, args.pr, plan=plan, identity=identity, bot_login=bot_login, runner=run_as_merger
-                )
+    with _merger(args.account, env, runner) as merger:
+        def check():
+            plan = plan_reader(args.task, args.vault, env)
+            return check_pull_request(
+                args.repo, args.pr, plan=plan, identity=merger.identity, bot_login=merger.bot_login, runner=merger.runner
+            )
 
+        try:
             result = merge_pull_request(
                 args.repo, args.pr, group_toml=group_toml, check=check, overrides=frozenset(args.override),
-                override_head=args.override_head, runner=run_as_merger,
+                override_head=args.override_head, runner=merger.runner,
             )
-    except MergeConfigError as exc:
-        print(json.dumps(MergeResult(False, codes=[MERGE_REFUSED], reason=str(exc)).as_json()))
-        return 1
-    except (ForgeReadError, HoldCheckError) as exc:
-        raise HoldCheckError(str(exc).replace(identity.token, "***")) from None
-    print(json.dumps(result.as_json()).replace(identity.token, "***"))
+        except MergeConfigError as exc:
+            print(json.dumps(MergeResult(False, codes=[MERGE_REFUSED], reason=str(exc)).as_json()))
+            return 1
+        except (ForgeReadError, HoldCheckError) as exc:
+            raise HoldCheckError(merger.scrub(str(exc))) from None
+    print(merger.scrub(json.dumps(result.as_json())))
     return 0 if result.merged else 3
 
 

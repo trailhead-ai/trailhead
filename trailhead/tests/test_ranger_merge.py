@@ -8,7 +8,9 @@ import stat
 import pytest
 
 from trailhead.ranger.cli import main
-from trailhead.ranger.forge_identity import PURPOSE_MERGE, write_forge_identity
+from trailhead.ranger.forge_identity import (
+    ForgeIdentity, PURPOSE_MERGE, gh_hosts_yml, identity_dir, write_forge_identity,
+)
 from trailhead.ranger.holds import HOLD_CODES, Plan, files_lines, read_plan
 from trailhead.tests.test_ranger_setup import _env
 from trailhead.tests.test_vcs_github_pr import (
@@ -524,3 +526,93 @@ def test_a_409_that_does_not_say_the_head_moved_is_merge_refused_alone(tmp_path,
     code, result, _ = _merge(env, forge, capsys)
     assert (code, result["codes"]) == (3, ["merge-refused"])
     assert "Required status check" in result["reason"]
+
+
+# ---------------------------------------------------------------------------
+# inside the hub: the identity comes from the launch's gh config directory, never the token store
+# ---------------------------------------------------------------------------
+
+STORE_TOKEN = "github_pat_11STORE_notthelaunchs"
+
+
+@pytest.fixture
+def hub(tmp_path):
+    """An environment whose only forge identity is the launch's GH_CONFIG_DIR; the token store holds a different, unreadable one."""
+    env = _env(tmp_path)
+    write_forge_identity("a", "store-merger", STORE_TOKEN, env=env, purpose=PURPOSE_MERGE, operator_login="store-operator")
+    store = identity_dir("a", env=env).parent
+    forge = tmp_path / "launch" / "forge"
+    forge.mkdir(parents=True, mode=0o700)
+    hosts = forge / "hosts.yml"
+    hosts.write_text(gh_hosts_yml(ForgeIdentity(login="acme-merger", token=MERGE_TOKEN)))
+    hosts.chmod(0o600)
+    identity = forge / "identity.json"
+    identity.write_text(json.dumps({"login": "acme-merger", "operator_login": "the-operator", "build_login": "acme-bot"}))
+    identity.chmod(0o600)
+    env["GH_CONFIG_DIR"] = str(forge)
+    env["GH_TOKEN"] = "ambient-token"
+    store.chmod(0)
+    yield env, forge
+    store.chmod(0o700)
+
+
+def _spy_envs(forge_double):
+    envs = []
+
+    def spy(cmd, **kwargs):
+        envs.append(kwargs["env"])
+        return forge_double(cmd, **kwargs)
+
+    return spy, envs
+
+
+def test_merge_check_inside_the_hub_reads_through_the_launchs_gh_config_and_its_logins_with_the_store_unreadable(hub, capsys):
+    env, forge_dir = hub
+    spy, envs = _spy_envs(_forge_with(issue_comments=[
+        _comment("the-operator", "please merge this", 1),
+        _comment("acme-merger", "my own note", 2),
+        _comment("store-operator", "from the store's operator", 3),
+    ]))
+    code, out, err = _run(env, spy, capsys)
+    report = json.loads(out)
+    assert (code, err) == (0, "")
+    assert [t["author"] for t in report["operator_text"]] == ["the-operator"]
+    assert "my own note" not in out
+    assert envs and all(e["GH_CONFIG_DIR"] == str(forge_dir) and not {k for k in e if k.endswith("_TOKEN")} for e in envs)
+
+
+def test_a_thread_resolved_only_by_the_build_bot_named_in_the_launch_identity_is_still_an_unresolved_finding(hub, capsys):
+    env, _ = hub
+    forge = _forge_with(threads=[_thread(resolved=True, by="acme-bot", n=5)])
+    code, out, _ = _run(env, forge, capsys)
+    assert (code, [(h["code"], h["evidence"]) for h in json.loads(out)["holds"]]) == (
+        0, [("unresolved-review-finding", [f"{PR_URL}#discussion_r5"])]
+    )
+
+
+def test_merge_inside_the_hub_merges_through_the_launchs_gh_config_with_the_store_unreadable(hub, capsys):
+    env, forge_dir = hub
+    _group(env)
+    spy, envs = _spy_envs(_MergeForge())
+    code, result, err = _merge(env, spy, capsys)
+    assert (code, result["merged"], err) == (0, True, "")
+    assert envs and all(e["GH_CONFIG_DIR"] == str(forge_dir) and not {k for k in e if k.endswith("_TOKEN")} for e in envs)
+
+
+@pytest.mark.parametrize("content", ["not json", json.dumps({"login": "acme-merger"}), json.dumps({"login": "a b", "operator_login": "x"})], ids=["not-json", "no-operator", "bad-login"])
+def test_a_launch_identity_file_that_is_malformed_is_refused_rather_than_falling_back_to_the_store(hub, capsys, content):
+    env, forge_dir = hub
+    (forge_dir / "identity.json").write_text(content)
+    forge = _PullForge()
+    code, out, err = _run(env, forge, capsys)
+    assert (code, out, forge.calls) == (1, "", [])
+    assert "identity.json" in err
+
+
+def test_a_launch_identity_file_the_account_can_be_read_by_others_is_refused(hub, capsys):
+    env, forge_dir = hub
+    (forge_dir / "identity.json").chmod(0o644)
+    forge = _PullForge()
+    code, out, err = _run(env, forge, capsys)
+    assert (code, out, forge.calls) == (1, "", [])
+    assert "0600" in err

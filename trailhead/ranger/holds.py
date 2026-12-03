@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from trailhead.ranger.forge_identity import MergeIdentity
+from trailhead.ranger.forge_identity import MergeIdentity, MergeLogins
 from trailhead.ranger.read_outcome import RECORD_NAME_PATTERN
 from trailhead.vcs import github
 from trailhead.vcs import runner as rp
@@ -313,7 +313,7 @@ def _rerun_hold(repo: str, head: str, check_runs: list[dict], runner: rp.Runner)
     return [Hold(GREEN_ONLY_ON_RERUN, "a check failed on the head commit and passed on a rerun", evidence)]
 
 
-def _texts(raw: dict, check_runs: list[dict], identity: MergeIdentity) -> tuple[list[Text], list[Text]]:
+def _texts(raw: dict, check_runs: list[dict], identity: MergeIdentity | MergeLogins) -> tuple[list[Text], list[Text]]:
     entries: list[Text] = []
     for kind, items in (("pr-comment", raw["comments"]), ("pr-review", raw["reviews"]), ("pr-review-comment", raw["review_comments"])):
         for item in items:
@@ -338,7 +338,7 @@ def _texts(raw: dict, check_runs: list[dict], identity: MergeIdentity) -> tuple[
 
 
 def check_pull_request(
-    repo: str, pr: int, *, plan: Plan, identity: MergeIdentity, bot_login: str | None, runner: rp.Runner
+    repo: str, pr: int, *, plan: Plan, identity: MergeIdentity | MergeLogins, bot_login: str | None, runner: rp.Runner
 ) -> MergeCheck:
     """The head commit, hold codes with evidence and other people's text for repo#pr.
 

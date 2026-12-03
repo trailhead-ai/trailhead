@@ -251,6 +251,73 @@ def read_merge_identity(
         ) from None
 
 
+@dataclass(frozen=True)
+class MergeLogins:
+    """The non-secret half of a hub launch's identity: who merges, whose text is the operator's, who builds."""
+
+    login: str
+    operator_login: str
+    build_login: str | None = None
+
+
+def launch_identity_json(merge: MergeIdentity, build_login: str | None) -> str:
+    """The launch's ``identity.json`` text: three logins and no token."""
+    return json.dumps({"login": merge.login, "operator_login": merge.operator_login, "build_login": build_login}) + "\n"
+
+
+def read_launch_identity(env: dict[str, str]) -> MergeLogins | None:
+    """The logins a hub launch placed beside its gh config, when ``GH_CONFIG_DIR`` names a directory holding them.
+
+    None when the environment names no such directory (the caller reads the token store instead). A
+    file that is there but not private or not well-formed is an error, never a fall back to the store.
+    """
+    config = env.get("GH_CONFIG_DIR")
+    if not config:
+        return None
+    path = Path(config) / IDENTITY_FILE
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ForgeIdentityError(f"{path}: cannot read the launch identity: {exc.strerror or exc}") from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ForgeIdentityError(f"{path} is not a regular file; the hub launch writes it")
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+        raise ForgeIdentityError(
+            f"{path} has mode {stat.S_IMODE(info.st_mode):04o} or another owner, not 0600 and yours; the hub launch writes it"
+        )
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            data = json.loads(handle.read(MAX_IDENTITY_BYTES + 1).decode("utf-8", "replace"))
+    except OSError as exc:
+        raise ForgeIdentityError(f"{path}: cannot read the launch identity: {exc.strerror or exc}") from exc
+    except json.JSONDecodeError:
+        data = None
+    build = data.get("build_login") if isinstance(data, dict) else None
+    if (
+        not isinstance(data, dict)
+        or not all(isinstance(data.get(k), str) and _LOGIN_RE.fullmatch(data[k]) for k in ("login", "operator_login"))
+        or not (build is None or (isinstance(build, str) and _LOGIN_RE.fullmatch(build)))
+    ):
+        raise ForgeIdentityError(f"{path}: malformed launch identity (login, operator_login and build_login are forge logins)")
+    return MergeLogins(login=data["login"], operator_login=data["operator_login"], build_login=build)
+
+
+@contextmanager
+def launch_runner(*, env: dict[str, str], runner: rp.Runner | None = None) -> Iterator[rp.Runner]:
+    """A runner whose every call lets gh use the launch's own ``GH_CONFIG_DIR``; ambient gh tokens are dropped."""
+    run_env = {k: v for k, v in env.items() if k not in AMBIENT_GH_TOKEN_VARS}
+    run_env["GH_PROMPT_DISABLED"] = "1"
+    inner = runner if runner is not None else rp._default_runner
+
+    def run_in_launch(cmd: list[str], **kwargs):
+        return inner(cmd, **{**kwargs, "env": run_env})
+
+    yield run_in_launch
+
+
 def gh_hosts_yml(identity: ForgeIdentity) -> str:
     """The ``hosts.yml`` text that authenticates gh as *identity* on github.com."""
     return (
