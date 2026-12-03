@@ -5864,10 +5864,21 @@ def test_a_merge_that_could_leave_no_copy_of_the_work_is_left_unchecked_and_the_
     decisions = bodies(lore, "found-work")
     unchecked = [d for d in decisions if " | why: check: unchecked bad-merge-target" in d]
     for entry_id, shape in offenders.items():
-        title = entries_of(lore)[entry_id].title
-        assert [d for d in unchecked if f"| finding: {title} |" in d and d.endswith(f"bad-merge-target ({shape})")], why
+        assert [d for d in unchecked if f"#{entry_id} | " in d and d.endswith(f"bad-merge-target ({shape})")], why
     assert len(unchecked) == len(offenders), why
     assert [ln.split("| reason-code: ")[1] for ln in out.splitlines()] == ["none"] * len(out.splitlines())
+    for entry_id, shape in offenders.items():
+        (line,) = [ln for ln in out.splitlines() if f"#{entry_id} | " in ln]
+        assert f" | check: unchecked bad-merge-target ({shape}) | reason-code: none" in line, why
+
+
+def test_the_logged_result_of_an_unsafe_merge_reads_back_as_written_with_its_shape(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    code, out, err = run_entry(cdoc(crow(1, "merge", merge_into="F1", reason="r")), lore, capsys)
+    assert code == 0, err
+    (logged,) = fw.parse_log(log_text(lore))
+    assert (logged.result_status, logged.result_code) == ("written", "none")
+    assert " | check: unchecked bad-merge-target (itself) | " in logged.result_line
 
 
 def test_a_batch_whose_only_row_is_an_unsafe_merge_writes_nothing_and_exits_as_a_no_op(capsys, tmp_path):

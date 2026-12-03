@@ -1216,11 +1216,11 @@ def decision_line(d: Decision, record: str) -> str:
     return line
 
 
-def result_line(d: Decision, record: str, reason_code: str | None) -> str:
+def result_line(d: Decision, record: str, reason_code: str | None, check: str | None = None) -> str:
     status = "failed" if reason_code else "written"
     return (
         f"found-work-result: {status} | parent: {d.parent} | finding: {d.title}"
-        f" | record: {record} | reason-code: {reason_code or 'none'}"
+        f" | record: {record}{f' | check: {check}' if check else ''} | reason-code: {reason_code or 'none'}"
     )
 
 
@@ -1316,7 +1316,8 @@ def parse_log(body: str) -> list[Logged]:
             elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
                 detailed.what = "" if line == WHAT_PREFIX + "-" else line[len(WHAT_PREFIX):]
         elif kind == "found-work-result":
-            f = _fields(line, "found-work-result: ", ["parent", "finding", "record", "reason-code"])
+            f = _fields(re.sub(r" \| check: unchecked [^|]*(?= \| reason-code: )", "", line),
+                        "found-work-result: ", ["parent", "finding", "record", "reason-code"])
             if not (f and f[0] in ("written", "failed") and _ID_RE.fullmatch(f[1])):
                 continue
             if not (_RECORD_RE.fullmatch(f[3]) and _CODE_RE.fullmatch(f[4])):
@@ -2219,7 +2220,8 @@ def apply_moves(
     results: dict[str, str] = {}
 
     def line_for(p: Planned, code: str | None) -> str:
-        return result_line(p.decision, f"{spec}#{p.record_id}", code)
+        unchecked = p.move.why.removeprefix("check: ") if p.move.why.startswith("check: unchecked bad-merge-target (") else None
+        return result_line(p.decision, f"{spec}#{p.record_id}", code, unchecked)
 
     for p in planned:
         if not p.changes:
