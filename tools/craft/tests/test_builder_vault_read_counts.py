@@ -45,6 +45,34 @@ def test_the_vault_flag_in_either_position_names_the_same_record():
     assert _counts("vault-flag-either-side.jsonl") == (0, 1, 0)
 
 
+def test_lesson_text_fenced_in_the_dispatch_does_not_change_which_task_is_the_runs_own():
+    assert _counts("lesson-fence-dispatch.jsonl") == (1, 0, 0)
+
+
+def test_a_command_chained_after_a_show_with_a_semicolon_still_names_the_same_record():
+    assert _counts("show-before-semicolon.jsonl") == (0, 1, 0)
+
+
+def test_every_show_in_a_chained_or_piped_command_is_counted():
+    assert _counts("two-shows-in-one-command.jsonl") == (0, 0, 1)
+
+
+def test_the_vault_flag_before_the_record_subcommand_still_counts_the_show():
+    assert _counts("vault-flag-before-subcommand.jsonl") == (0, 0, 1)
+
+
+def test_malformed_lines_are_skipped_and_reported_without_aborting_the_other_files():
+    bad = FIXTURES / "malformed-lines.jsonl"
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), str(bad), str(FIXTURES / "one-of-each.jsonl")],
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0
+    report = json.loads(done.stdout)
+    assert [r["area_adr_shows"] for r in report["runs"]] == [1, 1]
+    assert f"{bad}: skipped 3 lines" in done.stderr
+
+
 def test_the_command_line_totals_the_runs_it_is_given():
     out = subprocess.run(
         [sys.executable, str(SCRIPT), str(FIXTURES / "none-plan-run.jsonl"), str(FIXTURES / "several.jsonl")],

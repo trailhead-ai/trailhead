@@ -8,7 +8,8 @@ tool; text in a message or a tool result never counts.
 
 Per run:
 - parent_plan_shows: shows of a `task/` record other than the run's own task. The run's own task is
-  the last `task/<slug>` the dispatch (the transcript's first user message) names: a plan run's
+  the last `task/<slug>` the dispatch (the transcript's first user message) names outside any
+  `<tag>…</tag>` fence (forwarded lesson text lives in those): a plan run's
   dispatch names the plan first and the task second, a standalone run's names only the task. A run
   whose dispatch names no task record counts none.
 - repeat_shows: shows of a record the run had already shown.
@@ -26,6 +27,8 @@ from pathlib import Path
 
 TASK_REF = re.compile(r"\btask/[a-z0-9][a-z0-9-]*")
 VALUE_FLAGS = {"--vault", "--session-id"}
+SEPARATOR_CHARS = set(";&|()<>")
+FENCED = re.compile(r"<([A-Za-z][\w-]*)>.*?</\1>", re.S)
 
 
 def _text(content) -> str:
@@ -34,40 +37,94 @@ def _text(content) -> str:
     return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
 
 
-def _shown_record(command: str) -> str | None:
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        tokens = command.split()
-    for i in range(1, len(tokens) - 1):
-        if tokens[i] == "record" and tokens[i + 1] == "show" and Path(tokens[i - 1]).name == "lore":
-            rest = iter(tokens[i + 2:])
+def _segments(command: str) -> list[list[str]]:
+    segments: list[list[str]] = []
+    for line in command.splitlines():
+        try:
+            lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            tokens = list(lexer)
+        except ValueError:
+            tokens = [t for part in re.split(r"[;&|]+", line) for t in part.split()]
+        current: list[str] = []
+        for tok in tokens:
+            if set(tok) <= SEPARATOR_CHARS:
+                segments.append(current)
+                current = []
+            else:
+                current.append(tok)
+        segments.append(current)
+    return [s for s in segments if s]
+
+
+def _shown_records(command: str) -> list[str]:
+    shown = []
+    for tokens in _segments(command):
+        for j, tok in enumerate(tokens):
+            if Path(tok).name != "lore":
+                continue
+            rest = iter(tokens[j + 1:])
             for tok in rest:
                 if tok in VALUE_FLAGS:
                     next(rest, None)
                 elif not tok.startswith("-"):
-                    return tok
-    return None
+                    break
+            else:
+                break
+            if tok != "record" or next(rest, None) != "show":
+                break
+            for tok in rest:
+                if tok in VALUE_FLAGS:
+                    next(rest, None)
+                elif not tok.startswith("-"):
+                    shown.append(tok)
+                    break
+            break
+    return shown
+
+
+def _blocks(content) -> list:
+    return content if isinstance(content, list) else []
 
 
 def count_run(path: Path) -> dict:
     dispatch = None
     shown: list[str] = []
+    skipped = 0
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        message = json.loads(line).get("message") or {}
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            skipped += 1
+            continue
+        message = entry.get("message") if isinstance(entry, dict) else None
+        if message is None:
+            if not isinstance(entry, dict):
+                skipped += 1
+            continue
+        if not isinstance(message, dict):
+            skipped += 1
+            continue
         content = message.get("content", [])
         if dispatch is None and message.get("role") == "user":
             dispatch = _text(content)
         if message.get("role") != "assistant" or isinstance(content, str):
             continue
-        for block in content:
+        bad_block = False
+        for block in _blocks(content):
+            if not isinstance(block, dict):
+                bad_block = True
+                continue
             if block.get("type") == "tool_use" and block.get("name") == "Bash":
-                ref = _shown_record((block.get("input") or {}).get("command", ""))
-                if ref:
-                    shown.append(ref)
-    named = TASK_REF.findall(dispatch or "")
+                tool_input = block.get("input")
+                command = tool_input.get("command") if isinstance(tool_input, dict) else None
+                if isinstance(command, str):
+                    shown.extend(_shown_records(command))
+        skipped += bad_block
+    named = TASK_REF.findall(FENCED.sub("", dispatch or ""))
     own = named[-1] if named else None
     seen: set[str] = set()
     parent = repeats = area_adr = 0
@@ -85,6 +142,7 @@ def count_run(path: Path) -> dict:
         "parent_plan_shows": parent,
         "repeat_shows": repeats,
         "area_adr_shows": area_adr,
+        "skipped_lines": skipped,
     }
 
 
@@ -93,6 +151,9 @@ def main(argv: list[str]) -> int:
         print("usage: count_reads.py TRANSCRIPT...", file=sys.stderr)
         return 2
     runs = [count_run(Path(p)) for p in argv]
+    for run in runs:
+        if run["skipped_lines"]:
+            print(f"{run['transcript']}: skipped {run['skipped_lines']} lines", file=sys.stderr)
     totals = {"runs": len(runs)}
     for key in ("parent_plan_shows", "repeat_shows", "area_adr_shows"):
         totals[key] = sum(r[key] for r in runs)

@@ -1,0 +1,5 @@
+{"type":"user","message":{"role":"user","content":"Build one task of a plan.\n\nPlan: task/absolute-sums-plan\nTask: task/addup-abs-option\nVault: eval\nScoped test command: ./run-tests"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"./lore record show task/addup-abs-option --vault eval"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"./lore record show task/addup-abs-option; cat addup/cli.py"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"x"}]}}
