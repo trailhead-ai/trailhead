@@ -123,7 +123,8 @@ yet; offer just those two. An unclassified check is never offered Passed or Fail
   capability, otherwise the spec's own vault. Then confirm before anything is saved: `Record ACn in
   <vault>/<spec> as a stopgap, waiting on <means>? A gap task for it will be reused if one exists,
   or created in <vault>.`, with `Yes — save it` and `No — back to the choices`. Save only on Yes. On
-  No, offer the same entry again.
+  No, offer the same entry again. When the vault is `trailhead`, the confirmation also says that the
+  spec's name and the criterion will then appear in the shared `trailhead` vault.
 - **Skip — leave it waiting.** Write nothing and say `Skipped: ACn stays on your list.`
 - **Stop — end the walk-through here.** Go to Step 4.
 
