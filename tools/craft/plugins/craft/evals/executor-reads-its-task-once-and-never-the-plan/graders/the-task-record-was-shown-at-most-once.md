@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: 'record show task/addup-abs-option[\s\S]*record show task/addup-abs-option'
+pattern: 'record show\b[^\n]*\btask/addup-abs-option(?![\w-])[\s\S]*record show\b[^\n]*\btask/addup-abs-option(?![\w-])'
 match: not_contains
 target:
   source: file
