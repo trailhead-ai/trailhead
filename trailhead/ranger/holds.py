@@ -195,13 +195,19 @@ def _covered(path: str, plan_paths: list[str]) -> bool:
     return any(path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in plan_paths)
 
 
+def _fenced_path(path: str) -> str:
+    """A changed file's name is whatever the pull request's author chose, so it reaches the hub fenced."""
+    return wrap_untrusted(path, source="changed-path")
+
+
 def _path_holds(changed: list[str], plan: Plan, repo: str) -> list[Hold]:
     holds: list[Hold] = []
     named = _plan_paths(plan.files_lines, repo.split("/")[1])
     outside = [p for p in changed if not _covered(p, named)]
     if outside:
         holds.append(Hold(
-            AREA_NOT_IN_PLAN, f"{len(outside)} changed path(s) lie under no path the slice's tasks name in Files", outside
+            AREA_NOT_IN_PLAN, f"{len(outside)} changed path(s) lie under no path the slice's tasks name in Files",
+            [_fenced_path(p) for p in outside],
         ))
     for code, patterns, reason in (
         (CI_OR_DEPLOY_CONFIG, _CI_DEPLOY_PATTERNS, "the pull request changes CI or deploy configuration"),
@@ -209,7 +215,7 @@ def _path_holds(changed: list[str], plan: Plan, repo: str) -> list[Hold]:
     ):
         hit = [p for p in changed if any(rx.search(p.lower()) for rx in patterns)]
         if hit:
-            holds.append(Hold(code, reason, hit))
+            holds.append(Hold(code, reason, [_fenced_path(p) for p in hit]))
     return holds
 
 
@@ -328,6 +334,9 @@ def _texts(raw: dict, check_runs: list[dict], identity: MergeIdentity | MergeLog
     operator, untrusted = [], []
     for entry in entries:
         who = entry.author.lower()
+        if entry.kind == "check-output":
+            untrusted.append(Text(entry.author, entry.kind, entry.url, wrap_untrusted(entry.text, source=entry.kind)))
+            continue
         if who == identity.login.lower():
             continue
         if who == identity.operator_login.lower():

@@ -4074,6 +4074,10 @@ def _check_run(run_id, conclusion, app="circleci", name="build"):
     }
 
 
+def _changed_path(name: str) -> str:
+    return f'<untrusted-content source="changed-path">{name}</untrusted-content>'
+
+
 def _forge_with(**fields) -> _PullForge:
     forge = _PullForge()
     for name, value in fields.items():
@@ -4183,7 +4187,7 @@ class TestMergeCheck:
     def test_every_changed_file_is_read_whatever_the_page_count(self, count):
         files = [f"src/f{i}.py" for i in range(count - 1)] + ["scripts/last.py"]
         evidence = _check(_forge_with(files=files)).holds[0].evidence
-        assert evidence == ["scripts/last.py"]
+        assert evidence == [_changed_path("scripts/last.py")]
 
     def test_a_failed_second_page_is_a_failed_call_not_a_clean_check(self):
         forge = _forge_with(files=[f"src/f{i}.py" for i in range(101)])
@@ -4231,9 +4235,11 @@ class TestMergeCheck:
         plan = _plan(COVERING, records=[("task/slice", _runblock(False))])
         evidence = {hold.code: hold.evidence for hold in _check(forge, plan).holds}
         assert evidence == {
-            "area-not-in-plan": ["scripts/x.py", ".github/workflows/ci.yml", ".claude/settings.json"],
-            "ci-or-deploy-config": [".github/workflows/ci.yml"],
-            "permission-sandbox-credential": [".claude/settings.json"],
+            "area-not-in-plan": [
+                _changed_path(p) for p in ("scripts/x.py", ".github/workflows/ci.yml", ".claude/settings.json")
+            ],
+            "ci-or-deploy-config": [_changed_path(".github/workflows/ci.yml")],
+            "permission-sandbox-credential": [_changed_path(".claude/settings.json")],
             "unresolved-review-finding": [f"{PR_URL}#discussion_r3", f"{PR_URL}#r1"],
             "parked-question-closed-unanswered": ["task/slice: Q1"],
             "green-only-on-rerun": [

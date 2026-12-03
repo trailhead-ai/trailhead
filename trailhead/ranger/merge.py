@@ -19,6 +19,7 @@ from trailhead.paths import config_dir
 from trailhead.ranger.holds import Hold, MergeCheck
 from trailhead.vcs import github
 from trailhead.vcs import runner as rp
+from trailhead.vcs.untrusted import wrap_untrusted
 
 AUTOMATIC_MERGING_OFF = "automatic-merging-off"
 MERGE_REFUSED = "merge-refused"
@@ -55,6 +56,11 @@ def group_release(group: str, env: dict[str, str]) -> Path:
     return config_dir("camp", env=env) / "groups" / f"{group}.toml"
 
 
+def _forge_text(text: str) -> str:
+    """Text the forge (and so whoever wrote it) supplied, fenced for the hub."""
+    return wrap_untrusted(text, source="forge-refusal")
+
+
 def _refused(code: str, reason: str, head: str | None = None, *, also: tuple[str, ...] = ()) -> MergeResult:
     return MergeResult(False, head=head, codes=[code, *also], reason=reason)
 
@@ -85,7 +91,7 @@ def merge_pull_request(
     try:
         refusal = github.repository_merge_identity_refusal(repo, runner=runner)
     except github.ForgeReadError as exc:
-        refusal = (repo, f"could not tell its role: {exc}")
+        refusal = (repo, f"could not tell its role: {_forge_text(str(exc))}")
     if refusal is not None:
         return _refused(MERGE_REFUSED, f"the merge identity is over-privileged on {refusal[0]}: {refusal[1]}")
     checked: MergeCheck = check()
@@ -96,7 +102,7 @@ def merge_pull_request(
     try:
         state = github.pull_request_mergeability(repo, pr, runner)
     except github.ForgeReadError as exc:
-        return _refused(MERGE_REFUSED, str(exc), checked.head)
+        return _refused(MERGE_REFUSED, _forge_text(str(exc)), checked.head)
     if state["state"] != "open" or state["draft"] or state["mergeable"] is not True or state["mergeable_state"] != "clean":
         reason = (
             f"not ready: state={state['state']}, draft={state['draft']}, mergeable={state['mergeable']}, "
@@ -108,6 +114,8 @@ def merge_pull_request(
     strategy, _ = github.resolve_merge_strategy(method, permitted, series)
     ok, reason = github.merge_repository_pull_request(repo, pr, strategy, checked.head, runner)
     if not ok:
-        return _refused(MERGE_REFUSED, reason, checked.head, also=(HEAD_MOVED,) if github.head_moved(reason) else ())
+        return _refused(
+            MERGE_REFUSED, _forge_text(reason), checked.head, also=(HEAD_MOVED,) if github.head_moved(reason) else ()
+        )
     deleted = github.delete_repository_branch(repo, state["branch"], runner)
     return MergeResult(True, head=checked.head, strategy=strategy, branch_deleted=deleted)
