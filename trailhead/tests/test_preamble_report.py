@@ -402,18 +402,20 @@ def test_single_call_run_reports_opening_and_no_turn_two(tmp_path):
     assert t["growth"]["median"] == 1000
 
 
-def test_zero_usage_calls_between_turns_do_not_become_turn_two(tmp_path):
+def test_zero_usage_calls_between_turns_do_not_become_turn_two_and_their_virtual_results_are_no_part(tmp_path):
+    inner_result = {**_tool_result(4000), "isVirtual": True}
     rows = [
         _user(),
         _asst("m1", _usage(read=10_000)),
         _asst("repl-inner", _usage()),
-        _tool_result(400),
+        inner_result,
+        _tool_result(800),
         _asst("m2", _usage(read=12_000)),
     ]
     _write_run(tmp_path, "a", "builder", rows)
     t = _type(tmp_path)
     assert t["growth"]["median"] == 2000
-    assert t["growth_parts"]["tokens"]["tool_results"]["median"] == 100
+    assert t["growth_parts"]["tokens"]["tool_results"]["median"] == 200
 
 
 def test_text_report_labels_part_figures_as_estimates(tmp_path):

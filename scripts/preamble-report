@@ -35,6 +35,7 @@ measurements can be added without re-walking files. `--json` prints
 per part of the rows before the first call, plus the residual not in transcript rows); "turn2" (runs, no_turn_2,
 shrunk, and the context summary); "growth" (turn-2 context minus opening, shrunk runs left out); "growth_parts"
 (the same split for the rows between calls 1 and 2, plus turn 1's output); and "outcomes" (see below).
+Rows marked `isVirtual` (results of calls made inside a REPL script, which the model never sees) are no part.
 Token counts above 2**53 are not numbers, and a part's size is its row's line length; an attachment is sized from
 the model-visible text under the row's `rendered` (the structured payload holds copies of it), else for a
 nested_memory attachment the length of its content, else its line; prompt_snapshot attachments are no part and fall into the residual.
@@ -181,6 +182,7 @@ def parse_run(path: Path) -> Run:
                         "attachment_type": att.get("type") if isinstance(att, dict) else None,
                         "tool_result": _has_tool_result(row),
                         "size": row_size,
+                        "virtual": row.get("isVirtual") is True,
                         "after_calls": len(run.calls),
                     }
                 )
@@ -294,6 +296,8 @@ RESIDUAL = "not in transcript rows"
 
 
 def _part_name(row: dict) -> str | None:
+    if row["virtual"]:
+        return None
     if row["type"] == "user":
         return "tool_results" if row["tool_result"] else "user_prompt"
     if row["type"] == "attachment":
