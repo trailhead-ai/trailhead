@@ -966,6 +966,9 @@ record's path or id.
   final test run Name the command with real flags rather than describing it; `600000`ms is the
   working default when the runtime is unmeasured. Measure before you mandate: a foreground mandate
   without a timeout above the actual runtime is an instruction that cannot be obeyed.
+- **Earlier tasks this one depends on**, for a plan task: name each, from the task's `depends-on`
+  edges in the plan's ordering or from the task's own text. The executor reads the plan or an
+  earlier task only for a dependency named here.
 - **Dependent workspaces**, when the task changes a shared package's contract. Name them; the
   executor cannot see past its own worktree.
 - **The handoff a later task depends on** — the exact field, command, or symbol, not the promise
