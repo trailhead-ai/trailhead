@@ -35,8 +35,9 @@ measurements can be added without re-walking files. `--json` prints
 per part of the rows before the first call, plus the residual not in transcript rows); "turn2" (runs, no_turn_2,
 shrunk, and the context summary); "growth" (turn-2 context minus opening, shrunk runs left out); "growth_parts"
 (the same split for the rows between calls 1 and 2, plus turn 1's output); and "outcomes" (see below).
-Token counts above 2**53 are not numbers, and a part's size is its row's line length, or for a nested_memory
-attachment the length of its content; prompt_snapshot attachments are no part and fall into the residual.
+Token counts above 2**53 are not numbers, and a part's size is its row's line length; an attachment is sized from
+the model-visible text under the row's `rendered` (the structured payload holds copies of it), else for a
+nested_memory attachment the length of its content, else its line; prompt_snapshot attachments are no part and fall into the residual.
 
 Each run's outcome is read from its last assistant message among the nonzero-usage calls, a final text
 block or the `message` of a `SubagentHandback` tool call (rows sharing one message.id are read whole): a `Status:` line value or a leading `BLOCKED:` / `NEEDS_CONTEXT:` token, classed done
@@ -118,6 +119,16 @@ def _agent_type(meta_path: Path) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _rendered_size(row: dict) -> int | None:
+    """Characters of the model-visible text an attachment row carries under `rendered`, or None without any."""
+    rendered = row.get("rendered")
+    if not isinstance(rendered, list):
+        return None
+    texts = [b.get("content") for b in rendered if isinstance(b, dict)]
+    texts = [t for t in texts if isinstance(t, str)]
+    return sum(len(t) for t in texts) if texts else None
+
+
 def _final_text(block) -> str | None:
     """The text a content block contributes to a run's final message: a text block's text or a handback call's message."""
     if not isinstance(block, dict):
@@ -154,11 +165,15 @@ def parse_run(path: Path) -> Run:
                 run.start = ts
             row_size = len(line.rstrip("\r\n"))
             att = row.get("attachment")
-            if isinstance(att, dict) and att.get("type") == "nested_memory":
-                memory = att.get("content")
-                memory = memory.get("content") if isinstance(memory, dict) else memory
-                if isinstance(memory, str):
-                    row_size = len(memory)
+            if isinstance(att, dict):
+                rendered = _rendered_size(row)
+                if rendered is not None:
+                    row_size = rendered
+                elif att.get("type") == "nested_memory":
+                    memory = att.get("content")
+                    memory = memory.get("content") if isinstance(memory, dict) else memory
+                    if isinstance(memory, str):
+                        row_size = len(memory)
             if row.get("type") != "assistant":
                 run.rows.append(
                     {

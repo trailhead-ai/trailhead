@@ -240,6 +240,20 @@ def _attachment(kind, size):
     return _padded({"type": "attachment", "attachment": {"type": kind, "content": ""}}, size, ["attachment", "content"])
 
 
+def _rendered_attachment(kind, rendered_size, copies=2):
+    """An attachment row in the real shape: the model-visible text under `rendered`, plus copies in the payload."""
+    text = "x" * rendered_size
+    payload = {"type": kind, "content": text, "contentWithoutServedSkills": text}
+    if copies == 1:
+        del payload["contentWithoutServedSkills"]
+    return {
+        "type": "attachment",
+        "attachment": payload,
+        "rendered": [{"content": text}],
+        "renderedRole": "system",
+    }
+
+
 def _tool_result(size):
     return _padded(
         {"type": "user", "message": {"content": [{"type": "tool_result", "content": ""}]}},
@@ -325,6 +339,25 @@ def test_opening_parts_include_skill_listing_only_when_the_attachment_precedes_t
     assert with_skill["skill_listing"]["median"] == 500
     assert with_skill["user_prompt"]["median"] == 100
     assert "skill_listing" not in without
+
+
+def test_attachment_with_rendered_text_is_sized_from_that_text_not_its_copies(tmp_path):
+    seen = []
+    for i, copies in enumerate((1, 2)):
+        root = tmp_path / str(i)
+        root.mkdir()
+        _turn_run(root, "a", rows_before=[_rendered_attachment("skill_listing", 2000, copies)])
+        seen.append(_type(root)["opening_parts"]["tokens"]["skill_listing"]["median"])
+    assert seen == [500, 500]
+
+
+def test_rendered_text_of_several_messages_adds_up_and_a_row_without_it_uses_its_line(tmp_path):
+    row = _rendered_attachment("queued_command", 800)
+    row["rendered"].append({"content": "y" * 400})
+    _turn_run(tmp_path, "a", rows_before=[row, _attachment("hook_success", 1200)])
+    parts = _type(tmp_path)["opening_parts"]["tokens"]
+    assert parts["queued_command"]["median"] == 300
+    assert parts["hook_success"]["median"] == 300
 
 
 def _bookkeeping(kind, size):
