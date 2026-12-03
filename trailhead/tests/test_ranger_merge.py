@@ -4,6 +4,7 @@ fences HOME and the state roots into tmp_path; gh is a recorded forge runner and
 import json
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -43,6 +44,11 @@ def _run(env, forge, capsys, plan=COVERING, argv=None):
     code = main(argv or _argv(), env=env, runner=forge, plan_reader=_plan_reader(plan))
     out = capsys.readouterr()
     return code, out.out, out.err
+
+
+def test_the_override_codes_the_contract_fixture_names_are_the_hold_codes_ranger_merge_checks():  # inert-gate: allow cross-repo contract seam
+    contract = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())
+    assert list(HOLD_CODES) == contract["merge_override_codes"]
 
 
 def _path(name):

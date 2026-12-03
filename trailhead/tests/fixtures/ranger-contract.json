@@ -31,6 +31,14 @@
     "automatic-merging-off",
     "instruction-in-text"
   ],
+  "merge_override_codes": [
+    "area-not-in-plan",
+    "ci-or-deploy-config",
+    "permission-sandbox-credential",
+    "unresolved-review-finding",
+    "parked-question-closed-unanswered",
+    "green-only-on-rerun"
+  ],
   "ritual_role": "ritual",
   "build_role": "build",
   "build_network_hosts": ["github.com", "api.github.com"],
