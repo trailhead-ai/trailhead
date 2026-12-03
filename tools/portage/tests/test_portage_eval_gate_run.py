@@ -465,8 +465,8 @@ class TestArgv:
     def test_the_runner_gets_the_plan_entrys_model_not_its_push_or_merge_model(
             self, env, tier, model):
         env.cases[0].update(
-            runs=5, pass_at=4, push_model="sonnet", merge_model="opus",
-            runner={**RUNNER, "model": model, "push_model": "haiku"})
+            runs=5, pass_at=4, push_model="haiku-p", merge_model="haiku-m",
+            runner={**RUNNER, "model": model, "push_model": "haiku-r"})
         env.plan(tier=tier)
         env.fake(pool=_result([PASS, PASS, PASS, FAIL, FAIL], costUsd=0.1))
         assert env.run() == 0

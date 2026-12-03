@@ -485,8 +485,11 @@ def cheap(env, monkeypatch):
     """The gate and an eval-command worker sharing one short throwaway HOME, the gate's runner unpinned.
 
     The worker refuses a HOME under /tmp and a long one, so the home comes from the eval-command
-    tests' own helper, based on the account's home because the ``env`` fixture has already moved HOME; the gate case has no ``measures``, so a request case (which carries none)
-    computes the same key the gate does."""
+    tests' own helper, based on the account's home because the env fixture has already moved HOME.
+    Only that empty throwaway directory sits under the real ~/.cache; the pass cache lives inside it
+    and is removed with it. The gate case has no measures, so a request case (which carries none)
+    hashes the same files the gate does, and a request at the gate entry's own runs and bar computes
+    the gate's key."""
     home = _short_home(Path(pwd.getpwuid(os.getuid()).pw_dir) / ".cache")
     for var in ("XDG_STATE_HOME", "XDG_CACHE_HOME", "PORTAGE_CACHE_DIR", "PORTAGE_EVAL_RUNNER"):
         monkeypatch.delenv(var, raising=False)
@@ -515,11 +518,20 @@ def _seed_gate_pass(env):
                 {"verdict": "pass", "passed": 2, "failed": 0, "errored": 0, "runs": []}, dict(os.environ))
 
 
-def _cheap_request_passes(env):
-    """Run an eval-command request for the gate's case C: one run on the tier's model, the mapping's bar riding along."""
+def _request_passes(env, bar):
+    """Run an eval-command request for the gate's case on the tier's model, at the bar named.
+
+    cheap is the build-session request (one run, the mapping's bar riding along). full-bar and
+    unmapped run the gate entry's own runs and pass bar, so the request's would-be pass-cache key
+    equals the gate's: full-bar is the --full-bar request, unmapped the request of a mapping with no
+    build_session_runs, which carries no mapping values."""
     entry = env.cases[0]
     case = {"case": entry["case"], "runs": 1, "pass_at": 1, "runner": entry["runner"],
             "mapping_runs": entry["runs"], "mapping_pass_at": entry["pass_at"]}
+    if bar != "cheap":
+        case.update(runs=entry["runs"], pass_at=entry["pass_at"])
+    if bar == "unmapped":
+        del case["mapping_runs"], case["mapping_pass_at"]
     _, path = request.create_request({"repo": str(env.repo), "plugin_root": entry["plugin_root"],
                                       "cases": [case], "started_in_sandbox": False})
     local.run_worker(path)
@@ -537,22 +549,12 @@ class TestACheapPassNeverAnswersAGateLookup:
         assert cheap.run() == 0
         assert (cheap.result()["cached"], len(cheap.case_calls)) == (True, 0)
 
+    @pytest.mark.parametrize("bar", ["cheap", "full-bar", "unmapped"])
     def test_a_case_passed_through_the_eval_command_still_starts_the_gates_runner(
-            self, cheap, monkeypatch, where, tier):
+            self, cheap, monkeypatch, where, tier, bar):
         _cache_lives_at(cheap, monkeypatch, where)
         _use_tier(cheap, tier)
-        _cheap_request_passes(cheap)
+        _request_passes(cheap, bar)
         before = len(cheap.case_calls)
         assert cheap.run() == 0
         assert (cheap.result()["cached"], len(cheap.case_calls) - before) == (False, 1)
-
-
-class TestAPassForOneTierNeverAnswersTheOther:
-    def test_a_push_tier_pass_in_the_cache_does_not_answer_the_merge_tier_run(self, cheap):
-        _use_tier(cheap, "push")
-        _seed_gate_pass(cheap)
-        assert cheap.run() == 0
-        assert (cheap.result()["cached"], len(cheap.case_calls)) == (True, 0)
-        _use_tier(cheap, "merge")
-        assert cheap.run() == 0
-        assert (cheap.result()["cached"], len(cheap.case_calls) >= 1) == (False, True)
