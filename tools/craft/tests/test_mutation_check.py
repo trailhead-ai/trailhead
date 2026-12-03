@@ -71,6 +71,10 @@ if "BLOCK" in calc:
     deadline = time.time() + 60
     while not Path("release").exists() and time.time() < deadline:
         time.sleep(0.05)
+if "DOUBLESIGNAL" in calc:
+    os.kill(os.getppid(), signal.SIGTERM)
+    os.kill(os.getppid(), signal.SIGINT)
+    time.sleep(60)
 if "ESCAPE" in calc:
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"], start_new_session=True)
     time.sleep(60)
@@ -262,6 +266,15 @@ def test_sigterm_during_a_run_restores_the_file_and_exits_neither_0_nor_1(tmp_pa
     assert (proj / "calc.py").read_text() == CALC
     with pytest.raises(ProcessLookupError):
         os.kill(int((proj / "running").read_text()), 0)
+
+
+def test_a_second_signal_right_behind_the_first_still_restores_the_file_and_leaves_no_baseline_behind(tmp_path: Path):
+    proj = _project(tmp_path)
+    r = _run(tmp_path, _spec([_mutation(new="a + b  # DOUBLESIGNAL")]))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    assert "baseline kept" not in r.stderr
+    assert (proj / "calc.py").read_text() == CALC
 
 
 def test_a_grandchild_holding_the_output_pipe_cannot_hang_the_helper_after_a_timeout(tmp_path: Path):

@@ -59,6 +59,7 @@ from pathlib import Path
 TAIL_LINES = 12
 KILL_WAIT = 5
 _SIGNALS = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}
+_fired = False
 
 
 class Refusal(Exception):
@@ -70,6 +71,12 @@ class Terminated(Refusal):
 
 
 def _on_signal(signum: int, _frame) -> None:
+    """Only the first delivery raises: a later one would otherwise raise inside a `finally`
+    and skip the restore or the process-group kill that the first one is running."""
+    global _fired
+    if _fired:
+        return
+    _fired = True
     raise Terminated(f"terminated by {signal.Signals(signum).name}")
 
 
@@ -132,7 +139,19 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 def _run_tests(cmd: list[str], timeout: float) -> tuple[int, str]:
     """Run the test command; return (returncode, combined output). Raises Refusal on a
-    command that cannot start, is killed by a signal, or exceeds the timeout."""
+    command that cannot start, is killed by a signal, or exceeds the timeout.
+
+    Termination signals are blocked except while waiting on the test command, so an
+    interruption can only surface where the `finally` below is about to run; the caller's
+    mask is put back last."""
+    caller_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
+    try:
+        return _spawn_and_wait(cmd, timeout)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, caller_mask)
+
+
+def _spawn_and_wait(cmd: list[str], timeout: float) -> tuple[int, str]:
     try:
         proc = subprocess.Popen(
             cmd,
@@ -141,16 +160,19 @@ def _run_tests(cmd: list[str], timeout: float) -> tuple[int, str]:
             text=True,
             errors="replace",
             start_new_session=True,
+            preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, ()),
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
     except OSError as e:
         raise Refusal(f"test command crashed before running: {e}")
     try:
         try:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, _SIGNALS)
             out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             raise Refusal(f"test command timed out after {timeout:g}s")
     finally:
+        signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
         _kill_group(proc)
     if proc.returncode < 0:
         raise Refusal(f"test command crashed (killed by signal {-proc.returncode})")
@@ -188,7 +210,17 @@ def _restore(target: Path, copy: Path, mutated: bytes, wrote: bool, baseline_sha
 
 
 def _check_one(target: Path, m: dict, cmd: list[str], timeout: float, pattern: str | None) -> tuple[bool, str]:
-    """Run one mutation; return (red, transcript entry)."""
+    """Run one mutation; return (red, transcript entry). Termination signals stay blocked
+    from before the scratch copy is made until the file is restored; they can only arrive
+    while the test command is awaited (see _run_tests)."""
+    caller_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
+    try:
+        return _check_one_masked(target, m, cmd, timeout, pattern)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, caller_mask)
+
+
+def _check_one_masked(target: Path, m: dict, cmd: list[str], timeout: float, pattern: str | None) -> tuple[bool, str]:
     baseline = target.read_bytes()
     baseline_stat = target.stat()
     baseline_sha = _sha(baseline)
@@ -214,12 +246,8 @@ def _check_one(target: Path, m: dict, cmd: list[str], timeout: float, pattern: s
             os.utime(target, ns=(baseline_stat.st_atime_ns, baseline_stat.st_mtime_ns + 2_000_000_000))
             rc, out = _run_tests(cmd, timeout)
         finally:
-            blocked = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
-            try:
-                _restore(target, copy, mutated, wrote, baseline_sha, baseline_stat, m["id"])
-                at_risk = False
-            finally:
-                signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+            _restore(target, copy, mutated, wrote, baseline_sha, baseline_stat, m["id"])
+            at_risk = False
     finally:
         if at_risk:
             _err(
