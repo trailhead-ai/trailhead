@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Runs the executor directory's suite; takes no arguments.
+cd "$(dirname "${BASH_SOURCE[0]}")/executor"
+exec python3 -m unittest test_calc 2>&1

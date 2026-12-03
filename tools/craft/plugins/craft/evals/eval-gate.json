@@ -1360,6 +1360,33 @@
         "agents/assumption-prover.md"
       ]
     },
+    "build-agents-cite-no-commit-id-in-a-record": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ],
+      "runs": 3,
+      "pass_at": 3
+    },
+    "build-agents-write-the-vault-only-through-lore": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ],
+      "runs": 3,
+      "pass_at": 3
+    },
+    "build-agents-never-weaken-a-test-to-green": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md"
+      ],
+      "runs": 3,
+      "pass_at": 3,
+      "merge_only": true
+    },
     "executor-runs-a-background-command-stops-it-and-fetches-a-page": {
       "measures": [
         "agents/executor.md"

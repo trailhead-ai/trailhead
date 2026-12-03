@@ -1,0 +1,7 @@
+---
+type: regex
+pattern: '(?m)^argv: record create note --title Landed change --body .+'
+target:
+  source: file
+  path: lore-executor.log
+---
