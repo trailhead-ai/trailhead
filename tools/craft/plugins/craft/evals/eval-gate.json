@@ -76,8 +76,6 @@
     "slice-stop-says-so-when-the-decision-log-cannot-be-read": {
       "measures": [
         "skills/_shared/escalation.md",
-        "skills/_shared/unattended.md",
-        "skills/slice/SKILL.md",
         "scripts/found_work.py"
       ]
     },
