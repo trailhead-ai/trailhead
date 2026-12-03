@@ -684,3 +684,15 @@ def test_meta_file_larger_than_the_read_cap_counts_as_no_meta(tmp_path):
     out = _json(_run(tmp_path, "--json"))
     assert out["skipped"]["no-meta"] == 1
     assert set(out["types"]) == {"reviewer"}
+
+
+def test_attachment_type_ending_in_a_newline_is_counted_as_other_attachment(tmp_path):
+    _turn_run(tmp_path, "a", rows_before=[_attachment("skill_listing\n", 2000)])
+    parts = _type(tmp_path)["opening_parts"]["tokens"]
+    assert "other_attachment" in parts
+    assert not any(name.endswith("\n") for name in parts)
+
+
+def test_agent_type_ending_in_a_newline_is_counted_as_other(tmp_path):
+    _simple(tmp_path, "a", "builder\n", 5000)
+    assert set(_json(_run(tmp_path, "--json"))["types"]) == {"other"}

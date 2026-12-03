@@ -55,7 +55,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-_TYPE_RE = re.compile(r"^[a-z0-9_:.-]{1,64}$")
+_TYPE_RE = re.compile(r"[a-z0-9_:.-]{1,64}")
 _CONTEXT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 _USAGE_KEYS = (*_CONTEXT_KEYS, "output_tokens")
 _REASONS = ("unreadable-file", "malformed-line", "no-meta", "no-timestamp", "no-usage-call")
@@ -279,7 +279,7 @@ def _part_name(row: dict) -> str | None:
             return None
         if t is None:
             return "attachment"
-        return t if isinstance(t, str) and _TYPE_RE.match(t) else "other_attachment"
+        return t if isinstance(t, str) and _TYPE_RE.fullmatch(t) else "other_attachment"
     return None
 
 
@@ -356,7 +356,7 @@ def build_report(root: Path, since: date | None, until: date | None) -> dict:
         if not run.calls:
             skipped["no-usage-call"] += 1
             continue
-        label = run.agent_type if _TYPE_RE.match(run.agent_type) else "other"
+        label = run.agent_type if _TYPE_RE.fullmatch(run.agent_type) else "other"
         runs_by_type.setdefault(label, []).append(analyse(run))
     types = {}
     for t, v in sorted(runs_by_type.items()):
