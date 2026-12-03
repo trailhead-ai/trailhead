@@ -36,31 +36,33 @@ _MKTEMP_NAME = re.compile(r"tmp\.[A-Za-z0-9]{6,}")
 _REMOVED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 
-def _is_mktemp_file(st: os.stat_result) -> bool:
-    return stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
+def _is_mktemp_file(st: os.stat_result, uid: int) -> bool:
+    return stat.S_ISREG(st.st_mode) and st.st_uid == uid
 
 
-def mktemp_made(path: str) -> bool:
+def mktemp_made(path: str, uid: int | None = None) -> bool:
     """Whether `path` is a plain file `mktemp` could have made for this user: a regular file (not a
     symlink) owned by the current uid, named `tmp.` plus 6 or more letters or digits, directly in
-    `$TMPDIR` (else `/tmp`)."""
+    `$TMPDIR` (else `/tmp`). `uid` is the owner required, this process's effective uid by default."""
+    uid = os.geteuid() if uid is None else uid
     directory = os.environ.get("TMPDIR") or "/tmp"
     parent, name = os.path.split(path)
     if not _MKTEMP_NAME.fullmatch(name) or os.path.realpath(parent) != os.path.realpath(directory):
         return False
     try:
-        return _is_mktemp_file(os.lstat(path))
+        return _is_mktemp_file(os.lstat(path), uid)
     except OSError:
         return False
 
 
-def read_text(path: str, flag: str) -> str:
-    if not mktemp_made(path):
+def read_text(path: str, flag: str, uid: int | None = None) -> str:
+    uid = os.geteuid() if uid is None else uid
+    if not mktemp_made(path, uid):
         raise Refusal(f"{flag} must be the file mktemp made", "invalid-arguments", 2)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
         with os.fdopen(fd, "rb") as f:
-            if not _is_mktemp_file(os.fstat(f.fileno())):
+            if not _is_mktemp_file(os.fstat(f.fileno()), uid):
                 raise OSError("not a regular file")
             raw = f.read(_MAX_FILE_BYTES + 1)
         if len(raw) > _MAX_FILE_BYTES:
@@ -92,8 +94,8 @@ def flag_in(argv: list[str], flag: str) -> str | None:
     return found
 
 
-def remove(path: str | None) -> None:
-    if path is None or not mktemp_made(path):
+def remove(path: str | None, uid: int | None = None) -> None:
+    if path is None or not mktemp_made(path, uid):
         return
     try:
         os.unlink(path)

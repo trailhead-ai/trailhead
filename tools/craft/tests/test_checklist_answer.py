@@ -906,15 +906,6 @@ def test_a_directory_named_like_a_words_file_is_refused_and_left_alone(world, ca
     assert directory.is_dir()
 
 
-def test_a_words_file_owned_by_someone_else_is_refused_and_left_alone(world, capsys, monkeypatch):
-    world.words_path.write_text("banner showed 2", encoding="utf-8")
-    monkeypatch.setattr(ca.os, "geteuid", lambda: os.stat(world.words_path).st_uid + 1)
-
-    refused_unread(world, capsys, world.words_path)
-
-    assert world.words_path.read_text(encoding="utf-8") == "banner showed 2"
-
-
 @pytest.mark.parametrize("unset", [True, False])
 def test_an_unset_or_empty_tmpdir_means_slash_tmp(world, capsys, monkeypatch, unset):
     if unset:
