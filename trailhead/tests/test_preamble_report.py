@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO_ROOT / "scripts" / "preamble-report"
 
@@ -213,6 +215,22 @@ def test_unreadable_file_and_corrupt_line_are_skipped_without_path_or_error_text
     combined = r.stdout + r.stderr
     for leaked in ("locked-agent-name-xyz", str(tmp_path), "Permission", "Traceback", "Expecting"):
         assert leaked not in combined
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_unreadable_directory_is_counted_as_an_unreadable_file(tmp_path):
+    _simple(tmp_path, "good", "builder", 8000)
+    locked = tmp_path / "proj" / "locked-dir-name-xyz"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        r = _run(tmp_path, "--json")
+        out = _json(r)
+    finally:
+        locked.chmod(0o755)
+    assert out["skipped"]["unreadable-file"] == 1
+    assert out["types"]["builder"]["runs"] == 1
+    assert "locked-dir-name-xyz" not in r.stdout + r.stderr
 
 
 def test_symlinked_transcript_is_not_followed(tmp_path):

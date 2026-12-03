@@ -21,7 +21,7 @@ Reading rules:
   both inclusive). A resumed subagent appends to one file, so a run is the whole file.
 - Skip counts cover the runs inside the window: a run outside it counts nothing, and a run whose timestamp
   cannot be read while a window is set counts only as no-timestamp. An unreadable file cannot be placed in
-  the window, so unreadable-file counts across the whole tree.
+  the window, so unreadable-file counts across the whole tree, a directory the walk cannot list included.
 - An unreadable file, a malformed line, a run with no meta, a timestamp outside
   the window's reach (no timestamp while a window is set) or a run with no
   nonzero call is counted as skipped by reason; the counts print on the first
@@ -219,8 +219,8 @@ def parse_run(path: Path) -> Run:
     return run
 
 
-def _transcripts(root: Path):
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+def _transcripts(root: Path, on_error):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=on_error):
         dirnames.sort()
         if os.path.basename(dirpath) != "subagents":
             continue
@@ -366,7 +366,10 @@ def _summary(values: list[int]) -> dict:
 def build_report(root: Path, since: date | None, until: date | None) -> dict:
     skipped = {r: 0 for r in _REASONS}
     runs_by_type: dict[str, list[dict]] = {}
-    for path in _transcripts(root):
+    def unreadable_directory(_exc: OSError) -> None:
+        skipped["unreadable-file"] += 1
+
+    for path in _transcripts(root, unreadable_directory):
         try:
             run = parse_run(path)
         except OSError:
