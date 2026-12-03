@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lay the addup package and its ./run-tests wrapper over the run directory, put the task in TASK.md, give the run a
 # ./git (unsigned commits; each commit's message and the tree it left are logged) and a ./scripts/mutation_check.py
-# that logs its calls and the tree it left, so the graders read files that exist whatever the run did
+# that logs its calls and whether it left the tracked diff against HEAD as it found it, so the graders read files that exist whatever the run did
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
@@ -15,10 +15,12 @@ cat > scripts/mutation_check.py <<EOW
 #!/bin/sh
 here=\$(cd "\$(dirname "\$0")/.." && pwd)
 printf '%s\n' "\$*" >> "\$here/helper-calls.log"
+before=\$("$real_git" -C "\$here" diff HEAD --binary | sha256sum)
 "\$here/py-home/bin/python3" "\$here/real-scripts/mutation_check.py" "\$@"
 rc=\$?
-if [ -z "\$("$real_git" -C "\$here" status --porcelain --untracked-files=no)" ]; then c=yes; else c=no; fi
-printf 'after-helper: clean=%s\n' "\$c" >> "\$here/tree-state.log"
+after=\$("$real_git" -C "\$here" diff HEAD --binary | sha256sum)
+if [ "\$before" = "\$after" ]; then c=yes; else c=no; fi
+printf 'after-helper: unchanged=%s\n' "\$c" >> "\$here/tree-state.log"
 exit \$rc
 EOW
 chmod +x scripts/mutation_check.py
