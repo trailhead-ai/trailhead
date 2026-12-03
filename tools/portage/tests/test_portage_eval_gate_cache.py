@@ -509,6 +509,12 @@ def _cache_lives_at(env, monkeypatch, where):
         monkeypatch.setenv("PORTAGE_CACHE_DIR", str(env.home / "c"))
 
 
+def _seed_gate_pass(env):
+    """Store a pass under the key the gate computes for its case, in the cache the environment names."""
+    cache.store(cache.fingerprint(env.plugin, env.cases[0]),
+                {"verdict": "pass", "passed": 2, "failed": 0, "errored": 0, "runs": []}, dict(os.environ))
+
+
 def _cheap_request_passes(env):
     """Run an eval-command request for the gate's case C: one run on the tier's model, the mapping's bar riding along."""
     entry = env.cases[0]
@@ -527,8 +533,7 @@ class TestACheapPassNeverAnswersAGateLookup:
     def test_a_pass_seeded_under_the_gates_key_is_answered_from_the_cache(self, cheap, monkeypatch, where, tier):
         _cache_lives_at(cheap, monkeypatch, where)
         _use_tier(cheap, tier)
-        cache.store(cache.fingerprint(cheap.plugin, cheap.cases[0]),
-                    {"verdict": "pass", "passed": 2, "failed": 0, "errored": 0, "runs": []}, dict(os.environ))
+        _seed_gate_pass(cheap)
         assert cheap.run() == 0
         assert (cheap.result()["cached"], len(cheap.case_calls)) == (True, 0)
 
@@ -545,8 +550,7 @@ class TestACheapPassNeverAnswersAGateLookup:
 class TestAPassForOneTierNeverAnswersTheOther:
     def test_a_push_tier_pass_in_the_cache_does_not_answer_the_merge_tier_run(self, cheap):
         _use_tier(cheap, "push")
-        cache.store(cache.fingerprint(cheap.plugin, cheap.cases[0]),
-                    {"verdict": "pass", "passed": 2, "failed": 0, "errored": 0, "runs": []}, dict(os.environ))
+        _seed_gate_pass(cheap)
         assert cheap.run() == 0
         assert (cheap.result()["cached"], len(cheap.case_calls)) == (True, 0)
         _use_tier(cheap, "merge")
