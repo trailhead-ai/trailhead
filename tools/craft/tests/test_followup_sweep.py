@@ -589,6 +589,20 @@ def test_a_spec_that_changes_again_on_the_retry_is_left_as_it_is_and_reported_le
     assert s.result()["status"] == "left-unchecked"
 
 
+def test_a_spec_left_unchecked_counts_every_item_it_sent_toward_the_summary_warning(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"), row("F2", "drop", "stale"))
+    changer = ChangesBeforeEveryRead(lore)
+    assert s.apply(capsys, runner=changer)[0] == 1
+    assert s.result()["status"] == "left-unchecked"
+    write_result(s.sweep, 2, sent=1, unchecked=0, block="BLOCK-CLEAN")
+
+    code, out, err = run_summary(s.sweep, capsys)
+
+    assert code == 0, err
+    assert out.splitlines()[0] == "Warning: 2 of 3 items sent to the checker came back unchecked."
+
+
 def test_the_block_lists_drops_with_their_run_id_held_entries_awaiting_the_operator_and_unchecked_entries(
     lore, tmp_path, capsys
 ):
