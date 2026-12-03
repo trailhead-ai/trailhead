@@ -65,6 +65,26 @@ def test_each_task_outcome_reads_as_its_own_state(world, name, state):
     assert gap_task.status("beta", name, world).state == state
 
 
+@pytest.mark.parametrize(
+    "name,means",
+    [
+        ("gap-live", "an instrument that reads the banner colour"),
+        ("gap-done", "an instrument that reads the banner colour"),
+        ("gap-dropped", "an instrument that reads the banner colour"),
+        ("no-such-task", None),
+        ("plain", None),
+        ("two-means", None),
+    ],
+)
+def test_a_status_carries_the_means_of_a_gap_task_it_read_and_none_otherwise(world, name, means):
+    assert gap_task.status("beta", name, world).means == means
+
+
+def test_a_status_that_could_not_check_carries_no_means(world):
+    shutil.rmtree(world.vault_path("beta"))
+    assert gap_task.status("beta", "gap-live", world).means is None
+
+
 def test_a_superseded_gap_task_reads_as_dropped(world):
     shown = world(["record", "show", "task/gap-live", "--vault", "beta", "--json"]).stdout
     world.inject(

@@ -27,8 +27,8 @@ checks under it; `Human-only checks` (each with a `needs:` line); `Unclassified 
 needs a class`; `Set-aside criteria`. Entries are numbered once across the groups; within a group
 they run by vault, spec, then the `set` date (the latest `waiting` line), oldest first. A check's
 class is resolved by `check_class.class_of`. Each distinct gap link is read once, through the
-runner, by the steps of `gap_task.status` (a vault lookup, then one `record show`) so that its
-means is read in the same call; a read that fails is `could not check`, never `missing`. Exit 0 whenever the gather completed, even with
+runner, with `gap_task.status`, whose result carries the state and the means; a read that fails is
+`could not check`, never `missing`. Exit 0 whenever the gather completed, even with
 unreadable entries. An unreadable item is named with a reason from REASONS,
 never lore's own output, and is never dropped:
 - `unparseable`: the waiting section is malformed, or the spec has a duplicate
@@ -442,17 +442,12 @@ MEANS_UNKNOWN = "not known"
 
 
 def _read_gap(runner, link: str) -> tuple[str, str | None]:
-    """(state word, the gap's means or None) from one read of `link`, by the steps of
-    `gap_task.status` — a vault lookup, then one `record show` — because `status` does not return
-    the means."""
+    """(state word, the gap's means or None) from one `gap_task.status` read of `link`."""
     m = _LINK_RE.fullmatch(link)
-    if m is None or not gap_task.valid_link(m.group(1), m.group(2)):
+    if m is None:
         return gap_task.COULD_NOT_CHECK, None
-    path, _why = gap_task.resolve_vault_path(m.group(1), runner)
-    if path is None:
-        return gap_task.COULD_NOT_CHECK, None
-    state, means, _body, _created = gap_task._read_task(m.group(1), m.group(2), runner)
-    return state.state, means
+    result = gap_task.status(m.group(1), m.group(2), runner)
+    return result.state, result.means
 
 
 def _arrange(rows: list, runner) -> View:

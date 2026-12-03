@@ -8,7 +8,9 @@ Usage:
     gap_task.py ensure --vault <v> --create-in <v|trailhead> --means-file <path> --title-file <path> \\
         --criterion spec/<name>#ACn
 
-States (`status()` returns a `GapStatus`; the command prints the state word):
+States (`status()` returns a `GapStatus(state, detail, means)`, `means` being the task's one
+`**Means:**` text for live, done and dropped and None for every other state; the command prints
+the state word):
 
     live            a gap task that is neither done nor dropped      exit 0
     done            the means the criterion waited for now exists    exit 1
@@ -127,6 +129,7 @@ STDERR_REASONS = (
 class GapStatus(NamedTuple):
     state: str
     detail: str = ""
+    means: str | None = None  # the `**Means:**` text; set only for live, done and dropped
 
 
 def lore_said(stderr: str) -> str:
@@ -233,10 +236,10 @@ def _read_task(vault: str, name: str, runner) -> tuple[GapStatus, str | None, st
         )
     text = means[0].strip()
     if task_status == "done":
-        return GapStatus(DONE), text, body, created
+        return GapStatus(DONE, means=text), text, body, created
     if task_status in _DEAD_STATUSES:
-        return GapStatus(DROPPED), text, body, created
-    return GapStatus(LIVE), text, body, created
+        return GapStatus(DROPPED, means=text), text, body, created
+    return GapStatus(LIVE, means=text), text, body, created
 
 
 def status(vault: str, name: str, runner=None) -> GapStatus:
