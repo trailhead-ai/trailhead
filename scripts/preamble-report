@@ -84,6 +84,19 @@ def _num(v) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
+def _has_tool_result(row: dict) -> bool:
+    msg = row.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    return isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_result" for b in content
+    )
+
+
+def _context(call: dict) -> int:
+    u = call["usage"]
+    return sum(_num(u.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
 def _agent_type(meta_path: Path) -> str | None:
     try:
         with open(meta_path, encoding="utf-8") as f:
@@ -119,7 +132,8 @@ def parse_run(path: Path) -> Run:
                     {
                         "type": row.get("type"),
                         "attachment_type": att.get("type") if isinstance(att, dict) else None,
-                        "size": len(line),
+                        "tool_result": _has_tool_result(row),
+                        "size": len(line.rstrip("\r\n")),
                         "after_calls": len(run.calls),
                     }
                 )
@@ -127,6 +141,7 @@ def parse_run(path: Path) -> Run:
             msg = row.get("message")
             if not isinstance(msg, dict):
                 continue
+            row_size = len(line.rstrip("\r\n"))
             content = msg.get("content")
             if isinstance(content, list):
                 for block in content:
@@ -140,9 +155,12 @@ def parse_run(path: Path) -> Run:
             mid = msg.get("id")
             if isinstance(mid, str):
                 if mid in seen:
+                    for c in run.calls:
+                        if c["id"] == mid:
+                            c["size"] += row_size
                     continue
                 seen.add(mid)
-            run.calls.append({"id": mid, "usage": usage})
+            run.calls.append({"id": mid, "usage": usage, "size": row_size})
     return run
 
 
@@ -177,9 +195,68 @@ def _quartiles(values: list[int]) -> dict:
     return {"p25": round(q[0]), "median": round(statistics.median(s)), "p75": round(q[2])}
 
 
+RESIDUAL = "not in transcript rows"
+
+
+def _part_name(row: dict) -> str:
+    if row["type"] == "attachment":
+        t = row["attachment_type"]
+        if t is None:
+            return "attachment"
+        return t if isinstance(t, str) and _TYPE_RE.match(t) else "other_attachment"
+    return "tool_results" if row["tool_result"] else "user_prompt"
+
+
+def _estimate(size: int) -> int:
+    return round(size / 4)
+
+
+def _parts(rows: list[dict], measured: int, extra: dict[str, int] | None = None) -> dict[str, int]:
+    parts: dict[str, int] = dict(extra or {})
+    for r in rows:
+        name = _part_name(r)
+        parts[name] = parts.get(name, 0) + _estimate(r["size"])
+    parts[RESIDUAL] = measured - sum(parts.values())
+    return parts
+
+
+def analyse(run: Run) -> dict:
+    """One run's opening, turn-2 context and growth, each split into estimated parts."""
+    opening = run.opening
+    out = {
+        "opening": opening,
+        "calls": len(run.calls),
+        "opening_parts": _parts([r for r in run.rows if r["after_calls"] == 0], opening),
+        "turn2": None,
+    }
+    if len(run.calls) >= 2:
+        t2 = _context(run.calls[1])
+        between = [r for r in run.rows if r["after_calls"] == 1]
+        out["turn2"] = {
+            "context": t2,
+            "growth": t2 - opening,
+            "shrunk": t2 < opening,
+            "parts": _parts(between, t2 - opening, {"turn_1_output": _estimate(run.calls[0]["size"])}),
+        }
+    return out
+
+
+def _part_medians(per_run: list[dict[str, int]]) -> dict:
+    names = sorted({n for p in per_run for n in p})
+    tokens = {}
+    for n in names:
+        vals = [p[n] for p in per_run if n in p]
+        tokens[n] = {"median": round(statistics.median(vals)), "runs": len(vals)}
+    return {"estimated": True, "tokens": tokens}
+
+
+def _summary(values: list[int]) -> dict:
+    return {**_quartiles(values), "runs": len(values)} if values else {"median": None, "runs": 0}
+
+
 def build_report(root: Path, since: date | None, until: date | None) -> dict:
     skipped = {r: 0 for r in _REASONS}
-    openings: dict[str, list[tuple[int, int]]] = {}
+    runs_by_type: dict[str, list[dict]] = {}
     for path in _transcripts(root):
         try:
             run = parse_run(path)
@@ -201,24 +278,44 @@ def build_report(root: Path, since: date | None, until: date | None) -> dict:
             skipped["no-usage-call"] += 1
             continue
         label = run.agent_type if _TYPE_RE.match(run.agent_type) else "other"
-        openings.setdefault(label, []).append((run.opening, len(run.calls)))
-    types = {
-        t: {
+        runs_by_type.setdefault(label, []).append(analyse(run))
+    types = {}
+    for t, v in sorted(runs_by_type.items()):
+        with2 = [r["turn2"] for r in v if r["turn2"]]
+        grown = [x for x in with2 if not x["shrunk"]]
+        types[t] = {
             "runs": len(v),
-            "opening": _quartiles([o for o, _ in v]),
-            "calls": {"median": round(statistics.median([c for _, c in v]))},
+            "opening": _quartiles([r["opening"] for r in v]),
+            "calls": {"median": round(statistics.median([r["calls"] for r in v]))},
+            "opening_parts": _part_medians([r["opening_parts"] for r in v]),
+            "turn2": {"runs": len(with2), "no_turn_2": len(v) - len(with2), "shrunk": len(with2) - len(grown),
+                      "context": _summary([x["context"] for x in with2])},
+            "growth": _summary([x["growth"] for x in grown]),
+            "growth_parts": _part_medians([x["parts"] for x in grown]),
         }
-        for t, v in sorted(openings.items())
-    }
     return {"skipped": skipped, "types": types}
 
 
 def format_text(report: dict) -> str:
     skips = " ".join(f"{k}={v}" for k, v in report["skipped"].items())
-    lines = [f"skipped: {skips}", f"{'type':<24}{'runs':>6}{'median':>10}{'p25':>10}{'p75':>10}"]
+    head = f"{'type':<24}{'runs':>6}{'median':>10}{'p25':>10}{'p75':>10}{'turn2':>10}{'growth':>10}{'no_t2':>7}{'shrunk':>8}"
+    lines = [f"skipped: {skips}", head]
+
+    def cell(s):
+        return "-" if s["median"] is None else s["median"]
+
     for t, d in report["types"].items():
         o = d["opening"]
-        lines.append(f"{t:<24}{d['runs']:>6}{o['median']:>10}{o['p25']:>10}{o['p75']:>10}")
+        t2 = d["turn2"]
+        lines.append(
+            f"{t:<24}{d['runs']:>6}{o['median']:>10}{o['p25']:>10}{o['p75']:>10}"
+            f"{cell(t2['context']):>10}{cell(d['growth']):>10}{t2['no_turn_2']:>7}{t2['shrunk']:>8}"
+        )
+        for label, key in (("opening parts", "opening_parts"), ("growth parts", "growth_parts")):
+            toks = d[key]["tokens"]
+            if toks:
+                body = ", ".join(f"{n}={p['median']}" for n, p in toks.items())
+                lines.append(f"  {label} (estimates, median tokens): {body}")
     return "\n".join(lines)
 
 

@@ -223,3 +223,164 @@ def test_a_run_with_no_nonzero_call_is_the_only_run_reports_empty_types(tmp_path
     out = _json(_run(tmp_path, "--json"))
     assert out["types"] == {}
     assert out["skipped"]["no-usage-call"] == 1
+
+
+def _padded(row, size, path):
+    """Pad the string at `path` inside row so its serialized line is exactly `size` characters."""
+    holder = row
+    for key in path[:-1]:
+        holder = holder[key]
+    holder[path[-1]] = ""
+    gap = size - len(json.dumps(row))
+    assert gap >= 0
+    holder[path[-1]] = "x" * gap
+    return row
+
+
+def _attachment(kind, size):
+    return _padded({"type": "attachment", "attachment": {"type": kind, "content": ""}}, size, ["attachment", "content"])
+
+
+def _tool_result(size):
+    return _padded(
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": ""}]}},
+        size,
+        ["message", "content", 0, "content"],
+    )
+
+
+def _prompt(size):
+    return _padded({"type": "user", "message": {"content": ""}}, size, ["message", "content"])
+
+
+def _turn_run(root, name, rows_before=(), rows_between=(), t1=None, t2=None, agent_type="builder"):
+    t1 = t1 if t1 is not None else _usage(read=10_000)
+    t2 = t2 if t2 is not None else _usage(read=14_000)
+    rows = [*rows_before, _asst("m1", t1), *rows_between, _asst("m2", t2)]
+    return _write_run(root, name, agent_type, rows)
+
+
+def _type(root, agent_type="builder"):
+    return _json(_run(root, "--json"))["types"][agent_type]
+
+
+RESIDUAL = "not in transcript rows"
+
+
+def test_growth_parts_split_by_estimated_size_and_residual_closes_to_the_measured_growth(tmp_path):
+    between = [_attachment("agent_listing_delta", 1200), _tool_result(400)]
+    _turn_run(tmp_path, "a", rows_between=between, t1=_usage(read=10_000), t2=_usage(read=14_000))
+    t = _type(tmp_path)
+    parts = t["growth_parts"]["tokens"]
+    assert parts["agent_listing_delta"]["median"] == 3 * parts["tool_results"]["median"]
+    assert parts["agent_listing_delta"]["median"] == 300
+    est = sum(p["median"] for name, p in parts.items() if name != RESIDUAL)
+    assert parts[RESIDUAL]["median"] == t["growth"]["median"] - est
+    assert t["growth"]["median"] == 4000
+
+
+def test_changing_attachment_size_changes_the_split_and_turn_two_usage_changes_growth(tmp_path):
+    _turn_run(tmp_path, "a", rows_between=[_attachment("agent_listing_delta", 1200)])
+    first = _type(tmp_path)
+    _turn_run(tmp_path, "a", rows_between=[_attachment("agent_listing_delta", 2400)], t2=_usage(read=17_000))
+    second = _type(tmp_path)
+    assert first["growth_parts"]["tokens"]["agent_listing_delta"]["median"] == 300
+    assert second["growth_parts"]["tokens"]["agent_listing_delta"]["median"] == 600
+    assert first["growth"]["median"] == 4000
+    assert second["growth"]["median"] == 7000
+
+
+def test_no_rows_between_turns_reports_whole_growth_as_residual(tmp_path):
+    _turn_run(tmp_path, "a", t1=_usage(read=10_000), t2=_usage(read=12_500))
+    t = _type(tmp_path)
+    parts = t["growth_parts"]["tokens"]
+    assert t["growth"]["median"] == 2500
+    assert set(parts) <= {RESIDUAL, "turn_1_output"}
+    est = sum(p["median"] for name, p in parts.items() if name != RESIDUAL)
+    assert parts[RESIDUAL]["median"] == 2500 - est
+
+
+def test_residual_may_be_negative_and_is_printed_as_is(tmp_path):
+    _turn_run(tmp_path, "a", rows_between=[_attachment("agent_listing_delta", 8000)], t2=_usage(read=10_500))
+    t = _type(tmp_path)
+    assert t["growth_parts"]["tokens"][RESIDUAL]["median"] == 500 - 2000 - t["growth_parts"]["tokens"].get(
+        "turn_1_output", {"median": 0}
+    )["median"]
+    assert "-" in next(line for line in _run(tmp_path).stdout.splitlines() if "growth parts" in line and RESIDUAL in line)
+
+
+def test_shrunk_run_is_counted_and_left_out_of_growth_medians(tmp_path):
+    _turn_run(tmp_path, "grow", t1=_usage(read=10_000), t2=_usage(read=13_000))
+    _turn_run(tmp_path, "shrink", t1=_usage(read=20_000), t2=_usage(read=5_000))
+    t = _type(tmp_path)
+    assert t["turn2"]["shrunk"] == 1
+    assert t["turn2"]["runs"] == 2
+    assert t["growth"]["median"] == 3000
+    assert t["growth"]["runs"] == 1
+
+
+def test_opening_parts_include_skill_listing_only_when_the_attachment_precedes_turn_one(tmp_path):
+    _turn_run(tmp_path, "with", rows_before=[_prompt(400), _attachment("skill_listing", 2000)])
+    _turn_run(tmp_path, "without", rows_before=[_prompt(400)], agent_type="reviewer")
+    with_skill = _type(tmp_path)["opening_parts"]["tokens"]
+    without = _type(tmp_path, "reviewer")["opening_parts"]["tokens"]
+    assert with_skill["skill_listing"]["median"] == 500
+    assert with_skill["user_prompt"]["median"] == 100
+    assert "skill_listing" not in without
+
+
+def test_single_call_run_reports_opening_and_no_turn_two(tmp_path):
+    _simple(tmp_path, "one", "builder", 9000)
+    _turn_run(tmp_path, "two", t1=_usage(read=10_000), t2=_usage(read=11_000))
+    t = _type(tmp_path)
+    assert t["runs"] == 2
+    assert t["turn2"]["no_turn_2"] == 1
+    assert t["turn2"]["runs"] == 1
+    assert t["growth"]["runs"] == 1
+    assert t["growth"]["median"] == 1000
+
+
+def test_zero_usage_calls_between_turns_do_not_become_turn_two(tmp_path):
+    rows = [
+        _user(),
+        _asst("m1", _usage(read=10_000)),
+        _asst("repl-inner", _usage()),
+        _tool_result(400),
+        _asst("m2", _usage(read=12_000)),
+    ]
+    _write_run(tmp_path, "a", "builder", rows)
+    t = _type(tmp_path)
+    assert t["growth"]["median"] == 2000
+    assert t["growth_parts"]["tokens"]["tool_results"]["median"] == 100
+
+
+def test_text_report_labels_part_figures_as_estimates(tmp_path):
+    _turn_run(tmp_path, "a", rows_between=[_attachment("agent_listing_delta", 1200)])
+    out = _run(tmp_path).stdout
+    assert "estimate" in out
+    assert "agent_listing_delta" in out
+    assert _json(_run(tmp_path, "--json"))["types"]["builder"]["growth_parts"]["estimated"] is True
+
+
+def test_growth_uses_only_the_second_call_and_the_rows_between_turns_one_and_two(tmp_path):
+    rows = [
+        _prompt(400),
+        _asst("m1", _usage(read=10_000)),
+        _tool_result(800),
+        _asst("m2", _usage(read=12_000)),
+        _tool_result(4000),
+        _asst("m3", _usage(read=30_000)),
+    ]
+    _write_run(tmp_path, "a", "builder", rows)
+    t = _type(tmp_path)
+    assert t["growth"]["median"] == 2000
+    assert t["growth_parts"]["tokens"]["tool_results"]["median"] == 200
+    assert "user_prompt" not in t["growth_parts"]["tokens"]
+
+
+def test_opening_parts_leave_out_rows_written_after_turn_one(tmp_path):
+    rows = [_prompt(400), _asst("m1", _usage(read=10_000)), _attachment("skill_listing", 2000), _asst("m2", _usage(read=11_000))]
+    _write_run(tmp_path, "a", "builder", rows)
+    t = _type(tmp_path)
+    assert "skill_listing" not in t["opening_parts"]["tokens"]
+    assert t["growth_parts"]["tokens"]["skill_listing"]["median"] == 500
