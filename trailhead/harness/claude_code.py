@@ -1854,7 +1854,8 @@ def _refuse_ignored_launch_settings(user: _UserSettings, *, re_opens_reads: bool
     ``allowManagedPermissionRulesOnly`` drops the launch's permission rules (the ``Edit`` denials over
     the helper's code and Outpost's state, the denied commands and skills), and
     ``allowManagedReadPathsOnly`` drops its ``allowRead``, which a profile that reads its session
-    directory needs inside the read denial of Outpost's state. Neither can be overridden by the launch.
+    directory, or a launch given a forge config directory, needs inside the read denial of Outpost's state.
+    Neither can be overridden by the launch.
     """
     key = "allowManagedPermissionRulesOnly"
     if key in user.locks:
@@ -1870,7 +1871,7 @@ def _refuse_ignored_launch_settings(user: _UserSettings, *, re_opens_reads: bool
         path = user.locks[key][0]
         raise HarnessError(
             f"{path}: the managed setting {key} is true, so Claude Code ignores the allowRead in the "
-            "launch's own settings that lets this profile read its session directory inside the read "
+            "launch's own settings that lets this profile read its session or forge config directory inside the read "
             f"denial of Outpost's state. Remove {key} from {path}; refusing the launch"
         )
 
@@ -1886,9 +1887,7 @@ def _project_settings(user: _UserSettings, launch_dir: Path, platform: str | Non
     return found
 
 
-def _profile_denied_reads(
-    profile: ResolvedProfile, config_dir: str | None, home: Path
-) -> list[Path]:
+def _profile_denied_reads(profile: ResolvedProfile, config_dir: str | None, home: Path) -> list[Path]:
     """Every path the profile denies reading, with the default account's config dir when it applies."""
     denied_reads = [Path(os.path.realpath(p)) for p in profile.read_denied]
     own_config = Path(os.path.realpath(config_dir)) if config_dir else None
@@ -1905,9 +1904,7 @@ def _setup_sandbox_section(user: _UserSettings, denied_reads: list[Path]) -> dic
     return {
         "allowed_domains": [d for d in (user.allowed_domains or []) if d not in user.denied_domains],
         "denied_domains": list(user.denied_domains),
-        "denied_reads": list(
-            dict.fromkeys([*user.read_denial_paths, *(str(p) for p in denied_reads)])
-        ),
+        "denied_reads": list(dict.fromkeys([*user.read_denial_paths, *(str(p) for p in denied_reads)])),
     }
 
 
@@ -1963,9 +1960,7 @@ class ClaudeCodeHarness(Harness):
         }
 
         out = claude_plugin_dir / "marketplace.json"
-        fd, tmp_path = tempfile.mkstemp(
-            dir=claude_plugin_dir, prefix=".marketplace-", suffix=".tmp"
-        )
+        fd, tmp_path = tempfile.mkstemp(dir=claude_plugin_dir, prefix=".marketplace-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(json.dumps(marketplace, indent=2))
@@ -2018,14 +2013,10 @@ class ClaudeCodeHarness(Harness):
     def is_registered(self, composed_root: Path, *, env: dict[str, str] | None = None) -> bool:
         return (self._marker_dir(env) / _REGISTERED_MARKER).exists()
 
-    def is_installed(
-        self, tool: str, composed_root: Path, *, env: dict[str, str] | None = None
-    ) -> bool:
+    def is_installed(self, tool: str, composed_root: Path, *, env: dict[str, str] | None = None) -> bool:
         return (self._marker_dir(env) / f"{_INSTALLED_MARKER_PREFIX}{tool}").exists()
 
-    def installed_tools(
-        self, composed_root: Path, *, env: dict[str, str] | None = None
-    ) -> list[str]:
+    def installed_tools(self, composed_root: Path, *, env: dict[str, str] | None = None) -> list[str]:
         """Return the sorted tool names recorded installed in this config dir."""
         marker_dir = self._marker_dir(env)
         if not marker_dir.is_dir():
@@ -2051,9 +2042,7 @@ class ClaudeCodeHarness(Harness):
         digest = hashlib.sha256(config_dir.encode()).hexdigest()[:32]
         return composed_root / _REGISTRATIONS_SUBDIR / digest
 
-    def composed_tree_in_use_elsewhere(
-        self, composed_root: Path, *, env: dict[str, str] | None = None
-    ) -> bool:
+    def composed_tree_in_use_elsewhere(self, composed_root: Path, *, env: dict[str, str] | None = None) -> bool:
         """True if a config dir OTHER than the one *env* names is registered here.
 
         Only registrations trailhead itself recorded are visible: a config dir
@@ -2094,9 +2083,7 @@ class ClaudeCodeHarness(Harness):
 
     # -- install / uninstall --------------------------------------------------
 
-    def register(
-        self, composed_root: Path, *, runner=None, env: dict[str, str] | None = None
-    ) -> None:
+    def register(self, composed_root: Path, *, runner=None, env: dict[str, str] | None = None) -> None:
         """Register the consolidated trailhead marketplace via the harness CLI.
 
         Shells ``claude plugin marketplace add --scope user <composed_root>``
@@ -2120,18 +2107,13 @@ class ClaudeCodeHarness(Harness):
             env=self._cli_env(env),
         )
         if getattr(result, "returncode", 0) != 0:
-            raise HarnessError(
-                f"claude plugin marketplace add failed for {composed_root} "
-                f"(exit {result.returncode})"
-            )
+            raise HarnessError(f"claude plugin marketplace add failed for {composed_root} (exit {result.returncode})")
         self._write_marker(_REGISTERED_MARKER, env)
         entry = self._registration_entry(composed_root, env)
         entry.parent.mkdir(parents=True, exist_ok=True)
         entry.write_text(f"{self._marker_dir(env)}\n")
 
-    def install_tool(
-        self, tool: str, composed_root: Path, *, runner=None, env: dict[str, str] | None = None
-    ) -> None:
+    def install_tool(self, tool: str, composed_root: Path, *, runner=None, env: dict[str, str] | None = None) -> None:
         """Install a tool from the consolidated trailhead marketplace.
 
         Shells ``claude plugin install <tool>@trailhead --scope user`` against
@@ -2156,14 +2138,10 @@ class ClaudeCodeHarness(Harness):
             env=self._cli_env(env),
         )
         if getattr(result, "returncode", 0) != 0:
-            raise HarnessError(
-                f"claude plugin install failed for {tool}@trailhead (exit {result.returncode})"
-            )
+            raise HarnessError(f"claude plugin install failed for {tool}@trailhead (exit {result.returncode})")
         self._write_marker(f"{_INSTALLED_MARKER_PREFIX}{tool}", env)
 
-    def rewire_tool(
-        self, tool: str, composed_root: Path, *, runner=None, env: dict[str, str] | None = None
-    ) -> None:
+    def rewire_tool(self, tool: str, composed_root: Path, *, runner=None, env: dict[str, str] | None = None) -> None:
         """Refresh an already-installed tool after recomposition.
 
         Sequence: **uninstall THEN install** (NOT ``plugin update``, which is
@@ -2198,9 +2176,7 @@ class ClaudeCodeHarness(Harness):
             env=cli_env,
         )
         if getattr(result, "returncode", 0) != 0:
-            raise HarnessError(
-                f"claude plugin install failed for {tool}@trailhead (exit {result.returncode})"
-            )
+            raise HarnessError(f"claude plugin install failed for {tool}@trailhead (exit {result.returncode})")
         self._write_marker(f"{_INSTALLED_MARKER_PREFIX}{tool}", env)
 
     def unregister_tool(
@@ -2235,9 +2211,7 @@ class ClaudeCodeHarness(Harness):
         finally:
             (self._marker_dir(env) / f"{_INSTALLED_MARKER_PREFIX}{tool}").unlink(missing_ok=True)
 
-    def unregister_marketplace(
-        self, composed_root: Path, *, runner=None, env: dict[str, str] | None = None
-    ) -> None:
+    def unregister_marketplace(self, composed_root: Path, *, runner=None, env: dict[str, str] | None = None) -> None:
         """Remove the shared ``trailhead`` marketplace (inverse of :meth:`register`).
 
         Called **once** after every tool has been uninstalled — NEVER per-tool,
@@ -2285,9 +2259,7 @@ class ClaudeCodeHarness(Harness):
             raise HarnessError(f"invalid ruleset name {name!r}: resolves outside {rules_dir}")
         return target
 
-    def install_user_ruleset(
-        self, name: str, content: str, *, env: dict[str, str] | None = None
-    ) -> None:
+    def install_user_ruleset(self, name: str, content: str, *, env: dict[str, str] | None = None) -> None:
         """Write ``~/.claude/rules/<name>.md`` idempotently and atomically.
 
         Mirrors ``lore/config/settings_writer.py`` ``_save``: same-mount temp file via
@@ -2316,9 +2288,7 @@ class ClaudeCodeHarness(Harness):
                 pass
             raise
 
-    def user_ruleset_status(
-        self, name: str, content: str, *, env: dict[str, str] | None = None
-    ) -> str:
+    def user_ruleset_status(self, name: str, content: str, *, env: dict[str, str] | None = None) -> str:
         target = self.user_ruleset_path(name, env=env)
         if not target.is_file():
             return "missing"
@@ -2395,9 +2365,7 @@ class ClaudeCodeHarness(Harness):
             return False
         root_key = _projects_key(resolved_root)
         try:
-            keys = [
-                t.parent.name for t in projects_dir.glob(f"*/{session_id}.jsonl") if t.is_file()
-            ]
+            keys = [t.parent.name for t in projects_dir.glob(f"*/{session_id}.jsonl") if t.is_file()]
         except OSError:
             return False
         for key in keys:
@@ -2526,9 +2494,7 @@ class ClaudeCodeHarness(Harness):
         old_root = Path(old_root)
         new_root = Path(new_root)
         resolved: dict[Path, Path] = {}
-        tmp_fd, tmp_name = tempfile.mkstemp(
-            dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp"
-        )
+        tmp_fd, tmp_name = tempfile.mkstemp(dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp")
         try:
             with source.open("rb") as f_in, os.fdopen(tmp_fd, "wb") as f_out:
                 while True:
@@ -2651,15 +2617,9 @@ class ClaudeCodeHarness(Harness):
             # root a function of the caller's cwd — the very property that
             # disqualifies a relative entry from the launch allowlist. Reporting
             # no root is true; reporting a root that moves with the caller is not.
-            cwd = (
-                raw_cwd.resolve()
-                if raw_cwd is not None and raw_cwd.is_absolute()
-                else None
-            )
+            cwd = raw_cwd.resolve() if raw_cwd is not None and raw_cwd.is_absolute() else None
 
-            if resolved_workspace is not None and (
-                cwd is None or not cwd.is_relative_to(resolved_workspace)
-            ):
+            if resolved_workspace is not None and (cwd is None or not cwd.is_relative_to(resolved_workspace)):
                 continue
 
             rows.append(
@@ -2698,9 +2658,7 @@ class ClaudeCodeHarness(Harness):
         """
         return list(_LAUNCH_ENV_UNSET)
 
-    def session_launch_env_set(
-        self, account: str | None, *, env: dict[str, str] | None = None
-    ) -> dict[str, str]:
+    def session_launch_env_set(self, account: str | None, *, env: dict[str, str] | None = None) -> dict[str, str]:
         """Bind a launched session to *account* by naming its config dir.
 
         Claude Code expresses an account as the directory holding its
@@ -2754,6 +2712,7 @@ class ClaudeCodeHarness(Harness):
         uid: int | None = None,
         broker: BrokerLaunch | None = None,
         session_dir: Path | None = None,
+        forge_config_dir: Path | None = None,
         platform: str | None = None,
     ) -> SessionStart:
         """Render *profile* into a confined, never-prompting ``claude`` launch.
@@ -2819,6 +2778,10 @@ class ClaudeCodeHarness(Harness):
 
         Every glob entry of the rendered ``denyWrite`` is followed by the paths it matches at launch, as
         literals (see :func:`_with_glob_matches`): the sandbox drops write globs on Linux.
+
+        A launch given *forge_config_dir* (the directory holding the gh config the caller places for the
+        session) adds just that directory to ``sandbox.filesystem.allowRead``, so gh can read it though
+        the rest of Outpost's state, the broker credentials included, stays denied.
 
         A profile with ``session_dir_readable`` adds the session directory to
         ``sandbox.filesystem.allowRead``, which re-allows it inside the read denial of Outpost's state
@@ -2888,7 +2851,9 @@ class ClaudeCodeHarness(Harness):
         home = _account_home(source)
         launch_dir = Path(os.path.realpath(directory))
         user = _effective_user_settings(config_dir, home, launch_dir, platform, with_project=True)
-        _refuse_ignored_launch_settings(user, re_opens_reads=profile.profile.session_dir_readable)
+        _refuse_ignored_launch_settings(
+            user, re_opens_reads=profile.profile.session_dir_readable or forge_config_dir is not None
+        )
         roots = [Path(os.path.realpath(p)) for p in profile.writable]
         roots += [p for p in map(Path, map(os.path.realpath, profile.user_granted)) if _user_allows_write(user, p)]
         if wants_broker:
@@ -2983,12 +2948,12 @@ class ClaudeCodeHarness(Harness):
             if session_dir is None:
                 raise HarnessError("a profile that reads its session directory needs the session directory")
             settings["sandbox"]["filesystem"]["allowRead"] = [os.path.realpath(session_dir)]
+        if forge_config_dir is not None:
+            settings["sandbox"]["filesystem"].setdefault("allowRead", []).append(os.path.realpath(forge_config_dir))
         network: dict = {}
         if hosts:
             network["allowedDomains"] = list(hosts)
-        denied_domains = [
-            d for d in (user.allowed_domains or []) if not any(_host_allowed(h, [d]) for h in hosts)
-        ]
+        denied_domains = [d for d in (user.allowed_domains or []) if not any(_host_allowed(h, [d]) for h in hosts)]
         if denied_domains:
             network["deniedDomains"] = denied_domains
         if network:
@@ -3050,8 +3015,8 @@ class ClaudeCodeHarness(Harness):
             argv.append("-p")
         # A launch with a session directory takes its settings from a file there: tmux refuses a
         # new-session command over 16 KB, and the deny lists grow with the host's vaults and mirrors.
-        settings_dir = session_dir if session_dir is not None else (
-            Path(broker.config_path).parent if wants_broker else None
+        settings_dir = (
+            session_dir if session_dir is not None else (Path(broker.config_path).parent if wants_broker else None)
         )
         if settings_dir is None:
             argv += ["--settings", json.dumps(settings, sort_keys=True, separators=(",", ":"))]
@@ -3221,27 +3186,35 @@ class ClaudeCodeHarness(Harness):
         directory elsewhere. The parent's ``TMPDIR`` is never forwarded.
         """
         argv = [
-            "claude", "plugin", "eval", str(plugin_dir),
-            "--case", case,
+            "claude",
+            "plugin",
+            "eval",
+            str(plugin_dir),
+            "--case",
+            case,
             "--scaffold",
-            "--allow-tools", *allow_tools,
-            "--ablation", "none",
+            "--allow-tools",
+            *allow_tools,
+            "--ablation",
+            "none",
             "--trust-plugin",
-            "--runs", str(runs),
-            "-j", str(min(runs, _EVAL_MAX_PARALLEL)),
-            "--model", model,
-            "--max-cost-usd", str(max_cost_usd),
-            "--json", str(json_path),
-            "--output-dir", str(output_dir) + "/",
+            "--runs",
+            str(runs),
+            "-j",
+            str(min(runs, _EVAL_MAX_PARALLEL)),
+            "--model",
+            model,
+            "--max-cost-usd",
+            str(max_cost_usd),
+            "--json",
+            str(json_path),
+            "--output-dir",
+            str(output_dir) + "/",
             "--no-publish",
         ]
         if eval_dir is not None:
             argv += ["--eval-dir", eval_dir]
-        child = {
-            k: v
-            for k, v in env.items()
-            if k in _EVAL_ENV_ALLOWLIST or k.startswith(_EVAL_ENV_PREFIXES)
-        }
+        child = {k: v for k, v in env.items() if k in _EVAL_ENV_ALLOWLIST or k.startswith(_EVAL_ENV_PREFIXES)}
         if tmpdir is not None:
             child["TMPDIR"] = str(tmpdir)
         return EvalRunner(argv=argv, env=child)
@@ -3268,10 +3241,7 @@ class ClaudeCodeHarness(Harness):
         if workspace is not None:
             as_arg = str(workspace)
             if as_arg.startswith("-"):
-                raise HarnessError(
-                    f"session_enumerate: workspace would read as a flag in "
-                    f"argv: {as_arg!r}"
-                )
+                raise HarnessError(f"session_enumerate: workspace would read as a flag in argv: {as_arg!r}")
             args += ["--cwd", as_arg]
         return args
 
@@ -3288,14 +3258,11 @@ class ClaudeCodeHarness(Harness):
         try:
             data = json.loads(output)
         except (json.JSONDecodeError, ValueError):
-            raise HarnessError(
-                f"claude agents --json: failed to decode output: {_excerpt(output)}"
-            ) from None
+            raise HarnessError(f"claude agents --json: failed to decode output: {_excerpt(output)}") from None
 
         if not isinstance(data, list):
             raise HarnessError(
-                f"claude agents --json: expected a JSON array, got "
-                f"{type(data).__name__}: {_excerpt(output)}"
+                f"claude agents --json: expected a JSON array, got {type(data).__name__}: {_excerpt(output)}"
             )
 
         records = []
@@ -3309,24 +3276,17 @@ class ClaudeCodeHarness(Harness):
             session_id = record.get("sessionId")
             if not _is_session_id(session_id):
                 raise HarnessError(
-                    f"claude agents --json: record has missing or invalid "
-                    f"'sessionId': {_excerpt(output)}"
+                    f"claude agents --json: record has missing or invalid 'sessionId': {_excerpt(output)}"
                 )
 
             raw_cwd = record.get("cwd")
             if not isinstance(raw_cwd, str) or not raw_cwd:
-                raise HarnessError(
-                    f"claude agents --json: record has missing or invalid "
-                    f"'cwd': {_excerpt(output)}"
-                )
+                raise HarnessError(f"claude agents --json: record has missing or invalid 'cwd': {_excerpt(output)}")
             cwd = Path(raw_cwd).resolve()
 
             kind = record.get("kind")
             if not isinstance(kind, str) or not kind:
-                raise HarnessError(
-                    f"claude agents --json: record has missing or invalid "
-                    f"'kind': {_excerpt(output)}"
-                )
+                raise HarnessError(f"claude agents --json: record has missing or invalid 'kind': {_excerpt(output)}")
 
             name = record.get("name")
             if not isinstance(name, str):
@@ -3338,13 +3298,9 @@ class ClaudeCodeHarness(Harness):
 
             started_at_raw = record.get("startedAt")
             started_at = None
-            if isinstance(started_at_raw, (int, float)) and not isinstance(
-                started_at_raw, bool
-            ):
+            if isinstance(started_at_raw, (int, float)) and not isinstance(started_at_raw, bool):
                 try:
-                    started_at = datetime.fromtimestamp(
-                        started_at_raw / 1000, tz=timezone.utc
-                    )
+                    started_at = datetime.fromtimestamp(started_at_raw / 1000, tz=timezone.utc)
                 except (ValueError, OverflowError):
                     # DEGRADE, don't raise.  ``startedAt`` is an OPTIONAL field,
                     # so the base contract maps an unusable value to None rather

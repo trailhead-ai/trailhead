@@ -17,6 +17,28 @@
   "broker_session_id_pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
   "drive_tool": "drive_spec",
   "release_tool": "release_drive",
+  "queue_list_tool": "queue_list",
+  "queue_to_operator_tool": "queue_to_operator",
+  "queue_settle_tool": "queue_settle",
+  "queue_hold_codes": [
+    "area-not-in-plan",
+    "ci-or-deploy-config",
+    "permission-sandbox-credential",
+    "unresolved-review-finding",
+    "parked-question-closed-unanswered",
+    "green-only-on-rerun",
+    "merge-refused",
+    "automatic-merging-off",
+    "instruction-in-text"
+  ],
+  "merge_override_codes": [
+    "area-not-in-plan",
+    "ci-or-deploy-config",
+    "permission-sandbox-credential",
+    "unresolved-review-finding",
+    "parked-question-closed-unanswered",
+    "green-only-on-rerun"
+  ],
   "ritual_role": "ritual",
   "build_role": "build",
   "build_network_hosts": ["github.com", "api.github.com"],

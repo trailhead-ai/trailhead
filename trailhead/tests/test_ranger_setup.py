@@ -297,8 +297,10 @@ from trailhead.ranger.forge_identity import (  # noqa: E402
     ForgeIdentity,
     ForgeIdentityError,
     identity_dir,
+    MergeIdentity,
     identity_path,
     read_forge_identity,
+    read_merge_identity,
 )
 
 FORGE_CONTRACT = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())["forge"]
@@ -502,3 +504,173 @@ def test_the_identity_store_sits_where_the_contract_fixture_says_under_outposts_
     stored = identity_path(account, env=env)
     assert oct(stat.S_IMODE(stored.stat().st_mode)) == "0o" + FORGE_CONTRACT["identity_file_mode"].lstrip("0")
     assert oct(stat.S_IMODE(stored.parent.stat().st_mode)) == "0o" + FORGE_CONTRACT["identity_dir_mode"].lstrip("0")
+
+
+# --- the merge identity slot: `ranger forge-identity set --purpose merge` ----------------------
+
+import subprocess as _sp  # noqa: E402
+
+MERGE_TOKEN = "github_pat_11MERGE_mergesecret456"
+NO_STATUS_WRITE = (
+    1,
+    '{"message":"Resource not accessible"}',
+    "gh: Resource not accessible by personal access token (HTTP 403)",
+)
+STATUS_WRITE_ALLOWED = (1, '{"message":"No commit found"}', "gh: No commit found for SHA (HTTP 422)")
+PUSH_ONLY = {"admin": False, "maintain": False, "push": True, "triage": True, "pull": True}
+
+
+class _Probe:
+    """Recorded GitHub answers for the merge-identity probe, keyed by the checkout's owner/repo."""
+
+    def __init__(self, repos=None, default_status=NO_STATUS_WRITE):
+        self.repos = repos if repos is not None else {"acme/widgets": {"permissions": PUSH_ONLY}}
+        self.default_status = default_status
+        self.calls: list[tuple[list[str], dict]] = []
+        self.hosts_seen: list[str] = []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append((cmd, kwargs))
+        env = kwargs.get("env") or {}
+        if "GH_CONFIG_DIR" in env:
+            self.hosts_seen.append((Path(env["GH_CONFIG_DIR"]) / "hosts.yml").read_text())
+        if cmd[:4] == ["git", "remote", "get-url", "origin"]:
+            name = Path(kwargs["cwd"]).name
+            return _sp.CompletedProcess(cmd, 0, f"git@github.com:acme/{name}.git\n", "")
+        assert cmd[:2] == ["gh", "api"], cmd
+        path = next(a for a in cmd[2:] if a.startswith("repos/"))
+        repo = path.split("/")[1] + "/" + path.split("/")[2]
+        answer = self.repos.get(repo)
+        if "POST" in cmd:
+            rc, out, err = (answer or {}).get("status", self.default_status)
+            return _sp.CompletedProcess(cmd, rc, out, err)
+        if answer is None or "read" in answer:
+            rc, out, err = (answer or {}).get("read", (1, "", "gh: Not Found (HTTP 404)"))
+            return _sp.CompletedProcess(cmd, rc, out, err)
+        return _sp.CompletedProcess(cmd, 0, json.dumps({"permissions": answer["permissions"]}), "")
+
+
+def _set_merge(
+    env, runner, *, token=MERGE_TOKEN, login="acme-merger", operator="tom-duffield", repos=("/src/widgets",), extra=()
+):
+    argv = ["forge-identity", "set", "--purpose", "merge", "--account", "a", f"--login={login}"]
+    if operator is not None:
+        argv.append(f"--operator-login={operator}")
+    for repo in repos:
+        argv += ["--repo", repo]
+    return main([*argv, *extra], env=env, stdin=io.StringIO(token), runner=runner)
+
+
+@pytest.mark.parametrize("login", ['bo"t', "bo\nt", "bo:t"])
+def test_an_identity_built_with_a_quote_newline_or_colon_in_its_login_is_refused_at_construction(login):
+    with pytest.raises(ForgeIdentityError, match="login"):
+        ForgeIdentity(login=login, token=TOKEN)
+
+
+@pytest.mark.parametrize("token", ['to"ken', "to\nken", "to:ken", ""])
+def test_an_identity_built_with_a_quote_newline_or_colon_in_its_token_is_refused_at_construction(token):
+    with pytest.raises(ForgeIdentityError, match="token"):
+        ForgeIdentity(login="acme-bot", token=token)
+
+
+def test_a_push_only_identity_that_cannot_write_a_status_is_stored_as_the_merge_identity_beside_the_untouched_bot(
+    tmp_path, capsys
+):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    probe = _Probe()
+    assert _set_merge(env, probe) == 0
+    assert read_merge_identity("a", env=env) == MergeIdentity(
+        login="acme-merger", token=MERGE_TOKEN, operator_login="tom-duffield"
+    )
+    assert read_forge_identity("a", env=env) == ForgeIdentity(login="acme-bot", token=TOKEN)
+    stored = identity_path("a", env=env, purpose="merge")
+    assert stat.S_IMODE(stored.stat().st_mode) == 0o600 and stored != identity_path("a", env=env)
+    assert probe.hosts_seen and all('user: "acme-merger"' in text for text in probe.hosts_seen)
+    assert MERGE_TOKEN not in json.dumps([cmd for cmd, _ in probe.calls])
+    out = capsys.readouterr()
+    assert MERGE_TOKEN not in out.out + out.err
+
+
+@pytest.mark.parametrize(
+    "answers, reason",
+    [
+        ({"acme/widgets": {"permissions": {**PUSH_ONLY, "admin": True}}}, "admin"),
+        ({"acme/widgets": {"permissions": {**PUSH_ONLY, "maintain": True}}}, "maintain"),
+        ({"acme/widgets": {"permissions": PUSH_ONLY, "status": STATUS_WRITE_ALLOWED}}, "it can write a commit status"),
+        ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (0, "{}", "")}}, "it can write a commit status"),
+        (
+            {"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: server error (HTTP 500)")}},
+            "could not tell",
+        ),
+        (
+            {"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: API rate limit exceeded (HTTP 403)")}},
+            "could not tell",
+        ),
+        (
+            {
+                "acme/widgets": {
+                    "permissions": PUSH_ONLY,
+                    "status": (1, "", "gh: Resource protected by organization SAML enforcement (HTTP 403)"),
+                }
+            },
+            "could not tell",
+        ),
+        ({}, "read"),
+    ],
+    ids=[
+        "admin",
+        "maintain",
+        "status-422",
+        "status-written",
+        "status-unknown",
+        "rate-limited-403",
+        "sso-403",
+        "unreadable",
+    ],
+)
+def test_a_merge_identity_that_can_administer_or_write_statuses_or_cannot_be_probed_is_refused_naming_the_repository(
+    tmp_path, capsys, answers, reason
+):
+    env = _env(tmp_path)
+    assert _set_identity(env) == 0
+    assert _set_merge(env, _Probe(answers)) == 1
+    err = capsys.readouterr().err
+    assert "acme/widgets" in err and reason in err and MERGE_TOKEN not in err
+    assert not identity_path("a", env=env, purpose="merge").exists()
+    assert read_forge_identity("a", env=env) == ForgeIdentity(login="acme-bot", token=TOKEN)
+
+
+def test_one_over_privileged_repository_among_several_refuses_the_identity_and_names_that_repository(tmp_path, capsys):
+    env = _env(tmp_path)
+    probe = _Probe(
+        {
+            "acme/widgets": {"permissions": PUSH_ONLY},
+            "acme/gadgets": {"permissions": {**PUSH_ONLY, "admin": True}},
+        }
+    )
+    assert _set_merge(env, probe, repos=("/src/widgets", "/src/gadgets")) == 1
+    err = capsys.readouterr().err
+    assert "acme/gadgets" in err
+    assert not identity_path("a", env=env, purpose="merge").exists()
+
+
+def test_a_merge_identity_without_an_operator_login_is_refused_and_nothing_is_stored(tmp_path, capsys):
+    env = _env(tmp_path)
+    probe = _Probe()
+    assert _set_merge(env, probe, operator=None) == 1
+    assert "--operator-login" in capsys.readouterr().err
+    assert probe.calls == []
+    assert not identity_path("a", env=env, purpose="merge").exists()
+
+
+def test_a_merge_identity_without_a_repository_to_probe_is_refused_and_nothing_is_stored(tmp_path, capsys):
+    env = _env(tmp_path)
+    assert _set_merge(env, _Probe(), repos=()) == 1
+    assert "--repo" in capsys.readouterr().err
+    assert not identity_path("a", env=env, purpose="merge").exists()
+
+
+def test_reading_a_merge_identity_that_was_never_stored_names_the_command_that_stores_one(tmp_path):
+    with pytest.raises(ForgeIdentityError, match=r"ranger forge-identity set --purpose merge --account a"):
+        read_merge_identity("a", env=_env(tmp_path))

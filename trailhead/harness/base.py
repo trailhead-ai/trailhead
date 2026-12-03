@@ -780,6 +780,7 @@ class Harness(ABC):
         env: dict[str, str] | None = None,
         broker: BrokerLaunch | None = None,
         session_dir: Path | None = None,
+        forge_config_dir: Path | None = None,
     ) -> SessionStart | None:
         """How to start a session confined to *profile* in *directory*, or ``None``.
 
@@ -805,6 +806,9 @@ class Harness(ABC):
         A profile naming no MCP servers has an empty MCP config written to ``session_dir``,
         the directory Outpost accepts that session's files in; an implementation raises
         :class:`HarnessError` when it is not given one.
+
+        A launch given ``forge_config_dir`` may read that one directory, which holds the forge CLI's
+        config the caller places for the session; the rest of the state the profile denies stays denied.
 
         The seam never execs: the caller owns the spawn. An implementation's one
         permitted side effect is the per-directory trust record a harness needs so

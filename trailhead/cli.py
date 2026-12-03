@@ -37,6 +37,7 @@ from trailhead.launch_profile import (
     BUILD_PROFILE,
     BUILD_ROLE,
     DRIVE_GROUPS_OUTPUT_KEYS,
+    HUB_MERGE_PROFILE,
     HUB_PROFILE,
     RITUAL_PROFILE,
     RITUAL_ROLE,
@@ -64,8 +65,14 @@ from trailhead.ranger.config import DEFAULT_LAUNCH_ACCOUNT, HubConfig, HubConfig
 from trailhead.ranger.drive_groups import DriveGroupsError, drive_groups
 from trailhead.ranger.forge_identity import (
     AMBIENT_GH_TOKEN_VARS,
+    ForgeIdentityAbsent,
+    PURPOSE_MERGE,
+    read_merge_identity,
+    set_command,
     GH_HOSTS_FILE,
+    IDENTITY_FILE,
     ForgeIdentityError,
+    launch_identity_json,
     bot_runner,
     gh_hosts_yml,
     read_forge_identity,
@@ -317,6 +324,17 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     session_dir = broker_mcp_config_path(args.session, env=env).parent if ritual else None
     config = read_hub_config(args.account, env=env)
     identity = read_forge_identity(args.account, env=env) if args.role == BUILD_ROLE else None
+    forge_dir = None
+    if args.role == "hub" and launch is not None:
+        try:
+            identity = read_merge_identity(args.account, env=env)
+            forge_dir = broker_mcp_config_path(args.broker_session, env=env).parent / "forge"
+        except ForgeIdentityAbsent:
+            print(
+                "trailhead: the hub starts with no forge access: no merge identity is stored for account "
+                f"{args.account!r}; run {set_command(args.account, PURPOSE_MERGE)}",
+                file=sys.stderr,
+            )
     if ritual:
         profile = resolve_profile(
             RITUAL_PROFILE if args.role == RITUAL_ROLE else BUILD_PROFILE,
@@ -324,7 +342,7 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         )
         directory = profile.paths[ROLE_WORKSPACE]
     else:
-        profile = resolve_profile(HUB_PROFILE, args.account, env=env)
+        profile = resolve_profile(HUB_MERGE_PROFILE if forge_dir else HUB_PROFILE, args.account, env=env)
         directory = hub_home(args.account, env=env)
     prompt = None
     if args.prompt_file:
@@ -346,6 +364,7 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         env=env,
         broker=launch,
         session_dir=session_dir,
+        forge_config_dir=forge_dir,
     )
     if start is None:
         print(
@@ -361,9 +380,25 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
     }
     files = [{"path": f.path, "content": f.content, "mode": f.mode} for f in start.files]
     if identity is not None:
-        output["env_set"] = {**start.env_set, **session_forge_env(session_dir)}
+        config_dir = forge_dir if forge_dir is not None else session_dir
+        output["env_set"] = {**start.env_set, **session_forge_env(config_dir)}
         output["env_unset"] = [*start.env_unset, *AMBIENT_GH_TOKEN_VARS]
-        files.append({"path": str(session_dir / GH_HOSTS_FILE), "content": gh_hosts_yml(identity), "mode": "0600"})
+        files.append({"path": str(config_dir / GH_HOSTS_FILE), "content": gh_hosts_yml(identity), "mode": "0600"})
+        if forge_dir is not None:
+            try:
+                build_login = read_forge_identity(args.account, env=env).login
+            except ForgeIdentityError:
+                # The hub uses the build login only to tell the build bot's
+                # text from other parties'; a damaged slot must not stop the
+                # hub, so it launches treating no login as the build bot's.
+                build_login = None
+            files.append(
+                {
+                    "path": str(forge_dir / IDENTITY_FILE),
+                    "content": launch_identity_json(identity, build_login),
+                    "mode": "0600",
+                }
+            )
     if ritual:
         output["files"] = files
         output["setup_sandbox"] = start.setup_sandbox
@@ -450,9 +485,7 @@ def _cmd_forge_rules(args: argparse.Namespace, *, env=None, runner=None) -> int:
 
 
 def _cmd_pr_state(args: argparse.Namespace, *, env=None, runner=None) -> int:
-    return _forge_read(
-        "pr-state", args, lambda run: pr_state(args.repo, args.branch, runner=run), env, runner
-    )
+    return _forge_read("pr-state", args, lambda run: pr_state(args.repo, args.branch, runner=run), env, runner)
 
 
 def _cmd_read_outcome(args: argparse.Namespace) -> int:
@@ -465,9 +498,7 @@ def _cmd_read_outcome(args: argparse.Namespace) -> int:
             print(f"trailhead: read-outcome: {problem}", file=sys.stderr)
             return 2
     env = dict(os.environ)
-    verdict = read_outcome.judge(
-        args.spec, args.vault, Path(args.output_file), show=read_outcome.lore_show(env)
-    )
+    verdict = read_outcome.judge(args.spec, args.vault, Path(args.output_file), show=read_outcome.lore_show(env))
     print(json.dumps(verdict))
     return 0
 
@@ -528,8 +559,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--config",
         metavar="PATH",
         default=None,
-        help="Config TOML (absolute, or relative to the repo config/ dir). "
-        "Default: config/default.toml.",
+        help="Config TOML (absolute, or relative to the repo config/ dir). Default: config/default.toml.",
     )
     install_p.add_argument(
         "--quiet",
@@ -568,9 +598,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print a machine-readable JSON summary.",
     )
 
-    doctor_p = subparsers.add_parser(
-        "doctor", help="Report what trailhead has installed (read-only)."
-    )
+    doctor_p = subparsers.add_parser("doctor", help="Report what trailhead has installed (read-only).")
     doctor_p.add_argument(
         "--json",
         action="store_true",
@@ -653,16 +681,10 @@ def _build_parser() -> argparse.ArgumentParser:
     outpost_sub.add_parser("start", help="Spawn the outpost daemon detached (idempotent).")
     outpost_sub.add_parser("stop", help="Stop the outpost daemon and remove its pidfile.")
     outpost_sub.add_parser("status", help="Report daemon liveness + /health (structured exit codes).")
-    outpost_sub.add_parser(
-        "restart", help="Rebuild the outpost checkout, then stop and start the daemon."
-    )
+    outpost_sub.add_parser("restart", help="Rebuild the outpost checkout, then stop and start the daemon.")
     outpost_sub.add_parser("open", help="Open the outpost web UI in your browser.")
-    outpost_sub.add_parser(
-        "enable", help="Register the outpost daemon with the host supervisor (launchd/systemd)."
-    )
-    outpost_sub.add_parser(
-        "disable", help="Deregister and remove the outpost daemon's host-supervisor entry."
-    )
+    outpost_sub.add_parser("enable", help="Register the outpost daemon with the host supervisor (launchd/systemd).")
+    outpost_sub.add_parser("disable", help="Deregister and remove the outpost daemon's host-supervisor entry.")
     # Carry the parser so the handler can print help when no verb is given.
     outpost_p.set_defaults(outpost_parser=outpost_p)
 
@@ -674,9 +696,7 @@ def _build_parser() -> argparse.ArgumentParser:
     register_p = gateway_sub.add_parser(
         "register", help="Register this session with Outpost's gateway (the SessionStart hook runs the same step)."
     )
-    register_p.add_argument(
-        "--hook", action="store_true", help="Run as a hook: silent on success, always exit 0."
-    )
+    register_p.add_argument("--hook", action="store_true", help="Run as a hook: silent on success, always exit 0.")
 
     core_p = subparsers.add_parser(
         "core",
@@ -705,9 +725,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     session_p.add_argument("--account", required=True, help="Account short name.")
     session_p.add_argument("--prompt-file", metavar="P", default=None, help="File holding the first prompt.")
-    session_p.add_argument(
-        "--headless", action="store_true", default=False, help="Start a non-interactive session."
-    )
+    session_p.add_argument("--headless", action="store_true", default=False, help="Start a non-interactive session.")
     session_p.add_argument("--harness", metavar="NAME", default=None, help="Default: first detected.")
     session_p.add_argument(
         "--broker-session",
@@ -778,9 +796,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "broker-header",
         help="Print the Authorization header for a session's broker credentials (JSON, for a header helper).",
     )
-    broker_p.add_argument(
-        "--credential-file", required=True, metavar="PATH", help="The session's broker-client.json."
-    )
+    broker_p.add_argument("--credential-file", required=True, metavar="PATH", help="The session's broker-client.json.")
 
     return parser
 

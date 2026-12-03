@@ -3921,3 +3921,410 @@ class TestForgeReadsRunAsTheBot:
             gh.REASON_BOT_CAN_BYPASS, gh.REASON_NO_OWNER_APPROVAL,
         }
         assert list(FORGE["pr_states"]) == list(gh.PR_STATES)
+
+
+# ---------------------------------------------------------------------------
+# merge-check: the hold conditions on a pull request
+# ---------------------------------------------------------------------------
+
+from trailhead.ranger.forge_identity import MergeIdentity  # noqa: E402
+from trailhead.ranger.holds import Plan, check_pull_request  # noqa: E402
+
+PR_HEAD = "1234567890abcdef1234567890abcdef12345678"
+PR_URL = "https://github.com/acme/widgets/pull/7"
+MERGER = MergeIdentity(login="acme-merger", token="github_pat_11MERGE_secretvalue", operator_login="the-operator")
+BOT_LOGIN = "acme-bot"
+
+
+class _PullForge:
+    """Recorded GitHub responses for one pull request: REST routes by gh api path, GraphQL by its cursor argument."""
+
+    def __init__(self, repo="acme/widgets", pr=7, head=PR_HEAD):
+        self.repo, self.pr, self.head = repo, pr, head
+        self.files: list = ["src/app.py"]
+        self.issue_comments: list[dict] = []
+        self.reviews: list[dict] = []
+        self.review_comments: list[dict] = []
+        self.threads: list[dict] = []
+        self.check_runs: list[dict] = []
+        self.runs: list[dict] = []
+        self.attempts: dict[int, list[str]] = {}
+        self.fail: dict[str, tuple[int, str, str]] = {}
+        self.calls: list[tuple[list[str], dict]] = []
+        self.changed_files: int | None = None
+        self.check_runs_total: int | None = None
+        self.threads_total: int | None = None
+
+    def _answer(self, cmd, rc, out, err=""):
+        return subprocess.CompletedProcess(cmd, rc, out, err)
+
+    @staticmethod
+    def _page(items, path):
+        page = int(re.search(r"[?&]page=(\d+)", path).group(1))
+        return items[(page - 1) * 100 : page * 100]
+
+    def __call__(self, cmd: list[str], **kwargs):
+        self.calls.append((cmd, kwargs))
+        assert cmd[:2] == ["gh", "api"], cmd
+        joined = " ".join(cmd)
+        for needle, (rc, out, err) in self.fail.items():
+            if needle in joined:
+                return self._answer(cmd, rc, out, err)
+        if cmd[2] == "graphql":
+            return self._answer(cmd, 0, json.dumps(self._graphql(cmd)))
+        path = cmd[2]
+        base = f"repos/{self.repo}"
+        if path == f"{base}/pulls/{self.pr}":
+            changed = len(self.files) if self.changed_files is None else self.changed_files
+            return self._answer(cmd, 0, json.dumps({"head": {"sha": self.head}, "changed_files": changed}))
+        if path.startswith(f"{base}/pulls/{self.pr}/files?"):
+            files = [{"filename": f} if isinstance(f, str) else f for f in self.files]
+            return self._answer(cmd, 0, json.dumps(self._page(files, path)))
+        for tail, items in (
+            ("issues/%d/comments" % self.pr, self.issue_comments),
+            ("pulls/%d/reviews" % self.pr, self.reviews),
+            ("pulls/%d/comments" % self.pr, self.review_comments),
+        ):
+            if path.startswith(f"{base}/{tail}?"):
+                return self._answer(cmd, 0, json.dumps(self._page(items, path)))
+        if path.startswith(f"{base}/commits/{self.head}/check-runs?filter=all&"):
+            total = len(self.check_runs) if self.check_runs_total is None else self.check_runs_total
+            body = {"total_count": total, "check_runs": self._page(self.check_runs, path)}
+            return self._answer(cmd, 0, json.dumps(body))
+        if path.startswith(f"{base}/actions/runs?head_sha={self.head}&"):
+            body = {"total_count": len(self.runs), "workflow_runs": self._page(self.runs, path)}
+            return self._answer(cmd, 0, json.dumps(body))
+        attempt = re.fullmatch(rf"{base}/actions/runs/(\d+)/attempts/(\d+)", path)
+        if attempt:
+            run_id, n = int(attempt.group(1)), int(attempt.group(2))
+            conclusions = self.attempts.get(run_id, [])
+            if n > len(conclusions):
+                return self._answer(cmd, 1, "", "gh: Not Found (HTTP 404)")
+            return self._answer(cmd, 0, json.dumps({
+                "id": run_id, "run_attempt": n, "conclusion": conclusions[n - 1], "head_sha": self.head,
+                "html_url": f"https://github.com/{self.repo}/actions/runs/{run_id}/attempts/{n}",
+            }))
+        raise AssertionError(f"unrecorded gh api path {path}")
+
+    def _graphql(self, cmd):
+        cursor = next((a.split("=", 1)[1] for a in cmd if a.startswith("cursor=")), "c0")
+        page = int(cursor[1:])
+        nodes = []
+        for t in self.threads[page * 100 : (page + 1) * 100]:
+            nodes.append({
+                "isResolved": t["resolved"],
+                "resolvedBy": {"login": t["by"]} if t.get("by") else None,
+                "comments": {"nodes": [{"author": {"login": t["author"]}, "url": t["url"]}] if t.get("author") else []},
+            })
+        more = (page + 1) * 100 < len(self.threads)
+        return {"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "totalCount": len(self.threads) if self.threads_total is None else self.threads_total,
+            "nodes": nodes,
+            "pageInfo": {"hasNextPage": more, "endCursor": f"c{page + 1}" if more else None},
+        }}}}}
+
+
+def _thread(resolved=False, by=None, author="a-reviewer", n=1):
+    return {"resolved": resolved, "by": by, "author": author, "url": f"{PR_URL}#discussion_r{n}"}
+
+
+def _runblock(question_answered: bool, outcome: bool = True) -> str:
+    lines = ["# Slice", "", "## Unattended run", "", "**Format:** 1", "**Rituals:** plan (1 calls decided unattended)"]
+    if outcome:
+        lines.append("**Outcome:** pr-ready")
+    lines += [
+        "**Checkpoint:** built", "**Decisions:**", "**Parked questions:**",
+        "- Q1: **which way**", "  - Question: what to do",
+        "  - Options: (a) keep the old shape - costs a rewrite; (b) split the task - costs a day (recommended)",
+        "  - Progress: built half",
+    ]
+    if question_answered:
+        lines.append("**Answer:** (b)")
+    return "\n".join(lines) + "\n"
+
+
+def _plan(*files_lines: str, records=()) -> Plan:
+    return Plan(files_lines=tuple(files_lines), records=tuple(records))
+
+
+COVERING = "widgets/src/ (new) and widgets/tests/test_app.py"
+
+
+def _check(forge, plan=None, bot=BOT_LOGIN):
+    return check_pull_request(
+        "acme/widgets", 7, plan=plan or _plan(COVERING), identity=MERGER, bot_login=bot, runner=forge
+    )
+
+
+def _codes(forge, plan=None) -> list[str]:
+    return [hold.code for hold in _check(forge, plan).holds]
+
+
+def _run(run_id, attempt, conclusion="success", name="ci"):
+    return {
+        "id": run_id, "name": name, "run_attempt": attempt, "conclusion": conclusion, "status": "completed",
+        "head_sha": PR_HEAD, "html_url": f"https://github.com/acme/widgets/actions/runs/{run_id}",
+    }
+
+
+def _check_run(run_id, conclusion, app="circleci", name="build"):
+    return {
+        "id": run_id, "name": name, "conclusion": conclusion, "app": {"slug": app},
+        "html_url": f"https://github.com/acme/widgets/runs/{run_id}", "output": {"title": None, "summary": None},
+    }
+
+
+def _changed_path(name: str) -> str:
+    return f'<untrusted-content source="changed-path">{name}</untrusted-content>'
+
+
+def _forge_with(**fields) -> _PullForge:
+    forge = _PullForge()
+    for name, value in fields.items():
+        setattr(forge, name, value)
+    return forge
+
+
+class TestMergeCheck:
+    def test_a_clean_pull_request_reports_its_head_and_no_holds(self):
+        result = _check(_PullForge())
+        assert result.head == PR_HEAD
+        assert result.holds == []
+
+    @pytest.mark.parametrize(
+        "forge, plan, expected",
+        [
+            (_forge_with(files=["src/app.py", "scripts/deploy_tool.py"]), None, ["area-not-in-plan"]),
+            (_forge_with(files=["src/app.py"]), _plan("gadgets/src/app.py"), ["area-not-in-plan"]),
+            (_forge_with(files=["src/app.py"]), _plan("a free-prose line naming no path"), ["area-not-in-plan"]),
+            (
+                _forge_with(files=["src/app.py", ".github/workflows/x.yml"]),
+                _plan("widgets/src/ widgets/.github/"),
+                ["ci-or-deploy-config"],
+            ),
+            (_forge_with(files=["src/Dockerfile"]), None, ["ci-or-deploy-config"]),
+            (
+                _forge_with(files=["src/app.py", ".claude/settings.json"]),
+                _plan("widgets/src/ widgets/.claude/"),
+                ["permission-sandbox-credential"],
+            ),
+            (_forge_with(files=["src/credential_store.py"]), None, ["permission-sandbox-credential"]),
+            (_forge_with(threads=[_thread()]), None, ["unresolved-review-finding"]),
+            (_forge_with(threads=[_thread(resolved=True, by="a-maintainer")]), None, []),
+            (_forge_with(threads=[_thread(author=BOT_LOGIN)]), None, []),
+            (_forge_with(threads=[_thread(author="acme-merger")]), None, []),
+            (
+                _forge_with(
+                    reviews=[
+                        {
+                            "user": {"login": "a-reviewer"},
+                            "state": "CHANGES_REQUESTED",
+                            "body": "",
+                            "html_url": f"{PR_URL}#r1",
+                        }
+                    ]
+                ),
+                None,
+                ["unresolved-review-finding"],
+            ),
+            (
+                _forge_with(
+                    reviews=[
+                        {
+                            "user": {"login": "a-reviewer"},
+                            "state": "CHANGES_REQUESTED",
+                            "body": "",
+                            "html_url": f"{PR_URL}#r1",
+                        },
+                        {"user": {"login": "a-reviewer"}, "state": "APPROVED", "body": "", "html_url": f"{PR_URL}#r2"},
+                    ]
+                ),
+                None,
+                [],
+            ),
+            (
+                _forge_with(runs=[_run(5, 2)], attempts={5: ["failure", "success"]}),
+                None,
+                ["green-only-on-rerun"],
+            ),
+            (_forge_with(runs=[_run(5, 1)], attempts={5: ["success"]}), None, []),
+            (
+                _forge_with(runs=[_run(5, 3)], attempts={5: ["success", "failure", "success"]}),
+                None,
+                ["green-only-on-rerun"],
+            ),
+            (_forge_with(runs=[_run(5, 2)], attempts={5: ["success", "success"]}), None, []),
+            (
+                _forge_with(check_runs=[_check_run(1, "failure"), _check_run(2, "success")]),
+                None,
+                ["green-only-on-rerun"],
+            ),
+            (_forge_with(check_runs=[_check_run(1, "success"), _check_run(2, "success")]), None, []),
+            (
+                _forge_with(
+                    check_runs=[
+                        _check_run(1, "failure", app="github-actions"),
+                        _check_run(2, "success", app="github-actions"),
+                    ]
+                ),
+                None,
+                [],
+            ),
+            (
+                _forge_with(check_runs=[_check_run(1, "failure", name="lint"), _check_run(2, "success", name="build")]),
+                None,
+                [],
+            ),
+        ],
+        ids=[
+            "file-outside-every-files-path",
+            "repository-no-files-line-names",
+            "files-line-names-no-path",
+            "workflow-file",
+            "deploy-config",
+            "claude-settings",
+            "credential-handling-path",
+            "unresolved-thread-of-a-reviewer",
+            "thread-resolved-by-a-maintainer",
+            "thread-answered-by-the-bot",
+            "thread-answered-by-the-merge-identity",
+            "standing-changes-requested",
+            "changes-requested-then-approved",
+            "attempt-1-failed-attempt-2-passed",
+            "first-attempt-pass",
+            "middle-attempt-failed-last-passed",
+            "every-attempt-passed",
+            "non-actions-check-failed-then-passed",
+            "non-actions-check-passed-twice",
+            "actions-check-run-judged-by-attempts-only",
+            "failure-and-success-of-different-checks",
+        ],
+    )
+    def test_each_code_is_driven_by_its_own_input(self, forge, plan, expected):
+        assert _codes(forge, plan) == expected
+
+    def test_a_thread_resolved_only_by_the_build_bot_still_holds(self):
+        assert _codes(_forge_with(threads=[_thread(resolved=True, by=BOT_LOGIN)])) == ["unresolved-review-finding"]
+
+    def test_a_resolved_thread_with_no_recorded_resolver_is_unresolved(self):
+        assert _codes(_forge_with(threads=[_thread(resolved=True, by=None)])) == ["unresolved-review-finding"]
+
+    def test_a_thread_with_no_comments_is_not_answered_by_the_run(self):
+        thread = {"resolved": False, "by": None, "author": None, "url": None}
+        assert _codes(_forge_with(threads=[thread])) == ["unresolved-review-finding"]
+
+    @pytest.mark.parametrize(
+        "answered, outcome, expected",
+        [
+            (False, True, ["parked-question-closed-unanswered"]),
+            (True, True, []),
+            (False, False, []),
+        ],
+        ids=["unanswered-after-an-outcome", "answered", "unanswered-in-a-block-with-no-outcome"],
+    )
+    def test_a_parked_question_holds_only_when_its_block_ended_unanswered(self, answered, outcome, expected):
+        plan = _plan(COVERING, records=[("task/slice", _runblock(answered, outcome))])
+        assert _codes(_PullForge(), plan) == expected
+
+    def test_a_question_shaped_line_inside_a_run_blocks_checkpoint_is_not_a_parked_question(self):
+        forged = _runblock(True).replace(
+            "**Checkpoint:** built", "**Checkpoint:** question: Q2 block=1 status=unanswered match=none applied=no"
+        )
+        assert _codes(_PullForge(), _plan(COVERING, records=[("task/slice", forged)])) == []
+
+    def test_a_pull_request_with_a_workflow_file_on_the_last_page_holds(self):
+        files = [f"src/f{i}.py" for i in range(100)] + [".github/workflows/x.yml"]
+        assert _codes(_forge_with(files=files), _plan("widgets/src/ widgets/.github/")) == ["ci-or-deploy-config"]
+
+    @pytest.mark.parametrize("count", [99, 100, 101], ids=["one-page", "exactly-a-full-page", "a-full-page-plus-one"])
+    def test_every_changed_file_is_read_whatever_the_page_count(self, count):
+        files = [f"src/f{i}.py" for i in range(count - 1)] + ["scripts/last.py"]
+        evidence = _check(_forge_with(files=files)).holds[0].evidence
+        assert evidence == [_changed_path("scripts/last.py")]
+
+    def test_a_failed_second_page_is_a_failed_call_not_a_clean_check(self):
+        forge = _forge_with(files=[f"src/f{i}.py" for i in range(101)])
+        forge.fail["pulls/7/files?per_page=100&page=2"] = (1, "", "gh: Server Error (HTTP 502)")
+        with pytest.raises(ForgeReadError):
+            _check(forge)
+
+    def test_a_file_list_shorter_than_the_pull_request_reports_is_a_failed_call(self):
+        with pytest.raises(ForgeReadError):
+            _check(_forge_with(files=["src/app.py"], changed_files=2))
+
+    def test_a_check_run_list_cut_short_of_its_total_is_a_failed_call(self):
+        with pytest.raises(ForgeReadError):
+            _check(_forge_with(check_runs=[_check_run(1, "success")], check_runs_total=2))
+
+    def test_a_thread_list_shorter_than_its_total_is_a_failed_call(self):
+        with pytest.raises(ForgeReadError):
+            _check(_forge_with(threads=[_thread(resolved=True, by="a-maintainer")], threads_total=2))
+
+    def test_a_failed_second_page_of_review_threads_is_a_failed_call(self):
+        forge = _forge_with(threads=[_thread(resolved=True, by="a-maintainer", n=i) for i in range(101)])
+        forge.fail["cursor=c1"] = (1, "", "gh: Server Error (HTTP 502)")
+        with pytest.raises(ForgeReadError):
+            _check(forge)
+
+    def test_an_unresolved_thread_on_the_second_page_of_threads_holds(self):
+        threads = [_thread(resolved=True, by="a-maintainer", n=i) for i in range(100)] + [_thread(n=100)]
+        hold = _check(_forge_with(threads=threads)).holds[0]
+        assert (hold.code, hold.evidence) == ("unresolved-review-finding", [f"{PR_URL}#discussion_r100"])
+
+    def test_a_rerun_attempt_that_cannot_be_read_is_a_failed_call(self):
+        forge = _forge_with(runs=[_run(5, 2)], attempts={5: ["failure", "success"]})
+        forge.fail["actions/runs/5/attempts/1"] = (1, "", "gh: Server Error (HTTP 502)")
+        with pytest.raises(ForgeReadError):
+            _check(forge)
+
+    def test_each_code_names_the_paths_or_urls_that_raised_it(self):
+        forge = _forge_with(
+            files=["src/app.py", "scripts/x.py", ".github/workflows/ci.yml", ".claude/settings.json"],
+            threads=[_thread(n=3)],
+            reviews=[
+                {"user": {"login": "a-reviewer"}, "state": "CHANGES_REQUESTED", "body": "", "html_url": f"{PR_URL}#r1"}
+            ],
+            runs=[_run(5, 2)],
+            attempts={5: ["failure", "success"]},
+            check_runs=[_check_run(8, "failure"), _check_run(9, "success")],
+        )
+        plan = _plan(COVERING, records=[("task/slice", _runblock(False))])
+        evidence = {hold.code: hold.evidence for hold in _check(forge, plan).holds}
+        assert evidence == {
+            "area-not-in-plan": [
+                _changed_path(p) for p in ("scripts/x.py", ".github/workflows/ci.yml", ".claude/settings.json")
+            ],
+            "ci-or-deploy-config": [_changed_path(".github/workflows/ci.yml")],
+            "permission-sandbox-credential": [_changed_path(".claude/settings.json")],
+            "unresolved-review-finding": [f"{PR_URL}#discussion_r3", f"{PR_URL}#r1"],
+            "parked-question-closed-unanswered": ["task/slice: Q1"],
+            "green-only-on-rerun": [
+                "https://github.com/acme/widgets/actions/runs/5/attempts/1",
+                "https://github.com/acme/widgets/runs/8",
+            ],
+        }
+
+    def test_every_hold_carries_a_one_line_reason(self):
+        forge = _forge_with(files=["scripts/x.py", ".github/workflows/ci.yml"])
+        reasons = [hold.reason for hold in _check(forge).holds]
+        assert len(reasons) == 2 and all(r and "\n" not in r for r in reasons)
+
+    def test_a_file_renamed_out_of_the_plan_is_judged_by_its_old_path_too(self):
+        forge = _forge_with(files=[{"filename": "src/new.py", "previous_filename": "secrets/old.py"}])
+        assert _codes(forge) == ["area-not-in-plan", "permission-sandbox-credential"]
+
+
+class TestRepositoryNamedInApiPath:
+    @pytest.mark.parametrize(
+        "repo",
+        ["./widgets", "../widgets", "acme/.", "acme/..", "../.."],
+        ids=["dot-owner", "dotdot-owner", "dot-name", "dotdot-name", "both"],
+    )
+    def test_a_dot_segment_repository_is_refused_before_any_gh_call(self, repo: str) -> None:
+        from trailhead.vcs.github import pull_request_mergeability
+
+        def _boom(cmd, **kwargs):
+            raise AssertionError(f"gh must not be invoked, got: {cmd}")
+
+        with pytest.raises(InvalidInputError):
+            pull_request_mergeability(repo, 7, _boom)

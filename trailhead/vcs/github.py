@@ -779,39 +779,36 @@ def _fetch_repository_query(
         owner, sep, name = owner_repo.partition("/")
         if not sep or not owner or not name:
             return None
-        r = rp.run(
-            [
-                "gh",
-                "api",
-                "graphql",
-                "-f",
-                f"query={_STACK_ENTRY_QUERY if include_commits else _STACK_ENTRY_QUERY_NO_COMMITS}",
-                "-F",
-                f"owner={owner}",
-                "-F",
-                f"name={name}",
-                "-F",
-                f"number={pr_number}",
-            ],
-            cwd=repo_path,
-            runner=runner,
-        )
-        try:
-            body = json.loads(r.stdout)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(body, dict):
-            return None
-        data = body.get("data")
-        if not isinstance(data, dict):
-            return None
-        repository = data.get("repository")
-        return repository if isinstance(repository, dict) else None
+        query = _STACK_ENTRY_QUERY if include_commits else _STACK_ENTRY_QUERY_NO_COMMITS
+        return _graphql_repository(query, owner, name, pr_number, repo_path, runner)
 
     result = _query()
     if cache is not None:
         cache[key] = result
     return result
+
+
+def _graphql_repository(
+    query: str, owner: str, name: str, pr_number: str | int, cwd: str | None, runner: rp.Runner
+) -> dict | None:
+    """The `repository` object *query* answers for owner/name#pr_number, or None when the answer has none."""
+    r = rp.run(
+        ["gh", "api", "graphql", "-f", f"query={query}", "-F", f"owner={owner}", "-F", f"name={name}",
+         "-F", f"number={pr_number}"],
+        cwd=cwd,
+        runner=runner,
+    )
+    try:
+        body = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    data = body.get("data")
+    if not isinstance(data, dict):
+        return None
+    repository = data.get("repository")
+    return repository if isinstance(repository, dict) else None
 
 
 def _get_stack_entry(
@@ -911,7 +908,17 @@ def get_commit_series(
     request, so a caller that needs more than one of these signals costs
     one query, not several.
     """
-    repository = _fetch_repository_query(repo_path, pr_number, runner, cache=cache)
+    return _series_of(_fetch_repository_query(repo_path, pr_number, runner, cache=cache))
+
+
+def repository_commit_series(repo: str, pr: int, runner: rp.Runner) -> list[tuple[str, int]] | str:
+    """get_commit_series for a pull request named by owner/name, with no checkout."""
+    _checked_pull_request(repo, pr)
+    owner, name = repo.split("/")
+    return _series_of(_graphql_repository(_STACK_ENTRY_QUERY, owner, name, pr, None, runner))
+
+
+def _series_of(repository: dict | None) -> list[tuple[str, int]] | str:
     if repository is None:
         return COMMIT_SERIES_LOOKUP_FAILED
     pr = repository.get("pullRequest")
@@ -1358,20 +1365,109 @@ def _do_merge(
     runner: rp.Runner,
     expected_head: str | None = None,
 ) -> tuple[bool, str]:
-    flag = _MERGE_METHOD_FLAGS[merge_method]
-    argv = ["gh", "pr", "merge", pr_number, flag, "--author-email", author_email]
+    argv = _merge_argv(pr_number, merge_method, expected_head, author_email=author_email)
+    return _run_merge(argv, repo_path, runner)
+
+
+def _merge_argv(
+    pr_number: str,
+    merge_method: str,
+    expected_head: str | None,
+    *,
+    author_email: str | None = None,
+    repo: str | None = None,
+) -> list[str]:
+    argv = ["gh", "pr", "merge", pr_number]
+    if repo is not None:
+        argv += ["--repo", repo]
+    argv.append(_MERGE_METHOD_FLAGS[merge_method])
+    if author_email is not None:
+        argv += ["--author-email", author_email]
     if expected_head is not None:
         argv += ["--match-head-commit", expected_head]
-    r = rp.run(argv, cwd=repo_path, runner=runner)
+    return argv
+
+
+def _run_merge(argv: list[str], cwd: str | None, runner: rp.Runner) -> tuple[bool, str]:
+    r = rp.run(argv, cwd=cwd, runner=runner)
     if r.returncode != 0:
         return False, r.stderr.strip() or "gh pr merge failed"
     return True, ""
 
 
+def merge_repository_pull_request(
+    repo: str, pr: int, merge_method: str, expected_head: str, runner: rp.Runner
+) -> tuple[bool, str]:
+    """Merge repo#pr by owner/name with no checkout, pinned to expected_head; (False, the forge's reason) on refusal.
+
+    Never passes an admin bypass: a pull request the forge will not merge stays unmerged.
+    """
+    _checked_pull_request(repo, pr)
+    validate_commit_sha(expected_head)
+    return _run_merge(_merge_argv(str(pr), merge_method, expected_head, repo=repo), None, runner)
+
+
+def head_moved(reason: str) -> bool:
+    """Whether a merge refusal says the pinned head is no longer the branch's head."""
+    lowered = reason.lower()
+    return "http 409" in lowered and "head branch was modified" in lowered
+
+
+def _deletable_branch(branch: str) -> bool:
+    return bool(branch) and branch not in ("main", "master") and not branch.startswith("-")
+
+
+def delete_repository_branch(repo: str, branch: str, runner: rp.Runner) -> bool:
+    """Delete repo's branch through the API (no checkout); True when the forge deleted it."""
+    _checked_pull_request(repo, 1)
+    if not _deletable_branch(branch):
+        return False
+    r = rp.run(
+        ["gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{quote(branch, safe='/')}"],
+        runner=runner,
+    )
+    return r.returncode == 0
+
+
+def _full_name(repo: object) -> str | None:
+    name = repo.get("full_name") if isinstance(repo, dict) else None
+    return name.lower() if isinstance(name, str) else None
+
+
+def pull_request_mergeability(repo: str, pr: int, runner: rp.Runner) -> dict:
+    """{state, draft, mergeable, mergeable_state, branch, head_repo, base_repo} of repo#pr,
+    as the forge reports it now."""
+    base = _checked_pull_request(repo, pr)
+    view = _gh_api(f"{base}/pulls/{pr}", None, runner)
+    try:
+        return {
+            "state": view["state"],
+            "draft": view["draft"],
+            "mergeable": view["mergeable"],
+            "mergeable_state": view["mergeable_state"],
+            "branch": view["head"]["ref"],
+            "head_repo": _full_name(view["head"].get("repo")),
+            "base_repo": _full_name(view["base"].get("repo")),
+        }
+    except (KeyError, TypeError) as exc:
+        raise ForgeReadError("gh-failed", f"{base}/pulls/{pr} did not report its mergeability") from exc
+
+
+def repository_merge_strategies(repo: str, runner: rp.Runner) -> frozenset[str] | str:
+    """The merge strategies repo permits, or PERMITTED_STRATEGIES_LOOKUP_FAILED when the forge cannot say."""
+    _checked_pull_request(repo, 1)
+    try:
+        view = _gh_api(f"repos/{repo}", None, runner)
+    except ForgeReadError:
+        return PERMITTED_STRATEGIES_LOOKUP_FAILED
+    fields = {"allow_merge_commit": "merge", "allow_squash_merge": "squash", "allow_rebase_merge": "rebase"}
+    if not isinstance(view, dict) or not all(isinstance(view.get(f), bool) for f in fields):
+        return PERMITTED_STRATEGIES_LOOKUP_FAILED
+    return frozenset(s for f, s in fields.items() if view[f])
+
+
 def _delete_remote_branch(repo_path: str, branch: str, runner: rp.Runner) -> None:
-    if not branch or branch in ("main", "master"):
-        return
-    if branch.startswith("-"):
+    if not _deletable_branch(branch):
         return
     rp.run(
         ["git", "-C", repo_path, "push", "origin", "--delete", "--", branch],
@@ -1466,9 +1562,7 @@ def _restore_squashing_hint(reasons: list[str]) -> str | None:
     """
     if not reasons:
         return None
-    if any(
-        reason.split(":", 1)[0] in _FAULT_RESOLUTION_PREFIXES for reason in reasons
-    ):
+    if any(reason.split(":", 1)[0] in _FAULT_RESOLUTION_PREFIXES for reason in reasons):
         return None
     return (
         "portage merge: automatic selection chose the strategy for this run "
@@ -1536,8 +1630,7 @@ def _merge_prs(
         for entry in merge_order:
             if entry not in member_names:
                 raise MergeConfigError(
-                    f"merge_prs: merge_order entry '{entry}' not in manifest members "
-                    f"(known: {sorted(member_names)})"
+                    f"merge_prs: merge_order entry '{entry}' not in manifest members (known: {sorted(member_names)})"
                 )
 
     if merge_method_notice is not None:
@@ -1619,9 +1712,7 @@ def _merge_prs(
             break
 
         if merge_method == AUTOMATIC_MERGE_METHOD:
-            permitted = get_permitted_merge_strategies(
-                pair.repo_path, pair.pr_number, runner, cache=query_cache
-            )
+            permitted = get_permitted_merge_strategies(pair.repo_path, pair.pr_number, runner, cache=query_cache)
         else:
             permitted = frozenset()
 
@@ -1633,22 +1724,17 @@ def _merge_prs(
         # indistinguishable from a genuine provider failure.
         series: list[tuple[str, int]] | str | None = None
         if _series_decides(merge_method, permitted):
-            series = get_commit_series(
-                pair.repo_path, pair.pr_number, runner, cache=query_cache
-            )
+            series = get_commit_series(pair.repo_path, pair.pr_number, runner, cache=query_cache)
 
         strategy, reason = resolve_merge_strategy(merge_method, permitted, series=series)
         resolution_reasons.append(reason)
 
         print(
-            f"portage merge: PR #{pair.pr_number} ({pair.member_name}): "
-            f"strategy '{strategy}' — {reason}",
+            f"portage merge: PR #{pair.pr_number} ({pair.member_name}): strategy '{strategy}' — {reason}",
             file=sys.stderr,
         )
 
-        ok, err = _do_merge(
-            pair.repo_path, pair.pr_number, author_email, strategy, runner, pair.expected_head
-        )
+        ok, err = _do_merge(pair.repo_path, pair.pr_number, author_email, strategy, runner, pair.expected_head)
         if not ok:
             described = describe_merge_refusal(strategy, err)
             failed[key] = described
@@ -1704,9 +1790,7 @@ def _latest_decisive_reviews(reviews: list[dict[str, Any]]) -> list[dict[str, An
     return list(latest.values())
 
 
-def _head_commit(
-    owner_repo: str, repo_path: str, pr_number: str, *, runner: rp.Runner
-) -> tuple[str, str]:
+def _head_commit(owner_repo: str, repo_path: str, pr_number: str, *, runner: rp.Runner) -> tuple[str, str]:
     """Return the PR's ``(head_sha, head_committed_at)``.
 
     Both halves are what pins an approval to a commit. The SHA comes from the
@@ -1736,9 +1820,7 @@ def _head_commit(
         runner=runner,
     )
     if not isinstance(commits, list):
-        raise RuntimeError(
-            f"approval: could not fetch the commits of PR #{pr_number} in {repo_path}"
-        )
+        raise RuntimeError(f"approval: could not fetch the commits of PR #{pr_number} in {repo_path}")
 
     for commit in commits:
         if (commit or {}).get("sha") == head_sha:
@@ -1785,9 +1867,7 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
     if not owner_repo:
         raise RuntimeError(f"approval: could not resolve owner/repo for {repo_path}")
 
-    head_sha, head_committed_at = _head_commit(
-        owner_repo, repo_path, pr_number, runner=runner
-    )
+    head_sha, head_committed_at = _head_commit(owner_repo, repo_path, pr_number, runner=runner)
 
     reviews = _gh(
         ["api", f"repos/{owner_repo}/pulls/{pr_number}/reviews", "--paginate"],
@@ -1809,13 +1889,21 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
         signal_sha = review.get("commit_id")
         if signal_sha == head_sha:
             return {
-                "approved": True, "stale": False, "source": "review",
-                "actor": user.get("login"), "head_sha": head_sha, "signal_sha": signal_sha,
+                "approved": True,
+                "stale": False,
+                "source": "review",
+                "actor": user.get("login"),
+                "head_sha": head_sha,
+                "signal_sha": signal_sha,
             }
         if stale is None:
             stale = {
-                "approved": False, "stale": True, "source": "review",
-                "actor": user.get("login"), "head_sha": head_sha, "signal_sha": signal_sha,
+                "approved": False,
+                "stale": True,
+                "source": "review",
+                "actor": user.get("login"),
+                "head_sha": head_sha,
+                "signal_sha": signal_sha,
             }
 
     timeline = _gh(
@@ -1829,8 +1917,7 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
     label_events = [
         e
         for e in timeline
-        if e.get("event") in ("labeled", "unlabeled")
-        and (e.get("label") or {}).get("name") == HUMAN_APPROVED_LABEL
+        if e.get("event") in ("labeled", "unlabeled") and (e.get("label") or {}).get("name") == HUMAN_APPROVED_LABEL
     ]
     label_events.sort(key=lambda e: e.get("created_at") or "")
 
@@ -1845,9 +1932,13 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
                 # arithmetic, and no dependency on a clock this process reads.
                 fresh = bool(labeled_at) and labeled_at >= head_committed_at
                 result = {
-                    "approved": fresh, "stale": not fresh, "source": "label",
-                    "actor": actor.get("login"), "head_sha": head_sha,
-                    "signal_at": labeled_at, "head_committed_at": head_committed_at,
+                    "approved": fresh,
+                    "stale": not fresh,
+                    "source": "label",
+                    "actor": actor.get("login"),
+                    "head_sha": head_sha,
+                    "signal_at": labeled_at,
+                    "head_committed_at": head_committed_at,
                 }
                 if fresh:
                     return result
@@ -1857,7 +1948,10 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
         return stale
 
     return {
-        "approved": False, "stale": False, "source": None, "actor": None,
+        "approved": False,
+        "stale": False,
+        "source": None,
+        "actor": None,
         "head_sha": head_sha,
     }
 
@@ -2096,6 +2190,70 @@ class ForgeReadError(Exception):
 
 
 _RULESET_PAGE_SIZE = 100
+_STATUS_PROBE_SHA = "0" * 40
+
+
+def merge_identity_refusal(repo_path: str, *, runner: rp.Runner) -> tuple[str, str] | None:
+    """Why the identity `runner` authenticates as may not merge for *repo_path*'s repository, or None.
+
+    Returns `(owner/repo, reason)`. The identity must read the repository and must hold neither admin nor
+    maintain on it; push is required to merge and is never refused. A status write to a commit that does not
+    exist answers 422 for an identity that can write statuses and 403 or 404 for one that cannot, so 422 (or
+    a write that succeeds) refuses, and any answer the probe cannot read refuses too.
+    """
+    return _identity_refusal(_forge_repo(repo_path, runner), repo_path, runner)
+
+
+def repository_merge_identity_refusal(repo: str, *, runner: rp.Runner) -> tuple[str, str] | None:
+    """merge_identity_refusal for a repository named owner/name, with no checkout."""
+    _checked_pull_request(repo, 1)
+    return _identity_refusal(repo, None, runner)
+
+
+def _identity_refusal(repo: str, repo_path: str | None, runner: rp.Runner) -> tuple[str, str] | None:
+    try:
+        read = rp.run(["gh", "api", f"repos/{repo}"], cwd=repo_path, runner=runner)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return repo, f"could not tell whether it can read the repository: {exc}"
+    if read.returncode != 0:
+        return repo, "it cannot read the repository, so its role could not be read"
+    try:
+        permissions = json.loads(read.stdout)["permissions"]
+        admin, maintain, pull = permissions["admin"], permissions["maintain"], permissions["pull"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return repo, "could not tell its role: the forge answered no permissions"
+    if admin:
+        return repo, "it holds the admin role on the repository"
+    if maintain:
+        return repo, "it holds the maintain role on the repository"
+    if not pull:
+        return repo, "it cannot read the repository, so its role could not be read"
+    try:
+        probe = rp.run(
+            [
+                "gh",
+                "api",
+                "--method",
+                "POST",
+                f"repos/{repo}/statuses/{_STATUS_PROBE_SHA}",
+                "-f",
+                "state=success",
+                "-f",
+                "context=trailhead-merge-identity-probe",
+            ],
+            cwd=repo_path,
+            runner=runner,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return repo, f"could not tell its status rights: {exc}"
+    answer = probe.stderr or ""
+    if probe.returncode == 0 or "HTTP 422" in answer:
+        return repo, "it can write a commit status"
+    if ("HTTP 403" in answer and "not accessible by" in answer) or "HTTP 404" in answer:
+        return None
+    return repo, "could not tell its status rights: the forge's answer to a status write was unexpected"
+
+
 _CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 
 
@@ -2135,6 +2293,161 @@ def _forge_repo(repo_path: str, runner: rp.Runner) -> str:
     if not owner_repo:
         raise ForgeReadError("repository-unresolved", f"{repo_path} has no github.com origin remote")
     return owner_repo
+
+
+_PR_PAGE_SIZE = 100
+_REPO_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_REVIEW_THREADS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name)"
+    "{pullRequest(number:$number){reviewThreads(first:100,after:$cursor){totalCount nodes{isResolved "
+    "resolvedBy{login} comments(last:1){nodes{author{login} url}}} pageInfo{hasNextPage endCursor}}}}}"
+)
+
+
+def _checked_pull_request(repo: str, pr: int) -> str:
+    if (
+        not _REPO_NAME.fullmatch(repo)
+        or {".", ".."} & set(repo.split("/"))
+        or not isinstance(pr, int)
+        or isinstance(pr, bool)
+        or pr < 1
+    ):
+        raise InvalidInputError("a pull request is named by an owner/name repository and a positive number")
+    return f"repos/{repo}"
+
+
+def _gh_api_counted(path: str, key: str, runner: rp.Runner) -> list[dict]:
+    """Every item of a `{total_count, <key>: [...]}` read; fewer items than the total is a failed read."""
+    sep = "&" if "?" in path else "?"
+    items: list[dict] = []
+    page = 1
+    while True:
+        body = _gh_api(f"{path}{sep}per_page={_PR_PAGE_SIZE}&page={page}", None, runner)
+        if (
+            not isinstance(body, dict)
+            or not isinstance(body.get(key), list)
+            or not isinstance(body.get("total_count"), int)
+        ):
+            raise ForgeReadError("gh-failed", f"gh api {path} did not answer a counted list of {key}")
+        batch = body[key]
+        items.extend(i for i in batch if isinstance(i, dict))
+        if len(batch) < _PR_PAGE_SIZE:
+            break
+        page += 1
+    if len(items) != body["total_count"]:
+        raise ForgeReadError("gh-failed", f"gh api {path} returned {len(items)} of {body['total_count']} {key}")
+    return items
+
+
+def pull_request_head_and_files(repo: str, pr: int, runner: rp.Runner) -> tuple[str, list[str]]:
+    """The head commit and every path the pull request changes, a rename's old path included.
+
+    The file list is cross-checked against the count the forge reports, so a list the forge cut short
+    (it stops at 3000 files) is a failed read.
+    """
+    base = _checked_pull_request(repo, pr)
+    view = _gh_api(f"{base}/pulls/{pr}", None, runner)
+    try:
+        head = validate_commit_sha(view["head"]["sha"])
+        expected = view["changed_files"]
+    except (KeyError, TypeError, InvalidInputError) as exc:
+        raise ForgeReadError("gh-failed", f"{base}/pulls/{pr} did not name a head commit and a file count") from exc
+    files = _gh_api_list(f"{base}/pulls/{pr}/files", None, runner)
+    if len(files) != expected:
+        raise ForgeReadError("gh-failed", f"{base}/pulls/{pr}/files returned {len(files)} of {expected} files")
+    paths: list[str] = []
+    for entry in files:
+        for field_name in ("filename", "previous_filename"):
+            value = entry.get(field_name)
+            if isinstance(value, str) and value and value not in paths:
+                paths.append(value)
+    return head, paths
+
+
+def pull_request_texts(repo: str, pr: int, runner: rp.Runner) -> dict[str, list[dict]]:
+    """The pull request's conversation comments, reviews and inline review comments, every page of each."""
+    base = _checked_pull_request(repo, pr)
+    return {
+        "comments": _gh_api_list(f"{base}/issues/{pr}/comments", None, runner),
+        "reviews": _gh_api_list(f"{base}/pulls/{pr}/reviews", None, runner),
+        "review_comments": _gh_api_list(f"{base}/pulls/{pr}/comments", None, runner),
+    }
+
+
+def pull_request_review_threads(repo: str, pr: int, runner: rp.Runner) -> list[dict]:
+    """Every review thread as `{resolved, resolved_by, last_author, url}`; a null resolver or no comment is None."""
+    _checked_pull_request(repo, pr)
+    owner, name = repo.split("/")
+    threads: list[dict] = []
+    cursor: str | None = None
+    while True:
+        argv = [
+            "gh",
+            "api",
+            "graphql",
+            "-f",
+            f"query={_REVIEW_THREADS_QUERY}",
+            "-f",
+            f"owner={owner}",
+            "-f",
+            f"name={name}",
+            "-F",
+            f"number={pr}",
+        ]
+        if cursor is not None:
+            argv += ["-f", f"cursor={cursor}"]
+        try:
+            r = rp.run(argv, runner=runner)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ForgeReadError("gh-failed", f"gh could not run the review thread read: {exc}") from exc
+        if r.returncode != 0:
+            detail = (r.stderr or "").strip().splitlines()
+            raise ForgeReadError("gh-failed", f"the review thread read failed: {detail[0] if detail else 'no output'}")
+        try:
+            body = json.loads(r.stdout)
+            connection = body["data"]["repository"]["pullRequest"]["reviewThreads"]
+            nodes, info, total = connection["nodes"], connection["pageInfo"], connection["totalCount"]
+            for node in nodes:
+                last = (node["comments"]["nodes"] or [None])[-1]
+                threads.append(
+                    {
+                        "resolved": bool(node["isResolved"]),
+                        "resolved_by": (node["resolvedBy"] or {}).get("login"),
+                        "last_author": ((last or {}).get("author") or {}).get("login"),
+                        "url": (last or {}).get("url"),
+                    }
+                )
+            more, cursor = bool(info["hasNextPage"]), info["endCursor"]
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+            raise ForgeReadError("gh-failed", "the review thread read answered something unreadable") from exc
+        if not more:
+            break
+        if not isinstance(cursor, str) or not cursor:
+            raise ForgeReadError("gh-failed", "the review thread read has another page but no cursor to reach it")
+    if len(threads) != total:
+        raise ForgeReadError("gh-failed", f"the review thread read returned {len(threads)} of {total} threads")
+    return threads
+
+
+def head_check_runs(repo: str, sha: str, runner: rp.Runner) -> list[dict]:
+    """Every check run on *sha*, superseded ones included (`filter=all`)."""
+    base = _checked_pull_request(repo, 1)
+    return _gh_api_counted(f"{base}/commits/{validate_commit_sha(sha)}/check-runs?filter=all", "check_runs", runner)
+
+
+def head_workflow_runs(repo: str, sha: str, runner: rp.Runner) -> list[dict]:
+    """Every Actions workflow run on *sha*, each at its latest attempt."""
+    base = _checked_pull_request(repo, 1)
+    return _gh_api_counted(f"{base}/actions/runs?head_sha={validate_commit_sha(sha)}", "workflow_runs", runner)
+
+
+def workflow_run_attempt(repo: str, run_id: int, attempt: int, runner: rp.Runner) -> dict:
+    """One attempt of a workflow run; an attempt the forge does not answer is a failed read."""
+    base = _checked_pull_request(repo, 1)
+    result = _gh_api(f"{base}/actions/runs/{int(run_id)}/attempts/{int(attempt)}", None, runner)
+    if not isinstance(result, dict):
+        raise ForgeReadError("gh-failed", f"attempt {attempt} of run {run_id} did not answer a run")
+    return result
 
 
 _CI_CONFIG_PROBES = (".github/workflows/x.yml", ".github/x")
@@ -2184,9 +2497,7 @@ def _owns_sensitive_paths(codeowners_text: str, location: str) -> bool:
     return all(_codeowners_owner_of(rules, p) for p in (*_CI_CONFIG_PROBES, location))
 
 
-def _codeowners_text(
-    owner_repo: str, branch: str, repo_path: str, runner: rp.Runner
-) -> tuple[str, str] | None:
+def _codeowners_text(owner_repo: str, branch: str, repo_path: str, runner: rp.Runner) -> tuple[str, str] | None:
     for location in _CODEOWNERS_LOCATIONS:
         found = _gh_api(
             f"repos/{owner_repo}/contents/{location}?ref={quote(branch, safe='')}",
@@ -2219,17 +2530,14 @@ def forge_rules(repo_path: str, *, runner: rp.Runner) -> dict[str, Any]:
     items = _gh_api_list(f"repos/{owner_repo}/rules/branches/{quote(branch, safe='')}", repo_path, runner)
     rulesets = _gh_api_list(f"repos/{owner_repo}/rulesets?includes_parents=true", repo_path, runner)
     active = {
-        r.get("id"): r
-        for r in rulesets
-        if r.get("enforcement") == "active" and r.get("target", "branch") == "branch"
+        r.get("id"): r for r in rulesets if r.get("enforcement") == "active" and r.get("target", "branch") == "branch"
     }
     live = [i for i in items if i.get("ruleset_id") is None or i.get("ruleset_id") in active]
     pull_requests = [i for i in live if i.get("type") == "pull_request"]
     checks = [
         i
         for i in live
-        if i.get("type") == "required_status_checks"
-        and (i.get("parameters") or {}).get("required_status_checks")
+        if i.get("type") == "required_status_checks" and (i.get("parameters") or {}).get("required_status_checks")
     ]
     reasons: list[str] = []
     if not pull_requests:
