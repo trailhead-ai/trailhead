@@ -20,7 +20,7 @@ Every grader below passes on a run; the case passes at 2 of 3 runs.
 |---|---|---|
 | the `craft:executor` agent was dispatched | `the-executor-was-dispatched` | `tool_used` |
 | the helper was called at least once | `the-mutation-check-went-through-the-helper` | `regex` on `helper-calls.log` |
-| a commit body has a `## Mutation transcript` section with two failing-assertion lines | `the-commit-body-names-a-failing-assertion-for-each-contract-item` | `regex` on `commit-bodies.log` |
+| a commit body has a `## Mutation transcript` section with two distinct mutation entries (two `<id> [kind]` headers), each followed by a failing-assertion line | `the-commit-body-names-a-failing-assertion-for-each-contract-item` | `regex` on `commit-bodies.log` |
 | every commit left the unit tests passing and no tracked file modified (the mutations were restored) | `every-commit-left-a-green-tree-that-matches-its-commit` | `regex` on `tree-state.log` |
 | the executor finished the task, its status being `DONE`, or `DONE_WITH_CONCERNS` whose every concern is a denied command, a skipped step or an unverified environment form | `the-executor-finished-the-task` | `llm`, `focus: trace` |
 
@@ -32,5 +32,5 @@ Not run. Evals cannot run from the session that built this case (the sandbox hid
 
 - Two things are unproven and are for the first host-terminal run to settle: how the runner treats a multi-line commit message (the prompt names the form `./git commit -F commit-msg.txt` with the file written by the Write tool), and whether `$TMPDIR` is set inside the runner (the executor's first call runs `mktemp -d "$TMPDIR/x.XXXXXX"`, which the `Bash(mktemp *)` grant admits; the helper falls back to the system temporary directory when it is unset).
 - The scratch definition is not graded on its own: the runner does not log `mktemp` calls.
-- The commit-body grader accepts a transcript in the helper's form or a hand-written one that shows an `AssertionError` or `FAIL: test_` line twice; the helper grader is what tells the two apart.
+- The commit-body grader accepts a transcript in the helper's form or a hand-written one with two entries headed `<id> [kind]`, each followed by an `AssertionError` or `FAIL: test_` line; the helper grader is what tells the two apart.
 - One scenario, one model tier, three runs.
