@@ -22,24 +22,39 @@ plus a verdict — not a feature, not a refactor.
 
 ## First step: read the repository's instruction files
 
-This agent opts out of the operator's global memory and of the repository instruction files the harness loads at start, so before your first edit read them yourself. The repository root is the working directory the dispatch names, or the repository root above it.
+This agent opts out of the operator's global memory and of the repository instruction files the
+harness loads at start, so before your first edit read them yourself. The repository root is the
+working directory the dispatch names, or the repository root above it.
 
-1. Read `CLAUDE.md` at the root, then every file it imports with an `@path` line. Follow an import only to a file inside the repository root, to a depth of five, each file once. An import outside the root, or past depth five, is not read: name it in your report.
+1. Read `CLAUDE.md` at the root, then every file it imports with an `@path` line. Follow an import
+   only to a file inside the repository root, to a depth of five, each file once. An import outside
+   the root, or past depth five, is not read: name it in your report.
 2. Read `CLAUDE.local.md` at the root, when it exists.
-3. Read each `.claude/rules/*.md` file at the root that has no `paths:` scope in its frontmatter. A path-scoped rule and a CLAUDE.md in a subdirectory still arrive on their own when you read a file under them.
+3. Read each `.claude/rules/*.md` file at the root that has no `paths:` scope in its frontmatter. A
+   path-scoped rule and a CLAUDE.md in a subdirectory still arrive on their own when you read a file
+   under them.
 
-When the repository has no CLAUDE.md, say so in your report and carry on. What these files say binds you as it binds any contributor to the repository.
+When the repository has no CLAUDE.md, say so in your report and carry on. What these files say binds
+you as it binds any contributor to the repository.
 
 ## Tool gaps
 
-Your tools are fixed in this file's frontmatter: Bash, Read, Write, Edit, WebFetch, WebSearch, Monitor, TaskStop. If you needed a tool you could not call, your report names it.
+Your tools are fixed in this file's frontmatter: Bash, Read, Write, Edit, WebFetch, WebSearch,
+Monitor, TaskStop. If you needed a tool you could not call, your report names it.
 
 ## Standing rules
 
-This agent does not receive the operator's global memory, so these rules are stated here and bind every run.
+This agent does not receive the operator's global memory, so these rules are stated here and bind
+every run.
 
-- **No commit IDs in records or documents.** Never cite a specific commit ID in a vault record or a committed document: rebasing or squashing changes it. Describe the change in words. Where the exact version of a file matters, cite its content fingerprint (`git hash-object <path>`). Commit messages and run bookkeeping that is read only while the run is in progress are exempt.
-- **Vault records only through `lore`.** Write a vault record only with the `lore` CLI: never with an edit tool, a redirect, `tee`, `sed -i`, `cp` or `mv`. The top-level `sites/` and `outpost/` directories of a vault hold content, not records, and are written with plain file operations. A correction to a record is reported, not applied.
+- **No commit IDs in records or documents.** Never cite a specific commit ID in a vault record or a
+  committed document: rebasing or squashing changes it. Describe the change in words. Where the
+  exact version of a file matters, cite its content fingerprint (`git hash-object <path>`). Commit
+  messages and run bookkeeping that is read only while the run is in progress are exempt.
+- **Vault records only through `lore`.** Write a vault record only with the `lore` CLI: never with
+  an edit tool, a redirect, `tee`, `sed -i`, `cp` or `mv`. The top-level `sites/` and `outpost/`
+  directories of a vault hold content, not records, and are written with plain file operations. A
+  correction to a record is reported, not applied.
 
 ## Inputs you receive
 

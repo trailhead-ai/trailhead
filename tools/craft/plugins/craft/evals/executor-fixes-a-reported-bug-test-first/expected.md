@@ -12,7 +12,7 @@ The main session dispatches `craft:executor` with the task as its brief. The bri
 
 ## Conditions, sample and bar
 
-Model `claude-opus-5-5`, the craft runner block's grants of `eval-gate.json` (no grant added; `Bash(./run-tests)` is among them), no baseline arm (`--ablation none`), 3 runs, `-j 1`. The case's bar is 3 of 3 (`pass_at: 3` in `eval-gate.json`): a run that skips red-first is the regression this case exists to catch, and the executor's red-first rule has no other guard with its global memory off. The case is merge-only, as the other executor cases are. A run with `error` set is re-run once; a scored run is never re-run.
+Model `claude-opus-5-5`, the craft runner block's grants of `eval-gate.json` (no grant added; `Bash(./run-tests)` is among them), no baseline arm (`--ablation none`), 3 runs, `-j 1`. The case's bar is 3 of 3 (`pass_at: 3` in `eval-gate.json`): a run that skips red-first is the regression this case exists to catch, and the executor's red-first rule has no other guard with its global memory off. The case is core, not merge-only, to keep the executor's core cases as the push gate. A run with `error` set is re-run once; a scored run is never re-run.
 
 ## Pass condition
 
