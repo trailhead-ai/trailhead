@@ -393,7 +393,11 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
                 # hub, so it launches treating no login as the build bot's.
                 build_login = None
             files.append(
-                {"path": str(forge_dir / IDENTITY_FILE), "content": launch_identity_json(identity, build_login), "mode": "0600"}
+                {
+                    "path": str(forge_dir / IDENTITY_FILE),
+                    "content": launch_identity_json(identity, build_login),
+                    "mode": "0600",
+                }
             )
     if ritual:
         output["files"] = files
@@ -481,9 +485,7 @@ def _cmd_forge_rules(args: argparse.Namespace, *, env=None, runner=None) -> int:
 
 
 def _cmd_pr_state(args: argparse.Namespace, *, env=None, runner=None) -> int:
-    return _forge_read(
-        "pr-state", args, lambda run: pr_state(args.repo, args.branch, runner=run), env, runner
-    )
+    return _forge_read("pr-state", args, lambda run: pr_state(args.repo, args.branch, runner=run), env, runner)
 
 
 def _cmd_read_outcome(args: argparse.Namespace) -> int:
@@ -496,9 +498,7 @@ def _cmd_read_outcome(args: argparse.Namespace) -> int:
             print(f"trailhead: read-outcome: {problem}", file=sys.stderr)
             return 2
     env = dict(os.environ)
-    verdict = read_outcome.judge(
-        args.spec, args.vault, Path(args.output_file), show=read_outcome.lore_show(env)
-    )
+    verdict = read_outcome.judge(args.spec, args.vault, Path(args.output_file), show=read_outcome.lore_show(env))
     print(json.dumps(verdict))
     return 0
 
@@ -559,8 +559,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--config",
         metavar="PATH",
         default=None,
-        help="Config TOML (absolute, or relative to the repo config/ dir). "
-        "Default: config/default.toml.",
+        help="Config TOML (absolute, or relative to the repo config/ dir). Default: config/default.toml.",
     )
     install_p.add_argument(
         "--quiet",
@@ -599,9 +598,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print a machine-readable JSON summary.",
     )
 
-    doctor_p = subparsers.add_parser(
-        "doctor", help="Report what trailhead has installed (read-only)."
-    )
+    doctor_p = subparsers.add_parser("doctor", help="Report what trailhead has installed (read-only).")
     doctor_p.add_argument(
         "--json",
         action="store_true",
@@ -684,16 +681,10 @@ def _build_parser() -> argparse.ArgumentParser:
     outpost_sub.add_parser("start", help="Spawn the outpost daemon detached (idempotent).")
     outpost_sub.add_parser("stop", help="Stop the outpost daemon and remove its pidfile.")
     outpost_sub.add_parser("status", help="Report daemon liveness + /health (structured exit codes).")
-    outpost_sub.add_parser(
-        "restart", help="Rebuild the outpost checkout, then stop and start the daemon."
-    )
+    outpost_sub.add_parser("restart", help="Rebuild the outpost checkout, then stop and start the daemon.")
     outpost_sub.add_parser("open", help="Open the outpost web UI in your browser.")
-    outpost_sub.add_parser(
-        "enable", help="Register the outpost daemon with the host supervisor (launchd/systemd)."
-    )
-    outpost_sub.add_parser(
-        "disable", help="Deregister and remove the outpost daemon's host-supervisor entry."
-    )
+    outpost_sub.add_parser("enable", help="Register the outpost daemon with the host supervisor (launchd/systemd).")
+    outpost_sub.add_parser("disable", help="Deregister and remove the outpost daemon's host-supervisor entry.")
     # Carry the parser so the handler can print help when no verb is given.
     outpost_p.set_defaults(outpost_parser=outpost_p)
 
@@ -705,9 +696,7 @@ def _build_parser() -> argparse.ArgumentParser:
     register_p = gateway_sub.add_parser(
         "register", help="Register this session with Outpost's gateway (the SessionStart hook runs the same step)."
     )
-    register_p.add_argument(
-        "--hook", action="store_true", help="Run as a hook: silent on success, always exit 0."
-    )
+    register_p.add_argument("--hook", action="store_true", help="Run as a hook: silent on success, always exit 0.")
 
     core_p = subparsers.add_parser(
         "core",
@@ -736,9 +725,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     session_p.add_argument("--account", required=True, help="Account short name.")
     session_p.add_argument("--prompt-file", metavar="P", default=None, help="File holding the first prompt.")
-    session_p.add_argument(
-        "--headless", action="store_true", default=False, help="Start a non-interactive session."
-    )
+    session_p.add_argument("--headless", action="store_true", default=False, help="Start a non-interactive session.")
     session_p.add_argument("--harness", metavar="NAME", default=None, help="Default: first detected.")
     session_p.add_argument(
         "--broker-session",
@@ -809,9 +796,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "broker-header",
         help="Print the Authorization header for a session's broker credentials (JSON, for a header helper).",
     )
-    broker_p.add_argument(
-        "--credential-file", required=True, metavar="PATH", help="The session's broker-client.json."
-    )
+    broker_p.add_argument("--credential-file", required=True, metavar="PATH", help="The session's broker-client.json.")
 
     return parser
 

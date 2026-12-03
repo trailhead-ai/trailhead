@@ -511,7 +511,11 @@ def test_the_identity_store_sits_where_the_contract_fixture_says_under_outposts_
 import subprocess as _sp  # noqa: E402
 
 MERGE_TOKEN = "github_pat_11MERGE_mergesecret456"
-NO_STATUS_WRITE = (1, '{"message":"Resource not accessible"}', "gh: Resource not accessible by personal access token (HTTP 403)")
+NO_STATUS_WRITE = (
+    1,
+    '{"message":"Resource not accessible"}',
+    "gh: Resource not accessible by personal access token (HTTP 403)",
+)
 STATUS_WRITE_ALLOWED = (1, '{"message":"No commit found"}', "gh: No commit found for SHA (HTTP 422)")
 PUSH_ONLY = {"admin": False, "maintain": False, "push": True, "triage": True, "pull": True}
 
@@ -546,8 +550,9 @@ class _Probe:
         return _sp.CompletedProcess(cmd, 0, json.dumps({"permissions": answer["permissions"]}), "")
 
 
-def _set_merge(env, runner, *, token=MERGE_TOKEN, login="acme-merger", operator="tom-duffield",
-               repos=("/src/widgets",), extra=()):
+def _set_merge(
+    env, runner, *, token=MERGE_TOKEN, login="acme-merger", operator="tom-duffield", repos=("/src/widgets",), extra=()
+):
     argv = ["forge-identity", "set", "--purpose", "merge", "--account", "a", f"--login={login}"]
     if operator is not None:
         argv.append(f"--operator-login={operator}")
@@ -594,12 +599,35 @@ def test_a_push_only_identity_that_cannot_write_a_status_is_stored_as_the_merge_
         ({"acme/widgets": {"permissions": {**PUSH_ONLY, "maintain": True}}}, "maintain"),
         ({"acme/widgets": {"permissions": PUSH_ONLY, "status": STATUS_WRITE_ALLOWED}}, "it can write a commit status"),
         ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (0, "{}", "")}}, "it can write a commit status"),
-        ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: server error (HTTP 500)")}}, "could not tell"),
-        ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: API rate limit exceeded (HTTP 403)")}}, "could not tell"),
-        ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: Resource protected by organization SAML enforcement (HTTP 403)")}}, "could not tell"),
+        (
+            {"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: server error (HTTP 500)")}},
+            "could not tell",
+        ),
+        (
+            {"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: API rate limit exceeded (HTTP 403)")}},
+            "could not tell",
+        ),
+        (
+            {
+                "acme/widgets": {
+                    "permissions": PUSH_ONLY,
+                    "status": (1, "", "gh: Resource protected by organization SAML enforcement (HTTP 403)"),
+                }
+            },
+            "could not tell",
+        ),
         ({}, "read"),
     ],
-    ids=["admin", "maintain", "status-422", "status-written", "status-unknown", "rate-limited-403", "sso-403", "unreadable"],
+    ids=[
+        "admin",
+        "maintain",
+        "status-422",
+        "status-written",
+        "status-unknown",
+        "rate-limited-403",
+        "sso-403",
+        "unreadable",
+    ],
 )
 def test_a_merge_identity_that_can_administer_or_write_statuses_or_cannot_be_probed_is_refused_naming_the_repository(
     tmp_path, capsys, answers, reason
@@ -615,10 +643,12 @@ def test_a_merge_identity_that_can_administer_or_write_statuses_or_cannot_be_pro
 
 def test_one_over_privileged_repository_among_several_refuses_the_identity_and_names_that_repository(tmp_path, capsys):
     env = _env(tmp_path)
-    probe = _Probe({
-        "acme/widgets": {"permissions": PUSH_ONLY},
-        "acme/gadgets": {"permissions": {**PUSH_ONLY, "admin": True}},
-    })
+    probe = _Probe(
+        {
+            "acme/widgets": {"permissions": PUSH_ONLY},
+            "acme/gadgets": {"permissions": {**PUSH_ONLY, "admin": True}},
+        }
+    )
     assert _set_merge(env, probe, repos=("/src/widgets", "/src/gadgets")) == 1
     err = capsys.readouterr().err
     assert "acme/gadgets" in err

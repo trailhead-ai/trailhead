@@ -71,11 +71,19 @@ def _build_parser() -> argparse.ArgumentParser:
     identity_set.add_argument("--account", required=True, help="Account short name.")
     identity_set.add_argument("--login", required=True, help="The identity's forge login.")
     identity_set.add_argument(
-        "--purpose", choices=PURPOSES, default=PURPOSE_BUILD, help="Which slot to store: the build bot or the hub's merge identity."
+        "--purpose",
+        choices=PURPOSES,
+        default=PURPOSE_BUILD,
+        help="Which slot to store: the build bot or the hub's merge identity.",
     )
-    identity_set.add_argument("--operator-login", help="The operator's own forge login (merge purpose only; required there).")
     identity_set.add_argument(
-        "--repo", action="append", default=[], metavar="PATH",
+        "--operator-login", help="The operator's own forge login (merge purpose only; required there)."
+    )
+    identity_set.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        metavar="PATH",
         help="A driven repository checkout the merge identity is probed against; repeatable (merge purpose only).",
     )
     check = sub.add_parser("merge-check", help="Report the hold conditions on a pull request, as the merge identity.")
@@ -87,16 +95,25 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--json", action="store_true", required=True, help="Print the check as JSON.")
     merge = sub.add_parser(
         "merge",
-        help="Merge a hold-free pull request as the merge identity, pinned to its checked head (exit 0 merged, 3 refused).",
+        help=(
+            "Merge a hold-free pull request as the merge identity, pinned to its checked head "
+            "(exit 0 merged, 3 refused)."
+        ),
     )
     merge.add_argument("--account", required=True, help="Account short name.")
-    merge.add_argument("--group", required=True, help="The camp group whose [release] sets auto_merge and merge_method.")
+    merge.add_argument(
+        "--group", required=True, help="The camp group whose [release] sets auto_merge and merge_method."
+    )
     merge.add_argument("--task", required=True, help="The slice parent task whose child tasks' Files define the plan.")
     merge.add_argument("--repo", required=True, type=_repo, help="The forge repository, owner/name.")
     merge.add_argument("--pr", required=True, type=_pull_number, help="The pull request number.")
     merge.add_argument("--vault", help="The vault holding the task (default: lore's own search).")
     merge.add_argument(
-        "--override", action="append", default=[], choices=HOLD_CODES, metavar="CODE",
+        "--override",
+        action="append",
+        default=[],
+        choices=HOLD_CODES,
+        metavar="CODE",
         help="A hold code the operator overrode; repeatable. Needs --override-head.",
     )
     merge.add_argument("--override-head", help="The head commit the operator's override was given against.")
@@ -104,7 +121,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _repo(value: str) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value) or any(set(part) == {"."} for part in value.split("/")):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value) or any(
+        set(part) == {"."} for part in value.split("/")
+    ):
         raise argparse.ArgumentTypeError(f"{value!r} is not an owner/name repository")
     return value
 
@@ -140,7 +159,9 @@ def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin, ru
         if not args.operator_login:
             raise ForgeIdentityError("a merge identity needs --operator-login, the operator's own forge login")
         if not args.repo:
-            raise ForgeIdentityError("a merge identity is probed before it is stored; name each driven repository with --repo")
+            raise ForgeIdentityError(
+                "a merge identity is probed before it is stored; name each driven repository with --repo"
+            )
         if token:
             _probe_merge_identity(args, token, env, runner)
     elif args.operator_login or args.repo:
@@ -154,7 +175,8 @@ def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin, ru
 
 @dataclass(frozen=True)
 class _Merger:
-    """Who the hub merges as: the logins, the build bot's login, a runner that authenticates as the merge identity, and any secret to scrub."""
+    """Who the hub merges as: the logins, the build bot's login, a runner that authenticates as the merge "
+    "identity, and any secret to scrub."""
 
     identity: object
     bot_login: str | None
@@ -165,13 +187,15 @@ class _Merger:
         return text.replace(self.secret, "***") if self.secret else text
 
     def forge_error(self, exc: Exception) -> HoldCheckError:
-        """The error to print for a failed read or merge: the forge's text scrubbed of the token and fenced as untrusted."""
+        """The error to print for a failed read or merge: the forge's text scrubbed of the token and fenced as "
+        "untrusted."""
         return HoldCheckError(wrap_untrusted(self.scrub(str(exc)), source="forge-error"))
 
 
 @contextmanager
 def _merger(account: str, env: dict[str, str], runner):
-    """The merge identity: the hub launch's gh config directory when GH_CONFIG_DIR holds its identity.json, else the token store.
+    """The merge identity: the hub launch's gh config directory when GH_CONFIG_DIR holds its identity.json,
+    else the token store.
 
     Inside the hub the store is unreadable, so the logins come from identity.json and gh takes the token
     from the launch's own config; ranger never reads that token.
@@ -196,7 +220,12 @@ def _merge_check(args: argparse.Namespace, env: dict[str, str], runner, plan_rea
         plan = plan_reader(args.task, args.vault, env)
         try:
             result = check_pull_request(
-                args.repo, args.pr, plan=plan, identity=merger.identity, bot_login=merger.bot_login, runner=merger.runner
+                args.repo,
+                args.pr,
+                plan=plan,
+                identity=merger.identity,
+                bot_login=merger.bot_login,
+                runner=merger.runner,
             )
         except (ForgeReadError, HoldCheckError) as exc:
             raise merger.forge_error(exc) from None
@@ -218,16 +247,27 @@ def _merge(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -
     except ValueError as exc:
         raise HoldCheckError(str(exc)) from None
     with _merger(args.account, env, runner) as merger:
+
         def check():
             plan = plan_reader(args.task, args.vault, env)
             return check_pull_request(
-                args.repo, args.pr, plan=plan, identity=merger.identity, bot_login=merger.bot_login, runner=merger.runner
+                args.repo,
+                args.pr,
+                plan=plan,
+                identity=merger.identity,
+                bot_login=merger.bot_login,
+                runner=merger.runner,
             )
 
         try:
             result = merge_pull_request(
-                args.repo, args.pr, group_toml=group_toml, check=check, overrides=frozenset(args.override),
-                override_head=args.override_head, runner=merger.runner,
+                args.repo,
+                args.pr,
+                group_toml=group_toml,
+                check=check,
+                overrides=frozenset(args.override),
+                override_head=args.override_head,
+                runner=merger.runner,
             )
         except MergeConfigError as exc:
             print(json.dumps(MergeResult(False, codes=[MERGE_REFUSED], reason=str(exc)).as_json()))
@@ -261,9 +301,7 @@ def _select_account(args: argparse.Namespace, env: dict[str, str]) -> str:
     if not accounts:
         raise OutpostRefusal("no hub is configured; run `ranger setup` first")
     if len(accounts) > 1:
-        raise OutpostRefusal(
-            "more than one hub is configured; name one with --account: " + ", ".join(accounts)
-        )
+        raise OutpostRefusal("more than one hub is configured; name one with --account: " + ", ".join(accounts))
     return accounts[0]
 
 
@@ -284,11 +322,7 @@ def _start(
     credential = outpost_client.read_operator_credential(env)
     outpost_client.start_hub(account, credential, env=env, timeout=request_timeout)
     nested = "TMUX" in env
-    detach = (
-        "detach the inner tmux with the prefix twice, then d"
-        if nested
-        else "detach with the tmux prefix, then d"
-    )
+    detach = "detach the inner tmux with the prefix twice, then d" if nested else "detach with the tmux prefix, then d"
     print(f"attaching to hub {config.name!r} (hub-{account}); {detach} (the hub keeps running)")
     sys.stdout.flush()
     exec_env = {k: v for k, v in env.items() if k != "TMUX"}
@@ -320,16 +354,21 @@ def main(
         if args.command == "setup":
             return _setup(args, environ)
         if args.command == "forge-identity":
-            return _forge_identity_set(
-                args, environ, stdin if stdin is not None else sys.stdin, runner
-            )
+            return _forge_identity_set(args, environ, stdin if stdin is not None else sys.stdin, runner)
         if args.command == "merge-check":
             return _merge_check(args, environ, runner, plan_reader)
         if args.command == "merge":
             return _merge(args, environ, runner, plan_reader)
         if args.command == "start":
             return _start(args, environ, port=port, request_timeout=request_timeout, exec_fn=exec_fn)
-    except (OutpostRefusal, HoldCheckError, ForgeIdentityError, HubConfigError, LaunchProfileError, PathResolutionError) as exc:
+    except (
+        OutpostRefusal,
+        HoldCheckError,
+        ForgeIdentityError,
+        HubConfigError,
+        LaunchProfileError,
+        PathResolutionError,
+    ) as exc:
         print(f"ranger: {exc}", file=sys.stderr)
         return 1
     return 2

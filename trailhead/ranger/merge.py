@@ -11,7 +11,6 @@ a later push re-holds. The merge itself is checkout-free (repository by owner/na
 from __future__ import annotations
 
 import re
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -103,13 +102,20 @@ def merge_pull_request(
         state = github.pull_request_mergeability(repo, pr, runner)
     except github.ForgeReadError as exc:
         return _refused(MERGE_REFUSED, _forge_text(str(exc)), checked.head)
-    if state["state"] != "open" or state["draft"] or state["mergeable"] is not True or state["mergeable_state"] != "clean":
+    if (
+        state["state"] != "open"
+        or state["draft"]
+        or state["mergeable"] is not True
+        or state["mergeable_state"] != "clean"
+    ):
         reason = (
             f"not ready: state={state['state']}, draft={state['draft']}, mergeable={state['mergeable']}, "
             f"mergeState={state['mergeable_state']}"
         )
         return _refused(MERGE_REFUSED, reason, checked.head)
-    permitted = github.repository_merge_strategies(repo, runner) if method == github.AUTOMATIC_MERGE_METHOD else frozenset()
+    permitted = (
+        github.repository_merge_strategies(repo, runner) if method == github.AUTOMATIC_MERGE_METHOD else frozenset()
+    )
     series = github.repository_commit_series(repo, pr, runner) if github._series_decides(method, permitted) else None
     strategy, _ = github.resolve_merge_strategy(method, permitted, series)
     ok, reason = github.merge_repository_pull_request(repo, pr, strategy, checked.head, runner)

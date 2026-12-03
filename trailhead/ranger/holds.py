@@ -211,7 +211,11 @@ def _path_holds(changed: list[str], plan: Plan, repo: str) -> list[Hold]:
         ))
     for code, patterns, reason in (
         (CI_OR_DEPLOY_CONFIG, _CI_DEPLOY_PATTERNS, "the pull request changes CI or deploy configuration"),
-        (PERMISSION_SANDBOX_CREDENTIAL, _PERMISSION_PATTERNS, "the pull request changes permission, sandbox or credential handling"),
+        (
+            PERMISSION_SANDBOX_CREDENTIAL,
+            _PERMISSION_PATTERNS,
+            "the pull request changes permission, sandbox or credential handling",
+        ),
     ):
         hit = [p for p in changed if any(rx.search(p.lower()) for rx in patterns)]
         if hit:
@@ -224,7 +228,9 @@ def _author(item: dict) -> str:
     return ((item.get("user") or {}).get("login")) or "ghost"
 
 
-def _review_holds(threads: list[dict], reviews: list[dict], run_logins: set[str], bot: str | None, pr_url: str) -> list[Hold]:
+def _review_holds(
+    threads: list[dict], reviews: list[dict], run_logins: set[str], bot: str | None, pr_url: str
+) -> list[Hold]:
     evidence: list[str] = []
     for thread in threads:
         resolver = thread["resolved_by"]
@@ -242,7 +248,13 @@ def _review_holds(threads: list[dict], reviews: list[dict], run_logins: set[str]
             evidence.append(review.get("html_url") or pr_url)
     if not evidence:
         return []
-    return [Hold(UNRESOLVED_REVIEW_FINDING, "a review finding is unresolved or a reviewer's changes are still requested", evidence)]
+    return [
+        Hold(
+            UNRESOLVED_REVIEW_FINDING,
+            "a review finding is unresolved or a reviewer's changes are still requested",
+            evidence,
+        )
+    ]
 
 
 def _report_questions(report: str) -> tuple[int, str, list[tuple[int, int]]]:
@@ -273,20 +285,27 @@ def _parked_question_hold(plan: Plan) -> list[Hold]:
     for record_id, body in plan.records:
         try:
             done = subprocess.run(
-                [sys.executable, str(_RUN_BLOCK)], input=body, capture_output=True, text=True,
+                [sys.executable, str(_RUN_BLOCK)],
+                input=body,
+                capture_output=True,
+                text=True,
                 timeout=_RUN_BLOCK_TIMEOUT_SECONDS,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise HoldCheckError(f"the run block reader could not run on {record_id}: {exc}") from exc
         if done.returncode != 0:
-            raise HoldCheckError(f"the run block reader refused {record_id}: {(done.stderr or done.stdout).strip()[:200]}")
+            raise HoldCheckError(
+                f"the run block reader refused {record_id}: {(done.stderr or done.stdout).strip()[:200]}"
+            )
         blocks, outcome, unanswered = _report_questions(done.stdout)
         for n, block in unanswered:
             if block < blocks or outcome != "none":
                 evidence.append(f"{record_id}: Q{n}")
     if not evidence:
         return []
-    return [Hold(PARKED_QUESTION_CLOSED_UNANSWERED, "a parked question was left unanswered when its run ended", evidence)]
+    return [
+        Hold(PARKED_QUESTION_CLOSED_UNANSWERED, "a parked question was left unanswered when its run ended", evidence)
+    ]
 
 
 def _rerun_hold(repo: str, head: str, check_runs: list[dict], runner: rp.Runner) -> list[Hold]:
@@ -321,7 +340,11 @@ def _rerun_hold(repo: str, head: str, check_runs: list[dict], runner: rp.Runner)
 
 def _texts(raw: dict, check_runs: list[dict], identity: MergeIdentity | MergeLogins) -> tuple[list[Text], list[Text]]:
     entries: list[Text] = []
-    for kind, items in (("pr-comment", raw["comments"]), ("pr-review", raw["reviews"]), ("pr-review-comment", raw["review_comments"])):
+    for kind, items in (
+        ("pr-comment", raw["comments"]),
+        ("pr-review", raw["reviews"]),
+        ("pr-review-comment", raw["review_comments"]),
+    ):
         for item in items:
             body = item.get("body")
             if isinstance(body, str) and body.strip():
@@ -330,7 +353,14 @@ def _texts(raw: dict, check_runs: list[dict], identity: MergeIdentity | MergeLog
         output = cr.get("output") or {}
         summary = "\n".join(s for s in (output.get("title"), output.get("summary")) if isinstance(s, str) and s)
         if summary:
-            entries.append(Text(((cr.get("app") or {}).get("slug")) or "unknown-app", "check-output", cr.get("html_url") or "", summary))
+            entries.append(
+                Text(
+                    ((cr.get("app") or {}).get("slug")) or "unknown-app",
+                    "check-output",
+                    cr.get("html_url") or "",
+                    summary,
+                )
+            )
     operator, untrusted = [], []
     for entry in entries:
         who = entry.author.lower()
@@ -360,7 +390,10 @@ def check_pull_request(
     holds = (
         _path_holds(changed, plan, repo)
         + _review_holds(
-            github.pull_request_review_threads(repo, pr, runner), raw["reviews"], run_logins, bot_login,
+            github.pull_request_review_threads(repo, pr, runner),
+            raw["reviews"],
+            run_logins,
+            bot_login,
             f"https://github.com/{repo}/pull/{pr}",
         )
         + _parked_question_hold(plan)

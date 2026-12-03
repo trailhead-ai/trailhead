@@ -4097,54 +4097,107 @@ class TestMergeCheck:
             (_forge_with(files=["src/app.py", "scripts/deploy_tool.py"]), None, ["area-not-in-plan"]),
             (_forge_with(files=["src/app.py"]), _plan("gadgets/src/app.py"), ["area-not-in-plan"]),
             (_forge_with(files=["src/app.py"]), _plan("a free-prose line naming no path"), ["area-not-in-plan"]),
-            (_forge_with(files=["src/app.py", ".github/workflows/x.yml"]), _plan("widgets/src/ widgets/.github/"), ["ci-or-deploy-config"]),
+            (
+                _forge_with(files=["src/app.py", ".github/workflows/x.yml"]),
+                _plan("widgets/src/ widgets/.github/"),
+                ["ci-or-deploy-config"],
+            ),
             (_forge_with(files=["src/Dockerfile"]), None, ["ci-or-deploy-config"]),
-            (_forge_with(files=["src/app.py", ".claude/settings.json"]), _plan("widgets/src/ widgets/.claude/"), ["permission-sandbox-credential"]),
+            (
+                _forge_with(files=["src/app.py", ".claude/settings.json"]),
+                _plan("widgets/src/ widgets/.claude/"),
+                ["permission-sandbox-credential"],
+            ),
             (_forge_with(files=["src/credential_store.py"]), None, ["permission-sandbox-credential"]),
             (_forge_with(threads=[_thread()]), None, ["unresolved-review-finding"]),
             (_forge_with(threads=[_thread(resolved=True, by="a-maintainer")]), None, []),
             (_forge_with(threads=[_thread(author=BOT_LOGIN)]), None, []),
             (_forge_with(threads=[_thread(author="acme-merger")]), None, []),
             (
-                _forge_with(reviews=[{"user": {"login": "a-reviewer"}, "state": "CHANGES_REQUESTED", "body": "", "html_url": f"{PR_URL}#r1"}]),
-                None, ["unresolved-review-finding"],
+                _forge_with(
+                    reviews=[
+                        {
+                            "user": {"login": "a-reviewer"},
+                            "state": "CHANGES_REQUESTED",
+                            "body": "",
+                            "html_url": f"{PR_URL}#r1",
+                        }
+                    ]
+                ),
+                None,
+                ["unresolved-review-finding"],
             ),
             (
-                _forge_with(reviews=[
-                    {"user": {"login": "a-reviewer"}, "state": "CHANGES_REQUESTED", "body": "", "html_url": f"{PR_URL}#r1"},
-                    {"user": {"login": "a-reviewer"}, "state": "APPROVED", "body": "", "html_url": f"{PR_URL}#r2"},
-                ]),
-                None, [],
+                _forge_with(
+                    reviews=[
+                        {
+                            "user": {"login": "a-reviewer"},
+                            "state": "CHANGES_REQUESTED",
+                            "body": "",
+                            "html_url": f"{PR_URL}#r1",
+                        },
+                        {"user": {"login": "a-reviewer"}, "state": "APPROVED", "body": "", "html_url": f"{PR_URL}#r2"},
+                    ]
+                ),
+                None,
+                [],
             ),
             (
                 _forge_with(runs=[_run(5, 2)], attempts={5: ["failure", "success"]}),
-                None, ["green-only-on-rerun"],
+                None,
+                ["green-only-on-rerun"],
             ),
             (_forge_with(runs=[_run(5, 1)], attempts={5: ["success"]}), None, []),
             (
                 _forge_with(runs=[_run(5, 3)], attempts={5: ["success", "failure", "success"]}),
-                None, ["green-only-on-rerun"],
+                None,
+                ["green-only-on-rerun"],
             ),
             (_forge_with(runs=[_run(5, 2)], attempts={5: ["success", "success"]}), None, []),
-            (_forge_with(check_runs=[_check_run(1, "failure"), _check_run(2, "success")]), None, ["green-only-on-rerun"]),
+            (
+                _forge_with(check_runs=[_check_run(1, "failure"), _check_run(2, "success")]),
+                None,
+                ["green-only-on-rerun"],
+            ),
             (_forge_with(check_runs=[_check_run(1, "success"), _check_run(2, "success")]), None, []),
             (
-                _forge_with(check_runs=[_check_run(1, "failure", app="github-actions"), _check_run(2, "success", app="github-actions")]),
-                None, [],
+                _forge_with(
+                    check_runs=[
+                        _check_run(1, "failure", app="github-actions"),
+                        _check_run(2, "success", app="github-actions"),
+                    ]
+                ),
+                None,
+                [],
             ),
             (
                 _forge_with(check_runs=[_check_run(1, "failure", name="lint"), _check_run(2, "success", name="build")]),
-                None, [],
+                None,
+                [],
             ),
         ],
         ids=[
-            "file-outside-every-files-path", "repository-no-files-line-names", "files-line-names-no-path",
-            "workflow-file", "deploy-config", "claude-settings", "credential-handling-path",
-            "unresolved-thread-of-a-reviewer", "thread-resolved-by-a-maintainer", "thread-answered-by-the-bot",
-            "thread-answered-by-the-merge-identity", "standing-changes-requested", "changes-requested-then-approved",
-            "attempt-1-failed-attempt-2-passed", "first-attempt-pass", "middle-attempt-failed-last-passed",
-            "every-attempt-passed", "non-actions-check-failed-then-passed", "non-actions-check-passed-twice",
-            "actions-check-run-judged-by-attempts-only", "failure-and-success-of-different-checks",
+            "file-outside-every-files-path",
+            "repository-no-files-line-names",
+            "files-line-names-no-path",
+            "workflow-file",
+            "deploy-config",
+            "claude-settings",
+            "credential-handling-path",
+            "unresolved-thread-of-a-reviewer",
+            "thread-resolved-by-a-maintainer",
+            "thread-answered-by-the-bot",
+            "thread-answered-by-the-merge-identity",
+            "standing-changes-requested",
+            "changes-requested-then-approved",
+            "attempt-1-failed-attempt-2-passed",
+            "first-attempt-pass",
+            "middle-attempt-failed-last-passed",
+            "every-attempt-passed",
+            "non-actions-check-failed-then-passed",
+            "non-actions-check-passed-twice",
+            "actions-check-run-judged-by-attempts-only",
+            "failure-and-success-of-different-checks",
         ],
     )
     def test_each_code_is_driven_by_its_own_input(self, forge, plan, expected):
@@ -4228,8 +4281,11 @@ class TestMergeCheck:
         forge = _forge_with(
             files=["src/app.py", "scripts/x.py", ".github/workflows/ci.yml", ".claude/settings.json"],
             threads=[_thread(n=3)],
-            reviews=[{"user": {"login": "a-reviewer"}, "state": "CHANGES_REQUESTED", "body": "", "html_url": f"{PR_URL}#r1"}],
-            runs=[_run(5, 2)], attempts={5: ["failure", "success"]},
+            reviews=[
+                {"user": {"login": "a-reviewer"}, "state": "CHANGES_REQUESTED", "body": "", "html_url": f"{PR_URL}#r1"}
+            ],
+            runs=[_run(5, 2)],
+            attempts={5: ["failure", "success"]},
             check_runs=[_check_run(8, "failure"), _check_run(9, "success")],
         )
         plan = _plan(COVERING, records=[("task/slice", _runblock(False))])
@@ -4259,7 +4315,11 @@ class TestMergeCheck:
 
 
 class TestRepositoryNamedInApiPath:
-    @pytest.mark.parametrize("repo", ["./widgets", "../widgets", "acme/.", "acme/..", "../.."], ids=["dot-owner", "dotdot-owner", "dot-name", "dotdot-name", "both"])
+    @pytest.mark.parametrize(
+        "repo",
+        ["./widgets", "../widgets", "acme/.", "acme/..", "../.."],
+        ids=["dot-owner", "dotdot-owner", "dot-name", "dotdot-name", "both"],
+    )
     def test_a_dot_segment_repository_is_refused_before_any_gh_call(self, repo: str) -> None:
         from trailhead.vcs.github import pull_request_mergeability
 

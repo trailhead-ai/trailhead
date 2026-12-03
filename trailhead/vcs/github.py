@@ -1370,7 +1370,12 @@ def _do_merge(
 
 
 def _merge_argv(
-    pr_number: str, merge_method: str, expected_head: str | None, *, author_email: str | None = None, repo: str | None = None
+    pr_number: str,
+    merge_method: str,
+    expected_head: str | None,
+    *,
+    author_email: str | None = None,
+    repo: str | None = None,
 ) -> list[str]:
     argv = ["gh", "pr", "merge", pr_number]
     if repo is not None:
@@ -1430,14 +1435,18 @@ def _full_name(repo: object) -> str | None:
 
 
 def pull_request_mergeability(repo: str, pr: int, runner: rp.Runner) -> dict:
-    """{state, draft, mergeable, mergeable_state, branch, head_repo, base_repo} of repo#pr as the forge reports it now."""
+    """{state, draft, mergeable, mergeable_state, branch, head_repo, base_repo} of repo#pr, as the forge reports it."""
     base = _checked_pull_request(repo, pr)
     view = _gh_api(f"{base}/pulls/{pr}", None, runner)
     try:
         return {
-            "state": view["state"], "draft": view["draft"], "mergeable": view["mergeable"],
-            "mergeable_state": view["mergeable_state"], "branch": view["head"]["ref"],
-            "head_repo": _full_name(view["head"].get("repo")), "base_repo": _full_name(view["base"].get("repo")),
+            "state": view["state"],
+            "draft": view["draft"],
+            "mergeable": view["mergeable"],
+            "mergeable_state": view["mergeable_state"],
+            "branch": view["head"]["ref"],
+            "head_repo": _full_name(view["head"].get("repo")),
+            "base_repo": _full_name(view["base"].get("repo")),
         }
     except (KeyError, TypeError) as exc:
         raise ForgeReadError("gh-failed", f"{base}/pulls/{pr} did not report its mergeability") from exc
@@ -1552,9 +1561,7 @@ def _restore_squashing_hint(reasons: list[str]) -> str | None:
     """
     if not reasons:
         return None
-    if any(
-        reason.split(":", 1)[0] in _FAULT_RESOLUTION_PREFIXES for reason in reasons
-    ):
+    if any(reason.split(":", 1)[0] in _FAULT_RESOLUTION_PREFIXES for reason in reasons):
         return None
     return (
         "portage merge: automatic selection chose the strategy for this run "
@@ -1622,8 +1629,7 @@ def _merge_prs(
         for entry in merge_order:
             if entry not in member_names:
                 raise MergeConfigError(
-                    f"merge_prs: merge_order entry '{entry}' not in manifest members "
-                    f"(known: {sorted(member_names)})"
+                    f"merge_prs: merge_order entry '{entry}' not in manifest members (known: {sorted(member_names)})"
                 )
 
     if merge_method_notice is not None:
@@ -1705,9 +1711,7 @@ def _merge_prs(
             break
 
         if merge_method == AUTOMATIC_MERGE_METHOD:
-            permitted = get_permitted_merge_strategies(
-                pair.repo_path, pair.pr_number, runner, cache=query_cache
-            )
+            permitted = get_permitted_merge_strategies(pair.repo_path, pair.pr_number, runner, cache=query_cache)
         else:
             permitted = frozenset()
 
@@ -1719,22 +1723,17 @@ def _merge_prs(
         # indistinguishable from a genuine provider failure.
         series: list[tuple[str, int]] | str | None = None
         if _series_decides(merge_method, permitted):
-            series = get_commit_series(
-                pair.repo_path, pair.pr_number, runner, cache=query_cache
-            )
+            series = get_commit_series(pair.repo_path, pair.pr_number, runner, cache=query_cache)
 
         strategy, reason = resolve_merge_strategy(merge_method, permitted, series=series)
         resolution_reasons.append(reason)
 
         print(
-            f"portage merge: PR #{pair.pr_number} ({pair.member_name}): "
-            f"strategy '{strategy}' — {reason}",
+            f"portage merge: PR #{pair.pr_number} ({pair.member_name}): strategy '{strategy}' — {reason}",
             file=sys.stderr,
         )
 
-        ok, err = _do_merge(
-            pair.repo_path, pair.pr_number, author_email, strategy, runner, pair.expected_head
-        )
+        ok, err = _do_merge(pair.repo_path, pair.pr_number, author_email, strategy, runner, pair.expected_head)
         if not ok:
             described = describe_merge_refusal(strategy, err)
             failed[key] = described
@@ -1790,9 +1789,7 @@ def _latest_decisive_reviews(reviews: list[dict[str, Any]]) -> list[dict[str, An
     return list(latest.values())
 
 
-def _head_commit(
-    owner_repo: str, repo_path: str, pr_number: str, *, runner: rp.Runner
-) -> tuple[str, str]:
+def _head_commit(owner_repo: str, repo_path: str, pr_number: str, *, runner: rp.Runner) -> tuple[str, str]:
     """Return the PR's ``(head_sha, head_committed_at)``.
 
     Both halves are what pins an approval to a commit. The SHA comes from the
@@ -1822,9 +1819,7 @@ def _head_commit(
         runner=runner,
     )
     if not isinstance(commits, list):
-        raise RuntimeError(
-            f"approval: could not fetch the commits of PR #{pr_number} in {repo_path}"
-        )
+        raise RuntimeError(f"approval: could not fetch the commits of PR #{pr_number} in {repo_path}")
 
     for commit in commits:
         if (commit or {}).get("sha") == head_sha:
@@ -1871,9 +1866,7 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
     if not owner_repo:
         raise RuntimeError(f"approval: could not resolve owner/repo for {repo_path}")
 
-    head_sha, head_committed_at = _head_commit(
-        owner_repo, repo_path, pr_number, runner=runner
-    )
+    head_sha, head_committed_at = _head_commit(owner_repo, repo_path, pr_number, runner=runner)
 
     reviews = _gh(
         ["api", f"repos/{owner_repo}/pulls/{pr_number}/reviews", "--paginate"],
@@ -1895,13 +1888,21 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
         signal_sha = review.get("commit_id")
         if signal_sha == head_sha:
             return {
-                "approved": True, "stale": False, "source": "review",
-                "actor": user.get("login"), "head_sha": head_sha, "signal_sha": signal_sha,
+                "approved": True,
+                "stale": False,
+                "source": "review",
+                "actor": user.get("login"),
+                "head_sha": head_sha,
+                "signal_sha": signal_sha,
             }
         if stale is None:
             stale = {
-                "approved": False, "stale": True, "source": "review",
-                "actor": user.get("login"), "head_sha": head_sha, "signal_sha": signal_sha,
+                "approved": False,
+                "stale": True,
+                "source": "review",
+                "actor": user.get("login"),
+                "head_sha": head_sha,
+                "signal_sha": signal_sha,
             }
 
     timeline = _gh(
@@ -1915,8 +1916,7 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
     label_events = [
         e
         for e in timeline
-        if e.get("event") in ("labeled", "unlabeled")
-        and (e.get("label") or {}).get("name") == HUMAN_APPROVED_LABEL
+        if e.get("event") in ("labeled", "unlabeled") and (e.get("label") or {}).get("name") == HUMAN_APPROVED_LABEL
     ]
     label_events.sort(key=lambda e: e.get("created_at") or "")
 
@@ -1931,9 +1931,13 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
                 # arithmetic, and no dependency on a clock this process reads.
                 fresh = bool(labeled_at) and labeled_at >= head_committed_at
                 result = {
-                    "approved": fresh, "stale": not fresh, "source": "label",
-                    "actor": actor.get("login"), "head_sha": head_sha,
-                    "signal_at": labeled_at, "head_committed_at": head_committed_at,
+                    "approved": fresh,
+                    "stale": not fresh,
+                    "source": "label",
+                    "actor": actor.get("login"),
+                    "head_sha": head_sha,
+                    "signal_at": labeled_at,
+                    "head_committed_at": head_committed_at,
                 }
                 if fresh:
                     return result
@@ -1943,7 +1947,10 @@ def _check_approval(repo_path: str, pr_number: str, *, runner: rp.Runner) -> dic
         return stale
 
     return {
-        "approved": False, "stale": False, "source": None, "actor": None,
+        "approved": False,
+        "stale": False,
+        "source": None,
+        "actor": None,
         "head_sha": head_sha,
     }
 
@@ -2223,8 +2230,15 @@ def _identity_refusal(repo: str, repo_path: str | None, runner: rp.Runner) -> tu
     try:
         probe = rp.run(
             [
-                "gh", "api", "--method", "POST", f"repos/{repo}/statuses/{_STATUS_PROBE_SHA}",
-                "-f", "state=success", "-f", "context=trailhead-merge-identity-probe",
+                "gh",
+                "api",
+                "--method",
+                "POST",
+                f"repos/{repo}/statuses/{_STATUS_PROBE_SHA}",
+                "-f",
+                "state=success",
+                "-f",
+                "context=trailhead-merge-identity-probe",
             ],
             cwd=repo_path,
             runner=runner,
@@ -2237,6 +2251,7 @@ def _identity_refusal(repo: str, repo_path: str | None, runner: rp.Runner) -> tu
     if ("HTTP 403" in answer and "not accessible by" in answer) or "HTTP 404" in answer:
         return None
     return repo, "could not tell its status rights: the forge's answer to a status write was unexpected"
+
 
 _CODEOWNERS_LOCATIONS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 
@@ -2307,7 +2322,11 @@ def _gh_api_counted(path: str, key: str, runner: rp.Runner) -> list[dict]:
     page = 1
     while True:
         body = _gh_api(f"{path}{sep}per_page={_PR_PAGE_SIZE}&page={page}", None, runner)
-        if not isinstance(body, dict) or not isinstance(body.get(key), list) or not isinstance(body.get("total_count"), int):
+        if (
+            not isinstance(body, dict)
+            or not isinstance(body.get(key), list)
+            or not isinstance(body.get("total_count"), int)
+        ):
             raise ForgeReadError("gh-failed", f"gh api {path} did not answer a counted list of {key}")
         batch = body[key]
         items.extend(i for i in batch if isinstance(i, dict))
@@ -2362,8 +2381,17 @@ def pull_request_review_threads(repo: str, pr: int, runner: rp.Runner) -> list[d
     cursor: str | None = None
     while True:
         argv = [
-            "gh", "api", "graphql", "-f", f"query={_REVIEW_THREADS_QUERY}", "-f", f"owner={owner}",
-            "-f", f"name={name}", "-F", f"number={pr}",
+            "gh",
+            "api",
+            "graphql",
+            "-f",
+            f"query={_REVIEW_THREADS_QUERY}",
+            "-f",
+            f"owner={owner}",
+            "-f",
+            f"name={name}",
+            "-F",
+            f"number={pr}",
         ]
         if cursor is not None:
             argv += ["-f", f"cursor={cursor}"]
@@ -2380,12 +2408,14 @@ def pull_request_review_threads(repo: str, pr: int, runner: rp.Runner) -> list[d
             nodes, info, total = connection["nodes"], connection["pageInfo"], connection["totalCount"]
             for node in nodes:
                 last = (node["comments"]["nodes"] or [None])[-1]
-                threads.append({
-                    "resolved": bool(node["isResolved"]),
-                    "resolved_by": (node["resolvedBy"] or {}).get("login"),
-                    "last_author": ((last or {}).get("author") or {}).get("login"),
-                    "url": (last or {}).get("url"),
-                })
+                threads.append(
+                    {
+                        "resolved": bool(node["isResolved"]),
+                        "resolved_by": (node["resolvedBy"] or {}).get("login"),
+                        "last_author": ((last or {}).get("author") or {}).get("login"),
+                        "url": (last or {}).get("url"),
+                    }
+                )
             more, cursor = bool(info["hasNextPage"]), info["endCursor"]
         except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
             raise ForgeReadError("gh-failed", "the review thread read answered something unreadable") from exc
@@ -2466,9 +2496,7 @@ def _owns_sensitive_paths(codeowners_text: str, location: str) -> bool:
     return all(_codeowners_owner_of(rules, p) for p in (*_CI_CONFIG_PROBES, location))
 
 
-def _codeowners_text(
-    owner_repo: str, branch: str, repo_path: str, runner: rp.Runner
-) -> tuple[str, str] | None:
+def _codeowners_text(owner_repo: str, branch: str, repo_path: str, runner: rp.Runner) -> tuple[str, str] | None:
     for location in _CODEOWNERS_LOCATIONS:
         found = _gh_api(
             f"repos/{owner_repo}/contents/{location}?ref={quote(branch, safe='')}",
@@ -2501,17 +2529,14 @@ def forge_rules(repo_path: str, *, runner: rp.Runner) -> dict[str, Any]:
     items = _gh_api_list(f"repos/{owner_repo}/rules/branches/{quote(branch, safe='')}", repo_path, runner)
     rulesets = _gh_api_list(f"repos/{owner_repo}/rulesets?includes_parents=true", repo_path, runner)
     active = {
-        r.get("id"): r
-        for r in rulesets
-        if r.get("enforcement") == "active" and r.get("target", "branch") == "branch"
+        r.get("id"): r for r in rulesets if r.get("enforcement") == "active" and r.get("target", "branch") == "branch"
     }
     live = [i for i in items if i.get("ruleset_id") is None or i.get("ruleset_id") in active]
     pull_requests = [i for i in live if i.get("type") == "pull_request"]
     checks = [
         i
         for i in live
-        if i.get("type") == "required_status_checks"
-        and (i.get("parameters") or {}).get("required_status_checks")
+        if i.get("type") == "required_status_checks" and (i.get("parameters") or {}).get("required_status_checks")
     ]
     reasons: list[str] = []
     if not pull_requests:

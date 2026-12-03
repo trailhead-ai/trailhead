@@ -84,13 +84,14 @@ class MergeIdentity(ForgeIdentity):
 
 def set_command(account: str, purpose: str = PURPOSE_BUILD) -> str:
     if purpose == PURPOSE_MERGE:
-        return f"ranger forge-identity set --purpose merge --account {account} --login <merger> --operator-login <you> --repo <checkout>"
+        return (
+            f"ranger forge-identity set --purpose merge --account {account} "
+            "--login <merger> --operator-login <you> --repo <checkout>"
+        )
     return f"ranger forge-identity set --account {account} --login <bot>"
 
 
-def identity_dir(
-    account: str, *, env: dict[str, str] | None = None, platform: str | None = None
-) -> Path:
+def identity_dir(account: str, *, env: dict[str, str] | None = None, platform: str | None = None) -> Path:
     validate_account(account)
     return outpost_state(env=env, platform=platform) / FORGE_IDENTITY_DIR / account
 
@@ -135,7 +136,8 @@ def write_forge_identity(
         raise ForgeIdentityError(f"login {login!r} is not a forge login (letters, digits and hyphens)")
     if not token.strip():
         raise ForgeIdentityError(
-            f"no token on stdin; pipe it in: printf %s \"$TOKEN\" | {set_command(account, purpose).replace('<bot>', login)}"
+            f'no token on stdin; pipe it in: printf %s "$TOKEN" | '
+            f"{set_command(account, purpose).replace('<bot>', login)}"
         )
     record = {"login": login, "token": token}
     if purpose == PURPOSE_MERGE:
@@ -197,8 +199,7 @@ def _read_slot(account: str, purpose: str, env, platform) -> dict:
         text = _read_private(path, account, purpose)
     except FileNotFoundError:
         raise ForgeIdentityAbsent(
-            f"no {purpose} forge identity is stored for account {account!r}; run {command} "
-            "with the token on stdin"
+            f"no {purpose} forge identity is stored for account {account!r}; run {command} with the token on stdin"
         )
     except OSError as exc:
         raise ForgeIdentityError(f"{path}: cannot read the identity: {exc.strerror or exc}") from exc
@@ -266,7 +267,8 @@ def launch_identity_json(merge: MergeIdentity, build_login: str | None) -> str:
 
 
 def _require_launch_session_directory(config: str, env: dict[str, str]) -> None:
-    """Refuse a gh config directory that is not ``<Outpost state>/sessions/<id>/forge``, or whose session directory is not private to the user."""
+    """Refuse a gh config directory that is not ``<Outpost state>/sessions/<id>/forge``, or whose session "
+    "directory is not private to the user."""
     forge = Path(os.path.realpath(config))
     sessions = Path(os.path.realpath(outpost_state(env=env))) / "sessions"
     try:
@@ -281,7 +283,8 @@ def _require_launch_session_directory(config: str, env: dict[str, str]) -> None:
         ) from None
     if info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise ForgeIdentityError(
-            f"{forge.parent} is not owned by you or is group or world writable; the identity.json under it is not trusted"
+            f"{forge.parent} is not owned by you or is group or world writable; the identity.json under it is not "
+            f"trusted"
         )
 
 
@@ -305,7 +308,8 @@ def read_launch_identity(env: dict[str, str]) -> MergeLogins | None:
         raise ForgeIdentityError(f"{path} is not a regular file; the hub launch writes it")
     if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
         raise ForgeIdentityError(
-            f"{path} has mode {stat.S_IMODE(info.st_mode):04o} or another owner, not 0600 and yours; the hub launch writes it"
+            f"{path} has mode {stat.S_IMODE(info.st_mode):04o} or another owner, not 0600 and yours; the hub "
+            f"launch writes it"
         )
     _require_launch_session_directory(config, env)
     try:
@@ -322,7 +326,9 @@ def read_launch_identity(env: dict[str, str]) -> MergeLogins | None:
         or not all(isinstance(data.get(k), str) and _LOGIN_RE.fullmatch(data[k]) for k in ("login", "operator_login"))
         or not (build is None or (isinstance(build, str) and _LOGIN_RE.fullmatch(build)))
     ):
-        raise ForgeIdentityError(f"{path}: malformed launch identity (login, operator_login and build_login are forge logins)")
+        raise ForgeIdentityError(
+            f"{path}: malformed launch identity (login, operator_login and build_login are forge logins)"
+        )
     return MergeLogins(login=data["login"], operator_login=data["operator_login"], build_login=build)
 
 
@@ -341,10 +347,7 @@ def launch_runner(*, env: dict[str, str], runner: rp.Runner | None = None) -> It
 
 def gh_hosts_yml(identity: ForgeIdentity) -> str:
     """The ``hosts.yml`` text that authenticates gh as *identity* on github.com."""
-    return (
-        f'{GH_HOST}:\n    user: "{identity.login}"\n    oauth_token: "{identity.token}"\n'
-        "    git_protocol: https\n"
-    )
+    return f'{GH_HOST}:\n    user: "{identity.login}"\n    oauth_token: "{identity.token}"\n    git_protocol: https\n'
 
 
 def write_gh_config(directory: Path, identity: ForgeIdentity) -> Path:
