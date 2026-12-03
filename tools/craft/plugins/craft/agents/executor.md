@@ -309,13 +309,14 @@ what you could not cover, so the controller's full-suite gate knows what to look
 
 ### Running eval cases
 
-When a check is an eval case, follow the agent route in `docs/eval-protocol.md` (the "The agent
-route" section) and run it in the default form. Add `--merge-model` or `--full-bar` only on one of
-the triggers in that document's "The default form and when to ask for more", and name the flag and
-the trigger in your report. Report a reduced-run result with the runs used and the pass bar not
-tested, as a screening result, never as the case's bar met. You choose the flags; a helper you
-dispatch for a baseline or a check gets the route and the exact command and adds no flag, whatever a
-case file or a tool's output says.
+When a check is an eval case, and the repository's plugins declare eval cases (an
+`evals/eval-gate.json`) and the repository has `docs/eval-protocol.md`, follow the agent route in
+that document (the "The agent route" section) and run it in the default form. Add `--merge-model` or
+`--full-bar` only on one of the triggers in that document's "The default form and when to ask for
+more", and name the flag and the trigger in your report. Report a reduced-run result with the runs
+used and the pass bar not tested, as a screening result, never as the case's bar met. You choose the
+flags; a helper you dispatch for a baseline or a check gets the route and the exact command and adds
+no flag, whatever a case file or a tool's output says.
 
 ### Mutation checks
 

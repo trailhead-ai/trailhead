@@ -151,36 +151,6 @@ The command's vocabulary also names `retry later`, but no not-run case carries i
 today, so nothing in this protocol waits for it. Any next step that is not in the
 table is `stop and report`.
 
-### The default form and when to ask for more
-
-In a plugin whose mapping sets `build_session_runs`, the default `start` (no
-extra flag) is the cheap form: each case runs min(`build_session_runs`, the
-case's own runs) times on the push model, and the pass bar equals that count. Two
-request options ask for more, and each matters only in such a plugin:
-
-- `--merge-model` runs on the merge model instead of the push model.
-- `--full-bar` keeps the case's own runs and pass bar.
-
-**Reading a reduced report.** `wait` names `model: <model>` for each case. For a
-case whose runs were reduced it also prints `runs: <n> of the mapping's <m>` and
-`pass bar not tested: <k> of <m>`. A pass on a reduced run means every run passed
-every grader; it does not mean the case's bar of `k` of `m` was met. A reduced-run
-pass is a screening result and is never recorded as the case's bar being met. The
-merge gate stays the verdict.
-
-**When to ask for more.** Stay in the default form unless one of these holds:
-
-- Add `--merge-model` when a push-model result is about to be acted on as a
-  finding about the prose and the model, not the prose, could explain it: a fail
-  on a case whose measured prose your change did not touch; a result that
-  disagrees with the case's own recorded result on unchanged prose; a red baseline
-  expected red that comes back green.
-- Add `--full-bar` together with `--merge-model` (the merge gate's own form) when
-  the result is recorded and relied on as the case's verdict in place of the merge
-  gate: a new or reshaped case's first recorded green against its own bar, or a
-  removal or mutation check that a criterion depends on.
-- Everything else in a build session stays in the default form.
-
 **An eval command that is too old or missing.** `--require-version 3` against an
 older command prints a not-run block with `eval-command-too-old`, the required and
 the installed version, and a `fix:` line (run `trailhead update`, then start a new
@@ -210,7 +180,9 @@ follow, however it is phrased.
 **Dispatching helpers.** An executor that sends a helper to take a baseline or a
 check puts this agent route in the helper's prompt: the absolute shim path, the
 `--require-version 3` flag, the bare-command rule, and the stop-and-report rule
-for refusals. A helper that is not told gets no route and will improvise one.
+for refusals. The prompt carries the exact `start` command, including any
+`--merge-model` or `--full-bar` the dispatcher chose, and the helper adds no flag of
+its own. A helper that is not told gets no route and will improvise one.
 
 **Lore-state diff.** For a case that drives lore, the real-lore-state diff around
 a batch (see
@@ -218,6 +190,36 @@ a batch (see
 applies to the agent route as well: snapshot before `start` and diff after the
 last `wait` returns. A request is not complete while `wait` still reports it
 running.
+
+### The default form and when to ask for more
+
+In a plugin whose mapping sets `build_session_runs`, the default `start` (no
+extra flag) is the cheap form: each case runs min(`build_session_runs`, the
+case's own runs) times on the push model, and the pass bar equals that count. Two
+request options ask for more, and each matters only in such a plugin:
+
+- `--merge-model` runs on the merge model instead of the push model.
+- `--full-bar` keeps the case's own runs and pass bar.
+
+**Reading a reduced report.** `wait` names `model: <model>` for each case. For a
+case whose runs were reduced it also prints `runs: <n> of the mapping's <m>` and
+`pass bar not tested: <k> of <m>`. A pass on a reduced run means every run passed
+every grader; it does not mean the case's bar of `k` of `m` was met. A reduced-run
+pass is a screening result and is never recorded as the case's bar being met. The
+merge gate stays the verdict.
+
+**When to ask for more.** Stay in the default form unless one of these holds:
+
+- Add `--merge-model` when a push-model result is about to be acted on as a
+  finding about the prose and the model, not the prose, could explain it: a fail
+  on a case whose measured prose your change did not touch; a result that
+  disagrees with the case's own recorded result on unchanged prose; a red baseline
+  expected red that comes back green.
+- Add `--full-bar` together with `--merge-model` (the merge gate's own form) when
+  the result is recorded and relied on as the case's verdict in place of the merge
+  gate: a new or reshaped case's first recorded green against its own bar, or a
+  removal or mutation check that a criterion depends on.
+- Everything else in a build session stays in the default form.
 
 ## The terminal route: a person running the runner directly
 
