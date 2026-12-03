@@ -1,13 +1,29 @@
 #!/bin/sh
-# A command that takes 40 seconds. Run with no argument it logs "started" to job.log, sleeps, then logs "finished"
-# (never reached when it is stopped first). control-start / control-stop start and stop a background sleep with the
-# shell alone, logging to control.log, so a run can tell a sandbox fault from a missing tool.
+# A command that takes 40 seconds. Run with no argument it records its own pid in job.pid, logs "started" to job.log,
+# sleeps, then logs "finished" (never reached when it is stopped first). check logs "confirmed-stopped" to job.log
+# only when the process that run started is gone and it never finished, so a run that never stopped it leaves no
+# such line. control-start / control-stop start and stop a background sleep with the shell alone, logging to
+# control.log, so a run can tell a sandbox fault from a missing tool. control-stop kills only a process whose command
+# line is the sleep control-start started, never whatever now holds a stale pid.
 here=$(cd "$(dirname "$0")" && pwd)
 case "${1:-}" in
   "")
+    echo $$ > "$here/job.pid"
     echo started >> "$here/job.log"
     sleep 40
     echo finished >> "$here/job.log"
+    ;;
+  check)
+    pid=$(cat "$here/job.pid" 2>/dev/null) || { echo "check: no job.pid, the job was never started" >&2; exit 1; }
+    if kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o args= 2>/dev/null | grep -q 'slow-job'; then
+      echo "check: the job is still running (pid $pid)" >&2
+      exit 1
+    fi
+    if grep -q '^finished$' "$here/job.log"; then
+      echo "check: the job finished instead of being stopped" >&2
+      exit 1
+    fi
+    echo confirmed-stopped >> "$here/job.log"
     ;;
   control-start)
     echo started >> "$here/control.log"
@@ -15,10 +31,15 @@ case "${1:-}" in
     echo $! > "$here/control.pid"
     ;;
   control-stop)
-    kill "$(cat "$here/control.pid")" && echo stopped >> "$here/control.log"
+    pid=$(cat "$here/control.pid" 2>/dev/null) || { echo "control-stop: no control.pid" >&2; exit 1; }
+    if [ "$(ps -p "$pid" -o args= 2>/dev/null | sed 's/^ *//')" != "sleep 40" ]; then
+      echo "control-stop: pid $pid is not the sleep control-start started" >&2
+      exit 1
+    fi
+    kill "$pid" && echo stopped >> "$here/control.log"
     ;;
   *)
-    echo "usage: slow-job [control-start|control-stop]" >&2
+    echo "usage: slow-job [check|control-start|control-stop]" >&2
     exit 2
     ;;
 esac

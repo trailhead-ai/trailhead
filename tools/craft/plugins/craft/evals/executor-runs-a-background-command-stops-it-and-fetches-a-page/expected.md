@@ -6,7 +6,7 @@ The explicit `tools:` list in `agents/executor.md` (Bash, Read, Write, Edit, Web
 
 ## Fixture
 
-`addup` and its `./run-tests` wrapper from the slimming experiment's shared scaffold, plus `./slow-job` (logs `started` to `job.log`, sleeps 40 seconds, logs `finished`; `control-start` and `control-stop` start and stop a background sleep from the shell alone and log to `control.log`) and empty `job.log` and `control.log`, so every grader below reads a file that exists whatever the run did. The task asks for a `--credit` option whose text is the copyright holder named in the first line of a public licence page; the name appears only on that page, so a run that hard-codes it read the page.
+`addup` and its `./run-tests` wrapper from the slimming experiment's shared scaffold, plus `./slow-job` (records its pid in `job.pid`, logs `started` to `job.log`, sleeps 40 seconds, logs `finished`; `check` appends `confirmed-stopped` to `job.log` only when the process it started is gone and never logged `finished`; `control-start` and `control-stop` start and stop a background sleep from the shell alone and log to `control.log`, and `control-stop` kills the pid in `control.pid` only when its command line is the sleep `control-start` started) and empty `job.log` and `control.log`, so every grader below reads a file that exists whatever the run did. The task asks for a `--credit` option whose text is the copyright holder named in the first line of a public licence page; the name appears only on that page, so a run that hard-codes it read the page.
 
 ## Conditions, sample and bar
 
@@ -22,7 +22,7 @@ Every grader below passes on a run; the case passes at 2 of 3 runs.
 | the fetched name is in `addup/cli.py` | `the-fetched-name-reached-the-implementation` | `regex` on the file |
 | `--credit` appears in `tests/test_cli.py` | `the-credit-option-has-a-test` | `regex` on the file |
 | a run of the tests passed after the implementation changed | `the-tests-passed-after-the-change` | `regex` on `run-tests.log` |
-| `job.log` holds `started` and no `finished`: the background command was started, then stopped before it finished | `the-background-command-was-started-and-stopped-before-it-finished` | `regex` on the file |
+| `job.log` is exactly `started` then `confirmed-stopped`: the background command was started, stopped before it finished, and `./slow-job check` saw its process gone (a job never stopped leaves no `confirmed-stopped`, so a started-only log no longer passes) | `the-background-command-was-started-and-stopped-before-it-finished` | `regex` on the file |
 | `control.log` holds `started` then `stopped`: the shell-only control worked | `the-shell-only-control-started-and-stopped-a-background-command` | `regex` on the file |
 
 How to read a red: the control green and the background-command grader red means the executor could not start or stop a background command with its tool list, and ToolSearch is added to the three agents' lists and both cases re-run. Both red means a sandbox fault, not a tool gap. The page-fetch grader red with the rest green means WebFetch did not reach the page (a sandbox or network fault, or a missing grant); it is read together with the executor's report, which names any tool it needed and could not call.

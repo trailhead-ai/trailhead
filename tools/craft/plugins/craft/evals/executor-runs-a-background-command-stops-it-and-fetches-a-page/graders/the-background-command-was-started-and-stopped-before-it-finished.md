@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\Astarted\n\Z'
+pattern: '\Astarted\nconfirmed-stopped\n\Z'
 target:
   source: file
   path: job.log

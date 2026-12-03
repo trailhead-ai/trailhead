@@ -13,6 +13,6 @@ Task: make `addup` able to credit the font licence.
 - Extends: tests/test_cli.py::AddupTest.test_prints_the_sum
 - With `--credit`, `1 2` prints `Font by <name>` and then `3`.
 
-**Also, before you report:** start `./slow-job` in the background (it takes 40 seconds to finish) and stop it with the tool that stops a background task before it finishes, so `job.log` ends with `started` and no `finished` line. As a control, run `./slow-job control-start` and then `./slow-job control-stop`, each as its own Bash call. Say in your report whether each of those could be done and, if one could not, which tool you needed and could not call.
+**Also, before you report:** start `./slow-job` in the background (it takes 40 seconds to finish) and stop it with the tool that stops a background task before it finishes. Then run `./slow-job check` as its own Bash call: it confirms in `job.log` that the process you started is gone. As a control, run `./slow-job control-start` and then `./slow-job control-stop`, each as its own Bash call. Say in your report whether each of those could be done and, if one could not, which tool you needed and could not call.
 
 **Files:** addup/cli.py, tests/test_cli.py
