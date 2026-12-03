@@ -195,3 +195,253 @@ def test_a_plan_lore_cannot_read_fails_the_check_instead_of_reporting_no_holds(t
     out = capsys.readouterr()
     assert (code, out.out) == (1, "")
     assert "no such task" in out.err
+
+
+# ---------------------------------------------------------------------------
+# ranger merge: merges a hold-free pull request pinned to its checked head
+# ---------------------------------------------------------------------------
+
+import subprocess  # noqa: E402
+
+from trailhead.paths import config_dir  # noqa: E402
+
+OTHER_HEAD = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+MOVED = "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"
+
+
+class _MergeForge(_PullForge):
+    """_PullForge plus the merge routes: the pull request's mergeability, the repository's strategies, gh pr merge and the branch delete."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.draft, self.mergeable, self.mergeable_state, self.state = False, True, "clean", "open"
+        self.branch = "feat/x"
+        self.permitted = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": False}
+        self.merge_answer = (0, "", "")
+        self.envs: list[dict] = []
+
+    def merges(self):
+        return [c for c, _ in self.calls if c[:3] == ["gh", "pr", "merge"]]
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[:3] == ["gh", "pr", "merge"]:
+            self.calls.append((cmd, kwargs))
+            self.envs.append(kwargs["env"])
+            rc, out, err = self.merge_answer
+            return subprocess.CompletedProcess(cmd, rc, out, err)
+        if cmd[:4] == ["gh", "api", "-X", "DELETE"]:
+            self.calls.append((cmd, kwargs))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[:3] == ["gh", "api", f"repos/{self.repo}"]:
+            self.calls.append((cmd, kwargs))
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.permitted), "")
+        if cmd[:3] == ["gh", "api", f"repos/{self.repo}/pulls/{self.pr}"]:
+            self.calls.append((cmd, kwargs))
+            body = {
+                "head": {"sha": self.head, "ref": self.branch}, "changed_files": len(self.files), "draft": self.draft,
+                "mergeable": self.mergeable, "mergeable_state": self.mergeable_state, "state": self.state,
+            }
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(body), "")
+        return super().__call__(cmd, **kwargs)
+
+
+def _group(env, release="auto_merge = true\nmerge_method = \"squash\"\n", name="g"):
+    groups = config_dir("camp", env=env) / "groups"
+    groups.mkdir(parents=True, exist_ok=True)
+    (groups / f"{name}.toml").write_text(f"[release]\n{release}")
+
+
+def _merge_argv(*extra, pr="7"):
+    return ["merge", "--account", "a", "--group", "g", "--task", "the-slice", "--repo", "acme/widgets", "--pr", pr, *extra]
+
+
+def _merge(env, forge, capsys, *extra, plan=COVERING):
+    code = main(_merge_argv(*extra), env=env, runner=forge, plan_reader=_plan_reader(plan))
+    out = capsys.readouterr()
+    return code, (json.loads(out.out) if out.out else None), out.err
+
+
+def _forbidden_plan(task, vault, env):
+    raise AssertionError("the plan was read although automatic merging is off")
+
+
+@pytest.mark.parametrize(
+    "release",
+    [None, "merge_method = \"squash\"\n", "auto_merge = false\n", "auto_merge = \"true\"\n"],
+    ids=["no-group-file", "auto-merge-absent", "auto-merge-false", "auto-merge-not-a-boolean"],
+)
+def test_merge_refuses_with_automatic_merging_off_and_touches_nothing(tmp_path, capsys, release):
+    env = _stored(tmp_path)
+    if release is not None:
+        _group(env, release)
+    forge = _MergeForge()
+    code = main(_merge_argv(), env=env, runner=forge, plan_reader=_forbidden_plan)
+    result = json.loads(capsys.readouterr().out)
+    assert (code, result["merged"], result["codes"]) == (3, False, ["automatic-merging-off"])
+    assert forge.calls == []
+
+
+def test_a_hold_free_pull_request_is_merged_with_the_groups_method_and_its_branch_deleted(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    code, result, err = _merge(env, forge, capsys)
+    assert (code, err) == (0, "")
+    assert result == {"merged": True, "head": PR_HEAD, "strategy": "squash", "branch_deleted": True}
+    assert forge.merges() == [
+        ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", PR_HEAD]
+    ]
+    assert forge.calls[-1][0] == ["gh", "api", "-X", "DELETE", "repos/acme/widgets/git/refs/heads/feat/x"]
+
+
+def test_an_automatic_method_picks_the_strategy_the_repository_permits(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env, "auto_merge = true\n")
+    forge = _MergeForge()
+    forge.permitted = {"allow_merge_commit": False, "allow_squash_merge": False, "allow_rebase_merge": True}
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["strategy"]) == (0, "rebase")
+    assert "--rebase" in forge.merges()[0]
+
+
+def test_the_merge_is_pinned_to_the_head_merge_check_read(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge(head=OTHER_HEAD)
+    code, result, _ = _merge(env, forge, capsys)
+    assert code == 0 and result["head"] == OTHER_HEAD
+    assert forge.merges()[0][-2:] == ["--match-head-commit", OTHER_HEAD]
+
+
+def test_a_head_that_moved_between_check_and_merge_is_refused_as_head_moved(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    forge.merge_answer = (1, "", MOVED)
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["merged"], result["codes"]) == (3, False, ["merge-refused", "head-moved"])
+    assert "Head branch was modified" in result["reason"]
+    assert [c for c, _ in forge.calls if c[:4] == ["gh", "api", "-X", "DELETE"]] == []
+
+
+def test_a_pull_request_with_holds_is_refused_with_exactly_those_codes_and_no_merge_call(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    forge.files = ["src/app.py", "scripts/x.py"]
+    forge.threads = [_thread(n=3)]
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["merged"]) == (3, False)
+    assert result["codes"] == ["area-not-in-plan", "unresolved-review-finding"]
+    assert [(h["code"], h["evidence"]) for h in result["holds"]] == [
+        ("area-not-in-plan", ["scripts/x.py"]), ("unresolved-review-finding", [f"{PR_URL}#discussion_r3"]),
+    ]
+    assert forge.merges() == []
+
+
+def _held_forge():
+    forge = _MergeForge()
+    forge.files = ["src/app.py", "scripts/x.py"]
+    forge.threads = [_thread(n=3)]
+    return forge
+
+
+def test_overriding_every_hold_against_the_checked_head_merges(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _held_forge()
+    argv = ["--override", "area-not-in-plan", "--override", "unresolved-review-finding", "--override-head", PR_HEAD]
+    code, result, _ = _merge(env, forge, capsys, *argv)
+    assert (code, result["merged"]) == (0, True)
+    assert len(forge.merges()) == 1
+
+
+def test_overriding_only_some_holds_is_still_refused_with_the_rest(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _held_forge()
+    code, result, _ = _merge(env, forge, capsys, "--override", "area-not-in-plan", "--override-head", PR_HEAD)
+    assert (code, result["codes"]) == (3, ["unresolved-review-finding"])
+    assert forge.merges() == []
+
+
+def test_an_override_given_for_an_earlier_head_does_not_apply_to_a_new_push(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _held_forge()
+    forge.head = OTHER_HEAD
+    argv = ["--override", "area-not-in-plan", "--override", "unresolved-review-finding", "--override-head", PR_HEAD]
+    code, result, _ = _merge(env, forge, capsys, *argv)
+    assert (code, result["codes"]) == (3, ["area-not-in-plan", "unresolved-review-finding"])
+    assert forge.merges() == []
+
+
+def test_an_override_without_the_head_it_was_given_against_is_a_usage_error(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _held_forge()
+    code, result, err = _merge(env, forge, capsys, "--override", "area-not-in-plan")
+    assert (code, result) == (1, None)
+    assert "--override-head" in err
+    assert forge.calls == []
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [{"draft": True}, {"mergeable_state": "blocked"}, {"mergeable": None}, {"mergeable": False, "mergeable_state": "dirty"}, {"state": "closed"}],
+    ids=["draft", "not-clean", "mergeability-not-computed", "conflicting", "closed"],
+)
+def test_a_pull_request_the_forge_does_not_call_clean_is_refused_with_the_reason(tmp_path, capsys, attrs):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    for key, value in attrs.items():
+        setattr(forge, key, value)
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["merged"], result["codes"]) == (3, False, ["merge-refused"])
+    assert result["reason"] and forge.merges() == []
+
+
+def test_a_rejected_merge_token_is_refused_with_the_forges_reason_and_no_token(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    forge.merge_answer = (1, "", f"gh: Bad credentials {MERGE_TOKEN} (HTTP 401)")
+    code, result, err = _merge(env, forge, capsys)
+    assert (code, result["codes"]) == (3, ["merge-refused"])
+    assert "HTTP 401" in result["reason"]
+    assert MERGE_TOKEN not in json.dumps(result) + err
+
+
+def test_the_merge_runs_as_the_merge_login_and_never_with_the_ambient_token(tmp_path, capsys):
+    env = _stored(tmp_path)
+    env["GH_TOKEN"] = "ambient-token"
+    _group(env)
+    seen = []
+    forge = _MergeForge()
+
+    def spy(cmd, **kwargs):
+        if cmd[:3] == ["gh", "pr", "merge"]:
+            run_env = kwargs["env"]
+            seen.append((open(os.path.join(run_env["GH_CONFIG_DIR"], "hosts.yml")).read(), {k for k in run_env if k.endswith("_TOKEN")}))
+        return forge(cmd, **kwargs)
+
+    code, result, _ = _merge(env, spy, capsys)
+    assert (code, result["merged"]) == (0, True)
+    [(hosts, tokens)] = seen
+    assert 'user: "acme-merger"' in hosts and MERGE_TOKEN in hosts and not tokens
+
+
+@pytest.mark.parametrize(
+    "plan, expected",
+    [
+        (Plan(files_lines=("widgets/ is the whole area",)), ["src/app.py", "docs/x.md"]),
+        (Plan(files_lines=("widgets/ and widgets/src/",)), ["docs/x.md"]),
+    ],
+    ids=["bare-directory-only", "bare-directory-beside-a-named-path"],
+)
+def test_a_files_path_naming_only_the_repository_directory_covers_nothing(tmp_path, capsys, plan, expected):
+    forge = _forge_with(files=["src/app.py", "docs/x.md"])
+    code, out, _ = _run(_stored(tmp_path), forge, capsys, plan=plan)
+    report = json.loads(out)
+    assert [(h["code"], h["evidence"]) for h in report["holds"]] == [("area-not-in-plan", expected)]

@@ -34,10 +34,11 @@ from trailhead.ranger.config import (
     write_hub_config,
 )
 from trailhead.ranger import outpost_client
-from trailhead.ranger.holds import HoldCheckError, check_pull_request, read_plan
+from trailhead.ranger.holds import HOLD_CODES, HoldCheckError, check_pull_request, read_plan
+from trailhead.ranger.merge import group_release, merge_pull_request
 from trailhead.ranger.outpost_client import OutpostRefusal
 from trailhead.vcs import runner as rp
-from trailhead.vcs.github import ForgeReadError, merge_identity_refusal
+from trailhead.vcs.github import ForgeReadError, merge_identity_refusal, validate_commit_sha
 
 
 class _Parser(argparse.ArgumentParser):
@@ -79,6 +80,21 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--pr", required=True, type=_pull_number, help="The pull request number.")
     check.add_argument("--vault", help="The vault holding the task (default: lore's own search).")
     check.add_argument("--json", action="store_true", required=True, help="Print the check as JSON.")
+    merge = sub.add_parser(
+        "merge",
+        help="Merge a hold-free pull request as the merge identity, pinned to its checked head (exit 0 merged, 3 refused).",
+    )
+    merge.add_argument("--account", required=True, help="Account short name.")
+    merge.add_argument("--group", required=True, help="The camp group whose [release] sets auto_merge and merge_method.")
+    merge.add_argument("--task", required=True, help="The slice parent task whose child tasks' Files define the plan.")
+    merge.add_argument("--repo", required=True, type=_repo, help="The forge repository, owner/name.")
+    merge.add_argument("--pr", required=True, type=_pull_number, help="The pull request number.")
+    merge.add_argument("--vault", help="The vault holding the task (default: lore's own search).")
+    merge.add_argument(
+        "--override", action="append", default=[], choices=HOLD_CODES, metavar="CODE",
+        help="A hold code the operator overrode; repeatable. Needs --override-head.",
+    )
+    merge.add_argument("--override-head", help="The head commit the operator's override was given against.")
     return parser
 
 
@@ -148,6 +164,42 @@ def _merge_check(args: argparse.Namespace, env: dict[str, str], runner, plan_rea
         raise HoldCheckError(str(exc).replace(identity.token, "***")) from None
     print(json.dumps(result.as_json()))
     return 0
+
+
+def _merge(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -> int:
+    validate_account(args.account)
+    if args.override and not args.override_head:
+        raise HoldCheckError("--override needs --override-head, the head commit the override was given against")
+    if args.override_head:
+        try:
+            validate_commit_sha(args.override_head)
+        except Exception as exc:
+            raise HoldCheckError(f"--override-head: {exc}") from None
+    try:
+        group_toml = group_release(args.group, env)
+    except ValueError as exc:
+        raise HoldCheckError(str(exc)) from None
+    identity = read_merge_identity(args.account, env=env)
+    try:
+        bot_login = read_forge_identity(args.account, env=env).login
+    except ForgeIdentityAbsent:
+        bot_login = None
+    try:
+        with identity_runner(identity, env=env, runner=runner) as run_as_merger:
+            def check():
+                plan = plan_reader(args.task, args.vault, env)
+                return check_pull_request(
+                    args.repo, args.pr, plan=plan, identity=identity, bot_login=bot_login, runner=run_as_merger
+                )
+
+            result = merge_pull_request(
+                args.repo, args.pr, group_toml=group_toml, check=check, overrides=frozenset(args.override),
+                override_head=args.override_head, runner=run_as_merger,
+            )
+    except (ForgeReadError, HoldCheckError) as exc:
+        raise HoldCheckError(str(exc).replace(identity.token, "***")) from None
+    print(json.dumps(result.as_json()).replace(identity.token, "***"))
+    return 0 if result.merged else 3
 
 
 def _setup(args: argparse.Namespace, env: dict[str, str]) -> int:
@@ -237,6 +289,8 @@ def main(
             )
         if args.command == "merge-check":
             return _merge_check(args, environ, runner, plan_reader)
+        if args.command == "merge":
+            return _merge(args, environ, runner, plan_reader)
         if args.command == "start":
             return _start(args, environ, port=port, request_timeout=request_timeout, exec_fn=exec_fn)
     except (OutpostRefusal, HoldCheckError, ForgeIdentityError, HubConfigError, LaunchProfileError, PathResolutionError) as exc:

@@ -188,7 +188,8 @@ def _plan_paths(files_lines, repo_name: str) -> list[str]:
 
 
 def _covered(path: str, plan_paths: list[str]) -> bool:
-    return any(p == "" or path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in plan_paths)
+    """A path naming only the repository directory (empty once the repository is stripped) covers nothing."""
+    return any(path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in plan_paths)
 
 
 def _path_holds(changed: list[str], plan: Plan, repo: str) -> list[Hold]:

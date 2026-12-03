@@ -1358,20 +1358,93 @@ def _do_merge(
     runner: rp.Runner,
     expected_head: str | None = None,
 ) -> tuple[bool, str]:
-    flag = _MERGE_METHOD_FLAGS[merge_method]
-    argv = ["gh", "pr", "merge", pr_number, flag, "--author-email", author_email]
+    argv = _merge_argv(pr_number, merge_method, expected_head, author_email=author_email)
+    return _run_merge(argv, repo_path, runner)
+
+
+def _merge_argv(
+    pr_number: str, merge_method: str, expected_head: str | None, *, author_email: str | None = None, repo: str | None = None
+) -> list[str]:
+    argv = ["gh", "pr", "merge", pr_number]
+    if repo is not None:
+        argv += ["--repo", repo]
+    argv.append(_MERGE_METHOD_FLAGS[merge_method])
+    if author_email is not None:
+        argv += ["--author-email", author_email]
     if expected_head is not None:
         argv += ["--match-head-commit", expected_head]
-    r = rp.run(argv, cwd=repo_path, runner=runner)
+    return argv
+
+
+def _run_merge(argv: list[str], cwd: str | None, runner: rp.Runner) -> tuple[bool, str]:
+    r = rp.run(argv, cwd=cwd, runner=runner)
     if r.returncode != 0:
         return False, r.stderr.strip() or "gh pr merge failed"
     return True, ""
 
 
+def merge_repository_pull_request(
+    repo: str, pr: int, merge_method: str, expected_head: str, runner: rp.Runner
+) -> tuple[bool, str]:
+    """Merge repo#pr by owner/name with no checkout, pinned to expected_head; (False, the forge's reason) on refusal.
+
+    Never passes an admin bypass: a pull request the forge will not merge stays unmerged.
+    """
+    _checked_pull_request(repo, pr)
+    validate_commit_sha(expected_head)
+    return _run_merge(_merge_argv(str(pr), merge_method, expected_head, repo=repo), None, runner)
+
+
+def head_moved(reason: str) -> bool:
+    """Whether a merge refusal says the pinned head is no longer the branch's head."""
+    lowered = reason.lower()
+    return "head branch was modified" in lowered or "http 409" in lowered
+
+
+def _deletable_branch(branch: str) -> bool:
+    return bool(branch) and branch not in ("main", "master") and not branch.startswith("-")
+
+
+def delete_repository_branch(repo: str, branch: str, runner: rp.Runner) -> bool:
+    """Delete repo's branch through the API (no checkout); True when the forge deleted it."""
+    _checked_pull_request(repo, 1)
+    if not _deletable_branch(branch):
+        return False
+    r = rp.run(
+        ["gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{quote(branch, safe='/')}"],
+        runner=runner,
+    )
+    return r.returncode == 0
+
+
+def pull_request_mergeability(repo: str, pr: int, runner: rp.Runner) -> dict:
+    """{state, draft, mergeable, mergeable_state, branch} of repo#pr as the forge reports it now."""
+    base = _checked_pull_request(repo, pr)
+    view = _gh_api(f"{base}/pulls/{pr}", None, runner)
+    try:
+        return {
+            "state": view["state"], "draft": view["draft"], "mergeable": view["mergeable"],
+            "mergeable_state": view["mergeable_state"], "branch": view["head"]["ref"],
+        }
+    except (KeyError, TypeError) as exc:
+        raise ForgeReadError("gh-failed", f"{base}/pulls/{pr} did not report its mergeability") from exc
+
+
+def repository_merge_strategies(repo: str, runner: rp.Runner) -> frozenset[str] | str:
+    """The merge strategies repo permits, or PERMITTED_STRATEGIES_LOOKUP_FAILED when the forge cannot say."""
+    _checked_pull_request(repo, 1)
+    try:
+        view = _gh_api(f"repos/{repo}", None, runner)
+    except ForgeReadError:
+        return PERMITTED_STRATEGIES_LOOKUP_FAILED
+    fields = {"allow_merge_commit": "merge", "allow_squash_merge": "squash", "allow_rebase_merge": "rebase"}
+    if not isinstance(view, dict) or not all(isinstance(view.get(f), bool) for f in fields):
+        return PERMITTED_STRATEGIES_LOOKUP_FAILED
+    return frozenset(s for f, s in fields.items() if view[f])
+
+
 def _delete_remote_branch(repo_path: str, branch: str, runner: rp.Runner) -> None:
-    if not branch or branch in ("main", "master"):
-        return
-    if branch.startswith("-"):
+    if not _deletable_branch(branch):
         return
     rp.run(
         ["git", "-C", repo_path, "push", "origin", "--delete", "--", branch],
