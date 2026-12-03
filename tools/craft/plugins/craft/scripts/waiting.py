@@ -333,7 +333,8 @@ def parse_waiting(body: str) -> list[WaitingEntry]:
             name = field.group(1)
             if name in draft.fields:
                 raise WaitingParseError(
-                    "duplicate-class" if name == "class" else "duplicate-field", f"{draft.criterion_id}: {name} given twice"
+                    "duplicate-class" if name == "class" else "duplicate-field",
+                    f"{draft.criterion_id}: {name} given twice",
                 )
             draft.fields[name] = field.group(2).strip()
             continue
