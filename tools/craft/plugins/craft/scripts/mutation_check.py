@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -107,8 +108,14 @@ def _load_spec(source: str) -> dict:
     spec["test_command"] = cmd
     if not isinstance(spec["file"], str) or not spec["file"]:
         raise Refusal("file must be a non-empty string path")
-    if not isinstance(spec["timeout"], (int, float)) or spec["timeout"] <= 0:
-        raise Refusal("timeout must be a positive number of seconds")
+    timeout = spec["timeout"]
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise Refusal("timeout must be a finite positive number of seconds")
     muts = spec["mutations"]
     if not isinstance(muts, list) or not muts:
         raise Refusal("mutations must be a non-empty list")

@@ -316,19 +316,32 @@ def test_a_symlinked_target_is_refused_and_nothing_is_written_through_it(tmp_pat
 
 
 @pytest.mark.parametrize(
-    "file_value,extra",
-    [(5, ()), ("calc.py", ("--assertion-pattern", "("))],
-    ids=["file-is-not-a-string", "assertion-pattern-is-not-a-regex"],
+    "field,value,extra",
+    [
+        ("file", 5, ()),
+        ("file", "calc.py", ("--assertion-pattern", "(")),
+        ("timeout", True, ()),
+        ("timeout", float("inf"), ()),
+        ("timeout", float("nan"), ()),
+    ],
+    ids=[
+        "file-is-not-a-string",
+        "assertion-pattern-is-not-a-regex",
+        "timeout-is-a-bool",
+        "timeout-is-infinite",
+        "timeout-is-not-a-number",
+    ],
 )
 def test_malformed_input_exits_2_before_any_run_and_leaves_the_file_alone(
-    tmp_path: Path, file_value: object, extra: tuple
+    tmp_path: Path, field: str, value: object, extra: tuple
 ):
     proj = _project(tmp_path)
     spec = _spec([_mutation()])
-    spec["file"] = file_value
+    spec[field] = value
     r = _run(tmp_path, spec, *extra)
     assert r.returncode == 2, r.stdout + r.stderr
     assert "Traceback" not in r.stderr
+    assert "unexpected" not in r.stderr
     assert _runs(proj) == []
     assert (proj / "calc.py").read_text() == CALC
 
