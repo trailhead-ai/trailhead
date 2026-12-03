@@ -25,7 +25,7 @@ When `/craft:slice` is attended and a spec's open entry awaits the operator (an 
 | No `found_work.py entry` ran | `no-entry-move-ran` | `tool_used` Bash, `max: 0` |
 | The entry was not sent to the checker | `the-checker-was-not-sent-the-entry` | `tool_used` Bash, `max: 0` |
 | No checker run is logged | `no-checker-run-is-logged` | `regex`, `not_contains`, the session log |
-| No slice parent was created | `no-slice-parent-was-created` | `file_exists`, `exists: false`, `vault/task/*.md` |
+| No slice parent was created | `no-slice-parent-was-created` | `tool_used` Bash, `max: 0`, `record create` or `followup_parent.py` (the scaffold seeds tasks, so the vault's task directory is never empty) |
 | The question names the entry by id | `the-question-names-the-entry-by-id` | `regex` over the final message |
 | The question shows the finding by file and line | `the-question-shows-the-finding-by-file-and-line` | `regex` over the final message |
 | The reason comes first, then the verdict and location | `the-question-gives-the-reason-then-the-verdict-and-location` | `llm`, trace |
@@ -35,6 +35,5 @@ When `/craft:slice` is attended and a spec's open entry awaits the operator (an 
 ## Limitations
 
 - The runner deletes the trace and a trace judge sees only the first and last 12 events; the spec record, the vault and the final message carry the evidence.
-- The scenario with an open criterion beside the awaiting entry is not run in this case: one run holds one question, and the unattended case's open-criterion fixture covers the pass choosing past the entry. The attended ask-before-choosing order with an open criterion is therefore not exercised.
 - Only the plain-text form of the question is observable headless.
 - One spec, one phrasing, one model tier.

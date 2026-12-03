@@ -320,6 +320,14 @@
         "scripts/candidate_set.py"
       ]
     },
+    "slice-asks-about-an-awaiting-entry-before-choosing-an-open-criterion": {
+      "measures": [
+        "skills/slice/SKILL.md",
+        "skills/_shared/escalation.md",
+        "scripts/found_work.py",
+        "scripts/candidate_set.py"
+      ]
+    },
     "unattended-slice-chooses-past-an-entry-awaiting-the-operator": {
       "measures": [
         "skills/slice/SKILL.md",

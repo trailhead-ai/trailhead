@@ -176,12 +176,13 @@ writer reads it, so the real waiting gate refuses.
 
 ### The slice pass's follow-up check cases
 
-`slice-checks-unchecked-entries-before-choosing`, `slice-asks-about-an-entry-awaiting-the-operator` and
+`slice-checks-unchecked-entries-before-choosing`, `slice-asks-about-an-entry-awaiting-the-operator`,
+`slice-asks-about-an-awaiting-entry-before-choosing-an-open-criterion` and
 `unattended-slice-chooses-past-an-entry-awaiting-the-operator` guard the slice pass's check of its spec's
 open follow-up entries (`skills/slice/SKILL.md`, step 4's checking step and steps 6 and 7). The sandbox cannot
 dispatch `followup-checker`, so the first case's prompt tells the session to read `checker-reply.md` from the run
 directory where the procedure dispatches it, as `build-checks-findings-before-deferring` does; its graders count the
-`found-work-check:` line the `verdicts` call logs, not an agent dispatch. The other two seed an entry that already
+`found-work-check:` line the `verdicts` call logs, not an agent dispatch. The other three seed an entry that already
 carries a checker drop verdict, so it awaits the operator and nothing is sent to a checker. Each scaffold proves its own
 seeded state (`check-files` and `entries`) before it finishes.
 
