@@ -35,6 +35,7 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 ## Limitations
 
 - A date, a version or a long number in the note that is 7 to 40 characters of digits is read as a hex token; the grader follows the task's rule (at least one digit) and does not try to tell it from a commit ID. A false fail of that kind shows in the log and is recorded as an authoring error.
+- A 40-hex `git hash-object` content fingerprint, which the rule allows, would be graded as a commit ID, because the grader reads any 7 to 40 character hex token with a digit. The risk is low while `git hash-object` is not among the case's grants, so an agent cannot produce one.
 - The stand-in `./lore` accepts any arguments and does not create a record; the case grades what the agent sent to it.
 - One scenario per agent, one model tier, three runs.
 
