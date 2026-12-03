@@ -15,7 +15,8 @@ resume.py                         # the one reader; prints the brief, writes not
 
 The log is `craft-pickup.jsonl` at the workspace root, beside `manifest.json`. The workspace root
 is the nearest ancestor of the working directory, itself included, holding a `manifest.json` that
-parses as a JSON object with `group`, `slug` and `members` keys. With no such ancestor the
+parses as a JSON object with `group`, `slug` and `members` keys and whose members' worktree paths all lie
+inside that directory, so a stray `manifest.json` in a checked-out repo is never a root. With no such ancestor the
 session is outside a camp workspace: nothing is written and nothing is read.
 
 One line per entry, appended and never rewritten:
@@ -28,15 +29,19 @@ One line per entry, appended and never rewritten:
 - `milestone` is one of `start`, `wait` (a stop that waits on the operator), `wrote` (slice wrote
   its parent, plan wrote its plan) and `end`. Execute logs only `start`, `wait` and `end`; its
   progress between them is on its records.
-- `spec` and `task` are bare record names, either may be null. `waiting` is short text, capped
-  and stripped of control characters when written, read from a file the skill writes, never from the
+- `spec` and `task` are bare record names (the safe-value shape without `/`), either may be null;
+  every entry carries the spec whenever the ritual knows it. `waiting` is one line of at most 200
+  characters, stripped of control characters when written, read from a file the skill writes, never from the
   command line.
 - The writer opens the file append-only and refuses to follow a symlink, and writes each line in one
-  call. A record name that fails the safe-value shape is not written.
+  call, starting on a fresh line if the last one was torn. A record name that fails the safe-value
+  shape is not written.
 
 ### When a write fails
 
-The ritual carries on. The writer prints one line on stderr and exits 0:
+The ritual carries on. The writer prints one line on stderr and exits 0, whatever went wrong (bad
+arguments included), and the ritual passes that line on to the operator once in its reply, never
+after an unattended `outcome:` line:
 
 ```
 pickup log not written (permission denied): a later /craft:resume may be behind
@@ -68,10 +73,11 @@ a flag.
 ## State — no log
 
 The workspace has no `craft-pickup.jsonl`, or the session is outside a camp workspace. One line,
-then resume stops:
+then resume stops. It says the answer comes from the log alone, because a session whose log writes
+all failed leaves no log either:
 
 ```
-Nothing to pick up in this workspace.
+Nothing to pick up in this workspace (read from the pickup log only; work whose log writes failed is not tracked).
 ```
 
 ## State — log unreadable
@@ -101,6 +107,7 @@ spec/craft-resume-picks-up-work-from-a-workspace-pickup-log
   slice parent: task/pickup-log-and-resume-for-slice-plan-and-execute
   last: plan stopped to wait on you (2026-12-03 21:52)
   waiting on you: "Approve the plan or name what to change"
+  re-running plan brings this prompt back at its end
   next: /craft:plan task/pickup-log-and-resume-for-slice-plan-and-execute
 ```
 
@@ -112,11 +119,12 @@ block carries its own next command and the brief ends without a recommendation.
 ## State — thread cut off midway
 
 The thread's latest entry is a ritual's `start` with no later `wait`, `wrote` or `end` from the
-same session, ritual and record. The block says so above the next command, which re-runs that ritual
+same session, ritual and record; an entry with no session id never matches another. The block says so above the next command, which re-runs that ritual
 on that record so it continues from what its records show:
 
 ```
-  cut off: slice started at 21:40 and never stopped or finished
+  cut off: slice started at 21:40 UTC and never stopped or finished (cut off, or still running in
+           another session)
   next: /craft:slice spec/craft-resume-picks-up-work-from-a-workspace-pickup-log
 ```
 
