@@ -454,6 +454,15 @@ def test_a_spec_asked_for_that_is_not_ready_or_not_there_says_why(lore, tmp_path
     assert (code, lines) == (0, [{"spec": name, "skip": why}])
 
 
+def test_a_spec_asked_for_that_has_no_open_entry_says_so(lore, tmp_path, capsys):
+    root = workspace(tmp_path, {"repo": ["src/a.py"]})
+    add_spec(lore, "alpha", "done-with", spec_body(entry_md(1, status="dropped: moot")))
+
+    code, lines, _ = run_list(lore, root, capsys, "--spec", "spec/done-with")
+
+    assert (code, lines) == (0, [{"spec": "spec/done-with", "vault": "alpha", "skip": "no-open-entries"}])
+
+
 def test_a_spec_in_a_read_only_vault_is_skipped_and_the_others_are_still_listed(lore, tmp_path, capsys):
     root = workspace(tmp_path, {"repo": ["src/a.py"]})
     add_spec(lore, "alpha", "writable", spec_body(entry_md(1)))

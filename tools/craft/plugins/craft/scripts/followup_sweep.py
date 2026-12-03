@@ -12,7 +12,7 @@ Usage:
 `list` finds every ready spec in every configured lore vault (`lore search "kind:spec status:ready"`,
 paged with `--limit`/`--offset` until `offset + showing` reaches `total`; a hit's vault directory is
 matched to a vault name by exact match on the `path` of `lore vault ls --json`) and prints one JSON object
-per line for each spec that has open follow-up entries. Specs with no open entry are not printed.
+per line for each spec that has open follow-up entries. Specs with no open entry are not printed, unless one is asked for with `--spec`.
 
 A spec to check has the keys `spec` (`spec/<id>`), `vault`, `parent` (`task/<id>`, its most recently
 updated slice parent of any status, found with `kind:task related-spec:<id> has:label.craft.slice-parent`
@@ -24,6 +24,7 @@ against). A spec to skip has `spec`, `skip` and, when known, `vault`; the skip i
   or could not be read, or its follow-ups are malformed; with `--spec`, also lore failing to say whether the spec
   exists;
 - `nothing-to-check`: every open entry already carries a verdict;
+- `no-open-entries`: only with `--spec`: the spec is ready and has no open entry;
 - `read-only-vault`: the vault's scope is not `default`, `product` or `team` (an unrecognised scope fails
   closed);
 - `no-repository`: no unchecked entry's path exists in a repository;
@@ -369,6 +370,8 @@ def list_command(args, runner) -> list[dict]:
             line = _classify(runner, vault, vault_path, scope, name, repos)
         except _Skip as skip:
             line = {"spec": f"spec/{name}", "vault": vault, "skip": skip.reason, **skip.detail}
+        if line is None and only is not None:
+            line = {"spec": f"spec/{name}", "vault": vault, "skip": "no-open-entries"}
         if line is not None:
             lines.append(line)
     if only is not None and not seen_only:
@@ -392,6 +395,7 @@ _NEXT_STEPS = {
     "unsafe-id": "rename the record so its id uses only letters, digits, '.', '_' and '-'",
     "spec-unreadable": "run the sweep again; if it persists, read the spec with lore to see what is wrong with it",
     "nothing-to-check": "nothing to do: every open entry already carries a verdict",
+    "no-open-entries": "nothing to do: the spec has no open follow-up entry",
     "read-only-vault": "check it from a workspace whose vault you can write",
     "no-repository": "run the sweep from the workspace that holds its repository",
     "several-repositories": "run the sweep from a workspace holding only one of those repositories",
