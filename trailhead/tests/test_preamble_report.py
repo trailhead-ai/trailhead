@@ -306,7 +306,8 @@ def test_residual_may_be_negative_and_is_printed_as_is(tmp_path):
     assert t["growth_parts"]["tokens"][RESIDUAL]["median"] == 500 - 2000 - t["growth_parts"]["tokens"].get(
         "turn_1_output", {"median": 0}
     )["median"]
-    assert "-" in next(line for line in _run(tmp_path).stdout.splitlines() if "growth parts" in line and RESIDUAL in line)
+    stdout = _run(tmp_path).stdout
+    assert "-" in next(line for line in stdout.splitlines() if "growth parts" in line and RESIDUAL in line)
 
 
 def test_shrunk_run_is_counted_and_left_out_of_growth_medians(tmp_path):
@@ -410,7 +411,12 @@ def test_growth_uses_only_the_second_call_and_the_rows_between_turns_one_and_two
 
 
 def test_opening_parts_leave_out_rows_written_after_turn_one(tmp_path):
-    rows = [_prompt(400), _asst("m1", _usage(read=10_000)), _attachment("skill_listing", 2000), _asst("m2", _usage(read=11_000))]
+    rows = [
+        _prompt(400),
+        _asst("m1", _usage(read=10_000)),
+        _attachment("skill_listing", 2000),
+        _asst("m2", _usage(read=11_000)),
+    ]
     _write_run(tmp_path, "a", "builder", rows)
     t = _type(tmp_path)
     assert "skill_listing" not in t["opening_parts"]["tokens"]
@@ -422,7 +428,11 @@ def _ending(root, name, final_text, agent_type="builder", earlier_text="working"
         root,
         name,
         agent_type,
-        [_user(), _asst("e_" + name, _usage(read=9000), text=earlier_text), _asst("f_" + name, _usage(read=9500), text=final_text)],
+        [
+            _user(),
+            _asst("e_" + name, _usage(read=9000), text=earlier_text),
+            _asst("f_" + name, _usage(read=9500), text=final_text),
+        ],
     )
 
 
