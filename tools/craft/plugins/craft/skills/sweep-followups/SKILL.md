@@ -91,8 +91,8 @@ next spec; `status: left-unchecked` is not an error.
 When `apply` printed an `Awaiting your answer:` section for the spec, and the run is attended and
 not a dry run, ask the operator about it now, before the next spec is checked: **one question per
 spec**, listing that spec's held entries and no other spec's. A dry run writes nothing, so it asks
-nothing. **Read `../_shared/escalation.md` now and follow it in full**, in particular its section "A
-held item the checker says to drop" and "The question".
+nothing. Read `../_shared/escalation.md` now. Use its section "A held item the checker says to drop" and its
+section "The question".
 
 Read the spec's held entries with:
 
