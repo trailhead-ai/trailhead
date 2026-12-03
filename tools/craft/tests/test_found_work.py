@@ -1381,6 +1381,19 @@ def run_entries(lore, capsys, *args):
     return code, out.out, out.err
 
 
+def run_check_files(lore, capsys, tmp_path, *args, spec="spec/s", made=True):
+    d = tmp_path / "check"
+    if made:
+        d.mkdir(exist_ok=True)
+    code = fw.main(["check-files", "--spec", spec, "--vault", "v", "--dir", str(d), *args], runner=lore)
+    out = capsys.readouterr()
+    return code, out.out, out.err, d
+
+
+def read_json(d, name):
+    return json.loads((d / name).read_text(encoding="utf-8"))
+
+
 def folded_args(task="task/p"):
     return ["--folded-into", task, "--vault", "v"]
 
@@ -2644,6 +2657,13 @@ def test_entries_reads_the_spec_in_the_vault_given(capsys, tmp_path):
     assert "Entry 1" in out and "Decoy" not in out
 
 
+def test_check_files_reads_the_spec_in_the_vault_given(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Entry 1")), decoy=DECOY)
+    code, out, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    assert [i["title"] for i in read_json(d, "items.json")] == ["Entry 1"]
+
+
 def test_without_a_vault_the_spec_calls_carry_no_vault_flag(capsys, tmp_path):
     lore = spec_lore(tmp_path, folded_spec((1, "p")), statuses={"p": "dropped"})
     run_abandoned(lore, capsys, vault=False)
@@ -3227,6 +3247,7 @@ def test_restore_appends_the_next_id_open_with_the_dropped_entrys_fields_and_lea
     new = entries["F7"]
     assert (new.status_kind, new.title, new.what, new.where, new.found) == (
         "open", "Second", "it is slow", ("src/b.py", "src/c.py"), "restored from F2")
+    assert new.verdicts == (("restored by operator", None),)
     assert list(entries) == ["F1", "F2", "F3", "F4", "F5", "F6", "F7"]
     assert lore.events == ["capture:found-work", "update", "capture:found-work-result"]
     assert bodies(lore, "found-work") == [
@@ -3958,6 +3979,127 @@ def test_a_prefix_that_only_appears_later_in_the_text_is_accepted(capsys, tmp_pa
     )
     code, _, err = run_decide(doc, lore, capsys)
     assert code == 0, err
+
+
+# --- check-files ---------------------------------------------------------------
+
+
+def mixed_spec():
+    return spec_body(
+        entry_md(1, title="Unchecked", where=("src/a.py", "src/b.py"), what="it is slow", found="in review"),
+        entry_md(2, title="Kept", extra="  - verdict: keep\n"),
+        entry_md(3, title="Dropped", extra="  - verdict: drop: the guard exists\n"),
+        entry_md(4, title="Folded", status="folded into task/p"),
+        entry_md(5, title="Gone", status="dropped: nowhere: obsolete"),
+        entry_md(6, title="Finished", status="done by task/p"),
+        entry_md(7, title="Merged", extra="  - verdict: merge into F1: same work\n"),
+        entry_md(8, title="Operator kept", extra="  - verdict: kept by operator\n"),
+    )
+
+
+def test_check_files_writes_only_the_unchecked_open_entry_as_an_item_and_every_open_entry_as_a_merge_target(
+        capsys, tmp_path):
+    lore = spec_lore(tmp_path, mixed_spec())
+    code, out, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    assert out.splitlines() == ["check-files: 1 items"]
+    assert read_json(d, "items.json") == [{
+        "id": "F1", "title": "Unchecked", "what": "it is slow", "where": ["src/a.py", "src/b.py"],
+        "found": "in review", "security": False, "held": False,
+    }]
+    assert [e["id"] for e in read_json(d, "open-entries.json")] == ["F1", "F2", "F3", "F7", "F8"]
+    assert read_json(d, "open-entries.json")[0] == {
+        "id": "F1", "title": "Unchecked", "what": "it is slow", "where": ["src/a.py", "src/b.py"]}
+
+
+def test_check_files_leaves_an_entry_the_operator_kept_out_of_the_items(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Operator kept", extra="  - verdict: kept by operator\n")))
+    code, out, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    assert read_json(d, "items.json") == []
+
+
+def test_check_files_marks_a_security_entry_held_and_security_with_its_location_text_and_rating(capsys, tmp_path):
+    rated = entry_md(2, title="Security finding at src/b.py:9 (ref beef0001)", what="security finding — see src/b.py:9",
+                     where=("src/b.py",), found=fw.SECURITY_REPLACEMENT, extra="  - severity: high\n")
+    lore = spec_lore(tmp_path, spec_body(security_md(1), rated))
+    code, out, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    unrated, rated_item = read_json(d, "items.json")
+    assert (unrated["security"], unrated["held"], "severity" in unrated) == (True, True, False)
+    assert unrated["what"] == "security finding — see src/a.py:3"
+    assert unrated["found"] == fw.SECURITY_REPLACEMENT
+    assert (rated_item["security"], rated_item["held"], rated_item["severity"]) == (True, True, "high")
+
+
+def test_check_files_holds_the_entry_the_held_flag_names(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    code, out, err, d = run_check_files(lore, capsys, tmp_path, "--held", "F2")
+    assert code == 0, err
+    assert [(i["id"], i["held"]) for i in read_json(d, "items.json")] == [("F1", False), ("F2", True)]
+
+
+@pytest.mark.parametrize("held", ["F9", "F2", "f1", "F01", "F1,", "F1,F9"])
+def test_check_files_refuses_a_held_id_that_names_no_unchecked_open_entry_and_writes_no_file(capsys, tmp_path, held):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2, extra="  - verdict: keep\n")))
+    code, out, err, d = run_check_files(lore, capsys, tmp_path, "--held", held)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert list(d.iterdir()) == []
+
+
+def test_check_files_with_nothing_unchecked_says_so_and_writes_an_empty_items_file(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, extra="  - verdict: keep\n")))
+    code, out, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    assert out.splitlines() == ["nothing to check"]
+    assert read_json(d, "items.json") == []
+    assert [e["id"] for e in read_json(d, "open-entries.json")] == ["F1"]
+
+
+def test_check_files_items_are_accepted_unchanged_by_verdicts(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), security_md(2)))
+    code, _, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    reply = fenced([{"id": "F1", "verdict": "keep"}, {"id": "F2", "verdict": "keep"}])
+    code = fw.main(
+        ["verdicts", "--items", str(d / "items.json"), "--open-entries", str(d / "open-entries.json"),
+         "--session", "build"], stdin=reply, runner=session_lore(tmp_path / "s"))
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    rows = [json.loads(line) for line in out.out.splitlines()]
+    assert [(r["id"], r["kind"], r["security"], r["held"]) for r in rows] == [
+        ("F1", "keep", False, False), ("F2", "keep", True, True)]
+
+
+def test_a_restored_entry_is_never_an_item_so_the_checker_cannot_drop_it_again(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Dropped by checker", status="dropped: nowhere: checker")))
+    code, _, err = run_entry(transition("restore", ("F1",), reason="needed after all"), lore, capsys)
+    assert code == 0, err
+    assert "  - verdict: restored by operator" in spec_now(lore)
+    code, out, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    assert out.splitlines() == ["nothing to check"]
+    assert read_json(d, "items.json") == []
+    assert "F2" in [e["id"] for e in read_json(d, "open-entries.json")]
+
+
+def test_check_files_on_an_unreadable_spec_exits_2_and_writes_no_file(capsys, tmp_path):
+    code, out, err, d = run_check_files(spec_lore(tmp_path, spec_body(entry_md(1)), spec_rc=1), capsys, tmp_path)
+    assert (code, reason_of(err)) == (2, "spec-unreadable")
+    assert list(d.iterdir()) == []
+
+
+@pytest.mark.parametrize("spec", ["spec/a b", "task/s", "spec/../x"])
+def test_check_files_refuses_an_unsafe_spec_id(capsys, tmp_path, spec):
+    code, out, err, d = run_check_files(spec_lore(tmp_path, spec_body(entry_md(1))), capsys, tmp_path, spec=spec)
+    assert (code, reason_of(err)) == (1, "unsafe-id")
+    assert list(d.iterdir()) == []
+
+
+def test_check_files_refuses_a_dir_that_does_not_exist(capsys, tmp_path):
+    code, out, err, d = run_check_files(spec_lore(tmp_path, spec_body(entry_md(1))), capsys, tmp_path, made=False)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert not d.exists()
 
 
 # --- verdicts -----------------------------------------------------------------

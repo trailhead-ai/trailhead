@@ -10,6 +10,7 @@ Usage:
     found_work.py reopen-abandoned --spec spec/<id> --session build|slice|plan [--session-id ID] [--vault NAME]
     found_work.py scrub [--cap N] < text
     found_work.py task-line task/<id> [--vault NAME]
+    found_work.py check-files --spec spec/<id> --vault NAME --dir DIR [--held F3,F4]
     found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
 
 `decide` reads ONE JSON document on stdin — never a command-line argument:
@@ -1855,7 +1856,7 @@ def _compose(body: str, planned: list[Planned]) -> str:
             try:
                 text = followups.compose_entry(
                     p.new_id, title, what, where, _restored_found(e),
-                    severity=e.severity, category=e.category,
+                    severity=e.severity, category=e.category, verdicts=(("restored by operator", None),),
                 )
             except followups.FollowupsError as exc:
                 raise Refusal(f"{e.id} cannot be composed as a new entry", exc.reason_code)
@@ -2414,6 +2415,52 @@ def verdicts_command(args, reply: str, runner) -> int:
     return EXIT_DONE
 
 
+# --- check-files --------------------------------------------------------------
+
+
+def _check_item(e: followups.Entry, held: set[str]) -> dict:
+    marked = _is_marked(e)
+    item = {
+        "id": e.id, "title": _clean(e.title), "what": _clean(e.what), "where": [_redact_where(w) for w in e.where],
+        "found": _clean(e.found), "security": marked,
+    }
+    if e.severity:
+        item["severity"] = e.severity
+    item["held"] = marked or e.id in held
+    return item
+
+
+def check_files_command(args, runner) -> int:
+    """Write the checker's input for `args.spec`'s open entries that carry no verdict line: `items.json` and
+    `open-entries.json` in `args.dir`. Everything is validated before either file is written."""
+    if not _SPEC_RECORD_RE.fullmatch(args.spec):
+        raise Refusal("spec must be spec/<id>", "unsafe-id")
+    out_dir = Path(args.dir)
+    held = set(args.held.split(",")) if args.held else set()
+    if not all(_ENTRY_ID_RE.fullmatch(h) for h in held):
+        raise Refusal("--held takes comma-separated ids like F3", "malformed-input")
+    entries, _, _ = _read_entries(runner, args.spec, args.vault)
+    open_entries = [e for e in entries if e.status_kind == "open"]
+    unchecked = [e for e in open_entries if not e.verdicts]
+    unknown = held - {e.id for e in unchecked}
+    if unknown:
+        raise Refusal(
+            f"--held names no open unchecked entry: {', '.join(sorted(unknown))}", "malformed-input"
+        )
+    items = [_check_item(e, held) for e in unchecked]
+    targets = [
+        {"id": e.id, "title": _clean(e.title), "what": _clean(e.what), "where": [_redact_where(w) for w in e.where]}
+        for e in open_entries
+    ]
+    try:
+        (out_dir / "items.json").write_text(json.dumps(items), encoding="utf-8")
+        (out_dir / "open-entries.json").write_text(json.dumps(targets), encoding="utf-8")
+    except OSError as e:
+        raise Refusal(f"the files could not be written: {type(e).__name__}", "malformed-input")
+    print(f"check-files: {len(items)} items" if items else "nothing to check")
+    return EXIT_DONE
+
+
 # --- CLI ----------------------------------------------------------------------
 
 
@@ -2451,6 +2498,11 @@ def _parser() -> argparse.ArgumentParser:
     v.add_argument("--open-entries", required=True)
     v.add_argument("--session", choices=SESSIONS, required=True)
     v.add_argument("--session-id", default=None)
+    c = sub.add_parser("check-files")
+    c.add_argument("--spec", required=True)
+    c.add_argument("--vault", required=True)
+    c.add_argument("--dir", required=True)
+    c.add_argument("--held", default=None)
     sc = sub.add_parser("scrub")
     sc.add_argument("--cap", type=_cap, default=None)
     tl = sub.add_parser("task-line")
@@ -2531,6 +2583,7 @@ def _cap(value: str) -> int:
 # commands that only read the spec, the section parser's own code.
 _LOOKUP_EXIT_CODES = {
     "entries": LOOKUP_CODES | GATE_CODES,
+    "check-files": LOOKUP_CODES | GATE_CODES,
     "reopen-abandoned": LOOKUP_CODES | GATE_CODES,
     "entry": LOOKUP_CODES,
     "task-line": LOOKUP_CODES,
@@ -2575,6 +2628,8 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
             return verdicts_command(args, _read_stdin(stdin), runner)
         if args.command == "entries":
             return _entries_command(args, runner)
+        if args.command == "check-files":
+            return check_files_command(args, runner)
         if args.command == "reopen-abandoned":
             return _reopen_abandoned_command(args, runner)
         if args.command == "scrub":
