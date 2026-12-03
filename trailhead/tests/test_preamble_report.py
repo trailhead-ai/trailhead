@@ -613,8 +613,8 @@ def test_prompt_snapshot_attachments_are_not_parts_and_fall_into_the_residual(tm
 def test_nested_memory_is_estimated_from_one_copy_of_the_memory(tmp_path):
 
     def memory_row(n):
-        att = {"type": "nested_memory", "content": "m" * n, "rawContent": "m" * n}
-        return {"type": "attachment", "attachment": att}
+        inner = {"path": "p", "type": "Project", "content": "m" * n, "rawContent": "m" * n}
+        return {"type": "attachment", "attachment": {"type": "nested_memory", "path": "p", "content": inner}}
 
     _turn_run(tmp_path, "a", rows_before=[memory_row(4000)])
     _turn_run(tmp_path, "b", rows_before=[memory_row(400)], agent_type="reviewer")
