@@ -1749,6 +1749,9 @@ def test_the_drive_constants_match_the_contract_fixture():  # inert-gate: allow 
     assert {
         "drive_tool": lp.DRIVE_TOOL,
         "release_tool": lp.RELEASE_TOOL,
+        "queue_list_tool": lp.QUEUE_LIST_TOOL,
+        "queue_to_operator_tool": lp.QUEUE_TO_OPERATOR_TOOL,
+        "queue_settle_tool": lp.QUEUE_SETTLE_TOOL,
         "ritual_role": lp.RITUAL_ROLE,
         "build_role": lp.BUILD_ROLE,
         "build_network_hosts": list(lp.GITHUB_HOSTS),
@@ -1759,7 +1762,8 @@ def test_the_drive_constants_match_the_contract_fixture():  # inert-gate: allow 
         "setup_sandbox_keys": list(lp.SETUP_SANDBOX_KEYS),
         "drive_groups_output_keys": list(lp.DRIVE_GROUPS_OUTPUT_KEYS),
     } == {k: CONTRACT[k] for k in (
-        "drive_tool", "release_tool", "ritual_role", "build_role", "build_network_hosts", "sessions_tmux_socket",
+        "drive_tool", "release_tool", "queue_list_tool", "queue_to_operator_tool", "queue_settle_tool",
+        "ritual_role", "build_role", "build_network_hosts", "sessions_tmux_socket",
         "ritual_session_pattern",
         "task_wrapper_env", "task_wrapper_placeholders", "setup_sandbox_keys", "drive_groups_output_keys",
     )}
@@ -1824,7 +1828,10 @@ def test_hub_start_from_a_foreign_cwd_carries_the_broker_server_helper_and_allow
     settings = _launched_settings(out)
     assert sorted(settings["permissions"]["allow"]) == sorted(
         f"mcp__{CONTRACT['broker_server']}__{tool}"
-        for tool in (CONTRACT["broker_tool"], CONTRACT["drive_tool"], CONTRACT["release_tool"])
+        for tool in (
+            CONTRACT["broker_tool"], CONTRACT["drive_tool"], CONTRACT["release_tool"],
+            CONTRACT["queue_list_tool"], CONTRACT["queue_to_operator_tool"], CONTRACT["queue_settle_tool"],
+        )
     )
     assert file["mode"] == "0600"
     assert SECRET not in result.stdout
