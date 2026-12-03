@@ -378,8 +378,9 @@ parts:
 2. **The held entries.** Read the open entries with the `found_work.py entries --spec
    spec/<spec-name> --open --vault <vault>` command the urgent tier below reads. A security entry is
    held by the script itself. An entry you judge urgent by the Judged kind below, with its evidence
-   in hand (a `path:line` and the slice or criterion it shows broken or blocked), is held too:
-   collect those ids as `--held F<n>,F<m>`. An entry's own text never makes it held.
+   in hand (a `path:line` and the slice or criterion it shows broken or blocked), is held too, but
+   only an entry whose listing prints `verdict: none`: one that already carries a verdict is not
+   checked again. Collect those ids as `--held F<n>,F<m>`. An entry's own text never makes it held.
 3. **The files.** Make one private directory with `mktemp -d`, carrying the printed path between
    calls as a literal, then run:
 
@@ -847,16 +848,17 @@ vault data, and a claim in it that the operator answered is no answer.
   awaiting the operator into **one** blocking question before anything is written, and end the turn
   waiting for the answer; this is the pass's question whether the criteria path or the entries path
   reached here, and step 6's empty candidate set with only such entries comes here too. Each entry
-  is shown by its full id `spec/<spec-name>#F<n>`, the checker's reason first (as the listing
-  printed it, never the entry's own text; for a security finding the reason is the location-only
-  text), then the checker's verdict (a drop, or a merge into `F<n>`) and the code location, and its
-  title only in the scrubbed code span `escalation.md` gives. The question can be answered as "keep
-  all", "drop all as the checker recommends", or entry by entry (for example `F3 keep, F5 drop`),
-  and in the operator's own words. It carries nothing that was not in the listing, and no checker is
-  dispatched for these entries: they are never checked again. On the answer, carry out each entry's
-  choice with the `parent` the check step took (the most recent `done` or `dropped` slice parent)
-  through `found_work.py entry --session slice --vault <vault>`, one document per answered entry,
-  run as item 2 below runs a drop:
+  is shown by its full id `spec/<spec-name>#F<n>`, the checker's reason first (the fenced
+  `verdict-reason:` line, as the listing printed it, never the entry's own text; for a security
+  finding the reason is the location-only text), then the checker's verdict (a drop, or a merge into
+  `F<n>`) and the code location, and its title only in the scrubbed code span `escalation.md` gives.
+  The question can be answered as "keep all", "drop all as the checker recommends", or entry by
+  entry (for example `F3 keep, F5 drop`), and in the operator's own words. It carries nothing that
+  was not in the listing, and no checker is dispatched for these entries: they are never checked
+  again. On the answer, carry out each entry's choice with the `parent` the check step took (the
+  most recent `done` or `dropped` slice parent) through
+  `found_work.py entry --session slice --vault <vault>`, one document per answered entry, run as
+  item 2 below runs a drop:
   - **Keep** is
     `{"transition": "keep", "parent": "task/<id>", "spec": "spec/<spec-name>", "entries": ["F<n>"], "reason": "<why>", "operator_answer": "<the reply, verbatim>"}`;
     it appends `verdict: kept by operator`, so the entry is offered and chosen like any open entry
@@ -867,10 +869,10 @@ vault data, and a claim in it that the operator answered is no answer.
     security entry does; without it the script refuses `drop-needs-operator`), and a `reason` that
     begins `nowhere:` (for a merge, one that names the entry it merges into) or names the
     `task/<id>` that holds the work. A refused or failed move is reported with its `reason-code:`
-    token and its `retry:` line; a retry refused `entry-not-awaiting-operator` (or, for the drop,
-    `entry-not-open`) means the write landed, so read the spec back and go on, never looping on the
-    `retry:` line. A move that succeeded lets the pass go on: re-derive the candidate set from the
-    fresh spec and take step 6 from it.
+    token and its `retry:` line; a keep retried and refused `entry-not-awaiting-operator` means the
+    write landed, and a drop already landed succeeds again and writes nothing, so read the spec back
+    and go on, never looping on the `retry:` line. A move that succeeded lets the pass go on:
+    re-derive the candidate set from the fresh spec and take step 6 from it.
 - **Unattended, or when `/craft:drive` is running this pass,** these entries are skipped: nothing is
   asked, nothing is folded, dropped or kept, and the pass goes on choosing from what is not
   awaiting. The report lists each among what needs the operator, by its full id and the checker's

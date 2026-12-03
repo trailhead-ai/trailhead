@@ -22,7 +22,8 @@ criterion.
 
 `--folds "F1, F3"` names follow-up entries (`^F[1-9][0-9]*(, ?F...)*$`, no
 repeats) the slice folds, certified against the spec body's `## Follow-ups`
-section: each id must exist and be `open`. `--folds` alone certifies no
+section: each id must exist and be `open`, and not awaiting the operator (an open entry whose governing
+verdict is a checker drop or merge). `--folds` alone certifies no
 criterion, so the criteria checks are skipped and a spec with no criteria
 (or no `## Acceptance Criteria` heading) still passes. With `--covers` or
 `--partial-covers` also given, the criteria path runs exactly as without
@@ -69,8 +70,9 @@ Exit codes:
     1  violation — bad grammar in either list, an unknown identifier in
        either list, a duplicate identifier within a list, or an identifier
        claimed in both `--covers` and `--partial-covers`, or a `--folds`
-       value with bad shape, a repeated id, or an id that is absent or not
-       `open` (prints a `reason:` line to stderr naming it).
+       value with bad shape, a repeated id, or an id that is absent, not
+       `open`, or awaiting the operator (prints a `reason:` line to stderr naming
+       it).
     2  error   — fail-closed: none of `--covers`, `--partial-covers` and
        `--folds` given (`reason-code: no-coverage-list-given` — the caller's own
        invocation is what needs fixing here, not the spec), empty or

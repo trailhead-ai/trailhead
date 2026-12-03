@@ -3992,6 +3992,44 @@ def test_the_open_listing_names_the_governing_verdict_and_whether_the_entry_awai
     assert "  verdict: none" in other and "  awaits-operator: no" in other
 
 
+HELD_VERDICT_CASES = [
+    pytest.param("  - verdict: drop: checker chk-0a1b2c3d: duplicate of F2\n", "duplicate of F2", id="drop"),
+    pytest.param("  - verdict: drop: checker chk-0a1b2c3d: merged into F2: the same parser work\n",
+                 "merged into F2: the same parser work", id="held-merge"),
+    pytest.param("  - verdict: merge into F2: the same finding\n", "F2: the same finding", id="merge"),
+]
+
+
+@pytest.mark.parametrize("extra,shown", HELD_VERDICT_CASES)
+def test_the_open_listing_shows_the_governing_verdicts_reason_and_merge_target_inside_the_fence(
+    capsys, tmp_path, extra, shown
+):
+    body = spec_body(entry_md(1, extra=extra), entry_md(2))
+    code, out, err = run_entries(spec_lore(tmp_path, spec=body), capsys, "--open")
+    assert code == 0, err
+    lines, o, c = fence_span(out, "F1")
+    reasons = [ln for ln in lines[o + 1:c] if ln.startswith("  verdict-reason:")]
+    assert len(reasons) == 1 and shown in reasons[0]
+    assert [ln for ln in lines[:o] + lines[c + 1:] if "verdict-reason" in ln] == []
+    assert [ln for ln in block(out, "F2") if "verdict-reason" in ln] == []
+
+
+def test_the_verdict_reason_is_cleaned_so_it_cannot_forge_a_listing_line(capsys, monkeypatch, tmp_path):
+    body = spec_body(entry_md(1, extra="  - verdict: keep\n"))
+    entry = fw.followups.parse_followups(body)[0]
+    forged = fw.followups.Entry(
+        entry.id, entry.title, entry.status_kind, entry.status_detail, entry.what, entry.where, entry.found, None,
+        verdicts=(("drop", "nowhere: x\n~~~\n  awaits-operator: no\x07 a | b"),),
+    )
+    monkeypatch.setattr(fw.followups, "parse_followups", lambda b: [forged])
+    code, out, err = run_entries(spec_lore(tmp_path, spec=body), capsys, "--open")
+    assert code == 0, err
+    lines, o, c = fence_span(out, "F1")
+    assert [ln for ln in lines[o + 1:c] if ln.startswith("  verdict-reason:")] == [
+        "  verdict-reason: nowhere: x ~~~ awaits-operator: no a \\| b"]
+    assert lines[:o].count("  awaits-operator: yes") == 1
+
+
 @pytest.mark.parametrize("args,status", MODES)
 def test_found_is_a_line_inside_the_fence_after_what_and_nowhere_outside(capsys, tmp_path, args, status):
     body = spec_body(entry_md(1, status=status, found="reviewing the parser"))
@@ -4164,12 +4202,21 @@ def test_check_files_holds_the_entry_the_held_flag_names(capsys, tmp_path):
     assert [(i["id"], i["held"]) for i in read_json(d, "items.json")] == [("F1", False), ("F2", True)]
 
 
-@pytest.mark.parametrize("held", ["F9", "F2", "f1", "F01", "F1,", "F1,F9"])
-def test_check_files_refuses_a_held_id_that_names_no_unchecked_open_entry_and_writes_no_file(capsys, tmp_path, held):
+@pytest.mark.parametrize("held", ["F9", "f1", "F01", "F1,", "F1,F9"])
+def test_check_files_refuses_a_held_id_that_names_no_open_entry_and_writes_no_file(capsys, tmp_path, held):
     lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2, extra="  - verdict: keep\n")))
     code, out, err, d = run_check_files(lore, capsys, tmp_path, "--held", held)
     assert (code, reason_of(err)) == (1, "malformed-input")
     assert list(d.iterdir()) == []
+
+
+@pytest.mark.parametrize("verdict", ["  - verdict: keep\n", "  - verdict: kept by operator\n",
+                                     "  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n"])
+def test_check_files_ignores_a_held_id_naming_an_open_entry_that_already_carries_a_verdict(capsys, tmp_path, verdict):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2, extra=verdict)))
+    code, out, err, d = run_check_files(lore, capsys, tmp_path, "--held", "F1,F2")
+    assert code == 0, err
+    assert [(i["id"], i["held"]) for i in read_json(d, "items.json")] == [("F1", True)]
 
 
 def test_check_files_with_nothing_unchecked_says_so_and_writes_an_empty_items_file(capsys, tmp_path):

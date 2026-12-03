@@ -1713,8 +1713,10 @@ def _render_entry(
         f"  title: {_clean(e.title)}",
         f"  what: {_clean(e.what)}",
         f"  found: {_clean(e.found)}",
-        f"  {FENCE_CLOSE}",
     ]
+    if show_verdict and e.governing_verdict and e.governing_verdict[1]:
+        lines.append(f"  verdict-reason: {_clean(e.governing_verdict[1])}")
+    lines.append(f"  {FENCE_CLOSE}")
     return lines
 
 
@@ -2709,11 +2711,9 @@ def check_files_command(args, runner) -> int:
     entries, _, _ = _read_entries(runner, args.spec, args.vault)
     open_entries = [e for e in entries if e.status_kind == "open"]
     unchecked = [e for e in open_entries if not e.verdicts]
-    unknown = held - {e.id for e in unchecked}
+    unknown = held - {e.id for e in open_entries}
     if unknown:
-        raise Refusal(
-            f"--held names no open unchecked entry: {', '.join(sorted(unknown))}", "malformed-input"
-        )
+        raise Refusal(f"--held names no open entry: {', '.join(sorted(unknown))}", "malformed-input")
     items = [_check_item(e, held) for e in unchecked]
     targets = [_merge_target(e) for e in open_entries]
     try:
