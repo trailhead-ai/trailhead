@@ -269,10 +269,9 @@ output tail. It runs the tests once unmutated first, applies each mutation, rest
 its own scratch copy and checks the hash, and prints a transcript entry per mutation in the shape
 the commit body wants; each header says whether `expected_test` appears in the failing output, and a
 `no` means the red may not be that test's, so settle which test failed before claiming it binds the
-behaviour. Exit 0: every mutation went red and the file is restored. Exit 1: a mutation
-stayed green, which is a finding (the file is still restored). Exit 2: it refused or failed closed;
-read stderr, and if it says it kept a baseline copy, restore from that copy by hand before anything
-else.
+behaviour. Exit 0: every mutation went red and the file is restored. Exit 1: a mutation stayed
+green, which is a finding (the file is still restored). Exit 2: it refused or failed closed; read
+stderr, and if it says it kept a baseline copy, restore from that copy by hand before anything else.
 
 When the helper cannot be used, do it by hand. Capture a scratch baseline **before** mutating, and
 verify the restore against that copy:
