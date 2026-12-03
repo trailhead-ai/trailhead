@@ -1421,26 +1421,29 @@ through the same `--diff` edit confined to the block.
 
 ## Outcome
 
-**Report the pass's found-work decisions first.** On every path that ends in a report, a slice
-chosen, a termination or an early stop alike, run
+**Close with the found-work report, in the order [the escalation rule's closing
+report](../_shared/escalation.md#the-closing-report-what-needs-the-operator-first) fixes.** On every
+path that ends in a report, a slice chosen, a termination or an early stop alike, run
 `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --session slice` once, for the whole pass. It
 lists the decisions the session's slice stream holds, whatever parent they sit under, and needs no
 `--parent`: that is every slice pass in the conversation, so a second pass in one conversation
-reports the first pass's decisions as well. Put the sentences it prints in your closing message,
-above any outcome line, as printed — a sentence left in an earlier message does not count. Copy them
-unchanged, as their own block: do not restate them as bullets, shorten them, or change their wording
-or capitalisation. For example "Folded spec/x#F2 into this slice: …", "Dropped spec/x#F3: <title>,
-because …", "Returned spec/x#F2 to open: …" and "Marked spec/x#F1 done by this slice: <title>.". Any
-failure step 4, step 7 or step 9 reported, with its reason-code and retry command, goes in the same
-report.
+reports the first pass's decisions as well. Build the closing message as that rule says: what needs
+the operator first, which holds the capture-failed block of every `entry` or `reopen-abandoned` call
+that exited 2 this pass, as the script printed it, and the script's `Needs the operator:` block;
+then the decision sentences, copied unchanged. A sentence left in an earlier message does not count.
+For example "Folded spec/x#F2 into this slice: …", "Dropped spec/x#F3: <title>, because …",
+"Returned spec/x#F2 to open: …" and "Marked spec/x#F1 done by this slice: <title>.". Any other
+failure step 4, step 7 or step 9 reported, with its reason-code and retry command, goes in what
+needs the operator. An entry whose fold failed is not reported as folded.
 
 **When the pass dropped any entry, name the way back.** Say that a dropped entry is put back with
 `found_work.py entry` and its `restore` transition, which appends a new open entry carrying the
 dropped one's work and leaves the dropped entry as it is, and never by editing the section by hand.
 
 **A pass that made no found-work decision says so in one line.** That same report then prints
-`The slice made no decisions about found work.`; put it in your closing message, above any outcome
-line, unchanged, as its own line. A refusal ends on its own outcome line and prints nothing else.
+`The slice made no decisions about found work.`; put it in your closing message, in the place the
+rule gives the decision sentences, unchanged, as its own line. A refusal ends on its own outcome
+line and prints nothing else.
 
 **Under `--unattended`, the handoff below does not apply.** Report the chosen slice, its value claim
 and the new parent task's record id in prose, then finish the run block and end:

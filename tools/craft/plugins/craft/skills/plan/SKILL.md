@@ -1137,13 +1137,16 @@ every Critical finding has a disposition. Important and Minor findings do not bl
 
 ### 9. Present for Approval
 
-**Every plan's closing message carries the found-work report.** Run
-`${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --parent task/<parent-name> --session plan` and
-put its sentences, as printed, in your final message; a report left in an earlier message is not in
-the closing one. With folded entries it lists where each went, which entries became part of which
-task and which were reopened and why. A plan that made no found-work decision prints the one line
-the command returns, `The plan made no decisions about found work.`, and that line goes in the
-closing message all the same.
+**Every plan's closing message carries the found-work report, in the order [the escalation rule's
+closing report](../_shared/escalation.md#the-closing-report-what-needs-the-operator-first) fixes.**
+Run `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --parent task/<parent-name> --session plan`
+and put its output, as printed, in your final message, arranged as that rule says: what needs the
+operator first, which holds the capture-failed block of every `entry` call that exited 2 this pass
+and the script's `Needs the operator:` block, then the decision sentences; a report left in an
+earlier message is not in the closing one. With folded entries it lists where each went, which
+entries became part of which task and which were reopened and why. A plan that made no found-work
+decision prints the one line the command returns, `The plan made no decisions about found work.`,
+and that line goes in the closing message all the same.
 
 **Under `--unattended`, nothing below applies, except that this closing message, with the report
 above in it, goes just before the `outcome:` line, which stays last: the approval wait is skipped
