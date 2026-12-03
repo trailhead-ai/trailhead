@@ -590,6 +590,14 @@ def test_a_thread_resolved_only_by_the_build_bot_named_in_the_launch_identity_is
     )
 
 
+def test_a_thread_resolved_only_by_the_stored_build_bot_is_an_unresolved_finding(tmp_path, capsys):
+    forge = _forge_with(threads=[_thread(resolved=True, by="acme-bot", n=6), _thread(resolved=True, by="a-human", n=7)])
+    code, out, _ = _run(_stored(tmp_path), forge, capsys)
+    assert (code, [(h["code"], h["evidence"]) for h in json.loads(out)["holds"]]) == (
+        0, [("unresolved-review-finding", [f"{PR_URL}#discussion_r6"])]
+    )
+
+
 def test_merge_inside_the_hub_merges_through_the_launchs_gh_config_with_the_store_unreadable(hub, capsys):
     env, forge_dir = hub
     _group(env)
