@@ -47,7 +47,7 @@ def _run(env, forge, capsys, plan=COVERING, argv=None):
     return code, out.out, out.err
 
 
-def test_the_contract_fixtures_override_codes_are_ranger_merges_hold_codes():  # inert-gate: allow contract seam
+def test_the_contract_fixtures_override_codes_are_ranger_merges_hold_codes():  # inert-gate: allow cross-repo seam
     contract = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())
     assert list(HOLD_CODES) == contract["merge_override_codes"]
 
@@ -248,8 +248,8 @@ MOVED = "gh: Head branch was modified. Review and try the merge again. (HTTP 409
 
 
 class _MergeForge(_PullForge):
-    """_PullForge plus the merge routes: the pull request's mergeability, the repository's strategies, gh pr merge "
-    "and the branch delete."""
+    """_PullForge plus the merge routes: the pull request's mergeability, the repository's strategies, gh pr merge
+    and the branch delete."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

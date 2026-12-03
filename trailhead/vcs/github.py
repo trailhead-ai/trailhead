@@ -1435,7 +1435,8 @@ def _full_name(repo: object) -> str | None:
 
 
 def pull_request_mergeability(repo: str, pr: int, runner: rp.Runner) -> dict:
-    """{state, draft, mergeable, mergeable_state, branch, head_repo, base_repo} of repo#pr, as the forge reports it."""
+    """{state, draft, mergeable, mergeable_state, branch, head_repo, base_repo} of repo#pr,
+    as the forge reports it now."""
     base = _checked_pull_request(repo, pr)
     view = _gh_api(f"{base}/pulls/{pr}", None, runner)
     try:

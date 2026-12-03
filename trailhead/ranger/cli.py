@@ -175,8 +175,8 @@ def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin, ru
 
 @dataclass(frozen=True)
 class _Merger:
-    """Who the hub merges as: the logins, the build bot's login, a runner that authenticates as the merge "
-    "identity, and any secret to scrub."""
+    """Who the hub merges as: the logins, the build bot's login, a runner that authenticates as the merge
+    identity, and any secret to scrub."""
 
     identity: object
     bot_login: str | None
@@ -187,8 +187,8 @@ class _Merger:
         return text.replace(self.secret, "***") if self.secret else text
 
     def forge_error(self, exc: Exception) -> HoldCheckError:
-        """The error to print for a failed read or merge: the forge's text scrubbed of the token and fenced as "
-        "untrusted."""
+        """The error to print for a failed read or merge: the forge's text scrubbed of the token and fenced as
+        untrusted."""
         return HoldCheckError(wrap_untrusted(self.scrub(str(exc)), source="forge-error"))
 
 

@@ -267,8 +267,8 @@ def launch_identity_json(merge: MergeIdentity, build_login: str | None) -> str:
 
 
 def _require_launch_session_directory(config: str, env: dict[str, str]) -> None:
-    """Refuse a gh config directory that is not ``<Outpost state>/sessions/<id>/forge``, or whose session "
-    "directory is not private to the user."""
+    """Refuse a gh config directory that is not ``<Outpost state>/sessions/<id>/forge``, or whose session
+    directory is not private to the user."""
     forge = Path(os.path.realpath(config))
     sessions = Path(os.path.realpath(outpost_state(env=env))) / "sessions"
     try:
