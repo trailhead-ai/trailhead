@@ -5829,26 +5829,72 @@ def test_a_checker_severity_is_written_only_on_an_unrated_security_entry(capsys,
         assert entries(lore) == [] and update_calls(lore) == []
 
 
-@pytest.mark.parametrize("rows,why", [
-    ([crow(1, "merge", merge_into="F1", reason="r")], "itself"),
-    ([crow(1, "merge", merge_into="F2", reason="r"), crow(2, "drop", reason="r")], "an entry another row drops"),
-    ([crow(1, "merge", merge_into="F2", reason="r"), crow(2, "merge", merge_into="F1", reason="r")], "a cycle"),
-    ([crow(1, "merge", merge_into="F3", reason="r")], "a folded entry"),
-    ([crow(1, "merge", merge_into="F9", reason="r")], "an entry the spec does not have"),
+AWAITING = entry_md(4, extra="  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n")
+
+
+@pytest.mark.parametrize("rows,offenders,why", [
+    ([crow(1, "merge", merge_into="F1", reason="r")], ["F1"], "itself"),
+    ([crow(1, "merge", merge_into="F2", reason="r"), crow(2, "drop", reason="r")], ["F1"], "an entry another row drops"),
+    (
+        [crow(1, "merge", merge_into="F2", reason="r"), crow(2, "merge", merge_into="F1", reason="r")],
+        ["F1", "F2"], "a cycle",
+    ),
+    ([crow(1, "merge", merge_into="F3", reason="r")], ["F1"], "a folded entry"),
+    ([crow(1, "merge", merge_into="F9", reason="r")], ["F1"], "an entry the spec does not have"),
+    ([crow(1, "merge", merge_into="F4", reason="r")], ["F1"], "an entry awaiting the operator"),
 ])
-def test_a_merge_that_could_leave_no_copy_of_the_work_is_refused_and_writes_nothing(capsys, tmp_path, rows, why):
-    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2), entry_md(3, status="folded into task/OTHER")))
-    code, out, err = run_entry(cdoc(*rows), lore, capsys)
-    assert code == 1 and reason_of(err) == "bad-merge-target", why
-    assert entries(lore) == [] and update_calls(lore) == []
+def test_a_merge_that_could_leave_no_copy_of_the_work_is_left_unchecked_and_the_other_rows_still_land(
+    capsys, tmp_path, rows, offenders, why
+):
+    body = spec_body(entry_md(1), entry_md(2), entry_md(3, status="folded into task/OTHER"), AWAITING, entry_md(5))
+    lore = spec_lore(tmp_path, body)
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(*rows, crow(5, "keep")), lore, capsys)
+    assert code == 0, (why, err)
+    got = entries_of(lore)
+    for entry_id in offenders:
+        assert (got[entry_id].status_kind, got[entry_id].verdicts) == ("open", ()), why
+    assert list(got["F5"].verdicts) == [("keep", None)]
+    assert len(update_calls(lore)) == 1
+    added, _ = spec_diff(before, spec_now(lore))
+    assert "  - verdict: keep" in added
+    decisions = bodies(lore, "found-work")
+    unchecked = [d for d in decisions if d.endswith(" | why: check: unchecked bad-merge-target")]
+    assert len(unchecked) == len(offenders), why
+    assert [ln.split("| reason-code: ")[1] for ln in out.splitlines()] == ["none"] * len(out.splitlines())
 
 
-def test_a_merge_into_an_entry_awaiting_the_operator_is_refused_and_writes_nothing(capsys, tmp_path):
-    awaiting = entry_md(2, extra="  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n")
-    lore = spec_lore(tmp_path, spec_body(entry_md(1), awaiting))
-    code, out, err = run_entry(cdoc(crow(1, "merge", merge_into="F2", reason="r")), lore, capsys)
-    assert code == 1 and reason_of(err) == "bad-merge-target"
-    assert entries(lore) == [] and update_calls(lore) == []
+def test_a_batch_whose_only_row_is_an_unsafe_merge_writes_nothing_and_exits_as_a_no_op(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(crow(1, "merge", merge_into="F1", reason="r")), lore, capsys)
+    assert code == 0, err
+    assert update_calls(lore) == [] and spec_now(lore) == before
+
+
+def fkeep(n, verdict, **over):
+    return {"id": f"F{n}", "verdict": verdict, **over}
+
+
+@pytest.mark.parametrize("reply_rows,open_entries,shapes", [
+    ([fkeep(1, "merge", merge_into="F2", reason="same"), fkeep(2, "drop", reason="gone")], ["F1", "F2"],
+     {"F1": "retired by another row"}),
+    ([fkeep(1, "merge", merge_into="F1", reason="same")], ["F1"], {"F1": "itself"}),
+    ([fkeep(1, "merge", merge_into="F9", reason="same")], ["F1", "F2"], {"F1": "not open"}),
+])
+def test_verdicts_leaves_an_unsafe_merge_unchecked_and_names_its_shape(
+    capsys, tmp_path, reply_rows, open_entries, shapes
+):
+    items = [check_item(1, id="F1"), check_item(2, id="F2")]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced(reply_rows), open_entries=open_entries)
+    assert code == 0, err
+    by_id = {ln["id"]: ln for ln in lines}
+    for item_id, shape in shapes.items():
+        assert (by_id[item_id]["kind"], by_id[item_id]["reason_code"], by_id[item_id]["shape"]) == (
+            "unchecked", "bad-merge-target", shape
+        )
+    if len(reply_rows) == 2:
+        assert by_id["F2"]["kind"] == "drop"
 
 
 def test_a_hostile_reason_is_written_as_one_neutralized_scrubbed_line(capsys, tmp_path):

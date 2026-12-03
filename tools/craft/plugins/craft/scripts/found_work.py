@@ -282,9 +282,10 @@ appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appen
 verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held, or
 whose entry is a security finding, appends only `verdict: drop: checker <run>: ...` (a merge's reason prefixed
 `merged into F<n>: `) and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
-nothing and is only logged. A merge target must be another open entry, not one awaiting the operator,
-that no other row drops or merges
-(`bad-merge-target`). A `severity` is written only on a security entry that has none, else `malformed-input`. A
+nothing and is only logged. A merge row whose target is the entry itself, is not an open entry, awaits the
+operator, or is dropped or merged by another row (`unsafe_merge_shape`, the predicate `verdicts` shares) becomes an
+`unchecked` row with code `bad-merge-target` instead of refusing the batch: nothing is written for that entry, it stays
+open with no verdict for a later pass, and the batch's other rows land in the one write. A `severity` is written only on a security entry that has none, else `malformed-input`. A
 reason is scrubbed and neutralized before it is judged; a row that is not a security row may not carry the reserved
 security prefix (`reserved-security-prefix`), and a security row's reason is the replacement text exactly or none.
 `keep` reads `{"transition": "keep", "parent", "spec", "entries", "reason", "operator_answer"}` and appends
@@ -359,7 +360,8 @@ unchecked item. `severity` is the checker's rating, carried only for an item wit
 severity and only when it is one of `followups.URGENT_SEVERITIES`: the checker can raise an unrated security finding's
 severity but never lower it, so a `low` or `informational` rating is dropped and the finding stays unrated and urgent.
 Otherwise `null`. `merge_into` is set for a merge only. An item with no
-verdict, two verdicts, an unrecognised kind, a bad reason or a bad merge target is `unchecked` with `reason_code`
+verdict, two verdicts, an unrecognised kind, a bad reason or a bad merge target (one that is the item itself, not an open entry, or dropped or merged by another verdict, the row
+then carrying `shape` naming which) is `unchecked` with `reason_code`
 one of `UNCHECKED_CODES` (no-verdict, duplicate-verdict, unreadable-verdict, bad-reason, bad-merge-target); a reply
 that is empty, has no json block, has more than one, or is not `{"verdicts": [...]}` makes every item unchecked
 (empty-reply, no-json-block, multiple-json-blocks, unreadable-reply). A verdict for an id not given adds no line.
@@ -2052,20 +2054,34 @@ def _check_targets(reason: str, runner, vault: str | None) -> None:
             raise Refusal(f"{task} is {sidecar['status']}, so work moved there is not tracked", "drop-target-closed")
 
 
-def _check_merge_target(target: str, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> None:
-    """Refuse (bad-merge-target) a merge whose target is the entry itself, is not an open entry of the spec, awaits
-    the operator's answer on its own drop, or is dropped or merged by another row of the batch, so no batch can
-    retire every copy of a piece of work."""
-    others = {m.entry_id: m.row.kind for m in batch if m.kind == "check" and m.entry_id != e.id}
-    found = by_id.get(target)
-    if (
-        found is None
-        or found.id == e.id
-        or found.status_kind != "open"
-        or found.awaits_operator
-        or others.get(target) in ("drop", "merge")
-    ):
-        raise Refusal(f"{e.id} cannot be merged into {target}", "bad-merge-target")
+def unsafe_merge_shape(
+    entry_id: str, target: str, open_ids: set[str], awaiting_ids: set[str], retiring_ids: set[str]
+) -> str | None:
+    """Why a merge of `entry_id` into `target` could leave no copy of the work, or None when it is safe: the target
+    is the entry itself, is not an open entry, awaits the operator's answer on its own drop, or is dropped or merged
+    by another row of the same batch. `verdicts` and `check` both judge a merge row with this."""
+    if target == entry_id:
+        return "itself"
+    if target not in open_ids:
+        return "not open"
+    if target in awaiting_ids:
+        return "awaiting the operator"
+    if target in retiring_ids:
+        return "retired by another row"
+    return None
+
+
+def _check_merge_target(
+    target: str, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]
+) -> str | None:
+    """The unsafe shape of a merge of `e` into `target` (see `unsafe_merge_shape`), or None."""
+    return unsafe_merge_shape(
+        e.id,
+        target,
+        {i for i, x in by_id.items() if x.status_kind == "open"},
+        {i for i, x in by_id.items() if x.awaits_operator},
+        {m.entry_id for m in batch if m.kind == "check" and m.entry_id != e.id and m.row.kind in ("drop", "merge")},
+    )
 
 
 def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> Move:
@@ -2081,8 +2097,8 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
     if row.kind == "keep":
         why = f"check: keep {row.run}" + (f": {_joinable(reason)}" if reason else "")
         return replace(m, why=why, verdicts=(("keep", None),), severity=row.severity)
-    if row.kind == "merge":
-        _check_merge_target(row.merge_into, e, by_id, batch)
+    if row.kind == "merge" and _check_merge_target(row.merge_into, e, by_id, batch):
+        return replace(m, why="check: unchecked bad-merge-target")
     merged = f"merged into {row.merge_into}: " if row.kind == "merge" else ""
     label = f"checker {row.run}: {merged}"
     reason = _fit(label, reason)
@@ -2643,7 +2659,7 @@ def _read_verdict(raw: dict, item: dict, open_ids: set[str]) -> tuple[dict | Non
     target = None
     if kind == "merge":
         target = raw.get("merge_into")
-        if not isinstance(target, str) or target not in open_ids:
+        if not isinstance(target, str) or not target:
             return None, "bad-merge-target"
     severity = None
     given = raw.get("severity")
@@ -2676,12 +2692,17 @@ def read_verdicts(items: list[dict], open_ids: set[str], reply: str, run_id: str
     """One normalized verdict per item, in item order: a keep, drop or merge the reply gave, or `unchecked` with the
     code that says why not."""
     verdicts, why_not = _verdict_blocks(reply)
+    items_by_id = {item["id"]: item for item in items}
     by_id: dict[str, list[dict]] = {}
     for raw in verdicts or []:
         rid = raw.get("id") if isinstance(raw, dict) else None
         if isinstance(rid, str):
             by_id.setdefault(rid, []).append(raw)
     lines = []
+    retiring = {
+        i for i, given in by_id.items() if len(given) == 1 and _read_verdict(given[0], items_by_id.get(i, {}), open_ids)[0]
+        and given[0].get("verdict") in ("drop", "merge")
+    }
     for item in items:
         row = {"id": item["id"], "kind": "unchecked", "reason": None, "reason_code": None, "merge_into": None,
                "severity": None, "run_id": run_id, "security": item.get("security") is True,
@@ -2699,6 +2720,13 @@ def read_verdicts(items: list[dict], open_ids: set[str], reply: str, run_id: str
                 row["reason_code"] = code
             else:
                 row.update(read)
+                shape = (
+                    unsafe_merge_shape(item["id"], read["merge_into"], open_ids, set(), retiring - {item["id"]})
+                    if read["kind"] == "merge" else None
+                )
+                if shape:
+                    row.update(kind="unchecked", reason=None, reason_code="bad-merge-target", merge_into=None,
+                               severity=None, shape=shape)
         lines.append(row)
     return lines
 
