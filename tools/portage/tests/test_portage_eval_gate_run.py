@@ -462,17 +462,22 @@ class TestArgv:
             assert flag in argv
 
     @pytest.mark.parametrize("tier,model", [("merge", "opus"), ("push", "sonnet")])
-    def test_the_runner_gets_the_plan_entrys_model_and_the_verdict_applies_its_runs_and_pass_bar(
+    def test_the_runner_gets_the_plan_entrys_model_not_its_push_or_merge_model(
             self, env, tier, model):
         env.cases[0].update(
             runs=5, pass_at=4, push_model="sonnet", merge_model="opus",
-            runner={**RUNNER, "model": model})
+            runner={**RUNNER, "model": model, "push_model": "haiku"})
         env.plan(tier=tier)
         env.fake(pool=_result([PASS, PASS, PASS, FAIL, FAIL], costUsd=0.1))
         assert env.run() == 0
-        asked = [int(env.asked(c, "--runs")) for c in env.case_calls]
-        assert [env.asked(c, "--model") for c in env.case_calls] == [model] * len(asked)
-        assert sum(asked) == 5
+        assert [env.asked(c, "--model") for c in env.case_calls] == [model] * len(env.case_calls)
+
+    def test_the_verdict_applies_the_plan_entrys_runs_and_pass_bar(self, env):
+        env.cases[0].update(runs=5, pass_at=4)
+        env.plan()
+        env.fake(pool=_result([PASS, PASS, PASS, FAIL, FAIL], costUsd=0.1))
+        assert env.run() == 0
+        assert sum(int(env.asked(c, "--runs")) for c in env.case_calls) == 5
         r = env.result()
         assert (r["verdict"], r["passed"], r["failed"]) == ("fail", 3, 2)
 
