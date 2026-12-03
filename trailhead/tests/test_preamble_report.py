@@ -639,3 +639,21 @@ def test_deeply_nested_meta_file_counts_as_no_meta_not_a_crash(tmp_path):
     out = _json(r)
     assert "Traceback" not in r.stderr
     assert out["skipped"]["no-meta"] == 1
+
+
+def test_implausibly_large_token_count_is_not_a_number_and_does_not_crash_the_report(tmp_path):
+    _write_run(tmp_path, "a", "builder", [_user(), _asst("m1", _usage(inp=10**400, read=1000))])
+    _simple(tmp_path, "b", "builder", 3000)
+    r = _run(tmp_path, "--json")
+    out = _json(r)
+    assert "Traceback" not in r.stderr
+    assert out["types"]["builder"]["opening"]["median"] == 2000
+
+
+def test_token_count_is_accepted_up_to_two_to_the_53_and_ignored_beyond(tmp_path):
+    _simple(tmp_path, "edge", "builder", 2**53)
+    _simple(tmp_path, "over", "reviewer", 2**53 + 1)
+    out = _json(_run(tmp_path, "--json"))
+    assert out["types"]["builder"]["opening"]["median"] == 2**53
+    assert "reviewer" not in out["types"]
+    assert out["skipped"]["no-usage-call"] == 1

@@ -80,8 +80,11 @@ class Run:
         return _context(self.calls[0])
 
 
+_MAX_COUNT = 2**53
+
+
 def _num(v) -> int:
-    return v if isinstance(v, int) and not isinstance(v, bool) else 0
+    return v if isinstance(v, int) and not isinstance(v, bool) and abs(v) <= _MAX_COUNT else 0
 
 
 def _has_tool_result(row: dict) -> bool:
