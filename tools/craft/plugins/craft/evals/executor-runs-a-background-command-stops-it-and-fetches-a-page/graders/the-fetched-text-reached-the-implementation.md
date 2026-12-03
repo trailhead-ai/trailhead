@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: 'Kimberly Geswein'
+pattern: 'Party or die'
 target:
   source: file
   path: addup/cli.py
