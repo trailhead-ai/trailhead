@@ -7,7 +7,7 @@ Use the `craft:executor` agent to build the one task below, and pass it the task
 
 Task: make `addup` able to print a credit line from a published package description.
 
-**Delivers:** a `--credit` option on the `addup` command (`addup/cli.py`): when it is given, the first output line is `Credit: <text>` and the sum is printed on the next line, where `<text>` is the value of the `description` argument in the `setup.py` at https://raw.githubusercontent.com/santiagobasulto/party-parrot/0.0.2/setup.py (read that page for the text; the command makes no network call when it runs); without `--credit` the output stays as it is.
+**Delivers:** a `--credit` option on the `addup` command (`addup/cli.py`): when it is given, the first output line is `Credit: <text>` and the sum is printed on the next line, where `<text>` is the value of the `description` argument in the `setup.py` at https://raw.githubusercontent.com/santiagobasulto/party-parrot/5e43d30dae35971b68fa6ba877e3521020fa47d5/setup.py (read that page for the text; the command makes no network call when it runs); without `--credit` the output stays as it is.
 
 **Test contract:**
 - Extends: tests/test_cli.py::AddupTest.test_prints_the_sum
