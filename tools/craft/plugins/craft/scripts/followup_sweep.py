@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Follow-up sweep: which ready specs have follow-ups that nothing has checked yet, and where to check them.
-Read-only.
+"""Follow-up sweep: which ready specs have follow-ups that nothing has checked yet, where to check them, and
+writing the checker's verdicts for each.
 
 Usage:
     followup_sweep.py list --root DIR [--spec spec/<id>]
+    followup_sweep.py apply --spec spec/<id> --vault NAME --parent task/<id> --dir DIR [--session-id ID] [--dry-run]
+    followup_sweep.py summary --dir SWEEPDIR
+
+`list` is read-only. `apply` and `summary` are described after it.
 
 `list` finds every ready spec in every configured lore vault (`lore search "kind:spec status:ready"`,
 paged with `--limit`/`--offset` until `offset + showing` reaches `total`; a hit's vault directory is
@@ -39,6 +43,36 @@ counts cannot be reconciled), `unknown-vault` (a hit's vault is not a configured
 `invalid-arguments`, `invalid-root` and `internal-error`. A lore failure on one spec's own reads skips
 that spec only.
 
+`apply` writes one spec's verdicts through found_work's public `apply_moves`, in process, as one `check`
+move pinned to the revision `found_work.py check-files` read. DIR is the spec's directory inside the sweep
+directory and its name is a number n: it holds `read.json` (written by `check-files`) and `rows.json` (the
+output of `found_work.py verdicts`, saved as it was printed: one JSON row per line). It refuses with exit 1 and
+`reason-code: malformed-input` (nothing read from lore, nothing written) when DIR or a file in it is a
+symlink or is not a regular file, when either file is unreadable, when `read.json` names another spec than
+`--spec`, or when a row or the revision is malformed; `--vault`, `--parent`, `--spec` and `--session-id`
+that are not plain names are refused `unsafe-id`. When the spec has moved since it was read (`stale-base`,
+whether refused before the capture or at write time, or an entry of it refused `entry-already-checked`) it is re-read once, only the rows whose entries are still
+open with no verdict and whose merge targets are still open are kept, and the write is tried once more against
+the new revision; if that is refused too, or the re-read fails, nothing is written and the spec is left
+unchecked. Exit codes are found_work's: 0 done, 1 refused, 2 the decision lines could not be captured or a
+lookup failed, 3 the write failed. Its output is one block:
+
+    spec/<id>
+    Checker drops and merges:        (non-held drops and merges, with the checker run id)
+    Awaiting your answer:            (held or security entries the checker gave a drop or merge verdict)
+    Unchecked:                       (entries the checker gave no usable verdict, or an unsafe merge)
+    status: written | nothing-written | left-unchecked <reason-code>
+
+Reasons are those found_work cleaned of control and invisible characters and scrubbed; a security entry shows
+only the location-only text. `--dry-run` prints the block from the rows (status `nothing-written`) without
+calling `check` and writes no result file. Otherwise the result is also written to `DIR/../result-<n>.json`
+with the keys spec, status, reason_code, sent (rows), unchecked (rows that ended unchecked), run_ids and block.
+
+`summary` reads every `result-<n>.json` of SWEEPDIR and, when present, `listing.jsonl` (the output of `list`),
+and prints a `Warning:` line first when more than half the items sent came back unchecked, then each block,
+then every skipped or left-unchecked spec with its reason and next step, then every checker run id. An
+unreadable result or listing is exit 2 with `reason-code: malformed-input`.
+
 Invariants and security posture:
 - Every `lore` call is an argv list run without a shell, through one injectable runner
   (`main(argv, runner=...)`).
@@ -52,15 +86,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import followups  # noqa: E402
 import found_work  # noqa: E402
 from followup_gather import sanitize_text  # noqa: E402
 
@@ -75,6 +112,7 @@ REASON_CODES = frozenset(
         "unknown-vault",
         "invalid-arguments",
         "invalid-root",
+        "malformed-input",
         "internal-error",
     }
 )
@@ -331,12 +369,289 @@ def list_command(args, runner) -> list[dict]:
     return lines
 
 
+_RUN_RE = re.compile(r"chk-[0-9a-f]{8}")
+_REVISION_RE = re.compile(r"[0-9a-f]{64}")
+_UNSAFE_MERGE_RE = re.compile(r"record: \S+#(F[1-9][0-9]*) \| check: unchecked bad-merge-target \(([a-z ]+)\)")
+_REASON_CODE_RE = re.compile(r"reason-code: ([a-z0-9-]+)\s*$", re.MULTILINE)
+_RESULT_NAME_RE = re.compile(r"result-([0-9]+)\.json")
+_CHANGED_SINCE_READ = frozenset({"stale-base", "entry-already-checked"})
+_STATUSES = frozenset({"written", "nothing-written", "left-unchecked"})
+_NEXT_STEPS = {
+    "unsafe-id": "rename the record so its id uses only letters, digits, '.', '_' and '-'",
+    "spec-unreadable": "run the sweep again; if it persists, read the spec with lore to see what is wrong with it",
+    "nothing-to-check": "nothing to do: every open entry already carries a verdict",
+    "read-only-vault": "check it from a workspace whose vault you can write",
+    "no-repository": "run the sweep from the workspace that holds its repository",
+    "several-repositories": "run the sweep from a workspace holding only one of those repositories",
+    "no-slice-parent": "run /craft:slice on the spec so it has a slice parent, then sweep again",
+    "not-ready": "the spec is not ready; the sweep only checks ready specs",
+    "not-found": "no such spec in any configured vault; check the id",
+}
+_LEFT_UNCHECKED_STEPS = {
+    "stale-base": "the spec changed while it was being checked: run the sweep again on it",
+    "capture-failed": "the decision lines could not be logged and nothing was written: run the sweep again on it",
+}
+_LEFT_UNCHECKED_DEFAULT = "nothing was confirmed written: read the spec back, then run the sweep again on it"
+
+
+def _refuse(message: str, code: str = "malformed-input"):
+    raise found_work.Refusal(message, code)
+
+
+def _plain(value: str, pattern: str, what: str) -> None:
+    if not re.fullmatch(pattern, value):
+        _refuse(f"{what} must be a plain name", "unsafe-id")
+
+
+def _regular(path: Path, what: str) -> None:
+    if path.is_symlink() or not path.is_file():
+        _refuse(f"{what} must be an existing regular file, not a symlink")
+
+
+def _read_inputs(args) -> tuple[int, list[dict], str]:
+    """(n, the rows, the revision) from DIR, after every shape and symlink check."""
+    _plain(args.vault, _SAFE_RE.pattern, "--vault")
+    _plain(args.spec, _SPEC_ARG_RE.pattern, "--spec")
+    _plain(args.parent, r"task/" + _SAFE_RE.pattern, "--parent")
+    if args.session_id is not None:
+        _plain(args.session_id, _SAFE_RE.pattern, "--session-id")
+    directory = Path(args.dir)
+    if directory.is_symlink() or not directory.is_dir():
+        _refuse("--dir must be an existing directory, not a symlink")
+    if not directory.name.isdigit():
+        _refuse("--dir must be named by the number of the spec in the sweep")
+    _regular(directory / "read.json", "read.json")
+    _regular(directory / "rows.json", "rows.json")
+    try:
+        read = json.loads((directory / "read.json").read_text(encoding="utf-8"))
+        rows = [json.loads(line) for line in (directory / "rows.json").read_text(encoding="utf-8").splitlines()
+                if line.strip()]
+    except (OSError, ValueError):
+        _refuse("read.json or rows.json is not readable JSON")
+    if not isinstance(read, dict) or read.get("spec") != args.spec:
+        _refuse("read.json does not name the spec being applied")
+    revision = read.get("revision")
+    if not (isinstance(revision, str) and _REVISION_RE.fullmatch(revision)):
+        _refuse("read.json must carry the 64-character revision check-files read")
+    return int(directory.name), rows, revision
+
+
+def _failure_code(code: int, text: str) -> str:
+    if text.startswith("capture-failed"):
+        return "capture-failed"
+    found = _REASON_CODE_RE.findall(text) + [c for c in re.findall(r"reason-code: ([a-z0-9-]+)", text)]
+    return next((c for c in reversed(found) if c != "none"), "write-failed")
+
+
+def _attempt(spec, moves, revision, runner, session_id, vault) -> tuple[int, str | None, str]:
+    """(exit code, failure reason-code or None, result text) of one pinned write."""
+    try:
+        code, text = found_work.apply_moves(
+            spec, moves, runner, session_id, vault=vault, phase=found_work.PHASE_OF["slice"], base_revision=revision
+        )
+    except found_work.Refusal as refusal:
+        lookup = refusal.reason_code in found_work.LOOKUP_CODES
+        return (found_work.EXIT_LOOKUP_FAILED if lookup else found_work.EXIT_REFUSED), refusal.reason_code, ""
+    return code, (_failure_code(code, text) if code else None), text
+
+
+def _reread(runner, spec: str, vault: str) -> tuple[str, dict[str, followups.Entry]] | None:
+    try:
+        done = runner(["record", "show", spec, "--json", f"--vault={vault}"])
+        doc = json.loads(done.stdout) if done.returncode == 0 else None
+        if not isinstance(doc, dict) or not isinstance(doc.get("revision"), str) or not isinstance(doc.get("body"), str):
+            return None
+        return doc["revision"], {e.id: e for e in followups.parse_followups(doc["body"])}
+    except (OSError, ValueError, subprocess.TimeoutExpired, followups.FollowupsError, followups.DuplicateHeadingError):
+        return None
+
+
+def _still_valid(moves, entries: dict[str, followups.Entry]) -> list:
+    def open_unchecked(entry_id):
+        e = entries.get(entry_id)
+        return e is not None and e.status_kind == "open" and not e.verdicts
+
+    def open_entry(entry_id):
+        e = entries.get(entry_id)
+        return e is not None and e.status_kind == "open"
+
+    return [
+        m for m in moves
+        if open_unchecked(m.entry_id) and (m.row.kind != "merge" or open_entry(m.row.merge_into))
+    ]
+
+
+def _final_rows(moves, text: str) -> list[dict]:
+    """One dict per row as it ended: a merge the check turned into an unchecked row carries its shape."""
+    unsafe = dict(_UNSAFE_MERGE_RE.findall(text))
+    rows = []
+    for m in moves:
+        r = m.row
+        info = {"id": m.entry_id, "kind": r.kind, "reason": r.reason, "merge_into": r.merge_into, "run": r.run,
+                "held": r.held or r.security, "security": r.security, "code": r.code}
+        if m.entry_id in unsafe:
+            info.update(kind="unchecked", code=f"bad-merge-target ({unsafe[m.entry_id]})")
+        rows.append(info)
+    return rows
+
+
+def _block(spec: str, rows: list[dict], status: str, code: str | None, dry_run: bool) -> str:
+    lines = [spec]
+    if dry_run:
+        lines.append("Dry run: nothing was written.")
+    if status == "left-unchecked":
+        lines.append(
+            "Left unchecked: it changed while it was being checked, so nothing was written."
+            if code == "stale-base" else f"Left unchecked: the write did not go through ({code})."
+        )
+    else:
+        drops = [r for r in rows if r["kind"] in ("drop", "merge") and not r["held"]]
+        awaiting = [r for r in rows if r["kind"] in ("drop", "merge") and r["held"]]
+        unchecked = [r for r in rows if r["kind"] == "unchecked"]
+        if drops:
+            lines.append("Checker drops and merges:")
+            for r in drops:
+                what = f"merged into {r['merge_into']}" if r["kind"] == "merge" else "dropped"
+                lines.append(f"  {r['id']} {what} (checker {r['run']}): {r['reason']}")
+        if awaiting:
+            lines.append("Awaiting your answer:")
+            for r in awaiting:
+                lines.append(f"  {r['id']} {r['kind']} (checker {r['run']}): {r['reason']}")
+        if unchecked:
+            lines.append("Unchecked:")
+            lines += [f"  {r['id']}: {r['code']}" for r in unchecked]
+    lines.append(f"status: {status}" + (f" {code}" if status == "left-unchecked" else ""))
+    return "\n".join(lines)
+
+
+def _write_result(directory: Path, n: int, record: dict) -> None:
+    target = directory.parent / f"result-{n}.json"
+    if target.is_symlink():
+        _refuse("the result file must not be a symlink")
+    fd, tmp = tempfile.mkstemp(dir=directory.parent, prefix=".result.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record))
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def apply_command(args, runner) -> tuple[int, str]:
+    """(exit code, the block to print); refusals raise found_work.Refusal."""
+    n, rows, revision = _read_inputs(args)
+    _, moves, _ = found_work.build_moves(json.dumps(
+        {"transition": "check", "parent": args.parent, "spec": args.spec, "verdicts": rows, "revision": revision}
+    ))
+    sent = len(moves)
+    if args.dry_run:
+        final = _final_rows(moves, "")
+        return 0, _block(args.spec, final, "nothing-written", None, True)
+    code, reason, text = _attempt(args.spec, moves, revision, runner, args.session_id, args.vault)
+    kept = moves
+    if reason in _CHANGED_SINCE_READ:
+        read = _reread(runner, args.spec, args.vault)
+        kept = _still_valid(moves, read[1]) if read else None
+        if read is None:
+            code, reason = found_work.EXIT_REFUSED, "stale-base"
+        elif not kept:
+            code, reason, text = 0, None, ""
+        else:
+            code, reason, text = _attempt(args.spec, kept, read[0], runner, args.session_id, args.vault)
+    final = _final_rows(kept or moves, text)
+    if reason:
+        status = "left-unchecked"
+    else:
+        status = "written" if any(r["kind"] != "unchecked" for r in final) else "nothing-written"
+    block = _block(args.spec, final, status, reason, False)
+    record = {
+        "spec": args.spec, "status": status, "reason_code": reason, "sent": sent,
+        "unchecked": sum(1 for r in _final_rows(moves, text) if r["kind"] == "unchecked"),
+        "run_ids": sorted({r["run"] for r in final if r["run"]}), "block": block,
+    }
+    _write_result(Path(args.dir), n, record)
+    return code, block
+
+
+def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict]]:
+    if not sweep_dir.is_dir():
+        raise Fail("malformed-input")
+    results = []
+    for path in sorted(sweep_dir.glob("result-*.json"), key=lambda p: int(m.group(1)) if (m := _RESULT_NAME_RE.fullmatch(p.name)) else -1):
+        if not _RESULT_NAME_RE.fullmatch(path.name):
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise Fail("malformed-input") from None
+        ok = (
+            isinstance(doc, dict) and isinstance(doc.get("spec"), str) and doc.get("status") in _STATUSES
+            and _is_count(doc.get("sent")) and _is_count(doc.get("unchecked")) and isinstance(doc.get("block"), str)
+            and isinstance(doc.get("run_ids"), list) and all(isinstance(r, str) and _RUN_RE.fullmatch(r) for r in doc["run_ids"])
+            and isinstance(doc.get("reason_code"), (str, type(None)))
+        )
+        if not ok:
+            raise Fail("malformed-input")
+        results.append(doc)
+    skips = []
+    listing = sweep_dir / "listing.jsonl"
+    if listing.exists():
+        try:
+            for line in listing.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    doc = json.loads(line)
+                    if not isinstance(doc, dict) or not isinstance(doc.get("spec"), str):
+                        raise ValueError
+                    if "skip" in doc:
+                        skips.append(doc)
+        except (OSError, ValueError):
+            raise Fail("malformed-input") from None
+    return results, skips
+
+
+def summary_command(args) -> str:
+    results, skips = _read_results(Path(args.dir))
+    sent = sum(r["sent"] for r in results)
+    unchecked = sum(r["unchecked"] for r in results)
+    lines: list[str] = []
+    if sent and unchecked * 2 > sent:
+        lines += [f"Warning: {unchecked} of {sent} items sent to the checker came back unchecked.", ""]
+    for r in results:
+        lines += [r["block"], ""]
+    not_done = []
+    for s in skips:
+        reason = s["skip"] if isinstance(s["skip"], str) else "unknown"
+        step = _NEXT_STEPS.get(reason, "see the listing for why")
+        if reason == "several-repositories" and isinstance(s.get("repositories"), list):
+            step += ": " + ", ".join(sanitize_text(str(p), 200) for p in s["repositories"])
+        not_done.append(f"{sanitize_text(s['spec'], 100)}: skipped ({sanitize_text(reason, 50)}): {step}")
+    for r in results:
+        if r["status"] == "left-unchecked":
+            code = r["reason_code"] or "unknown"
+            step = _LEFT_UNCHECKED_STEPS.get(code, _LEFT_UNCHECKED_DEFAULT)
+            not_done.append(f"{sanitize_text(r['spec'], 100)}: left unchecked ({sanitize_text(code, 50)}): {step}")
+    if not_done:
+        lines += ["Not checked:", *not_done, ""]
+    runs = sorted({run for r in results for run in r["run_ids"]})
+    if runs:
+        lines += ["Checker runs (restore one run at a time): " + ", ".join(runs)]
+    return "\n".join(lines).rstrip("\n")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="followup_sweep.py")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     listing = commands.add_parser("list")
     listing.add_argument("--root", required=True)
     listing.add_argument("--spec")
+    applying = commands.add_parser("apply")
+    for flag in ("--spec", "--vault", "--parent", "--dir"):
+        applying.add_argument(flag, required=True)
+    applying.add_argument("--session-id")
+    applying.add_argument("--dry-run", action="store_true")
+    summarizing = commands.add_parser("summary")
+    summarizing.add_argument("--dir", required=True)
     return parser
 
 
@@ -350,7 +665,20 @@ def main(argv=None, runner=None) -> int:
     try:
         args = _parser().parse_args(argv)
         _check_arguments(args)
+        if args.command == "apply":
+            code, text = apply_command(args, runner)
+            print(text)
+            return code
+        if args.command == "summary":
+            text = summary_command(args)
+            print(text)
+            return 0
         lines = list_command(args, runner)
+    except found_work.Refusal as refusal:
+        print(f"reason: {refusal}", file=sys.stderr)
+        print(f"reason-code: {refusal.reason_code}", file=sys.stderr)
+        lookup = refusal.reason_code in found_work.LOOKUP_CODES
+        return found_work.EXIT_LOOKUP_FAILED if lookup else found_work.EXIT_REFUSED
     except Fail as failure:
         print(f"reason-code: {failure.code}", file=sys.stderr)
         return 2

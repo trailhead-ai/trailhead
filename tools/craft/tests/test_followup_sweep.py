@@ -1,10 +1,12 @@
-"""followup_sweep.py list: which ready specs have unchecked follow-ups, where to check them, and why the
-others are skipped. Driven through the in-process lore runner over throwaway vaults. The seam file runs the
-script as a subprocess."""
+"""followup_sweep.py: `list` says which ready specs have unchecked follow-ups, where to check them and why the
+others are skipped; `apply` writes one spec's verdicts once and prints what it did; `summary` closes the
+sweep. Driven through the in-process lore runner over throwaway vaults. The seam file runs the script as a
+subprocess."""
 
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -455,3 +457,347 @@ def test_a_root_that_is_not_a_directory_exits_with_a_reason_code(lore, tmp_path,
 
     assert (code, lines) == (2, [])
     assert "reason-code: invalid-root" in err
+
+
+# --- apply and summary -------------------------------------------------------------------------------
+
+RUN = "chk-0a1b2c3d"
+SECURITY_TEXT = "security finding " + chr(0x2014) + " see location"
+INVISIBLES = [chr(0x200B), chr(0x202E), chr(0x2066)]
+
+
+def row(entry, kind="keep", reason=None, merge_into=None, code=None, security=False, held=False, run=RUN):
+    return {"id": entry, "kind": kind, "reason": reason, "reason_code": code, "merge_into": merge_into,
+            "severity": None, "run_id": run, "security": security, "held": held}
+
+
+def spec_state(lore):
+    n = len(lore.calls)
+    done = lore(["record", "show", "spec/s", "--vault", "alpha", "--json"])
+    del lore.calls[n:]
+    return json.loads(done.stdout)
+
+
+def entries_of(lore):
+    import followups
+    return {e.id: e for e in followups.parse_followups(spec_state(lore)["body"])}
+
+
+def edit_spec(lore, body):
+    setup(lore, ["record", "update", "spec/s", "--vault", "alpha", "--base", spec_state(lore)["revision"]], body)
+
+
+def updates(lore):
+    return [argv for argv, _ in lore.calls if argv[:2] == ["record", "update"]]
+
+
+class Sweep:
+    """One spec's apply directory inside a sweep directory, after check-files has read the spec."""
+
+    def __init__(self, lore, tmp_path, body, number=1):
+        add_spec(lore, "alpha", "s", body)
+        self.lore, self.sweep = lore, tmp_path / "sweep"
+        self.dir = self.sweep / str(number)
+        self.dir.mkdir(parents=True)
+        self.number = number
+        import contextlib
+        import found_work
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert found_work.main(["check-files", "--spec", "spec/s", "--vault", "alpha", "--dir", str(self.dir)],
+                                   runner=lore) == 0
+
+    def rows(self, *rows):
+        (self.dir / "rows.json").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def apply(self, capsys, *extra, runner=None):
+        argv = ["apply", "--spec", "spec/s", "--vault", "alpha", "--parent", "task/p", "--dir", str(self.dir), *extra]
+        code = sweep.main(argv, runner=runner or self.lore)
+        out = capsys.readouterr()
+        return code, out.out, out.err
+
+    def result(self):
+        return json.loads((self.sweep / f"result-{self.number}.json").read_text())
+
+
+def five(*, held_verdict=None):
+    return spec_body(*(entry_md(n) for n in range(1, 5)), entry_md(5, verdict=held_verdict))
+
+
+def test_a_spec_with_a_keep_a_drop_and_a_merge_is_written_in_one_update_with_all_three_verdicts(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1"), row("F2", "drop", "obsolete"), row("F3", "merge", "same as F4", merge_into="F4"))
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, err
+    assert len(updates(lore)) == 1
+    now = entries_of(lore)
+    assert now["F1"].verdicts and now["F1"].status_kind == "open"
+    assert now["F2"].status_kind == "dropped"
+    assert now["F3"].status_kind == "dropped" and now["F3"].verdicts
+    assert out.splitlines()[-1] == "status: written"
+
+
+def test_a_spec_changed_after_it_was_read_is_written_on_the_retry_with_only_the_rows_still_valid(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"), row("F2", "drop", "stale"))
+    body = spec_state(lore)["body"]
+    f2 = entry_md(2)
+    assert f2 in body
+    edit_spec(lore, body.replace(f2, entry_md(2, verdict="keep")) + "\n" + entry_md(6))
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, (err, out)
+    assert len(updates(lore)) == 1
+    now = entries_of(lore)
+    assert now["F1"].status_kind == "dropped"
+    assert now["F2"].status_kind == "open" and len(now["F2"].verdicts) == 1
+    assert "F6" in now
+    assert out.splitlines()[-1] == "status: written"
+
+
+class ChangesBeforeEveryRead:
+    """A runner that edits the spec just before every read of it, so no revision a caller holds is current."""
+
+    def __init__(self, lore):
+        self.lore, self.edits = lore, 0
+
+    def __call__(self, argv, stdin=None):
+        if argv[:3] == ["record", "show", "spec/s"]:
+            self.edits += 1
+            body = spec_state(self.lore)["body"]
+            edit_spec(self.lore, body + f"\n<!-- change {self.edits} -->\n")
+        return self.lore(argv, stdin)
+
+
+def test_a_spec_that_changes_again_on_the_retry_is_left_as_it_is_and_reported_left_unchecked(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    changer = ChangesBeforeEveryRead(lore)
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys, runner=changer)
+
+    assert code == 1
+    assert out.splitlines()[-1] == "status: left-unchecked stale-base"
+    assert updates(lore) == []
+    assert f"<!-- change {changer.edits} -->" in spec_state(lore)["body"]
+    assert entries_of(lore)["F1"].status_kind == "open"
+    assert s.result()["status"] == "left-unchecked"
+
+
+def test_the_block_lists_drops_with_their_run_id_held_entries_awaiting_the_operator_and_unchecked_entries(
+    lore, tmp_path, capsys
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(
+        row("F1", "drop", "obsolete code"),
+        row("F2", "drop", "covered by F4", held=True),
+        row("F3", "drop", SECURITY_TEXT, security=True, held=True),
+        row("F4", "merge", "same as F5", merge_into="F5"),
+        row("F5", "unchecked", code="no-verdict"),
+    )
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, err
+    sections = {}
+    current = None
+    for line in out.splitlines():
+        if line and not line.startswith(" ") and line.endswith(":"):
+            current = line
+            sections[current] = []
+        elif current and line.strip():
+            sections[current].append(line.strip())
+    drops = next(v for k, v in sections.items() if k.startswith("Checker drops"))
+    awaiting = next(v for k, v in sections.items() if k.startswith("Awaiting"))
+    unchecked = next(v for k, v in sections.items() if k.startswith("Unchecked"))
+    assert any("F1" in d and RUN in d and "obsolete code" in d for d in drops)
+    assert any("F4" in d and "merged into F5" in d and RUN in d for d in drops)
+    assert any("F2" in a and "covered by F4" in a for a in awaiting)
+    assert any("F3" in a and SECURITY_TEXT in a for a in awaiting)
+    assert not any("F3" in d or "F2" in d for d in drops)
+    assert any("F5" in u and "no-verdict" in u for u in unchecked)
+    assert out.splitlines()[0] == "spec/s"
+
+
+def test_a_merge_into_an_entry_another_row_drops_is_listed_unchecked_with_its_shape(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"), row("F2", "merge", "same as F1", merge_into="F1"))
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, err
+    assert any(line.strip().startswith("F2") and "bad-merge-target (retired by another row)" in line
+               for line in out.splitlines())
+    assert entries_of(lore)["F2"].status_kind == "open" and not entries_of(lore)["F2"].verdicts
+
+
+def test_a_reason_with_zero_width_and_bidi_characters_prints_neutralized(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "stale" + INVISIBLES[0] + "code " + INVISIBLES[1] + "removed" + INVISIBLES[2]))
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, err
+    assert "stale code removed" in out
+    assert not any(ch in out for ch in INVISIBLES)
+
+
+def test_a_dry_run_prints_the_block_and_leaves_the_spec_byte_identical(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete code"), row("F2"))
+    before = spec_state(lore)
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys, "--dry-run")
+
+    assert code == 0, err
+    assert "F1" in out and "obsolete code" in out and RUN in out
+    assert out.splitlines()[-1] == "status: nothing-written"
+    assert updates(lore) == []
+    assert spec_state(lore) == before
+    assert not (s.sweep / "result-1.json").exists()
+
+
+@pytest.mark.parametrize("breakage", ["rows-symlink", "read-symlink", "dir-symlink", "read-names-another-spec"])
+def test_an_input_that_is_a_symlink_or_names_another_spec_is_refused_and_nothing_is_written(
+    lore, tmp_path, capsys, breakage
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    if breakage == "rows-symlink":
+        real = tmp_path / "real-rows.json"
+        (s.dir / "rows.json").rename(real)
+        (s.dir / "rows.json").symlink_to(real)
+    elif breakage == "read-symlink":
+        real = tmp_path / "real-read.json"
+        (s.dir / "read.json").rename(real)
+        (s.dir / "read.json").symlink_to(real)
+    elif breakage == "dir-symlink":
+        link = tmp_path / "sweep" / "2"
+        link.symlink_to(s.dir)
+        s.dir, s.number = link, 2
+    else:
+        read = json.loads((s.dir / "read.json").read_text())
+        (s.dir / "read.json").write_text(json.dumps({**read, "spec": "spec/other"}))
+    before = spec_state(lore)
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 1 and "reason-code: malformed-input" in err
+    assert updates(lore) == [] and spec_state(lore) == before
+    assert not list((tmp_path / "sweep").glob("result-*.json"))
+
+
+@pytest.mark.parametrize("file_name", ["rows.json", "read.json"])
+@pytest.mark.parametrize("state", ["missing", "not-json"])
+def test_an_unreadable_rows_or_read_file_writes_nothing_and_exits_with_a_reason_code(
+    lore, tmp_path, capsys, file_name, state
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    target = s.dir / file_name
+    target.unlink() if state == "missing" else target.write_text("{not json")
+    before = spec_state(lore)
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 1 and "reason-code: malformed-input" in err
+    assert updates(lore) == [] and spec_state(lore) == before
+
+
+@pytest.mark.parametrize("flag,value", [("--vault", "a b"), ("--parent", "task/../x"), ("--spec", "spec/a b"),
+                                        ("--session-id", "a b")])
+def test_an_argument_that_is_not_a_plain_name_is_refused_before_anything_is_read(lore, tmp_path, capsys, flag, value):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    argv = {"--spec": "spec/s", "--vault": "alpha", "--parent": "task/p", "--dir": str(s.dir), flag: value}
+    lore.calls.clear()
+
+    code = sweep.main(["apply", *(a for k, v in argv.items() for a in (k, v))], runner=lore)
+
+    assert code == 1 and "reason-code:" in capsys.readouterr().err
+    assert lore.calls == []
+
+
+def write_result(sweep_dir, n, *, sent, unchecked, run_ids=(RUN,), status="written", reason_code=None, block="spec/s"):
+    (sweep_dir / f"result-{n}.json").write_text(json.dumps({
+        "spec": f"spec/s{n}", "status": status, "reason_code": reason_code, "sent": sent, "unchecked": unchecked,
+        "run_ids": list(run_ids), "block": block,
+    }))
+
+
+def run_summary(sweep_dir, capsys):
+    code = sweep.main(["summary", "--dir", str(sweep_dir)])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+@pytest.mark.parametrize("sent,unchecked,warned", [(4, 2, False), (4, 3, True), (3, 2, True), (1, 0, False)])
+def test_the_summary_warns_first_only_when_more_than_half_the_items_sent_came_back_unchecked(
+    tmp_path, capsys, sent, unchecked, warned
+):
+    sweep_dir = tmp_path / "sweep"
+    sweep_dir.mkdir()
+    write_result(sweep_dir, 1, sent=sent, unchecked=unchecked, block="BLOCK-ONE")
+
+    code, out, err = run_summary(sweep_dir, capsys)
+
+    assert code == 0, err
+    lines = out.splitlines()
+    assert (lines[0] == f"Warning: {unchecked} of {sent} items sent to the checker came back unchecked.") == warned
+    assert ("Warning:" in out) == warned
+    assert "BLOCK-ONE" in out
+
+
+def test_the_summary_lists_each_skip_and_left_unchecked_spec_with_its_next_step_and_every_run_id(tmp_path, capsys):
+    sweep_dir = tmp_path / "sweep"
+    sweep_dir.mkdir()
+    write_result(sweep_dir, 1, sent=2, unchecked=0, run_ids=("chk-00000001",))
+    write_result(sweep_dir, 2, sent=1, unchecked=0, run_ids=("chk-00000001", "chk-00000002"), status="left-unchecked",
+                 reason_code="stale-base", block="spec/s2")
+    (sweep_dir / "listing.jsonl").write_text("\n".join(json.dumps(x) for x in (
+        {"spec": "spec/s1", "vault": "alpha", "parent": "task/p", "repository": "/ws/repo"},
+        {"spec": "spec/elsewhere", "vault": "alpha", "skip": "no-repository"},
+        {"spec": "spec/both", "vault": "alpha", "skip": "several-repositories", "repositories": ["/ws/a", "/ws/b"]},
+        {"spec": "spec/bare", "vault": "alpha", "skip": "no-slice-parent"},
+    )) + "\n")
+
+    code, out, err = run_summary(sweep_dir, capsys)
+
+    assert code == 0, err
+    text = out.splitlines()
+    assert any(l.startswith("spec/elsewhere") and "run the sweep from the workspace that holds its repository" in l
+               for l in text)
+    assert any(l.startswith("spec/both") and "/ws/a" in l and "/ws/b" in l for l in text)
+    assert any(l.startswith("spec/bare") and "slice" in l for l in text)
+    assert any(l.startswith("spec/s2") and "stale-base" in l and "run the sweep again" in l for l in text)
+    assert "chk-00000001" in out and "chk-00000002" in out
+    assert out.count("chk-00000001") == 1
+
+
+def test_the_summary_of_a_sweep_directory_with_an_unreadable_result_fails_with_a_reason_code(tmp_path, capsys):
+    sweep_dir = tmp_path / "sweep"
+    sweep_dir.mkdir()
+    (sweep_dir / "result-1.json").write_text("{not json")
+
+    code, out, err = run_summary(sweep_dir, capsys)
+
+    assert code == 2 and out == "" and "reason-code: malformed-input" in err
+
+
+def test_the_summary_prints_the_block_apply_wrote_for_a_spec(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete code"))
+    assert s.apply(capsys)[0] == 0
+
+    code, out, err = run_summary(s.sweep, capsys)
+
+    assert code == 0, err
+    assert "F1" in out and "obsolete code" in out and RUN in out
