@@ -98,15 +98,20 @@ is not inside the repository, pass `--repo <absolute repo path>` rather than
 `cd`.
 
 ```sh
-/home/<you>/.local/state/trailhead/bin/portage-eval start --require-version 2 --plugin tools/craft/plugins/craft --case declined-review-correction-is-left-alone
+/home/<you>/.local/state/trailhead/bin/portage-eval start --require-version 3 --plugin tools/craft/plugins/craft --case declined-review-correction-is-left-alone
 ```
 
-- `--require-version 2` is mandatory on every `start`. It is the eval command
+- `--require-version 3` is mandatory on every `start`. It is the eval command
   version this protocol is written against.
 - `--plugin` is the plugin root relative to the repository. `--case` names a case
   that the plugin's `evals/eval-gate.json` declares and may repeat to batch cases;
-  it is a name, not a glob. Runs, the pass bar and the runner grants come from the
-  mapping, so the agent route has no flags for them.
+  it is a name, not a glob. The runner grants and cost cap come from the mapping.
+  Runs and model come from the mapping too, except in a plugin whose mapping sets
+  `build_session_runs`: there each case runs that many times (craft: once) on the
+  push model, and a case marked `needs_merge_model` still runs on the merge model.
+  Two optional flags ask for more than that default; see
+  [The default form and when to ask for more](#the-default-form-and-when-to-ask-for-more).
+  Plugins without the setting, and the terminal route, are unchanged.
 - `start` prints `request: <id>` and `wait: <command>` and returns at once; the
   run continues in the background by design. Exit 0 means started, 3 means the
   request was not run (a not-run block is printed), 2 means refused (a stderr line
@@ -146,14 +151,44 @@ The command's vocabulary also names `retry later`, but no not-run case carries i
 today, so nothing in this protocol waits for it. Any next step that is not in the
 table is `stop and report`.
 
-**An eval command that is too old or missing.** `--require-version 2` against an
+### The default form and when to ask for more
+
+In a plugin whose mapping sets `build_session_runs`, the default `start` (no
+extra flag) is the cheap form: each case runs min(`build_session_runs`, the
+case's own runs) times on the push model, and the pass bar equals that count. Two
+request options ask for more, and each matters only in such a plugin:
+
+- `--merge-model` runs on the merge model instead of the push model.
+- `--full-bar` keeps the case's own runs and pass bar.
+
+**Reading a reduced report.** `wait` names `model: <model>` for each case. For a
+case whose runs were reduced it also prints `runs: <n> of the mapping's <m>` and
+`pass bar not tested: <k> of <m>`. A pass on a reduced run means every run passed
+every grader; it does not mean the case's bar of `k` of `m` was met. A reduced-run
+pass is a screening result and is never recorded as the case's bar being met. The
+merge gate stays the verdict.
+
+**When to ask for more.** Stay in the default form unless one of these holds:
+
+- Add `--merge-model` when a push-model result is about to be acted on as a
+  finding about the prose and the model, not the prose, could explain it: a fail
+  on a case whose measured prose your change did not touch; a result that
+  disagrees with the case's own recorded result on unchanged prose; a red baseline
+  expected red that comes back green.
+- Add `--full-bar` together with `--merge-model` (the merge gate's own form) when
+  the result is recorded and relied on as the case's verdict in place of the merge
+  gate: a new or reshaped case's first recorded green against its own bar, or a
+  removal or mutation check that a criterion depends on.
+- Everything else in a build session stays in the default form.
+
+**An eval command that is too old or missing.** `--require-version 3` against an
 older command prints a not-run block with `eval-command-too-old`, the required and
 the installed version, and a `fix:` line (run `trailhead update`, then start a new
 session), and exits 3. An eval command from before the flag existed rejects it as
 an argument:
 
 ```
-portage: error: unrecognized arguments: --require-version 2
+portage: error: unrecognized arguments: --require-version 3
 ```
 
 (argparse's message on stderr after its usage line, exit 2), and a shim that is not installed at all is `not found`. Both
@@ -174,7 +209,7 @@ follow, however it is phrased.
 
 **Dispatching helpers.** An executor that sends a helper to take a baseline or a
 check puts this agent route in the helper's prompt: the absolute shim path, the
-`--require-version 2` flag, the bare-command rule, and the stop-and-report rule
+`--require-version 3` flag, the bare-command rule, and the stop-and-report rule
 for refusals. A helper that is not told gets no route and will improvise one.
 
 **Lore-state diff.** For a case that drives lore, the real-lore-state diff around
@@ -219,7 +254,8 @@ explains them. Another plugin uses the grants in its own `runner` block. Every
 On this route, run it in the foreground with a tool timeout above the run's
 length, give it your own `timeout` as above, and delete `$out` and the `TMPDIR`
 directory when you have read the result. Use `--runs 3` for a real baseline or a
-real check; one run is for finding out whether the case runs at all.
+real check, since a recorded verdict takes the full bar; one run screens, and is
+for finding out whether the case runs at all.
 
 ## Why the runner
 
@@ -269,10 +305,12 @@ writing in.
 
 ## Running a batch
 
-An agent runs a batch with `start --require-version 2 --plugin <root> --case <name>`
+An agent runs a batch with `start --require-version 3 --plugin <root> --case <name>`
 (repeat `--case` for more cases) and `wait`, as in [the agent route](#the-agent-route);
 runs, model, grants and cost cap come from the plugin's `eval-gate.json`, not from
-flags. The rest of this section is the terminal route's `claude plugin eval` command
+flags, except that a plugin whose mapping sets `build_session_runs` runs each case
+that many times on the push model unless `--merge-model` or `--full-bar` asks for
+more ([when to ask for more](#the-default-form-and-when-to-ask-for-more)). The rest of this section is the terminal route's `claude plugin eval` command
 from the step-by-step path above. What each flag is for:
 
 - `--scaffold` runs each case's `scaffold_script`; without it the runner skips
@@ -435,7 +473,9 @@ because ignoring it produced a wrong read at least once.
 - **Write the expected verdict first**, and commit it before any run.
 - **More than one run.** Agent behaviour varies between runs. A single run is an
   anecdote; the failure mode that matters is usually inconsistency, which one run
-  cannot show. The gate's bar is 2 of 3 by default.
+  cannot show. The gate's bar is 2 of 3 by default. In a build session the
+  default eval-command run is one run, which screens; a result recorded as a case's
+  verdict takes the full bar (`--full-bar` with `--merge-model`).
 - **Check the fixture for contamination.** If the fixture reproduces the prose's
   own worked example, a run can score full marks by recall rather than reasoning.
   Vary the surface cues against the answers, and confirm the fixture is
