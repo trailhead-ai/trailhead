@@ -4256,3 +4256,15 @@ class TestMergeCheck:
     def test_a_file_renamed_out_of_the_plan_is_judged_by_its_old_path_too(self):
         forge = _forge_with(files=[{"filename": "src/new.py", "previous_filename": "secrets/old.py"}])
         assert _codes(forge) == ["area-not-in-plan", "permission-sandbox-credential"]
+
+
+class TestRepositoryNamedInApiPath:
+    @pytest.mark.parametrize("repo", ["./widgets", "../widgets", "acme/.", "acme/..", "../.."], ids=["dot-owner", "dotdot-owner", "dot-name", "dotdot-name", "both"])
+    def test_a_dot_segment_repository_is_refused_before_any_gh_call(self, repo: str) -> None:
+        from trailhead.vcs.github import pull_request_mergeability
+
+        def _boom(cmd, **kwargs):
+            raise AssertionError(f"gh must not be invoked, got: {cmd}")
+
+        with pytest.raises(InvalidInputError):
+            pull_request_mergeability(repo, 7, _boom)

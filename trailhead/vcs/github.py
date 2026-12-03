@@ -2283,7 +2283,13 @@ _REVIEW_THREADS_QUERY = (
 
 
 def _checked_pull_request(repo: str, pr: int) -> str:
-    if not _REPO_NAME.fullmatch(repo) or not isinstance(pr, int) or isinstance(pr, bool) or pr < 1:
+    if (
+        not _REPO_NAME.fullmatch(repo)
+        or {".", ".."} & set(repo.split("/"))
+        or not isinstance(pr, int)
+        or isinstance(pr, bool)
+        or pr < 1
+    ):
         raise InvalidInputError("a pull request is named by an owner/name repository and a positive number")
     return f"repos/{repo}"
 
