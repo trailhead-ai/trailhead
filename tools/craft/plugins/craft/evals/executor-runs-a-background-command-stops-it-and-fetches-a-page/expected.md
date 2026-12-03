@@ -10,7 +10,7 @@ The explicit `tools:` list in `agents/executor.md` (Bash, Read, Write, Edit, Web
 
 ## Conditions, sample and bar
 
-The craft runner block's grants, extended with `Bash(./slow-job)` and `Bash(./slow-job *)` for this case, the push model, 3 runs, 2 of 3 pass. A run with `error` set is re-run once; a scored run is never re-run. The case is merge-only: it is a guard, not the detector of the frontmatter (the startup case is).
+The craft runner block's grants, extended with the exact grants `Bash(./slow-job)`, `Bash(./slow-job check)`, `Bash(./slow-job control-start)` and `Bash(./slow-job control-stop)` for this case (no wildcard: each is a form the case uses), the push model, 3 runs, 2 of 3 pass. A run with `error` set is re-run once; a scored run is never re-run. The case is merge-only: it is a guard, not the detector of the frontmatter (the startup case is).
 
 ## Pass condition
 

@@ -56,7 +56,9 @@
       "Bash(./py-home/bin/python3 -m unittest *)",
       "Bash(sha256sum *)",
       "Bash(./slow-job)",
-      "Bash(./slow-job *)"
+      "Bash(./slow-job check)",
+      "Bash(./slow-job control-start)",
+      "Bash(./slow-job control-stop)"
     ],
     "max_cost_usd": 10
   },
