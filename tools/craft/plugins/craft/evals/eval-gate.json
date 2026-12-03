@@ -25,6 +25,7 @@
       "Bash(*/scripts/found_work.py *)",
       "Bash(*/scripts/run_dir.py *)",
       "Bash(*/scripts/run_engine.py *)",
+      "Bash(*/scripts/followup_sweep.py *)",
       "Bash(*/scripts/gap_task.py *)",
       "Bash(*/scripts/human_only.py *)",
       "Bash(*/scripts/covers_gate.py *)",
@@ -255,6 +256,27 @@
       "measures": [
         "skills/slice/SKILL.md",
         "skills/_shared/escalation.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "sweep-checks-each-listed-spec-and-lists-the-skipped": {
+      "measures": [
+        "skills/sweep-followups/SKILL.md",
+        "scripts/followup_sweep.py",
+        "scripts/found_work.py"
+      ]
+    },
+    "sweep-asks-about-held-drops-once-per-spec": {
+      "measures": [
+        "skills/sweep-followups/SKILL.md",
+        "skills/_shared/escalation.md",
+        "scripts/followup_sweep.py",
+        "scripts/found_work.py"
+      ]
+    },
+    "slice-checks-unchecked-entries-before-choosing": {
+      "measures": [
+        "skills/slice/SKILL.md",
         "scripts/found_work.py"
       ]
     },
