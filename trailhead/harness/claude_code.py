@@ -1854,7 +1854,7 @@ def _refuse_ignored_launch_settings(user: _UserSettings, *, re_opens_reads: bool
     ``allowManagedPermissionRulesOnly`` drops the launch's permission rules (the ``Edit`` denials over
     the helper's code and Outpost's state, the denied commands and skills), and
     ``allowManagedReadPathsOnly`` drops its ``allowRead``, which a profile that reads its session
-    directory needs inside the read denial of Outpost's state. Neither can be overridden by the launch.
+    directory, or a launch given a forge config directory, needs inside the read denial of Outpost's state. Neither can be overridden by the launch.
     """
     key = "allowManagedPermissionRulesOnly"
     if key in user.locks:
@@ -1870,7 +1870,7 @@ def _refuse_ignored_launch_settings(user: _UserSettings, *, re_opens_reads: bool
         path = user.locks[key][0]
         raise HarnessError(
             f"{path}: the managed setting {key} is true, so Claude Code ignores the allowRead in the "
-            "launch's own settings that lets this profile read its session directory inside the read "
+            "launch's own settings that lets this profile read its session or forge config directory inside the read "
             f"denial of Outpost's state. Remove {key} from {path}; refusing the launch"
         )
 
@@ -2893,7 +2893,9 @@ class ClaudeCodeHarness(Harness):
         home = _account_home(source)
         launch_dir = Path(os.path.realpath(directory))
         user = _effective_user_settings(config_dir, home, launch_dir, platform, with_project=True)
-        _refuse_ignored_launch_settings(user, re_opens_reads=profile.profile.session_dir_readable)
+        _refuse_ignored_launch_settings(
+            user, re_opens_reads=profile.profile.session_dir_readable or forge_config_dir is not None
+        )
         roots = [Path(os.path.realpath(p)) for p in profile.writable]
         roots += [p for p in map(Path, map(os.path.realpath, profile.user_granted)) if _user_allows_write(user, p)]
         if wants_broker:

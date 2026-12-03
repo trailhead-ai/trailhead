@@ -2155,6 +2155,14 @@ def test_a_managed_read_paths_lock_is_refused_when_the_profile_re_opens_its_sess
     assert f"Remove sandbox.filesystem.allowManagedReadPathsOnly from {managed}" in str(raised.value)
 
 
+def test_a_managed_read_paths_lock_is_refused_when_the_hub_re_opens_its_forge_config_directory(tmp_path, monkeypatch, capsys):
+    env = _hub_with_merge(tmp_path)
+    managed = _write_managed(tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}})
+    assert _run_cli(monkeypatch, env, [*_HUB_ARGV, "--headless"]) == 1
+    err = capsys.readouterr().err
+    assert f"Remove sandbox.filesystem.allowManagedReadPathsOnly from {managed}" in err
+
+
 def test_a_managed_read_paths_lock_does_not_block_a_profile_that_re_opens_nothing(tmp_path):
     env, ws = _ritual_ready(tmp_path)
     _write_managed(tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}})
