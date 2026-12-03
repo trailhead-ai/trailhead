@@ -153,6 +153,22 @@ def test_missing_meta_malformed_line_and_no_nonzero_call_are_counted_by_reason(t
     assert out["types"]["builder"]["opening"]["median"] == 7000
 
 
+def test_skip_counts_cover_only_runs_inside_the_window(tmp_path):
+    inside, outside = "2026-11-10T10:00:00Z", "2026-10-01T10:00:00Z"
+    for name, ts in (("in", inside), ("out", outside)):
+        _simple(tmp_path, "nometa-" + name, "builder", 1, ts=ts, meta=False)
+        _write_run(
+            tmp_path,
+            "bad-" + name,
+            "builder",
+            [_user(ts=ts), _asst("m_" + name, _usage(read=6000), ts=ts)],
+            raw_lines=["{not json"],
+        )
+    skipped = _json(_run(tmp_path, "--json", "--since", "2026-11-01", "--until", "2026-11-30"))["skipped"]
+    assert skipped["no-meta"] == 1
+    assert skipped["malformed-line"] == 1
+
+
 def test_skip_counts_print_on_the_first_line_of_the_text_report(tmp_path):
     _simple(tmp_path, "nometa", "builder", 1, meta=False)
     first = _run(tmp_path).stdout.splitlines()[0]

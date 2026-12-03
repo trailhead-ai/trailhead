@@ -19,6 +19,9 @@ Reading rules:
   inside a REPL script) are skipped.
 - A run is classed by its first row's timestamp (--since / --until, ISO dates,
   both inclusive). A resumed subagent appends to one file, so a run is the whole file.
+- Skip counts cover the runs inside the window: a run outside it counts nothing, and a run whose timestamp
+  cannot be read while a window is set counts only as no-timestamp. An unreadable file cannot be placed in
+  the window, so unreadable-file counts across the whole tree.
 - An unreadable file, a malformed line, a run with no meta, a timestamp outside
   the window's reach (no timestamp while a window is set) or a run with no
   nonzero call is counted as skipped by reason; the counts print on the first
@@ -369,10 +372,6 @@ def build_report(root: Path, since: date | None, until: date | None) -> dict:
         except OSError:
             skipped["unreadable-file"] += 1
             continue
-        skipped["malformed-line"] += run.malformed_lines
-        if run.agent_type is None:
-            skipped["no-meta"] += 1
-            continue
         if since or until:
             day = _day(run.start) if run.start else None
             if day is None:
@@ -380,6 +379,10 @@ def build_report(root: Path, since: date | None, until: date | None) -> dict:
                 continue
             if (since and day < since) or (until and day > until):
                 continue
+        skipped["malformed-line"] += run.malformed_lines
+        if run.agent_type is None:
+            skipped["no-meta"] += 1
+            continue
         if not run.calls:
             skipped["no-usage-call"] += 1
             continue
