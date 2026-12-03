@@ -254,8 +254,8 @@ outcome: plan-ready <kind/name> parked=0 — narrowed: dropped AC<n>, …
   `no candidate clears the value floor`, `completion is not certified (complete-eligible: no)` or
   `legacy spec without criterion identifiers`. Execute's refusal and stop reasons are fixed phrases
   in the same way, stated in its own section.
-- **A stop before the closing report** prints the found-work calls first, as [the escalation rule's
-  early-stop clause](escalation.md#a-stop-before-the-closing-report) says, with this line last.
+- **A stop before the closing report** prints the found-work calls first, as the escalation rule's
+  early-stop clause says, with this line last.
 - **Callers read only the last line** for the outcome. Nothing the session prints above it is part
   of the contract.
 - **Every outcome except `refused` is also written to the run block, when the session has one,**

@@ -234,8 +234,7 @@ a fresh run does: the branch is cut and the claim made.
 is a read. The first write of the session is step 6, the block; the status and `craft/branch` claim,
 the branch cut and every dispatch come after it. A stop at step 6 or later is not a refusal, because
 it comes after a write: it ends `stuck` or `needs-a-decision`, and prints the found-work report
-first, as [the escalation rule's early-stop clause](escalation.md#a-stop-before-the-closing-report)
-says.
+first, as the escalation rule's early-stop clause says.
 
 6. **Open the block on the run's task record**, the slice parent or the standalone task, and nowhere
    else. Opening it is the unattended claim. With `--resume` over an outcome-less latest block, take
@@ -1771,8 +1770,7 @@ recorded observation — never as a silent pass.
 
 When the run's parent is linked to a spec, the needs-the-operator block is the first thing in the
 completion report, with nothing before it, and the decision sentences close it, as [Found
-work](#found-work) says and [the escalation rule's closing
-report](escalation.md#the-closing-report-what-needs-the-operator-first) fixes.
+work](#found-work) says and the escalation rule's closing report fixes.
 
 #### No-ask close
 
@@ -2637,17 +2635,16 @@ with the reason it was not built. If the retry is not run, the parent is then `d
 slice pass's `reopen-abandoned` settles the entry: it marks it done when a done child names it and
 returns it to open otherwise. Do not report the entry as settled, and do not retry in a loop.
 
-**The completion report** is the session's final message, in the order [the escalation rule's
-closing report](escalation.md#the-closing-report-what-needs-the-operator-first) fixes for every
-ritual, with the build's own additions below, and it begins with what needs the operator: its first
-line is the first needs-the-operator line, with no status sentence, summary, heading or preamble
-before it, even when the caller asked how far the run got (when nothing needs the operator, it
-begins with what comes next). The one line that goes before it is the script's warning that more
-than half of the items sent to the checker came back unchecked, when it prints one. That warning is
-the report's very first line, ahead of every other line, including the findings below. It holds:
-first that warning when there is one, then the findings a no-one-to-answer build deferred under a
-trigger, one line each with its entry id, then the finding text from every exit `2`, carried as
-printed, and the needs-the-operator block of
+**The completion report** is the session's final message, in the order the escalation rule's closing
+report fixes for every ritual, with the build's own additions below, and it begins with what needs
+the operator: its first line is the first needs-the-operator line, with no status sentence, summary,
+heading or preamble before it, even when the caller asked how far the run got (when nothing needs
+the operator, it begins with what comes next). The one line that goes before it is the script's
+warning that more than half of the items sent to the checker came back unchecked, when it prints
+one. That warning is the report's very first line, ahead of every other line, including the findings
+below. It holds: first that warning when there is one, then the findings a no-one-to-answer build
+deferred under a trigger, one line each with its entry id, then the finding text from every exit
+`2`, carried as printed, and the needs-the-operator block of
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --parent task/<parent-name>
