@@ -442,7 +442,6 @@ class View(NamedTuple):
     set_aside: list
 
 
-_LINK_RE = re.compile(r"([^/]+)/task/([^/]+)")
 GAP_STATE_LINES = {
     gap_task.DONE: "done — the means now exists",
     gap_task.DROPPED: "dropped — the means will not come",
@@ -456,10 +455,8 @@ MEANS_UNKNOWN = "not known"
 
 def _read_gap(runner, link: str) -> tuple[str, str | None]:
     """(state word, the gap's means or None) from one `gap_task.status` read of `link`."""
-    m = _LINK_RE.fullmatch(link)
-    if m is None:
-        return gap_task.COULD_NOT_CHECK, None
-    result = gap_task.status(m.group(1), m.group(2), runner)
+    vault, _, name = link.partition("/task/")
+    result = gap_task.status(vault, name, runner)
     return result.state, result.means
 
 

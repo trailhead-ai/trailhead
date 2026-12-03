@@ -153,10 +153,6 @@ def _check_status_transitions(old: waiting.WaitingEntry, new: waiting.WaitingEnt
         )
 
 
-def _class_of(entry: waiting.WaitingEntry) -> tuple[str | None, str | None]:
-    return entry.class_word, entry.class_detail
-
-
 def _check_existing(
     old: waiting.WaitingEntry, new: waiting.WaitingEntry, mode: str | None
 ) -> None:
@@ -438,7 +434,7 @@ def _certify(prior_body: str, proposed: str, mode: str | None, today: date | Non
         _check_existing(old, new, mode)
         if len(new.history) > len(old.history):
             answers.append((old, new))
-        if _class_of(old) != _class_of(new):
+        if (old.class_word, old.class_detail) != (new.class_word, new.class_detail):
             classed.append((old, new))
 
     prior_keys = {e.key for e in prior_entries}

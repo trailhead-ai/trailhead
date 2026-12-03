@@ -53,7 +53,6 @@ Known boundary: a raw `lore record update` skips the waiting gate.
 
 from __future__ import annotations
 
-import argparse
 import sys
 from pathlib import Path
 
@@ -105,11 +104,6 @@ REASON_CODES = tuple(
 )
 
 
-class _Parser(argparse.ArgumentParser):
-    def error(self, message: str):
-        raise Refusal("invalid arguments — see the usage in the script docstring", "invalid-arguments", 2)
-
-
 def _class_line(kind: str, detail: str) -> str:
     return f"  - class: {kind} — {detail}"
 
@@ -129,26 +123,8 @@ def _set_class_line(body: str, entry: waiting.WaitingEntry, line: str) -> str:
 
 
 def _carries(body: str, entry: waiting.WaitingEntry, kind: str, detail: str) -> bool:
-    try:
-        now = sw.spec_entries(body).get(entry.key)
-    except Refusal:
-        return False
+    now = answer._entry_now(body, entry)
     return now is not None and (now.class_word, now.class_detail) == (kind, detail)
-
-
-def _write(runner, vault: str, spec_id: str, entry, base: str, proposed: str, kind: str, detail: str):
-    """The spec's revision after the write, or None when it could not be read again."""
-    done = sw.write_record(runner, sw.update_argv(spec_id, vault, base), proposed)
-    now = answer._reread(runner, vault, spec_id)
-    ours = now[1] if now and now[0].rstrip("\n") == proposed.rstrip("\n") else None
-    if done is not None and done.returncode == 0:
-        return ours
-    if now is not None:
-        if _carries(now[0], entry, kind, detail):
-            return ours
-        if now[1] != base:
-            raise Refusal(f"{spec_id} changed after it was read", "stale", 1)
-    raise Refusal(f"lore could not write {spec_id}", "write-failed", 2)
 
 
 def _words(args) -> str:
@@ -193,7 +169,10 @@ def _classify(args, runner) -> int:
     else:
         proposed = _set_class_line(body, entry, _class_line(kind, detail))
         waiting_gate.certify_class(body, proposed)
-        new_revision = _write(runner, args.vault, spec_id, entry, args.base, proposed, kind, detail)
+        new_revision = answer._guarded_write(
+            runner, sw.update_argv(spec_id, args.vault, args.base), args.vault, spec_id, args.base, proposed,
+            lambda now: _carries(now, entry, kind, detail),
+        )
     print(saved)
     if new_revision is not None:
         print(f"revision: {new_revision}")
@@ -201,7 +180,7 @@ def _classify(args, runner) -> int:
 
 
 def _parse(argv: list[str]):
-    ap = _Parser(prog="checklist_classify.py", description=__doc__.splitlines()[0], allow_abbrev=False)
+    ap = answer._Parser(prog="checklist_classify.py", description=__doc__.splitlines()[0], allow_abbrev=False)
     for flag in ("--vault", "--spec", "--criterion", "--slice", "--base"):
         ap.add_argument(flag, required=True)
     ap.add_argument("--human-only", action="store_true")

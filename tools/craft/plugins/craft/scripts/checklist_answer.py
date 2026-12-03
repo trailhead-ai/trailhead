@@ -267,12 +267,37 @@ def _reread(runner, vault: str, spec_id: str) -> tuple[str, str] | None:
     return body, revision
 
 
-def _landed(body: str, entry, line: tuple) -> bool:
+def _entry_now(body: str, entry: waiting.WaitingEntry) -> waiting.WaitingEntry | None:
+    """`entry` as `body` now carries it, or None when it is gone or the section cannot be read."""
     try:
-        now = sw.spec_entries(body).get((entry.criterion_id, entry.building_slice))
+        return sw.spec_entries(body).get(entry.key)
     except Refusal:
-        return False
+        return None
+
+
+def _landed(body: str, entry, line: tuple) -> bool:
+    now = _entry_now(body, entry)
     return now is not None and bool(now.history) and now.history[-1] == line
+
+
+def _guarded_write(runner, argv: list, vault: str, spec_id: str, base: str, proposed: str, landed, refused=None):
+    """Write `proposed` with `argv`; the spec's revision after the write, or None when it could not be
+    read again. When lore refuses the write the spec is read again: `landed(body)` true is a save; a
+    revision other than `base` is `stale`; else `refused(lore's stderr)` may raise its own refusal,
+    and anything left is `write-failed`."""
+    done = sw.write_record(runner, argv, proposed)
+    now = _reread(runner, vault, spec_id)
+    ours = now[1] if now and now[0].rstrip("\n") == proposed.rstrip("\n") else None
+    if done is not None and done.returncode == 0:
+        return ours
+    if now is not None:
+        if landed(now[0]):
+            return ours
+        if now[1] != base:
+            raise Refusal(f"{spec_id} changed after it was read", "stale", 1)
+    if refused is not None:
+        refused(done.stderr if done is not None else "")
+    raise Refusal(f"lore could not write {spec_id}", "write-failed", 2)
 
 
 def _write(runner, vault: str, spec_id: str, entry, answer: str, base: str, proposed: str, line: tuple) -> str | None:
@@ -284,20 +309,14 @@ def _write(runner, vault: str, spec_id: str, entry, answer: str, base: str, prop
             "record", "amend", spec_id, "--vault", vault, "--close", entry.criterion_id,
             "--initiated-by", "operator", "--reason", _CLOSE_REASON, "--base", base,
         ]
-    done = sw.write_record(runner, argv, proposed)
-    now = _reread(runner, vault, spec_id)
-    ours = now[1] if now and now[0].rstrip("\n") == proposed.rstrip("\n") else None
-    if done is not None and done.returncode == 0:
-        return ours
-    if now is not None:
-        if _landed(now[0], entry, line):
-            return ours
-        if now[1] != base:
-            raise Refusal(f"{spec_id} changed after it was read", "stale", 1)
-    text = done.stderr if done is not None else ""
-    if answer == "passed" and any(t in text for t in _CLOSE_REFUSED_TEXTS):
-        raise Refusal(f"{entry.criterion_id} cannot be closed", "close-refused", 1)
-    raise Refusal(f"lore could not write {spec_id}", "write-failed", 2)
+
+    def close_refused(stderr: str) -> None:
+        if answer == "passed" and any(t in stderr for t in _CLOSE_REFUSED_TEXTS):
+            raise Refusal(f"{entry.criterion_id} cannot be closed", "close-refused", 1)
+
+    return _guarded_write(
+        runner, argv, vault, spec_id, base, proposed, lambda body: _landed(body, entry, line), close_refused
+    )
 
 
 def _answer(args, runner) -> int:
