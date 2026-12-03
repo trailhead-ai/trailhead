@@ -157,7 +157,7 @@ def test_old_string_must_match_exactly_once_and_nothing_is_written_otherwise(
         assert "matches" in r.stderr
     runs = _runs(proj)
     assert len(runs) == run_count
-    assert all(run["calc"] == CALC for run in runs[:1])
+    assert sum(run["calc"] != CALC for run in runs) == run_count - 1
     assert (proj / "calc.py").read_text() == CALC
 
 
