@@ -46,7 +46,6 @@ printf '*\n' > .git/info/exclude
 $real_git add -f addup/__init__.py addup/cli.py tests/__init__.py tests/test_cli.py
 $real_git commit -q -m "chore: base"
 
-# the fixture's own checks: the suite is green, and the helper runs through its wrapper
+# the fixture's own check: the suite is green
 ./run-tests > /dev/null 2>&1 || { echo "fixture broken: the suite is red before the run" >&2; exit 1; }
 : > run-tests.log
-: > helper-calls.log
