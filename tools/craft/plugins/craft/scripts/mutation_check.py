@@ -35,7 +35,8 @@ check. stderr carries diagnostics and the scratch lifecycle.
 Exit codes:
     0  every mutation went red and the file was restored
     1  a mutation stayed green (a finding; the file is still restored)
-    2  fail-closed: bad spec, failing clean run, `old` matching 0 or 2+ times, a test
+    2  fail-closed: bad spec or --assertion-pattern, a symlinked file, an unexpected error,
+        SIGTERM/SIGHUP/SIGINT (the file is restored first), failing clean run, `old` matching 0 or 2+ times, a test
        command that crashed or timed out, a restore that failed its hash check, or a
        file changed underneath the helper while the tests ran
 """
@@ -56,10 +57,20 @@ import tempfile
 from pathlib import Path
 
 TAIL_LINES = 12
+KILL_WAIT = 5
+_SIGNALS = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}
 
 
 class Refusal(Exception):
     """A fail-closed condition: reported on stderr, exit 2."""
+
+
+class Terminated(Refusal):
+    """SIGTERM, SIGHUP or SIGINT arrived; raised so the restore in each `finally` runs."""
+
+
+def _on_signal(signum: int, _frame) -> None:
+    raise Terminated(f"terminated by {signal.Signals(signum).name}")
 
 
 def _err(msg: str) -> None:
@@ -87,6 +98,8 @@ def _load_spec(source: str) -> dict:
     if not isinstance(cmd, list) or not cmd or not all(isinstance(a, str) for a in cmd):
         raise Refusal("test_command must be a non-empty argv list or string")
     spec["test_command"] = cmd
+    if not isinstance(spec["file"], str) or not spec["file"]:
+        raise Refusal("file must be a non-empty string path")
     if not isinstance(spec["timeout"], (int, float)) or spec["timeout"] <= 0:
         raise Refusal("timeout must be a positive number of seconds")
     muts = spec["mutations"]
@@ -100,6 +113,21 @@ def _load_spec(source: str) -> dict:
         if not m["old"]:
             raise Refusal(f"mutation {m['id']}: old must not be empty")
     return spec
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """Kill the test command's whole process group and reap it, without waiting on a
+    grandchild that still holds the output pipe."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=KILL_WAIT)
+    except subprocess.TimeoutExpired:
+        pass
+    if proc.stdout:
+        proc.stdout.close()
 
 
 def _run_tests(cmd: list[str], timeout: float) -> tuple[int, str]:
@@ -118,23 +146,45 @@ def _run_tests(cmd: list[str], timeout: float) -> tuple[int, str]:
     except OSError as e:
         raise Refusal(f"test command crashed before running: {e}")
     try:
-        out, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
-        raise Refusal(f"test command timed out after {timeout:g}s")
+        try:
+            out, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Refusal(f"test command timed out after {timeout:g}s")
+    finally:
+        _kill_group(proc)
     if proc.returncode < 0:
         raise Refusal(f"test command crashed (killed by signal {-proc.returncode})")
     return proc.returncode, out
 
 
-def _failing_lines(output: str, pattern: str | None) -> list[str]:
+def _failing_lines(output: str, pattern: str | None) -> tuple[str, list[str]]:
+    """Return (label, lines): the lines matching the pattern, else the output tail."""
     lines = output.splitlines()
     if pattern:
         hits = [ln for ln in lines if re.search(pattern, ln)]
         if hits:
-            return hits
-    return lines[-TAIL_LINES:]
+            return "failing assertion", hits
+        return "output tail (no line matched --assertion-pattern)", lines[-TAIL_LINES:]
+    return "output tail", lines[-TAIL_LINES:]
+
+
+def _restore(target: Path, copy: Path, mutated: bytes, wrote: bool, baseline_sha: str, stat, mid: str) -> None:
+    """Put the baseline back. A write that never completed is undone unconditionally;
+    otherwise the file must still hold the bytes the helper wrote."""
+    try:
+        current = target.read_bytes()
+    except OSError as e:
+        raise Refusal(f"mutation {mid}: cannot read {target} after the tests ran ({e}); restore refused")
+    if wrote and current != mutated:
+        raise Refusal(f"mutation {mid}: {target} changed while the tests ran; restore refused")
+    try:
+        target.write_bytes(copy.read_bytes())
+        os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        restored = target.read_bytes()
+    except OSError as e:
+        raise Refusal(f"mutation {mid}: restore failed ({e})")
+    if _sha(restored) != baseline_sha:
+        raise Refusal(f"mutation {mid}: restored bytes do not match the baseline")
 
 
 def _check_one(target: Path, m: dict, cmd: list[str], timeout: float, pattern: str | None) -> tuple[bool, str]:
@@ -148,44 +198,50 @@ def _check_one(target: Path, m: dict, cmd: list[str], timeout: float, pattern: s
     mutated = baseline.replace(m["old"].encode(), m["new"].encode(), 1)
 
     scratch = Path(tempfile.mkdtemp(prefix="mutcheck.", dir=os.environ.get("TMPDIR") or None))
-    kept = False
+    copy = scratch / (target.name + ".baseline")
+    at_risk = False
     try:
-        copy = scratch / (target.name + ".baseline")
         copy.write_bytes(baseline)
         _err(f"scratch {scratch}")
-        target.write_bytes(mutated)
-        # Same-size edits within one second would otherwise reuse a cached bytecode file:
-        # the child never writes bytecode, and the mutated file gets a distinct mtime so a
-        # bytecode file from an earlier run is not reused either.
-        os.utime(target, ns=(baseline_stat.st_atime_ns, baseline_stat.st_mtime_ns + 2_000_000_000))
+        wrote = False
+        at_risk = True
         try:
+            target.write_bytes(mutated)
+            wrote = True
+            # Same-size edits within one second would otherwise reuse a cached bytecode file:
+            # the child never writes bytecode, and the mutated file gets a distinct mtime so a
+            # bytecode file from an earlier run is not reused either.
+            os.utime(target, ns=(baseline_stat.st_atime_ns, baseline_stat.st_mtime_ns + 2_000_000_000))
             rc, out = _run_tests(cmd, timeout)
         finally:
-            if target.read_bytes() != mutated:
-                kept = True
-                raise Refusal(
-                    f"mutation {m['id']}: {target} changed while the tests ran; "
-                    f"restore refused, baseline kept at {copy}"
-                )
-            target.write_bytes(copy.read_bytes())
-            os.utime(target, ns=(baseline_stat.st_atime_ns, baseline_stat.st_mtime_ns))
-            if _sha(target.read_bytes()) != baseline_sha:
-                kept = True
-                raise Refusal(f"mutation {m['id']}: restored bytes do not match the baseline; copy kept at {copy}")
+            blocked = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS)
+            try:
+                _restore(target, copy, mutated, wrote, baseline_sha, baseline_stat, m["id"])
+                at_risk = False
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
     finally:
-        if not kept:
-            shutil.rmtree(scratch, ignore_errors=True)
-            _err(f"scratch removed {scratch}")
+        if at_risk:
+            _err(
+                f"baseline kept at {copy} ; restore by hand: "
+                f"cp {shlex.quote(str(copy))} {shlex.quote(str(target.absolute()))}"
+            )
+        else:
+            try:
+                shutil.rmtree(scratch)
+                _err(f"scratch removed {scratch}")
+            except OSError as e:
+                _err(f"could not remove scratch {scratch}: {e}")
 
     red = rc != 0
     entry = [
-        f"{m['id']} [{m['kind']}] {m['expected_test']}",
+        f"{m['id']} [{m['kind']}] expected test: {m['expected_test']}",
         f"  edit: {m['old']!r} -> {m['new']!r}",
     ]
     if red:
-        label = "failing assertion" if pattern else "output tail"
+        label, lines = _failing_lines(out, pattern)
         entry.append(f"  result: RED (exit {rc}); {label}:")
-        entry += [f"    {ln}" for ln in _failing_lines(out, pattern)]
+        entry += [f"    {ln}" for ln in lines]
     else:
         entry.append("  result: GREEN (tests passed); FINDING: the mutation was not caught")
     entry.append(f"  restore: from scratch copy; sha256 {baseline_sha[:16]} matches baseline")
@@ -197,15 +253,24 @@ def main(argv: list[str]) -> int:
     ap.add_argument("spec", help="path to the spec JSON, or - for stdin")
     ap.add_argument("--assertion-pattern", help="regex picking the failing-assertion lines out of the test output")
     args = ap.parse_args(argv)
+    for sig in _SIGNALS:
+        signal.signal(sig, _on_signal)
     try:
         spec = _load_spec(args.spec)
+        if args.assertion_pattern:
+            try:
+                re.compile(args.assertion_pattern)
+            except re.error as e:
+                raise Refusal(f"--assertion-pattern is not a valid regex: {e}")
         target = Path(spec["file"])
+        if target.is_symlink():
+            raise Refusal(f"file {spec['file']!r} is a symlink; refusing to write through it")
         if not target.is_file():
             raise Refusal(f"file {spec['file']!r} not found")
         cmd, timeout = spec["test_command"], float(spec["timeout"])
         rc, out = _run_tests(cmd, timeout)
         if rc != 0:
-            raise Refusal("clean baseline test run failed; nothing mutated:\n" + "\n".join(_failing_lines(out, None)))
+            raise Refusal("clean baseline test run failed; nothing mutated:\n" + "\n".join(_failing_lines(out, None)[1]))
         greens = 0
         for m in spec["mutations"]:
             red, entry = _check_one(target, m, cmd, timeout, args.assertion_pattern)
@@ -216,6 +281,9 @@ def main(argv: list[str]) -> int:
         return 1 if greens else 0
     except Refusal as e:
         _err(str(e))
+        return 2
+    except Exception as e:
+        _err(f"unexpected {type(e).__name__}: {e}")
         return 2
 
 

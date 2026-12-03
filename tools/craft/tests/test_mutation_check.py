@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -44,6 +47,7 @@ if __name__ == "__main__":
 RUNNER = """import json
 import os
 import signal
+import subprocess
 import sys
 import time
 import unittest
@@ -60,6 +64,19 @@ if "CRASH" in calc:
     os.kill(os.getpid(), signal.SIGKILL)
 if "HANG" in calc:
     time.sleep(60)
+if "DELETE" in calc:
+    Path("calc.py").unlink()
+if "BLOCK" in calc:
+    Path("running").write_text(str(os.getpid()))
+    deadline = time.time() + 60
+    while not Path("release").exists() and time.time() < deadline:
+        time.sleep(0.05)
+if "ESCAPE" in calc:
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"], start_new_session=True)
+    time.sleep(60)
+if "LOCKSCRATCH" in calc:
+    for d in tmpdir.iterdir():
+        os.chmod(d, 0o500)
 if "TAMPER" in calc:
     Path("calc.py").write_text("# rewritten by someone else\\n")
 suite = unittest.defaultTestLoader.loadTestsFromName("test_calc")
@@ -110,6 +127,12 @@ def _run(tmp_path: Path, spec: dict, *extra: str, stdin: str | None = None, spec
     return r
 
 
+def _kept_baseline(stderr: str) -> Path:
+    m = re.search(r"baseline kept at (\S+)", stderr)
+    assert m, stderr
+    return Path(m.group(1))
+
+
 def _runs(proj: Path) -> list[dict]:
     log = proj / "runs.log"
     if not log.exists():
@@ -124,7 +147,8 @@ def test_caught_mutation_names_the_failing_test_and_assertion_and_restores_the_f
     assert r.returncode == 0, r.stdout + r.stderr
     assert "test_calc.py::CalcTest::test_adds" in r.stdout
     assert "AssertionError: -1 != 5" in r.stdout
-    assert "revert" in r.stdout
+    assert "M1 [revert] expected test: test_calc.py::CalcTest::test_adds" in r.stdout
+    assert "failing assertion" in r.stdout
     assert "Ran 1 test" not in r.stdout
     assert (proj / "calc.py").read_text() == CALC
     assert (proj / "calc.py").stat().st_mtime_ns == mtime
@@ -183,6 +207,126 @@ def test_a_file_rewritten_mid_run_is_not_overwritten_by_the_restore(tmp_path: Pa
     assert r.returncode == 2, r.stdout + r.stderr
     assert "changed while the tests ran" in r.stderr
     assert (proj / "calc.py").read_text() == "# rewritten by someone else\n"
+    assert _kept_baseline(r.stderr).read_bytes() == CALC.encode()
+
+
+def test_a_test_command_that_deletes_the_target_exits_2_and_keeps_a_recoverable_baseline(tmp_path: Path):
+    proj = _project(tmp_path)
+    r = _run(tmp_path, _spec([_mutation(new="a + b  # DELETE")]))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    kept = _kept_baseline(r.stderr)
+    assert kept.read_bytes() == CALC.encode()
+    assert f"cp {kept} " in r.stderr
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_a_target_that_cannot_be_written_exits_2_and_names_the_baseline(tmp_path: Path):
+    proj = _project(tmp_path)
+    (proj / "calc.py").chmod(0o444)
+    r = _run(tmp_path, _spec([_mutation()]))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    assert "restore failed" in r.stderr
+    assert _kept_baseline(r.stderr).read_bytes() == CALC.encode()
+    assert (proj / "calc.py").read_text() == CALC
+
+
+def test_sigterm_during_a_run_restores_the_file_and_exits_neither_0_nor_1(tmp_path: Path):
+    proj = _project(tmp_path)
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps(_spec([_mutation(new="a + b  # BLOCK")])))
+    p = subprocess.Popen(
+        [sys.executable, str(HELPER), str(spec_path)],
+        cwd=proj,
+        env={**os.environ, "TMPDIR": str(tmp_path / "tmp")},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.time() + 30
+        while not (proj / "running").exists():
+            assert p.poll() is None, p.communicate()
+            assert time.time() < deadline, "the test command never started"
+            time.sleep(0.02)
+        assert (proj / "calc.py").read_text() != CALC
+        p.send_signal(signal.SIGTERM)
+        _, err = p.communicate(timeout=30)
+    finally:
+        (proj / "release").write_text("")
+        if p.poll() is None:
+            p.kill()
+    assert p.returncode not in (0, 1), err
+    assert "Traceback" not in err
+    assert (proj / "calc.py").read_text() == CALC
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((proj / "running").read_text()), 0)
+
+
+def test_a_grandchild_holding_the_output_pipe_cannot_hang_the_helper_after_a_timeout(tmp_path: Path):
+    proj = _project(tmp_path)
+    started = time.monotonic()
+    r = _run(tmp_path, _spec([_mutation(new="a + b  # ESCAPE")], timeout=2))
+    assert time.monotonic() - started < 15
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "timed out" in r.stderr
+    assert (proj / "calc.py").read_text() == CALC
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_an_unreadable_target_exits_2_without_a_traceback(tmp_path: Path):
+    proj = _project(tmp_path)
+    spec = _spec([_mutation()])
+    spec["test_command"] = [sys.executable, "-c", "pass"]
+    (proj / "calc.py").chmod(0o000)
+    try:
+        r = _run(tmp_path, spec)
+    finally:
+        (proj / "calc.py").chmod(0o644)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    assert "PermissionError" in r.stderr
+    assert (proj / "calc.py").read_text() == CALC
+
+
+def test_a_symlinked_target_is_refused_and_nothing_is_written_through_it(tmp_path: Path):
+    proj = _project(tmp_path)
+    (proj / "real_calc.py").write_text(CALC)
+    (proj / "calc.py").unlink()
+    (proj / "calc.py").symlink_to("real_calc.py")
+    r = _run(tmp_path, _spec([_mutation()]))
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "symlink" in r.stderr
+    assert _runs(proj) == []
+    assert (proj / "real_calc.py").read_text() == CALC
+
+
+@pytest.mark.parametrize(
+    "file_value,extra",
+    [(5, ()), ("calc.py", ("--assertion-pattern", "("))],
+    ids=["file-is-not-a-string", "assertion-pattern-is-not-a-regex"],
+)
+def test_malformed_input_exits_2_before_any_run_and_leaves_the_file_alone(
+    tmp_path: Path, file_value: object, extra: tuple
+):
+    proj = _project(tmp_path)
+    spec = _spec([_mutation()])
+    spec["file"] = file_value
+    r = _run(tmp_path, spec, *extra)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    assert _runs(proj) == []
+    assert (proj / "calc.py").read_text() == CALC
+
+
+def test_a_pattern_that_matches_nothing_labels_the_fallback_as_an_output_tail(tmp_path: Path):
+    _project(tmp_path)
+    r = _run(tmp_path, _spec([_mutation()]), "--assertion-pattern", "NO-LINE-HAS-THIS")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "output tail" in r.stdout
+    assert "failing assertion" not in r.stdout
+    assert "AssertionError: -1 != 5" in r.stdout
 
 
 def test_failing_clean_baseline_exits_2_without_mutating(tmp_path: Path):
@@ -196,18 +340,33 @@ def test_failing_clean_baseline_exits_2_without_mutating(tmp_path: Path):
     assert (proj / "calc.py").read_text() == before
 
 
-def test_baseline_copy_lives_under_tmpdir_during_each_run_and_is_removed_after(tmp_path: Path):
+def test_baseline_copy_lives_under_tmpdir_during_each_run_and_only_the_current_one_is_there(tmp_path: Path):
     proj = _project(tmp_path)
-    r = _run(tmp_path, _spec([_mutation("M1"), _mutation("M2", old="a - b", new="a + b", test="none")]))
+    mutations = [_mutation("M1"), _mutation("M2", old="a - b", new="a + b", test="none"), _mutation("M3")]
+    r = _run(tmp_path, _spec(mutations))
     assert r.returncode == 1, r.stdout + r.stderr
-    clean, first, second = _runs(proj)
+    clean, *mutated = _runs(proj)
     assert clean["tmpdir"] == {}
-    for run in (first, second):
+    assert len(mutated) == 3
+    for run in mutated:
         assert len(run["tmpdir"]) == 1, run["tmpdir"]
         (files,) = run["tmpdir"].values()
         assert list(files.values()) == [CALC]
-    assert r.stderr.count("scratch removed") == 2
-    assert list((tmp_path / "tmp").iterdir()) == []
+    assert len({next(iter(run["tmpdir"])) for run in mutated}) == 3
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_a_scratch_directory_that_cannot_be_removed_is_reported_not_claimed_removed(tmp_path: Path):
+    proj = _project(tmp_path)
+    try:
+        r = _run(tmp_path, _spec([_mutation(new="a - b  # LOCKSCRATCH")]))
+    finally:
+        for d in (tmp_path / "tmp").iterdir():
+            d.chmod(0o700)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "could not remove scratch" in r.stderr
+    assert "scratch removed" not in r.stderr
+    assert (proj / "calc.py").read_text() == CALC
 
 
 def test_spec_from_stdin_produces_the_same_transcript_as_the_same_spec_from_a_path(tmp_path: Path):
