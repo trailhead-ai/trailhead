@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""preamble-report — how much context each kind of subagent opens with.
+
+Walks --root (default: the Claude Code projects directory) for
+`subagents/agent-*.jsonl` transcripts, pairs each with its sibling
+`agent-*.meta.json` `agentType`, and reports per agent type: run count and the
+median / p25 / p75 opening context. Opening context is input + cache-creation +
+cache-read tokens of a run's first nonzero-usage API call.
+
+This is repository dev tooling that reads Claude Code's own on-disk transcript
+format; it is not composed into any install. It prints counts and token figures
+only: never message text, descriptions, paths, session ids or exception text.
+
+Reading rules:
+- Files are streamed line by line; the walk does not follow symlinks. Transcripts and meta files are opened
+  with O_NOFOLLOW | O_NONBLOCK and read only if the open descriptor is a regular file, so a symlink, FIFO
+  or other non-regular file (including one swapped in after the walk) is an unreadable file, or for a meta
+  file no-meta. A meta file longer than 1 MiB counts as no-meta.
+- A line longer than 64 MiB (the largest real line seen was about 0.8 MB) is counted as a malformed line and
+  never buffered whole.
+- One API call is written as several assistant rows sharing one `message.id`;
+  rows are deduplicated by that id. Rows whose usage is all zero (calls made
+  inside a REPL script) are skipped.
+- A run is classed by its first row's timestamp (--since / --until, ISO dates,
+  both inclusive). A resumed subagent appends to one file, so a run is the whole file.
+- Skip counts cover the runs inside the window: a run outside it counts nothing, and a run whose timestamp
+  cannot be read while a window is set counts only as no-timestamp. An unreadable file cannot be placed in
+  the window, so unreadable-file counts across the whole tree, a directory the walk cannot list included.
+- An unreadable file, a malformed line, a run with no meta, a timestamp outside
+  the window's reach (no timestamp while a window is set) or a run with no
+  nonzero call is counted as skipped by reason; the counts print on the first
+  line of the report.
+- An agent type is printed only when it matches ^[a-z0-9_:.-]{1,64}$, otherwise
+  it is counted under `other`.
+
+`parse_run` yields one record per run (agent type, start timestamp, the ordered
+deduplicated nonzero-usage calls with their usage, the ordered non-assistant rows
+with the number of calls before each, and the last assistant message) so further
+measurements can be added without re-walking files. `--json` prints
+{"skipped": {reason: n}, "types": {type: {...}}} where each type carries "runs"; "opening" (p25 / median / p75);
+"calls" ({"median": n}, deduplicated nonzero-usage API calls per run); "opening_parts" (estimated median tokens
+per part of the rows before the first call, plus the residual not in transcript rows); "turn2" (runs, no_turn_2,
+shrunk, and the context summary); "growth" (turn-2 context minus opening, shrunk runs left out); "growth_parts"
+(the same split for the rows between calls 1 and 2, plus turn 1's output); and "outcomes" (see below).
+Rows marked `isVirtual` (results of calls made inside a REPL script, which the model never sees) are no part.
+Token counts above 2**53 are not numbers, and a part's size is its row's line length; an attachment is sized from
+the model-visible text under the row's `rendered` (the structured payload holds copies of it), else for a
+nested_memory attachment the length of its content, else its line; prompt_snapshot attachments are no part and fall into the residual.
+
+Each run's outcome is read from its last assistant message among the nonzero-usage calls, a final text
+block or the `message` of a `SubagentHandback` tool call (rows sharing one message.id are read whole): a `Status:` line value or a leading `BLOCKED:` / `NEEDS_CONTEXT:` token, classed done
+(DONE, DONE_WITH_CONCERNS), blocked, needs_context or unknown. Per type, `outcomes` carries the counts and
+the blocked-or-needs-context count with its share over all runs and over classified runs (null when none
+is classified); only the classification is kept, never the message text.
+
+Exits 2 with `preamble-report: <message>` when --root is missing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import json
+import os
+import re
+import stat
+import statistics
+import sys
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+_TYPE_RE = re.compile(r"[a-z0-9_:.-]{1,64}")
+_CONTEXT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+_USAGE_KEYS = (*_CONTEXT_KEYS, "output_tokens")
+_REASONS = ("unreadable-file", "malformed-line", "no-meta", "no-timestamp", "no-usage-call")
+
+
+class ReportError(Exception):
+    pass
+
+
+@dataclass
+class Run:
+    agent_type: str | None
+    start: str | None
+    calls: list[dict] = field(default_factory=list)
+    rows: list[dict] = field(default_factory=list)
+    final_message: str = ""
+    malformed_lines: int = 0
+    _final_id: str | None = field(default=None, repr=False)
+
+    @property
+    def opening(self) -> int:
+        return _context(self.calls[0])
+
+
+_MAX_COUNT = 2**53
+_META_MAX_BYTES = 1 << 20
+_MAX_LINE_BYTES = 64 << 20
+
+
+def _num(v) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) and abs(v) <= _MAX_COUNT else 0
+
+
+def _has_tool_result(row: dict) -> bool:
+    msg = row.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    return isinstance(content, list) and any(
+        isinstance(b, dict) and b.get("type") == "tool_result" for b in content
+    )
+
+
+def _context(call: dict) -> int:
+    u = call["usage"]
+    return sum(_num(u.get(k)) for k in _CONTEXT_KEYS)
+
+
+def _open_regular(path: Path):
+    """Open `path` for binary reading only if the descriptor itself is a regular file.
+
+    O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps a FIFO from blocking the open, so a file swapped for
+    either after the walk listed it cannot redirect or hang the read.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _agent_type(meta_path: Path) -> str | None:
+    try:
+        with _open_regular(meta_path) as f:
+            raw = f.read(_META_MAX_BYTES)
+        value = json.loads(raw.decode("utf-8")).get("agentType")
+    except (OSError, ValueError, RecursionError, AttributeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
+def _rendered_size(row: dict) -> int | None:
+    """Characters of the model-visible text an attachment row carries under `rendered`, or None without any."""
+    rendered = row.get("rendered")
+    if not isinstance(rendered, list):
+        return None
+    texts = [b.get("content") for b in rendered if isinstance(b, dict)]
+    texts = [t for t in texts if isinstance(t, str)]
+    return sum(len(t) for t in texts) if texts else None
+
+
+def _final_text(block) -> str | None:
+    """The text a content block contributes to a run's final message: a text block's text or a handback call's message."""
+    if not isinstance(block, dict):
+        return None
+    if block.get("type") == "text":
+        value = block.get("text")
+    elif block.get("type") == "tool_use" and block.get("name") == "SubagentHandback":
+        inp = block.get("input")
+        value = inp.get("message") if isinstance(inp, dict) else None
+    else:
+        return None
+    return value if isinstance(value, str) else None
+
+
+def _bounded_lines(f):
+    """Yield each line of `f` as bytes, or None for a line longer than _MAX_LINE_BYTES.
+
+    No more than _MAX_LINE_BYTES + 1 bytes of a line are ever buffered; the rest of an over-long line is
+    read and thrown away in chunks of that size.
+    """
+    while True:
+        raw = f.readline(_MAX_LINE_BYTES + 1)
+        if not raw:
+            return
+        if len(raw) > _MAX_LINE_BYTES and not raw.endswith(b"\n"):
+            while raw and not raw.endswith(b"\n"):
+                raw = f.readline(_MAX_LINE_BYTES + 1)
+            yield None
+        else:
+            yield raw
+
+
+def parse_run(path: Path) -> Run:
+    """Stream one transcript into a Run. Raises OSError when it cannot be read."""
+    name = path.name[: -len(".jsonl")]
+    run = Run(agent_type=_agent_type(path.with_name(name + ".meta.json")), start=None)
+    by_id: dict[str, dict] = {}
+    with _open_regular(path) as f:
+        for raw in _bounded_lines(f):
+            if raw is None:
+                run.malformed_lines += 1
+                continue
+            line = raw.decode("utf-8", errors="replace")
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
+                run.malformed_lines += 1
+                continue
+            if not isinstance(row, dict):
+                run.malformed_lines += 1
+                continue
+            ts = row.get("timestamp")
+            if run.start is None and isinstance(ts, str):
+                run.start = ts
+            row_size = len(line.rstrip("\r\n"))
+            att = row.get("attachment")
+            if isinstance(att, dict):
+                rendered = _rendered_size(row)
+                if rendered is not None:
+                    row_size = rendered
+                elif att.get("type") == "nested_memory":
+                    memory = att.get("content")
+                    memory = memory.get("content") if isinstance(memory, dict) else memory
+                    if isinstance(memory, str):
+                        row_size = len(memory)
+            if row.get("type") != "assistant":
+                run.rows.append(
+                    {
+                        "type": row.get("type"),
+                        "attachment_type": att.get("type") if isinstance(att, dict) else None,
+                        "tool_result": _has_tool_result(row),
+                        "size": row_size,
+                        "virtual": row.get("isVirtual") is True,
+                        "after_calls": len(run.calls),
+                    }
+                )
+                continue
+            msg = row.get("message")
+            if not isinstance(msg, dict):
+                continue
+            mid = msg.get("id")
+            if not isinstance(mid, str):
+                mid = None
+            usage = msg.get("usage")
+            if not isinstance(usage, dict) or not any(_num(usage.get(k)) for k in _USAGE_KEYS):
+                continue
+            content = msg.get("content")
+            if isinstance(content, list):
+                for block in content:
+                    text = _final_text(block)
+                    if text is not None:
+                        if mid is not None and mid == run._final_id:
+                            run.final_message += "\n" + text
+                        else:
+                            run.final_message = text
+                            run._final_id = mid
+            if mid in by_id:
+                by_id[mid]["size"] += row_size
+                continue
+            call = {"usage": usage, "size": row_size}
+            if mid is not None:
+                by_id[mid] = call
+            run.calls.append(call)
+    return run
+
+
+def _transcripts(root: Path, on_error):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=on_error):
+        dirnames.sort()
+        if os.path.basename(dirpath) != "subagents":
+            continue
+        for fn in sorted(filenames):
+            if not (fn.startswith("agent-") and fn.endswith(".jsonl")):
+                continue
+            yield Path(dirpath) / fn
+
+
+def _day(ts: str) -> date | None:
+    try:
+        return date.fromisoformat(ts[:10])
+    except ValueError:
+        return None
+
+
+def _quartiles(values: list[int]) -> dict:
+    s = sorted(values)
+    if len(s) == 1:
+        return {"p25": s[0], "median": s[0], "p75": s[0]}
+    q = statistics.quantiles(s, n=4, method="inclusive")
+    return {"p25": round(q[0]), "median": round(statistics.median(s)), "p75": round(q[2])}
+
+
+_STATUS_RE = re.compile(r"^[ \t*_>#-]*Status:[ \t*_]*([A-Za-z_]+)", re.MULTILINE)
+_LEADING_RE = re.compile(r"^\s*[*_]*(BLOCKED|NEEDS_CONTEXT):")
+_OUTCOMES = ("done", "blocked", "needs_context", "unknown")
+_STATUS_OUTCOME = {
+    "DONE": "done",
+    "DONE_WITH_CONCERNS": "done",
+    "BLOCKED": "blocked",
+    "NEEDS_CONTEXT": "needs_context",
+}
+
+
+def classify_outcome(final_message: str) -> str:
+    """Classify a run's last assistant message by its Status line or leading token; never returns text."""
+    m = _STATUS_RE.search(final_message)
+    if m:
+        return _STATUS_OUTCOME.get(m.group(1).upper(), "unknown")
+    m = _LEADING_RE.match(final_message)
+    return _STATUS_OUTCOME[m.group(1)] if m else "unknown"
+
+
+def _share(n: int, d: int) -> float | None:
+    return n / d if d else None
+
+
+def _outcome_summary(outcomes: list[str]) -> dict:
+    counts = {o: outcomes.count(o) for o in _OUTCOMES}
+    total = len(outcomes)
+    classified = total - counts["unknown"]
+    bnc = counts["blocked"] + counts["needs_context"]
+    return {
+        **counts,
+        "classified": classified,
+        "unknown_share": _share(counts["unknown"], total),
+        "blocked_or_needs_context": {
+            "count": bnc,
+            "share_all": _share(bnc, total),
+            "share_classified": _share(bnc, classified),
+        },
+    }
+
+
+def _pct(s: float | None) -> str:
+    return "-" if s is None else f"{s * 100:.1f}%"
+
+
+RESIDUAL = "not in transcript rows"
+
+
+def _part_name(row: dict) -> str | None:
+    if row["virtual"]:
+        return None
+    if row["type"] == "user":
+        return "tool_results" if row["tool_result"] else "user_prompt"
+    if row["type"] == "attachment":
+        t = row["attachment_type"]
+        if t == "prompt_snapshot":
+            return None
+        if t is None:
+            return "attachment"
+        return t if isinstance(t, str) and _TYPE_RE.fullmatch(t) else "other_attachment"
+    return None
+
+
+def _estimate(size: int) -> int:
+    return round(size / 4)
+
+
+def _parts(rows: list[dict], measured: int, extra: dict[str, int] | None = None) -> dict[str, int]:
+    parts: dict[str, int] = dict(extra or {})
+    for r in rows:
+        name = _part_name(r)
+        if name is None:
+            continue
+        parts[name] = parts.get(name, 0) + _estimate(r["size"])
+    parts[RESIDUAL] = measured - sum(parts.values())
+    return parts
+
+
+def analyse(run: Run) -> dict:
+    """One run's opening, turn-2 context and growth, each split into estimated parts."""
+    opening = run.opening
+    out = {
+        "opening": opening,
+        "calls": len(run.calls),
+        "opening_parts": _parts([r for r in run.rows if r["after_calls"] == 0], opening),
+        "turn2": None,
+        "outcome": classify_outcome(run.final_message),
+    }
+    if len(run.calls) >= 2:
+        t2 = _context(run.calls[1])
+        between = [r for r in run.rows if r["after_calls"] == 1]
+        out["turn2"] = {
+            "context": t2,
+            "growth": t2 - opening,
+            "shrunk": t2 < opening,
+            "parts": _parts(between, t2 - opening, {"turn_1_output": _estimate(run.calls[0]["size"])}),
+        }
+    return out
+
+
+def _part_medians(per_run: list[dict[str, int]]) -> dict:
+    names = sorted({n for p in per_run for n in p})
+    tokens = {}
+    for n in names:
+        vals = [p[n] for p in per_run if n in p]
+        tokens[n] = {"median": round(statistics.median(vals)), "runs": len(vals)}
+    return {"estimated": True, "tokens": tokens}
+
+
+def _summary(values: list[int]) -> dict:
+    return {**_quartiles(values), "runs": len(values)} if values else {"median": None, "runs": 0}
+
+
+def build_report(root: Path, since: date | None, until: date | None) -> dict:
+    skipped = {r: 0 for r in _REASONS}
+    runs_by_type: dict[str, list[dict]] = {}
+    def unreadable_directory(_exc: OSError) -> None:
+        skipped["unreadable-file"] += 1
+
+    for path in _transcripts(root, unreadable_directory):
+        try:
+            run = parse_run(path)
+        except OSError:
+            skipped["unreadable-file"] += 1
+            continue
+        if since or until:
+            day = _day(run.start) if run.start else None
+            if day is None:
+                skipped["no-timestamp"] += 1
+                continue
+            if (since and day < since) or (until and day > until):
+                continue
+        skipped["malformed-line"] += run.malformed_lines
+        if run.agent_type is None:
+            skipped["no-meta"] += 1
+            continue
+        if not run.calls:
+            skipped["no-usage-call"] += 1
+            continue
+        label = run.agent_type if _TYPE_RE.fullmatch(run.agent_type) else "other"
+        runs_by_type.setdefault(label, []).append(analyse(run))
+    types = {}
+    for t, v in sorted(runs_by_type.items()):
+        with2 = [r["turn2"] for r in v if r["turn2"]]
+        grown = [x for x in with2 if not x["shrunk"]]
+        types[t] = {
+            "runs": len(v),
+            "opening": _quartiles([r["opening"] for r in v]),
+            "calls": {"median": round(statistics.median([r["calls"] for r in v]))},
+            "opening_parts": _part_medians([r["opening_parts"] for r in v]),
+            "turn2": {"runs": len(with2), "no_turn_2": len(v) - len(with2), "shrunk": len(with2) - len(grown),
+                      "context": _summary([x["context"] for x in with2])},
+            "growth": _summary([x["growth"] for x in grown]),
+            "growth_parts": _part_medians([x["parts"] for x in grown]),
+            "outcomes": _outcome_summary([r["outcome"] for r in v]),
+        }
+    return {"skipped": skipped, "types": types}
+
+
+def format_text(report: dict) -> str:
+    skips = " ".join(f"{k}={v}" for k, v in report["skipped"].items())
+    head = (
+        f"{'type':<24}{'runs':>6}{'median':>10}{'p25':>10}{'p75':>10}"
+        f"{'turn2':>10}{'growth':>10}{'no_t2':>7}{'shrunk':>8}"
+    )
+    lines = [f"skipped: {skips}", head]
+
+    def cell(s):
+        return "-" if s["median"] is None else s["median"]
+
+    for t, d in report["types"].items():
+        o = d["opening"]
+        t2 = d["turn2"]
+        lines.append(
+            f"{t:<24}{d['runs']:>6}{o['median']:>10}{o['p25']:>10}{o['p75']:>10}"
+            f"{cell(t2['context']):>10}{cell(d['growth']):>10}{t2['no_turn_2']:>7}{t2['shrunk']:>8}"
+        )
+        for label, key in (("opening parts", "opening_parts"), ("growth parts", "growth_parts")):
+            toks = d[key]["tokens"]
+            if toks:
+                body = ", ".join(f"{n}={p['median']}" for n, p in toks.items())
+                lines.append(f"  {label} (estimates, median tokens): {body}")
+        oc = d["outcomes"]
+        b = oc["blocked_or_needs_context"]
+        lines.append(
+            f"  outcomes: done={oc['done']} blocked={oc['blocked']} needs_context={oc['needs_context']} "
+            f"unknown={oc['unknown']} | "
+            f"blocked+needs_context {b['count']}/{d['runs']} ({_pct(b['share_all'])}) of all runs, "
+            f"{b['count']}/{oc['classified']} ({_pct(b['share_classified'])}) of classified, "
+            f"unknown {oc['unknown']}/{d['runs']}"
+        )
+    return "\n".join(lines)
+
+
+def _iso_date(s: str) -> date:
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an ISO date (YYYY-MM-DD)") from None
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="preamble-report", description=__doc__.split("\n")[0])
+    ap.add_argument("--root", type=Path, default=Path.home() / ".claude" / "projects")
+    ap.add_argument("--since", type=_iso_date)
+    ap.add_argument("--until", type=_iso_date)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    if not args.root.is_dir():
+        print("preamble-report: transcripts root not found", file=sys.stderr)
+        return 2
+    report = build_report(args.root, args.since, args.until)
+    print(json.dumps(report, indent=2) if args.json else format_text(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

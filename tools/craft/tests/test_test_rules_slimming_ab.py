@@ -32,9 +32,12 @@ FROZEN_TEXT = "Frozen rules, a different text.\n"
 
 
 def _hashes(root: Path) -> dict[str, str]:
+    # Bytecode is excluded: under xdist another worker importing a script from the live tree
+    # writes its __pycache__ mid-test, which is not a write by the code under test.
     return {
         str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in sorted(root.rglob("*")) if p.is_file() and not p.is_symlink()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
     }
 
 
