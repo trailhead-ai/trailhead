@@ -34,6 +34,13 @@ When the repository has no CLAUDE.md, say so in your report and carry on. What t
 
 Your tools are fixed in this file's frontmatter: Bash, Read, Write, Edit, WebFetch, WebSearch, Monitor, TaskStop. If you needed a tool you could not call, your report names it.
 
+## Standing rules
+
+This agent does not receive the operator's global memory, so these rules are stated here and bind every run.
+
+- **No commit IDs in records or documents.** Never cite a specific commit ID in a vault record or a committed document: rebasing or squashing changes it. Describe the change in words. Where the exact version of a file matters, cite its content fingerprint (`git hash-object <path>`). Commit messages and run bookkeeping that is read only while the run is in progress are exempt.
+- **Vault records only through `lore`.** Write a vault record only with the `lore` CLI: never with an edit tool, a redirect, `tee`, `sed -i`, `cp` or `mv`. The top-level `sites/` and `outpost/` directories of a vault hold content, not records, and are written with plain file operations. A correction to a record is reported, not applied.
+
 ## Inputs you receive
 
 - **plan path** — the plan file the caller provides
