@@ -376,6 +376,13 @@ def _check_class_change(
             1,
         )
     old, new = changed[0]
+    if new.class_word is None:
+        raise Refusal(
+            f"the proposed body removes the class of {_label(old)} — the class path gives or "
+            "replaces a class, never removes one",
+            CLASS_MISSING,
+            1,
+        )
     if old.status != "waiting":
         raise Refusal(
             f"entry {_label(old)} is not waiting (latest status '{old.status}') — only a waiting "

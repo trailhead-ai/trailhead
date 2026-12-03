@@ -717,6 +717,10 @@ def test_a_body_with_no_class_change_is_refused_on_the_class_path():
     assert class_code(PRIOR_HUMAN, PRIOR_HUMAN) == "class-missing"
 
 
+def test_a_class_removed_from_a_classified_check_is_refused_on_the_class_path():
+    assert class_code(PRIOR_ONE, PRIOR_HUMAN) == "class-missing"
+
+
 def test_a_new_entry_on_the_class_path():
     proposed = with_section(pending(cls=HUMAN), pending("AC8", "b"))
     assert class_code(proposed, PRIOR_ONE) == "class-adds-entry"
