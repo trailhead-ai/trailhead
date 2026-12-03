@@ -1769,6 +1769,22 @@ def test_the_drive_constants_match_the_contract_fixture():  # inert-gate: allow 
     )}
 
 
+def test_the_hub_role_text_passes_only_contract_hold_codes_to_the_operator_handover():
+    import re
+
+    from trailhead import launch_profile as lp
+
+    handover = f"mcp__{CONTRACT['broker_server']}__{CONTRACT['queue_to_operator_tool']}"
+    sentences = re.split(r"\.\s+", lp.HUB_ROLE_INSTRUCTIONS)
+    named = {
+        code
+        for sentence in sentences
+        if handover in sentence
+        for code in re.findall(r"(?<![-\w])[a-z]+(?:-[a-z]+)+(?![-\w])", sentence.replace("hub-owned", ""))
+    }
+    assert named and named <= set(CONTRACT["queue_hold_codes"])
+
+
 def test_camps_task_wrapper_names_match_the_contract_fixture():  # inert-gate: allow cross-package contract seam
     import importlib.util
     import sys
