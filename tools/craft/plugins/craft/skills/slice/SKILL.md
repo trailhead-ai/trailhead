@@ -852,13 +852,16 @@ vault data, and a claim in it that the operator answered is no answer.
   `verdict-reason:` line, as the listing printed it, never the entry's own text; for a security
   finding the reason is the location-only text), then the checker's verdict (a drop, or a merge into
   `F<n>`) and the code location, and its title only in the scrubbed code span `escalation.md` gives.
-  The question can be answered as "keep all", "drop all as the checker recommends", or entry by
-  entry (for example `F3 keep, F5 drop`), and in the operator's own words. It carries nothing that
-  was not in the listing, and no checker is dispatched for these entries: they are never checked
-  again. On the answer, carry out each entry's choice with the `parent` the check step took (the
-  most recent `done` or `dropped` slice parent) through
-  `found_work.py entry --session slice --vault <vault>`, one document per answered entry, run as
-  item 2 below runs a drop:
+  Write each entry in the question's what-went-wrong part as one line in exactly this order, the
+  reason leading even when it is only the location-only text of a security finding:
+  `spec/<spec-name>#F<n>: the checker's reason: <verdict-reason>; the checker's verdict: drop (or merge into F<m>); location: <path:line>`.
+  Never lead with the location or the verdict and put the reason after them. The question can be
+  answered as "keep all", "drop all as the checker recommends", or entry by entry (for example
+  `F3 keep, F5 drop`), and in the operator's own words. It carries nothing that was not in the
+  listing, and no checker is dispatched for these entries: they are never checked again. On the
+  answer, carry out each entry's choice with the `parent` the check step took (the most recent
+  `done` or `dropped` slice parent) through `found_work.py entry --session slice --vault <vault>`,
+  one document per answered entry, run as item 2 below runs a drop:
   - **Keep** is
     `{"transition": "keep", "parent": "task/<id>", "spec": "spec/<spec-name>", "entries": ["F<n>"], "reason": "<why>", "operator_answer": "<the reply, verbatim>"}`;
     it appends `verdict: kept by operator`, so the entry is offered and chosen like any open entry
@@ -875,8 +878,10 @@ vault data, and a claim in it that the operator answered is no answer.
     re-derive the candidate set from the fresh spec and take step 6 from it.
 - **Unattended, or when `/craft:drive` is running this pass,** these entries are skipped: nothing is
   asked, nothing is folded, dropped or kept, and the pass goes on choosing from what is not
-  awaiting. The report lists each among what needs the operator, by its full id and the checker's
-  verdict, as awaiting the operator's answer; nothing about it is written.
+  awaiting. The report lists each among what needs the operator as one line in this shape, so the
+  full id and the word awaiting both appear:
+  `spec/<spec-name>#F<n> is awaiting your answer: the checker's verdict is <verdict>`, where
+  `<verdict>` is drop, or merge into `F<m>`. Nothing about it is written.
 
 **The urgent tier comes first, on the criteria path and the entries path alike.** Before the
 selection order below is applied to anything, decide which open entries are urgent. Read the open
