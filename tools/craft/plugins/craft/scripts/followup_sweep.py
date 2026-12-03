@@ -20,7 +20,9 @@ and ordered by each parent's sidecar `updated-at`) and `repository` (the one rep
 against). A spec to skip has `spec`, `skip` and, when known, `vault`; the skip is one of:
 - `unsafe-id`: the spec, its vault or a slice parent has a name outside `[A-Za-z0-9][A-Za-z0-9._-]*`;
   the name never reaches a lore argv;
-- `spec-unreadable`: lore could not show the spec or a slice parent, or its follow-ups are malformed;
+- `spec-unreadable`: lore could not show the spec or a slice parent, the search for its slice parents failed
+  or could not be read, or its follow-ups are malformed; with `--spec`, also lore failing to say whether the spec
+  exists;
 - `nothing-to-check`: every open entry already carries a verdict;
 - `read-only-vault`: the vault's scope is not `default`, `product` or `team` (an unrecognised scope fails
   closed);
@@ -250,7 +252,10 @@ def matching_repositories(paths, repos: list[Path]) -> list[Path]:
 
 
 def _show(runner, vault: str, record: str) -> dict:
-    done = runner(["record", "show", record, "--vault", vault, "--json"])
+    try:
+        done = _lore(runner, ["record", "show", record, "--vault", vault, "--json"])
+    except Fail:
+        raise _Skip("spec-unreadable") from None
     try:
         doc = json.loads(done.stdout) if done.returncode == 0 else None
     except ValueError:
@@ -264,10 +269,8 @@ def _show(runner, vault: str, record: str) -> dict:
 def _newest_slice_parent(runner, vault: str, vault_path: str, spec: str) -> str | None:
     try:
         hits = _search(runner, f"kind:task related-spec:{spec} has:label.craft.slice-parent")
-    except Fail as failure:
-        if failure.code in _LORE_FAILURES:
-            raise _Skip("spec-unreadable") from None
-        raise
+    except Fail:
+        raise _Skip("spec-unreadable") from None
     prefix = f"{vault_path}/task/"
     names = []
     for hit in hits:
@@ -276,7 +279,7 @@ def _newest_slice_parent(runner, vault: str, vault_path: str, spec: str) -> str 
         if not isinstance(hit_vault, str) or hit_vault.rstrip("/") != vault_path:
             continue
         if not isinstance(hit_id, str) or not hit_id.startswith(prefix):
-            raise Fail("search-unreadable")
+            raise _Skip("spec-unreadable")
         name = hit_id[len(prefix):]
         if not _SAFE_RE.fullmatch(name):
             raise _Skip("unsafe-id")
@@ -323,7 +326,7 @@ def _why_not_listed(runner, name: str, vaults) -> str:
     for vault, _ in vaults.values():
         if not _SAFE_RE.fullmatch(vault):
             continue
-        done = runner(["record", "show", f"spec/{name}", "--vault", vault, "--json"])
+        done = _lore(runner, ["record", "show", f"spec/{name}", "--vault", vault, "--json"])
         if done.returncode == 0:
             return "not-ready"
         if "record not found" not in done.stderr:
@@ -367,7 +370,13 @@ def list_command(args, runner) -> list[dict]:
         if line is not None:
             lines.append(line)
     if only is not None and not seen_only:
-        lines.append({"spec": f"spec/{only}", "skip": _why_not_listed(runner, only, vaults)})
+        try:
+            why = _why_not_listed(runner, only, vaults)
+        except Fail as failure:
+            if failure.code not in _LORE_FAILURES:
+                raise
+            why = "spec-unreadable"
+        lines.append({"spec": f"spec/{only}", "skip": why})
     return lines
 
 

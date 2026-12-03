@@ -321,20 +321,81 @@ def test_a_stale_search_index_exits_with_a_reason_code(lore, tmp_path, capsys):
     assert "reason-code: index-stale" in err
 
 
-def test_a_slice_parent_search_whose_counts_disagree_exits_instead_of_listing_part_of_the_set(
+def test_a_spec_whose_slice_parent_search_is_unreadable_is_skipped_and_the_others_are_still_listed(
     lore, tmp_path, capsys
 ):
     root = workspace(tmp_path, {"repo": ["src/a.py"]})
-    add_spec(lore, "alpha", "s", spec_body(entry_md(1)))
-    add_parent(lore, "alpha", "p", "s")
-    lore.inject(lambda a, stdin: a[:1] == ["search"] and any("has:label" in x for x in a), returncode=0,
+    add_spec(lore, "alpha", "broken", spec_body(entry_md(1)))
+    add_spec(lore, "alpha", "fine", spec_body(entry_md(1)))
+    add_parent(lore, "alpha", "p", "fine")
+    lore.inject(lambda a, stdin: a[:1] == ["search"] and any("related-spec:broken" in x for x in a), returncode=0,
                 stdout=json.dumps({"hits": [], "showing": 0, "offset": 0, "total": 3, "stale": False,
                                    "config_stale": False, "truncated": False}))
 
     code, lines, err = run_list(lore, root, capsys)
 
-    assert (code, lines) == (2, [])
-    assert "reason-code: search-unreadable" in err
+    assert code == 0, err
+    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "spec-unreadable"}
+    assert by_spec(lines)["spec/fine"]["parent"] == "task/p"
+
+
+def test_a_spec_whose_slice_parent_hit_is_not_a_task_in_its_vault_is_skipped_and_the_others_are_still_listed(
+    lore, tmp_path, capsys
+):
+    root = workspace(tmp_path, {"repo": ["src/a.py"]})
+    add_spec(lore, "alpha", "broken", spec_body(entry_md(1)))
+    add_spec(lore, "alpha", "fine", spec_body(entry_md(1)))
+    add_parent(lore, "alpha", "bad", "broken")
+    add_parent(lore, "alpha", "p", "fine")
+    reply = json.loads(setup(lore, ["search", "--json", "kind:task related-spec:broken has:label.craft.slice-parent"]).stdout)
+    reply["hits"][0]["id"] = reply["hits"][0]["id"].replace("/task/", "/note/")
+    lore.inject(lambda a, stdin: a[:1] == ["search"] and any("related-spec:broken" in x for x in a), returncode=0,
+                stdout=json.dumps(reply))
+
+    code, lines, err = run_list(lore, root, capsys)
+
+    assert code == 0, err
+    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "spec-unreadable"}
+    assert by_spec(lines)["spec/fine"]["parent"] == "task/p"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [dict(raises=subprocess.TimeoutExpired("lore", 1)), dict(raises=FileNotFoundError("lore")),
+     dict(returncode=1, stderr="boom")],
+    ids=["timeout", "lore-missing", "lore-failed"],
+)
+def test_a_spec_whose_slice_parent_cannot_be_read_is_skipped_and_the_others_are_still_listed(
+    lore, tmp_path, capsys, failure
+):
+    root = workspace(tmp_path, {"repo": ["src/a.py"]})
+    add_spec(lore, "alpha", "broken", spec_body(entry_md(1)))
+    add_spec(lore, "alpha", "fine", spec_body(entry_md(1)))
+    add_parent(lore, "alpha", "bad-parent", "broken")
+    add_parent(lore, "alpha", "p", "fine")
+    lore.inject(["record", "show", "task/bad-parent"], **failure)
+
+    code, lines, err = run_list(lore, root, capsys)
+
+    assert code == 0, err
+    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "spec-unreadable"}
+    assert by_spec(lines)["spec/fine"]["parent"] == "task/p"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [dict(raises=subprocess.TimeoutExpired("lore", 1)), dict(raises=FileNotFoundError("lore"))],
+    ids=["timeout", "lore-missing"],
+)
+def test_a_spec_asked_for_whose_lookup_fails_is_skipped_unreadable_not_an_internal_error(
+    lore, tmp_path, capsys, failure
+):
+    root = workspace(tmp_path, {"repo": ["src/a.py"]})
+    lore.inject(["record", "show", "spec/absent"], **failure)
+
+    code, lines, err = run_list(lore, root, capsys, "--spec", "spec/absent")
+
+    assert (code, lines) == (0, [{"spec": "spec/absent", "skip": "spec-unreadable"}]), err
 
 
 @pytest.mark.parametrize(
