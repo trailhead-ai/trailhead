@@ -45,7 +45,7 @@ class MergeResult:
             return {"merged": True, "head": self.head, "strategy": self.strategy, "branch_deleted": self.branch_deleted}
         return {
             "merged": False, "head": self.head, "codes": self.codes, "reason": self.reason,
-            "holds": [{"code": h.code, "reason": h.reason, "evidence": h.evidence} for h in self.holds],
+            "holds": [h.as_json() for h in self.holds],
         }
 
 

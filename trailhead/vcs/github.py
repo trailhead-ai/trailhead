@@ -779,39 +779,36 @@ def _fetch_repository_query(
         owner, sep, name = owner_repo.partition("/")
         if not sep or not owner or not name:
             return None
-        r = rp.run(
-            [
-                "gh",
-                "api",
-                "graphql",
-                "-f",
-                f"query={_STACK_ENTRY_QUERY if include_commits else _STACK_ENTRY_QUERY_NO_COMMITS}",
-                "-F",
-                f"owner={owner}",
-                "-F",
-                f"name={name}",
-                "-F",
-                f"number={pr_number}",
-            ],
-            cwd=repo_path,
-            runner=runner,
-        )
-        try:
-            body = json.loads(r.stdout)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(body, dict):
-            return None
-        data = body.get("data")
-        if not isinstance(data, dict):
-            return None
-        repository = data.get("repository")
-        return repository if isinstance(repository, dict) else None
+        query = _STACK_ENTRY_QUERY if include_commits else _STACK_ENTRY_QUERY_NO_COMMITS
+        return _graphql_repository(query, owner, name, pr_number, repo_path, runner)
 
     result = _query()
     if cache is not None:
         cache[key] = result
     return result
+
+
+def _graphql_repository(
+    query: str, owner: str, name: str, pr_number: str | int, cwd: str | None, runner: rp.Runner
+) -> dict | None:
+    """The `repository` object *query* answers for owner/name#pr_number, or None when the answer has none."""
+    r = rp.run(
+        ["gh", "api", "graphql", "-f", f"query={query}", "-F", f"owner={owner}", "-F", f"name={name}",
+         "-F", f"number={pr_number}"],
+        cwd=cwd,
+        runner=runner,
+    )
+    try:
+        body = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    data = body.get("data")
+    if not isinstance(data, dict):
+        return None
+    repository = data.get("repository")
+    return repository if isinstance(repository, dict) else None
 
 
 def _get_stack_entry(
@@ -918,18 +915,7 @@ def repository_commit_series(repo: str, pr: int, runner: rp.Runner) -> list[tupl
     """get_commit_series for a pull request named by owner/name, with no checkout."""
     _checked_pull_request(repo, pr)
     owner, name = repo.split("/")
-    r = rp.run(
-        ["gh", "api", "graphql", "-f", f"query={_STACK_ENTRY_QUERY}", "-F", f"owner={owner}", "-F", f"name={name}",
-         "-F", f"number={pr}"],
-        runner=runner,
-    )
-    try:
-        body = json.loads(r.stdout)
-    except json.JSONDecodeError:
-        return COMMIT_SERIES_LOOKUP_FAILED
-    data = body.get("data") if isinstance(body, dict) else None
-    repository = data.get("repository") if isinstance(data, dict) else None
-    return _series_of(repository if isinstance(repository, dict) else None)
+    return _series_of(_graphql_repository(_STACK_ENTRY_QUERY, owner, name, pr, None, runner))
 
 
 def _series_of(repository: dict | None) -> list[tuple[str, int]] | str:

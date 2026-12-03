@@ -92,6 +92,9 @@ class Hold:
     reason: str
     evidence: list[str]
 
+    def as_json(self) -> dict:
+        return {"code": self.code, "reason": self.reason, "evidence": self.evidence}
+
 
 @dataclass(frozen=True)
 class Text:
@@ -114,7 +117,7 @@ class MergeCheck:
 
         return {
             "head": self.head,
-            "holds": [{"code": h.code, "reason": h.reason, "evidence": h.evidence} for h in self.holds],
+            "holds": [h.as_json() for h in self.holds],
             "operator_text": [entry(t) for t in self.operator_text],
             "untrusted": [entry(t) for t in self.untrusted],
         }
@@ -210,6 +213,11 @@ def _path_holds(changed: list[str], plan: Plan, repo: str) -> list[Hold]:
     return holds
 
 
+def _author(item: dict) -> str:
+    """The login of whoever wrote a comment or review; "ghost" when the forge names no one."""
+    return ((item.get("user") or {}).get("login")) or "ghost"
+
+
 def _review_holds(threads: list[dict], reviews: list[dict], run_logins: set[str], bot: str | None, pr_url: str) -> list[Hold]:
     evidence: list[str] = []
     for thread in threads:
@@ -220,7 +228,7 @@ def _review_holds(threads: list[dict], reviews: list[dict], run_logins: set[str]
             evidence.append(thread["url"] or pr_url)
     standing: dict[str, dict] = {}
     for review in reviews:
-        who = ((review.get("user") or {}).get("login") or "ghost").lower()
+        who = _author(review).lower()
         if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             standing[who] = review
     for who, review in standing.items():
@@ -311,7 +319,7 @@ def _texts(raw: dict, check_runs: list[dict], identity: MergeIdentity) -> tuple[
         for item in items:
             body = item.get("body")
             if isinstance(body, str) and body.strip():
-                entries.append(Text(((item.get("user") or {}).get("login")) or "ghost", kind, item.get("html_url") or "", body))
+                entries.append(Text(_author(item), kind, item.get("html_url") or "", body))
     for cr in check_runs:
         output = cr.get("output") or {}
         summary = "\n".join(s for s in (output.get("title"), output.get("summary")) if isinstance(s, str) and s)
