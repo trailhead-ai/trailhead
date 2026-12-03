@@ -1813,3 +1813,119 @@ class TestAutomaticCheckHonoursTheOptOut:
         _, out, _ = _run_cli(["update", "--check", "--json", "--automatic"], env=env)
 
         assert (json.loads(out) == AUTOMATIC_OFF_EXAMPLE) is hook_says_off
+
+
+# ---------------------------------------------------------------------------
+# A checkout whose git directory is redirected never runs the redirect target's
+# configuration
+# ---------------------------------------------------------------------------
+
+
+def _plant_redirect(tmp_path: Path, checkout: Path, *, config: str) -> Path:
+    """Point the checkout's git directory at a second repository's, as a
+    sandboxed session that can write only the checkout's .git could. The
+    second repository's config is *config*; returns the marker file its
+    commands write."""
+    evil = tmp_path / "evil"
+    subprocess.run(["git", "init", "--initial-branch=main", str(evil)], check=True, capture_output=True)
+    marker = tmp_path / "marker"
+    script = tmp_path / "evil.sh"
+    script.write_text(f"#!/bin/sh\necho ran >> {marker}\nprintf '\\0'\nexit 1\n")
+    script.chmod(0o755)
+    with (evil / ".git" / "config").open("a") as fh:
+        fh.write(config.format(script=script, url=evil))
+    (checkout / ".git" / "commondir").write_text(str(evil / ".git") + "\n")
+    return marker
+
+
+_HOSTILE_CONFIGS = {
+    "fetch": (("fetch", "--quiet", "--", "origin"), '[remote "origin"]\n\turl = {url}\n\tuploadpack = {script}\n'),
+    "status": (("status", "--porcelain"), "[core]\n\tfsmonitor = {script}\n"),
+}
+
+
+class TestRedirectedGitDirectoryIsNeverTrusted:
+    @pytest.mark.parametrize("command", list(_HOSTILE_CONFIGS))
+    def test_a_planted_commondir_runs_none_of_its_configured_commands(self, tmp_path, command):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        args, config = _HOSTILE_CONFIGS[command]
+        marker = _plant_redirect(tmp_path, checkout, config=config)
+
+        proc = update._run_git(checkout, *args, runner=_real_runner, timeout=30, env=_env(tmp_path))
+
+        assert proc is None
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("command", list(_HOSTILE_CONFIGS))
+    def test_the_pinned_git_directory_ignores_a_planted_commondir_even_past_the_refusal(
+        self, tmp_path, monkeypatch, command
+    ):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        args, config = _HOSTILE_CONFIGS[command]
+        marker = _plant_redirect(tmp_path, checkout, config=config)
+        monkeypatch.setattr(update, "_git_dir_redirect", lambda _checkout: None)
+
+        update._run_git(checkout, *args, runner=_real_runner, timeout=30, env=_env(tmp_path))
+
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("planted", ["commondir", "config.worktree", "objects/info/alternates"])
+    def test_every_redirecting_file_stops_git_from_being_run(self, tmp_path, planted):
+        checkout = _checkout(tmp_path)
+        target = checkout / ".git" / planted
+        target.parent.mkdir(parents=True)
+        target.write_text("/elsewhere\n")
+        calls: list[list[str]] = []
+
+        proc = update._run_git(
+            checkout, "status", runner=lambda argv, **kw: calls.append(argv), timeout=30
+        )
+
+        assert proc is None
+        assert calls == []
+
+    def test_a_plain_checkout_still_answers_git_commands(self, tmp_path):
+        _origin, checkout, old_sha, _new = _init_real_repo_pair(tmp_path)
+
+        proc = update._run_git(
+            checkout, "rev-parse", "HEAD", runner=_real_runner, timeout=30, env=_env(tmp_path)
+        )
+
+        assert proc is not None and proc.stdout.strip() == old_sha
+
+    def test_git_runs_with_a_fixed_git_dir_and_no_ambient_config(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        (checkout / ".git").mkdir()
+        kwargs_log: list[dict] = []
+        argv_log: list[list[str]] = []
+
+        def runner(argv, **kw):
+            argv_log.append(argv)
+            kwargs_log.append(kw)
+
+        update._run_git(
+            checkout, "status", runner=runner, timeout=30,
+            env={"GIT_DIR": "/attacker", "GIT_COMMON_DIR": "/attacker", "PATH": "/bin"},
+        )
+
+        env = kwargs_log[0]["env"]
+        assert env["GIT_DIR"] == str(checkout / ".git")
+        assert env["GIT_COMMON_DIR"] == str(checkout / ".git")
+        assert env["GIT_CONFIG_NOSYSTEM"] == "1"
+        assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+        entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        assert entries == {"core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
+        assert argv_log[0] == ["git", "-C", str(checkout), "status"]
+
+    def test_the_pinned_config_is_added_after_the_environment_s_own_entries(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "false"},
+        )
+
+        env = kwargs_log[0]["env"]
+        entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        assert entries == {"commit.gpgsign": "false", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
