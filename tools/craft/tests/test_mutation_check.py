@@ -385,7 +385,9 @@ def test_baseline_copy_lives_under_tmpdir_during_each_run_and_only_the_current_o
         assert len(run["tmpdir"]) == 1, run["tmpdir"]
         (files,) = run["tmpdir"].values()
         assert list(files.values()) == [CALC]
-    assert len({next(iter(run["tmpdir"])) for run in mutated}) == 3
+    scratches = [next(iter(run["tmpdir"])) for run in mutated]
+    assert len(set(scratches)) == 3
+    assert f"scratch removed {tmp_path / 'tmp' / scratches[-1]}" in r.stderr
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
