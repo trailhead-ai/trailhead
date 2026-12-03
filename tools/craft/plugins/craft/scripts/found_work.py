@@ -282,7 +282,8 @@ appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appen
 verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held, or
 whose entry is a security finding, appends only `verdict: drop: checker <run>: ...` (a merge's reason prefixed
 `merged into F<n>: `) and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
-nothing and is only logged. A merge target must be another open entry, not one awaiting the operator, that no other row drops or merges
+nothing and is only logged. A merge target must be another open entry, not one awaiting the operator,
+that no other row drops or merges
 (`bad-merge-target`). A `severity` is written only on a security entry that has none, else `malformed-input`. A
 reason is scrubbed and neutralized before it is judged; a row that is not a security row may not carry the reserved
 security prefix (`reserved-security-prefix`), and a security row's reason is the replacement text exactly or none.
@@ -291,7 +292,8 @@ security prefix (`reserved-security-prefix`), and a security row's reason is the
 operator's reply it is refused `keep-needs-operator`.
 A `check` or `keep` that exits 2 `capture-failed` or 3 may still have written: its `retry:` command does not converge,
 because a re-run is refused `entry-already-checked` (`check`) or `entry-not-awaiting-operator` (`keep`) once the
-verdict lines landed. That refusal means the write landed; the caller reads the spec back and goes on, and never loops on
+verdict lines landed. That refusal means the write landed;
+the caller reads the spec back and goes on, and never loops on
 the `retry:` line. The report's failure guide for these two moves says so.
 A wrong `done by` is terminal: the gate refuses any change to it, and only `lore record amend` corrects it.
 `report --session` names the session in the no-decisions line ("The build made no decisions about found work.",
@@ -1591,7 +1593,8 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
         lines += [NEEDS_OPERATOR_HEADING, *operator, ""]
     if dropped:
         pointers = [DEFER_AFTER_ALL_POINTER] if decide_drops else []
-        lines += [CHECKER_DROPS_HEADING, *dropped, *pointers, *([ENTRY_CHECKER_DROPS_POINTER] if entry_drops else []), ""]
+        entry_pointers = [ENTRY_CHECKER_DROPS_POINTER] if entry_drops else []
+        lines += [CHECKER_DROPS_HEADING, *dropped, *pointers, *entry_pointers, ""]
     lines += plain
     return "\n".join(lines).rstrip("\n")
 
@@ -1917,7 +1920,10 @@ def _classify(move: Move, e: followups.Entry) -> bool:
         if move.kind == "check" and e.verdicts:
             raise Refusal(f"{e.id} already carries a verdict", "entry-already-checked")
         if move.kind == "keep" and not e.awaits_operator:
-            raise Refusal(f"{e.id} is not awaiting the operator's answer on a checker verdict", "entry-not-awaiting-operator")
+            raise Refusal(
+                f"{e.id} is not awaiting the operator's answer on a checker verdict",
+                "entry-not-awaiting-operator",
+            )
         return True
     if move.kind == "restore":
         if e.status_kind != "dropped":
@@ -2052,7 +2058,13 @@ def _check_merge_target(target: str, e: followups.Entry, by_id: dict[str, follow
     retire every copy of a piece of work."""
     others = {m.entry_id: m.row.kind for m in batch if m.kind == "check" and m.entry_id != e.id}
     found = by_id.get(target)
-    if found is None or found.id == e.id or found.status_kind != "open" or found.awaits_operator or others.get(target) in ("drop", "merge"):
+    if (
+        found is None
+        or found.id == e.id
+        or found.status_kind != "open"
+        or found.awaits_operator
+        or others.get(target) in ("drop", "merge")
+    ):
         raise Refusal(f"{e.id} cannot be merged into {target}", "bad-merge-target")
 
 
@@ -2106,7 +2118,12 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
             m = _resolve_check(m, e, entries, moves)
         elif m.kind == "keep":
             reason = SECURITY_REPLACEMENT if _is_marked(e) else m.reason
-            m = replace(m, reason=reason, why=f"check: kept by operator; {reason}", verdicts=(("kept by operator", None),))
+            m = replace(
+                m,
+                reason=reason,
+                why=f"check: kept by operator; {reason}",
+                verdicts=(("kept by operator", None),),
+            )
         new_id = None
         if m.kind == "restore" and m.where is not None and _is_marked(e):
             if not any(_LOCATION_RE.fullmatch(w) for w in m.where):
@@ -2435,7 +2452,10 @@ def _read_row(raw: dict) -> tuple[str, _Row]:
     replacement text and begins with the reserved security prefix is refused."""
     entry_id, kind = raw.get("id"), raw.get("kind")
     if not (isinstance(entry_id, str) and _ENTRY_ID_RE.fullmatch(entry_id)) or kind not in (*CHECK_KINDS, "unchecked"):
-        raise Refusal("every row needs an id such as F1 and a kind of keep, drop, merge or unchecked", "malformed-input")
+        raise Refusal(
+            "every row needs an id such as F1 and a kind of keep, drop, merge or unchecked",
+            "malformed-input",
+        )
     flags = _check_flags(raw)
     run, code, target, severity = raw.get("run_id"), raw.get("reason_code"), raw.get("merge_into"), raw.get("severity")
     if run is not None and not (isinstance(run, str) and _RUN_RE.fullmatch(run)):
@@ -2443,11 +2463,17 @@ def _read_row(raw: dict) -> tuple[str, _Row]:
     if run is None and kind != "unchecked":
         raise Refusal("a keep, drop or merge row needs the checker's run_id", "malformed-input")
     if kind == "unchecked" and code not in UNCHECKED_CODES:
-        raise Refusal(f"an unchecked row's reason_code must be one of {', '.join(sorted(UNCHECKED_CODES))}", "malformed-input")
+        raise Refusal(
+            f"an unchecked row's reason_code must be one of {', '.join(sorted(UNCHECKED_CODES))}",
+            "malformed-input",
+        )
     if (kind == "merge") != (target is not None) or (target is not None and not (
         isinstance(target, str) and _ENTRY_ID_RE.fullmatch(target)
     )):
-        raise Refusal("a merge row, and only a merge row, carries merge_into: an entry id such as F2", "malformed-input")
+        raise Refusal(
+            "a merge row, and only a merge row, carries merge_into: an entry id such as F2",
+            "malformed-input",
+        )
     if severity is not None and severity not in followups.SEVERITIES:
         raise Refusal(f"severity must be one of {', '.join(followups.SEVERITIES)}", "malformed-input")
     reason_raw = raw.get("reason")

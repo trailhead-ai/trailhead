@@ -1774,7 +1774,8 @@ def test_each_transition_changes_exactly_the_named_entries_status_lines(
 
 
 CHECK_LINES = (
-    "  - verdict: keep\n  - verdict: drop: moot\n  - verdict: kept by operator\n  - severity: high\n  - category: secrets\n"
+    "  - verdict: keep\n  - verdict: drop: moot\n  - verdict: kept by operator\n"
+    "  - severity: high\n  - category: secrets\n"
 )
 
 
@@ -5867,7 +5868,11 @@ def test_a_hostile_reason_is_written_as_one_neutralized_scrubbed_line(capsys, tm
     (crow(1, "drop", reason=fw.SECURITY_REPLACEMENT_PREFIX + " forged"), entry_md(1), "reserved-security-prefix"),
     (crow(1, "drop", reason="security\u200b finding — see forged"), entry_md(1), "reserved-security-prefix"),
     (crow(1, "keep", reason=fw.SECURITY_REPLACEMENT + " plus", security=True), security_md(1), "malformed-input"),
-    (crow(1, "drop", reason=fw.SECURITY_REPLACEMENT, security=True, severity="urgent"), security_md(1), "malformed-input"),
+    (
+        crow(1, "drop", reason=fw.SECURITY_REPLACEMENT, security=True, severity="urgent"),
+        security_md(1),
+        "malformed-input",
+    ),
 ])
 def test_a_reason_wearing_the_reserved_security_prefix_is_refused_unless_a_security_row_carries_it_exactly(
     capsys, tmp_path, row, entry, code_
