@@ -18,11 +18,17 @@ line is `waiting`. A criterion's own words come from
 shown as `(criterion text not found)`.
 
 Stdout on exit 0 is the text view fixed by
-docs/design/show-the-check-list-across-every-vault-read-only.md: a count line
-(`Nothing is waiting on you.` alone when every spec was read and nothing waits),
-one `Could not read:` line per vault, spec or search problem, then one numbered
-block per entry, ordered by vault, spec, then the `set` date (the latest
-`waiting` line), oldest first. Exit 0 whenever the gather completed, even with
+docs/design/the-check-list-shows-gaps-first-and-lets-the-operator-classify-a-check.md: a count
+line split by class (`Nothing is waiting on you.` alone when every spec was read and nothing
+waits), one `Could not read:` line per vault, spec or search problem, then the groups with entries,
+in order: one `Gap:` header per gap task linked from a waiting stopgap check (most checks first,
+ties by link; its `means:` line, and a `state:` line when the gap is not live), with its stopgap
+checks under it; `Human-only checks` (each with a `needs:` line); `Unclassified checks — each
+needs a class`; `Set-aside criteria`. Entries are numbered once across the groups; within a group
+they run by vault, spec, then the `set` date (the latest `waiting` line), oldest first. A check's
+class is resolved by `check_class.class_of`. Each distinct gap link is read once, through the
+runner, by the steps of `gap_task.status` (a vault lookup, then one `record show`) so that its
+means is read in the same call; a read that fails is `could not check`, never `missing`. Exit 0 whenever the gather completed, even with
 unreadable entries. An unreadable item is named with a reason from REASONS,
 never lore's own output, and is never dropped:
 - `unparseable`: the waiting section is malformed, or the spec has a duplicate
@@ -48,7 +54,15 @@ text view):
   `building_slice` (`task/<id>`, or null for a set-aside criterion), `kind`
   (`pending-check` | `set-aside`), `revision` (the 64-hex revision of the spec
   body returned by the `record show` that produced the entry) and `block` (the
-  entry's display lines exactly as the text view prints them).
+  entry's display lines exactly as the text view prints them), `class` (`stopgap` |
+  `human-only` | `unclassified`, or null for a set-aside criterion), `gap` (the gap task link of a
+  stopgap check, else null), `sense` (the sense or act of a human-only check, else null) and
+  `offers`, the choices the walk may offer: stopgap `passed, failed, skip, stop`; human-only
+  `passed, failed, give-a-means, skip, stop`; unclassified `approve-human-only, give-a-means,
+  skip, stop`; any pending check on a shared-layer spec (neither writer can save to it) `skip,
+  stop`; a set-aside criterion `[]`.
+- `gaps`: one `{"link", "means", "state", "count"}` per gap, in the text view's order; `state` is a
+  `gap_task` state word, `means` is null when it could not be read.
 `vault`, `spec`, `criterion` and `building_slice` have passed the safe-value
 shape or were parsed by a validated grammar. The text in `block` is cleaned
 (control characters stripped, length-bounded, credential spans redacted) but is
@@ -104,11 +118,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import gap_task  # noqa: E402
+from check_class import HUMAN_ONLY, STOPGAP, CheckClass, class_of  # noqa: E402
 from criterion_gate import _TRAILER_RE  # noqa: E402
 from covers_gate import DuplicateHeadingError, parse_criteria_with_text  # noqa: E402
 from followup_gather import (  # noqa: E402
@@ -246,20 +263,31 @@ def _search(runner, unreadable: set) -> list:
     return hits
 
 
-def _criteria(body: str) -> dict[str, str]:
+def _criterion_texts(body: str) -> dict[str, str]:
+    """Each criterion's own text, trailers and qualifiers included, by id."""
     try:
         found = parse_criteria_with_text(body)
     except DuplicateHeadingError:
         raise
     except ValueError:
         return {}
-    words: dict[str, str] = {}
+    texts: dict[str, str] = {}
     for identifier, text in found:
-        if identifier is not None and identifier not in words:
-            words[identifier] = _CRITERION_PREFIX_RE.sub(
-                "", _TRAILER_RE.sub("", " ".join(text.split())), count=1
-            ).strip()
-    return words
+        if identifier is not None and identifier not in texts:
+            texts[identifier] = text
+    return texts
+
+
+def _words(text: str | None) -> str | None:
+    """A criterion's words as the check list shows them: one line, without its id prefix or its
+    `Verified by` trailer."""
+    if text is None:
+        return None
+    return _CRITERION_PREFIX_RE.sub("", _TRAILER_RE.sub("", " ".join(text.split())), count=1).strip()
+
+
+def _criteria(body: str) -> dict[str, str]:
+    return {identifier: _words(text) for identifier, text in _criterion_texts(body).items()}
 
 
 def _show_spec(runner, vault: str, name: str) -> dict | None:
@@ -293,23 +321,35 @@ def _process_spec(doc: dict | None, vault: str, name: str, unreadable: set, rows
     body = doc["body"]
     status = doc["sidecar"]["status"]
     revision = doc.get("revision")
-    if doc.get("layer") == "shared":
+    shared = doc.get("layer") == "shared"
+    if shared:
         body = _unescape(body)
     if status != "ready":
         return
     try:
         waiting = [e for e in parse_waiting(body) if e.status == "waiting"]
-        words = _criteria(body) if waiting else {}
+        texts = _criterion_texts(body) if waiting else {}
     except (WaitingParseError, DuplicateHeadingError):
         unreadable.add((label, "unparseable"))
         return
     for entry in waiting:
-        rows.append((vault, name, entry, words.get(entry.criterion_id), revision))
+        text = texts.get(entry.criterion_id)
+        rows.append(Row(vault, name, entry, _words(text), revision, shared, " ".join((text or "").split())))
+
+
+class Row(NamedTuple):
+    vault: str
+    spec: str
+    entry: object
+    words: str | None
+    revision: str | None
+    shared: bool
+    criterion_text: str = ""  # the criterion's text on one line, trailers and qualifiers kept
 
 
 def gather(runner) -> tuple[list, set]:
-    """(entries as (vault, spec, WaitingEntry, criterion words or None, spec revision),
-    unreadable as (label, reason key))."""
+    """(entries as Row(vault, spec, WaitingEntry, criterion words or None, spec revision, whether
+    the spec is in the shared layer), unreadable as (label, reason key))."""
     unreadable: set[tuple[str, str]] = set()
     rows: list = []
     vaults = _vaults(runner)
@@ -372,73 +412,197 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def _count_line(rows: list) -> str:
-    checks = sum(1 for _, _, e, _, _ in rows if e.kind == "pending check")
-    aside = len(rows) - checks
+class Gap(NamedTuple):
+    link: str
+    means: str | None
+    state: str
+    rows: list
+
+
+class View(NamedTuple):
+    """The rows arranged for display: gaps (most checks first), then human-only, unclassified and
+    set-aside rows, each as (Row, CheckClass or None)."""
+
+    gaps: list
+    human_only: list
+    unclassified: list
+    set_aside: list
+
+
+_LINK_RE = re.compile(r"([^/]+)/task/([^/]+)")
+GAP_STATE_LINES = {
+    gap_task.DONE: "done — the means now exists",
+    gap_task.DROPPED: "dropped — the means will not come",
+    gap_task.MISSING: "missing — no such task",
+    gap_task.NOT_A_GAP_TASK: "not a gap task",
+    gap_task.COULD_NOT_CHECK: "could not check — lore could not read this gap task; try again later",
+}
+MEANS_UNREADABLE = "could not be read"
+MEANS_UNKNOWN = "not known"
+
+
+def _read_gap(runner, link: str) -> tuple[str, str | None]:
+    """(state word, the gap's means or None) from one read of `link`, by the steps of
+    `gap_task.status` — a vault lookup, then one `record show` — because `status` does not return
+    the means."""
+    m = _LINK_RE.fullmatch(link)
+    if m is None or not gap_task.valid_link(m.group(1), m.group(2)):
+        return gap_task.COULD_NOT_CHECK, None
+    path, _why = gap_task.resolve_vault_path(m.group(1), runner)
+    if path is None:
+        return gap_task.COULD_NOT_CHECK, None
+    state, means, _body, _created = gap_task._read_task(m.group(1), m.group(2), runner)
+    return state.state, means
+
+
+def _arrange(rows: list, runner) -> View:
+    """Group `rows` by class and read each distinct gap link once through `runner`."""
+    rows = sorted(rows, key=_sort_key)
+    by_link: dict[str, list] = {}
+    human, unclassified, aside = [], [], []
+    for row in rows:
+        if row.entry.kind != "pending check":
+            aside.append((row, None))
+            continue
+        cls = class_of(row.entry, row.criterion_text)
+        if cls.kind == STOPGAP:
+            by_link.setdefault(cls.detail, []).append((row, cls))
+        elif cls.kind == HUMAN_ONLY:
+            human.append((row, cls))
+        else:
+            unclassified.append((row, cls))
+    gaps = []
+    for link in sorted(by_link, key=lambda k: (-len(by_link[k]), k)):
+        state, means = _read_gap(runner, link)
+        gaps.append(Gap(link, means, state, by_link[link]))
+    return View(gaps, human, unclassified, aside)
+
+
+def _count_line(view: View) -> str:
+    stopgap = sum(len(g.rows) for g in view.gaps)
     parts = []
-    if checks:
-        parts.append(_plural(checks, "check", "checks"))
-    if aside:
-        parts.append(_plural(aside, "set-aside criterion", "set-aside criteria"))
-    specs = len({(v, s) for v, s, _, _, _ in rows})
+    if view.gaps:
+        parts.append(f"{_plural(len(view.gaps), 'gap', 'gaps')} covering "
+                     f"{_plural(stopgap, 'stopgap check', 'stopgap checks')}")
+    if view.human_only:
+        parts.append(_plural(len(view.human_only), "human-only check", "human-only checks"))
+    if view.unclassified:
+        parts.append(f"{len(view.unclassified)} unclassified")
+    if view.set_aside:
+        parts.append(_plural(len(view.set_aside), "set-aside criterion", "set-aside criteria"))
+    joined = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+    rows = [row for g in view.gaps for row, _ in g.rows] + [r for r, _ in view.human_only + view.unclassified + view.set_aside]
+    specs = len({(r.vault, r.spec) for r in rows})
     where = "in 1 spec" if specs == 1 else f"across {specs} specs"
-    return f"{' and '.join(parts)} waiting, {where}."
+    return f"{joined}, {where}."
 
 
-def _block(index: int, total: int, vault: str, spec: str, entry, words: str | None) -> list[str]:
-    head = _clean(words) if words is not None else NOT_FOUND
+def _block(index: int, total: int, row: Row, cls: CheckClass | None) -> list[str]:
+    entry = row.entry
+    head = _clean(row.words) if row.words is not None else NOT_FOUND
     lines = [f"[{index}/{total}] {head} ({entry.criterion_id})",
-             f"  spec: {_clean(f'{vault}/{spec}')}"]
+             f"  spec: {_clean(f'{row.vault}/{row.spec}')}"]
     if entry.kind == "pending check":
         lines.append(f"  built by: task/{_clean(entry.building_slice)}")
     lines.append(f"  set: {entry.set_date}")
     if entry.kind == "pending check":
         lines += [f"  check: {_clean(entry.check)}", f"  how: {_clean(entry.how)}",
                   f"  changed existing behaviour: {'yes' if entry.changed_behaviour else 'no'}"]
+        if cls is not None and cls.kind == HUMAN_ONLY:
+            lines.append(f"  needs: {_clean(cls.detail)}")
     else:
         lines.append(f"  waits on: {_clean(entry.waits_on)}")
     return lines
 
 
 def _sort_key(row):
-    vault, spec, entry, _, _ = row
-    return (vault, spec, entry.set_date, int(entry.criterion_id[2:]))
+    return (row.vault, row.spec, row.entry.set_date, int(row.entry.criterion_id[2:]))
 
 
-def _headline(rows: list, unreadable: set, scope: str | None = None) -> str:
-    if not rows and not unreadable:
-        return f"Nothing is waiting on you in {scope}." if scope else "Nothing is waiting on you."
-    return _count_line(rows) if rows else "Nothing waiting in the specs that could be read."
+def _headline(view: View, unreadable: set, scope: str | None = None) -> str:
+    if not (view.gaps or view.human_only or view.unclassified or view.set_aside):
+        if not unreadable:
+            return f"Nothing is waiting on you in {scope}." if scope else "Nothing is waiting on you."
+        return "Nothing waiting in the specs that could be read."
+    return _count_line(view)
 
 
-def render(rows: list, unreadable: set, scope: str | None = None) -> str:
-    rows = sorted(rows, key=_sort_key)
-    lines = [_headline(rows, unreadable, scope)]
+def _offers(row: Row, cls: CheckClass | None) -> list[str]:
+    if cls is None or row.shared:
+        return [] if cls is None else ["skip", "stop"]
+    if cls.kind == STOPGAP:
+        return ["passed", "failed", "skip", "stop"]
+    if cls.kind == HUMAN_ONLY:
+        return ["passed", "failed", "give-a-means", "skip", "stop"]
+    return ["approve-human-only", "give-a-means", "skip", "stop"]
+
+
+def _sections(view: View) -> list[tuple[list[str], list]]:
+    """(header lines, [(Row, CheckClass or None)]) in display order; a group with no entries is
+    left out."""
+    sections = []
+    for gap in view.gaps:
+        head = [f"Gap: {_clean(gap.link)} — {_plural(len(gap.rows), 'check', 'checks')}",
+                f"  means: {_clean(gap.means) if gap.means is not None else _means_fallback(gap.state)}"]
+        if gap.state != gap_task.LIVE:
+            head.append(f"  state: {GAP_STATE_LINES[gap.state]}")
+        sections.append((head, gap.rows))
+    if view.human_only:
+        sections.append((["Human-only checks"], view.human_only))
+    if view.unclassified:
+        sections.append((["Unclassified checks — each needs a class"], view.unclassified))
+    if view.set_aside:
+        sections.append((["Set-aside criteria"], view.set_aside))
+    return sections
+
+
+def _means_fallback(state: str) -> str:
+    return MEANS_UNREADABLE if state == gap_task.COULD_NOT_CHECK else MEANS_UNKNOWN
+
+
+def render(rows: list, unreadable: set, scope: str | None = None, runner=None) -> str:
+    view = _arrange(rows, runner)
+    lines = [_headline(view, unreadable, scope)]
     lines += [f"Could not read: {label} — {REASONS[key]}" for label, key in sorted(unreadable)]
-    for i, (vault, spec, entry, words, _) in enumerate(rows, 1):
+    sections = _sections(view)
+    total = sum(len(items) for _, items in sections)
+    index = 0
+    for head, items in sections:
         lines.append("")
-        lines += _block(i, len(rows), vault, spec, entry, words)
+        lines += head
+        for row, cls in items:
+            index += 1
+            lines.append("")
+            lines += _block(index, total, row, cls)
     return "\n".join(lines) + "\n"
 
 
-def render_json(rows: list, unreadable: set, scope: str | None = None) -> str:
-    rows = sorted(rows, key=_sort_key)
-    entries = [
-        {
-            "vault": vault,
-            "spec": f"spec/{spec}",
+def render_json(rows: list, unreadable: set, scope: str | None = None, runner=None) -> str:
+    view = _arrange(rows, runner)
+    sections = _sections(view)
+    total = sum(len(items) for _, items in sections)
+    entries = []
+    for row, cls in (item for _, items in sections for item in items):
+        entry = row.entry
+        entries.append({
+            "vault": row.vault,
+            "spec": f"spec/{row.spec}",
             "criterion": entry.criterion_id,
             "building_slice": f"task/{entry.building_slice}" if entry.kind == "pending check" else None,
             "kind": entry.kind.replace(" ", "-"),
-            "revision": revision,
-            "block": _block(i, len(rows), vault, spec, entry, words),
-        }
-        for i, (vault, spec, entry, words, revision) in enumerate(rows, 1)
-    ]
+            "revision": row.revision,
+            "class": cls.kind if cls is not None else None,
+            "gap": cls.detail if cls is not None and cls.kind == STOPGAP else None,
+            "sense": _clean(cls.detail) if cls is not None and cls.kind == HUMAN_ONLY else None,
+            "offers": _offers(row, cls),
+            "block": _block(len(entries) + 1, total, row, cls),
+        })
     doc = {
-        "count_line": _headline(rows, unreadable, scope),
+        "count_line": _headline(view, unreadable, scope),
         "could_not_read": [{"label": label, "reason": key} for label, key in sorted(unreadable)],
         "entries": entries,
+        "gaps": [{"link": gap.link, "means": _clean(gap.means) if gap.means is not None else None,
+                  "state": gap.state, "count": len(gap.rows)} for gap in view.gaps],
     }
     return json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
 
@@ -463,7 +627,7 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             args = parser.parse_args(argv)
             run = runner or lore_runner
             result = gather_spec(run, args.spec) if args.spec is not None else (*gather(run), None)
-            text = (render_json if args.as_json else render)(*result)
+            text = (render_json if args.as_json else render)(*result, runner=run)
         except GatherFailed as err:
             return _refuse(err.reason)
         sys.stdout.write(text)
