@@ -233,7 +233,9 @@ a fresh run does: the branch is cut and the claim made.
 **What is written, and when.** Steps 1 to 5 write nothing, and neither does the lesson search, which
 is a read. The first write of the session is step 6, the block; the status and `craft/branch` claim,
 the branch cut and every dispatch come after it. A stop at step 6 or later is not a refusal, because
-it comes after a write: it ends `stuck` or `needs-a-decision`.
+it comes after a write: it ends `stuck` or `needs-a-decision`, and prints the found-work report
+first, as [the escalation rule's early-stop clause](escalation.md#a-stop-before-the-closing-report)
+says.
 
 6. **Open the block on the run's task record**, the slice parent or the standalone task, and nowhere
    else. Opening it is the unattended claim. With `--resume` over an outcome-less latest block, take

@@ -1442,8 +1442,10 @@ dropped one's work and leaves the dropped entry as it is, and never by editing t
 
 **A pass that made no found-work decision says so in one line.** That same report then prints
 `The slice made no decisions about found work.`; put it in your closing message, in the place the
-rule gives the decision sentences, unchanged, as its own line. A refusal ends on its own outcome
-line and prints nothing else.
+rule gives the decision sentences, unchanged, as its own line. A refusal that wrote nothing ends on
+its own outcome line and prints nothing else; any other stop prints the report first, as [the
+escalation rule's early-stop clause](../_shared/escalation.md#a-stop-before-the-closing-report)
+says.
 
 **Under `--unattended`, the handoff below does not apply.** Report the chosen slice, its value claim
 and the new parent task's record id in prose, then finish the run block and end:

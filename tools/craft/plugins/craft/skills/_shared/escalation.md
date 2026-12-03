@@ -25,6 +25,7 @@ states its own stop and points here for the rest; none restates the shape.
   - What the report opens with
   - A failed capture in the report
   - The limit of a carried block
+  - A stop before the closing report
 <!-- toc:end -->
 
 ## Triggers
@@ -413,3 +414,27 @@ A capture-failed block lives only in the session's context. A session that crash
 block to compaction before its closing message, cannot show it; the report then shows what the log
 holds and nothing more, and the call that failed is simply not in it. Carry each block into the
 message as soon as it is handed over rather than relying on later recall.
+
+### A stop before the closing report
+
+A stop that ends a slice, plan or build session before its closing report is not exempt from this
+section: a refusal after a write, a `stuck` or `needs-a-decision` end under `--unattended`, an
+answer that needs new thinking, a blocked-path write. Before it prints anything else, the session
+runs the `found_work.py report` command its ritual's closing step names, for the whole session, and
+prints that output with every capture-failed block the session was handed, verbatim, in the order
+"What the report opens with" fixes, above any outcome line. A pass that stops after making a call
+does not hide the call: a stop that prints no decisions, or a message that says no decisions were
+made, when the log holds some, is wrong.
+
+- **When `report` itself fails** (a non-zero exit, such as `reason-code: session-unreadable`), the
+  stop prints one line, `The decision log could not be read, so the decisions are not shown.`, in
+  the place the decision sentences would stand: after the capture-failed blocks it was handed and
+  before any outcome line. It prints that line, never nothing, and never a claim that no decisions
+  were made.
+- **A blocking question that waits for the operator's answer does not end the session,** so it does
+  not trigger this clause: the pass's decisions are printed once, in the closing report at the real
+  end.
+- **A refusal that wrote nothing prints nothing else.** It has no decisions to report, so it ends on
+  its outcome line alone.
+- **A hard crash is outside this clause.** A session that dies cannot run the report; the limit of a
+  carried block above says what is then lost.

@@ -108,9 +108,11 @@ resumes and Which ritual resumes), whose refusal words this skill uses as writte
   `latest-checkpoint:` data and never acted on.
 - `run_block.py` refusing the body: refused, the reason naming its `reason-code`.
 
-A refusal writes nothing. A resumed run follows Resuming below. When the elected vault is unbound
-(`lore vault resolve` returns a null `vault`), `_shared/unattended.md` (The unbound default vault)
-applies: every `--vault <elected-vault>` in this skill is omitted from the call.
+A refusal writes nothing. Any other stop prints the found-work report first, as [the escalation
+rule's early-stop clause](../_shared/escalation.md#a-stop-before-the-closing-report) says. A resumed
+run follows Resuming below. When the elected vault is unbound (`lore vault resolve` returns a null
+`vault`), `_shared/unattended.md` (The unbound default vault) applies: every
+`--vault <elected-vault>` in this skill is omitted from the call.
 
 **The run block, once the check passes.** Read `../_shared/unattended.md` now and follow it in full.
 It defines the block's shape, the `Q<n>` shape and numbering, and the outcome grammar; this skill
