@@ -149,9 +149,9 @@ to until step 1 succeeds, so run no `docket attach`. Tell the operator the cause
 - The line says `workspace new runs only inside a camp workspace`: this session is outside any camp workspace and has no
   gateway. Create nothing and attach nothing. Give the operator `! camp new <slug> --group <group>` (with the checked slug and
   group) to run themselves, then `docket attach -- <REF> <group>/<slug>` once the workspace exists.
-- `outside_reach`: the group is not one of this session's own account's groups; an unknown group and another account's group
-  get this same answer, so do not guess which it was. Nothing was created. Ask which of the account's groups to use.
-- `account_unknown`: Outpost cannot tell which account the group belongs to, so nothing was created. Relay Outpost's message:
+- `outside_reach`: the group is not one of this session's own account's groups; an unknown group, a group whose account
+  Outpost cannot tell and another account's group get this same answer, so do not guess which it was. Nothing was created. Ask which of the account's groups to use.
+- `account_unknown`: Outpost cannot tell which account this session itself belongs to, so nothing was created. Relay Outpost's message:
   the operator checks the camp group and hub configuration, or runs `! camp new <slug> --group <group>` themselves.
 - `workspace_exists`: a workspace with that slug is already in the group and Outpost did not create it for this account, so
   it answers no path. Nothing was created; ask for a different slug.

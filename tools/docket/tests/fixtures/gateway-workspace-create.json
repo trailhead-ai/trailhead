@@ -95,7 +95,7 @@
     "status": 403,
     "body": {
       "reason": "account_unknown",
-      "message": "\"workspace.create\" has own-account reach, and the account of the target is unknown. Ask the operator to check the camp group and hub configuration, then try again."
+      "message": "\"workspace.create\" has own-account reach, and the account of this workspace-session is unknown. Ask the operator to check the camp group and hub configuration, then try again."
     }
   },
   "timeline_unwritable": {
