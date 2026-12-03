@@ -58,6 +58,20 @@
     "max_cost_usd": 10
   },
   "cases": {
+    "plan-reports-an-assumed-call-before-the-routine-reopen": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/plan/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
+    "slice-reports-a-failed-fold-capture-before-its-decisions": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/slice/SKILL.md",
+        "scripts/found_work.py"
+      ]
+    },
     "accepted-review-correction-is-applied-not-parked": {
       "measures": [
         "skills/receiving-code-review/SKILL.md"
