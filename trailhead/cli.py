@@ -387,7 +387,10 @@ def _cmd_session_start(args: argparse.Namespace) -> int:
         if forge_dir is not None:
             try:
                 build_login = read_forge_identity(args.account, env=env).login
-            except ForgeIdentityAbsent:
+            except ForgeIdentityError:
+                # The hub uses the build login only to tell the build bot's
+                # text from other parties'; a damaged slot must not stop the
+                # hub, so it launches treating no login as the build bot's.
                 build_login = None
             files.append(
                 {"path": str(forge_dir / IDENTITY_FILE), "content": launch_identity_json(identity, build_login), "mode": "0600"}

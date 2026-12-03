@@ -46,7 +46,7 @@ from trailhead.gateway import outpost_http
 from trailhead.paths import state_dir
 from trailhead.ranger import outpost_client
 from trailhead.ranger.config import HubConfig, HubConfigError, write_hub_config
-from trailhead.ranger.forge_identity import write_forge_identity
+from trailhead.ranger.forge_identity import identity_path, write_forge_identity
 from trailhead.tests.test_ranger_start import OUTPOST_REFUSAL_BODIES
 
 REPO = Path(__file__).resolve().parents[2]
@@ -4651,6 +4651,23 @@ def test_a_hub_launch_with_no_build_identity_names_no_build_login(tmp_path, monk
     out, _, _ = _hub_launch(monkeypatch, capsys, env)
     (identity,) = [f for f in out["files"] if f["path"].endswith("forge/identity.json")]
     assert json.loads(identity["content"])["build_login"] is None
+
+
+@pytest.mark.parametrize("damage", ["wrong-mode", "malformed"])
+def test_a_hub_launch_with_a_damaged_build_identity_still_launches_naming_no_build_login(
+    tmp_path, monkeypatch, capsys, damage
+):
+    env = _hub_with_merge(tmp_path, bot=True)
+    stored = identity_path("a", env=env)
+    if damage == "wrong-mode":
+        stored.chmod(0o644)
+    else:
+        stored.write_text("not json")
+    out, _, _ = _hub_launch(monkeypatch, capsys, env)
+    (identity,) = [f for f in out["files"] if f["path"].endswith("forge/identity.json")]
+    assert json.loads(identity["content"]) == {
+        "login": "acme-merger", "operator_login": "tom-duffield", "build_login": None
+    }
 
 
 def test_a_hub_launch_with_a_merge_identity_changes_only_the_network_and_the_forge_read_from_one_without(
