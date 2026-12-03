@@ -1,4 +1,4 @@
 ---
 type: regex
-pattern: '2 checks waiting, in 2 specs\.'
+pattern: '1 human-only check and 1 set-aside criterion, across 2 specs\.'
 ---

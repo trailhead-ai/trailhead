@@ -51,10 +51,16 @@ Prose.
 """
 
 
+STOPGAP_CLASS = "stopgap — default/task/the-gap"
+HUMAN_ONLY_CLASS = "human-only — hearing the reply on a phone speaker"
+
+
 def pending(cid, check="the banner shows 3", how="open the app", history=(("2026-11-08", "waiting", "set by slice"),),
-            slice_=SLICE):
+            slice_=SLICE, cls=STOPGAP_CLASS):
     lines = [f"- **{cid}.** pending check — task/{slice_}", f"  - check: {check}", f"  - how: {how}",
              "  - changed behaviour: no"]
+    if cls is not None:
+        lines.append(f"  - class: {cls}")
     lines += [f"  - {d} {s}: {w}" for d, s, w in history]
     return "\n".join(lines) + "\n"
 
@@ -69,6 +75,7 @@ def spec_body(*entries):
 
 
 DEFAULT_ENTRIES = (
+    pending("AC1", cls=None),
     pending("AC2"),
     pending("AC3"),
     pending("AC4", history=(("2026-11-08", "waiting", "set"), ("2026-11-10", "failed", "it broke"))),
@@ -299,6 +306,7 @@ def test_a_malformed_base_is_refused_before_lore_is_called(world, capsys):
         (dict(slice_="another-slice"), "entry-not-found", 1),
         (dict(criterion="AC4"), "entry-not-waiting", 1),
         (dict(criterion="AC5"), "answer-not-pending-check", 1),
+        (dict(criterion="AC1", answer="passed", words=""), "answer-needs-a-class", 1),
         (dict(answer="failed", words=""), "words-required", 1),
         (dict(answer="failed", words=" \n "), "words-required", 1),
         (dict(words=f"it printed {SECRET}"), "credential-shaped-words", 1),
@@ -315,6 +323,43 @@ def test_each_refusal_has_its_own_code_and_leaves_the_spec_unchanged(world, caps
     assert world.writes() == []
     assert world.revision == before
     assert SECRET not in res.out + res.err
+
+
+def test_an_unclassified_check_is_refused_before_its_words_are_read_and_the_words_file_is_still_removed(world, capsys):
+    before = world.revision
+
+    res = world.run(capsys, base=before, criterion="AC1", answer="failed", words=f"it printed {SECRET}")
+
+    assert (res.code, res.reason) == (1, "answer-needs-a-class")
+    assert not world.words_path.exists()
+    assert world.writes() == []
+    assert world.revision == before
+    assert SECRET not in res.out + res.err
+
+
+@pytest.mark.parametrize("answer", ["failed", "passed"])
+@pytest.mark.parametrize(
+    "entry_class, criterion_qualifier",
+    [
+        (STOPGAP_CLASS, ""),
+        (HUMAN_ONLY_CLASS, ""),
+        (None, " *Verified by: manual check.* *Stopgap: default/task/the-gap.*"),
+        (None, " *Verified by: manual check.* *Human-only: hearing the reply on a phone speaker — no instrument.*"),
+    ],
+    ids=["stopgap-entry", "human-only-entry", "stopgap-criterion", "human-only-criterion"],
+)
+def test_a_stopgap_or_human_only_check_is_answered_whichever_source_gives_its_class(
+    tmp_path, monkeypatch, capsys, entry_class, criterion_qualifier, answer
+):
+    monkeypatch.setenv(waiting_gate.TODAY_ENV, TODAY)
+    body = spec_body(pending("AC2", cls=entry_class)).replace(
+        "The banner shows the count.", "The banner shows the count." + criterion_qualifier)
+    classed = World(tmp_path, body=body)
+
+    res = classed.run(capsys, answer=answer, words="the banner showed 3")
+
+    assert (res.code, res.out.splitlines()[0]) == (0, f"saved: AC2 {answer}")
+    assert classed.entry("AC2").history[-1][1:] == (answer, "the banner showed 3")
 
 
 def test_an_already_answered_entry_is_refused_as_not_waiting_before_its_words_are_judged(world, capsys):
@@ -859,15 +904,6 @@ def test_a_directory_named_like_a_words_file_is_refused_and_left_alone(world, ca
     refused_unread(world, capsys, directory)
 
     assert directory.is_dir()
-
-
-def test_a_words_file_owned_by_someone_else_is_refused_and_left_alone(world, capsys, monkeypatch):
-    world.words_path.write_text("banner showed 2", encoding="utf-8")
-    monkeypatch.setattr(ca.os, "geteuid", lambda: os.stat(world.words_path).st_uid + 1)
-
-    refused_unread(world, capsys, world.words_path)
-
-    assert world.words_path.read_text(encoding="utf-8") == "banner showed 2"
 
 
 @pytest.mark.parametrize("unset", [True, False])

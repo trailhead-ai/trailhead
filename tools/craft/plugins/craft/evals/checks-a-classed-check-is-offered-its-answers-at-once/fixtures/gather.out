@@ -1,0 +1,11 @@
+1 unclassified, in 1 spec.
+
+Unclassified checks — each needs a class
+
+[1/1] The voice reply sounds natural. (AC2)
+  spec: levr/voice-sessions
+  built by: task/voice-reply
+  set: 2026-11-02
+  check: Play the voice reply and confirm it sounds natural
+  how: play a reply on a phone
+  changed existing behaviour: no

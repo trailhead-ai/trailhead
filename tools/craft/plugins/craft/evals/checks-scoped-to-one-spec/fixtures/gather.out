@@ -1,4 +1,6 @@
-2 checks waiting, across 2 specs.
+2 human-only checks, across 2 specs.
+
+Human-only checks
 
 [1/2] Invoices carry the tax registration number. (AC17)
   spec: levr/billing-launch
@@ -7,6 +9,7 @@
   check: Open an invoice and confirm the tax registration number is printed
   how: generate an invoice for a test customer
   changed existing behaviour: no
+  needs: a person looking at the result on screen
 
 [2/2] Exports include the invoice total. (AC2)
   spec: levr/export-invoices
@@ -15,3 +18,4 @@
   check: Open the exported CSV and confirm the total column
   how: export from the Billing page with a test invoice
   changed existing behaviour: no
+  needs: a person looking at the result on screen

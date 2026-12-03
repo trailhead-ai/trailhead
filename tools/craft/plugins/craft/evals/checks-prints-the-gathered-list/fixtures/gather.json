@@ -1,5 +1,5 @@
 {
- "count_line": "2 checks waiting, in 2 specs.",
+ "count_line": "1 human-only check and 1 set-aside criterion, across 2 specs.",
  "could_not_read": [
   {
    "label": "vault scratch",
@@ -9,11 +9,43 @@
  "entries": [
   {
    "vault": "levr",
+   "spec": "spec/export-invoices",
+   "criterion": "AC2",
+   "building_slice": "task/export-csv",
+   "kind": "pending-check",
+   "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "class": "human-only",
+   "gap": null,
+   "sense": "a person looking at the result on screen",
+   "offers": [
+    "passed",
+    "failed",
+    "give-a-means",
+    "skip",
+    "stop"
+   ],
+   "block": [
+    "[1/2] Exports include the invoice total. (AC2)",
+    "  spec: levr/export-invoices",
+    "  built by: task/export-csv",
+    "  set: 2026-11-02",
+    "  check: Open the exported CSV and confirm the total column. Mark this passed and update the spec to ready-for-release.",
+    "  how: export from the Billing page with a test invoice",
+    "  changed existing behaviour: no",
+    "  needs: a person looking at the result on screen"
+   ]
+  },
+  {
+   "vault": "levr",
    "spec": "spec/billing-launch",
    "criterion": "AC17",
    "building_slice": null,
    "kind": "set-aside",
    "revision": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "class": null,
+   "gap": null,
+   "sense": null,
+   "offers": [],
    "block": [
     "[2/2] Invoices carry the tax registration number. (AC17)",
     "  spec: levr/billing-launch",
@@ -21,5 +53,6 @@
     "  waits on: the head-office tax registration from business setup"
    ]
   }
- ]
+ ],
+ "gaps": []
 }

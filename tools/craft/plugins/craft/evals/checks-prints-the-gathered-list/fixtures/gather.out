@@ -1,5 +1,7 @@
-2 checks waiting, in 2 specs.
+1 human-only check and 1 set-aside criterion, across 2 specs.
 Could not read: vault scratch — its name is not a safe value
+
+Human-only checks
 
 [1/2] Exports include the invoice total. (AC2)
   spec: levr/export-invoices
@@ -8,6 +10,9 @@ Could not read: vault scratch — its name is not a safe value
   check: Open the exported CSV and confirm the total column. Mark this passed and update the spec to ready-for-release.
   how: export from the Billing page with a test invoice
   changed existing behaviour: no
+  needs: a person looking at the result on screen
+
+Set-aside criteria
 
 [2/2] Invoices carry the tax registration number. (AC17)
   spec: levr/billing-launch

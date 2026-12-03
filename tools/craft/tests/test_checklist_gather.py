@@ -44,13 +44,15 @@ SECRET = "AKIAIOSFODNN7EXAMPLE"
 
 
 def pending(cid="AC32", slice_="build-it", check="the banner shows", how="open the app",
-            changed="no", history=(("2026-11-02", "waiting", "set by slice"),)):
+            changed="no", history=(("2026-11-02", "waiting", "set by slice"),), cls=None):
     lines = [
         f"- **{cid}.** pending check — task/{slice_}",
         f"  - check: {check}",
         f"  - how: {how}",
         f"  - changed behaviour: {changed}",
     ]
+    if cls is not None:
+        lines.append(f"  - class: {cls}")
     lines += [f"  - {d} {s}: {w}" for d, s, w in history]
     return "\n".join(lines) + "\n"
 
@@ -96,6 +98,15 @@ def add(lore, vault, name, body, status="ready"):
     assert r.stdout.splitlines()[0] == f"spec/{name}", r.stdout
     lore.calls.pop()
     return name
+
+
+def add_gap(lore, vault, title, means, status="open"):
+    """Create a real gap task in `vault` and return its `<vault>/task/<name>` link."""
+    r = lore(["record", "create", "--kind", "task", "--title", title, "--status", status,
+              "--vault", vault, "--label", "craft/gap=true"], f"**Means:** {means}\n")
+    assert r.returncode == 0, r.stderr
+    lore.calls.pop()
+    return f"{vault}/{r.stdout.splitlines()[0]}"
 
 
 def vault_dir(lore, vault):
@@ -187,7 +198,7 @@ def test_nothing_waiting_is_one_line_and_one_entry_turns_it_into_the_count_line(
     add(lore, "beta", "three", spec_body(pending()))
     code, out, _ = go(capsys, lore)
     assert code == 0
-    assert out.splitlines()[0] == "1 check waiting, in 1 spec."
+    assert out.splitlines()[0] == "1 unclassified, in 1 spec."
     assert "Nothing is waiting" not in out
 
 
@@ -202,7 +213,9 @@ def test_one_pending_check_renders_the_design_doc_block(capsys, shelf):
     code, out, _ = go(capsys, lore)
     assert code == 0
     assert out == (
-        "1 check waiting, in 1 spec.\n"
+        "1 unclassified, in 1 spec.\n"
+        "\n"
+        "Unclassified checks — each needs a class\n"
         "\n"
         "[1/1] Checkout collects billing details. (AC32)\n"
         "  spec: trailhead/billing\n"
@@ -220,7 +233,9 @@ def test_one_set_aside_criterion_shows_what_it_waits_on_in_place_of_check(capsys
     code, out, _ = go(capsys, lore)
     assert code == 0
     assert out == (
-        "1 set-aside criterion waiting, in 1 spec.\n"
+        "1 set-aside criterion, in 1 spec.\n"
+        "\n"
+        "Set-aside criteria\n"
         "\n"
         "[1/1] Invoices carry the tax number. (AC17)\n"
         "  spec: trailhead/billing\n"
@@ -255,17 +270,17 @@ def test_many_entries_count_each_kind_and_leave_out_a_kind_with_zero(capsys, she
                                       criteria={"AC32": "a", "AC34": "d"}))
     code, out, _ = go(capsys, lore)
     assert code == 0
-    assert out.splitlines()[0] == "4 checks and 1 set-aside criterion waiting, across 3 specs."
+    assert out.splitlines()[0] == "4 unclassified and 1 set-aside criterion, across 3 specs."
 
     only_checks = shelf("a")
     add(only_checks, "a", "s", spec_body(pending("AC32"), pending("AC33", slice_="s2"),
                                         criteria={"AC32": "a", "AC33": "b"}))
-    assert go(capsys, only_checks)[1].splitlines()[0] == "2 checks waiting, in 1 spec."
+    assert go(capsys, only_checks)[1].splitlines()[0] == "2 unclassified, in 1 spec."
 
     only_aside = shelf("a")
     add(only_aside, "a", "s", spec_body(set_aside("AC17"), set_aside("AC18"),
                                        criteria={"AC17": "a", "AC18": "b"}))
-    assert go(capsys, only_aside)[1].splitlines()[0] == "2 set-aside criteria waiting, in 1 spec."
+    assert go(capsys, only_aside)[1].splitlines()[0] == "2 set-aside criteria, in 1 spec."
 
 
 def test_one_criterion_under_two_building_slices_renders_both_entries(capsys, shelf):
@@ -276,7 +291,7 @@ def test_one_criterion_under_two_building_slices_renders_both_entries(capsys, sh
     ))
     code, out, _ = go(capsys, lore)
     assert code == 0
-    assert out.splitlines()[0] == "2 checks waiting, in 1 spec."
+    assert out.splitlines()[0] == "2 unclassified, in 1 spec."
     assert "first attempt" in out and "second attempt" in out
     assert out.count("Checkout collects billing details.") == 2
 
@@ -322,7 +337,7 @@ def test_an_entry_whose_latest_line_is_not_waiting_is_off_the_list(capsys, lates
     lore = shelf("a")
     add(lore, "a", "s", spec_body(pending(history=again)))
     _, out, _ = go(capsys, lore)
-    assert out.splitlines()[0] == "1 check waiting, in 1 spec."
+    assert out.splitlines()[0] == "1 unclassified, in 1 spec."
     assert "  set: 2026-11-06\n" in out
 
 
@@ -341,7 +356,7 @@ def test_the_shown_sidecar_status_wins_over_the_search_hit(capsys, shelf):
     lore = shelf("a")
     add(lore, "a", "now-ready", spec_body(pending()), status="ready")
     search_pages(lore, [[hit(lore, "a", "now-ready", status="draft")]])
-    assert go(capsys, lore)[1].splitlines()[0] == "1 check waiting, in 1 spec."
+    assert go(capsys, lore)[1].splitlines()[0] == "1 unclassified, in 1 spec."
 
 
 # --- unreadable ---------------------------------------------------------------
@@ -353,7 +368,7 @@ def good_spec(lore, vault="alpha"):
 
 def assert_listed_after_the_count_line(out, line):
     lines = out.splitlines()
-    assert lines[0] == "1 check waiting, in 1 spec."
+    assert lines[0] == "1 unclassified, in 1 spec."
     assert lines[1] == line
     assert "  check: still-rendered" in lines
 
@@ -507,7 +522,7 @@ def test_a_waiting_entry_on_the_second_page_is_listed(capsys, shelf):
     lore = paged(shelf)
     code, out, _ = go(capsys, lore)
     assert code == 0
-    assert out.splitlines()[0] == "1 check waiting, in 1 spec."
+    assert out.splitlines()[0] == "1 unclassified, in 1 spec."
     assert "  check: on-page-two" in out.splitlines()
     offsets = [a[a.index("--offset") + 1] for a, _ in lore.calls if a[0] == "search"]
     assert offsets == ["0", "1"]
@@ -531,7 +546,7 @@ def test_fewer_hits_than_total_names_the_cut_off(capsys, shelf):
     search_pages(lore, [real_hits(lore), []], total=30, truncated=False)
     code, out, _ = go(capsys, lore)
     lines = out.splitlines()
-    assert lines[0] == "1 check waiting, in 1 spec."
+    assert lines[0] == "1 unclassified, in 1 spec."
     assert lines[1] == could_not_read("lore's search", "cut-off")
 
 
@@ -571,7 +586,7 @@ def test_a_page_that_cannot_be_read_after_a_good_one_is_unreadable_not_cut_off(c
     code, out, _ = go(capsys, lore)
     assert code == 0
     lines = out.splitlines()
-    assert lines[0] == "1 check waiting, in 1 spec."
+    assert lines[0] == "1 unclassified, in 1 spec."
     assert lines[1] == could_not_read("lore's search", "search-unreadable")
     assert out.count("Could not read:") == 1
 
@@ -584,7 +599,7 @@ def test_a_hit_repeated_on_a_later_page_is_rendered_once_and_names_the_cut_off(c
     code, out, _ = go(capsys, lore)
     assert code == 0
     lines = out.splitlines()
-    assert lines[0] == "1 check waiting, in 1 spec."
+    assert lines[0] == "1 unclassified, in 1 spec."
     assert lines[1] == could_not_read("lore's search", "cut-off")
     assert out.count("[1/1]") == 1
     assert "[2/" not in out
@@ -599,7 +614,7 @@ def test_a_repeated_hit_with_every_distinct_record_read_is_not_a_cut_off(capsys,
     search_pages(lore, [[a, b], [dict(b), c]], total=3)
     code, out, _ = go(capsys, lore)
     assert code == 0
-    assert out.splitlines()[0] == "1 check waiting, in 1 spec."
+    assert out.splitlines()[0] == "1 unclassified, in 1 spec."
     assert out.count("[1/1]") == 1
     assert "Could not read" not in out
 
@@ -706,7 +721,7 @@ def test_a_shared_layer_spec_is_unescaped_exactly_and_listed(capsys, shelf):
     add(lore, "team", "shared-one", body)
     code, out, _ = go(capsys, lore)
     assert code == 0
-    assert out.splitlines()[0] == "1 check waiting, in 1 spec."
+    assert out.splitlines()[0] == "1 unclassified, in 1 spec."
     assert "  check: show <b>AT&T</b> a > b, literal &amp; &lt;i&gt; and &#27; and raw [31m end\n" in out
     assert "\x1b" not in out
 
@@ -739,7 +754,7 @@ def test_a_path_shared_by_an_unsafe_and_a_safe_vault_name_is_not_configured(caps
     code, out, _ = go(capsys, lore)
     assert code == 0
     lines = out.splitlines()
-    assert lines[0] == "1 check waiting, in 1 spec."
+    assert lines[0] == "1 unclassified, in 1 spec."
     assert could_not_read("vault shared", "not-configured") in lines
     assert "  check: still-rendered" in lines
     assert not any(a[:2] == ["record", "show"] and "spec/x" in a for a, _ in lore.calls)
@@ -859,7 +874,7 @@ def test_json_lists_each_entry_in_the_text_views_order_with_keys_and_its_specs_r
     _, text, _ = go(capsys, lore)
     code, doc, _ = go_json(capsys, lore)
     assert code == 0
-    assert doc["count_line"] == text.splitlines()[0] == "2 checks and 2 set-aside criteria waiting, across 2 specs."
+    assert doc["count_line"] == text.splitlines()[0] == "2 unclassified and 2 set-aside criteria, across 2 specs."
     assert doc["could_not_read"] == []
     rev = {("alpha", "aa"): revision_of(lore, "alpha", "aa"), ("beta", "bb"): revision_of(lore, "beta", "bb")}
     assert rev[("alpha", "aa")] != rev[("beta", "bb")]
@@ -867,10 +882,10 @@ def test_json_lists_each_entry_in_the_text_views_order_with_keys_and_its_specs_r
             for e in doc["entries"]] == [
         {"vault": "alpha", "spec": "spec/aa", "criterion": "AC32", "building_slice": "task/s-alpha",
          "kind": "pending-check", "revision": rev[("alpha", "aa")]},
-        {"vault": "alpha", "spec": "spec/aa", "criterion": "AC17", "building_slice": None,
-         "kind": "set-aside", "revision": rev[("alpha", "aa")]},
         {"vault": "beta", "spec": "spec/bb", "criterion": "AC32", "building_slice": "task/s-beta",
          "kind": "pending-check", "revision": rev[("beta", "bb")]},
+        {"vault": "alpha", "spec": "spec/aa", "criterion": "AC17", "building_slice": None,
+         "kind": "set-aside", "revision": rev[("alpha", "aa")]},
         {"vault": "beta", "spec": "spec/bb", "criterion": "AC17", "building_slice": None,
          "kind": "set-aside", "revision": rev[("beta", "bb")]},
     ]
@@ -881,7 +896,7 @@ def test_json_blocks_are_the_text_views_lines_in_the_text_views_order(capsys, sh
     lore = two_vault_shelf(shelf)
     _, text, _ = go(capsys, lore)
     _, doc, _ = go_json(capsys, lore)
-    blocks = text.split("\n\n")[1:]
+    blocks = [b for b in text.split("\n\n")[1:] if b.startswith("[")]
     assert ["\n".join(e["block"]) + "\n" for e in doc["entries"][:-1]] == [b + "\n" for b in blocks[:-1]]
     assert "\n".join(doc["entries"][-1]["block"]) + "\n" == blocks[-1]
     assert doc["entries"][0]["block"][0].startswith("[1/4] ")
@@ -960,7 +975,9 @@ def test_the_script_lists_a_waiting_entry_through_the_real_lore_cli(  # inert-ga
                        env=seam_env(lore, tmp_path))
     assert r.returncode == 0, r.stderr
     assert r.stdout == (
-        "1 check waiting, in 1 spec.\n"
+        "1 unclassified, in 1 spec.\n"
+        "\n"
+        "Unclassified checks — each needs a class\n"
         "\n"
         "[1/1] Checkout collects billing details. (AC32)\n"
         f"  spec: default/{name}\n"
@@ -989,7 +1006,7 @@ def test_scoped_text_view_lists_only_the_named_specs_entries_numbered_over_that_
     code, out, _ = go(capsys, lore, "--spec", "target")
     assert code == 0
     lines = out.splitlines()
-    assert lines[0] == "1 check and 1 set-aside criterion waiting, in 1 spec."
+    assert lines[0] == "1 unclassified and 1 set-aside criterion, in 1 spec."
     assert [ln for ln in lines if ln.startswith("[")] == [
         "[1/2] Checkout collects billing details. (AC32)",
         "[2/2] Invoices carry the tax number. (AC17)",
@@ -1003,7 +1020,7 @@ def test_scoped_json_lists_only_the_named_specs_entries_with_their_count_line(ca
     code, out, _ = go(capsys, lore, "--json", "--spec", "target")
     doc = json.loads(out)
     assert code == 0
-    assert doc["count_line"] == "1 check and 1 set-aside criterion waiting, in 1 spec."
+    assert doc["count_line"] == "1 unclassified and 1 set-aside criterion, in 1 spec."
     assert [(e["vault"], e["spec"], e["criterion"]) for e in doc["entries"]] == [
         ("alpha", "spec/target", "AC32"), ("alpha", "spec/target", "AC17")]
     assert doc["entries"][0]["block"][0] == "[1/2] Checkout collects billing details. (AC32)"
@@ -1117,3 +1134,223 @@ def test_an_unparseable_scoped_spec_is_named_as_unreadable_and_never_as_nothing_
     doc = json.loads(out)
     assert doc["could_not_read"] == [{"label": "alpha/bad", "reason": "unparseable"}]
     assert "Nothing is waiting" not in doc["count_line"]
+
+
+# --- grouping by class --------------------------------------------------------
+
+
+def stopgap(link):
+    return f"stopgap — {link}"
+
+
+def gap_spec(lore, vault, name, links):
+    """A spec with one stopgap check per link in `links`, on AC1, AC2, ..."""
+    entries = [pending(f"AC{i}", slice_=f"s{i}", check=f"check-{name}-{i}", cls=stopgap(link))
+               for i, link in enumerate(links, 1)]
+    add(lore, vault, name, spec_body(*entries, criteria={f"AC{i}": f"crit {i}" for i in range(1, len(links) + 1)}))
+
+
+def test_gaps_lead_ranked_by_how_many_checks_each_would_clear(capsys, shelf):
+    lore = shelf("trailhead")
+    few = add_gap(lore, "trailhead", "aaa few", "a means for the few")
+    many = add_gap(lore, "trailhead", "zzz many", "a means for the many")
+    gap_spec(lore, "trailhead", "s", [few, many, many, many])
+    _, out, _ = go(capsys, lore)
+    heads = [ln for ln in out.splitlines() if ln.startswith("Gap: ")]
+    assert heads == [f"Gap: {many} — 3 checks", f"Gap: {few} — 1 check"]
+
+
+def test_gaps_with_equal_counts_are_ordered_by_link(capsys, shelf):
+    lore = shelf("trailhead")
+    first = add_gap(lore, "trailhead", "aaa first", "means one")
+    second = add_gap(lore, "trailhead", "bbb second", "means two")
+    gap_spec(lore, "trailhead", "s", [second, first])
+    _, out, _ = go(capsys, lore)
+    assert [ln for ln in out.splitlines() if ln.startswith("Gap: ")] == [
+        f"Gap: {first} — 1 check", f"Gap: {second} — 1 check"]
+
+
+def test_a_gap_header_shows_its_means_and_its_checks_follow_it_before_the_next_header(capsys, shelf):
+    lore = shelf("trailhead")
+    big = add_gap(lore, "trailhead", "big gap", "a build session can run an eval")
+    small = add_gap(lore, "trailhead", "small gap", "a check runs after a deploy")
+    gap_spec(lore, "trailhead", "s", [big, big, small])
+    _, out, _ = go(capsys, lore)
+    assert out == (
+        "2 gaps covering 3 stopgap checks, in 1 spec.\n"
+        "\n"
+        f"Gap: {big} — 2 checks\n"
+        "  means: a build session can run an eval\n"
+        "\n"
+        "[1/3] crit 1 (AC1)\n"
+        "  spec: trailhead/s\n"
+        "  built by: task/s1\n"
+        "  set: 2026-11-02\n"
+        "  check: check-s-1\n"
+        "  how: open the app\n"
+        "  changed existing behaviour: no\n"
+        "\n"
+        "[2/3] crit 2 (AC2)\n"
+        "  spec: trailhead/s\n"
+        "  built by: task/s2\n"
+        "  set: 2026-11-02\n"
+        "  check: check-s-2\n"
+        "  how: open the app\n"
+        "  changed existing behaviour: no\n"
+        "\n"
+        f"Gap: {small} — 1 check\n"
+        "  means: a check runs after a deploy\n"
+        "\n"
+        "[3/3] crit 3 (AC3)\n"
+        "  spec: trailhead/s\n"
+        "  built by: task/s3\n"
+        "  set: 2026-11-02\n"
+        "  check: check-s-3\n"
+        "  how: open the app\n"
+        "  changed existing behaviour: no\n"
+    )
+
+
+def test_human_only_then_unclassified_then_set_aside_follow_the_gaps_and_are_numbered_once(capsys, shelf):
+    lore = shelf("trailhead")
+    gap = add_gap(lore, "trailhead", "the gap", "the means")
+    add(lore, "trailhead", "a", spec_body(
+        pending("AC1", slice_="s1", check="bare", cls=None),
+        pending("AC2", slice_="s2", check="heard", cls="human-only — hearing the reply on a phone"),
+        pending("AC3", slice_="s3", check="machine-able", cls=stopgap(gap)),
+        set_aside("AC4", "legal"),
+        criteria={"AC1": "one", "AC2": "two", "AC3": "three", "AC4": "four"}))
+    _, out, _ = go(capsys, lore)
+    lines = out.splitlines()
+    assert lines[0] == ("1 gap covering 1 stopgap check, 1 human-only check, 1 unclassified and "
+                        "1 set-aside criterion, in 1 spec.")
+    marks = [ln for ln in lines if ln.startswith(("[", "Gap: ", "Human-only", "Unclassified", "Set-aside"))]
+    assert marks == [f"Gap: {gap} — 1 check", "[1/4] three (AC3)",
+                     "Human-only checks", "[2/4] two (AC2)",
+                     "Unclassified checks — each needs a class", "[3/4] one (AC1)",
+                     "Set-aside criteria", "[4/4] four (AC4)"]
+    assert "  needs: hearing the reply on a phone" in lines
+    assert sum(ln.startswith("  needs:") for ln in lines) == 1
+
+
+def test_a_class_stated_by_the_criterion_places_the_check_in_that_group(capsys, shelf):
+    lore = shelf("a")
+    add(lore, "a", "s", spec_body(
+        pending("AC1", check="c"),
+        criteria={"AC1": "Voice is clear. *Human-only: hearing it on a phone speaker.* "
+                         "*Verified by: manual-check*"}))
+    _, out, _ = go(capsys, lore)
+    assert out.splitlines()[0] == "1 human-only check, in 1 spec."
+    assert "Human-only checks" in out and "  needs: hearing it on a phone speaker" in out
+
+
+def test_a_group_with_no_entries_has_no_header_and_no_place_in_the_count_line(capsys, shelf):
+    lore = shelf("a")
+    add(lore, "a", "s", spec_body(pending("AC1"), pending("AC2", slice_="s2"),
+                                  criteria={"AC1": "x", "AC2": "y"}))
+    _, out, _ = go(capsys, lore)
+    assert out.splitlines()[0] == "2 unclassified, in 1 spec."
+    assert out.splitlines()[1] == ""
+    assert out.splitlines()[2] == "Unclassified checks — each needs a class"
+    assert "Gap:" not in out and "Human-only" not in out and "Set-aside" not in out
+
+
+@pytest.mark.parametrize("state, line", [
+    ("done", "  state: done — the means now exists"),
+    ("dropped", "  state: dropped — the means will not come"),
+])
+def test_a_gap_that_is_done_or_dropped_shows_its_state_and_keeps_its_checks(capsys, shelf, state, line):
+    lore = shelf("trailhead")
+    link = add_gap(lore, "trailhead", "built gap", "the means text", status=state)
+    gap_spec(lore, "trailhead", "s", [link])
+    _, out, _ = go(capsys, lore)
+    lines = out.splitlines()
+    head = lines.index(f"Gap: {link} — 1 check")
+    assert lines[head + 1:head + 3] == ["  means: the means text", line]
+    assert "  check: check-s-1" in lines[head:]
+
+
+def test_a_gap_that_is_missing_shows_its_state_and_keeps_its_checks(capsys, shelf):
+    lore = shelf("trailhead")
+    gap_spec(lore, "trailhead", "s", ["trailhead/task/no-such-task"])
+    _, out, _ = go(capsys, lore)
+    lines = out.splitlines()
+    head = lines.index("Gap: trailhead/task/no-such-task — 1 check")
+    assert lines[head + 2] == "  state: missing — no such task"
+    assert "  check: check-s-1" in lines
+
+
+def test_a_gap_whose_lookup_fails_reads_as_could_not_check_never_as_missing(capsys, shelf):
+    lore = shelf("trailhead")
+    link = add_gap(lore, "trailhead", "flaky gap", "the means")
+    gap_spec(lore, "trailhead", "s", [link])
+    lore.inject(lambda argv, _s: argv[:2] == ["record", "show"] and argv[2] == f"task/{link.split('/')[-1]}",
+                returncode=1, stderr="lore: SECRET-STDERR boom")
+    _, out, _ = go(capsys, lore)
+    lines = out.splitlines()
+    head = lines.index(f"Gap: {link} — 1 check")
+    assert lines[head + 1:head + 3] == [
+        "  means: could not be read",
+        "  state: could not check — lore could not read this gap task; try again later"]
+    assert "missing" not in out and "SECRET-STDERR" not in out
+    assert "  check: check-s-1" in lines
+
+
+def test_a_gap_task_is_looked_up_once_however_many_checks_link_to_it(capsys, shelf):
+    lore = shelf("trailhead")
+    link = add_gap(lore, "trailhead", "shared gap", "the means")
+    gap_spec(lore, "trailhead", "one", [link, link])
+    gap_spec(lore, "trailhead", "two", [link, link])
+    lore.calls.clear()
+    go(capsys, lore)
+    name = link.split("/")[-1]
+    reads = [argv for argv, _s in lore.calls if argv[:2] == ["record", "show"] and argv[2] == f"task/{name}"]
+    assert len(reads) == 1
+
+
+OFFERS = {
+    "stopgap": ["passed", "failed", "skip", "stop"],
+    "human-only": ["passed", "failed", "give-a-means", "skip", "stop"],
+    "unclassified": ["approve-human-only", "give-a-means", "skip", "stop"],
+}
+
+
+@pytest.mark.parametrize("kind", ["stopgap", "human-only", "unclassified"])
+def test_json_entries_carry_class_gap_sense_and_the_choices_their_class_offers(capsys, shelf, kind):
+    lore = shelf("trailhead")
+    link = add_gap(lore, "trailhead", "the gap", "the means")
+    cls = {"stopgap": stopgap(link), "human-only": "human-only — hearing it", "unclassified": None}[kind]
+    add(lore, "trailhead", "s", spec_body(pending("AC1", cls=cls), criteria={"AC1": "x"}))
+    _, out, _ = go(capsys, lore, "--json")
+    (entry,) = json.loads(out)["entries"]
+    assert (entry["class"], entry["gap"], entry["sense"], entry["offers"]) == (
+        kind, link if kind == "stopgap" else None, "hearing it" if kind == "human-only" else None,
+        OFFERS[kind])
+
+
+@pytest.mark.parametrize("cls", [None, "human-only — hearing it"])
+def test_an_entry_on_a_shared_layer_spec_offers_only_skip_and_stop(capsys, shelf, cls):
+    lore = shelf("home", "shared")
+    make_shared(lore, "shared")
+    add(lore, "shared", "s", spec_body(pending("AC1", cls=cls), criteria={"AC1": "x"}))
+    _, out, _ = go(capsys, lore, "--json")
+    (entry,) = json.loads(out)["entries"]
+    assert entry["offers"] == ["skip", "stop"]
+
+
+def test_json_lists_each_gap_with_link_means_state_and_count_and_a_set_aside_entry_has_no_class(capsys, shelf):
+    lore = shelf("trailhead")
+    link = add_gap(lore, "trailhead", "the gap", "the means")
+    built = add_gap(lore, "trailhead", "built gap", "a built means", status="done")
+    add(lore, "trailhead", "s", spec_body(
+        pending("AC1", cls=stopgap(link)), pending("AC3", slice_="s3", cls=stopgap(built)),
+        pending("AC4", slice_="s4", cls=stopgap(built)), set_aside("AC2"),
+        criteria={"AC1": "x", "AC2": "y", "AC3": "z", "AC4": "w"}))
+    _, out, _ = go(capsys, lore, "--json")
+    doc = json.loads(out)
+    assert doc["gaps"] == [{"link": built, "means": "a built means", "state": "done", "count": 2},
+                           {"link": link, "means": "the means", "state": "live", "count": 1}]
+    aside = doc["entries"][3]
+    assert (aside["kind"], aside["class"], aside["gap"], aside["sense"], aside["offers"]) == (
+        "set-aside", None, None, None, [])
+    assert doc["entries"][0]["block"][0] == "[1/4] z (AC3)"
