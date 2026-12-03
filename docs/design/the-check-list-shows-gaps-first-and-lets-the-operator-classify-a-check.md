@@ -71,6 +71,9 @@ The walk offers each entry the choices its class allows, and nothing else:
 | human-only | Passed, Failed, Give it a means, Skip, Stop |
 | unclassified | Approve as human-only, Give it a means, Skip, Stop |
 
+An entry on a shared-layer spec offers only Skip and Stop, whatever its class: neither writer can
+save to that spec yet.
+
 An unclassified check cannot be answered passed or failed: the answer script refuses it with
 `answer-needs-a-class`, whatever the walk offered. **Approve as human-only** asks for the sense or
 act the check needs. **Give it a means** asks for the means, in one plain line. Both then confirm
@@ -192,8 +195,10 @@ Saved: AC8 in levr/voice-sessions is now human-only, needing hearing the voice r
 phone speaker. It stays on your list.
 ```
 
-The walk moves to the next entry. The save prints the spec's new revision, which later saves on the
-same spec use as their base.
+The walk then offers the same entry again, with its new class's choices (Passed, Failed, Skip, Stop,
+and Give it a means for a human-only check), so a check is classified and answered in one visit.
+The save prints the spec's new revision, which that answer and later saves on the same spec use as
+their base.
 
 ## State — A class refused as invalid
 
