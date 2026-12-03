@@ -104,7 +104,7 @@ def count_run(path: Path) -> dict:
     dispatch = None
     shown: list[str] = []
     skipped = 0
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
@@ -120,7 +120,9 @@ def count_run(path: Path) -> dict:
         if not isinstance(message, dict):
             skipped += 1
             continue
-        content = message.get("content", [])
+        content = message.get("content")
+        if not isinstance(content, (str, list)):
+            content = []
         if dispatch is None and message.get("role") == "user":
             dispatch = _text(content)
         if message.get("role") != "assistant" or isinstance(content, str):
@@ -161,7 +163,12 @@ def main(argv: list[str]) -> int:
     if not argv:
         print("usage: count_reads.py TRANSCRIPT...", file=sys.stderr)
         return 2
-    runs = [count_run(Path(p)) for p in argv]
+    runs = []
+    for path in argv:
+        try:
+            runs.append(count_run(Path(path)))
+        except OSError as err:
+            print(f"{path}: cannot read: {err.strerror or err}", file=sys.stderr)
     for run in runs:
         if run["skipped_lines"]:
             print(f"{run['transcript']}: skipped {run['skipped_lines']} lines", file=sys.stderr)

@@ -1,0 +1,3 @@
+{"type":"user","message":{"role":"user","content":null}}
+{"type":"assistant","message":{"role":"assistant","content":null}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"./lore record show area/addup --vault eval"}}]}}

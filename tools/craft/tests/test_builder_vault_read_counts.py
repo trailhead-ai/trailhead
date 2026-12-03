@@ -82,6 +82,38 @@ def test_malformed_lines_are_skipped_and_reported_without_aborting_the_other_fil
     assert f"{bad}: skipped 3 lines" in done.stderr
 
 
+def test_a_message_with_null_content_does_not_abort_the_batch():
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), str(FIXTURES / "null-content.jsonl"), str(FIXTURES / "one-of-each.jsonl")],
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert [r["area_adr_shows"] for r in json.loads(done.stdout)["runs"]] == [1, 1]
+
+
+def test_a_transcript_with_invalid_utf8_is_counted_without_aborting_the_batch():
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), str(FIXTURES / "invalid-utf8.jsonl"), str(FIXTURES / "one-of-each.jsonl")],
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert [r["area_adr_shows"] for r in json.loads(done.stdout)["runs"]] == [1, 1]
+
+
+@pytest.mark.parametrize("name", ["no-such-transcript.jsonl", "."])
+def test_a_transcript_that_cannot_be_read_is_reported_on_stderr_and_skipped(name):
+    missing = FIXTURES / name
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), str(missing), str(FIXTURES / "one-of-each.jsonl")],
+        capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    report = json.loads(done.stdout)
+    assert [r["area_adr_shows"] for r in report["runs"]] == [1]
+    assert report["totals"]["runs"] == 1
+    assert f"{missing}: cannot read" in done.stderr
+
+
 def test_the_command_line_totals_the_runs_it_is_given():
     out = subprocess.run(
         [sys.executable, str(SCRIPT), str(FIXTURES / "none-plan-run.jsonl"), str(FIXTURES / "several.jsonl")],
