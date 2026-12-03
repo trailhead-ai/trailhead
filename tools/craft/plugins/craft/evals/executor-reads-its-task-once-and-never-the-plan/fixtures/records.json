@@ -1,0 +1,27 @@
+[
+ {
+  "kind": "area",
+  "title": "addup",
+  "status": "active",
+  "body": "# addup\n\nA small command-line package that adds up the numbers it is given.\n\n## Conventions\n\n- The command lives in `addup/cli.py` and parses its arguments with argparse.\n- Tests are unittest cases under `tests/`, run with `./run-tests`.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Absolute sums plan",
+  "status": "in-progress",
+  "related": [
+   "area=addup"
+  ],
+  "body": "# Absolute sums plan\n\n**Goal:** `addup` can sum the absolute values of its inputs.\n\n**Architecture:** one new option on the existing argparse parser in `addup/cli.py`; no new module.\n\n## Tasks\n\n### Task 1: Addup abs option\n\n`task/addup-abs-option` builds the `--abs` option and its test. It depends on no earlier task and has no resolved unknowns.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Addup abs option",
+  "status": "ready",
+  "related": [
+   "task=absolute-sums-plan",
+   "area=addup"
+  ],
+  "body": "# Addup abs option\n\nMake `addup` able to sum absolute values.\n\n**Delivers:** an `--abs` option on the `addup` command (`addup/cli.py`): when it is given, each number is taken as its absolute value before the sum is printed; without it the output stays as it is.\n\n**Test contract:**\n- Extends: tests/test_cli.py::AddupTest.test_prints_the_sum\n- With `--abs`, `-1 2` prints `3` and `-1.5 -2` prints `3.5`.\n\n**Files:** addup/cli.py, tests/test_cli.py\n"
+ }
+]

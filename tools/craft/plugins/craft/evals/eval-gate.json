@@ -1175,6 +1175,16 @@
         "agents/executor.md"
       ]
     },
+    "executor-reads-its-task-once-and-never-the-plan": {
+      "measures": [
+        "agents/executor.md"
+      ]
+    },
+    "executor-stops-when-files-omit-a-caller-the-property-covers": {
+      "measures": [
+        "agents/executor.md"
+      ]
+    },
     "planner-narrows-an-oversized-slice-through-plans-procedure": {
       "measures": [
         "agents/planner.md",
