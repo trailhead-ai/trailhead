@@ -2,8 +2,10 @@
 
 Every test drives ``dispatch.main(["eval-gate", "run", ...])`` against the fake runner of the
 run tests, on a real plugin tree under ``tmp_path``. The cache directory is pointed under
-``tmp_path`` (``PORTAGE_CACHE_DIR``, the per-app override ``trailhead.paths`` honours) so no test
-reaches the real ``~/.cache``.
+``tmp_path`` (``PORTAGE_CACHE_DIR``, the per-app override ``trailhead.paths`` honours). The
+eval-command tests are the exception: the worker refuses a home under ``/tmp`` and ``tmp_path`` is
+too long for the runner's temp-path limit, so their home is an empty throwaway directory under the
+real ``~/.cache``, and the pass cache they use lives inside it.
 """
 
 from __future__ import annotations
@@ -523,8 +525,9 @@ def _request_passes(env, bar):
 
     cheap is the build-session request (one run, the mapping's bar riding along). full-bar and
     unmapped run the gate entry's own runs and pass bar, so the request's would-be pass-cache key
-    equals the gate's: full-bar is the --full-bar request, unmapped the request of a mapping with no
-    build_session_runs, which carries no mapping values."""
+    equals the gate's: unmapped is the shape the --full-bar request and a mapping with no
+    build_session_runs both send, with no mapping values; full-bar keeps the mapping values beside
+    the full runs and bar."""
     entry = env.cases[0]
     case = {"case": entry["case"], "runs": 1, "pass_at": 1, "runner": entry["runner"],
             "mapping_runs": entry["runs"], "mapping_pass_at": entry["pass_at"]}
