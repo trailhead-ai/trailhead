@@ -48,7 +48,7 @@ that spec only.
 
 `apply` writes one spec's verdicts through found_work's public `apply_moves`, in process, as one `check`
 move pinned to the revision `found_work.py check-files` read. DIR is the spec's directory inside the sweep
-directory and its name is a number n: it holds `read.json` (written by `check-files`) and `rows.json` (the
+directory and its name is a number n written with ASCII digits only: it holds `read.json` (written by `check-files`) and `rows.json` (the
 output of `found_work.py verdicts`, saved as it was printed: one JSON row per line). It refuses with exit 1 and
 `reason-code: malformed-input` (nothing read from lore, nothing written) when DIR or a file in it is a
 symlink or is not a regular file, when either file is unreadable, when `read.json` names another spec than
@@ -435,7 +435,7 @@ def _read_inputs(args) -> tuple[int, list[dict], str]:
     directory = Path(args.dir)
     if directory.is_symlink() or not directory.is_dir():
         _refuse("--dir must be an existing directory, not a symlink")
-    if not directory.name.isdigit():
+    if not re.fullmatch(r"[0-9]+", directory.name):
         _refuse("--dir must be named by the number of the spec in the sweep")
     _regular(directory / "read.json", "read.json")
     _regular(directory / "rows.json", "rows.json")

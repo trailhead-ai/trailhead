@@ -890,6 +890,23 @@ def test_an_input_that_is_a_symlink_or_names_another_spec_is_refused_and_nothing
     assert not list((tmp_path / "sweep").glob("result-*.json"))
 
 
+@pytest.mark.parametrize("name", [chr(0xB2), chr(0x663), "7x"], ids=["superscript-two", "arabic-indic-three", "digit-then-letter"])
+def test_a_directory_not_named_by_ascii_digits_alone_is_refused_and_nothing_is_written(lore, tmp_path, capsys, name):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    renamed = s.sweep / name
+    s.dir.rename(renamed)
+    s.dir = renamed
+    before = spec_state(lore)
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 1 and "reason-code: malformed-input" in err
+    assert updates(lore) == [] and spec_state(lore) == before
+    assert not list(s.sweep.glob("result-*.json"))
+
+
 @pytest.mark.parametrize("file_name", ["rows.json", "read.json"])
 @pytest.mark.parametrize("state", ["missing", "not-json"])
 def test_an_unreadable_rows_or_read_file_writes_nothing_and_exits_with_a_reason_code(
