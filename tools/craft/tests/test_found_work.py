@@ -3461,7 +3461,7 @@ REPORT_CASES = [
 
 
 @pytest.mark.parametrize("body,moves,expected", REPORT_CASES)
-def test_report_prints_dropped_and_restored_entries_as_sentences_naming_the_reason(
+def test_report_prints_each_checker_and_operator_move_on_an_entry_as_the_sentence_naming_its_outcome(
     capsys, tmp_path, body, moves, expected
 ):
     lore = spec_lore(tmp_path, body, statuses=TARGETS)
