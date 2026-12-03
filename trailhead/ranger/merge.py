@@ -26,6 +26,10 @@ HEAD_MOVED = "head-moved"
 _GROUP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
+class MergeConfigError(Exception):
+    """The group file names a merge method the hub cannot merge with."""
+
+
 @dataclass
 class MergeResult:
     merged: bool
@@ -68,10 +72,22 @@ def merge_pull_request(
     """Merge repo#pr, or say why not.
 
     *check* is a zero-argument callable returning the MergeCheck (run only once automatic merging is on).
-    Raises ForgeReadError or HoldCheckError when a read cannot be completed.
+    Raises ForgeReadError or HoldCheckError when a read cannot be completed, MergeConfigError when the group's
+    merge_method is not one the hub can merge with.
     """
     if not github._load_auto_merge(str(group_toml)):
         return _refused(AUTOMATIC_MERGING_OFF, "the group's [release].auto_merge is not true; the hub never merges")
+    try:
+        method = github._load_merge_method(str(group_toml))
+        github.resolve_merge_strategy(method, frozenset())
+    except github.MergeMethodInvalidError as exc:
+        raise MergeConfigError(str(exc)) from None
+    try:
+        refusal = github.repository_merge_identity_refusal(repo, runner=runner)
+    except github.ForgeReadError as exc:
+        refusal = (repo, f"could not tell its role: {exc}")
+    if refusal is not None:
+        return _refused(MERGE_REFUSED, f"the merge identity is over-privileged on {refusal[0]}: {refusal[1]}")
     checked: MergeCheck = check()
     applied = overrides if override_head == checked.head else frozenset()
     remaining = [h for h in checked.holds if h.code not in applied]
@@ -87,11 +103,9 @@ def merge_pull_request(
             f"mergeState={state['mergeable_state']}"
         )
         return _refused(MERGE_REFUSED, reason, checked.head)
-    method = github._load_merge_method(str(group_toml))
-    if method is None:
-        method = github._RESTORE_SQUASH_METHOD
     permitted = github.repository_merge_strategies(repo, runner) if method == github.AUTOMATIC_MERGE_METHOD else frozenset()
-    strategy, _ = github.resolve_merge_strategy(method, permitted)
+    series = github.repository_commit_series(repo, pr, runner) if github._series_decides(method, permitted) else None
+    strategy, _ = github.resolve_merge_strategy(method, permitted, series)
     ok, reason = github.merge_repository_pull_request(repo, pr, strategy, checked.head, runner)
     if not ok:
         return _refused(MERGE_REFUSED, reason, checked.head, also=(HEAD_MOVED,) if github.head_moved(reason) else ())

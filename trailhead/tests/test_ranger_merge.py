@@ -217,6 +217,9 @@ class _MergeForge(_PullForge):
         self.draft, self.mergeable, self.mergeable_state, self.state = False, True, "clean", "open"
         self.branch = "feat/x"
         self.permitted = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": False}
+        self.permissions = {"admin": False, "maintain": False, "push": True, "pull": True}
+        self.status_answer = (1, "", "gh: Not Found (HTTP 404)")
+        self.series = [("add the thing", 10), ("test the thing", 12)]
         self.merge_answer = (0, "", "")
         self.envs: list[dict] = []
 
@@ -234,7 +237,19 @@ class _MergeForge(_PullForge):
             return subprocess.CompletedProcess(cmd, 0, "", "")
         if cmd[:3] == ["gh", "api", f"repos/{self.repo}"]:
             self.calls.append((cmd, kwargs))
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.permitted), "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({**self.permitted, "permissions": self.permissions}), "")
+        if cmd[:4] == ["gh", "api", "--method", "POST"] and "/statuses/" in cmd[4]:
+            self.calls.append((cmd, kwargs))
+            rc, out, err = self.status_answer
+            return subprocess.CompletedProcess(cmd, rc, out, err)
+        if cmd[:3] == ["gh", "api", "graphql"] and any("commits(first" in a for a in cmd):
+            self.calls.append((cmd, kwargs))
+            nodes = [
+                {"commit": {"message": subject, "additions": size, "deletions": 0, "parents": {"totalCount": 1}}}
+                for subject, size in self.series
+            ]
+            body = {"data": {"repository": {"pullRequest": {"commits": {"totalCount": len(nodes), "nodes": nodes}}}}}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(body), "")
         if cmd[:3] == ["gh", "api", f"repos/{self.repo}/pulls/{self.pr}"]:
             self.calls.append((cmd, kwargs))
             body = {
@@ -445,3 +460,67 @@ def test_a_files_path_naming_only_the_repository_directory_covers_nothing(tmp_pa
     code, out, _ = _run(_stored(tmp_path), forge, capsys, plan=plan)
     report = json.loads(out)
     assert [(h["code"], h["evidence"]) for h in report["holds"]] == [("area-not-in-plan", expected)]
+
+
+@pytest.mark.parametrize(
+    "permissions, status_answer, reason",
+    [
+        ({"admin": True, "maintain": True, "push": True, "pull": True}, None, "admin"),
+        ({"admin": False, "maintain": True, "push": True, "pull": True}, None, "maintain"),
+        (None, (0, "{}", ""), "commit status"),
+        (None, (1, "", "gh: Unprocessable Entity (HTTP 422)"), "commit status"),
+    ],
+    ids=["admin", "maintain", "status-write-succeeds", "status-write-422"],
+)
+def test_an_over_privileged_merge_identity_is_refused_at_merge_time_with_no_merge_call(
+    tmp_path, capsys, permissions, status_answer, reason
+):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    if permissions:
+        forge.permissions = permissions
+    if status_answer:
+        forge.status_answer = status_answer
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["merged"], result["codes"]) == (3, False, ["merge-refused"])
+    assert reason in result["reason"] and "acme/widgets" in result["reason"]
+    assert forge.merges() == []
+
+
+@pytest.mark.parametrize(
+    "series, strategy",
+    [
+        ([("add the thing", 10), ("test the thing", 12)], "merge"),
+        ([("add the thing", 10), ("fixup! add the thing", 2), ("fixup! add the thing", 3)], "squash"),
+    ],
+    ids=["a-deliberate-series-is-merged", "a-fixup-dominated-series-is-squashed"],
+)
+def test_an_automatic_method_reads_the_commit_series_to_choose_between_merge_and_squash(tmp_path, capsys, series, strategy):
+    env = _stored(tmp_path)
+    _group(env, "auto_merge = true\n")
+    forge = _MergeForge()
+    forge.series = series
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["strategy"]) == (0, strategy)
+    assert f"--{strategy}" in forge.merges()[0]
+
+
+def test_an_invalid_merge_method_is_a_clean_refusal_with_json_and_exit_1(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env, "auto_merge = true\nmerge_method = \"fast-forward\"\n")
+    forge = _MergeForge()
+    code, result, err = _merge(env, forge, capsys)
+    assert (code, result["merged"], result["codes"]) == (1, False, ["merge-refused"])
+    assert "fast-forward" in result["reason"] and "Traceback" not in err
+    assert forge.merges() == []
+
+
+def test_a_409_that_does_not_say_the_head_moved_is_merge_refused_alone(tmp_path, capsys):
+    env = _stored(tmp_path)
+    _group(env)
+    forge = _MergeForge()
+    forge.merge_answer = (1, "", "gh: Required status check is expected. (HTTP 409)")
+    code, result, _ = _merge(env, forge, capsys)
+    assert (code, result["codes"]) == (3, ["merge-refused"])
+    assert "Required status check" in result["reason"]

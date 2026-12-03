@@ -35,7 +35,7 @@ from trailhead.ranger.config import (
 )
 from trailhead.ranger import outpost_client
 from trailhead.ranger.holds import HOLD_CODES, HoldCheckError, check_pull_request, read_plan
-from trailhead.ranger.merge import group_release, merge_pull_request
+from trailhead.ranger.merge import MERGE_REFUSED, MergeConfigError, MergeResult, group_release, merge_pull_request
 from trailhead.ranger.outpost_client import OutpostRefusal
 from trailhead.vcs import runner as rp
 from trailhead.vcs.github import ForgeReadError, merge_identity_refusal, validate_commit_sha
@@ -196,6 +196,9 @@ def _merge(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -
                 args.repo, args.pr, group_toml=group_toml, check=check, overrides=frozenset(args.override),
                 override_head=args.override_head, runner=run_as_merger,
             )
+    except MergeConfigError as exc:
+        print(json.dumps(MergeResult(False, codes=[MERGE_REFUSED], reason=str(exc)).as_json()))
+        return 1
     except (ForgeReadError, HoldCheckError) as exc:
         raise HoldCheckError(str(exc).replace(identity.token, "***")) from None
     print(json.dumps(result.as_json()).replace(identity.token, "***"))

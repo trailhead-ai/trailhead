@@ -911,7 +911,28 @@ def get_commit_series(
     request, so a caller that needs more than one of these signals costs
     one query, not several.
     """
-    repository = _fetch_repository_query(repo_path, pr_number, runner, cache=cache)
+    return _series_of(_fetch_repository_query(repo_path, pr_number, runner, cache=cache))
+
+
+def repository_commit_series(repo: str, pr: int, runner: rp.Runner) -> list[tuple[str, int]] | str:
+    """get_commit_series for a pull request named by owner/name, with no checkout."""
+    _checked_pull_request(repo, pr)
+    owner, name = repo.split("/")
+    r = rp.run(
+        ["gh", "api", "graphql", "-f", f"query={_STACK_ENTRY_QUERY}", "-F", f"owner={owner}", "-F", f"name={name}",
+         "-F", f"number={pr}"],
+        runner=runner,
+    )
+    try:
+        body = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return COMMIT_SERIES_LOOKUP_FAILED
+    data = body.get("data") if isinstance(body, dict) else None
+    repository = data.get("repository") if isinstance(data, dict) else None
+    return _series_of(repository if isinstance(repository, dict) else None)
+
+
+def _series_of(repository: dict | None) -> list[tuple[str, int]] | str:
     if repository is None:
         return COMMIT_SERIES_LOOKUP_FAILED
     pr = repository.get("pullRequest")
@@ -1398,7 +1419,7 @@ def merge_repository_pull_request(
 def head_moved(reason: str) -> bool:
     """Whether a merge refusal says the pinned head is no longer the branch's head."""
     lowered = reason.lower()
-    return "head branch was modified" in lowered or "http 409" in lowered
+    return "http 409" in lowered and "head branch was modified" in lowered
 
 
 def _deletable_branch(branch: str) -> bool:
@@ -2180,7 +2201,16 @@ def merge_identity_refusal(repo_path: str, *, runner: rp.Runner) -> tuple[str, s
     exist answers 422 for an identity that can write statuses and 403 or 404 for one that cannot, so 422 (or
     a write that succeeds) refuses, and any answer the probe cannot read refuses too.
     """
-    repo = _forge_repo(repo_path, runner)
+    return _identity_refusal(_forge_repo(repo_path, runner), repo_path, runner)
+
+
+def repository_merge_identity_refusal(repo: str, *, runner: rp.Runner) -> tuple[str, str] | None:
+    """merge_identity_refusal for a repository named owner/name, with no checkout."""
+    _checked_pull_request(repo, 1)
+    return _identity_refusal(repo, None, runner)
+
+
+def _identity_refusal(repo: str, repo_path: str | None, runner: rp.Runner) -> tuple[str, str] | None:
     try:
         read = rp.run(["gh", "api", f"repos/{repo}"], cwd=repo_path, runner=runner)
     except (OSError, subprocess.TimeoutExpired) as exc:
