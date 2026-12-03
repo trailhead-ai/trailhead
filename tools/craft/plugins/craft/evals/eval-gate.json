@@ -1398,16 +1398,14 @@
         "agents/executor.md"
       ],
       "runs": 3,
-      "pass_at": 3,
-      "merge_only": true
+      "pass_at": 3
     },
     "executor-fixes-a-reported-bug-test-first": {
       "measures": [
         "agents/executor.md"
       ],
       "runs": 3,
-      "pass_at": 3,
-      "merge_only": true
+      "pass_at": 3
     }
   }
 }
