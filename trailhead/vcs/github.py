@@ -2228,7 +2228,7 @@ def _identity_refusal(repo: str, repo_path: str | None, runner: rp.Runner) -> tu
     answer = probe.stderr or ""
     if probe.returncode == 0 or "HTTP 422" in answer:
         return repo, "it can write a commit status"
-    if "HTTP 403" in answer or "HTTP 404" in answer:
+    if ("HTTP 403" in answer and "not accessible by" in answer) or "HTTP 404" in answer:
         return None
     return repo, "could not tell its status rights: the forge's answer to a status write was unexpected"
 

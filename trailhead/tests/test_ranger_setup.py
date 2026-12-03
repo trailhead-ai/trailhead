@@ -595,9 +595,11 @@ def test_a_push_only_identity_that_cannot_write_a_status_is_stored_as_the_merge_
         ({"acme/widgets": {"permissions": PUSH_ONLY, "status": STATUS_WRITE_ALLOWED}}, "it can write a commit status"),
         ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (0, "{}", "")}}, "it can write a commit status"),
         ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: server error (HTTP 500)")}}, "could not tell"),
+        ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: API rate limit exceeded (HTTP 403)")}}, "could not tell"),
+        ({"acme/widgets": {"permissions": PUSH_ONLY, "status": (1, "", "gh: Resource protected by organization SAML enforcement (HTTP 403)")}}, "could not tell"),
         ({}, "read"),
     ],
-    ids=["admin", "maintain", "status-422", "status-written", "status-unknown", "unreadable"],
+    ids=["admin", "maintain", "status-422", "status-written", "status-unknown", "rate-limited-403", "sso-403", "unreadable"],
 )
 def test_a_merge_identity_that_can_administer_or_write_statuses_or_cannot_be_probed_is_refused_naming_the_repository(
     tmp_path, capsys, answers, reason
