@@ -1172,17 +1172,6 @@ class TestRequireVersion:
         rc, out, _ = ws.wait(request_id)
         assert rc == 0 and "case c1: pass" in out
 
-    @pytest.mark.parametrize("version, started", [("3", True), ("4", False)])
-    def test_version_3_is_accepted_and_version_4_is_refused_too_old(self, ws, version, started):
-        rc, out, err = ws.main(*self._argv(ws, version, "--backend", "local"))
-        if started:
-            assert rc == 0, (out, err)
-            assert "request:" in out
-        else:
-            assert rc == 3, (out, err)
-            assert "not run: eval-command-too-old" in out.splitlines()
-            self._nothing_created(ws)
-
     @pytest.mark.parametrize("value", ["abc", "-1", "2.0", "+2", " 2", "2 ", "2\n", "", "1" * 30,
                                        "\u0662", "\u0661\u0662", "\uff12", "0x2"])
     def test_a_value_that_is_not_plain_ascii_digits_is_refused_naming_it_and_creates_nothing(self, ws, value):

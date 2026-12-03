@@ -45,15 +45,18 @@ def _start_parser() -> argparse.ArgumentParser:
     return parser
 
 
-@pytest.mark.parametrize("document", REQUEST_OPTION_DOCUMENTS)
-def test_document_names_every_request_option(document):
-    """Code-against-document consistency check (wiring): the option set is read from the eval command's own
-    constant, each option is proved to be one the real `start` parser accepts, and the document must name each
-    in backticks. It does not check that the prose explains when to use an option."""
+def test_every_request_option_is_one_the_start_parser_accepts():
     parser = _start_parser()
     for option in eval_cmd.REQUEST_OPTIONS:
         parsed = parser.parse_args(["eval", "start", "--plugin", "x", "--case", "c", option])
         assert getattr(parsed, option.removeprefix("--").replace("-", "_")) is True
+
+
+@pytest.mark.parametrize("document", REQUEST_OPTION_DOCUMENTS)
+def test_document_names_every_request_option(document):  # inert-gate: allow code-vs-document wiring check, expected set derived from the eval command constant
+    """Code-against-document consistency check (wiring): the option set is read from the eval command's own
+    constant and the document must name each in backticks. It does not check that the prose explains when to
+    use an option."""
     text = (ROOT / document).read_text()
     missing = [o for o in eval_cmd.REQUEST_OPTIONS if f"`{o}`" not in text]
     assert not missing
