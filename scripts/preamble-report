@@ -257,13 +257,15 @@ def _pct(s: float | None) -> str:
 RESIDUAL = "not in transcript rows"
 
 
-def _part_name(row: dict) -> str:
+def _part_name(row: dict) -> str | None:
+    if row["type"] == "user":
+        return "tool_results" if row["tool_result"] else "user_prompt"
     if row["type"] == "attachment":
         t = row["attachment_type"]
         if t is None:
             return "attachment"
         return t if isinstance(t, str) and _TYPE_RE.match(t) else "other_attachment"
-    return "tool_results" if row["tool_result"] else "user_prompt"
+    return None
 
 
 def _estimate(size: int) -> int:
@@ -274,6 +276,8 @@ def _parts(rows: list[dict], measured: int, extra: dict[str, int] | None = None)
     parts: dict[str, int] = dict(extra or {})
     for r in rows:
         name = _part_name(r)
+        if name is None:
+            continue
         parts[name] = parts.get(name, 0) + _estimate(r["size"])
     parts[RESIDUAL] = measured - sum(parts.values())
     return parts

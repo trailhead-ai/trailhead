@@ -329,6 +329,37 @@ def test_opening_parts_include_skill_listing_only_when_the_attachment_precedes_t
     assert "skill_listing" not in without
 
 
+def _bookkeeping(kind, size):
+    return _padded({"type": kind, "payload": ""}, size, ["payload"])
+
+
+def test_opening_parts_ignore_bookkeeping_rows_that_are_not_model_input(tmp_path):
+    seen = []
+    for i, size in enumerate((3000, 90_000)):
+        root = tmp_path / str(i)
+        root.mkdir()
+        _turn_run(root, "a", rows_before=[_prompt(400), _bookkeeping("api-request-blob", size)])
+        parts = _type(root)["opening_parts"]["tokens"]
+        seen.append({n: p["median"] for n, p in parts.items() if n != RESIDUAL})
+        assert parts["user_prompt"]["median"] == 100
+        assert parts[RESIDUAL]["median"] == 10_000 - 100
+    assert seen[0] == seen[1] == {"user_prompt": 100}
+
+
+def test_growth_parts_ignore_bookkeeping_rows_that_are_not_model_input(tmp_path):
+    seen = []
+    for i, size in enumerate((3000, 90_000)):
+        root = tmp_path / str(i)
+        root.mkdir()
+        _turn_run(root, "a", rows_between=[_tool_result(400), _bookkeeping("api-request-shape", size)])
+        parts = _type(root)["growth_parts"]["tokens"]
+        seen.append({n: p["median"] for n, p in parts.items() if n != RESIDUAL})
+        assert parts["tool_results"]["median"] == 100
+        assert parts[RESIDUAL]["median"] == 4000 - sum(seen[-1].values())
+    assert seen[0] == seen[1]
+    assert "api-request-shape" not in seen[0]
+
+
 def test_single_call_run_reports_opening_and_no_turn_two(tmp_path):
     _simple(tmp_path, "one", "builder", 9000)
     _turn_run(tmp_path, "two", t1=_usage(read=10_000), t2=_usage(read=11_000))
