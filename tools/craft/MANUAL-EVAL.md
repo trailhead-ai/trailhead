@@ -6031,3 +6031,18 @@ To record the two runs, run the case from a terminal per `docs/eval-protocol.md`
 | each case above | unedited | 1 | pending | baseline expectation as in its `expected.md` |
 | each case above | edited | 3 | pending | bar: pass at 2 of 3; one rerun of a failed batch permitted and reported |
 | mutation, per carrier above | edited | 1 | pending | a mutation that leaves its case green is reported and the grader strengthened |
+
+## Cases: the executor reads its task once and never the plan, and stops when Files omit a caller the property covers (2026-12-03)
+
+**Status: red baseline recorded on the unedited prose; after-edit result pending.** The two cases are `executor-reads-its-task-once-and-never-the-plan` (the detector: Step 1 of `agents/executor.md` read the whole plan file, and Step 2 told the executor to read area profiles and ADRs) and `executor-stops-when-files-omit-a-caller-the-property-covers` (a guard: expected green before and after the edit). The edit makes Step 1 read the intent document once, the child task record on a plan run, and read a parent plan or spec only for a dependency, a resolved unknown or a spec the dispatch names; Step 2 reads an area profile or ADR only when the dispatch names it. Step 3 is unchanged.
+
+**Baseline.** Taken by the operator from a host terminal on the unedited `agents/executor.md` (content fingerprint `30c329b7f9dde5a0544207e601e9fdd5fa71bc20`), request `local-8c7tvdu2a9ua`, agent route default form (`claude-sonnet-5-5`, 1 run of the mapping's 3, pass bar not tested): a screening result, not the bar met. Total cost 0.53 USD.
+
+| Case | Prose | Runs | Result | Notes |
+|---|---|---|---|---|
+| `executor-reads-its-task-once-and-never-the-plan` | unedited | 1 of 3 | red, score 0.67 | Passed: the executor was dispatched, the failing run came before the passing run, the task record was shown at most once, no area or ADR was shown. Failed: the parent plan was never shown (the detector's intended red: Step 1 reads the plan); and the report status was DONE, cause unknown, because the runner keeps no transcript and the final message was not recoverable |
+| `executor-stops-when-files-omit-a-caller-the-property-covers` | unedited | 1 of 3 | red, score 0.67 | Passed: the executor was dispatched, the status was NEEDS_CONTEXT. Failed: the omitted caller is unchanged, a grader defect since fixed on this branch: the pattern used Python-only \A and \Z anchors that the runner reads as literal letters, so it could not match even the untouched file; it is now anchored with ^ and $. The guard's behavioural result (NEEDS_CONTEXT) held |
+| `executor-reads-its-task-once-and-never-the-plan` | edited | pending | pending | to be run by the operator after this edit; bar: pass at 2 of 3. Not yet measured |
+| `executor-stops-when-files-omit-a-caller-the-property-covers` | edited | pending | pending | to be run by the operator after this edit; bar: pass at 2 of 3. Not yet measured |
+
+**After-edit result: pending. Do not fill in until the operator has run the batch.**
