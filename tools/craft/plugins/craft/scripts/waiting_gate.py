@@ -2,11 +2,13 @@
 """Waiting gate — certifies a proposed write to a spec's `## Waiting` section
 against the body it was composed from.
 
-Two paths share one set of checks. The command line and `certify` allow no status
-transition. `certify_answer` is the in-process path the check-list answer writer
-(`checklist_answer.py`) owns: it additionally accepts exactly one new dated
-`passed` or `failed` history line appended to one existing waiting pending check,
-and refuses new entries.
+Three paths share one set of checks. The command line and `certify` allow no status
+transition and no change to an existing entry's `class`. `certify_answer` is the in-process
+path the check-list answer writer (`checklist_answer.py`) owns: it additionally accepts
+exactly one new dated `passed` or `failed` history line appended to one existing waiting
+pending check, and refuses new entries. `certify_class` is the path the class writer
+(`checklist_classify.py`) owns: it accepts exactly one existing waiting pending check gaining a
+`class` field or having it replaced, and nothing else changing.
 
 Usage:
     waiting_gate.py --prior <path> < proposed-body
@@ -25,7 +27,8 @@ grow through it. It refuses a proposed body that:
     - loses an entry the prior had
     - drops, reorders or edits a prior history line
     - appends any history line to an existing entry
-    - changes an existing entry's check, how, changed behaviour or waits on
+    - changes an existing entry's check, how, changed behaviour, waits on or class (the class
+      path only may change the class)
     (answer path only, besides the above: an answer must be the single new line on
     one waiting pending check, `passed` or `failed`, dated the `today` passed in,
     with words for `failed`; a new entry or a body with no answer is refused)
@@ -88,6 +91,8 @@ from gate_plumbing import Refusal, emit_refusal, load_prior, read_stdin  # noqa:
 from observation_gate import _ends_inside_masked_region  # noqa: E402
 
 TODAY_ENV = "CRAFT_WAITING_GATE_TODAY"
+_ANSWER = "answer"
+_CLASS = "class"
 MAX_LINE_CHARS = 1000
 _ENTRY_ID_RE = re.compile(r"^- \*\*(AC[1-9][0-9]{0,8})\.\*\*")
 _FIELD_NAME_RE = re.compile(r"^  - (check|how|changed behaviour|waits on):")
@@ -112,6 +117,10 @@ ENTRY_NOT_WAITING = "entry-not-waiting"
 ANSWER_STATUS_INVALID = "answer-status-invalid"
 ANSWER_NOT_DATED_TODAY = "answer-not-dated-today"
 ANSWER_WORDS_REQUIRED = "answer-words-required"
+CLASS_MISSING = "class-missing"
+CLASS_ADDS_ENTRY = "class-adds-entry"
+MORE_THAN_ONE_CLASS = "more-than-one-class"
+CLASS_REASON_CODES = (CLASS_MISSING, CLASS_ADDS_ENTRY, MORE_THAN_ONE_CLASS, ENTRY_NOT_WAITING)
 ANSWER_REASON_CODES = (
     ANSWER_MISSING,
     ANSWER_ADDS_ENTRY,
@@ -144,8 +153,12 @@ def _check_status_transitions(old: waiting.WaitingEntry, new: waiting.WaitingEnt
         )
 
 
+def _class_of(entry: waiting.WaitingEntry) -> tuple[str | None, str | None]:
+    return entry.class_word, entry.class_detail
+
+
 def _check_existing(
-    old: waiting.WaitingEntry, new: waiting.WaitingEntry, answering: bool
+    old: waiting.WaitingEntry, new: waiting.WaitingEntry, mode: str | None
 ) -> None:
     label = _label(old)
     if new.history[: len(old.history)] != old.history:
@@ -155,11 +168,12 @@ def _check_existing(
             "history-rewritten",
             1,
         )
-    if not answering:
+    if mode != _ANSWER:
         _check_status_transitions(old, new)
-    for field in ("check", "how", "changed_behaviour", "waits_on"):
+    fields = ("check", "how", "changed_behaviour", "waits_on")
+    for field in fields if mode == _CLASS else (*fields, "class_word", "class_detail"):
         if getattr(old, field) != getattr(new, field):
-            name = field.replace("_", " ")
+            name = "class" if field.startswith("class") else field.replace("_", " ")
             raise Refusal(
                 f"entry {label} has a changed '{name}' — an existing entry's fields are "
                 "fixed; restore the prior line",
@@ -339,7 +353,41 @@ def _check_raw_lines(prior_body: str, proposed: str) -> None:
             )
 
 
-def _certify(prior_body: str, proposed: str, answering: bool, today: date | None) -> None:
+def _check_class_change(
+    changed: list[tuple[waiting.WaitingEntry, waiting.WaitingEntry]]
+) -> None:
+    if not changed:
+        raise Refusal(
+            "the proposed body carries no class change — add or replace the class on one waiting "
+            "pending check",
+            CLASS_MISSING,
+            1,
+        )
+    if len(changed) > 1:
+        raise Refusal(
+            "the proposed body changes the class of more than one check — classify exactly one",
+            MORE_THAN_ONE_CLASS,
+            1,
+        )
+    old, new = changed[0]
+    if old.status != "waiting":
+        raise Refusal(
+            f"entry {_label(old)} is not waiting (latest status '{old.status}') — only a waiting "
+            "check takes a class",
+            ENTRY_NOT_WAITING,
+            1,
+        )
+    text = new.class_detail or ""
+    if _scrub_credential_shaped(text) != text:
+        raise Refusal(
+            f"the class of {_label(old)} has credential-shaped text — remove the secret and "
+            "describe it instead",
+            "credential-shaped-text",
+            1,
+        )
+
+
+def _certify(prior_body: str, proposed: str, mode: str | None, today: date | None) -> None:
     if _ends_inside_masked_region(markdown_section.split_body(proposed)[0]):
         raise Refusal(
             "the proposed body ends inside an open fenced code block or HTML comment — "
@@ -377,6 +425,7 @@ def _certify(prior_body: str, proposed: str, answering: bool, today: date | None
 
     by_key = {e.key: e for e in entries}
     answers = []
+    classed = []
     for old in prior_entries:
         new = by_key.get(old.key)
         if new is None:
@@ -386,12 +435,23 @@ def _certify(prior_body: str, proposed: str, answering: bool, today: date | None
                 "removed-entry",
                 1,
             )
-        _check_existing(old, new, answering)
+        _check_existing(old, new, mode)
         if len(new.history) > len(old.history):
             answers.append((old, new))
+        if _class_of(old) != _class_of(new):
+            classed.append((old, new))
 
     prior_keys = {e.key for e in prior_entries}
-    if answering:
+    if mode == _CLASS:
+        if any(e.key not in prior_keys for e in entries):
+            raise Refusal(
+                "the proposed body adds an entry — the class path only classifies an "
+                "existing check",
+                CLASS_ADDS_ENTRY,
+                1,
+            )
+        _check_class_change(classed)
+    elif mode == _ANSWER:
         if any(e.key not in prior_keys for e in entries):
             raise Refusal(
                 "the proposed body adds an entry — the answer path only answers an "
@@ -426,7 +486,7 @@ def certify(prior_body: str, proposed: str) -> None:
     """Certify `proposed` against `prior_body`: returns None when every rule above
     holds, raises `gate_plumbing.Refusal` (carrying the reason code and exit code the
     CLI would print) otherwise. The entry point for writers that certify in-process."""
-    _certify(prior_body, proposed, False, None)
+    _certify(prior_body, proposed, None, None)
 
 
 def certify_answer(prior_body: str, proposed: str, today: date) -> None:
@@ -436,7 +496,17 @@ def certify_answer(prior_body: str, proposed: str, today: date) -> None:
     variable is not read here). Returns None when every rule holds, raises
     `gate_plumbing.Refusal` otherwise, with a code from `ANSWER_REASON_CODES` for the
     answer-specific refusals or any code `certify` raises."""
-    _certify(prior_body, proposed, True, today)
+    _certify(prior_body, proposed, _ANSWER, today)
+
+
+def certify_class(prior_body: str, proposed: str) -> None:
+    """Certify `proposed` as one class written to `prior_body`: it differs from the prior only by
+    one waiting pending check gaining a `class` field or having its field replaced. Returns None
+    when every rule holds, raises `gate_plumbing.Refusal` otherwise, with a code from
+    `CLASS_REASON_CODES` for the class-specific refusals or any code `certify` raises (a class on a
+    set-aside entry is the parser's `class-on-set-aside`; a class with a history line is
+    `status-transition`, with another field changed `entry-changed`)."""
+    _certify(prior_body, proposed, _CLASS, None)
 
 
 def main(argv: list[str]) -> int:

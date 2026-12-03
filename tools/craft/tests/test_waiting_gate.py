@@ -26,13 +26,15 @@ BASE = "# Spec\n\nprose\n\n## Slices\n\n- task/s1 covers AC1\n"
 
 
 def pending(ac="AC7", slice_="a", *, check="open the page", how="click through",
-            changed="yes", hist=(("2026-11-02", "waiting", "needs a human eye"),)):
+            changed="yes", cls=None, hist=(("2026-11-02", "waiting", "needs a human eye"),)):
     text = (
         f"- **{ac}.** pending check — task/{slice_}\n"
         f"  - check: {check}\n"
         f"  - how: {how}\n"
         f"  - changed behaviour: {changed}\n"
     )
+    if cls is not None:
+        text += f"  - class: {cls}\n"
     return text + "".join(f"  - {d} {s}: {w}\n" for d, s, w in hist)
 
 
@@ -181,17 +183,27 @@ def test_appended_history_line_is_a_status_transition(tmp_path, status):
     assert "AC7" in reason_of(res)
 
 
+HUMAN = "human-only — hearing the reply on a phone speaker"
+STOPGAP = "stopgap — trailhead/task/a-way-to-hear-it"
+PRIOR_HUMAN = with_section(pending(cls=HUMAN))
+
+
 @pytest.mark.parametrize(
-    "changed",
+    "changed,prior",
     [
-        pending(check="a different check"),
-        pending(how="a different way"),
-        pending(changed="no"),
+        (pending(check="a different check"), PRIOR_ONE),
+        (pending(how="a different way"), PRIOR_ONE),
+        (pending(changed="no"), PRIOR_ONE),
+        (pending(cls=HUMAN), PRIOR_ONE),
+        (pending(cls=STOPGAP), PRIOR_HUMAN),
+        (pending(cls="human-only — another sense"), PRIOR_HUMAN),
+        (pending(), PRIOR_HUMAN),
     ],
-    ids=["check", "how", "changed-behaviour"],
+    ids=["check", "how", "changed-behaviour", "class-added", "class-replaced", "class-words-changed",
+         "class-removed"],
 )
-def test_existing_entry_changed(tmp_path, changed):
-    res = check(with_section(changed), PRIOR_ONE, tmp_path)
+def test_existing_entry_changed(tmp_path, changed, prior):
+    res = check(with_section(changed), prior, tmp_path)
     refused(res, "entry-changed")
 
 
@@ -629,3 +641,99 @@ def test_answer_with_a_removed_entry_keeps_removed_entry():
     prior = with_section(pending(), pending("AC8", "b"))
     proposed = with_section(answered((TODAY, "passed", "ok")))
     assert answer_code(proposed, prior) == "removed-entry"
+
+
+# --- the class path ----------------------------------------------------------
+
+
+def class_code(proposed, prior):
+    try:
+        waiting_gate.certify_class(prior, proposed)
+    except Refusal as r:
+        return r.reason_code
+    return None
+
+
+@pytest.mark.parametrize("cls", [HUMAN, STOPGAP], ids=["human-only", "stopgap"])
+def test_a_class_added_to_one_waiting_pending_check_certifies_on_the_class_path_only(tmp_path, cls):
+    proposed = with_section(pending(cls=cls))
+    assert class_code(proposed, PRIOR_ONE) is None
+    refused(check(proposed, PRIOR_ONE, tmp_path), "entry-changed")
+
+
+def test_a_human_only_class_replaced_by_a_stopgap_certifies():
+    assert class_code(with_section(pending(cls=STOPGAP)), PRIOR_HUMAN) is None
+
+
+def test_a_class_added_beside_other_entries_certifies():
+    prior = with_section(pending(), aside(), pending("AC8", "b"))
+    proposed = with_section(pending(cls=HUMAN), aside(), pending("AC8", "b"))
+    assert class_code(proposed, prior) is None
+
+
+def test_two_entries_given_a_class_in_one_body():
+    prior = with_section(pending(), pending("AC8", "b"))
+    proposed = with_section(pending(cls=HUMAN), pending("AC8", "b", cls=HUMAN))
+    assert class_code(proposed, prior) == "more-than-one-class"
+
+
+def test_a_class_on_a_set_aside_entry_does_not_parse():
+    proposed = with_section(aside()).replace("  - waits on", f"  - class: {HUMAN}\n  - waits on")
+    assert class_code(proposed, with_section(aside())) == "class-on-set-aside"
+
+
+def test_a_class_with_another_field_changed_is_entry_changed():
+    assert class_code(with_section(pending(cls=HUMAN, how="another way")), PRIOR_ONE) == "entry-changed"
+
+
+def test_a_class_with_a_history_line_is_a_status_transition():
+    proposed = with_section(pending(cls=HUMAN, hist=WAITING + ((TODAY, "failed", "broke"),)))
+    assert class_code(proposed, PRIOR_ONE) == "status-transition"
+
+
+def test_a_body_with_no_class_change_is_refused_on_the_class_path():
+    assert class_code(PRIOR_ONE, PRIOR_ONE) == "class-missing"
+    assert class_code(PRIOR_HUMAN, PRIOR_HUMAN) == "class-missing"
+
+
+def test_a_new_entry_on_the_class_path():
+    proposed = with_section(pending(cls=HUMAN), pending("AC8", "b"))
+    assert class_code(proposed, PRIOR_ONE) == "class-adds-entry"
+
+
+def test_a_class_on_an_entry_that_is_no_longer_waiting_is_refused():
+    answered_prior = with_section(pending(hist=WAITING + (("2026-11-03", "passed", "ok"),)))
+    proposed = with_section(pending(cls=HUMAN, hist=WAITING + (("2026-11-03", "passed", "ok"),)))
+    assert class_code(proposed, answered_prior) == "entry-not-waiting"
+
+
+def test_credential_shaped_class_words():
+    proposed = with_section(pending(cls=f"human-only — leaked {SECRET}"))
+    assert class_code(proposed, PRIOR_ONE) == "credential-shaped-text"
+
+
+def test_a_control_character_in_class_words():
+    proposed = with_section(pending(cls="human-only — bad\x07bell"))
+    assert class_code(proposed, PRIOR_ONE) == "control-characters"
+
+
+def test_a_class_line_over_the_length_limit():
+    proposed = with_section(pending(cls="human-only — " + "w" * waiting_gate.MAX_LINE_CHARS))
+    assert class_code(proposed, PRIOR_ONE) == "field-too-long"
+
+
+def test_change_outside_waiting_with_a_class():
+    proposed = with_section(pending(cls=HUMAN)).replace("prose", "edited prose")
+    assert class_code(proposed, PRIOR_ONE) == "change-outside-waiting"
+
+
+def test_a_class_with_a_removed_entry_keeps_removed_entry():
+    prior = with_section(pending(), pending("AC8", "b"))
+    assert class_code(with_section(pending(cls=HUMAN)), prior) == "removed-entry"
+
+
+def test_a_class_answer_pair_cannot_slip_a_class_through_the_answer_path():
+    proposed = with_section(answered((TODAY, "passed", "ok"), ac="AC7")).replace(
+        "  - changed behaviour: yes\n", f"  - changed behaviour: yes\n  - class: {HUMAN}\n"
+    )
+    assert answer_code(proposed, PRIOR_ONE) == "entry-changed"

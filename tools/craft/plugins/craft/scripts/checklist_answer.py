@@ -64,10 +64,8 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import stat
 import subprocess
 import sys
-import unicodedata
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -79,13 +77,12 @@ import markdown_section  # noqa: E402
 import spec_write as sw  # noqa: E402
 import waiting  # noqa: E402
 import waiting_gate  # noqa: E402
+import words_file  # noqa: E402
 from covers_gate import DuplicateHeadingError  # noqa: E402
-from criterion_gate import _scrub_credential_shaped  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "checklist-answer"
-MAX_WORDS_CHARS = 500
-_MAX_WORDS_FILE_BYTES = 64 * 1024
+MAX_WORDS_CHARS = words_file.MAX_WORDS_CHARS
 _DEFAULT_PASSED_WORDS = "passed on the check list (no note)"
 _CLOSE_REASON = "check passed on the check list"
 _ANSWERS = ("passed", "failed")
@@ -93,7 +90,6 @@ _REVISION_RE = re.compile(r"[0-9a-f]{64}")
 _CRITERION_RE = re.compile(r"AC[1-9][0-9]{0,8}")
 _BARE_ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _CLOSE_REFUSED_TEXTS = ("is already closed", "cannot be closed")
-_REMOVED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 EXIT_1_CODES = (
     "stale",
@@ -161,10 +157,12 @@ def _check_shapes(args) -> tuple[str, str]:
     return spec, slice_
 
 
-def _probe(runner) -> None:
+def _probe(runner, amend: bool = True) -> None:
+    """Lore must support the guarded write(s): `record update --base`, and, for an answer that closes
+    a criterion (`amend`), `record amend --close` / `--base`."""
     for argv, tokens in (
         (["record", "update", "--help"], ("--base",)),
-        (["record", "amend", "--help"], ("--close", "--base")),
+        *((["record", "amend", "--help"], ("--close", "--base")),) * amend,
     ):
         try:
             done = runner(argv, stdin="")
@@ -193,14 +191,16 @@ def _read_spec(runner, vault: str, spec_id: str) -> tuple[str, str]:
     return body, revision
 
 
-def _find_entry(body: str, criterion: str, slice_: str) -> waiting.WaitingEntry:
+def _find_entry(
+    body: str, criterion: str, slice_: str, set_aside_code: str = "answer-not-pending-check"
+) -> waiting.WaitingEntry:
     entries = sw.spec_entries(body)
     entry = entries.get((criterion, slice_))
     if entry is None:
         if (criterion, None) in entries:
             raise Refusal(
-                f"{criterion} is a set-aside criterion — only a pending check takes an answer",
-                "answer-not-pending-check",
+                f"{criterion} is a set-aside criterion — only a pending check takes an answer or a class",
+                set_aside_code,
                 1,
             )
         raise Refusal(f"no pending check for {criterion} under task/{slice_}", "entry-not-found", 1)
@@ -211,59 +211,19 @@ def _find_entry(body: str, criterion: str, slice_: str) -> waiting.WaitingEntry:
     return entry
 
 
-_MKTEMP_NAME = re.compile(r"tmp\.[A-Za-z0-9]{6,}")
-
-
-def _is_mktemp_file(st: os.stat_result) -> bool:
-    return stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
-
-
-def _mktemp_made(path: str) -> bool:
-    """Whether `path` is a plain file `mktemp` could have made for this user: a regular file (not a
-    symlink) owned by the current uid, named `tmp.` plus 6 or more letters or digits, directly in
-    `$TMPDIR` (else `/tmp`)."""
-    directory = os.environ.get("TMPDIR") or "/tmp"
-    parent, name = os.path.split(path)
-    if not _MKTEMP_NAME.fullmatch(name) or os.path.realpath(parent) != os.path.realpath(directory):
-        return False
-    try:
-        return _is_mktemp_file(os.lstat(path))
-    except OSError:
-        return False
-
-
-def _read_words(path: str) -> str:
-    if not _mktemp_made(path):
-        raise Refusal("--words-file must be the file mktemp made", "invalid-arguments", 2)
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        with os.fdopen(fd, "rb") as f:
-            if not _is_mktemp_file(os.fstat(f.fileno())):
-                raise OSError("not a regular file")
-            raw = f.read(_MAX_WORDS_FILE_BYTES + 1)
-        if len(raw) > _MAX_WORDS_FILE_BYTES:
-            raise Refusal("the words are too long", "words-too-long", 1)
-        return raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        raise Refusal("--words-file could not be read as UTF-8 text", "invalid-arguments", 2)
-
-
 def _clean_words(raw: str, answer: str) -> str:
-    flat = " ".join(raw.split())
-    words = "".join(ch for ch in flat if unicodedata.category(ch) not in _REMOVED_CATEGORIES).strip()
+    words = words_file.flatten(raw)
     if not words:
         if answer == "failed":
             raise Refusal("a failed answer needs words saying what failed", "words-required", 1)
         return _DEFAULT_PASSED_WORDS
-    if len(words) > MAX_WORDS_CHARS:
-        raise Refusal(f"the words are longer than {MAX_WORDS_CHARS} characters", "words-too-long", 1)
-    if _scrub_credential_shaped(words) != words:
-        raise Refusal("the words look like a credential", "credential-shaped-words", 1)
+    words_file.check_words(words)
     return words
 
 
-def _append_history(body: str, entry: waiting.WaitingEntry, line: str) -> str:
-    """`body` with `line` after the last non-blank line of `entry`'s block."""
+def _entry_block(body: str, entry: waiting.WaitingEntry) -> tuple[list[str], int, int]:
+    """(the body's lines, the index of `entry`'s opening line, the index of its block's last non-blank
+    line)."""
     lines, masked = markdown_section.split_body(body)
     try:
         located = markdown_section.section_range(
@@ -284,6 +244,12 @@ def _append_history(body: str, entry: waiting.WaitingEntry, line: str) -> str:
             break
         if lines[i].strip():
             last = i
+    return lines, at, last
+
+
+def _append_history(body: str, entry: waiting.WaitingEntry, line: str) -> str:
+    """`body` with `line` after the last non-blank line of `entry`'s block."""
+    lines, _, last = _entry_block(body, entry)
     lines.insert(last + 1, line)
     return "\n".join(lines)
 
@@ -338,7 +304,7 @@ def _answer(args, runner) -> int:
     if revision != args.base:
         raise Refusal(f"{spec_id} changed after it was read", "stale", 1)
     entry = _find_entry(body, args.criterion, slice_)
-    words = _clean_words(_read_words(args.words_file), args.answer)
+    words = _clean_words(words_file.read_text(args.words_file, "--words-file"), args.answer)
     today = waiting_gate._today()
     proposed = _append_history(body, entry, f"  - {today.isoformat()} {args.answer}: {words}")
     waiting_gate.certify_answer(body, proposed, today)
@@ -349,26 +315,6 @@ def _answer(args, runner) -> int:
     if new_revision is not None:
         print(f"revision: {new_revision}")
     return 0
-
-
-def _words_file_in(argv: list[str]) -> str | None:
-    """The path after the last `--words-file`, for an argv that did not parse."""
-    found = None
-    for i, token in enumerate(argv):
-        if token == "--words-file" and i + 1 < len(argv):
-            found = argv[i + 1]
-        elif token.startswith("--words-file="):
-            found = token.split("=", 1)[1]
-    return found
-
-
-def _remove(path: str | None) -> None:
-    if path is None or not _mktemp_made(path):
-        return
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
 
 
 def main(argv: list[str], runner=None) -> int:
@@ -383,7 +329,7 @@ def main(argv: list[str], runner=None) -> int:
             args = ap.parse_args(argv)
             return _answer(args, runner)
         finally:
-            _remove(args.words_file if args is not None else _words_file_in(argv))
+            words_file.remove(args.words_file if args is not None else words_file.flag_in(argv, "--words-file"))
     except Refusal as r:
         return emit_refusal(PROG, r)
 
