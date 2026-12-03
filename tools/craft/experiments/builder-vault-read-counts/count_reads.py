@@ -9,7 +9,7 @@ tool; text in a message or a tool result never counts.
 Per run:
 - parent_plan_shows: shows of a `task/` record other than the run's own task. The run's own task is
   the last `task/<slug>` the dispatch (the transcript's first user message) names outside any
-  `<tag>…</tag>` fence (forwarded lesson text lives in those): a plan run's
+  `<tag attr="…">…</tag>` fence (forwarded lesson text lives in those): a plan run's
   dispatch names the plan first and the task second, a standalone run's names only the task. A run
   whose dispatch names no task record counts none.
 - repeat_shows: shows of a record the run had already shown.
@@ -28,7 +28,7 @@ from pathlib import Path
 TASK_REF = re.compile(r"\btask/[a-z0-9][a-z0-9-]*")
 VALUE_FLAGS = {"--vault", "--session-id"}
 SEPARATOR_CHARS = set(";&|()<>")
-FENCED = re.compile(r"<([A-Za-z][\w-]*)>.*?</\1>", re.S)
+FENCED = re.compile(r"<([A-Za-z][\w-]*)(?:\s[^>]*)?>.*?</\1>", re.S)
 
 
 def _text(content) -> str:
