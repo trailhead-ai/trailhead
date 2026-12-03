@@ -1390,6 +1390,14 @@ def run_check_files(lore, capsys, tmp_path, *args, spec="spec/s", made=True):
     return code, out.out, out.err, d
 
 
+def spec_revision(lore):
+    return json.loads(_setup(lore, ["record", "show", "spec/s", "--json", f"--vault={VAULT}"]).stdout)["revision"]
+
+
+def edit_spec(lore, body):
+    _setup(lore, ["record", "update", "spec/s", "--base", spec_revision(lore), "--vault", VAULT], body)
+
+
 def read_json(d, name):
     return json.loads((d / name).read_text(encoding="utf-8"))
 
@@ -2031,6 +2039,61 @@ def test_a_spec_changed_between_read_and_write_is_refused_stale_base_with_a_retr
     assert bodies(lore, "found-work-result") == [lines[0]]
     (retry,) = [ln for ln in lines if ln.startswith("retry: ")]
     assert "found_work.py entry --session-id " + SID + " --vault v" in retry
+
+
+def _read_revision(lore, capsys, tmp_path):
+    _, _, _, d = run_check_files(lore, capsys, tmp_path)
+    return read_json(d, "read.json")["revision"]
+
+
+def test_a_check_carrying_the_revision_of_the_current_spec_writes(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    revision = _read_revision(lore, capsys, tmp_path)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert code == 0, err
+    assert [e for e in statuses(spec_now(lore)) if e == "F1"] == ["F1"]
+    assert len(update_calls(lore)) == 1
+    assert len(bodies(lore, "found-work")) == 1
+
+
+def test_a_check_carrying_an_older_revision_is_refused_stale_base_and_captures_and_writes_nothing(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    revision = _read_revision(lore, capsys, tmp_path)
+    edit_spec(lore, two_open().replace("Bystander", "Bystander again"))
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert (code, reason_of(err)) == (1, "stale-base")
+    assert "retry:" not in out + err
+    assert spec_now(lore) == before
+    assert bodies(lore, "found-work") == [] and bodies(lore, "found-work-result") == []
+    assert update_calls(lore) == []
+
+
+def test_a_revision_pinned_check_whose_write_loses_a_race_offers_no_retry(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open(), update_mode="stale")
+    revision = _read_revision(lore, capsys, tmp_path)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert code == 3
+    assert "reason-code: stale-base" in out
+    assert "retry:" not in out
+
+
+def test_a_check_with_no_revision_writes_against_a_spec_changed_since_it_was_read(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    _read_revision(lore, capsys, tmp_path)
+    edit_spec(lore, two_open().replace("Bystander", "Bystander again"))
+    code, out, err = run_entry(cdoc(crow(1)), lore, capsys)
+    assert code == 0, err
+    assert "verdict: keep" in spec_now(lore)
+
+
+@pytest.mark.parametrize("revision", [None, 7, "", "abc", "a" * 63, "A" * 64, ["a" * 64]])
+def test_a_check_with_a_malformed_revision_is_refused_before_anything_is_captured(capsys, tmp_path, revision):
+    lore = spec_lore(tmp_path, two_open())
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert spec_now(lore) == before and bodies(lore, "found-work") == []
 
 
 def test_the_printed_retry_command_runs_as_pasted_and_completes_the_transition(capsys, tmp_path):
@@ -4186,6 +4249,19 @@ def test_check_files_writes_only_the_unchecked_open_entry_as_an_item_and_every_o
     assert [e["id"] for e in read_json(d, "open-entries.json")] == ["F1", "F2", "F3", "F7", "F8"]
     assert read_json(d, "open-entries.json")[0] == {
         "id": "F1", "title": "Unchecked", "what": "it is slow", "where": ["src/a.py", "src/b.py"]}
+    assert read_json(d, "read.json") == {"spec": "spec/s", "revision": spec_revision(lore)}
+    assert sorted(p.name for p in d.iterdir()) == ["items.json", "open-entries.json", "read.json"]
+
+
+def test_check_files_reads_the_revision_the_spec_has_now(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    _, _, _, d = run_check_files(lore, capsys, tmp_path)
+    first = read_json(d, "read.json")["revision"]
+    edit_spec(lore, spec_body(entry_md(1), entry_md(2)))
+    code, _, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    assert read_json(d, "read.json") == {"spec": "spec/s", "revision": spec_revision(lore)}
+    assert read_json(d, "read.json")["revision"] != first
 
 
 def test_check_files_leaves_an_entry_the_operator_kept_out_of_the_items(capsys, tmp_path):

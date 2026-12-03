@@ -2210,12 +2210,15 @@ def _recheck_drop_targets(changing: list[Planned], runner, vault: str | None) ->
 
 def apply_moves(
     spec: str, moves: list[Move], runner, session_id: str | None, *, vault: str | None = None,
-    retry_command: str | None = None, phase: str = "Build",
+    retry_command: str | None = None, phase: str = "Build", base_revision: str | None = None,
 ) -> tuple[int, str]:
-    """The whole `entry` pipeline over `moves` (any parents, one spec): plan against the spec read, capture
+    """The whole `entry` pipeline over `moves` (any parents, one spec): plan against the spec read (refused
+    `stale-base`, before anything is captured, when `base_revision` is given and the spec has another revision), capture
     one decision line per entry that changes, then compose one body, certify it, write it once and read it
     back, then capture one result line per entry. Returns (exit code, stdout text). Refusals raise `Refusal`."""
     planned, doc, doc_json = _plan(spec, moves, runner, vault)
+    if base_revision is not None and doc["revision"] != base_revision:
+        raise Refusal(f"{spec} changed after it was read", "stale-base")
     changing = [p for p in planned if p.changes]
     results: dict[str, str] = {}
 
@@ -2529,7 +2532,13 @@ def _check_moves(doc: dict, parent: str, spec: str) -> tuple[list[Move], dict]:
         replay.append(kept)
     if len({m.row.run for m in moves if m.row.run}) > 1:
         raise Refusal("every row of a check names the same checker run", "malformed-input")
-    return moves, {"transition": "check", "parent": parent, "spec": spec, "verdicts": replay}
+    retry_doc = {"transition": "check", "parent": parent, "spec": spec, "verdicts": replay}
+    if "revision" in doc:
+        revision = doc["revision"]
+        if not (isinstance(revision, str) and _REVISION_RE.fullmatch(revision)):
+            raise Refusal("revision must be the 64-character revision check-files read", "malformed-input")
+        retry_doc["revision"] = revision
+    return moves, retry_doc
 
 
 def _restore_text(doc: dict, kind: str, count: int) -> dict:
@@ -2576,9 +2585,11 @@ def retry_command_for(doc: dict, session_id: str | None, vault: str | None, sess
 def _entry_command(args, raw: str, runner, env) -> int:
     spec, moves, doc = build_moves(raw)
     vault = args.vault
-    retry = retry_command_for(doc, args.session_id, vault, args.session)
+    revision = doc.get("revision")
+    retry = None if revision else retry_command_for(doc, args.session_id, vault, args.session)
     code, text = apply_moves(
         spec, moves, runner, args.session_id, vault=vault, retry_command=retry, phase=PHASE_OF[args.session],
+        base_revision=revision,
     )
     print(text)
     if code == EXIT_CAPTURE_FAILED:
@@ -2767,7 +2778,8 @@ def _check_item(e: followups.Entry, held: set[str]) -> dict:
     return item
 
 
-_CHECK_FILE_NAMES = ("items.json", "open-entries.json")
+_CHECK_FILE_NAMES = ("items.json", "open-entries.json", "read.json")
+_REVISION_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def _write_files_atomically(out_dir: Path, docs: dict) -> None:
@@ -2790,7 +2802,8 @@ def _write_files_atomically(out_dir: Path, docs: dict) -> None:
 
 def check_files_command(args, runner) -> int:
     """Write the checker's input for `args.spec`'s open entries that carry no verdict line: `items.json` and
-    `open-entries.json` in `args.dir`. The directory and both targets are validated (an existing directory; no
+    `open-entries.json` in `args.dir`, and `read.json` (`{"spec", "revision"}`) naming the spec revision they were
+    read from, which a `check` document may carry as `"revision"` to pin its write to that read. The directory and both targets are validated (an existing directory; no
     target that is a symlink or anything but a regular file) before the spec is read, and each file is written to a
     temporary file beside it and renamed into place, so a failure leaves no truncated file."""
     if not _SPEC_RECORD_RE.fullmatch(args.spec):
@@ -2805,7 +2818,7 @@ def check_files_command(args, runner) -> int:
     held = set(args.held.split(",")) if args.held else set()
     if not all(_ENTRY_ID_RE.fullmatch(h) for h in held):
         raise Refusal("--held takes comma-separated ids like F3", "malformed-input")
-    entries, _, _ = _read_entries(runner, args.spec, args.vault)
+    entries, read_doc, _ = _read_entries(runner, args.spec, args.vault)
     open_entries = [e for e in entries if e.status_kind == "open"]
     unchecked = [e for e in open_entries if not e.verdicts]
     unknown = held - {e.id for e in open_entries}
@@ -2814,7 +2827,11 @@ def check_files_command(args, runner) -> int:
     items = [_check_item(e, held) for e in unchecked]
     targets = [_merge_target(e) for e in open_entries]
     try:
-        _write_files_atomically(out_dir, dict(zip(_CHECK_FILE_NAMES, (items, targets))))
+        _write_files_atomically(out_dir, {
+            "items.json": items,
+            "open-entries.json": targets,
+            "read.json": {"spec": args.spec, "revision": read_doc["revision"]},
+        })
     except OSError as e:
         raise Refusal(f"the files could not be written: {type(e).__name__}", "malformed-input")
     print(f"check-files: {len(items)} items" if items else "nothing to check")
