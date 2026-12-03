@@ -285,7 +285,7 @@ whose entry is a security finding, appends only `verdict: drop: checker <run>: .
 nothing and is only logged. A merge row whose target is the entry itself, is not an open entry, awaits the
 operator, or is dropped or merged by another row (`unsafe_merge_shape`, the predicate `verdicts` shares) becomes an
 `unchecked` row with code `bad-merge-target` instead of refusing the batch: nothing is written for that entry, it stays
-open with no verdict for a later pass, and the batch's other rows land in the one write. A `severity` is written only on a security entry that has none, else `malformed-input`. A
+open with no verdict for a later pass, and the batch's other rows land in the one write; an `unchecked` row `verdicts` printed with a `shape` keeps it in the logged result line. A `severity` is written only on a security entry that has none, else `malformed-input`. A
 reason is scrubbed and neutralized before it is judged; a row that is not a security row may not carry the reserved
 security prefix (`reserved-security-prefix`), and a security row's reason is the replacement text exactly or none.
 `keep` reads `{"transition": "keep", "parent", "spec", "entries", "reason", "operator_answer"}` and appends
@@ -1766,6 +1766,7 @@ class _Row:
     code: str | None  # unchecked only: why the checker gave no verdict
     security: bool
     held: bool
+    shape: str | None = None  # a bad-merge-target row only: the unsafe shape `verdicts` found
 
 
 @dataclass(frozen=True)
@@ -2093,7 +2094,7 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
     if row.severity is not None and (not marked or e.severity is not None):
         raise Refusal(f"{e.id} takes no checker severity: only an unrated security finding does", "malformed-input")
     if row.kind == "unchecked":
-        return replace(m, why=f"check: unchecked {row.code}")
+        return replace(m, why=f"check: unchecked {row.code}" + (f" ({row.shape})" if row.shape else ""))
     reason = SECURITY_REPLACEMENT if (row.security or marked) and row.reason else row.reason
     if row.kind == "keep":
         why = f"check: keep {row.run}" + (f": {_joinable(reason)}" if reason else "")
@@ -2464,7 +2465,8 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     return spec, moves, retry_doc
 
 
-_ROW_KEYS = ("id", "kind", "reason", "reason_code", "merge_into", "severity", "run_id", "security", "held")
+_ROW_KEYS = ("id", "kind", "reason", "reason_code", "merge_into", "severity", "run_id", "security", "held", "shape")
+_MERGE_SHAPES = frozenset({"itself", "not open", "awaiting the operator", "retired by another row"})
 
 
 def _read_row(raw: dict) -> tuple[str, _Row]:
@@ -2513,7 +2515,13 @@ def _read_row(raw: dict) -> tuple[str, _Row]:
         reason = _defanged_line(reason, CHECKER_REASON_CAP)
     if kind in ("drop", "merge") and followups.reason_is_blank(reason):
         raise Refusal(f"a {kind} row needs a reason", "malformed-input")
-    return entry_id, _Row(kind, run, reason, target, severity, code if kind == "unchecked" else None, **flags)
+    shape = raw.get("shape")
+    if shape is not None and not (kind == "unchecked" and code == "bad-merge-target" and shape in _MERGE_SHAPES):
+        raise Refusal(
+            f"a shape belongs only to an unchecked bad-merge-target row and is one of {', '.join(sorted(_MERGE_SHAPES))}",
+            "malformed-input",
+        )
+    return entry_id, _Row(kind, run, reason, target, severity, code if kind == "unchecked" else None, shape=shape, **flags)
 
 
 def _check_moves(doc: dict, parent: str, spec: str) -> tuple[list[Move], dict]:

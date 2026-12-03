@@ -748,6 +748,20 @@ def test_a_merge_into_an_entry_another_row_drops_is_listed_unchecked_with_its_sh
     assert entries_of(lore)["F2"].status_kind == "open" and not entries_of(lore)["F2"].verdicts
 
 
+def test_a_merge_row_the_checker_script_turned_unchecked_keeps_its_unsafe_shape_in_the_block(lore, tmp_path, capsys):
+    import found_work
+
+    s = Sweep(lore, tmp_path, five())
+    reply = '```json\n{"verdicts": [{"id": "F2", "verdict": "merge", "reason": "same", "merge_into": "F2"}]}\n```'
+    rows = found_work.read_verdicts([{"id": "F2"}], {f"F{n}" for n in range(1, 6)}, reply, RUN)
+    s.rows(*rows)
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, err
+    assert any(line.strip().startswith("F2") and "bad-merge-target (itself)" in line for line in out.splitlines())
+
+
 def test_a_reason_with_zero_width_and_bidi_characters_prints_neutralized(lore, tmp_path, capsys):
     s = Sweep(lore, tmp_path, five())
     s.rows(row("F1", "drop", "stale" + INVISIBLES[0] + "code " + INVISIBLES[1] + "removed" + INVISIBLES[2]))

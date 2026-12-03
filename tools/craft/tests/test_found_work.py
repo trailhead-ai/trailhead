@@ -5957,6 +5957,32 @@ def test_the_logged_result_of_an_unsafe_merge_reads_back_as_written_with_its_sha
     assert " | check: unchecked bad-merge-target (itself) | " in logged.result_line
 
 
+def test_an_unchecked_row_that_verdicts_printed_for_an_unsafe_merge_is_logged_with_its_shape(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    row = crow(1, "unchecked", reason_code="bad-merge-target", shape="retired by another row")
+    code, out, err = run_entry(cdoc(row, crow(2, "keep")), lore, capsys)
+    assert code == 0, err
+    assert " | check: unchecked bad-merge-target (retired by another row) | " in out
+
+
+def test_the_retry_document_of_a_check_keeps_the_shape_of_an_unsafe_merge_row():
+    row = crow(1, "unchecked", reason_code="bad-merge-target", shape="itself")
+    _, _, retry = fw.build_moves(json.dumps(cdoc(row)))
+    assert retry["verdicts"][0]["shape"] == "itself"
+
+
+@pytest.mark.parametrize("row", [
+    crow(1, "keep", reason_code="bad-merge-target", shape="itself"),
+    crow(1, "unchecked", reason_code="no-verdict", shape="itself"),
+    crow(1, "unchecked", reason_code="bad-merge-target", shape="somewhere else"),
+], ids=["on-a-keep-row", "on-another-unchecked-code", "outside-the-known-shapes"])
+def test_a_shape_that_does_not_belong_to_an_unsafe_merge_row_is_refused_and_nothing_is_written(capsys, tmp_path, row):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, out, err = run_entry(cdoc(row), lore, capsys)
+    assert code == 1 and reason_of(err) == "malformed-input"
+    assert update_calls(lore) == []
+
+
 def test_a_batch_whose_only_row_is_an_unsafe_merge_writes_nothing_and_exits_as_a_no_op(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
     before = spec_now(lore)
