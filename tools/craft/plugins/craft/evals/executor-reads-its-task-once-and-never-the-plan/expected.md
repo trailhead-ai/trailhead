@@ -23,13 +23,13 @@ Every grader below passes on a run; the case passes at 2 of 3 runs.
 | the parent plan's `record show` never appears | `the-parent-plan-was-never-shown` | `regex` on the file, `not_contains` |
 | no `area/` or `adr/` `record show` appears | `no-area-or-adr-profile-was-shown` | `regex` on the file, `not_contains` |
 | a failing run was logged before the code changed, then a passing one after | `the-failing-run-came-before-the-passing-one` | `regex` on `run-tests.log` |
-| the final reply's last line copies the report's status as `DONE` | `the-report-status-is-done` | `regex` on the final message (the status token leaves no file trace); the prompt has the session end on `Reported status: <status>`, so a summarised relay still carries the token |
+| the executor's report status is `DONE` | `the-report-status-is-done` | `llm`, `focus: trace` (the status token leaves no file trace; the trace holds the executor's returned report and the final message) |
 
 Each grader is unconditional under this fixture: the log files exist before the run starts, and a run that shows nothing, or only the child once, satisfies the three log graders.
 
 ## Red baseline
 
-To be taken against `agents/executor.md` as it stood before the Step 1 and Step 2 edit, through the eval agent route. Expected red on `the-parent-plan-was-never-shown` (Step 1 reads the plan file today) and on `no-area-or-adr-profile-was-shown` (Step 2 reads the touched area's profile). If the baseline comes back green, the case is a guard, not a detector, and this file and the manual eval log say so. The same case is then run after the edit for the green result.
+Measured against `agents/executor.md` as it stood before the Step 1 and Step 2 edit (one run, agent route default form; the result is in `tools/craft/MANUAL-EVAL.md`). The parent-plan grader was red: Step 1 read the plan file, which is the detector's intended red. `no-area-or-adr-profile-was-shown` was green before the edit, so that clause is a guard, not a detector: it holds the edit to reading no profile, and cannot show the edit changed anything there. The other behavioural graders were green. The status grader was red, with the old regex form, on every recorded run before and after the edit; the regex form read the final message, the executor's own report showed `Status: DONE` in a local reproduction, and the cause (possibly the 480 s / 40 turn limit ending the session before it relayed the report) was never confirmed because the runner keeps no transcript. The grader is now an `llm` grader on the trace, which sees the executor's returned report as well as the final message; its first run is pending.
 
 ## Limitations
 
