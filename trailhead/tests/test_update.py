@@ -1954,7 +1954,8 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert env["GIT_COMMON_DIR"] == str(checkout / ".git")
         assert env["GIT_CONFIG_NOSYSTEM"] == "1"
         assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
-        entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        count = int(env["GIT_CONFIG_COUNT"])
+        entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
         assert entries == {"core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
         assert argv_log[0] == ["git", "-C", str(checkout), "status"]
 
@@ -1968,5 +1969,6 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         )
 
         env = kwargs_log[0]["env"]
-        entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        count = int(env["GIT_CONFIG_COUNT"])
+        entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
         assert entries == {"commit.gpgsign": "false", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
