@@ -7,11 +7,13 @@ per run between windows. It counts `lore record show` commands the run executed 
 tool; text in a message or a tool result never counts.
 
 Per run:
-- parent_plan_shows: shows of a `task/` record other than the run's own task. The run's own task is
-  the last `task/<slug>` the dispatch (the transcript's first user message) names outside any
-  `<tag attr="…">…</tag>` fence (forwarded lesson text lives in those): a plan run's
-  dispatch names the plan first and the task second, a standalone run's names only the task. A run
-  whose dispatch names no task record counts none.
+- parent_plan_shows: shows of a `task/` record other than the run's own task and the earlier tasks the
+  dispatch names as dependencies. The run's own task is the last `task/<slug>` the dispatch (the
+  transcript's first user message) names outside any `<tag attr="…">…</tag>` fence (forwarded lesson
+  text lives in those) and outside a dependency clause (a line starting at "Earlier tasks" or
+  "depends on", plus the bulleted lines under it): a plan run's dispatch names the plan first and the
+  task second, a standalone run's names only the task. A run whose dispatch names no task record
+  counts none.
 - repeat_shows: shows of a record the run had already shown.
 - area_adr_shows: shows of an `area/` or `adr/` record.
 
@@ -28,6 +30,9 @@ from pathlib import Path
 TASK_REF = re.compile(r"\btask/[a-z0-9][a-z0-9-]*")
 VALUE_FLAGS = {"--vault", "--session-id"}
 SEPARATOR_CHARS = set(";&|()<>")
+DEPENDENCY_CLAUSE = re.compile(
+    r"(?im)(?:earlier tasks?|depends? on)\b.*(?:\n[ \t]*(?:[-*]|\d+[.)])[ \t].*)*"
+)
 FENCED = re.compile(r"<([A-Za-z][\w-]*)(?:\s[^>]*)?>.*?</\1>", re.S)
 
 
@@ -84,6 +89,13 @@ def _shown_records(command: str) -> list[str]:
     return shown
 
 
+def _own_task_and_dependencies(dispatch: str) -> tuple[str | None, set[str]]:
+    unfenced = FENCED.sub("", dispatch)
+    dependencies = {ref for clause in DEPENDENCY_CLAUSE.finditer(unfenced) for ref in TASK_REF.findall(clause.group())}
+    named = TASK_REF.findall(DEPENDENCY_CLAUSE.sub("", unfenced))
+    return (named[-1] if named else None), dependencies
+
+
 def _blocks(content) -> list:
     return content if isinstance(content, list) else []
 
@@ -124,8 +136,7 @@ def count_run(path: Path) -> dict:
                 if isinstance(command, str):
                     shown.extend(_shown_records(command))
         skipped += bad_block
-    named = TASK_REF.findall(FENCED.sub("", dispatch or ""))
-    own = named[-1] if named else None
+    own, dependencies = _own_task_and_dependencies(dispatch or "")
     seen: set[str] = set()
     parent = repeats = area_adr = 0
     for ref in shown:
@@ -134,7 +145,7 @@ def count_run(path: Path) -> dict:
         seen.add(ref)
         if ref.startswith(("area/", "adr/")):
             area_adr += 1
-        elif own and ref.startswith("task/") and ref != own:
+        elif own and ref.startswith("task/") and ref != own and ref not in dependencies:
             parent += 1
     return {
         "transcript": str(path),

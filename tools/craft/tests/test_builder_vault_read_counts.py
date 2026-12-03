@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "tools" / "craft" / "experiments" / "builder-vault-read-counts" / "count_reads.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "builder_vault_reads"
@@ -47,6 +49,13 @@ def test_the_vault_flag_in_either_position_names_the_same_record():
 
 def test_lesson_text_fenced_in_the_dispatch_does_not_change_which_task_is_the_runs_own():
     assert _counts("lesson-fence-dispatch.jsonl") == (1, 0, 0)
+
+
+@pytest.mark.parametrize("fixture", ["plan-dispatch-names-dependency.jsonl", "plan-dispatch-lists-dependencies.jsonl"])
+def test_a_plan_run_reading_a_dependency_the_dispatch_names_counts_only_the_plan_as_a_parent_read(fixture):
+    run = count_reads.count_run(FIXTURES / fixture)
+    assert run["own_task"] == "task/addup-abs-option"
+    assert run["parent_plan_shows"] == 1
 
 
 def test_a_command_chained_after_a_show_with_a_semicolon_still_names_the_same_record():
