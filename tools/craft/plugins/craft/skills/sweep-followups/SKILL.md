@@ -149,7 +149,8 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/followup_sweep.py summary --dir <sweep>
 ```
 
 Print its output exactly as it came: the `Warning:` line first when it applies, each spec's block,
-every skipped or left-unchecked spec by id with its reason and next step, and every checker run id.
-After it, say for each spec whose question was answered what was kept and what was dropped, and for
-each whose entries are still awaiting the operator that the next slice pass will ask about them. A
-non-zero exit of `summary` is reported with its `reason-code:` token.
+every skipped or left-unchecked spec by id with its reason and next step, every spec to check that
+wrote no result (its check or apply did not finish), and every checker run id. After it, say for
+each spec whose question was answered what was kept and what was dropped, and for each whose entries
+are still awaiting the operator that the next slice pass will ask about them. A non-zero exit of
+`summary` is reported with its `reason-code:` token.

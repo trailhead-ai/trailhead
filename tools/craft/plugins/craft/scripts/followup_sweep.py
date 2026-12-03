@@ -73,7 +73,8 @@ the spec ended left-unchecked, since nothing of it landed), run_ids and block.
 
 `summary` reads every `result-<n>.json` of SWEEPDIR and, when present, `listing.jsonl` (the output of `list`),
 and prints a `Warning:` line first when more than half the items sent came back unchecked, then each block,
-then every skipped or left-unchecked spec with its reason and next step, then every checker run id. An
+then every skipped or left-unchecked spec with its reason and next step, every spec of the listing to check that
+has no result file (its check or apply did not finish), then every checker run id. An
 unreadable result or listing is exit 2 with `reason-code: malformed-input`.
 
 Invariants and security posture:
@@ -401,6 +402,7 @@ _LEFT_UNCHECKED_STEPS = {
     "stale-base": "the spec changed while it was being checked: run the sweep again on it",
     "capture-failed": "the decision lines could not be logged and nothing was written: run the sweep again on it",
 }
+_NO_RESULT_STEP = "its check did not finish: run the sweep again on it"
 _LEFT_UNCHECKED_DEFAULT = "nothing was confirmed written: read the spec back, then run the sweep again on it"
 
 
@@ -584,7 +586,7 @@ def apply_command(args, runner) -> tuple[int, str]:
     return code, block
 
 
-def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict]]:
+def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[str]]:
     if not sweep_dir.is_dir():
         raise Fail("malformed-input")
     results = []
@@ -605,6 +607,7 @@ def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict]]:
             raise Fail("malformed-input")
         results.append(doc)
     skips = []
+    to_check = []
     listing = sweep_dir / "listing.jsonl"
     if listing.exists():
         try:
@@ -615,13 +618,15 @@ def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict]]:
                         raise ValueError
                     if "skip" in doc:
                         skips.append(doc)
+                    else:
+                        to_check.append(doc["spec"])
         except (OSError, ValueError):
             raise Fail("malformed-input") from None
-    return results, skips
+    return results, skips, to_check
 
 
 def summary_command(args) -> str:
-    results, skips = _read_results(Path(args.dir))
+    results, skips, to_check = _read_results(Path(args.dir))
     sent = sum(r["sent"] for r in results)
     unchecked = sum(r["unchecked"] for r in results)
     lines: list[str] = []
@@ -641,6 +646,10 @@ def summary_command(args) -> str:
             code = r["reason_code"] or "unknown"
             step = _LEFT_UNCHECKED_STEPS.get(code, _LEFT_UNCHECKED_DEFAULT)
             not_done.append(f"{sanitize_text(r['spec'], 100)}: left unchecked ({sanitize_text(code, 50)}): {step}")
+    written = {r["spec"] for r in results}
+    for spec in to_check:
+        if spec not in written:
+            not_done.append(f"{sanitize_text(spec, 100)}: no result was written for it ({_NO_RESULT_STEP})")
     if not_done:
         lines += ["Not checked:", *not_done, ""]
     runs = sorted({run for r in results for run in r["run_ids"]})

@@ -894,6 +894,24 @@ def test_the_summary_lists_each_skip_and_left_unchecked_spec_with_its_next_step_
     assert out.count("chk-00000001") == 1
 
 
+def test_the_summary_names_a_spec_to_check_that_never_wrote_a_result_with_what_to_do_next(tmp_path, capsys):
+    sweep_dir = tmp_path / "sweep"
+    sweep_dir.mkdir()
+    write_result(sweep_dir, 1, sent=1, unchecked=0)
+    (sweep_dir / "listing.jsonl").write_text("\n".join(json.dumps(x) for x in (
+        {"spec": "spec/s1", "vault": "alpha", "parent": "task/p", "repository": "/ws/repo"},
+        {"spec": "spec/lost", "vault": "alpha", "parent": "task/q", "repository": "/ws/repo"},
+    )) + "\n")
+
+    code, out, err = run_summary(sweep_dir, capsys)
+
+    assert code == 0, err
+    lines = out.splitlines()
+    assert "Not checked:" in lines
+    assert any(l.startswith("spec/lost") and "no result" in l and "run the sweep again" in l for l in lines)
+    assert not any(l.startswith("spec/s1") and "no result" in l for l in lines)
+
+
 def test_the_summary_of_a_sweep_directory_with_an_unreadable_result_fails_with_a_reason_code(tmp_path, capsys):
     sweep_dir = tmp_path / "sweep"
     sweep_dir.mkdir()
