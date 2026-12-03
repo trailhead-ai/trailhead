@@ -131,6 +131,18 @@ def test_a_pull_request_that_is_not_a_number_is_refused_before_any_forge_call(tm
     assert (code, out, forge.calls) == (2, "", [])
 
 
+@pytest.mark.parametrize("repo", ["bad repo", "acme", "acme/..", "../widgets", "./widgets", "a/b/c"], ids=["space", "no-name", "dotdot-name", "dotdot-owner", "dot-owner", "three-segments"])
+@pytest.mark.parametrize("command", [_argv, lambda: _merge_argv()], ids=["merge-check", "merge"])
+def test_a_repository_that_is_not_owner_slash_name_is_refused_before_any_forge_call(tmp_path, capsys, command, repo):
+    argv = command()
+    argv[argv.index("--repo") + 1] = repo
+    forge = _PullForge()
+    code = main(argv, env=_stored(tmp_path), runner=forge, plan_reader=_plan_reader(COVERING))
+    out = capsys.readouterr()
+    assert (code, out.out, forge.calls) == (2, "", [])
+    assert "owner/name" in out.err and "Traceback" not in out.err
+
+
 TASKS = {
     "the-slice": "# Slice\n\n" + _runblock(False),
     "first-child": "# One\n\n**Delivers:** a thing\n\n**Files:** widgets/src/app.py (new),\nwidgets/tests/test_app.py\n\n\nA note about widgets/other.py follows.\n\n**Other:** x\n",

@@ -103,7 +103,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _repo(value: str) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value) or any(set(part) == {"."} for part in value.split("/")):
         raise argparse.ArgumentTypeError(f"{value!r} is not an owner/name repository")
     return value
 
