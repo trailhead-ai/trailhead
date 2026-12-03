@@ -171,6 +171,23 @@ def test_skip_counts_cover_only_runs_inside_the_window(tmp_path):
     assert skipped["malformed-line"] == 1
 
 
+def test_run_without_a_readable_timestamp_is_skipped_only_while_a_window_is_set(tmp_path):
+    def untimed(ts_row):
+        return {k: v for k, v in ts_row.items() if k != "timestamp"}
+
+    _write_run(tmp_path, "none", "builder", [untimed(_user()), untimed(_asst("m1", _usage(read=1000)))])
+    _write_run(
+        tmp_path, "junk", "builder", [_user(ts="not-a-date"), _asst("m2", _usage(read=2000), ts="not-a-date")]
+    )
+    _simple(tmp_path, "dated", "builder", 4000)
+    windowed = _json(_run(tmp_path, "--json", "--since", "2026-11-01"))
+    assert windowed["skipped"]["no-timestamp"] == 2
+    assert windowed["types"]["builder"]["runs"] == 1
+    open_ended = _json(_run(tmp_path, "--json"))
+    assert open_ended["skipped"]["no-timestamp"] == 0
+    assert open_ended["types"]["builder"]["runs"] == 3
+
+
 def test_skip_counts_print_on_the_first_line_of_the_text_report(tmp_path):
     _simple(tmp_path, "nometa", "builder", 1, meta=False)
     first = _run(tmp_path).stdout.splitlines()[0]
