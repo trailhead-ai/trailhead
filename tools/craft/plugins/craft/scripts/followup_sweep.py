@@ -51,7 +51,7 @@ output of `found_work.py verdicts`, saved as it was printed: one JSON row per li
 symlink or is not a regular file, when either file is unreadable, when `read.json` names another spec than
 `--spec`, or when a row or the revision is malformed; `--vault`, `--parent`, `--spec` and `--session-id`
 that are not plain names are refused `unsafe-id`. When the spec has moved since it was read (`stale-base`,
-whether refused before the capture or at write time, or an entry of it refused `entry-already-checked`) it is re-read once, only the rows whose entries are still
+whether refused before the capture or at write time, or an entry of it refused `entry-already-checked` or `entry-not-open`) it is re-read once, only the rows whose entries are still
 open with no verdict and whose merge targets are still open are kept, and the write is tried once more against
 the new revision; if that is refused too, or the re-read fails, nothing is written and the spec is left
 unchecked. Exit codes are found_work's: 0 done, 1 refused, 2 the decision lines could not be captured or a
@@ -375,7 +375,7 @@ _RUN_RE = re.compile(r"chk-[0-9a-f]{8}")
 _UNSAFE_MERGE_RE = re.compile(r"record: \S+#(F[1-9][0-9]*) \| check: unchecked bad-merge-target \(([a-z ]+)\)")
 _REASON_CODE_RE = re.compile(r"reason-code: ([a-z0-9-]+)\s*$", re.MULTILINE)
 _RESULT_NAME_RE = re.compile(r"result-([0-9]+)\.json")
-_CHANGED_SINCE_READ = frozenset({"stale-base", "entry-already-checked"})
+_CHANGED_SINCE_READ = frozenset({"stale-base", "entry-already-checked", "entry-not-open"})
 _STATUSES = frozenset({"written", "nothing-written", "left-unchecked"})
 _NEXT_STEPS = {
     "unsafe-id": "rename the record so its id uses only letters, digits, '.', '_' and '-'",

@@ -578,6 +578,24 @@ def test_a_retry_with_no_row_still_valid_writes_nothing_and_reports_none_of_the_
     assert s.result()["run_ids"] == []
 
 
+def test_an_entry_closed_by_someone_else_after_it_was_read_is_left_out_of_the_retry_that_writes_the_rest(
+    lore, tmp_path, capsys
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"), row("F2", "drop", "stale"))
+    edit_spec(lore, spec_state(lore)["body"].replace(entry_md(2), entry_md(2, status="dropped: nowhere: moot")))
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, (err, out)
+    assert len(updates(lore)) == 1
+    now = entries_of(lore)
+    assert now["F1"].status_kind == "dropped" and now["F1"].verdicts
+    assert now["F2"].status_kind == "dropped" and not now["F2"].verdicts
+    assert out.splitlines()[-1] == "status: written"
+
+
 class ChangesBeforeEveryRead:
     """A runner that edits the spec just before every read of it, so no revision a caller holds is current."""
 
