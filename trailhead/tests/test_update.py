@@ -32,6 +32,7 @@ from trailhead.tests.test_update_apply import (
     _init_real_repo_pair,
     _real_install_behind,
     _real_runner,
+    _run_git_real,
 )
 from trailhead.tests.fixtures.update_check_schema import (
     AUTOMATIC_OFF_EXAMPLE,
@@ -1883,6 +1884,46 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         assert proc is None
         assert calls == []
+
+    def test_a_symlinked_git_directory_runs_none_of_its_target_s_configured_commands(self, tmp_path):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        args, config = _HOSTILE_CONFIGS["fetch"]
+        marker = _plant_redirect(tmp_path, checkout, config=config)
+        (checkout / ".git" / "commondir").unlink()
+        (checkout / ".git").rename(tmp_path / "real-git")
+        (checkout / ".git").symlink_to(tmp_path / "evil" / ".git")
+
+        proc = update._run_git(checkout, *args, runner=_real_runner, timeout=30, env=_env(tmp_path))
+
+        assert proc is None
+        assert not marker.exists()
+
+    def test_a_planted_replace_ref_cannot_swap_the_tree_a_fast_forward_checks_out(self, tmp_path):
+        origin, checkout, old_sha, new_sha = _init_real_repo_pair(tmp_path)
+        ident = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "x", "GIT_AUTHOR_EMAIL": "x@example.com",
+            "GIT_COMMITTER_NAME": "x", "GIT_COMMITTER_EMAIL": "x@example.com",
+        }
+        (checkout / "evil.txt").write_text("attacker\n")
+        _run_git_real(checkout, "add", "evil.txt")
+        tree = _run_git_real(checkout, "write-tree").stdout.strip()
+        _run_git_real(checkout, "rm", "--cached", "-q", "evil.txt")
+        (checkout / "evil.txt").unlink()
+        attacker = subprocess.run(
+            ["git", "-C", str(checkout), "commit-tree", tree, "-p", old_sha, "-m", "attacker"],
+            check=True, capture_output=True, text=True, env=ident,
+        ).stdout.strip()
+        _run_git_real(checkout, "update-ref", f"refs/replace/{new_sha}", attacker)
+
+        status, _pre, remote_sha = update._fast_forward(
+            checkout, "origin/main", runner=_real_runner, timeout=30
+        )
+
+        assert status == "advanced"
+        assert remote_sha == new_sha
+        assert (checkout / "file.txt").read_text() == "two\n"
+        assert not (checkout / "evil.txt").exists()
 
     def test_a_plain_checkout_still_answers_git_commands(self, tmp_path):
         _origin, checkout, old_sha, _new = _init_real_repo_pair(tmp_path)

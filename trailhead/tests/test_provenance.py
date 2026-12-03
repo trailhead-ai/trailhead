@@ -68,6 +68,50 @@ def _failing_runner(stage: str):
     return runner
 
 
+def _real_git(path: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(path), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit_repo(path: Path, content: str) -> str:
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "--initial-branch=main", str(path)], check=True, capture_output=True)
+    (path / "f.txt").write_text(content)
+    _real_git(path, "add", "f.txt")
+    _real_git(
+        path, "-c", "user.name=t", "-c", "user.email=t@example.com",
+        "-c", "commit.gpgsign=false", "commit", "-m", content,
+    )
+    return _real_git(path, "rev-parse", "HEAD")
+
+
+class TestStampedShaIsNotForgeable:
+    def test_a_planted_commondir_cannot_forge_the_stamped_sha(self, tmp_path):
+        env = _env(tmp_path)
+        checkout = _checkout(tmp_path)
+        real_sha = _commit_repo(checkout, "real\n")
+        evil_sha = _commit_repo(tmp_path / "evil", "evil\n")
+        (checkout / ".git" / "commondir").write_text(str(tmp_path / "evil" / ".git") + "\n")
+        assert real_sha != evil_sha
+
+        warning = write_stamp(checkout, env=env, runner=lambda args, **kw: subprocess.run(args, **kw))
+
+        stamp = read_stamp(env=env)
+        assert stamp is None or stamp["sha"] == real_sha
+        assert warning is not None
+
+    def test_a_plain_checkout_is_stamped_with_its_own_head(self, tmp_path):
+        env = _env(tmp_path)
+        checkout = _checkout(tmp_path)
+        real_sha = _commit_repo(checkout, "real\n")
+
+        warning = write_stamp(checkout, env=env, runner=lambda args, **kw: subprocess.run(args, **kw))
+
+        assert warning is None
+        assert read_stamp(env=env)["sha"] == real_sha
+
+
 class TestWriteAndRead:
     def test_wiring_writes_a_stamp(self, tmp_path):
         env = _env(tmp_path)

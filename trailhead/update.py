@@ -163,6 +163,8 @@ from trailhead.paths import state_dir
 # restated here: both modules write JSON into the same state dir, stamp the
 # same timestamp format, and shell out to git through the same runner shape.
 from trailhead.provenance import (
+    git_dir_redirect as _git_dir_redirect,
+    run_pinned_git,
     _atomic_write_json,
     _default_runner,
     _now_iso,
@@ -289,65 +291,12 @@ def automatic_check_disabled(*, env: dict[str, str] | None = None) -> bool:
 # ---------------------------------------------------------------------------
 
 
-# Files inside a checkout's git directory that make git read another
-# directory's config, hooks, attributes or objects. A sandboxed session that can
-# write the checkout's .git can plant one; none is part of an ordinary clone.
-_GIT_DIR_REDIRECTS = ("commondir", "config.worktree", "objects/info/alternates")
-
-
-def _git_dir_redirect(checkout: Path) -> str | None:
-    """The redirecting file present in the checkout's git directory, or None."""
-    for name in _GIT_DIR_REDIRECTS:
-        if os.path.lexists(checkout / ".git" / name):
-            return name
-    return None
-
-
 def _run_git(checkout: Path, *args: str, runner, timeout: int, env: dict[str, str] | None = None):
-    """Run git against the checkout's own git directory, or not at all.
-
-    The update check runs unattended with the user's authority, so git must read
-    only the checkout's own `.git`: a redirect planted there (see
-    `_GIT_DIR_REDIRECTS`) makes the call refuse (returns None, as for an
-    unavailable git); otherwise the git and common directories are pinned to it,
-    system and global config are not read, and hooks and the fsmonitor program
-    are switched off (as `core.hooksPath` and `core.fsmonitor` config entries
-    appended to any the environment already carries).
-    """
-    if _git_dir_redirect(checkout) is not None:
-        return None
-    git_dir = str(checkout / ".git")
-    base = dict(env if env is not None else os.environ)
-    try:
-        count = int(base.get("GIT_CONFIG_COUNT", "0"))
-    except ValueError:
-        count = 0
-    # Config passed through the environment outranks every config file, and
-    # leaves the argv shape the callers and their tests rely on unchanged.
-    base.update(
-        {
-            "GIT_DIR": git_dir,
-            "GIT_COMMON_DIR": git_dir,
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_COUNT": str(count + 2),
-            f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
-            f"GIT_CONFIG_VALUE_{count}": os.devnull,
-            f"GIT_CONFIG_KEY_{count + 1}": "core.fsmonitor",
-            f"GIT_CONFIG_VALUE_{count + 1}": "false",
-        }
+    """Run git against the checkout's own git directory, or not at all (see
+    `provenance.run_pinned_git`); None when refused or git is unavailable."""
+    return run_pinned_git(
+        checkout, *args, runner=runner, timeout=timeout, env=env, redirect_check=_git_dir_redirect
     )
-    kw = {"env": base}
-    try:
-        return runner(
-            ["git", "-C", str(checkout), *args],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            **kw,
-        )
-    except (subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
-        return None
 
 
 def _unattended_git_env(env: dict[str, str]) -> dict[str, str]:
