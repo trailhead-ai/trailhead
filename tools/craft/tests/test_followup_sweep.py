@@ -559,6 +559,25 @@ def test_a_spec_changed_after_it_was_read_is_written_on_the_retry_with_only_the_
     assert out.splitlines()[-1] == "status: written"
 
 
+def test_a_retry_with_no_row_still_valid_writes_nothing_and_reports_none_of_the_original_drops(
+    lore, tmp_path, capsys
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"), row("F2", "drop", "stale"))
+    body = spec_state(lore)["body"]
+    edit_spec(lore, body.replace(entry_md(1), entry_md(1, verdict="keep")).replace(entry_md(2), entry_md(2, verdict="keep")))
+    lore.calls.clear()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, (err, out)
+    assert updates(lore) == []
+    assert out.splitlines()[-1] == "status: nothing-written"
+    assert "obsolete" not in out and "stale" not in out
+    assert s.result()["status"] == "nothing-written"
+    assert s.result()["run_ids"] == []
+
+
 class ChangesBeforeEveryRead:
     """A runner that edits the spec just before every read of it, so no revision a caller holds is current."""
 

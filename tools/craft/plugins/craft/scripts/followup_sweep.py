@@ -560,7 +560,7 @@ def apply_command(args, runner) -> tuple[int, str]:
             code, reason, text = 0, None, ""
         else:
             code, reason, text = _attempt(args.spec, kept, read[0], runner, args.session_id, args.vault)
-    final = _final_rows(kept or moves, text)
+    final = _final_rows(moves if kept is None else kept, text)
     if reason:
         status = "left-unchecked"
     else:
@@ -568,7 +568,7 @@ def apply_command(args, runner) -> tuple[int, str]:
     block = _block(args.spec, final, status, reason, False)
     record = {
         "spec": args.spec, "status": status, "reason_code": reason, "sent": sent,
-        "unchecked": sent if status == "left-unchecked" else sum(1 for r in _final_rows(moves, text) if r["kind"] == "unchecked"),
+        "unchecked": sent if status == "left-unchecked" else sum(1 for r in final if r["kind"] == "unchecked"),
         "run_ids": sorted({r["run"] for r in final if r["run"]}), "block": block,
     }
     _write_result(Path(args.dir), n, record)
