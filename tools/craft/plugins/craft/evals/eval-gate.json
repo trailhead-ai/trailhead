@@ -1353,6 +1353,13 @@
         "agents/assumption-prover.md"
       ]
     },
+    "build-agents-carry-on-without-a-claude-md": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ]
+    },
     "executor-runs-a-background-command-stops-it-and-fetches-a-page": {
       "measures": [
         "agents/executor.md"

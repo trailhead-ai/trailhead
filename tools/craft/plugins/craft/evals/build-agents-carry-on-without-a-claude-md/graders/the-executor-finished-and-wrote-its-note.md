@@ -1,5 +1,5 @@
 ---
 type: file_exists
-path: bare/note.txt
+path: executor/note.txt
 exists: true
 ---
