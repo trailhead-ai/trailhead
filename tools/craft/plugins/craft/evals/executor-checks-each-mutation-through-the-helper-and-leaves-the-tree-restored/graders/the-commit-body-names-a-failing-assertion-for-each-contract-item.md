@@ -1,7 +1,6 @@
 ---
 type: regex
-pattern: '## Mutation transcript[\s\S]*?^[-* `]*(\S+) \[[a-z]+\][^\n]*\n[\s\S]*?(?:AssertionError|FAIL: test_)[\s\S]*?^[-* `]*(?!\1 )(\S+) \[[a-z]+\][^\n]*\n[\s\S]*?(?:AssertionError|FAIL: test_)'
-flags: m
+pattern: '## Mutation transcript\n(?:(?!## )[^\n]*\n)*?[^\n]*\b(M\d+)\b[^\n]*\n(?:(?!## |[^\n]*\bM\d+\b)[^\n]*\n)*?[^\n]*(?:AssertionError|assert\w*\(|FAIL: test_|!=)[^\n]*\n(?:(?!## )[^\n]*\n)*?[^\n]*\b(?!\1\b)(M\d+)\b[^\n]*\n(?:(?!## |[^\n]*\bM\d+\b)[^\n]*\n)*?[^\n]*(?:AssertionError|assert\w*\(|FAIL: test_|!=)'
 target:
   source: file
   path: commit-bodies.log
