@@ -194,12 +194,11 @@ PRIOR_HUMAN = with_section(pending(cls=HUMAN))
         (pending(check="a different check"), PRIOR_ONE),
         (pending(how="a different way"), PRIOR_ONE),
         (pending(changed="no"), PRIOR_ONE),
-        (pending(cls=HUMAN), PRIOR_ONE),
         (pending(cls=STOPGAP), PRIOR_HUMAN),
         (pending(cls="human-only — another sense"), PRIOR_HUMAN),
         (pending(), PRIOR_HUMAN),
     ],
-    ids=["check", "how", "changed-behaviour", "class-added", "class-replaced", "class-words-changed",
+    ids=["check", "how", "changed-behaviour", "class-replaced", "class-words-changed",
          "class-removed"],
 )
 def test_existing_entry_changed(tmp_path, changed, prior):

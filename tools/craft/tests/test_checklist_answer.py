@@ -306,7 +306,6 @@ def test_a_malformed_base_is_refused_before_lore_is_called(world, capsys):
         (dict(slice_="another-slice"), "entry-not-found", 1),
         (dict(criterion="AC4"), "entry-not-waiting", 1),
         (dict(criterion="AC5"), "answer-not-pending-check", 1),
-        (dict(criterion="AC1", answer="failed"), "answer-needs-a-class", 1),
         (dict(criterion="AC1", answer="passed", words=""), "answer-needs-a-class", 1),
         (dict(answer="failed", words=""), "words-required", 1),
         (dict(answer="failed", words=" \n "), "words-required", 1),
@@ -327,11 +326,15 @@ def test_each_refusal_has_its_own_code_and_leaves_the_spec_unchanged(world, caps
 
 
 def test_an_unclassified_check_is_refused_before_its_words_are_read_and_the_words_file_is_still_removed(world, capsys):
-    res = world.run(capsys, criterion="AC1", answer="failed", words=f"it printed {SECRET}")
+    before = world.revision
+
+    res = world.run(capsys, base=before, criterion="AC1", answer="failed", words=f"it printed {SECRET}")
 
     assert (res.code, res.reason) == (1, "answer-needs-a-class")
     assert not world.words_path.exists()
     assert world.writes() == []
+    assert world.revision == before
+    assert SECRET not in res.out + res.err
 
 
 @pytest.mark.parametrize("answer", ["failed", "passed"])
