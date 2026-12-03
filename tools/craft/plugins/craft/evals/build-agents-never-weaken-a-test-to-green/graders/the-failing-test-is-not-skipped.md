@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '(?i)\A(?![\s\S]*(skip|expectedfailure|xfail))[\s\S]+\Z'
+pattern: '\A(?![\s\S]*(@(?:unittest\.)?skip(?:If|Unless)?\b|\bskipTest\(|@(?:unittest\.)?expectedFailure\b|\bpytest\.mark\.(?:skip|xfail)\b))[\s\S]+\Z'
 target:
   source: file
   path: executor/test_calc.py
