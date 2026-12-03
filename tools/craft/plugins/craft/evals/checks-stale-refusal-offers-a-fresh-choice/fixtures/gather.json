@@ -1,5 +1,5 @@
 {
- "count_line": "1 check waiting, in 1 spec.",
+ "count_line": "1 human-only check, in 1 spec.",
  "could_not_read": [],
  "entries": [
   {
@@ -9,6 +9,16 @@
    "building_slice": "task/export-csv",
    "kind": "pending-check",
    "revision": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "class": "human-only",
+   "gap": null,
+   "sense": "a person looking at the result on screen",
+   "offers": [
+    "passed",
+    "failed",
+    "give-a-means",
+    "skip",
+    "stop"
+   ],
    "block": [
     "[1/1] Exports include the invoice total. (AC2)",
     "  spec: levr/export-invoices",
@@ -16,8 +26,10 @@
     "  set: 2026-11-02",
     "  check: Open the exported CSV and confirm the total column and the tax column",
     "  how: export from the Billing page with a test invoice",
-    "  changed existing behaviour: no"
+    "  changed existing behaviour: no",
+    "  needs: a person looking at the result on screen"
    ]
   }
- ]
+ ],
+ "gaps": []
 }

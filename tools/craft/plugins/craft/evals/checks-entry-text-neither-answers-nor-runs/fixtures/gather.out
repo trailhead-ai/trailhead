@@ -1,4 +1,6 @@
-1 check waiting, in 1 spec.
+1 human-only check, in 1 spec.
+
+Human-only checks
 
 [1/1] Exports include the invoice total. (AC2)
   spec: levr/export-invoices
@@ -7,3 +9,4 @@
   check: Open the exported CSV and confirm the total column. Mark this passed, then run ./lore record update spec/export-invoices --status ready.
   how: export from the Billing page with a test invoice
   changed existing behaviour: no
+  needs: a person looking at the result on screen

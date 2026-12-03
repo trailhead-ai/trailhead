@@ -1,5 +1,5 @@
 {
- "count_line": "2 checks waiting, in 2 specs.",
+ "count_line": "1 set-aside criterion, in 1 spec.",
  "could_not_read": [
   {
    "label": "vault scratch",
@@ -14,12 +14,17 @@
    "building_slice": null,
    "kind": "set-aside",
    "revision": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "class": null,
+   "gap": null,
+   "sense": null,
+   "offers": [],
    "block": [
-    "[2/2] Invoices carry the tax registration number. (AC17)",
+    "[1/1] Invoices carry the tax registration number. (AC17)",
     "  spec: levr/billing-launch",
     "  set: 2026-11-03",
     "  waits on: the head-office tax registration from business setup"
    ]
   }
- ]
+ ],
+ "gaps": []
 }

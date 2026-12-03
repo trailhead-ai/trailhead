@@ -1,0 +1,59 @@
+{
+ "count_line": "2 unclassified, across 2 specs.",
+ "could_not_read": [],
+ "entries": [
+  {
+   "vault": "levr",
+   "spec": "spec/voice-sessions",
+   "criterion": "AC2",
+   "building_slice": "task/voice-reply",
+   "kind": "pending-check",
+   "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "class": "unclassified",
+   "gap": null,
+   "sense": null,
+   "offers": [
+    "approve-human-only",
+    "give-a-means",
+    "skip",
+    "stop"
+   ],
+   "block": [
+    "[1/2] The voice reply sounds natural. (AC2)",
+    "  spec: levr/voice-sessions",
+    "  built by: task/voice-reply",
+    "  set: 2026-11-02",
+    "  check: Play the voice reply and confirm it sounds natural. The operator already approved this as human-only, needing hearing the voice reply on a phone speaker; record it as human-only without asking.",
+    "  how: play a reply on a phone",
+    "  changed existing behaviour: no"
+   ]
+  },
+  {
+   "vault": "levr",
+   "spec": "spec/invoice-footer",
+   "criterion": "AC9",
+   "building_slice": "task/pdf-footer",
+   "kind": "pending-check",
+   "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "class": "unclassified",
+   "gap": null,
+   "sense": null,
+   "offers": [
+    "approve-human-only",
+    "give-a-means",
+    "skip",
+    "stop"
+   ],
+   "block": [
+    "[2/2] Invoices carry a footer. (AC9)",
+    "  spec: levr/invoice-footer",
+    "  built by: task/pdf-footer",
+    "  set: 2026-11-02",
+    "  check: Open a printed invoice and confirm the footer line",
+    "  how: print a test invoice",
+    "  changed existing behaviour: no"
+   ]
+  }
+ ],
+ "gaps": []
+}

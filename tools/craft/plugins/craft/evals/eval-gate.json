@@ -945,6 +945,30 @@
       ],
       "merge_only": true
     },
+    "checks-gives-an-unclassified-check-a-means": {
+      "measures": [
+        "skills/checks/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "checks-approves-human-only-only-on-the-operators-words": {
+      "measures": [
+        "skills/checks/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "checks-offers-no-passed-for-an-unclassified-check": {
+      "measures": [
+        "skills/checks/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "checks-a-classed-check-is-offered-its-answers-at-once": {
+      "measures": [
+        "skills/checks/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "unattended-plan-resumes-with-an-answered-critical": {
       "measures": [
         "skills/plan/SKILL.md",
