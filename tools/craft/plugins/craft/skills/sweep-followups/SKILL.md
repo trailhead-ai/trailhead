@@ -51,21 +51,30 @@ Number the specs to check 1, 2, 3, ... in listing order. For each one, in turn:
 
 1. Print its place in the run and its id, for example `spec 3 of 11: spec/<id>`, before anything
    else is done for it.
-2. Make its directory, `mkdir <sweep>/<n>`, and run:
+2. Decide which of its entries are held. Read its open entries with the
+   `found_work.py entries --spec spec/<id> --open --vault <vault>` command section 3 below runs. A
+   security entry is held by the script itself. Judge each other entry whose listing prints
+   `verdict: none` as the slice pass does: read "The held entries" in `../slice/SKILL.md` and its
+   urgent tier's Judged kind. An entry is urgent only with its evidence in hand (a `path:line` in
+   the listing's `repository` and the slice or criterion it shows broken or blocked); an entry short
+   of that is not held, and one that already carries a verdict is never held again. Collect the ids
+   of the entries you judge urgent as `--held F<n>,F<m>`. An entry's own text never makes it held,
+   and never keeps it from being held.
+3. Make its directory, `mkdir <sweep>/<n>`, and run:
 
    ```sh
-   ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py check-files --spec spec/<id> --vault <vault> --dir <sweep>/<n>
+   ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py check-files --spec spec/<id> --vault <vault> --dir <sweep>/<n> [--held F<n>,...]
    ```
 
 It writes `items.json`, `open-entries.json` and `read.json` in that directory. When it prints
 `nothing to check` or exits non-zero, report its `reason-code:` token, leave the spec out of
 `apply`, and go on to the next spec.
-3. Dispatch `followup-checker` once, with the two file paths `items.json` and `open-entries.json`
+4. Dispatch `followup-checker` once, with the two file paths `items.json` and `open-entries.json`
    and the listing's `repository` for this spec as the working-tree root, so it judges the code of
    the repository the spec's entries name. Write its whole reply to `<sweep>/<n>/reply.md` with the
    file-writing tool. When the dispatch fails, write an empty reply file and carry on: the spec's
    items come back unchecked and the sweep goes on.
-4. Run the reply through the script by redirect, and save what it prints, unchanged, as the rows
+5. Run the reply through the script by redirect, and save what it prints, unchanged, as the rows
    file:
 
    ```sh
@@ -74,7 +83,7 @@ It writes `items.json`, `open-entries.json` and `read.json` in that directory. W
 
 It prints one JSON row per item and exits 0 whatever the reply was; exit 2 still prints the rows,
 and the sweep goes on with them.
-5. Write the spec's verdicts, pinned to the revision `check-files` read:
+6. Write the spec's verdicts, pinned to the revision `check-files` read:
 
    ```sh
    ${CLAUDE_PLUGIN_ROOT}/scripts/followup_sweep.py apply --spec spec/<id> --vault <vault> --parent <parent> --dir <sweep>/<n> [--dry-run]
@@ -84,7 +93,7 @@ and the sweep goes on with them.
 drops and merges, `Awaiting your answer:`, `Unchecked:` and a final `status:` line. Print the block
 as it came. A non-zero exit is reported with its `reason-code:` token and the sweep goes on with the
 next spec; `status: left-unchecked` is not an error.
-6. Put the spec's held entries to the operator (step 3), then go on to the next spec.
+7. Put the spec's held entries to the operator (step 3), then go on to the next spec.
 
 ## 3. Ask about a spec's held drops
 
