@@ -66,7 +66,7 @@ from portage.eval_gate.run import atomic_write
 from trailhead.paths import PathResolutionError, state_dir
 
 SCHEMA_VERSION = 1
-EVAL_COMMAND_VERSION = 2
+EVAL_COMMAND_VERSION = 3
 REQUIRE_VERSION_PATTERN = re.compile(r"^[0-9]{1,6}\Z")
 ID_PATTERN = re.compile(r"^local-[a-z0-9]{12}\Z")
 _ID_ALPHABET = string.ascii_lowercase + string.digits

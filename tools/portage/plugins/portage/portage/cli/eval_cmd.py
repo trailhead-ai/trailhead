@@ -57,6 +57,12 @@ from ..eval_gate.mapping import CASE_NAME, MappingError, _q, derived_names, load
 from ..eval_gate.select import MAPPING_NAME, resolve_runner
 
 
+REQUEST_OPTIONS = {
+    "--merge-model": "With the mapping's build_session_runs set, run on the merge model, not the push model",
+    "--full-bar": "With the mapping's build_session_runs set, run the case's own runs and pass_at",
+}
+
+
 def add_eval_subparser(sub) -> None:
     p = sub.add_parser(
         "eval",
@@ -74,10 +80,8 @@ def add_eval_subparser(sub) -> None:
     s.add_argument("--repo", default=None, help="Repository (default: the working directory's git top level)")
     s.add_argument("--require-version", default=None, metavar="N",
                    help="Not run (eval-command-too-old) when this eval command's version is below N")
-    s.add_argument("--merge-model", action="store_true",
-                   help="With the mapping's build_session_runs set, run on the merge model, not the push model")
-    s.add_argument("--full-bar", action="store_true",
-                   help="With the mapping's build_session_runs set, run the case's own runs and pass_at")
+    for option, help_text in REQUEST_OPTIONS.items():
+        s.add_argument(option, action="store_true", help=help_text)
     s.set_defaults(func=cmd_start)
 
     w = group.add_parser("wait", help="Wait for a request and print its verdicts.",
@@ -169,7 +173,7 @@ def _leave_sandbox(args: argparse.Namespace) -> int:
     if args.require_version is not None:
         words += ["--require-version", str(int(args.require_version))]
     words += ["--plugin", args.plugin]
-    words += [flag for flag, given in (("--merge-model", args.merge_model), ("--full-bar", args.full_bar)) if given]
+    words += [flag for flag in REQUEST_OPTIONS if getattr(args, flag.removeprefix("--").replace("-", "_"))]
     for case in args.cases:
         words += ["--case", case]
     if args.repo is not None:
