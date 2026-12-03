@@ -216,7 +216,7 @@ def test_missing_root_exits_two_with_a_clean_message(tmp_path):
     assert str(tmp_path) not in r.stderr
 
 
-def test_a_run_with_no_nonzero_call_is_the_only_run_reports_empty_types(tmp_path):
+def test_a_lone_run_without_a_nonzero_usage_call_leaves_no_agent_types(tmp_path):
     _write_run(tmp_path, "nocall", "builder", [_user(), _asst("u-1", _usage())])
     out = _json(_run(tmp_path, "--json"))
     assert out["types"] == {}
@@ -300,12 +300,10 @@ def test_no_rows_between_turns_reports_whole_growth_as_residual(tmp_path):
 
 def test_residual_may_be_negative_and_is_printed_as_is(tmp_path):
     _turn_run(tmp_path, "a", rows_between=[_attachment("agent_listing_delta", 8000)], t2=_usage(read=10_500))
-    t = _type(tmp_path)
-    assert t["growth_parts"]["tokens"][RESIDUAL]["median"] == 500 - 2000 - t["growth_parts"]["tokens"].get(
-        "turn_1_output", {"median": 0}
-    )["median"]
+    assert _type(tmp_path)["growth_parts"]["tokens"][RESIDUAL]["median"] == -1562
     stdout = _run(tmp_path).stdout
-    assert "-" in next(line for line in stdout.splitlines() if "growth parts" in line and RESIDUAL in line)
+    growth_line = next(line for line in stdout.splitlines() if "growth parts" in line)
+    assert f"{RESIDUAL}=-1562" in growth_line
 
 
 def test_shrunk_run_is_counted_and_left_out_of_growth_medians(tmp_path):
