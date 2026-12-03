@@ -149,14 +149,20 @@ to until step 1 succeeds, so run no `docket attach`. Tell the operator the cause
 - The line says `workspace new runs only inside a camp workspace`: this session is outside any camp workspace and has no
   gateway. Create nothing and attach nothing. Give the operator `! camp new <slug> --group <group>` (with the checked slug and
   group) to run themselves, then `docket attach -- <REF> <group>/<slug>` once the workspace exists.
-- `group_outside_account`: the group is not one of this session's account. Ask which of the account's groups to use.
-- `group_unknown`: the group is not a camp group on this host, so nothing was created. Relay Outpost's message and ask which
-  existing camp group to use.
+- `outside_reach`: the group is not one of this session's own account's groups; an unknown group and another account's group
+  get this same answer, so do not guess which it was. Nothing was created. Ask which of the account's groups to use.
+- `account_unknown`: Outpost cannot tell which account the group belongs to, so nothing was created. Relay Outpost's message:
+  the session starts again to register, or the operator runs `! camp new <slug> --group <group>` themselves.
+- `workspace_exists`: a workspace with that slug is already in the group and Outpost did not create it for this account, so
+  it answers no path. Nothing was created; ask for a different slug.
+- `timeline_unwritable`: Outpost could not record the creation, so it created nothing; this is a problem on Outpost's side.
+  The operator can ask again, or run `! camp new <slug> --group <group>` themselves.
 - `account_has_no_hub`: this host has no Ranger hub for the account, so Outpost cannot confine setup and did not create the
   workspace. Relay Outpost's message, which tells the operator to run `! camp new <slug> --group <group>` themselves, then
   `docket attach -- <REF> <group>/<slug>` once the workspace exists.
 - `invalid_request`: Outpost rejected the slug or group; relay its message and ask for a different one.
-- `workspace_cap_reached`: this account has made as many workspaces through the gateway as it may. The operator removes one
+- `workspace_cap_reached`: this account has made as many workspaces through the gateway as it may (the answer names the limit and
+  the count). The operator removes one
   with `camp` before another is made, or runs `! camp new <slug> --group <group>` themselves.
 - The line says Outpost is too old to create workspaces: the operator updates Outpost, or runs
   `! camp new <slug> --group <group>` themselves.
