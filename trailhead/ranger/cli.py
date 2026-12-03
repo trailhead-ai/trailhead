@@ -42,6 +42,7 @@ from trailhead.ranger.holds import HOLD_CODES, HoldCheckError, check_pull_reques
 from trailhead.ranger.merge import MERGE_REFUSED, MergeConfigError, MergeResult, group_release, merge_pull_request
 from trailhead.ranger.outpost_client import OutpostRefusal
 from trailhead.vcs import runner as rp
+from trailhead.vcs.untrusted import wrap_untrusted
 from trailhead.vcs.github import ForgeReadError, merge_identity_refusal, validate_commit_sha
 
 
@@ -163,6 +164,10 @@ class _Merger:
     def scrub(self, text: str) -> str:
         return text.replace(self.secret, "***") if self.secret else text
 
+    def forge_error(self, exc: Exception) -> HoldCheckError:
+        """The error to print for a failed read or merge: the forge's text scrubbed of the token and fenced as untrusted."""
+        return HoldCheckError(wrap_untrusted(self.scrub(str(exc)), source="forge-error"))
+
 
 @contextmanager
 def _merger(account: str, env: dict[str, str], runner):
@@ -194,7 +199,7 @@ def _merge_check(args: argparse.Namespace, env: dict[str, str], runner, plan_rea
                 args.repo, args.pr, plan=plan, identity=merger.identity, bot_login=merger.bot_login, runner=merger.runner
             )
         except (ForgeReadError, HoldCheckError) as exc:
-            raise HoldCheckError(merger.scrub(str(exc))) from None
+            raise merger.forge_error(exc) from None
     print(json.dumps(result.as_json()))
     return 0
 
@@ -228,7 +233,7 @@ def _merge(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -
             print(json.dumps(MergeResult(False, codes=[MERGE_REFUSED], reason=str(exc)).as_json()))
             return 1
         except (ForgeReadError, HoldCheckError) as exc:
-            raise HoldCheckError(merger.scrub(str(exc))) from None
+            raise merger.forge_error(exc) from None
     print(merger.scrub(json.dumps(result.as_json())))
     return 0 if result.merged else 3
 
