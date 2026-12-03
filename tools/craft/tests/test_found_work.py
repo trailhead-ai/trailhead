@@ -111,9 +111,9 @@ def drop_results(lore):
         path.write_text("".join(kept), encoding="utf-8")
 
 
-def capture(lore, kind, body):
+def capture(lore, kind, body, phase="Build"):
     """Log a candidate as an earlier run would have, without counting as a call."""
-    _setup(lore, ["session", "candidate", "--kind", kind, "--phase", "Build"], body)
+    _setup(lore, ["session", "candidate", "--kind", kind, "--phase", phase], body)
 
 
 def update_calls(lore):
@@ -803,18 +803,21 @@ def test_a_missing_session_record_reads_as_an_empty_log(capsys, tmp_path):
 
 def seed(
     lore, decision_name, parent, title, record,
-    why="because", where="src/a.py", result=None, result_record=None, code="none",
+    why="because", where="src/a.py", result=None, result_record=None, code="none", assumption=None, phase="Build",
 ):
+    suffix = f" | assumption: {assumption}" if assumption else ""
     capture(
         lore, "found-work",
         f"found-work: {decision_name} | parent: {parent} | record: {record}"
-        f" | finding: {title} | where: {where} | why: {why}",
+        f" | finding: {title} | where: {where} | why: {why}{suffix}",
+        phase,
     )
     if result:
         capture(
             lore, "found-work-result",
             f"found-work-result: {result} | parent: {parent} | finding: {title}"
             f" | record: {result_record or record} | reason-code: {code}",
+            phase,
         )
 
 
@@ -5220,27 +5223,101 @@ def test_a_non_string_assumption_is_refused_and_nothing_is_captured(capsys, tmp_
     assert entries(lore) == []
 
 
-def test_report_over_decision_lines_with_and_without_an_assumption_prints_one_sentence_each(capsys, tmp_path):
+def operator_block(out):
+    lines = out.splitlines()
+    if fw.NEEDS_OPERATOR_HEADING not in lines:
+        return None, lines
+    at = lines.index(fw.NEEDS_OPERATOR_HEADING)
+    end = lines.index("", at) if "" in lines[at:] else len(lines)
+    return lines[at + 1 : end], lines[end + 1 :]
+
+
+@pytest.mark.parametrize("session", ["build", "slice", "plan"])
+@pytest.mark.parametrize("assumed_first", [True, False])
+def test_report_puts_an_assumed_call_in_the_operator_block_before_the_routine_sentences(
+    capsys, tmp_path, session, assumed_first
+):
+    lore = session_lore(tmp_path)
+    plain = ("folded", "Plain", "task/A", "in scope", None)
+    assumed = ("dropped", "Assumed", "task/A", "not worth it", ASSUMPTION)
+    for name, title, record, why, assumption in (assumed, plain) if assumed_first else (plain, assumed):
+        seed(lore, name, "task/A", title, record, why=why, result="written", assumption=assumption,
+             phase=PHASE_OF[session])
+    code, out, _ = run_report("task/A", lore, capsys, "--session", session)
+    assert code == 0
+    block, routine = operator_block(out)
+    (line,) = block
+    assert "Assumed" in line and ASSUMPTION in line and "Plain" not in line
+    assert len(routine) == 2
+
+
+def test_report_over_a_log_with_no_assumption_prints_only_the_routine_sentences(capsys, tmp_path):
     lore = session_lore(tmp_path)
     seed(lore, "folded", "task/A", "Plain", "task/A", why="in scope", result="written")
-    seed(lore, "deferred", "task/A", "Assumed", "spec/s#F1", why="too big", result="written")
-    lore.calls.clear()
-    capture(
-        lore, "found-work",
-        "found-work: separate | parent: task/A | record: task/A | finding: Also assumed | where: src/a.py"
-        f" | why: elsewhere | assumption: {ASSUMPTION}",
-    )
-    capture(
-        lore, "found-work-result",
-        "found-work-result: written | parent: task/A | finding: Also assumed | record: task/new | reason-code: none",
-    )
-    code, out, _ = run_report("task/A", lore, capsys)
-    assert code == 0
+    seed(lore, "deferred", "task/A", "Deferred", "spec/s#F1", why="too big", result="written")
+    _, out, _ = run_report("task/A", lore, capsys)
     assert out.splitlines() == [
         "Folded into this build: Plain, because in scope.",
-        "Deferred to spec/s#F1: Assumed, because too big.",
-        "Made a separate task task/new: Also assumed, because elsewhere.",
+        "Deferred to spec/s#F1: Deferred, because too big.",
     ]
+
+
+@pytest.mark.parametrize("kind", ["entry-folded", "entry-reopened", "entry-dropped"])
+def test_report_names_the_entry_of_an_assumed_transition_in_the_operator_block(capsys, tmp_path, kind):
+    lore = session_lore(tmp_path)
+    seed(lore, kind, "task/p", "Entry title", "spec/s#F7", result="written", assumption=ASSUMPTION, phase="Slice")
+    seed(lore, "entry-done", "task/p", "Other entry", "spec/s#F8", result="written", phase="Slice")
+    _, out, _ = run_report("task/p", lore, capsys, "--session", "slice")
+    (line,), routine = operator_block(out)
+    assert "spec/s#F7" in line and ASSUMPTION in line and "F8" not in line
+    assert len(routine) == 2
+
+
+def test_report_shows_the_fixed_sentence_for_a_security_finding_and_none_of_its_assumption(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    doc = decision(assumption=f"SQLI-DETAIL {SECRET}", finding={"security": True, "where": ["src/x.py:12"]})
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 0, err
+    _, out, _ = run_report("task/X", lore, capsys)
+    (line,), _ = operator_block(out)
+    assert fw.SECURITY_ASSUMPTION in line
+    assert "SQLI-DETAIL" not in out and SECRET not in out
+
+
+@pytest.mark.parametrize("result,code,lead", [
+    ("failed", "write-failed", "Not written:"),
+    (None, "none", "Result not logged:"),
+])
+def test_report_lists_an_assumed_call_that_did_not_land_once_on_its_own_operator_line(
+    capsys, tmp_path, result, code, lead
+):
+    lore = session_lore(tmp_path)
+    seed(lore, "deferred", "task/A", "Assumed", "spec/s#F1", result=result, code=code, assumption=ASSUMPTION)
+    _, out, _ = run_report("task/A", lore, capsys)
+    (line,), _ = operator_block(out)
+    assert line.startswith(lead) and "Assumed" in line and ASSUMPTION in line
+
+
+def test_report_lists_a_retried_assumed_call_once_with_its_latest_assumption(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    seed(lore, "dropped", "task/A", "Retried", "task/A", result="written", assumption="the first guess")
+    seed(lore, "dropped", "task/A", "Retried", "task/A", result="written", assumption=ASSUMPTION)
+    _, out, _ = run_report("task/A", lore, capsys)
+    (line,), routine = operator_block(out)
+    assert ASSUMPTION in line and "first guess" not in line
+    assert len(routine) == 1
+
+
+def test_report_neutralizes_and_caps_an_assumption_in_the_operator_block(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    zero_width, bidi = chr(0x200B), chr(0x202E)
+    long_text = "word " * 400
+    seed(lore, "dropped", "task/A", "Zero", "task/A", result="written", assumption=f"a{zero_width}b{bidi}c")
+    seed(lore, "dropped", "task/A", "Long", "task/A", result="written", assumption=long_text)
+    _, out, _ = run_report("task/A", lore, capsys)
+    zero, long = operator_block(out)[0]
+    assert zero_width not in out and bidi not in out and "a b c" in zero
+    assert long_text.strip() not in long and len(long) < fw.ASSUMPTION_REPORT_CAP + 300
 
 
 def test_an_entry_transition_with_an_assumption_logs_it_on_each_decision_line(capsys, tmp_path):

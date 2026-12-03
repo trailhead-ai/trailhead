@@ -209,7 +209,10 @@ lines. Output: first, under `NEEDS_OPERATOR_HEADING`, each `failed` result not l
 written (what happened, what to do; flush files it as a task) and each brainstorm task with its
 `/craft:brainstorm task/<id>` command, each unchecked item and each deferred, separate or brainstorm item carrying a
 held drop
-verdict; then the checker's drops and merges under `CHECKER_DROPS_HEADING` (one a later write of the same finding
+verdict, and each reported call that carries an assumption (its title and kind, or entry id, the assumption as the log
+holds it, neutralized and capped at `ASSUMPTION_REPORT_CAP`, and that the operator may want to reverse the call if the
+assumption is wrong; a failed or unlogged call shows it on its own line instead of a second one, and a log with no
+assumption prints as it always did); then the checker's drops and merges under `CHECKER_DROPS_HEADING` (one a later write of the same finding
 supersedes is left out); then each decision as a plain sentence, the checker's verdict said in words. A line before
 all of
 these warns when more than half of the items sent to the checker came back unchecked;
@@ -448,6 +451,7 @@ TRANSITIONS = {
 }
 ENTRY_KINDS = tuple(TRANSITIONS.values())
 NEEDS_OPERATOR_HEADING = "Needs the operator:"
+ASSUMPTION_REPORT_CAP = 200
 CHECKER_DROPS_HEADING = "Checker drops and merges:"
 DEFER_AFTER_ALL_POINTER = (
     "To defer one of these after all, tell the build to defer it: it is written with `kept by operator`."
@@ -1447,6 +1451,19 @@ def _checker_drop_sentence(e: Logged) -> str | None:
     return f"{verb}: {e.title}, because {_neutralize(m['reason'])} (checker {m['run']})."
 
 
+def _assumption_text(e: Logged) -> str:
+    text = _neutralize(e.assumption)
+    return text if len(text) <= ASSUMPTION_REPORT_CAP else text[: ASSUMPTION_REPORT_CAP - 1].rstrip() + "…"
+
+
+_REVERSE_IF_WRONG = "if that assumption is wrong, you may want to reverse this call."
+
+
+def _assumption_line(e: Logged, text: str) -> str:
+    label = f"{e.record}: {e.title} ({e.kind})" if e.kind in ENTRY_KINDS else f"{e.title} ({e.kind})"
+    return f"Assumed: {label} was decided assuming \"{text}\"; {_REVERSE_IF_WRONG}"
+
+
 def report(parent: str | None, runner, session_id: str | None, session: str = "build") -> str:
     phase = PHASE_OF[session]
     entries = [
@@ -1484,6 +1501,10 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
     unchecked = sum(1 for e in entries if e.kind != CHECKER_DROPPED and _UNCHECKED_RE.match(e.why))
     entries = [e for e in entries if e.kind != CHECKER_DROPPED]
     for e in entries:
+        assumption = _assumption_text(e)
+        landed = e.result_status == "written" or (e.result_status is None and e.kind in ("folded", "dropped"))
+        if assumption and landed:
+            operator.append(_assumption_line(e, assumption))
         if e.result_status == "failed":
             guide = _FAILURE_GUIDE.get(e.result_code, _FAILURE_DEFAULT)
             if e.kind in ENTRY_KINDS:
@@ -1491,10 +1512,14 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
                 what, todo = _ENTRY_FAILURE_REFUSED if refused else _ENTRY_FAILURE_MAYBE_LANDED
             else:
                 what, todo = guide
-            operator.append(f"Not written: {e.title} ({e.kind}): {what} {todo}")
+            operator.append(
+                f"Not written: {e.title} ({e.kind}): {what} {todo}"
+                + (f" It was decided assuming \"{assumption}\"; {_REVERSE_IF_WRONG}" if assumption else "")
+            )
         elif e.result_status is None and e.kind not in ("folded", "dropped"):
             operator.append(
                 f"Result not logged: {e.title} ({e.kind}). Check whether the write landed before relying on it."
+                + (f" It was decided assuming \"{assumption}\"; {_REVERSE_IF_WRONG}" if assumption else "")
             )
         else:
             if e.kind == "brainstorm" and e.result_record and _TASK_RECORD_RE.fullmatch(e.result_record):
