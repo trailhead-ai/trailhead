@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import shutil
 import sys
 
@@ -14,8 +16,11 @@ from trailhead.ranger.forge_identity import (
     PURPOSE_MERGE,
     PURPOSES,
     ForgeIdentity,
+    ForgeIdentityAbsent,
     ForgeIdentityError,
     identity_runner,
+    read_forge_identity,
+    read_merge_identity,
     write_forge_identity,
 )
 from trailhead.ranger.config import (
@@ -29,6 +34,7 @@ from trailhead.ranger.config import (
     write_hub_config,
 )
 from trailhead.ranger import outpost_client
+from trailhead.ranger.holds import HoldCheckError, check_pull_request, read_plan
 from trailhead.ranger.outpost_client import OutpostRefusal
 from trailhead.vcs import runner as rp
 from trailhead.vcs.github import ForgeReadError, merge_identity_refusal
@@ -66,7 +72,26 @@ def _build_parser() -> argparse.ArgumentParser:
         "--repo", action="append", default=[], metavar="PATH",
         help="A driven repository checkout the merge identity is probed against; repeatable (merge purpose only).",
     )
+    check = sub.add_parser("merge-check", help="Report the hold conditions on a pull request, as the merge identity.")
+    check.add_argument("--account", required=True, help="Account short name.")
+    check.add_argument("--task", required=True, help="The slice parent task whose child tasks' Files define the plan.")
+    check.add_argument("--repo", required=True, type=_repo, help="The forge repository, owner/name.")
+    check.add_argument("--pr", required=True, type=_pull_number, help="The pull request number.")
+    check.add_argument("--vault", help="The vault holding the task (default: lore's own search).")
+    check.add_argument("--json", action="store_true", required=True, help="Print the check as JSON.")
     return parser
+
+
+def _repo(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value):
+        raise argparse.ArgumentTypeError(f"{value!r} is not an owner/name repository")
+    return value
+
+
+def _pull_number(value: str) -> int:
+    if not value.isdecimal() or int(value) < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a pull request number")
+    return int(value)
 
 
 def _probe_merge_identity(args: argparse.Namespace, token: str, env: dict[str, str], runner) -> None:
@@ -103,6 +128,25 @@ def _forge_identity_set(args: argparse.Namespace, env: dict[str, str], stdin, ru
         args.account, args.login, token, env=env, purpose=args.purpose, operator_login=args.operator_login
     )
     print(f"stored the {args.purpose} forge identity {args.login!r} for account {args.account!r}")
+    return 0
+
+
+def _merge_check(args: argparse.Namespace, env: dict[str, str], runner, plan_reader) -> int:
+    validate_account(args.account)
+    identity = read_merge_identity(args.account, env=env)
+    try:
+        bot_login = read_forge_identity(args.account, env=env).login
+    except ForgeIdentityAbsent:
+        bot_login = None
+    plan = plan_reader(args.task, args.vault, env)
+    try:
+        with identity_runner(identity, env=env, runner=runner) as run_as_merger:
+            result = check_pull_request(
+                args.repo, args.pr, plan=plan, identity=identity, bot_login=bot_login, runner=run_as_merger
+            )
+    except (ForgeReadError, HoldCheckError) as exc:
+        raise HoldCheckError(str(exc).replace(identity.token, "***")) from None
+    print(json.dumps(result.as_json()))
     return 0
 
 
@@ -177,6 +221,7 @@ def main(
     exec_fn=_exec,
     stdin=None,
     runner: rp.Runner | None = None,
+    plan_reader=read_plan,
 ) -> int:
     try:
         args = _build_parser().parse_args(argv)
@@ -190,9 +235,11 @@ def main(
             return _forge_identity_set(
                 args, environ, stdin if stdin is not None else sys.stdin, runner
             )
+        if args.command == "merge-check":
+            return _merge_check(args, environ, runner, plan_reader)
         if args.command == "start":
             return _start(args, environ, port=port, request_timeout=request_timeout, exec_fn=exec_fn)
-    except (OutpostRefusal, ForgeIdentityError, HubConfigError, LaunchProfileError, PathResolutionError) as exc:
+    except (OutpostRefusal, HoldCheckError, ForgeIdentityError, HubConfigError, LaunchProfileError, PathResolutionError) as exc:
         print(f"ranger: {exc}", file=sys.stderr)
         return 1
     return 2

@@ -2184,6 +2184,140 @@ def _forge_repo(repo_path: str, runner: rp.Runner) -> str:
     return owner_repo
 
 
+_PR_PAGE_SIZE = 100
+_REPO_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_REVIEW_THREADS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name)"
+    "{pullRequest(number:$number){reviewThreads(first:100,after:$cursor){totalCount nodes{isResolved "
+    "resolvedBy{login} comments(last:1){nodes{author{login} url}}} pageInfo{hasNextPage endCursor}}}}}"
+)
+
+
+def _checked_pull_request(repo: str, pr: int) -> str:
+    if not _REPO_NAME.fullmatch(repo) or not isinstance(pr, int) or isinstance(pr, bool) or pr < 1:
+        raise InvalidInputError("a pull request is named by an owner/name repository and a positive number")
+    return f"repos/{repo}"
+
+
+def _gh_api_counted(path: str, key: str, runner: rp.Runner) -> list[dict]:
+    """Every item of a `{total_count, <key>: [...]}` read; fewer items than the total is a failed read."""
+    sep = "&" if "?" in path else "?"
+    items: list[dict] = []
+    page = 1
+    while True:
+        body = _gh_api(f"{path}{sep}per_page={_PR_PAGE_SIZE}&page={page}", None, runner)
+        if not isinstance(body, dict) or not isinstance(body.get(key), list) or not isinstance(body.get("total_count"), int):
+            raise ForgeReadError("gh-failed", f"gh api {path} did not answer a counted list of {key}")
+        batch = body[key]
+        items.extend(i for i in batch if isinstance(i, dict))
+        if len(batch) < _PR_PAGE_SIZE:
+            break
+        page += 1
+    if len(items) != body["total_count"]:
+        raise ForgeReadError("gh-failed", f"gh api {path} returned {len(items)} of {body['total_count']} {key}")
+    return items
+
+
+def pull_request_head_and_files(repo: str, pr: int, runner: rp.Runner) -> tuple[str, list[str]]:
+    """The head commit and every path the pull request changes, a rename's old path included.
+
+    The file list is cross-checked against the count the forge reports, so a list the forge cut short
+    (it stops at 3000 files) is a failed read.
+    """
+    base = _checked_pull_request(repo, pr)
+    view = _gh_api(f"{base}/pulls/{pr}", None, runner)
+    try:
+        head = validate_commit_sha(view["head"]["sha"])
+        expected = view["changed_files"]
+    except (KeyError, TypeError, InvalidInputError) as exc:
+        raise ForgeReadError("gh-failed", f"{base}/pulls/{pr} did not name a head commit and a file count") from exc
+    files = _gh_api_list(f"{base}/pulls/{pr}/files", None, runner)
+    if len(files) != expected:
+        raise ForgeReadError("gh-failed", f"{base}/pulls/{pr}/files returned {len(files)} of {expected} files")
+    paths: list[str] = []
+    for entry in files:
+        for field_name in ("filename", "previous_filename"):
+            value = entry.get(field_name)
+            if isinstance(value, str) and value and value not in paths:
+                paths.append(value)
+    return head, paths
+
+
+def pull_request_texts(repo: str, pr: int, runner: rp.Runner) -> dict[str, list[dict]]:
+    """The pull request's conversation comments, reviews and inline review comments, every page of each."""
+    base = _checked_pull_request(repo, pr)
+    return {
+        "comments": _gh_api_list(f"{base}/issues/{pr}/comments", None, runner),
+        "reviews": _gh_api_list(f"{base}/pulls/{pr}/reviews", None, runner),
+        "review_comments": _gh_api_list(f"{base}/pulls/{pr}/comments", None, runner),
+    }
+
+
+def pull_request_review_threads(repo: str, pr: int, runner: rp.Runner) -> list[dict]:
+    """Every review thread as `{resolved, resolved_by, last_author, url}`; a null resolver or no comment is None."""
+    _checked_pull_request(repo, pr)
+    owner, name = repo.split("/")
+    threads: list[dict] = []
+    cursor: str | None = None
+    while True:
+        argv = [
+            "gh", "api", "graphql", "-f", f"query={_REVIEW_THREADS_QUERY}", "-f", f"owner={owner}",
+            "-f", f"name={name}", "-F", f"number={pr}",
+        ]
+        if cursor is not None:
+            argv += ["-f", f"cursor={cursor}"]
+        try:
+            r = rp.run(argv, runner=runner)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ForgeReadError("gh-failed", f"gh could not run the review thread read: {exc}") from exc
+        if r.returncode != 0:
+            detail = (r.stderr or "").strip().splitlines()
+            raise ForgeReadError("gh-failed", f"the review thread read failed: {detail[0] if detail else 'no output'}")
+        try:
+            body = json.loads(r.stdout)
+            connection = body["data"]["repository"]["pullRequest"]["reviewThreads"]
+            nodes, info, total = connection["nodes"], connection["pageInfo"], connection["totalCount"]
+            for node in nodes:
+                last = (node["comments"]["nodes"] or [None])[-1]
+                threads.append({
+                    "resolved": bool(node["isResolved"]),
+                    "resolved_by": (node["resolvedBy"] or {}).get("login"),
+                    "last_author": ((last or {}).get("author") or {}).get("login"),
+                    "url": (last or {}).get("url"),
+                })
+            more, cursor = bool(info["hasNextPage"]), info["endCursor"]
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+            raise ForgeReadError("gh-failed", "the review thread read answered something unreadable") from exc
+        if not more:
+            break
+        if not isinstance(cursor, str) or not cursor:
+            raise ForgeReadError("gh-failed", "the review thread read has another page but no cursor to reach it")
+    if len(threads) != total:
+        raise ForgeReadError("gh-failed", f"the review thread read returned {len(threads)} of {total} threads")
+    return threads
+
+
+def head_check_runs(repo: str, sha: str, runner: rp.Runner) -> list[dict]:
+    """Every check run on *sha*, superseded ones included (`filter=all`)."""
+    base = _checked_pull_request(repo, 1)
+    return _gh_api_counted(f"{base}/commits/{validate_commit_sha(sha)}/check-runs?filter=all", "check_runs", runner)
+
+
+def head_workflow_runs(repo: str, sha: str, runner: rp.Runner) -> list[dict]:
+    """Every Actions workflow run on *sha*, each at its latest attempt."""
+    base = _checked_pull_request(repo, 1)
+    return _gh_api_counted(f"{base}/actions/runs?head_sha={validate_commit_sha(sha)}", "workflow_runs", runner)
+
+
+def workflow_run_attempt(repo: str, run_id: int, attempt: int, runner: rp.Runner) -> dict:
+    """One attempt of a workflow run; an attempt the forge does not answer is a failed read."""
+    base = _checked_pull_request(repo, 1)
+    result = _gh_api(f"{base}/actions/runs/{int(run_id)}/attempts/{int(attempt)}", None, runner)
+    if not isinstance(result, dict):
+        raise ForgeReadError("gh-failed", f"attempt {attempt} of run {run_id} did not answer a run")
+    return result
+
+
 _CI_CONFIG_PROBES = (".github/workflows/x.yml", ".github/x")
 
 
