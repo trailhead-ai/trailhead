@@ -53,7 +53,7 @@ def test_every_request_option_is_one_the_start_parser_accepts():
 
 
 @pytest.mark.parametrize("document", REQUEST_OPTION_DOCUMENTS)
-def test_document_names_every_request_option(document):  # inert-gate: allow code-vs-document wiring check, expected set derived from the eval command constant
+def test_document_names_every_request_option(document):  # inert-gate: allow code-vs-document wiring check
     """Code-against-document consistency check (wiring): the option set is read from the eval command's own
     constant and the document must name each in backticks. It does not check that the prose explains when to
     use an option."""
