@@ -1343,6 +1343,13 @@
         "agents/security-auditor.md",
         "agents/executor.md"
       ]
+    },
+    "build-agents-start-with-only-their-job-context": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ]
     }
   }
 }
