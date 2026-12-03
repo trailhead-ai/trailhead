@@ -93,6 +93,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NoReturn
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -371,7 +372,6 @@ def list_command(args, runner) -> list[dict]:
 
 
 _RUN_RE = re.compile(r"chk-[0-9a-f]{8}")
-_REVISION_RE = re.compile(r"[0-9a-f]{64}")
 _UNSAFE_MERGE_RE = re.compile(r"record: \S+#(F[1-9][0-9]*) \| check: unchecked bad-merge-target \(([a-z ]+)\)")
 _REASON_CODE_RE = re.compile(r"reason-code: ([a-z0-9-]+)\s*$", re.MULTILINE)
 _RESULT_NAME_RE = re.compile(r"result-([0-9]+)\.json")
@@ -395,7 +395,7 @@ _LEFT_UNCHECKED_STEPS = {
 _LEFT_UNCHECKED_DEFAULT = "nothing was confirmed written: read the spec back, then run the sweep again on it"
 
 
-def _refuse(message: str, code: str = "malformed-input"):
+def _refuse(message: str, code: str = "malformed-input") -> NoReturn:
     raise found_work.Refusal(message, code)
 
 
@@ -432,7 +432,7 @@ def _read_inputs(args) -> tuple[int, list[dict], str]:
     if not isinstance(read, dict) or read.get("spec") != args.spec:
         _refuse("read.json does not name the spec being applied")
     revision = read.get("revision")
-    if not (isinstance(revision, str) and _REVISION_RE.fullmatch(revision)):
+    if not (isinstance(revision, str) and found_work._REVISION_RE.fullmatch(revision)):
         _refuse("read.json must carry the 64-character revision check-files read")
     return int(directory.name), rows, revision
 
