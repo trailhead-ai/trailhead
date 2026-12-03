@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""preamble-report — how much context each kind of subagent opens with.
+
+Walks --root (default: the Claude Code projects directory) for
+`subagents/agent-*.jsonl` transcripts, pairs each with its sibling
+`agent-*.meta.json` `agentType`, and reports per agent type: run count and the
+median / p25 / p75 opening context. Opening context is input + cache-creation +
+cache-read tokens of a run's first nonzero-usage API call.
+
+This is repository dev tooling that reads Claude Code's own on-disk transcript
+format; it is not composed into any install. It prints counts and token figures
+only: never message text, descriptions, paths, session ids or exception text.
+
+Reading rules:
+- Files are streamed line by line; the walk does not follow symlinks and skips
+  non-regular files.
+- One API call is written as several assistant rows sharing one `message.id`;
+  rows are deduplicated by that id. Rows whose usage is all zero (calls made
+  inside a REPL script) are skipped.
+- A run is classed by its first row's timestamp (--since / --until, ISO dates,
+  both inclusive). A resumed subagent appends to one file, so a run is the whole file.
+- An unreadable file, a malformed line, a run with no meta, a timestamp outside
+  the window's reach (no timestamp while a window is set) or a run with no
+  nonzero call is counted as skipped by reason; the counts print on the first
+  line of the report.
+- An agent type is printed only when it matches ^[a-z0-9_:.-]{1,64}$, otherwise
+  it is counted under `other`.
+
+`parse_run` yields one record per run (agent type, start timestamp, the ordered
+deduplicated nonzero-usage calls with their usage, the ordered non-assistant rows
+with the number of calls before each, and the assistant text blocks) so further
+measurements can be added without re-walking files. `--json` prints
+{"skipped": {reason: n}, "types": {type: {"runs": n, "opening": {...},
+"calls": {"median": n}}}}, calls being deduplicated nonzero-usage API calls per run.
+
+Exits 2 with `preamble-report: <message>` when --root is missing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import stat
+import statistics
+import sys
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+_TYPE_RE = re.compile(r"^[a-z0-9_:.-]{1,64}$")
+_USAGE_KEYS = (
+    "input_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "output_tokens",
+)
+_REASONS = ("unreadable-file", "malformed-line", "no-meta", "no-timestamp", "no-usage-call")
+
+
+class ReportError(Exception):
+    pass
+
+
+@dataclass
+class Run:
+    agent_type: str | None
+    start: str | None
+    calls: list[dict] = field(default_factory=list)
+    rows: list[dict] = field(default_factory=list)
+    texts: list[str] = field(default_factory=list)
+    malformed_lines: int = 0
+
+    @property
+    def opening(self) -> int:
+        u = self.calls[0]["usage"]
+        return sum(
+            _num(u.get(k)) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        )
+
+
+def _num(v) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+
+def _agent_type(meta_path: Path) -> str | None:
+    try:
+        with open(meta_path, encoding="utf-8") as f:
+            value = json.load(f).get("agentType")
+    except (OSError, ValueError, AttributeError, UnicodeDecodeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
+def parse_run(path: Path) -> Run:
+    """Stream one transcript into a Run. Raises OSError when it cannot be read."""
+    name = path.name[: -len(".jsonl")]
+    run = Run(agent_type=_agent_type(path.with_name(name + ".meta.json")), start=None)
+    seen: set[str] = set()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                run.malformed_lines += 1
+                continue
+            if not isinstance(row, dict):
+                run.malformed_lines += 1
+                continue
+            ts = row.get("timestamp")
+            if run.start is None and isinstance(ts, str):
+                run.start = ts
+            if row.get("type") != "assistant":
+                att = row.get("attachment")
+                run.rows.append(
+                    {
+                        "type": row.get("type"),
+                        "attachment_type": att.get("type") if isinstance(att, dict) else None,
+                        "size": len(line),
+                        "after_calls": len(run.calls),
+                    }
+                )
+                continue
+            msg = row.get("message")
+            if not isinstance(msg, dict):
+                continue
+            content = msg.get("content")
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        text = block.get("text")
+                        if isinstance(text, str):
+                            run.texts.append(text)
+            usage = msg.get("usage")
+            if not isinstance(usage, dict) or not any(_num(usage.get(k)) for k in _USAGE_KEYS):
+                continue
+            mid = msg.get("id")
+            if isinstance(mid, str):
+                if mid in seen:
+                    continue
+                seen.add(mid)
+            run.calls.append({"id": mid, "usage": usage})
+    return run
+
+
+def _transcripts(root: Path):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        if os.path.basename(dirpath) != "subagents":
+            continue
+        for fn in sorted(filenames):
+            if not (fn.startswith("agent-") and fn.endswith(".jsonl")):
+                continue
+            p = Path(dirpath) / fn
+            try:
+                if stat.S_ISREG(os.lstat(p).st_mode):
+                    yield p
+            except OSError:
+                continue
+
+
+def _day(ts: str) -> date | None:
+    try:
+        return date.fromisoformat(ts[:10])
+    except ValueError:
+        return None
+
+
+def _quartiles(values: list[int]) -> dict:
+    s = sorted(values)
+    if len(s) == 1:
+        return {"p25": s[0], "median": s[0], "p75": s[0]}
+    q = statistics.quantiles(s, n=4, method="inclusive")
+    return {"p25": round(q[0]), "median": round(statistics.median(s)), "p75": round(q[2])}
+
+
+def build_report(root: Path, since: date | None, until: date | None) -> dict:
+    skipped = {r: 0 for r in _REASONS}
+    openings: dict[str, list[tuple[int, int]]] = {}
+    for path in _transcripts(root):
+        try:
+            run = parse_run(path)
+        except OSError:
+            skipped["unreadable-file"] += 1
+            continue
+        skipped["malformed-line"] += run.malformed_lines
+        if run.agent_type is None:
+            skipped["no-meta"] += 1
+            continue
+        if since or until:
+            day = _day(run.start) if run.start else None
+            if day is None:
+                skipped["no-timestamp"] += 1
+                continue
+            if (since and day < since) or (until and day > until):
+                continue
+        if not run.calls:
+            skipped["no-usage-call"] += 1
+            continue
+        label = run.agent_type if _TYPE_RE.match(run.agent_type) else "other"
+        openings.setdefault(label, []).append((run.opening, len(run.calls)))
+    types = {
+        t: {
+            "runs": len(v),
+            "opening": _quartiles([o for o, _ in v]),
+            "calls": {"median": round(statistics.median([c for _, c in v]))},
+        }
+        for t, v in sorted(openings.items())
+    }
+    return {"skipped": skipped, "types": types}
+
+
+def format_text(report: dict) -> str:
+    skips = " ".join(f"{k}={v}" for k, v in report["skipped"].items())
+    lines = [f"skipped: {skips}", f"{'type':<24}{'runs':>6}{'median':>10}{'p25':>10}{'p75':>10}"]
+    for t, d in report["types"].items():
+        o = d["opening"]
+        lines.append(f"{t:<24}{d['runs']:>6}{o['median']:>10}{o['p25']:>10}{o['p75']:>10}")
+    return "\n".join(lines)
+
+
+def _iso_date(s: str) -> date:
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected an ISO date (YYYY-MM-DD)") from None
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="preamble-report", description=__doc__.split("\n")[0])
+    ap.add_argument("--root", type=Path, default=Path.home() / ".claude" / "projects")
+    ap.add_argument("--since", type=_iso_date)
+    ap.add_argument("--until", type=_iso_date)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    if not args.root.is_dir():
+        print("preamble-report: transcripts root not found", file=sys.stderr)
+        return 2
+    report = build_report(args.root, args.since, args.until)
+    print(json.dumps(report, indent=2) if args.json else format_text(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
