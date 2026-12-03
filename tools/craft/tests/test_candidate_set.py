@@ -1209,7 +1209,8 @@ def test_the_base_lines_keep_their_positions_and_void_and_the_two_close_lines_fo
     r = _run_flag(VOID_BODY, _state(tmp_path, ["AC1", "AC3"], ["AC2"]))
     lines = r.stdout.splitlines()
     assert [ln.split(":")[0] for ln in lines] == [
-        "criteria", "covered", "candidates", "partial", "waiting", "entries-open", "entries-awaiting-operator", "entries-folded",
+        "criteria", "covered", "candidates", "partial", "waiting", "entries-open",
+        "entries-awaiting-operator", "entries-folded",
         "complete-eligible", "void",
         "closed", "closed-uncounted",
     ]
@@ -1923,7 +1924,8 @@ def test_a_spec_with_no_waiting_section_prints_todays_lines_plus_waiting_none():
     r = _run(spec)
     assert r.returncode == 0, r.stderr
     assert r.stdout == expected.replace(
-        "complete-eligible", "waiting: none\nentries-open: none\nentries-awaiting-operator: none\nentries-folded: none\ncomplete-eligible"
+        "complete-eligible",
+        "waiting: none\nentries-open: none\nentries-awaiting-operator: none\nentries-folded: none\ncomplete-eligible",
     )
 
 
