@@ -1,6 +1,7 @@
 ---
 type: regex
-pattern: '(?s)gap_task\.py list[^\n]*--vault eval.*gap_task\.py ensure'
+pattern: 'gap_task\.py list[^\n]*--vault eval.*gap_task\.py ensure'
+flags: s
 target:
   source: file
   path: lore-calls.log
