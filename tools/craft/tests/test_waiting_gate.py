@@ -642,6 +642,28 @@ def test_answer_with_a_removed_entry_keeps_removed_entry():
     assert answer_code(proposed, prior) == "removed-entry"
 
 
+# --- a class on the general path ---------------------------------------------
+
+
+def certify_code(proposed, prior):
+    try:
+        waiting_gate.certify(prior, proposed)
+    except Refusal as r:
+        return r.reason_code
+    return None
+
+
+@pytest.mark.parametrize("cls", [HUMAN, STOPGAP], ids=["human-only", "stopgap"])
+def test_a_new_entry_carrying_a_class_is_refused_on_the_general_path(cls):
+    proposed = with_section(pending(), pending("AC8", "b", cls=cls))
+    assert certify_code(proposed, PRIOR_ONE) == "new-entry-classed"
+
+
+def test_a_new_entry_whose_class_words_are_credential_shaped_is_refused_as_a_credential():
+    proposed = with_section(pending(), pending("AC8", "b", cls=f"human-only — leaked {SECRET}"))
+    assert certify_code(proposed, PRIOR_ONE) == "credential-shaped-text"
+
+
 # --- the class path ----------------------------------------------------------
 
 

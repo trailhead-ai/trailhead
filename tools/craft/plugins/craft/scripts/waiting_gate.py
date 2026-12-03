@@ -33,6 +33,7 @@ grow through it. It refuses a proposed body that:
     one waiting pending check, `passed` or `failed`, dated the `today` passed in,
     with words for `failed`; a new entry or a body with no answer is refused)
     - adds an entry whose history is not exactly one `waiting` line
+    - adds an entry carrying a `class` (the class path writes classes, on existing entries)
     - carries a `## Waiting` line longer than `MAX_LINE_CHARS`
     - adds an entry whose text is credential-shaped
     - carries a control or format character on any `## Waiting` line that is not
@@ -57,7 +58,7 @@ Exit codes:
     1  violation — `reason:` names the entry key, the field and the fix, and
        never repeats credential or control-character text. Stable
        `reason-code:` tokens: removed-entry, history-rewritten,
-       status-transition, entry-changed, new-entry-not-waiting, field-too-long,
+       status-transition, entry-changed, new-entry-not-waiting, new-entry-classed, field-too-long,
        credential-shaped-text, control-characters, masked-content, future-date,
        change-outside-waiting, section-not-at-end, the answer-path codes
        (`ANSWER_REASON_CODES`), plus the parser's own codes
@@ -117,6 +118,7 @@ ENTRY_NOT_WAITING = "entry-not-waiting"
 ANSWER_STATUS_INVALID = "answer-status-invalid"
 ANSWER_NOT_DATED_TODAY = "answer-not-dated-today"
 ANSWER_WORDS_REQUIRED = "answer-words-required"
+NEW_ENTRY_CLASSED = "new-entry-classed"
 CLASS_MISSING = "class-missing"
 CLASS_ADDS_ENTRY = "class-adds-entry"
 MORE_THAN_ONE_CLASS = "more-than-one-class"
@@ -184,6 +186,7 @@ def _entry_texts(entry: waiting.WaitingEntry) -> list[tuple[str, str]]:
         ("how", entry.how),
         ("waits on", entry.waits_on),
     ]
+    texts += [("class", entry.class_detail)]
     texts += [("history words", words) for _, _, words in entry.history]
     return [(name, text) for name, text in texts if text is not None]
 
@@ -204,6 +207,13 @@ def _check_new(entry: waiting.WaitingEntry, today: date) -> None:
                 "credential-shaped-text",
                 1,
             )
+    if entry.class_word is not None:
+        raise Refusal(
+            f"new entry {label} carries a class — only the class path writes one; remove the "
+            "class line",
+            NEW_ENTRY_CLASSED,
+            1,
+        )
     when = entry.history[0][0]
     if date.fromisoformat(when) > today:
         raise Refusal(
