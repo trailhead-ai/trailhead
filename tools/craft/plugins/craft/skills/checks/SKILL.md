@@ -224,7 +224,9 @@ what the operator typed shown as a prefill:
 - `means-refused`: a means is one plain line of at most 200 characters, with no `**`, no leading `#`
   or `-`, and no `<`.
 - `class-not-pending-check`: that entry is not a pending check, so it takes no class.
-- `gap-could-not-check`: the gap task could not be found or created; nothing was saved. Try again.
+- `gap-could-not-check`: the gap task could not be found or created; nothing was saved. Try once
+  more; if it fails the same way, check that the vault you chose for the gap task is set up, or
+  offer the other vault instead.
 - `entry-not-found` and `removed-entry`: the check is no longer on that spec.
 - `answer-not-pending-check` and `unknown-kind`: that entry is not a pending check, so it cannot be
   answered here.
