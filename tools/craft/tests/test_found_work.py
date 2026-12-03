@@ -4014,6 +4014,18 @@ def test_the_open_listing_shows_the_governing_verdicts_reason_and_merge_target_i
     assert [ln for ln in block(out, "F2") if "verdict-reason" in ln] == []
 
 
+def test_the_listed_verdict_reason_is_defanged_and_capped(capsys, tmp_path):
+    reason = HOSTILE_REASON + " " + "word " * 70
+    body = spec_body(entry_md(1, extra=f"  - verdict: drop: nowhere: {reason}\n"))
+    code, out, err = run_entries(spec_lore(tmp_path, spec=body), capsys, "--open")
+    assert code == 0, err
+    lines, o, c = fence_span(out, "F1")
+    (shown,) = [ln for ln in lines[o + 1:c] if ln.startswith("  verdict-reason:")]
+    assert "[docs)(http://evil.example) cc (at)octocat ‹img src=x›" in shown
+    assert not any(bad in shown for bad in ("](", "@octocat", "<img", "`"))
+    assert len(shown) <= len("  verdict-reason: ") + fw.CHECKER_REASON_CAP
+
+
 def test_the_verdict_reason_is_cleaned_so_it_cannot_forge_a_listing_line(capsys, monkeypatch, tmp_path):
     body = spec_body(entry_md(1, extra="  - verdict: keep\n"))
     entry = fw.followups.parse_followups(body)[0]
@@ -4274,6 +4286,51 @@ def test_check_files_refuses_a_dir_that_does_not_exist(capsys, tmp_path):
     assert not d.exists()
 
 
+def test_check_files_refuses_a_dir_that_is_a_file_before_reading_the_spec(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    target = tmp_path / "check"
+    target.write_text("keep me", encoding="utf-8")
+    code, out, err, d = run_check_files(lore, capsys, tmp_path, made=False)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert d.read_text(encoding="utf-8") == "keep me" and spec_reads(lore) == []
+
+
+@pytest.mark.parametrize("name", ["items.json", "open-entries.json"])
+def test_check_files_refuses_a_symlinked_target_and_leaves_what_it_points_at_unchanged(capsys, tmp_path, name):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("precious", encoding="utf-8")
+    d = tmp_path / "check"
+    d.mkdir()
+    (d / name).symlink_to(victim)
+    code, out, err, _ = run_check_files(spec_lore(tmp_path, spec_body(entry_md(1))), capsys, tmp_path)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert victim.read_text(encoding="utf-8") == "precious"
+    assert sorted(p.name for p in d.iterdir()) == [name]
+
+
+def test_check_files_refuses_a_target_that_is_a_directory_and_writes_neither_file(capsys, tmp_path):
+    d = tmp_path / "check"
+    (d / "open-entries.json").mkdir(parents=True)
+    code, out, err, _ = run_check_files(spec_lore(tmp_path, spec_body(entry_md(1))), capsys, tmp_path)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert [p.name for p in d.iterdir()] == ["open-entries.json"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_check_files_that_cannot_create_a_file_in_the_dir_leaves_the_earlier_file_whole(capsys, tmp_path):
+    d = tmp_path / "check"
+    d.mkdir()
+    (d / "items.json").write_text("[\"earlier\"]", encoding="utf-8")
+    d.chmod(0o500)
+    try:
+        code, out, err, _ = run_check_files(spec_lore(tmp_path, spec_body(entry_md(1))), capsys, tmp_path)
+    finally:
+        d.chmod(0o700)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert [p.name for p in d.iterdir()] == ["items.json"]
+    assert (d / "items.json").read_text(encoding="utf-8") == "[\"earlier\"]"
+
+
 # --- verdicts -----------------------------------------------------------------
 
 RUN_ID = re.compile(r"chk-[0-9a-f]{8}")
@@ -4432,6 +4489,24 @@ def test_a_reason_the_parser_would_refuse_makes_that_item_unchecked_and_not_the_
     else:
         assert (lines[0]["kind"], lines[0]["reason"]) == ("drop", reason)
     assert lines[1]["kind"] == "keep"
+
+
+def test_a_non_security_reason_wearing_the_reserved_security_prefix_is_unchecked_and_the_batch_still_checks(
+    capsys, tmp_path
+):
+    items = [check_item(1, id="F1"), check_item(2, id="F2")]
+    reply = fenced([
+        drop(1, id="F1", reason=fw.SECURITY_REPLACEMENT_PREFIX + " somewhere else"),
+        drop(2, id="F2", reason="the premise is false"),
+    ])
+    code, lines, err = run_verdicts(tmp_path, capsys, items, reply)
+    assert code == 0, err
+    assert (lines[0]["kind"], lines[0]["reason_code"], lines[0]["reason"]) == ("unchecked", "bad-reason", None)
+    assert lines[1]["kind"] == "drop"
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    code, _, err = run_entry(cdoc(*lines), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F2"].status_kind == "dropped"
 
 
 def test_a_merge_into_an_open_entry_carries_the_target(capsys, tmp_path):
@@ -5801,6 +5876,26 @@ def test_a_reason_wearing_the_reserved_security_prefix_is_refused_unless_a_secur
     code, out, err = run_entry(cdoc(row), lore, capsys)
     assert code == (2 if code_ == "reserved-security-prefix" else 1) and reason_of(err) == code_
     assert entries(lore) == [] and update_calls(lore) == []
+
+
+HOSTILE_REASON = "see [docs](http://evil.example) cc @octocat <img src=x> and `rm -rf`"
+
+
+def test_a_checker_reason_is_written_defanged(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_entry(cdoc(crow(1, "drop", reason=HOSTILE_REASON)), lore, capsys)
+    assert code == 0, err
+    written = spec_now(lore)
+    assert "see [docs)(http://evil.example) cc (at)octocat ‹img src=x› and 'rm -rf'" in written
+    assert not any(bad in written for bad in ("](", "@octocat", "<img", "`rm -rf`"))
+
+
+def test_an_over_long_checker_reason_is_cut_to_the_cap_when_written(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_entry(cdoc(crow(1, "drop", reason="word " * 90)), lore, capsys)
+    assert code == 0, err
+    reason = entries_of(lore)["F1"].status_detail.split(": ", 2)[-1]
+    assert 0 < len(reason) <= fw.CHECKER_REASON_CAP
 
 
 def test_a_security_row_carrying_exactly_the_replacement_text_is_accepted(capsys, tmp_path):

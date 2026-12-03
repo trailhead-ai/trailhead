@@ -491,6 +491,7 @@ NOWHERE_PREFIX = "nowhere:"
 WHAT_PREFIX = "what: "
 WHAT_MAX = 500
 OPERATOR_ANSWER_CAP = 300
+CHECKER_REASON_CAP = 300
 REF_SECRET_NAME = "found-work-ref-secret"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
@@ -1715,7 +1716,8 @@ def _render_entry(
         f"  found: {_clean(e.found)}",
     ]
     if show_verdict and e.governing_verdict and e.governing_verdict[1]:
-        lines.append(f"  verdict-reason: {_clean(e.governing_verdict[1])}")
+        lines.append(
+            f"  verdict-reason: {_defanged_line(_clean(e.governing_verdict[1]), CHECKER_REASON_CAP)}")
     lines.append(f"  {FENCE_CLOSE}")
     return lines
 
@@ -2354,13 +2356,19 @@ def _defang(text: str) -> str:
     return _LINK_OPEN_RE.sub(")(", text).translate(_DEFANG)
 
 
+def _defanged_line(cleaned: str, cap: int) -> str:
+    """`cleaned` (already scrubbed and neutralized) defanged, cut to `cap` characters, with backticks printed as
+    straight quotes."""
+    return _span_safe(_capped(_defang(cleaned), cap))
+
+
 def _operator_answer(value) -> str | None:
     """The operator's reply as a drop records it: credential-scrubbed, defanged, on one line, cut to
     `OPERATOR_ANSWER_CAP` with backticks printed as straight quotes. None when it is not a string or is empty once
     cleaned."""
     if not isinstance(value, str):
         return None
-    return _span_safe(_capped(_defang(_clean(value)), OPERATOR_ANSWER_CAP)) or None
+    return _defanged_line(_clean(value), OPERATOR_ANSWER_CAP) or None
 
 
 def build_moves(raw: str) -> tuple[str, list[Move], dict]:
@@ -2454,6 +2462,8 @@ def _read_row(raw: dict) -> tuple[str, _Row]:
             "a reason on a row that is not a security finding cannot start with the wording that marks one",
             "reserved-security-prefix",
         )
+    if not flags["security"]:
+        reason = _defanged_line(reason, CHECKER_REASON_CAP)
     if kind in ("drop", "merge") and followups.reason_is_blank(reason):
         raise Refusal(f"a {kind} row needs a reason", "malformed-input")
     return entry_id, _Row(kind, run, reason, target, severity, code if kind == "unchecked" else None, **flags)
@@ -2602,6 +2612,8 @@ def _read_verdict(raw: dict, item: dict, open_ids: set[str]) -> tuple[dict | Non
         return None, "bad-reason"
     if reason and item.get("security") is True:
         reason = SECURITY_REPLACEMENT
+    elif reason.startswith(SECURITY_REPLACEMENT_PREFIX):
+        return None, "bad-reason"
     target = None
     if kind == "merge":
         target = raw.get("merge_into")
@@ -2699,12 +2711,41 @@ def _check_item(e: followups.Entry, held: set[str]) -> dict:
     return item
 
 
+_CHECK_FILE_NAMES = ("items.json", "open-entries.json")
+
+
+def _write_files_atomically(out_dir: Path, docs: dict) -> None:
+    """Stage every document as a temporary file in `out_dir`, then rename each into place; the temporaries are
+    removed if any step fails."""
+    staged: list[tuple[str, str]] = []
+    try:
+        for name, doc in docs.items():
+            fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=f".{name}.")
+            staged.append((tmp, name))
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(doc))
+        for tmp, name in staged:
+            os.replace(tmp, out_dir / name)
+    finally:
+        for tmp, _ in staged:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+
 def check_files_command(args, runner) -> int:
     """Write the checker's input for `args.spec`'s open entries that carry no verdict line: `items.json` and
-    `open-entries.json` in `args.dir`. Everything is validated before either file is written."""
+    `open-entries.json` in `args.dir`. The directory and both targets are validated (an existing directory; no
+    target that is a symlink or anything but a regular file) before the spec is read, and each file is written to a
+    temporary file beside it and renamed into place, so a failure leaves no truncated file."""
     if not _SPEC_RECORD_RE.fullmatch(args.spec):
         raise Refusal("spec must be spec/<id>", "unsafe-id")
     out_dir = Path(args.dir)
+    if not out_dir.is_dir():
+        raise Refusal("--dir must be an existing directory", "malformed-input")
+    for name in _CHECK_FILE_NAMES:
+        target = out_dir / name
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise Refusal(f"{name} in --dir must be a regular file or absent, not a symlink", "malformed-input")
     held = set(args.held.split(",")) if args.held else set()
     if not all(_ENTRY_ID_RE.fullmatch(h) for h in held):
         raise Refusal("--held takes comma-separated ids like F3", "malformed-input")
@@ -2717,8 +2758,7 @@ def check_files_command(args, runner) -> int:
     items = [_check_item(e, held) for e in unchecked]
     targets = [_merge_target(e) for e in open_entries]
     try:
-        (out_dir / "items.json").write_text(json.dumps(items), encoding="utf-8")
-        (out_dir / "open-entries.json").write_text(json.dumps(targets), encoding="utf-8")
+        _write_files_atomically(out_dir, dict(zip(_CHECK_FILE_NAMES, (items, targets))))
     except OSError as e:
         raise Refusal(f"the files could not be written: {type(e).__name__}", "malformed-input")
     print(f"check-files: {len(items)} items" if items else "nothing to check")
