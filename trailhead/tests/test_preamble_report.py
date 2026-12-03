@@ -619,3 +619,23 @@ def test_nested_memory_is_estimated_from_one_copy_of_the_memory(tmp_path):
     _turn_run(tmp_path, "b", rows_before=[memory_row(400)], agent_type="reviewer")
     assert _type(tmp_path)["opening_parts"]["tokens"]["nested_memory"]["median"] == 1000
     assert _type(tmp_path, "reviewer")["opening_parts"]["tokens"]["nested_memory"]["median"] == 100
+
+
+_DEEP = "[" * 200_000
+
+def test_deeply_nested_transcript_line_is_a_malformed_line_not_a_crash(tmp_path):
+    _write_run(tmp_path, "a", "builder", [_user(), _asst("m1", _usage(read=6000))], raw_lines=[_DEEP])
+    r = _run(tmp_path, "--json")
+    out = _json(r)
+    assert "Traceback" not in r.stderr
+    assert out["skipped"]["malformed-line"] == 1
+    assert out["types"]["builder"]["runs"] == 1
+
+
+def test_deeply_nested_meta_file_counts_as_no_meta_not_a_crash(tmp_path):
+    path = _simple(tmp_path, "a", "builder", 5000)
+    path.with_name("agent-a.meta.json").write_text(_DEEP, encoding="utf-8")
+    r = _run(tmp_path, "--json")
+    out = _json(r)
+    assert "Traceback" not in r.stderr
+    assert out["skipped"]["no-meta"] == 1

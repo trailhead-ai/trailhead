@@ -101,7 +101,7 @@ def _agent_type(meta_path: Path) -> str | None:
     try:
         with open(meta_path, encoding="utf-8") as f:
             value = json.load(f).get("agentType")
-    except (OSError, ValueError, AttributeError, UnicodeDecodeError):
+    except (OSError, ValueError, RecursionError, AttributeError, UnicodeDecodeError):
         return None
     return value if isinstance(value, str) else None
 
@@ -131,7 +131,7 @@ def parse_run(path: Path) -> Run:
                 continue
             try:
                 row = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 run.malformed_lines += 1
                 continue
             if not isinstance(row, dict):
