@@ -266,6 +266,8 @@ def _part_name(row: dict) -> str | None:
         return "tool_results" if row["tool_result"] else "user_prompt"
     if row["type"] == "attachment":
         t = row["attachment_type"]
+        if t == "prompt_snapshot":
+            return None
         if t is None:
             return "attachment"
         return t if isinstance(t, str) and _TYPE_RE.match(t) else "other_attachment"

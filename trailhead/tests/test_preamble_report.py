@@ -592,3 +592,18 @@ def test_handback_message_text_never_appears_in_output(tmp_path):
     j = _run(tmp_path, "--json")
     assert SENTINEL not in r.stdout + r.stderr + j.stdout + j.stderr
     assert _outcomes(tmp_path)["blocked"] == 1
+
+
+def test_prompt_snapshot_attachments_are_not_parts_and_fall_into_the_residual(tmp_path):
+    _turn_run(
+        tmp_path,
+        "a",
+        rows_before=[_prompt(400), _attachment("prompt_snapshot", 8000)],
+        rows_between=[_attachment("prompt_snapshot", 8000), _tool_result(400)],
+    )
+    t = _type(tmp_path)
+    opening = t["opening_parts"]["tokens"]
+    growth = t["growth_parts"]["tokens"]
+    assert "prompt_snapshot" not in opening and "prompt_snapshot" not in growth
+    assert opening[RESIDUAL]["median"] == 10_000 - 100
+    assert growth[RESIDUAL]["median"] == 4000 - 100 - growth["turn_1_output"]["median"]
