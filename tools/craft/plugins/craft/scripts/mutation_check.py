@@ -306,7 +306,8 @@ def main(argv: list[str]) -> int:
         cmd, timeout = spec["test_command"], float(spec["timeout"])
         rc, out = _run_tests(cmd, timeout)
         if rc != 0:
-            raise Refusal("clean baseline test run failed; nothing mutated:\n" + "\n".join(_failing_lines(out, None)[1]))
+            failing = "\n".join(_failing_lines(out, None)[1])
+            raise Refusal("clean baseline test run failed; nothing mutated:\n" + failing)
         greens = 0
         for m in spec["mutations"]:
             red, entry = _check_one(target, m, cmd, timeout, args.assertion_pattern)

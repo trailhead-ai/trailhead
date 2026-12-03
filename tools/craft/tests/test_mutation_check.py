@@ -99,7 +99,9 @@ def _project(tmp_path: Path) -> Path:
     return proj
 
 
-def _mutation(mid: str = "M1", old: str = "a + b", new: str = "a - b", test: str = "test_calc.py::CalcTest::test_adds") -> dict:
+def _mutation(
+    mid: str = "M1", old: str = "a + b", new: str = "a - b", test: str = "test_calc.py::CalcTest::test_adds"
+) -> dict:
     return {"id": mid, "kind": "revert", "old": old, "new": new, "expected_test": test}
 
 
@@ -222,7 +224,7 @@ def test_a_file_rewritten_mid_run_is_not_overwritten_by_the_restore(tmp_path: Pa
 
 
 def test_a_test_command_that_deletes_the_target_exits_2_and_keeps_a_recoverable_baseline(tmp_path: Path):
-    proj = _project(tmp_path)
+    _project(tmp_path)
     r = _run(tmp_path, _spec([_mutation(new="a + b  # DELETE")]))
     assert r.returncode == 2, r.stdout + r.stderr
     assert "Traceback" not in r.stderr
