@@ -201,11 +201,11 @@ cover a group of codes, and names each code it covers:
   request was malformed, which is a fault in the check list and not in the operator's answer.
 - `entry-changed`, `history-rewritten` and `change-outside-waiting`: the save would have changed
   more than the operator's answer.
-- `bad-changed-behaviour`, `bad-entry-line`, `control-characters`, `duplicate-entry`,
-  `duplicate-field`, `duplicate-heading`, `field-too-long`, `malformed-date`,
+- `bad-changed-behaviour`, `bad-class-link`, `bad-entry-line`, `class-on-set-aside`,
+  `control-characters`, `duplicate-class`, `duplicate-entry`, `duplicate-field`, `duplicate-heading`, `field-too-long`, `malformed-date`,
   `malformed-prior-section`, `masked-content`, `missing-changed-behaviour`, `missing-check`,
-  `missing-history`, `missing-how`, `missing-waits-on`, `section-not-at-end`, `unexpected-field`,
-  `unmarked-prose`, `unterminated-fence` and `unterminated-masked-region`: the spec's waiting
+  `missing-class-words`, `missing-history`, `missing-how`, `missing-waits-on`, `section-not-at-end`, `unexpected-field`,
+  `unknown-class`, `unmarked-prose`, `unterminated-fence` and `unterminated-masked-region`: the spec's waiting
   section is not in a shape the check list can safely edit, or has a line that is already too long;
   fix it by hand.
 

@@ -14,6 +14,7 @@ Entry format (the operator-approved format):
       - check: <what to check>
       - how: <how to check it>
       - changed behaviour: yes | no
+      - class: stopgap — <vault>/task/<name> | human-only — <sense or act>   (optional)
       - 2026-11-02 waiting: <words that set it>
       - 2026-11-04 failed: <operator's words>
 
@@ -71,6 +72,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import gap_task  # noqa: E402
 import markdown_section  # noqa: E402
 from covers_gate import DuplicateHeadingError, _mask_fenced_lines  # noqa: E402
 
@@ -93,6 +95,11 @@ REASON_CODES = frozenset(
         "unexpected-field",
         "duplicate-field",
         "bad-building-slice",
+        "class-on-set-aside",
+        "duplicate-class",
+        "unknown-class",
+        "bad-class-link",
+        "missing-class-words",
     }
 )
 
@@ -111,11 +118,14 @@ section_is_last = partial(
     markdown_section.section_is_last, heading=HEADING, duplicate_code=DUPLICATE_HEADING_REASON_CODE
 )
 _ENTRY_RE = re.compile(r"^- \*\*(AC[1-9][0-9]{0,8})\.\*\* (.+)$")
-_FIELD_RE = re.compile(r"^  - (check|how|changed behaviour|waits on): ?(.*)$")
+_FIELD_RE = re.compile(r"^  - (check|how|changed behaviour|waits on|class): ?(.*)$")
 _HISTORY_RE = re.compile(r"^  - (\d\S*) (\S+): ?(.*)$")
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SLICE_RE = re.compile(r"task/([a-z0-9][a-z0-9._-]*)")
 _KIND_SEPARATOR = " — "
+_CLASS_LINK_RE = re.compile(r"([^/\s]+)/task/([^/\s]+)")
+CLASS_STOPGAP = "stopgap"
+CLASS_HUMAN_ONLY = "human-only"
 
 
 class WaitingParseError(ValueError):
@@ -135,6 +145,8 @@ class WaitingEntry:
     changed_behaviour: bool
     waits_on: str | None
     history: tuple[tuple[str, str, str], ...]
+    class_word: str | None = None
+    class_detail: str | None = None
 
     @property
     def key(self) -> tuple[str, str | None]:
@@ -196,7 +208,14 @@ class _Draft:
         for name, code in required:
             if not f.get(name, "").strip():
                 raise WaitingParseError(code, f"{self.criterion_id} has no {name}")
-        allowed = {n for n, _ in required}
+        if "class" in f and not pending:
+            raise WaitingParseError(
+                "class-on-set-aside", f"{self.criterion_id} is set aside and has no class"
+            )
+        class_word, class_detail = (
+            _parse_class(self.criterion_id, f["class"]) if "class" in f else (None, None)
+        )
+        allowed = {n for n, _ in required} | {"class"}
         for name in f:
             if name not in allowed:
                 raise WaitingParseError(
@@ -224,7 +243,29 @@ class _Draft:
             changed_behaviour=changed,
             waits_on=f.get("waits on"),
             history=tuple(self.history),
+            class_word=class_word,
+            class_detail=class_detail,
         )
+
+
+def _parse_class(criterion_id: str, value: str) -> tuple[str, str]:
+    """(class word, detail): the `<vault>/task/<name>` link of a stopgap, or the words of a human-only."""
+    word, _, rest = value.partition("—")
+    word, rest = word.strip(), rest.strip()
+    if word not in (CLASS_STOPGAP, CLASS_HUMAN_ONLY):
+        raise WaitingParseError("unknown-class", f"{criterion_id}: unknown class {word[:60]!r}")
+    if word == CLASS_HUMAN_ONLY:
+        if not rest:
+            raise WaitingParseError(
+                "missing-class-words", f"{criterion_id}: human-only names no sense or act"
+            )
+        return word, rest
+    m = _CLASS_LINK_RE.fullmatch(rest)
+    if m is None or not gap_task.valid_link(m.group(1), m.group(2)):
+        raise WaitingParseError(
+            "bad-class-link", f"{criterion_id}: a stopgap needs `— <vault>/task/<name>`"
+        )
+    return word, rest
 
 
 def _open_entry(criterion_id: str, rest: str) -> _Draft:
@@ -292,7 +333,7 @@ def parse_waiting(body: str) -> list[WaitingEntry]:
             name = field.group(1)
             if name in draft.fields:
                 raise WaitingParseError(
-                    "duplicate-field", f"{draft.criterion_id}: {name} given twice"
+                    "duplicate-class" if name == "class" else "duplicate-field", f"{draft.criterion_id}: {name} given twice"
                 )
             draft.fields[name] = field.group(2).strip()
             continue

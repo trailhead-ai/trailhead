@@ -65,6 +65,20 @@ def test_pending_check_and_set_aside_parse_to_two_kinds():
     assert aside.check is None and aside.how is None
     assert aside.waits_on == "legal sign-off"
     assert aside.changed_behaviour is False
+    assert pending.class_word is None and pending.class_detail is None
+    assert aside.class_word is None and aside.class_detail is None
+
+
+def _classed(line: str) -> str:
+    return PENDING.replace("  - 2026-11-02", f"  - class: {line}\n  - 2026-11-02")
+
+
+def test_pending_check_class_field_parses_as_stopgap_link_or_human_only_words():
+    stopgap = parse_waiting(body(_classed("stopgap — trailhead/task/stripe-ci")))[0]
+    human = parse_waiting(body(_classed("human-only — hearing the reply on a phone speaker")))[0]
+    assert (stopgap.class_word, stopgap.class_detail) == ("stopgap", "trailhead/task/stripe-ci")
+    assert (human.class_word, human.class_detail) == ("human-only", "hearing the reply on a phone speaker")
+    assert stopgap.history == human.history == (("2026-11-02", "waiting", "set by slice"),)
 
 
 def test_status_follows_latest_history_line_and_history_keeps_order():
@@ -119,6 +133,14 @@ FAIL_CLOSED = {
     "duplicate-entry": lambda: body(PENDING + "\n" + PENDING),
     "duplicate-field": lambda: body(PENDING.replace("  - how:", "  - check: again\n  - how:")),
     "unexpected-field": lambda: body(SET_ASIDE.replace("  - 2026", "  - check: x\n  - 2026")),
+    "class-on-set-aside": lambda: body(SET_ASIDE.replace("  - 2026", "  - class: human-only — touch\n  - 2026")),
+    "duplicate-class": lambda: body(
+        _classed("human-only — touch").replace("  - 2026", "  - class: human-only — smell\n  - 2026")
+    ),
+    "unknown-class": lambda: body(_classed("machine — trailhead/task/x")),
+    "bad-class-link": lambda: body(_classed("stopgap — trailhead/Task/x")),
+    "bad-class-link (uppercase vault)": lambda: body(_classed("stopgap — Trailhead/task/x")),
+    "missing-class-words": lambda: body(_classed("human-only — ")),
     "bad-entry-line (field after history)": lambda: body(PENDING + "  - how: again\n"),
     "bad-entry-line (unreadable indented line)": lambda: body(PENDING + "    stray indented\n"),
 }
