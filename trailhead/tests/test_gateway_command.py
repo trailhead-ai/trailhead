@@ -1467,10 +1467,12 @@ class TestWorkspaceNew:
     ARGV = ("workspace", "new", "--group", "grp-a", "--slug", "fresh")
     REFUSALS = (
         "invalid_request",
-        "group_outside_account",
+        "outside_reach",
+        "account_unknown",
+        "workspace_exists",
         "workspace_cap_reached",
         "setup_not_confined",
-        "group_unknown",
+        "timeline_unwritable",
         "account_has_no_hub",
     )
     SETUP_FAILURES = ("camp_new_failed", "camp_new_timed_out", "camp_status_unknown")

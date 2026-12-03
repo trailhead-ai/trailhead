@@ -38,6 +38,20 @@ def can_bind(port: int) -> bool:
         sock.close()
 
 
+def hold_quiet_port() -> tuple[socket.socket, int]:
+    """A listening loopback socket on a quiet port, redrawn when another worker took the port first."""
+    while True:
+        (port,) = quiet_ports(1)
+        holder = socket.socket()
+        try:
+            holder.bind(("127.0.0.1", port))
+        except OSError:
+            holder.close()
+            continue
+        holder.listen(1)
+        return holder, port
+
+
 class EchoUpstream:
     """Reads a request to end-of-stream, then answers `<label>:<request>` and closes."""
 
@@ -200,10 +214,8 @@ def test_ready_is_printed_only_after_every_port_is_bound(procs, upstreams):
 
 def test_one_standard_port_already_held_fails_naming_it_and_frees_the_other(procs, upstreams):
     a, b = upstreams(2)
-    pa, pb = quiet_ports(2)
-    holder = socket.socket()
-    holder.bind(("127.0.0.1", pb))
-    holder.listen(1)
+    (pa,) = quiet_ports(1)
+    holder, pb = hold_quiet_port()
     try:
         proc = launch(procs, argv_for([(pa, a.port), (pb, b.port)]))
         assert proc.wait(timeout=10) == 1
@@ -242,10 +254,8 @@ def signals_restored():
 
 def test_a_failed_bind_releases_the_ports_already_held_in_the_same_process(upstreams, signals_restored):
     (up,) = upstreams(1)
-    first, second = quiet_ports(2)
-    holder = socket.socket()
-    holder.bind(("127.0.0.1", second))
-    holder.listen(1)
+    (first,) = quiet_ports(1)
+    holder, second = hold_quiet_port()
     try:
         held = relay_module.Relay([(first, up.port), (second, up.port)], 4)
         failure = held.bind()

@@ -147,7 +147,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import tomllib
 from datetime import datetime, timezone
@@ -163,6 +162,8 @@ from trailhead.paths import state_dir
 # restated here: both modules write JSON into the same state dir, stamp the
 # same timestamp format, and shell out to git through the same runner shape.
 from trailhead.provenance import (
+    git_dir_redirect as _git_dir_redirect,
+    run_pinned_git,
     _atomic_write_json,
     _default_runner,
     _now_iso,
@@ -290,17 +291,11 @@ def automatic_check_disabled(*, env: dict[str, str] | None = None) -> bool:
 
 
 def _run_git(checkout: Path, *args: str, runner, timeout: int, env: dict[str, str] | None = None):
-    kw = {"env": env} if env is not None else {}
-    try:
-        return runner(
-            ["git", "-C", str(checkout), *args],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            **kw,
-        )
-    except (subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
-        return None
+    """Run git against the checkout's own git directory, or not at all (see
+    `provenance.run_pinned_git`); None when refused or git is unavailable."""
+    return run_pinned_git(
+        checkout, *args, runner=runner, timeout=timeout, env=env, redirect_check=_git_dir_redirect
+    )
 
 
 def _unattended_git_env(env: dict[str, str]) -> dict[str, str]:

@@ -77,6 +77,7 @@ Exit: 0 clean · 1 one or more findings (prints relpath:lineno: name).
 from __future__ import annotations
 
 import ast
+import os
 import re
 import sys
 import tomllib
@@ -457,7 +458,12 @@ def test_modules(paths: list[Path]) -> list[Path]:
     out: set[Path] = set()
     for path in paths:
         if path.is_dir():
-            out.update(path.rglob("test_*.py"))
+            # os.walk skips a directory that vanishes mid-walk (another test's scratch dir in
+            # the tree); Path.rglob raises FileNotFoundError on Python 3.11.
+            for dirpath, _dirs, names in os.walk(path):
+                out.update(
+                    Path(dirpath) / n for n in names if n.startswith("test_") and n.endswith(".py")
+                )
         elif path.name.startswith("test_") and path.suffix == ".py":
             out.add(path)
     return sorted(out)

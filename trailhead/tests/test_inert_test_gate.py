@@ -14,8 +14,12 @@ too noisy to leave enabled.
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
+import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -48,6 +52,42 @@ def test_the_gate_scans_a_non_empty_set():
     """
     result = _run(str(_REPO_ROOT / "trailhead" / "tests"))
     assert result.returncode == 0, result.stderr
+
+
+def _load_gate():
+    loader = importlib.machinery.SourceFileLoader("inert_test_gate_under_test", str(_GATE))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def test_a_directory_that_vanishes_mid_scan_does_not_hide_the_modules_that_stay(tmp_path):
+    """Another test may create and remove a scratch directory inside the scanned tree while
+    the gate walks it; the walk must carry on and still find the modules that stay."""
+    gate = _load_gate()
+    stable = _module(tmp_path, "def test_stays():\n    pass\n")
+    churn = tmp_path / "churn"
+    churn.mkdir()
+    stop = threading.Event()
+
+    def flicker():
+        n = 0
+        while not stop.is_set():
+            n += 1
+            base = churn / f"d{n % 40}"
+            for sub in range(20):
+                (base / f"s{sub}").mkdir(parents=True, exist_ok=True)
+            shutil.rmtree(base, ignore_errors=True)
+
+    worker = threading.Thread(target=flicker)
+    worker.start()
+    try:
+        found = [gate.test_modules([tmp_path]) for _ in range(400)]
+    finally:
+        stop.set()
+        worker.join()
+    assert all(stable in modules for modules in found)
 
 
 FLAGGED = {

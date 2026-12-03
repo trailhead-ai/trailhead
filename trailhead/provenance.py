@@ -112,23 +112,96 @@ def _default_runner():
     return runner
 
 
-def _git(checkout: Path, *args: str, runner, timeout: int = 10):
-    return runner(
-        ["git", "-C", str(checkout), *args],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
+# Files inside a checkout's git directory that make git read another
+# directory's config, hooks, attributes or objects. A sandboxed session that can
+# write the checkout's .git can plant one; none is part of an ordinary clone.
+_GIT_DIR_REDIRECTS = ("commondir", "config.worktree", "objects/info/alternates")
+
+
+def git_dir_redirect(checkout: Path) -> str | None:
+    """What makes the checkout's git directory untrustworthy, or None.
+
+    A `.git` that is a symlink (or any non-directory) is itself a redirect;
+    otherwise the first redirecting file present inside it. A missing `.git`
+    is not reported here: git fails on it by itself.
+    """
+    git_dir = checkout / ".git"
+    if os.path.lexists(git_dir) and (git_dir.is_symlink() or not git_dir.is_dir()):
+        return ".git"
+    for name in _GIT_DIR_REDIRECTS:
+        if os.path.lexists(git_dir / name):
+            return name
+    return None
+
+
+def run_pinned_git(
+    checkout: Path,
+    *args: str,
+    runner,
+    timeout: int = 10,
+    env: dict[str, str] | None = None,
+    redirect_check=None,
+):
+    """Run git against the checkout's own git directory, or not at all.
+
+    The update check and the provenance stamp run unattended with the user's
+    authority, so git must read only the checkout's own `.git`: a redirect
+    planted there (see `git_dir_redirect`) makes the call refuse (returns None,
+    as for an unavailable git); otherwise the git and common directories are
+    pinned to it, replacement refs are ignored (a planted `refs/replace` entry
+    would otherwise swap the commit a ref names for another's tree), system and
+    global config are not read, and hooks and the fsmonitor program are
+    switched off (as `core.hooksPath` and `core.fsmonitor` config entries
+    appended to any the environment already carries).
+    """
+    check = redirect_check if redirect_check is not None else git_dir_redirect
+    if check(checkout) is not None:
+        return None
+    git_dir = str(checkout / ".git")
+    base = dict(env if env is not None else os.environ)
+    try:
+        count = int(base.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        count = 0
+    # Config passed through the environment outranks every config file, and
+    # leaves the argv shape the callers and their tests rely on unchanged.
+    base.update(
+        {
+            "GIT_DIR": git_dir,
+            "GIT_COMMON_DIR": git_dir,
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_COUNT": str(count + 2),
+            f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
+            f"GIT_CONFIG_VALUE_{count}": os.devnull,
+            f"GIT_CONFIG_KEY_{count + 1}": "core.fsmonitor",
+            f"GIT_CONFIG_VALUE_{count + 1}": "false",
+        }
     )
+    try:
+        return runner(
+            ["git", "-C", str(checkout), *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=base,
+        )
+    except (subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
+        return None
 
 
 def _probe_head_sha(checkout: Path, *, runner) -> str:
     """Return *checkout*'s HEAD sha.
 
-    Raises GitProbeError if HEAD can't be resolved — deliberately fatal to
-    the *stamp write*, not to the install: the caller (`write_stamp`) turns
-    this into a warning rather than an install failure.
+    Raises GitProbeError if HEAD can't be resolved (including a refused,
+    redirected git directory) — deliberately fatal to the *stamp write*, not to
+    the install: the caller (`write_stamp`) turns this into a warning rather
+    than an install failure.
     """
-    sha_proc = _git(checkout, "rev-parse", "HEAD", runner=runner)
+    sha_proc = run_pinned_git(checkout, "rev-parse", "HEAD", runner=runner)
+    if sha_proc is None:
+        raise GitProbeError(f"could not resolve HEAD for {checkout}: git refused or unavailable")
     sha = (sha_proc.stdout or "").strip()
     if sha_proc.returncode != 0 or len(sha) != 40:
         raise GitProbeError(

@@ -28,19 +28,12 @@
       "message": "slug must be lowercase letters, digits and '-', not starting or ending with '-', and at most 63 characters."
     }
   },
-  "group_outside_account": {
-    "status": 403,
-    "body": {
-      "reason": "group_outside_account",
-      "message": "Group grp-b is not on this session's account; a session creates workspaces only in its own account's groups."
-    }
-  },
   "workspace_cap_reached": {
     "status": 429,
     "body": {
       "reason": "workspace_cap_reached",
       "limit": 2,
-      "message": "Account A has already created 2 workspaces through the gateway, the most it may create; remove one with camp before creating another."
+      "message": "Account A already holds 2 workspaces, the most it may hold; remove one with camp before creating another."
     }
   },
   "setup_not_confined": {
@@ -68,13 +61,6 @@
       "message": "camp new failed (camp new timed out); the workspace folder does not exist at that path."
     }
   },
-  "group_unknown": {
-    "status": 400,
-    "body": {
-      "reason": "group_unknown",
-      "message": "Group typo-group is not a camp group on this host; a session creates workspaces only in camp groups that exist."
-    }
-  },
   "account_has_no_hub": {
     "status": 503,
     "body": {
@@ -89,6 +75,34 @@
       "workspace_exists": false,
       "path": "/camp/grp-a/worktrees/late",
       "message": "Creating the workspace ran out of its overall time before camp new started, so nothing was created; try again."
+    }
+  },
+  "workspace_exists": {
+    "status": 409,
+    "body": {
+      "reason": "workspace_exists",
+      "message": "A workspace named present already exists in group grp-a, and Outpost did not create it for this account, so it does not say where it is. Pick another slug."
+    }
+  },
+  "outside_reach": {
+    "status": 403,
+    "body": {
+      "reason": "outside_reach",
+      "message": "\"workspace.create\" has own-account reach, and this call aims at another account. Aim it at your own account."
+    }
+  },
+  "account_unknown": {
+    "status": 403,
+    "body": {
+      "reason": "account_unknown",
+      "message": "\"workspace.create\" has own-account reach, and the account of this workspace-session is unknown. Ask the operator to check the camp group and hub configuration, then try again."
+    }
+  },
+  "timeline_unwritable": {
+    "status": 503,
+    "body": {
+      "reason": "timeline_unwritable",
+      "message": "Outpost could not record the new workspace, so it created nothing. This is a problem on the Outpost side; try again."
     }
   }
 }
