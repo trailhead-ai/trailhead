@@ -524,3 +524,71 @@ def test_blocked_reason_text_never_appears_in_output(tmp_path):
     j = _run(tmp_path, "--json")
     assert SENTINEL not in r.stdout + r.stderr + j.stdout + j.stderr
     assert _outcomes(tmp_path)["blocked"] == 1
+
+
+def _handback(msg_id, usage, message, ts="2026-11-10T10:00:00Z"):
+    return {
+        "type": "assistant",
+        "timestamp": ts,
+        "message": {
+            "id": msg_id,
+            "content": [{"type": "tool_use", "name": "SubagentHandback", "input": {"message": message}}],
+            "usage": usage,
+        },
+    }
+
+
+def _handback_run(root, name, message, agent_type="builder"):
+    rows = [_user(), _asst("e_" + name, _usage(read=9000)), _handback("h_" + name, _usage(read=9500), message)]
+    return _write_run(root, name, agent_type, rows)
+
+
+def test_run_ending_with_a_handback_tool_call_is_classified_by_its_status_line(tmp_path):
+    _handback_run(tmp_path, "a", "Summary.\nStatus: BLOCKED\nfiles: 1")
+    _handback_run(tmp_path, "b", "Status: DONE")
+    _handback_run(tmp_path, "c", "NEEDS_CONTEXT: missing file")
+    o = _outcomes(tmp_path)
+    assert (o["blocked"], o["done"], o["needs_context"], o["unknown"]) == (1, 1, 1, 0)
+
+
+def test_handback_message_replaces_an_earlier_text_status(tmp_path):
+    rows = [
+        _user(),
+        _asst("m1", _usage(read=9000), text="Status: DONE"),
+        _handback("m2", _usage(read=9500), "Status: BLOCKED"),
+    ]
+    _write_run(tmp_path, "a", "builder", rows)
+    o = _outcomes(tmp_path)
+    assert (o["blocked"], o["done"]) == (1, 0)
+
+
+def test_non_string_handback_message_is_ignored(tmp_path):
+    rows = [
+        _user(),
+        _asst("m1", _usage(read=9000), text="Status: DONE"),
+        _handback("m2", _usage(read=9500), {"nested": "Status: BLOCKED"}),
+    ]
+    _write_run(tmp_path, "a", "builder", rows)
+    o = _outcomes(tmp_path)
+    assert (o["done"], o["blocked"]) == (1, 0)
+
+
+def test_zero_usage_row_text_is_not_taken_as_the_final_message(tmp_path):
+    rows = [
+        _user(),
+        _asst("m1", _usage(read=9000), text="Status: DONE"),
+        _asst("inner", _usage(), text="Status: BLOCKED"),
+        _handback("inner2", _usage(), "Status: BLOCKED"),
+    ]
+    _write_run(tmp_path, "a", "builder", rows)
+    o = _outcomes(tmp_path)
+    assert (o["done"], o["blocked"]) == (1, 0)
+
+
+def test_handback_message_text_never_appears_in_output(tmp_path):
+    _handback_run(tmp_path, "a", "Status: BLOCKED\nreason " + SENTINEL)
+    _handback_run(tmp_path, "b", "free prose " + SENTINEL)
+    r = _run(tmp_path)
+    j = _run(tmp_path, "--json")
+    assert SENTINEL not in r.stdout + r.stderr + j.stdout + j.stderr
+    assert _outcomes(tmp_path)["blocked"] == 1
