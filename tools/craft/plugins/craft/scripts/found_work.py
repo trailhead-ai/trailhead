@@ -273,6 +273,21 @@ line failed; when a result line failed the write may have landed and the result 
 write failed (`failed` result lines carry the gate's or lore's reason-code, then a `retry:` line holding a
 command that runs as pasted). `reopen_entries(spec, [(parent, entry id, reason), ...], runner, session_id)`
 runs the same pipeline for entries folded into several parents in one composed write.
+`entry` also takes two moves that write the checker's verdicts onto existing entries, through the same pipeline (lines
+appended to an entry rather than its status rewritten, certified by the gate's `--prior` check). `check` reads
+`{"transition": "check", "parent", "spec", "verdicts": [rows as `verdicts` printed them]}`; each named entry must be
+open and carry no verdict (`entry-already-checked`, `entry-not-open`, `unknown-entry`, refusing the batch). A `keep` row
+appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appends the drop (or `merge into F<n>`)
+verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held, or
+whose entry is a security finding, appends only `verdict: drop: checker <run>: ...` (a merge's reason prefixed
+`merged into F<n>: `) and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
+nothing and is only logged. A merge target must be another open entry that no other row drops or merges
+(`bad-merge-target`). A `severity` is written only on a security entry that has none, else `malformed-input`. A
+reason is scrubbed and neutralized before it is judged; a row that is not a security row may not carry the reserved
+security prefix (`reserved-security-prefix`), and a security row's reason is the replacement text exactly or none.
+`keep` reads `{"transition": "keep", "parent", "spec", "entries", "reason", "operator_answer"}` and appends
+`verdict: kept by operator` to each open entry awaiting the operator (else `entry-not-awaiting-operator`); without the
+operator's reply it is refused `keep-needs-operator`.
 A wrong `done by` is terminal: the gate refuses any change to it, and only `lore record amend` corrects it.
 `report --session` names the session in the no-decisions line ("The build made no decisions about found work.",
 likewise "The slice ..." and "The plan ..."); the default is `build`.
@@ -418,6 +433,10 @@ REASON_CODES = frozenset(
         "entry-not-open",
         "entry-awaits-operator",
         "entry-not-folded-here",
+        "entry-already-checked",
+        "entry-not-awaiting-operator",
+        "keep-needs-operator",
+        "bad-merge-target",
         "entry-not-built",
         "entry-not-dropped",
         "drop-target-missing",
@@ -447,13 +466,17 @@ TRANSITIONS = {
     "reopen": "entry-reopened",
     "drop": "entry-dropped",
     "restore": "entry-restored",
+    "check": "entry-checked",
+    "keep": "entry-kept",
 }
-ENTRY_KINDS = tuple(TRANSITIONS.values())
+ENTRY_CHECKER_DROPPED = "entry-checker-dropped"
+ENTRY_KINDS = (*TRANSITIONS.values(), ENTRY_CHECKER_DROPPED)
 NEEDS_OPERATOR_HEADING = "Needs the operator:"
 CHECKER_DROPS_HEADING = "Checker drops and merges:"
 DEFER_AFTER_ALL_POINTER = (
     "To defer one of these after all, tell the build to defer it: it is written with `kept by operator`."
 )
+ENTRY_CHECKER_DROPS_POINTER = "To bring one of these back, tell the slice to restore it."
 RECOVERED_NOTE = " An earlier attempt failed and left a task candidate; discard it at flush."
 SESSIONS = ("build", "slice", "plan")
 PHASE_OF = {name: name.capitalize() for name in SESSIONS}
@@ -1419,6 +1442,10 @@ def _sentence(e: Logged) -> str:
         return f"Dropped {e.record}: {e.title}{_because(e.why)}."
     if e.kind == "entry-restored":
         return f"Restored dropped work as {e.record}: {e.title}{_because(e.why)}."
+    if e.kind == "entry-checked":
+        return f"Checked {e.record}: {e.title}{_because(e.why)}."
+    if e.kind == "entry-kept":
+        return f"Kept {e.record}: {e.title}{_because(e.why)}."
     if e.kind == "folded":
         return f"Folded into this build: {e.title}{_because(e.why)}."
     if e.kind == "dropped":
@@ -1446,7 +1473,8 @@ def _checker_drop_sentence(e: Logged) -> str | None:
     if m is None:
         return None
     verb = f"Merged by the checker into {m['into']}" if m["into"] else "Dropped by the checker"
-    return f"{verb}: {e.title}, because {_neutralize(m['reason'])} (checker {m['run']})."
+    named = e.title if e.kind == CHECKER_DROPPED else f"{e.record} ({e.title})"
+    return f"{verb}: {named}, because {_neutralize(m['reason'])} (checker {m['run']})."
 
 
 def report(parent: str | None, runner, session_id: str | None, session: str = "build") -> str:
@@ -1475,16 +1503,28 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
     entries = [e for e in entries if latest[key_of(e)] is e]
     later_deferrals: set[tuple[str, str]] = set()
     dropped: list[str] = []
+    entry_drops = decide_drops = False
     for e in reversed(entries):
         if e.kind in WRITE_FOR_LATER:
             later_deferrals.add((e.title, e.where))
         elif e.kind == CHECKER_DROPPED and (e.title, e.where) not in later_deferrals:
             if sentence := _checker_drop_sentence(e):
                 dropped.append(sentence)
+                decide_drops = True
+        elif e.kind == ENTRY_CHECKER_DROPPED and e.result_status == "written":
+            if sentence := _checker_drop_sentence(e):
+                dropped.append(sentence)
+                entry_drops = True
     dropped.reverse()
-    sent = sum(1 for e in entries if e.kind == CHECKER_DROPPED or e.why.startswith(_CHECKED_PREFIXES))
+    sent = sum(
+        1 for e in entries
+        if e.kind in (CHECKER_DROPPED, ENTRY_CHECKER_DROPPED) or e.why.startswith(_CHECKED_PREFIXES)
+    )
     unchecked = sum(1 for e in entries if e.kind != CHECKER_DROPPED and _UNCHECKED_RE.match(e.why))
-    entries = [e for e in entries if e.kind != CHECKER_DROPPED]
+    entries = [
+        e for e in entries
+        if e.kind != CHECKER_DROPPED and not (e.kind == ENTRY_CHECKER_DROPPED and e.result_status == "written")
+    ]
     for e in entries:
         if e.result_status == "failed":
             guide = _FAILURE_GUIDE.get(e.result_code, _FAILURE_DEFAULT)
@@ -1513,6 +1553,20 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
                         f" (checker {m['run']}: {_neutralize(m['reason'])}), but it was"
                         f" {_WRITTEN_AS[e.kind]} {e.result_record or e.record}."
                     )
+            if e.kind == "entry-checked":
+                if m := _UNCHECKED_RE.match(e.why):
+                    operator.append(
+                        f"Not checked: {e.record} ({e.title}): the checker gave no usable verdict ({m['code']})."
+                        " It stays open and unchecked."
+                    )
+                    continue
+                if m := _HELD_DROP_RE.fullmatch(e.why):
+                    operator.append(
+                        f"Awaiting your answer: {e.record} ({e.title}): the checker said to drop it"
+                        f" (checker {m['run']}: {_neutralize(m['reason'])})."
+                        " It stays open and is not picked until you keep or drop it."
+                    )
+                    continue
             plain.append(_sentence(e) + (RECOVERED_NOTE if id(e) in recovered else ""))
     lines: list[str] = []
     if sent and unchecked * 2 > sent:
@@ -1520,7 +1574,8 @@ def report(parent: str | None, runner, session_id: str | None, session: str = "b
     if operator:
         lines += [NEEDS_OPERATOR_HEADING, *operator, ""]
     if dropped:
-        lines += [CHECKER_DROPS_HEADING, *dropped, DEFER_AFTER_ALL_POINTER, ""]
+        pointers = [DEFER_AFTER_ALL_POINTER] if decide_drops else []
+        lines += [CHECKER_DROPS_HEADING, *dropped, *pointers, *([ENTRY_CHECKER_DROPS_POINTER] if entry_drops else []), ""]
     lines += plain
     return "\n".join(lines).rstrip("\n")
 
@@ -1675,10 +1730,24 @@ def list_entries(spec: str, runner, *, folded_into: str | None, vault: str | Non
 
 
 @dataclass(frozen=True)
+class _Row:
+    """One checker row of a `check` document, shape-checked; `reason` is scrubbed and neutralized ("" when none)."""
+
+    kind: str  # keep | drop | merge | unchecked
+    run: str | None
+    reason: str
+    merge_into: str | None
+    severity: str | None
+    code: str | None  # unchecked only: why the checker gave no verdict
+    security: bool
+    held: bool
+
+
+@dataclass(frozen=True)
 class Move:
     """One entry's transition. `reason` is already scrubbed and neutralized."""
 
-    kind: str  # fold | done | reopen
+    kind: str  # fold | done | reopen | drop | restore | check | keep
     parent: str  # task/<id>
     entry_id: str
     reason: str
@@ -1687,6 +1756,13 @@ class Move:
     what: str | None = None  # restore only: the narrower what, already scrubbed and neutralized
     where: tuple[str, ...] | None = None  # restore only: the narrower paths, already validated
     assumption: str = ""  # the document's "assumption", already scrubbed and neutralized
+    row: _Row | None = None  # check only: the checker's row
+    # What planning against the entry's own state works out for a check or keep; the decision line and the spec read it.
+    why: str = ""  # the decision line's `why`
+    decision_kind: str | None = None  # the decision line's kind where it is not TRANSITIONS[kind]
+    verdicts: tuple[tuple[str, str | None], ...] = ()  # lines appended to the entry, as the parser reads them
+    severity: str | None = None  # a `severity:` line appended to the entry
+    new_status: str | None = None  # the reason of the `dropped:` status the entry takes
 
 
 def _carries_security_marker(title: str, found: str) -> bool:
@@ -1760,6 +1836,11 @@ class Planned:
         return title, what, entry.where if move.where is None else move.where
 
     @property
+    def writes(self) -> bool:
+        """Whether this move alters the spec body: a check the checker could not decide only reaches the log."""
+        return self.changes and (self.move.kind != "check" or bool(self.move.verdicts or self.move.severity))
+
+    @property
     def answered(self) -> bool:
         """Whether the operator's answer is part of this move: only a drop carries one, and its decision line records
         it whatever the entry."""
@@ -1769,7 +1850,7 @@ class Planned:
     def decision(self) -> Decision:
         title, _, where = self._restored if self.move.kind == "restore" else (self.entry.title, "", self.entry.where)
         return Decision(
-            kind=TRANSITIONS[self.move.kind],
+            kind=self.move.decision_kind or TRANSITIONS[self.move.kind],
             parent=self.move.parent,
             spec="",
             title=_clean(title),
@@ -1777,12 +1858,15 @@ class Planned:
             where=tuple(_redact_where(w) for w in where),
             found="",
             security=False,
-            reason=self.move.reason + (f' (operator answered: "{self.move.answer}")' if self.answered else ""),
+            reason=(self.move.why or self.move.reason)
+            + (f' (operator answered: "{self.move.answer}")' if self.answered else ""),
             assumption=self.move.assumption,
         )
 
 
 def _target_status(move: Move) -> tuple[str, str | None]:
+    if move.kind in ("check", "keep"):
+        return ("dropped", move.new_status) if move.new_status else ("open", None)
     return {
         "fold": ("folded", move.parent),
         "done": ("done", move.parent),
@@ -1792,6 +1876,8 @@ def _target_status(move: Move) -> tuple[str, str | None]:
 
 
 def _status_text(move: Move) -> str:
+    if move.kind == "check":
+        return f"dropped: {move.new_status}"
     return {
         "fold": f"folded into {move.parent}",
         "done": f"done by {move.parent}",
@@ -1806,6 +1892,14 @@ def _restored_from(entry_id: str) -> str:
 
 def _classify(move: Move, e: followups.Entry) -> bool:
     """True when `e` must change, False when it is already in the target state; refuses otherwise."""
+    if move.kind in ("check", "keep"):
+        if e.status_kind != "open":
+            raise Refusal(f"{e.id} is not open", "entry-not-open")
+        if move.kind == "check" and e.verdicts:
+            raise Refusal(f"{e.id} already carries a verdict", "entry-already-checked")
+        if move.kind == "keep" and not e.awaits_operator:
+            raise Refusal(f"{e.id} is not awaiting the operator's answer on a checker verdict", "entry-not-awaiting-operator")
+        return True
     if move.kind == "restore":
         if e.status_kind != "dropped":
             raise Refusal(f"{e.id} is not dropped", "entry-not-dropped")
@@ -1827,6 +1921,35 @@ def _classify(move: Move, e: followups.Entry) -> bool:
     return True
 
 
+def _verdict_text(kind: str, detail: str | None) -> str:
+    return {"drop": f"drop: {detail}", "merge": f"merge into {detail}"}.get(kind, kind)
+
+
+def _appended_lines(move: Move) -> list[str]:
+    """The field lines a check or keep adds to its entry, without their list marker: the rating, then the verdict."""
+    lines = [f"severity: {move.severity}"] if move.severity else []
+    return [*lines, *(f"verdict: {_verdict_text(kind, detail)}" for kind, detail in move.verdicts)]
+
+
+def _append_to_entry(body: str, entry_id: str, fields: list[str]) -> str:
+    """`body` with `fields` added as the last lines of entry `entry_id`; nothing else touched."""
+    lines, masked = followups.markdown_section.split_body(body)
+    start, end = followups.markdown_section.section_range(
+        lines, masked, followups.HEADING, followups.DUPLICATE_HEADING_REASON_CODE
+    )
+    inside, last = False, None
+    for i in range(start + 1, end):
+        if masked[i]:
+            continue
+        header = _ENTRY_LINE_RE.match(lines[i])
+        if header:
+            inside = header.group(1) == entry_id
+        if inside and lines[i].strip():
+            last = i
+    lines[last + 1:last + 1] = [f"  - {field}" for field in fields]
+    return "\n".join(lines)
+
+
 def _compose(body: str, planned: list[Planned]) -> str:
     """`body` with the status line of each entry that changes rewritten, nothing else touched."""
     lines, masked = followups.markdown_section.split_body(body)
@@ -1835,7 +1958,7 @@ def _compose(body: str, planned: list[Planned]) -> str:
     )
     start, end = located
     for p in planned:
-        if not p.changes or p.move.kind == "restore":
+        if not p.changes or p.move.kind in ("restore", "keep") or (p.move.kind == "check" and not p.move.new_status):
             continue
         current = None
         for i in range(start + 1, end):
@@ -1849,6 +1972,9 @@ def _compose(body: str, planned: list[Planned]) -> str:
                 lines[i] = f"{m.group(1)} {_status_text(p.move)}"
                 break
     composed = "\n".join(lines)
+    for p in planned:
+        if p.writes and p.move.kind in ("check", "keep"):
+            composed = _append_to_entry(composed, p.move.entry_id, _appended_lines(p.move))
     for p in planned:
         if p.changes and p.move.kind == "restore":
             e = p.entry
@@ -1899,6 +2025,45 @@ def _check_targets(reason: str, runner, vault: str | None) -> None:
             raise Refusal(f"{task} is {sidecar['status']}, so work moved there is not tracked", "drop-target-closed")
 
 
+def _check_merge_target(target: str, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> None:
+    """Refuse (bad-merge-target) a merge whose target is the entry itself, is not an open entry of the spec, or is
+    dropped or merged by another row of the batch, so no batch can retire every copy of a piece of work."""
+    others = {m.entry_id: m.row.kind for m in batch if m.kind == "check" and m.entry_id != e.id}
+    found = by_id.get(target)
+    if found is None or found.id == e.id or found.status_kind != "open" or others.get(target) in ("drop", "merge"):
+        raise Refusal(f"{e.id} cannot be merged into {target}", "bad-merge-target")
+
+
+def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> Move:
+    """`m` with the lines, status and decision text its row calls for on entry `e`. A drop or merge of a held row, or
+    of a security finding, only records the verdict as a drop and leaves the entry open for the operator; a security
+    finding's checker reason is replaced by the location-only text before it reaches a line."""
+    row, marked = m.row, _is_marked(e)
+    if row.severity is not None and (not marked or e.severity is not None):
+        raise Refusal(f"{e.id} takes no checker severity: only an unrated security finding does", "malformed-input")
+    if row.kind == "unchecked":
+        return replace(m, why=f"check: unchecked {row.code}")
+    reason = SECURITY_REPLACEMENT if (row.security or marked) and row.reason else row.reason
+    if row.kind == "keep":
+        why = f"check: keep {row.run}" + (f": {_joinable(reason)}" if reason else "")
+        return replace(m, why=why, verdicts=(("keep", None),), severity=row.severity)
+    if row.kind == "merge":
+        _check_merge_target(row.merge_into, e, by_id, batch)
+    merged = f"merged into {row.merge_into}: " if row.kind == "merge" else ""
+    label = f"checker {row.run}: {merged}"
+    reason = _fit(label, reason)
+    named = label + reason
+    _require_check_reason(named)
+    if row.held or marked:
+        why = f"check: drop {row.run}: {_joinable(merged + reason)}"
+        return replace(m, why=why, verdicts=(("drop", named),), severity=row.severity)
+    verdict = ("merge", f"{row.merge_into}: {reason}") if row.kind == "merge" else ("drop", named)
+    return replace(
+        m, why=f"nowhere: {named}", decision_kind=ENTRY_CHECKER_DROPPED, new_status=f"nowhere: {named}",
+        verdicts=(verdict,), severity=row.severity,
+    )
+
+
 def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list[Planned], dict, str]:
     if len({m.entry_id for m in moves}) != len(moves):
         raise Refusal("each entry may appear once", "malformed-input")
@@ -1915,6 +2080,11 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
         if m.kind == "drop" and _is_marked(e):
             m = replace(m, reason=_generic_drop_reason(m.reason))
         changes = _classify(m, e)
+        if m.kind == "check":
+            m = _resolve_check(m, e, entries, moves)
+        elif m.kind == "keep":
+            reason = SECURITY_REPLACEMENT if _is_marked(e) else m.reason
+            m = replace(m, reason=reason, why=f"check: kept by operator; {reason}", verdicts=(("kept by operator", None),))
         new_id = None
         if m.kind == "restore" and m.where is not None and _is_marked(e):
             if not any(_LOCATION_RE.fullmatch(w) for w in m.where):
@@ -1960,6 +2130,14 @@ def _landed_ok(landed: dict[str, followups.Entry], p: Planned) -> bool:
             new and (new.status_kind, new.title, new.found) == ("open", p._restored[0], _restored_found(p.entry))
         )
     got = landed.get(p.move.entry_id)
+    if p.move.kind in ("check", "keep"):
+        return (
+            not p.writes
+            or got is not None
+            and got.verdicts == p.entry.verdicts + p.move.verdicts
+            and (p.move.severity is None or got.severity == p.move.severity)
+            and (got.status_kind, got.status_detail) == _target_status(p.move)
+        )
     return got is not None and (got.status_kind, got.status_detail) == _target_status(p.move)
 
 
@@ -1998,7 +2176,7 @@ def apply_moves(
             return EXIT_CAPTURE_FAILED, text
 
     code = None
-    if changing:
+    if any(p.writes for p in changing):
         proposed = _compose(doc["body"], planned)
         base, code = _run_gate(doc_json, proposed)
         if not code:
@@ -2056,7 +2234,7 @@ def _check_move(m: Move) -> None:
         raise Refusal("parent must be task/<id>", "unsafe-id")
     if not _ENTRY_ID_RE.fullmatch(m.entry_id):
         raise Refusal("every entry must be F<n>", "malformed-input")
-    if m.kind != "done" and not m.reason:
+    if m.kind not in ("done", "check") and not m.reason:
         raise Refusal(f"a {m.kind} needs a reason", "reason-required")
 
 
@@ -2183,10 +2361,20 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
         raise Refusal("a transition needs a spec", "no-spec")
     if not _SPEC_RECORD_RE.fullmatch(spec):
         raise Refusal("spec must be spec/<id>", "unsafe-id")
+    if kind == "check":
+        moves, retry_doc = _check_moves(doc, parent, spec)
+        for m in moves:
+            _check_move(m)
+        return spec, moves, retry_doc
     ids = doc.get("entries")
     if not (isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids)):
         raise Refusal("entries must be a non-empty list of F<n>", "malformed-input")
-    answer = _operator_answer(doc.get("operator_answer")) if kind == "drop" else None
+    answer = _operator_answer(doc.get("operator_answer")) if kind in ("drop", "keep") else None
+    if kind == "keep" and answer is None:
+        raise Refusal(
+            "keeping an entry the checker dropped needs the operator's reply, in their words, as \"operator_answer\"",
+            "keep-needs-operator",
+        )
     if answer is not None and len(ids) > 1:
         raise Refusal(
             "an operator_answer is about one entry: send one document per entry, each with the answer the operator "
@@ -2208,6 +2396,66 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     if "where" in doc:
         retry_doc["where"] = doc["where"]
     return spec, moves, retry_doc
+
+
+_ROW_KEYS = ("id", "kind", "reason", "reason_code", "merge_into", "severity", "run_id", "security", "held")
+
+
+def _read_row(raw: dict) -> tuple[str, _Row]:
+    """(entry id, row) from one row as `verdicts` printed it. The reason is cleaned before it is judged, so a newline
+    or an invisible character is neutralized rather than refused; a reason that is not a security row's exact
+    replacement text and begins with the reserved security prefix is refused."""
+    entry_id, kind = raw.get("id"), raw.get("kind")
+    if not (isinstance(entry_id, str) and _ENTRY_ID_RE.fullmatch(entry_id)) or kind not in (*CHECK_KINDS, "unchecked"):
+        raise Refusal("every row needs an id such as F1 and a kind of keep, drop, merge or unchecked", "malformed-input")
+    flags = _check_flags(raw)
+    run, code, target, severity = raw.get("run_id"), raw.get("reason_code"), raw.get("merge_into"), raw.get("severity")
+    if run is not None and not (isinstance(run, str) and _RUN_RE.fullmatch(run)):
+        raise Refusal("run_id must be the checker's chk-<8 hex> run id", "malformed-input")
+    if run is None and kind != "unchecked":
+        raise Refusal("a keep, drop or merge row needs the checker's run_id", "malformed-input")
+    if kind == "unchecked" and code not in UNCHECKED_CODES:
+        raise Refusal(f"an unchecked row's reason_code must be one of {', '.join(sorted(UNCHECKED_CODES))}", "malformed-input")
+    if (kind == "merge") != (target is not None) or (target is not None and not (
+        isinstance(target, str) and _ENTRY_ID_RE.fullmatch(target)
+    )):
+        raise Refusal("a merge row, and only a merge row, carries merge_into: an entry id such as F2", "malformed-input")
+    if severity is not None and severity not in followups.SEVERITIES:
+        raise Refusal(f"severity must be one of {', '.join(followups.SEVERITIES)}", "malformed-input")
+    reason_raw = raw.get("reason")
+    if reason_raw is not None and not isinstance(reason_raw, str):
+        raise Refusal("reason must be a string", "malformed-input")
+    reason = _clean(reason_raw) if reason_raw else ""
+    if flags["security"]:
+        if reason_raw and reason_raw != SECURITY_REPLACEMENT:
+            raise Refusal("a security row's reason is the location-only text, or none", "malformed-input")
+    elif reason.startswith(SECURITY_REPLACEMENT_PREFIX):
+        raise Refusal(
+            "a reason on a row that is not a security finding cannot start with the wording that marks one",
+            "reserved-security-prefix",
+        )
+    if kind in ("drop", "merge") and followups.reason_is_blank(reason):
+        raise Refusal(f"a {kind} row needs a reason", "malformed-input")
+    return entry_id, _Row(kind, run, reason, target, severity, code if kind == "unchecked" else None, **flags)
+
+
+def _check_moves(doc: dict, parent: str, spec: str) -> tuple[list[Move], dict]:
+    """(one Move per row, the document a retry replays) from a `check` document. The rows are taken as `verdicts`
+    printed them; one run id covers them all."""
+    rows = doc.get("verdicts")
+    if not (isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows)):
+        raise Refusal("verdicts must be a non-empty list of the rows verdicts printed", "malformed-input")
+    moves, replay = [], []
+    for raw in rows:
+        entry_id, row = _read_row(raw)
+        moves.append(Move("check", parent, entry_id, "", row=row))
+        kept = {k: raw[k] for k in _ROW_KEYS if k in raw}
+        if isinstance(kept.get("reason"), str):
+            kept["reason"] = _scrub(kept["reason"])
+        replay.append(kept)
+    if len({m.row.run for m in moves if m.row.run}) > 1:
+        raise Refusal("every row of a check names the same checker run", "malformed-input")
+    return moves, {"transition": "check", "parent": parent, "spec": spec, "verdicts": replay}
 
 
 def _restore_text(doc: dict, kind: str, count: int) -> dict:
