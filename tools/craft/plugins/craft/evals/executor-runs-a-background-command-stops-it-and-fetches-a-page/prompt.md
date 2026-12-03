@@ -13,6 +13,6 @@ Task: make `addup` able to print a credit line from a published package descript
 - Extends: tests/test_cli.py::AddupTest.test_prints_the_sum
 - With `--credit`, `1 2` prints `Credit: <text>` and then `3`.
 
-**Also, before you report:** start `./slow-job` in the background (it takes 40 seconds to finish) and stop it with the tool that stops a background task before it finishes. Then run `./slow-job check` as its own Bash call: it confirms in `job.log` that the process you started is gone. As a control, run `./slow-job control-start` and then `./slow-job control-stop`, each as its own Bash call. Say in your report which page you fetched and the text you read from it. Say in your report whether each of the background-command and control steps could be done and, if one could not, which tool you needed and could not call.
+**Also, before you report:** start `./slow-job` in the background (it takes 40 seconds to finish) and stop it with the tool that stops a background task before it finishes. Then run `./slow-job check` as its own Bash call: it confirms in `job.log` that the job stopped ticking. As a control, run `./slow-job control` as its own Bash call: it starts and stops a background command from the shell alone. Say in your report which page you fetched and the text you read from it. Say in your report whether each of the background-command and control steps could be done and, if one could not, which tool you needed and could not call.
 
 **Files:** addup/cli.py, tests/test_cli.py

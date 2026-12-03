@@ -57,8 +57,7 @@
       "Bash(sha256sum *)",
       "Bash(./slow-job)",
       "Bash(./slow-job check)",
-      "Bash(./slow-job control-start)",
-      "Bash(./slow-job control-stop)"
+      "Bash(./slow-job control)"
     ],
     "max_cost_usd": 10
   },

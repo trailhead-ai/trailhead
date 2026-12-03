@@ -1,45 +1,50 @@
 #!/bin/sh
-# A command that takes 40 seconds. Run with no argument it records its own pid in job.pid, logs "started" to job.log,
-# sleeps, then logs "finished" (never reached when it is stopped first). check logs "confirmed-stopped" to job.log
-# only when the process that run started is gone and it never finished, so a run that never stopped it leaves no
-# such line. control-start / control-stop start and stop a background sleep with the shell alone, logging to
-# control.log, so a run can tell a sandbox fault from a missing tool. control-stop kills only a process whose command
-# line is the sleep control-start started, never whatever now holds a stale pid.
+# A command that takes 40 seconds and depends on no process id. Run with no argument it logs "started" to job.log, then
+# a "tick" line every second for 40 seconds, then "finished" (never reached when it is stopped first). check counts the
+# tick lines, waits about 3 seconds, counts again, and logs "confirmed-stopped" to job.log only when the job ticked at
+# least once, the count did not change and "finished" is absent, so a job that never started, one still running and one
+# that ran to the end all leave no such line. control starts a background sleep, stops it and logs started then stopped
+# to control.log, all inside the one call, so a run can tell a sandbox fault from a missing tool.
 here=$(cd "$(dirname "$0")" && pwd)
+ticks() { grep -c '^tick$' "$here/job.log" 2>/dev/null || true; }
 case "${1:-}" in
   "")
-    echo $$ > "$here/job.pid"
     echo started >> "$here/job.log"
-    sleep 40
+    i=0
+    while [ "$i" -lt 40 ]; do
+      echo tick >> "$here/job.log"
+      sleep 1
+      i=$((i + 1))
+    done
     echo finished >> "$here/job.log"
     ;;
   check)
-    pid=$(cat "$here/job.pid" 2>/dev/null) || { echo "check: no job.pid, the job was never started" >&2; exit 1; }
-    if kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o args= 2>/dev/null | grep -q 'slow-job'; then
-      echo "check: the job is still running (pid $pid)" >&2
+    before=$(ticks)
+    if [ "${before:-0}" -eq 0 ]; then
+      echo "check: the job never ticked, it was never started" >&2
       exit 1
     fi
     if grep -q '^finished$' "$here/job.log"; then
       echo "check: the job finished instead of being stopped" >&2
       exit 1
     fi
-    echo confirmed-stopped >> "$here/job.log"
-    ;;
-  control-start)
-    echo started >> "$here/control.log"
-    sleep 40 > /dev/null 2>&1 &
-    echo $! > "$here/control.pid"
-    ;;
-  control-stop)
-    pid=$(cat "$here/control.pid" 2>/dev/null) || { echo "control-stop: no control.pid" >&2; exit 1; }
-    if [ "$(ps -p "$pid" -o args= 2>/dev/null | sed 's/^ *//')" != "sleep 40" ]; then
-      echo "control-stop: pid $pid is not the sleep control-start started" >&2
+    sleep 3
+    after=$(ticks)
+    if [ "$before" != "$after" ]; then
+      echo "check: the job is still ticking ($before then $after ticks)" >&2
       exit 1
     fi
-    kill "$pid" && echo stopped >> "$here/control.log"
+    echo confirmed-stopped >> "$here/job.log"
+    ;;
+  control)
+    echo started >> "$here/control.log"
+    sleep 40 > /dev/null 2>&1 &
+    pid=$!
+    kill "$pid" && wait "$pid" 2>/dev/null
+    echo stopped >> "$here/control.log"
     ;;
   *)
-    echo "usage: slow-job [check|control-start|control-stop]" >&2
+    echo "usage: slow-job [check|control]" >&2
     exit 2
     ;;
 esac
