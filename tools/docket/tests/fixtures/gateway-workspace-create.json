@@ -33,7 +33,7 @@
     "body": {
       "reason": "workspace_cap_reached",
       "limit": 2,
-      "message": "Account A has already created 2 workspaces through the gateway, the most it may create; remove one with camp before creating another."
+      "message": "Account A already holds 2 workspaces, the most it may hold; remove one with camp before creating another."
     }
   },
   "setup_not_confined": {
@@ -95,7 +95,7 @@
     "status": 403,
     "body": {
       "reason": "account_unknown",
-      "message": "\"workspace.create\" has own-account reach, and the account of the target is unknown. Start a new session to register again."
+      "message": "\"workspace.create\" has own-account reach, and the account of the target is unknown. Ask the operator to check the camp group and hub configuration, then try again."
     }
   },
   "timeline_unwritable": {
