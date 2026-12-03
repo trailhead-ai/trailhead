@@ -496,7 +496,8 @@ def _count_line(view: View) -> str:
     if view.set_aside:
         parts.append(_plural(len(view.set_aside), "set-aside criterion", "set-aside criteria"))
     joined = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
-    rows = [row for g in view.gaps for row, _ in g.rows] + [r for r, _ in view.human_only + view.unclassified + view.set_aside]
+    rows = [row for g in view.gaps for row, _ in g.rows]
+    rows += [r for r, _ in view.human_only + view.unclassified + view.set_aside]
     specs = len({(r.vault, r.spec) for r in rows})
     where = "in 1 spec" if specs == 1 else f"across {specs} specs"
     return f"{joined}, {where}."

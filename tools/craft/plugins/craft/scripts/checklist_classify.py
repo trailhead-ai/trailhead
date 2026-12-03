@@ -158,7 +158,7 @@ def _classify(args, runner) -> int:
         raise Refusal(f"{spec_id} changed after it was read", "stale", 1)
     entry = answer._find_entry(body, args.criterion, slice_, "class-not-pending-check")
     if args.human_only:
-        kind, detail, outcome = waiting.CLASS_HUMAN_ONLY, _words(args), ""
+        kind, detail = waiting.CLASS_HUMAN_ONLY, _words(args)
         saved = f"saved: {entry.criterion_id} human-only"
     else:
         kind = waiting.CLASS_STOPGAP

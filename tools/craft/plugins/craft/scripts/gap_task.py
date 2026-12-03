@@ -60,9 +60,9 @@ cannot give), and prints one line `<vault>/task/<name> reused` when a live gap t
 `--means` after NFKC, case-folding and whitespace collapse (the spec vault is searched before
 trailhead; among several matching tasks the oldest by creation stamp is reused). The in-process
 entry is `ensure(vault, create_in, means, title, criterion, runner)`, which returns the link and
-`reused` or `created` and raises `Refused`. A reused task gets the criterion's back-link, a `**Criterion:** spec/<name>#ACn` line
-appended with `lore record update task/<name> --vault <vault> --diff` unless its body already has
-that line (`back-link-failed`, exit 2, when lore refuses the write). Otherwise it creates
+`reused` or `created` and raises `Refused`. A reused task gets the criterion's back-link, a
+`**Criterion:** spec/<name>#ACn` line appended with `lore record update task/<name> --vault <vault> --diff`
+unless its body already has that line (`back-link-failed`, exit 2, when lore refuses the write). Otherwise it creates
 `<create-in>/task/<name>` labelled `craft/gap=true` whose body is one
 `**Means:**` line and one `**Criterion:** spec/<name>#ACn` back-link (the id, never the criterion
 text) and prints `<create-in>/task/<name> created`. Done and dropped tasks never match. Exit codes: 0
