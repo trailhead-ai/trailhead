@@ -384,3 +384,106 @@ def test_opening_parts_leave_out_rows_written_after_turn_one(tmp_path):
     t = _type(tmp_path)
     assert "skill_listing" not in t["opening_parts"]["tokens"]
     assert t["growth_parts"]["tokens"]["skill_listing"]["median"] == 500
+
+
+def _ending(root, name, final_text, agent_type="builder", earlier_text="working"):
+    return _write_run(
+        root,
+        name,
+        agent_type,
+        [_user(), _asst("e_" + name, _usage(read=9000), text=earlier_text), _asst("f_" + name, _usage(read=9500), text=final_text)],
+    )
+
+
+def _outcomes(root, agent_type="builder"):
+    return _json(_run(root, "--json"))["types"][agent_type]["outcomes"]
+
+
+def test_final_messages_classify_into_blocked_needs_context_done_and_unknown(tmp_path):
+    _ending(tmp_path, "a", "Summary.\nStatus: BLOCKED\nfiles: 1")
+    _ending(tmp_path, "b", "NEEDS_CONTEXT: missing file")
+    _ending(tmp_path, "c", "Status: DONE_WITH_CONCERNS")
+    _ending(tmp_path, "d", "I finished the work and all looks fine.")
+    o = _outcomes(tmp_path)
+    assert (o["blocked"], o["needs_context"], o["done"], o["unknown"]) == (1, 1, 1, 1)
+    assert o["blocked_or_needs_context"] == {"count": 2, "share_all": 0.5, "share_classified": 2 / 3}
+
+
+def test_leading_blocked_token_classifies_as_blocked(tmp_path):
+    _ending(tmp_path, "a", "BLOCKED: cannot reach the registry")
+    assert _outcomes(tmp_path)["blocked"] == 1
+
+
+def test_status_is_read_from_the_last_text_not_an_earlier_one(tmp_path):
+    _ending(tmp_path, "a", "Status: DONE", earlier_text="Status: BLOCKED")
+    o = _outcomes(tmp_path)
+    assert (o["done"], o["blocked"]) == (1, 0)
+
+
+def test_earlier_status_does_not_classify_a_final_message_without_one(tmp_path):
+    _ending(tmp_path, "a", "all finished", earlier_text="Status: BLOCKED")
+    o = _outcomes(tmp_path)
+    assert (o["unknown"], o["blocked"]) == (1, 0)
+
+
+def test_unknown_runs_count_in_all_runs_share_but_not_classified_share(tmp_path):
+    _ending(tmp_path, "a", "Status: BLOCKED")
+    _ending(tmp_path, "b", "Status: DONE")
+    _ending(tmp_path, "c", "no status here")
+    _ending(tmp_path, "d", "none either")
+    t = _json(_run(tmp_path, "--json"))["types"]["builder"]
+    o = t["outcomes"]
+    assert t["runs"] == 4
+    assert o["unknown"] == 2
+    assert o["blocked_or_needs_context"]["share_all"] == 0.25
+    assert o["blocked_or_needs_context"]["share_classified"] == 0.5
+    assert o["unknown_share"] == 0.5
+
+
+def test_text_report_shows_both_shares_and_the_unknown_count_on_one_line(tmp_path):
+    _ending(tmp_path, "a", "Status: BLOCKED")
+    _ending(tmp_path, "b", "Status: DONE")
+    _ending(tmp_path, "c", "no status here")
+    _ending(tmp_path, "d", "none either")
+    line = next(x for x in _run(tmp_path).stdout.splitlines() if "blocked+needs_context" in x)
+    assert "1/4" in line and "1/2" in line and "unknown 2/4" in line
+
+
+def test_run_with_only_unknown_outcomes_has_no_classified_share(tmp_path):
+    _ending(tmp_path, "a", "no status")
+    o = _outcomes(tmp_path)
+    assert o["blocked_or_needs_context"]["share_classified"] is None
+    assert o["blocked_or_needs_context"]["share_all"] == 0.0
+    assert "-" in next(x for x in _run(tmp_path).stdout.splitlines() if "blocked+needs_context" in x)
+
+
+def test_last_message_split_over_two_rows_with_one_id_is_read_whole(tmp_path):
+    rows = [
+        _user(),
+        _asst("m1", _usage(read=9000), text="working"),
+        _asst("m2", _usage(read=9500, out=5), text="Status: BLOCKED"),
+        _asst("m2", _usage(read=9500, out=50), text="Summary of the work."),
+    ]
+    _write_run(tmp_path, "a", "builder", rows)
+    assert _outcomes(tmp_path)["blocked"] == 1
+
+
+def test_leading_token_of_a_split_last_message_is_read_from_its_first_row(tmp_path):
+    rows = [
+        _user(),
+        _asst("m1", _usage(read=9000), text="working"),
+        _asst("m2", _usage(read=9500, out=5), text="NEEDS_CONTEXT: need the spec"),
+        _asst("m2", _usage(read=9500, out=50), text="more detail"),
+    ]
+    _write_run(tmp_path, "a", "builder", rows)
+    assert _outcomes(tmp_path)["needs_context"] == 1
+
+
+def test_blocked_reason_text_never_appears_in_output(tmp_path):
+    _ending(tmp_path, "a", "BLOCKED: " + SENTINEL)
+    _ending(tmp_path, "b", "Status: NEEDS_CONTEXT\nreason " + SENTINEL)
+    _ending(tmp_path, "c", "free prose " + SENTINEL)
+    r = _run(tmp_path)
+    j = _run(tmp_path, "--json")
+    assert SENTINEL not in r.stdout + r.stderr + j.stdout + j.stderr
+    assert _outcomes(tmp_path)["blocked"] == 1

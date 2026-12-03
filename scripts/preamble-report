@@ -33,6 +33,12 @@ measurements can be added without re-walking files. `--json` prints
 {"skipped": {reason: n}, "types": {type: {"runs": n, "opening": {...},
 "calls": {"median": n}}}}, calls being deduplicated nonzero-usage API calls per run.
 
+Each run's outcome is read from its last assistant message (rows sharing one message.id are
+read whole): a `Status:` line value or a leading `BLOCKED:` / `NEEDS_CONTEXT:` token, classed done
+(DONE, DONE_WITH_CONCERNS), blocked, needs_context or unknown. Per type, `outcomes` carries the counts and
+the blocked-or-needs-context count with its share over all runs and over classified runs (null when none
+is classified); only the classification is kept, never the message text.
+
 Exits 2 with `preamble-report: <message>` when --root is missing.
 """
 
@@ -70,7 +76,9 @@ class Run:
     calls: list[dict] = field(default_factory=list)
     rows: list[dict] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
+    final_message: str = ""
     malformed_lines: int = 0
+    _final_id: str | None = field(default=None, repr=False)
 
     @property
     def opening(self) -> int:
@@ -149,6 +157,12 @@ def parse_run(path: Path) -> Run:
                         text = block.get("text")
                         if isinstance(text, str):
                             run.texts.append(text)
+                            mid_t = msg.get("id")
+                            if isinstance(mid_t, str) and mid_t == run._final_id:
+                                run.final_message += "\n" + text
+                            else:
+                                run.final_message = text
+                                run._final_id = mid_t if isinstance(mid_t, str) else None
             usage = msg.get("usage")
             if not isinstance(usage, dict) or not any(_num(usage.get(k)) for k in _USAGE_KEYS):
                 continue
@@ -195,6 +209,51 @@ def _quartiles(values: list[int]) -> dict:
     return {"p25": round(q[0]), "median": round(statistics.median(s)), "p75": round(q[2])}
 
 
+_STATUS_RE = re.compile(r"^[ \t*_>#-]*Status:[ \t*_]*([A-Za-z_]+)", re.MULTILINE)
+_LEADING_RE = re.compile(r"^\s*[*_]*(BLOCKED|NEEDS_CONTEXT):")
+_OUTCOMES = ("done", "blocked", "needs_context", "unknown")
+_STATUS_OUTCOME = {
+    "DONE": "done",
+    "DONE_WITH_CONCERNS": "done",
+    "BLOCKED": "blocked",
+    "NEEDS_CONTEXT": "needs_context",
+}
+
+
+def classify_outcome(final_message: str) -> str:
+    """Classify a run's last assistant message by its Status line or leading token; never returns text."""
+    m = _STATUS_RE.search(final_message)
+    if m:
+        return _STATUS_OUTCOME.get(m.group(1).upper(), "unknown")
+    m = _LEADING_RE.match(final_message)
+    return _STATUS_OUTCOME[m.group(1)] if m else "unknown"
+
+
+def _share(n: int, d: int) -> float | None:
+    return n / d if d else None
+
+
+def _outcome_summary(outcomes: list[str]) -> dict:
+    counts = {o: outcomes.count(o) for o in _OUTCOMES}
+    total = len(outcomes)
+    classified = total - counts["unknown"]
+    bnc = counts["blocked"] + counts["needs_context"]
+    return {
+        **counts,
+        "classified": classified,
+        "unknown_share": _share(counts["unknown"], total),
+        "blocked_or_needs_context": {
+            "count": bnc,
+            "share_all": _share(bnc, total),
+            "share_classified": _share(bnc, classified),
+        },
+    }
+
+
+def _pct(s: float | None) -> str:
+    return "-" if s is None else f"{s * 100:.1f}%"
+
+
 RESIDUAL = "not in transcript rows"
 
 
@@ -228,6 +287,7 @@ def analyse(run: Run) -> dict:
         "calls": len(run.calls),
         "opening_parts": _parts([r for r in run.rows if r["after_calls"] == 0], opening),
         "turn2": None,
+        "outcome": classify_outcome(run.final_message),
     }
     if len(run.calls) >= 2:
         t2 = _context(run.calls[1])
@@ -292,6 +352,7 @@ def build_report(root: Path, since: date | None, until: date | None) -> dict:
                       "context": _summary([x["context"] for x in with2])},
             "growth": _summary([x["growth"] for x in grown]),
             "growth_parts": _part_medians([x["parts"] for x in grown]),
+            "outcomes": _outcome_summary([r["outcome"] for r in v]),
         }
     return {"skipped": skipped, "types": types}
 
@@ -316,6 +377,14 @@ def format_text(report: dict) -> str:
             if toks:
                 body = ", ".join(f"{n}={p['median']}" for n, p in toks.items())
                 lines.append(f"  {label} (estimates, median tokens): {body}")
+        oc = d["outcomes"]
+        b = oc["blocked_or_needs_context"]
+        lines.append(
+            f"  outcomes: done={oc['done']} blocked={oc['blocked']} needs_context={oc['needs_context']} "
+            f"unknown={oc['unknown']} | blocked+needs_context {b['count']}/{d['runs']} ({_pct(b['share_all'])}) of all runs, "
+            f"{b['count']}/{oc['classified']} ({_pct(b['share_classified'])}) of classified, "
+            f"unknown {oc['unknown']}/{d['runs']}"
+        )
     return "\n".join(lines)
 
 
