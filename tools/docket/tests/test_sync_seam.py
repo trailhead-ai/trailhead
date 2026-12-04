@@ -65,6 +65,16 @@ class Host:
         assert proc.returncode == 0, proc.stderr
         return "main/blob/" + title.lower().replace(" ", "-")
 
+    def docket_process(self, *argv, stdin: bytes):
+        """The real docket CLI in its own process, its standard input a real pipe, resolving lore on PATH."""
+        shim = self.root / "bin"
+        shim.mkdir(exist_ok=True)
+        (shim / "lore").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{LORE}" "$@"\n')
+        (shim / "lore").chmod(0o755)
+        env = dict(self.env, PATH=f"{shim}{os.pathsep}{self.env['PATH']}")
+        return subprocess.run([sys.executable, str(PLUGIN_ROOT / "cli" / "docket"), *argv], input=stdin,
+                              capture_output=True, env=env, timeout=120)
+
     def docket(self, monkeypatch, capsys, *argv, runner=None):
         install(monkeypatch, changes.make_commands(runner or self.runner))
         code, doc, _ = run_cli(capsys, argv)
@@ -118,3 +128,15 @@ def test_a_remote_edit_that_lands_between_the_syncs_makes_the_change_lost_to_rem
     assert doc["lists"] == {"main": [{"kind": "blob", "slug": "from-a"}]}
     assert b.list_on_disk() == ["from-a"]
     assert remote_list(remote, b.env) == ["from-a"]
+
+
+def test_a_note_piped_into_a_real_docket_process_is_stored_trimmed(tmp_path, remote, monkeypatch, capsys):
+    host = Host(tmp_path / "a", remote, seed=True, name="main")
+    ref = host.note("Noted entry")
+    code, doc = host.docket(monkeypatch, capsys, "add", "--", ref)
+    assert (code, doc["outcome"]) == (0, "saved"), doc
+    proc = host.docket_process("note", "--stdin", "--", ref, stdin="  from a real pipe \n".encode())
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["outcome"] == "saved"
+    path = host.vault / "sites" / "docket" / "lists" / "main.json"
+    assert [e.get("note") for e in json.loads(path.read_text())["entries"]] == ["from a real pipe"]
