@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "entries": [
+    {
+      "kind": "task",
+      "slug": "alpha",
+      "note": "caf\u00e9 \u2713 \ud83d\ude00 \ud834\udd1e"
+    },
+    {
+      "kind": "task",
+      "slug": "beta"
+    }
+  ]
+}

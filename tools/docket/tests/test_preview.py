@@ -147,7 +147,7 @@ class TestPreviewEqualsTheRealMove:
 class TestUnreadableStoredList:
     @pytest.mark.parametrize("content", [
         "{not json",
-        json.dumps({"version": 3, "entries": []}),
+        json.dumps({"version": 4, "entries": []}),
     ], ids=["corrupt", "newer-version"])
     def test_a_stored_list_that_cannot_be_read_is_an_error_with_no_document_and_the_file_untouched(
         self, env, rig, content

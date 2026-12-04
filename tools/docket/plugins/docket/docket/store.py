@@ -2,7 +2,7 @@
 
 Layout, all inside the default vault (the `lore vault ls --json` entry whose scope is "default"):
 
-    <vault>/sites/docket/lists/<vault name>.json   one list per vault: {"version": 1 or 2, "entries": [...]}
+    <vault>/sites/docket/lists/<vault name>.json   one list per vault: {"version": 1, 2 or 3, "entries": [...]}
     <vault>/sites/docket/vault-order.json          {"version": 1, "order": [vault name, ...]}
     <vault>/.git/docket/                           lock file and staging files (never synced)
 
@@ -10,16 +10,21 @@ An entry is {"kind", "slug"} plus an optional {"workspace": {"group", "slug"}} a
 list only, an optional {"depends_on": [{"kind", "slug"}, ...]}: the same-vault entries this one waits
 on, in stored order. A depends_on is never empty, repeats no entry and never names its own entry; a
 ref to an entry that is not in the list, or refs that form a cycle, are still read as stored. Its
-vault is the vault the file is named for. Nothing else is stored.
+vault is the vault the file is named for. In a version 3 list only, an entry may also carry a "note"
+string: already trimmed, not empty and with no problem under docket/note_rules.py (at most 200 code
+points, no refused character). A version 3 list allows every key a version 2 list allows. Nothing else
+is stored.
 
-The version is chosen at write time: a list is written as version 2 exactly when some entry carries a
-dependency, and as version 1 (no depends_on key anywhere) otherwise, so removing the last dependency
-returns the file to version 1. A version 1 file holding a depends_on is refused as an unknown key.
-The vault order file stays at version 1.
+The version is chosen at write time: a list is written as version 3 while some entry carries a note,
+else as version 2 while some entry carries a dependency, else as version 1 (neither key anywhere), so
+removing the last note or dependency returns the file to the version that remains. A version 1 file
+holding a depends_on, or a version 1 or 2 file holding a note, is refused as an unknown key. A stored
+note that is untrimmed, empty, too long or holds a refused character makes the file unreadable and it is
+never rewritten. The vault order file stays at version 1.
 
 Reads are strict. A file is at most 256 KiB, is opened with O_NOFOLLOW (as is every directory
 below the vault root), must be a regular file, and must be UTF-8 JSON with no duplicate keys, no
-NaN or Infinity, no unknown keys, version 1 or 2 (1 for the order file), no duplicate entries and only safe values.
+NaN or Infinity, no unknown keys, version 1, 2 or 3 (1 for the order file), no duplicate entries and only safe values.
 A file holding git conflict markers is refused with the file named and the vault to resolve it in. A
 file with a higher version than the format knows is refused as written by a newer docket and is never rewritten. Reads
 take no lock: a write replaces the whole file atomically.
@@ -57,10 +62,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, NamedTuple, Sequence
 
 from docket.clean import clean
+from docket import note_rules
 from docket.errors import DocketError
 
 FORMAT_VERSION = 1
 DEPENDENCY_FORMAT_VERSION = 2
+NOTE_FORMAT_VERSION = 3
 MAX_FILE_BYTES = 256 * 1024
 SHOWN_CHARS = 40
 DEFAULT_LOCK_DEADLINE = 30.0
@@ -130,6 +137,22 @@ def validate_slug(slug: Any) -> str:
     return _check(_SLUG, slug, "slug")
 
 
+def _check_stored_note(note: Any) -> None:
+    """Refuse anything that is not a stored note; the message never carries the text."""
+    if not isinstance(note, str):
+        raise UnsafeNameError("note must be a string")
+    trimmed = note_rules.normalise(note)
+    if trimmed is None:
+        raise UnsafeNameError("note must not be empty")
+    if trimmed != note:
+        raise UnsafeNameError("note must be trimmed")
+    why = note_rules.problem(note)
+    if why == note_rules.NOTE_TOO_LONG:
+        raise UnsafeNameError(f"note is longer than {note_rules.MAX_NOTE_CODE_POINTS} code points")
+    if why is not None:
+        raise UnsafeNameError("note holds a refused character")
+
+
 @dataclass(frozen=True)
 class Workspace:
     group: str
@@ -146,6 +169,7 @@ class Entry:
     slug: str
     workspace: Workspace | None = None
     depends_on: tuple[tuple[str, str], ...] = ()
+    note: str | None = None
 
     def __post_init__(self) -> None:
         validate_kind(self.kind)
@@ -153,6 +177,8 @@ class Entry:
         for kind, slug in self.depends_on:
             validate_kind(kind)
             validate_slug(slug)
+        if self.note is not None:
+            _check_stored_note(self.note)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -249,7 +275,11 @@ def _parse_depends_on(raw: Any, owner: tuple[str, str]) -> tuple[tuple[str, str]
 
 
 def _parse_entry(raw: Any, version: int) -> Entry:
-    optional = {"workspace", "depends_on"} if version >= DEPENDENCY_FORMAT_VERSION else {"workspace"}
+    optional = {"workspace"}
+    if version >= DEPENDENCY_FORMAT_VERSION:
+        optional.add("depends_on")
+    if version >= NOTE_FORMAT_VERSION:
+        optional.add("note")
     obj = _exact_keys(raw, {"kind", "slug"}, optional, "entry")
     depends_on: tuple[tuple[str, str], ...] = ()
     if "depends_on" in obj:
@@ -258,7 +288,7 @@ def _parse_entry(raw: Any, version: int) -> Entry:
     if "workspace" in obj:
         ws = _exact_keys(obj["workspace"], {"group", "slug"}, set(), "workspace")
         workspace = Workspace(ws["group"], ws["slug"])
-    return Entry(obj["kind"], obj["slug"], workspace, depends_on)
+    return Entry(obj["kind"], obj["slug"], workspace, depends_on, obj.get("note"))
 
 
 def _parse_list(doc: dict[str, Any]) -> DocketList:
@@ -285,17 +315,24 @@ def _parse_order(doc: dict[str, Any]) -> tuple[str, ...]:
 
 
 def entry_doc(entry: Entry) -> dict[str, Any]:
-    """An entry as it is stored: {"kind", "slug"} plus {"workspace": {"group", "slug"}} when it has one."""
+    """An entry as it is stored: {"kind", "slug"} plus the workspace, depends_on and note it has."""
     doc: dict[str, Any] = {"kind": entry.kind, "slug": entry.slug}
     if entry.workspace is not None:
         doc["workspace"] = {"group": entry.workspace.group, "slug": entry.workspace.slug}
     if entry.depends_on:
         doc["depends_on"] = [{"kind": kind, "slug": slug} for kind, slug in entry.depends_on]
+    if entry.note is not None:
+        doc["note"] = entry.note
     return doc
 
 
 def _serialize_list(lst: DocketList) -> dict[str, Any]:
-    version = DEPENDENCY_FORMAT_VERSION if any(e.depends_on for e in lst.entries) else FORMAT_VERSION
+    if any(e.note is not None for e in lst.entries):
+        version = NOTE_FORMAT_VERSION
+    elif any(e.depends_on for e in lst.entries):
+        version = DEPENDENCY_FORMAT_VERSION
+    else:
+        version = FORMAT_VERSION
     return {"version": version, "entries": [entry_doc(e) for e in lst.entries]}
 
 
@@ -476,8 +513,9 @@ class Store:
                 "It will not be rewritten."
             )
         if isinstance(version, bool) or version not in range(FORMAT_VERSION, latest + 1):
-            raise UnreadableListError(f"{path} has an unsupported version {_shown(version)}; expected "
-                f"{FORMAT_VERSION if latest == FORMAT_VERSION else f'{FORMAT_VERSION} or {latest}'}")
+            names = [str(v) for v in range(FORMAT_VERSION, latest + 1)]
+            expected = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+            raise UnreadableListError(f"{path} has an unsupported version {_shown(version)}; expected {expected}")
         return doc
 
     def read_list(self, vault: str) -> DocketList:
@@ -486,7 +524,7 @@ class Store:
         data, path = self._read_file(("sites", "docket", "lists"), f"{vault}.json")
         if data is None:
             return DocketList(())
-        doc = self._decode(data, path, DEPENDENCY_FORMAT_VERSION)
+        doc = self._decode(data, path, NOTE_FORMAT_VERSION)
         try:
             return _parse_list(doc)
         except (ValueError, UnsafeNameError) as exc:

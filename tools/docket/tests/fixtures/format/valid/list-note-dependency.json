@@ -1,0 +1,20 @@
+{
+  "version": 3,
+  "entries": [
+    {
+      "kind": "task",
+      "slug": "alpha",
+      "depends_on": [
+        {
+          "kind": "task",
+          "slug": "beta"
+        }
+      ],
+      "note": "Wait for the quote"
+    },
+    {
+      "kind": "task",
+      "slug": "beta"
+    }
+  ]
+}
