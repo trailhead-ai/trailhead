@@ -82,6 +82,16 @@ def _no_host_credential_config(request, monkeypatch):
     monkeypatch.setattr(provenance, "read_credential_config", lambda checkout, env, *, timeout: [])
 
 
+_PROXY_VARIABLES = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_proxy(monkeypatch):
+    """The host's proxy variables decide whether the pinned runner pins an empty proxy."""
+    for name in _PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
 def _env(tmp_path: Path) -> dict[str, str]:
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
@@ -1927,6 +1937,35 @@ def _serve_with_basic_auth(root: Path, user: str, password: str):
         thread.join()
 
 
+@contextlib.contextmanager
+def _recording_proxy():
+    """An http proxy on 127.0.0.1 that answers 502 to everything and records each
+    request line. Yields its url and the list of recorded requests."""
+    requests: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _record(self):
+            requests.append(f"{self.command} {self.path}")
+            self.send_response(502)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST = do_CONNECT = _record
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 _HOSTILE_CONFIGS = {
     "fetch": (("fetch", "--quiet", "--", "origin"), '[remote "origin"]\n\turl = {url}\n\tuploadpack = {script}\n'),
     "status": (("status", "--porcelain"), "[core]\n\tfsmonitor = {script}\n"),
@@ -2070,6 +2109,40 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         assert proc.returncode == 0
         assert proc.stdout.rstrip("\n") == pinned
+
+    @pytest.mark.parametrize(
+        ("variable", "scheme"),
+        [
+            ("http_proxy", "http"),
+            ("all_proxy", "http"),
+            ("ALL_PROXY", "http"),
+            ("https_proxy", "https"),
+            ("HTTPS_PROXY", "https"),
+            ("all_proxy", "https"),
+        ],
+    )
+    def test_a_fetch_goes_through_the_proxy_the_environment_names(self, tmp_path, variable, scheme):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        _git(checkout, "remote", "set-url", "origin", f"{scheme}://example.invalid/r.git")
+        with _recording_proxy() as (proxy_url, requests):
+            update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30,
+                env={**_env(tmp_path), variable: proxy_url},
+            )
+
+        assert requests != []
+
+    def test_a_fetch_with_no_environment_proxy_ignores_a_proxy_set_in_the_checkout_config(self, tmp_path):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        with _recording_proxy() as (proxy_url, requests):
+            _git(checkout, "remote", "set-url", "origin", "http://example.invalid/r.git")
+            with (checkout / ".git" / "config").open("a") as config:
+                config.write(f"[http]\n\tproxy = {proxy_url}\n")
+            update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30, env=_env(tmp_path)
+            )
+
+        assert requests == []
 
     def test_the_pinned_config_is_added_after_the_environment_s_own_entries(self, tmp_path):
         checkout = _checkout(tmp_path)

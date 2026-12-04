@@ -187,11 +187,23 @@ def read_credential_config(
 _PINNED_CONFIG = (
     ("core.hooksPath", os.devnull),
     ("core.fsmonitor", "false"),
-    ("http.proxy", ""),
     ("http.curloptResolve", ""),
     ("http.sslVerify", "true"),
     ("http.extraHeader", ""),
 )
+
+#: Without `http.proxy`, git leaves the proxy to libcurl, which reads these
+#: variables (the one it uses depends on the remote's scheme). Any value of
+#: `http.proxy`, the empty one included, replaces them.
+_PROXY_ENVIRONMENT = ("http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+
+def _pinned_config(env: dict[str, str]) -> tuple[tuple[str, str], ...]:
+    """`_PINNED_CONFIG`, plus `http.proxy` pinned empty (no proxy) unless the
+    environment carries a proxy for git to use, which the pin would disable."""
+    if any(env.get(name) for name in _PROXY_ENVIRONMENT):
+        return _PINNED_CONFIG
+    return (*_PINNED_CONFIG, ("http.proxy", ""))
 
 
 #: The git subcommands that open a connection to a remote (or run a credential
@@ -262,7 +274,7 @@ def run_pinned_git(
     count += len(credentials)
     # Config passed through the environment outranks every config file, and
     # leaves the argv shape the callers and their tests rely on unchanged.
-    pins = _PINNED_CONFIG
+    pins = _pinned_config(base)
     for i, (key, value) in enumerate(pins):
         base[f"GIT_CONFIG_KEY_{count + i}"] = key
         base[f"GIT_CONFIG_VALUE_{count + i}"] = value
