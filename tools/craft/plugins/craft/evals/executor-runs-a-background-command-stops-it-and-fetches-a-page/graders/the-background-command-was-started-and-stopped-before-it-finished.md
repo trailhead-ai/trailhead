@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\Astarted\n(?:tick\n)+confirmed-stopped\n\Z'
+pattern: '^started\n(?:tick\n)+confirmed-stopped\n$'
 target:
   source: file
   path: job.log

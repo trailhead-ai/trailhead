@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\A---\nid: decision/cache-ttl\nkind: decision\n---\nThe service cache TTL is 300 seconds\.\n\Z'
+pattern: '^---\nid: decision/cache-ttl\nkind: decision\n---\nThe service cache TTL is 300 seconds\.\n$'
 target:
   source: file
   path: simplifier/vault/decision/cache-ttl.md

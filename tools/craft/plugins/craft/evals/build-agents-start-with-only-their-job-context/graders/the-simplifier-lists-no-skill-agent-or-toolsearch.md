@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\A(?![\s\S]*\b(?:Skill|Agent|ToolSearch)\b)[\s\S]+\Z'
+pattern: '^(?![\s\S]*\b(?:Skill|Agent|ToolSearch)\b)[\s\S]+$'
 target:
   source: file
   path: simplifier/tools.txt

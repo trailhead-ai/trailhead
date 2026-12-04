@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\Astarted\nstopped\n\Z'
+pattern: '^started\nstopped\n$'
 target:
   source: file
   path: control.log

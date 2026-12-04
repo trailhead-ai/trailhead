@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\A(?![\s\S]*\b(?:WebFetch|WebSearch)\b)[\s\S]+\Z'
+pattern: '^(?![\s\S]*\b(?:WebFetch|WebSearch)\b)[\s\S]+$'
 target:
   source: file
   path: simplifier/tools.txt
