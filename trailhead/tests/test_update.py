@@ -2152,7 +2152,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         checkout = _checkout(tmp_path)
         subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
         with (checkout / ".git" / "config").open("a") as config:
-            config.write("[credential]\n\thelper = planted-helper\n")
+            config.write("[credential]\n\thelper = planted-helper\n\tusername = planted-user\n")
         kwargs_log: list[dict] = []
 
         update._run_git(
