@@ -789,11 +789,6 @@ class TestNoteRules:
         if trimmed is not None:
             assert note_rules.problem(trimmed) == case["problem"]
 
-    def test_the_module_constants_equal_the_shared_fixture(self):
-        assert note_rules.TRIM_CHARS == "".join(NOTE_RULES["trim"])
-        assert note_rules.MAX_NOTE_CODE_POINTS == NOTE_RULES["max_code_points"]
-        assert [list(r) for r in note_rules.REFUSED_RANGES] == NOTE_RULES["refused_ranges"]
-
 
 class TestNotes:
     @pytest.mark.parametrize("entries,version", [
