@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from trailhead import doctor
+from trailhead import doctor, provenance
 
 from ._git_support import hermetic_git_env  # noqa: F401
 
@@ -112,6 +112,22 @@ def _no_real_lore(monkeypatch: pytest.MonkeyPatch) -> None:
         raise FileNotFoundError("lore")
 
     monkeypatch.setattr(doctor, "_default_lore_runner", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_host_credential_config(request, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the pinned git runner from reading the host's system and global config.
+
+    `provenance.run_pinned_git` reads the `credential.*` entries of those files for
+    `fetch` unless handed a `credential_reader`, so any test that drives it with a
+    fake runner (the update check, the update apply, the session-start hook) would
+    otherwise forward whatever the developer's machine configures. A test that
+    means the real read passes `read_credential_config` as the reader itself, or
+    is a `seam_real` test.
+    """
+    if "seam_real" in request.keywords:
+        return
+    monkeypatch.setattr(provenance, "read_credential_config", lambda checkout, env, *, timeout: [])
 
 
 @pytest.fixture()

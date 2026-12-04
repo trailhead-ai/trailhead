@@ -72,16 +72,6 @@ _PINS = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _no_host_credential_config(request, monkeypatch):
-    """Keep the pinned git runner from reading the host's system and global config
-    in tests that hand it a fake runner; a test that means the real read injects
-    `_REAL_CREDENTIAL_READER` or is a `seam_real` test."""
-    if "seam_real" in request.keywords:
-        return
-    monkeypatch.setattr(provenance, "read_credential_config", lambda checkout, env, *, timeout: [])
-
-
 _PROXY_VARIABLES = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
 
 

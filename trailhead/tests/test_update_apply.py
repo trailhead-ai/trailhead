@@ -1615,3 +1615,23 @@ class TestRebuildShimsAfterARefusedPin:
         with patch("trailhead.install.create_shims", side_effect=[refusal, built]):
             assert update._rebuild_shims(cfg, env={}) is True
         assert "refused to build the outpost-gateway shim: /x" in capsys.readouterr().err
+
+
+class TestHostGitConfigStaysOutOfFakeRunnerTests:
+    def test_a_fetch_through_a_fake_runner_forwards_nothing_from_the_host_s_git_config(self, tmp_path):
+        host_config = tmp_path / "host-gitconfig"
+        host_config.write_text("[credential]\n\thelper = host-helper\n")
+        checkout = _checkout(tmp_path)
+        seen: list[dict] = []
+
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: seen.append(kw), timeout=30,
+            env={**_env(tmp_path), "GIT_CONFIG_GLOBAL": str(host_config)},
+        )
+
+        env = seen[0]["env"]
+        count = int(env["GIT_CONFIG_COUNT"])
+        helpers = [
+            env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count) if env[f"GIT_CONFIG_KEY_{i}"] == "credential.helper"
+        ]
+        assert helpers == [""]
