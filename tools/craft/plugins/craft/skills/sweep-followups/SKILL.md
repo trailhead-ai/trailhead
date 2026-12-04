@@ -68,7 +68,9 @@ Number the specs to check 1, 2, 3, ... in listing order. For each one, in turn:
 
 It writes `items.json`, `open-entries.json` and `read.json` in that directory. When it prints
 `nothing to check` or exits non-zero, report its `reason-code:` token, leave the spec out of
-`apply`, and go on to the next spec.
+`apply`, and go on to the next spec. `nothing to check` means every open entry gained a verdict
+after the listing was made, so the spec has nothing left to check: say that, and when the summary
+lists the spec among those with no result, say that no further run is needed for it.
 4. Dispatch `followup-checker` once, with the two file paths `items.json` and `open-entries.json`
    and the listing's `repository` for this spec as the working-tree root, so it judges the code of
    the repository the spec's entries name. Write its whole reply to `<sweep>/<n>/reply.md` with the
