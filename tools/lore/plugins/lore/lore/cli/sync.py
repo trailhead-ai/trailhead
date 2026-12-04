@@ -121,6 +121,9 @@ from .common import (
     machine_state_key,
     vault_refusal_condition,
 )
+import re
+
+from ..config.agent_ruleset import EVENTS_DIR
 from .init import _SITES_DIR
 
 #: A staged set at or under this many items is listed one item per line in a
@@ -1075,6 +1078,21 @@ def _push_one(
 #: absent — the write lock sidecar and never part of the commit scope.
 _COMMIT_SCOPE_ROOT_FILES = (".gitignore",)
 
+#: The only files under `events/` that are committed: `events/<host>/<name>.jsonl`.
+_EVENT_FILE_RE = re.compile(r"^" + re.escape(EVENTS_DIR) + r"/[^/]+/[^/]+\.jsonl$")
+
+
+def _untracked_event_paths(vault: Path) -> list[str]:
+    """Every untracked file under `events/`, one path per file (a status line
+    collapses an untracked directory to its name). Ignored files are listed too,
+    so a stray the vault's `.gitignore` hides is still named in the notice."""
+    if not (vault / EVENTS_DIR).is_dir():
+        return []
+    rc, out, _ = _git(vault, "ls-files", "-z", "--others", "--", EVENTS_DIR)
+    if rc != 0:
+        return []
+    return sorted(p for p in out.split("\0") if p)
+
 def _untracked_allowlist_pathspecs(vault: Path) -> list[str]:
     """The allow-listed pathspecs an UNTRACKED addition may be staged under in
     *vault*: every record kind directory, the ``sites/`` free-write zone, and
@@ -1096,7 +1114,11 @@ def _untracked_allowlist_pathspecs(vault: Path) -> list[str]:
     every record kind.
     """
     candidates = sorted(record_model.KINDS) + [_SITES_DIR, *_COMMIT_SCOPE_ROOT_FILES]
-    return [name for name in candidates if (vault / name).exists()]
+    paths = [name for name in candidates if (vault / name).exists()]
+    paths += [
+        f":(literal){p}" for p in _untracked_event_paths(vault) if _EVENT_FILE_RE.match(p)
+    ]
+    return paths
 
 
 def _stray_untracked_paths(status_lines: list[str], allowed_tops: set[str]) -> list[str]:
@@ -1111,7 +1133,10 @@ def _stray_untracked_paths(status_lines: list[str], allowed_tops: set[str]) -> l
             continue
         path = line[3:].strip()
         top = path.split("/", 1)[0]
-        if top not in allowed_tops:
+        if top == EVENTS_DIR:
+            if not _EVENT_FILE_RE.match(path):
+                strays.append(path)
+        elif top not in allowed_tops:
             strays.append(path)
     return strays
 
@@ -1126,7 +1151,14 @@ def _probe_vault_status(vault: Path) -> tuple[int, list[str], list[str], list[st
     rc, status_out, stderr = _git(vault, "status", "--porcelain", "--", ".", *_STATUS_EXCLUDE_PATHSPECS)
     if rc != 0:
         return rc, [], [], [], stderr
-    lines = [ln for ln in status_out.splitlines() if ln.strip()]
+    lines = []
+    for ln in status_out.splitlines():
+        if not ln.strip():
+            continue
+        if ln.startswith("??") and ln[3:].strip().split("/", 1)[0] == EVENTS_DIR:
+            continue
+        lines.append(ln)
+    lines += [f"?? {p}" for p in _untracked_event_paths(vault)]
     allowed = set(_untracked_allowlist_pathspecs(vault))
     strays = _stray_untracked_paths(lines, allowed)
     stray_set = set(strays)

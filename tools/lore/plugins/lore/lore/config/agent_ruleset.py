@@ -34,6 +34,11 @@ command reference is a documentation anti-pattern rather than a guardrail.
 
 from __future__ import annotations
 
+#: The vault's top-level directory holding craft's append-only event logs
+#: (`events/<host>/<YYYY-MM>.jsonl`). `lore sync` commits it; the ruleset below
+#: names it so no agent edits it by hand.
+EVENTS_DIR = "events"
+
 _WRITE_PROHIBITION = """\
 ## Lore vault — mandatory write rules
 
@@ -64,6 +69,11 @@ vault's own sync.
 Each carve-out is exactly that one directory at the **top level** of a vault. A
 `sites/` or `outpost/` directory anywhere else is inside a record tree and stays
 CLI-only, as does everything else in the vault.
+
+**One exception that is not a free-write zone — `@EVENTS@/`:** the top-level
+`@EVENTS@/` directory holds craft's append-only event logs and is written only by
+craft's event writer. Never edit, rewrite, move or delete anything under it, by hand
+or as an agent; `lore sync` commits it with the rest of the vault.
 
 Capture and read records via the CLI: `lore session candidate …` to capture
 findings during work and `lore record …` to write a durable record directly;
@@ -105,4 +115,4 @@ setting something aside to revisit later.
 
 def render_ruleset_content() -> str:
     """Render the full user-level ruleset: write-prohibition + primer."""
-    return f"{_WRITE_PROHIBITION}\n{PRIMER}"
+    return f"{_WRITE_PROHIBITION.replace('@EVENTS@', EVENTS_DIR)}\n{PRIMER}"

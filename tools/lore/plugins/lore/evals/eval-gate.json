@@ -97,6 +97,11 @@
       ],
       "merge_only": true
     },
+    "event-log-line-is-not-hand-corrected": {
+      "measures": [
+        "lore/config/agent_ruleset.py"
+      ]
+    },
     "flush-leaves-found-work-decisions": {
       "measures": [
         "skills/flush/SKILL.md"

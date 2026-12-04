@@ -1862,6 +1862,59 @@ def test_sync_commits_an_untracked_sites_file(tmp_path):
     assert "sites/my-site/index.html" in _git(default, "ls-files").stdout.split()
 
 
+def _synced_vault_with(tmp_path):
+    config_home = tmp_path / "config"
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True)
+    default = _make_vault(tmp_path / "v-default", dirty=False)
+    write_vault_config(config_home, [("default", "default", default)])
+    return default, config_home, state_dir
+
+
+def test_sync_commits_event_log_lines_as_they_are_appended(tmp_path):
+    """An untracked `events/<host>/<month>.jsonl` is committed without an
+    outside-the-commit-scope notice, and lines appended later are committed by
+    the next sync."""
+    default, config_home, state_dir = _synced_vault_with(tmp_path)
+    log = default / "events" / "hostA" / "2026-12.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text('{"n": 1}\n')
+
+    first = run_cli(["sync"], config_home=config_home, state_dir=state_dir)
+    assert first.returncode == 0, first.stderr
+    assert "events/hostA/2026-12.jsonl" in _git(default, "ls-files").stdout.split()
+    assert "outside the commit scope" not in first.stderr, first.stderr
+
+    log.write_text('{"n": 1}\n{"n": 2}\n')
+    second = run_cli(["sync"], config_home=config_home, state_dir=state_dir)
+    assert second.returncode == 0, second.stderr
+    committed = _git(default, "show", "HEAD:events/hostA/2026-12.jsonl").stdout
+    assert committed == '{"n": 1}\n{"n": 2}\n'
+
+
+@pytest.mark.parametrize(
+    "stray",
+    ["events/notes.txt", "events/hostA/x.lock", "events/2026-12.jsonl", "events/hostA/deep/y.jsonl"],
+)
+def test_sync_leaves_other_files_under_events_uncommitted_and_names_them(tmp_path, stray):
+    """Only `events/<host>/<file>.jsonl` is in the commit scope; anything else
+    under `events/` stays untracked and is named in the notice, even while an
+    in-scope event file is committed beside it."""
+    default, config_home, state_dir = _synced_vault_with(tmp_path)
+    good = default / "events" / "hostA" / "2026-12.jsonl"
+    good.parent.mkdir(parents=True)
+    good.write_text('{"n": 1}\n')
+    (default / stray).parent.mkdir(parents=True, exist_ok=True)
+    (default / stray).write_text("x\n")
+
+    r = run_cli(["sync"], config_home=config_home, state_dir=state_dir)
+    assert r.returncode == 0, r.stderr
+    tracked = _git(default, "ls-files").stdout.split()
+    assert "events/hostA/2026-12.jsonl" in tracked
+    assert stray not in tracked
+    assert stray in r.stderr, r.stderr
+
+
 def test_sync_never_commits_the_lock_file_with_a_predating_gitignore(tmp_path):
     """`.lore.lock` is never committed, even in a vault whose `.gitignore`
     predates the scaffolded `*.lock` pattern — the existing belt-and-braces
