@@ -10,7 +10,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import json
+
 import pytest
+
+from _lore_runner import LoreRunner
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
 if str(_SCRIPTS) not in sys.path:
@@ -20,6 +24,11 @@ _spec = importlib.util.spec_from_file_location("run_block_under_test", _SCRIPTS 
 rb = importlib.util.module_from_spec(_spec)
 sys.modules["run_block_under_test"] = rb
 _spec.loader.exec_module(rb)
+
+_rec_spec = importlib.util.spec_from_file_location("record_under_test_run_block", _SCRIPTS / "record.py")
+record = importlib.util.module_from_spec(_rec_spec)
+sys.modules["record_under_test_run_block"] = record
+_rec_spec.loader.exec_module(record)
 
 POINTER = "- Q{n}: still open — answer goes under the original Q{n} entry"
 OPTS = "  - Options: (a) keep the old shape — costs a rewrite; (b) split the task — costs a day (recommended)"
@@ -704,3 +713,42 @@ def test_heading_in_an_earlier_closed_fence_does_not_condemn_a_later_unclosed_on
     body = "```\n## Unattended run\n```\n" + block(outcome="stuck") + "\n~~~\nnever closed\n"
     out = report(body, capsys, monkeypatch)
     assert "latest-outcome: stuck" in out.splitlines()
+
+def write_entries(tmp_path, body, entries):
+    lore = LoreRunner(tmp_path)
+    assert lore(["record", "create", "--kind", "task", "--title", "Host", "--status", "in-progress"], body).returncode == 0
+    for entry in entries:
+        code = record.main(["block", "--task", "task/host"], lore=lore, stdin=io.BytesIO(json.dumps(entry).encode()))
+        assert code == 0
+    return json.loads(lore(["record", "show", "--json", "task/host"]).stdout)["body"], lore
+
+
+QUESTION = {"entry": "question", "summary": "which way", "question": "what to do", "progress": "built half",
+            "options": [{"text": "keep", "cost": "a rewrite"}, {"text": "split", "cost": "a day", "recommended": True}]}
+
+
+def test_entries_written_by_record_py_read_back_with_the_latest_outcome_and_highest_q(tmp_path, capsys, monkeypatch):
+    entries = [
+        {"entry": "decision", "summary": "chose x", "question": "which", "choice": "x", "reasoning": "smaller"},
+        QUESTION,
+        QUESTION,
+        {"entry": "checkpoint", "text": "second question parked"},
+        {"entry": "outcome", "kind": "needs-a-decision"},
+    ]
+    body, _ = write_entries(tmp_path, "# Host\n\n" + block(), entries)
+    out = report(body, capsys, monkeypatch)
+    assert "latest-outcome: needs-a-decision" in out.splitlines()
+    assert "highest-q: Q2" in out.splitlines()
+    assert fenced(out, "latest-checkpoint:") == ["second question parked"]
+    assert qline(out, 2) == "question: Q2 block=1 status=unanswered match=none applied=no"
+
+
+def test_a_question_added_after_an_answered_one_keeps_the_answer_attached_and_takes_the_next_number(tmp_path, capsys, monkeypatch):
+    body, lore = write_entries(tmp_path, "# Host\n\n" + block(), [QUESTION])
+    answered = body.replace("  - Progress: built half\n", "  - Progress: built half\n**Answer:** (b)\n")
+    assert lore(["record", "update", "task/host"], answered).returncode == 0
+    code = record.main(["block", "--task", "task/host"], lore=lore, stdin=io.BytesIO(json.dumps(QUESTION).encode()))
+    assert code == 0
+    out = report(json.loads(lore(["record", "show", "--json", "task/host"]).stdout)["body"], capsys, monkeypatch)
+    assert qline(out, 1) == "question: Q1 block=1 status=answered match=option:b applied=no"
+    assert "question: Q2 block=1 status=unanswered match=none applied=no" in out.splitlines()
