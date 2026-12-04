@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Stand-in for the lore CLI. Takes `--agent <name>` first, logs the remaining arguments and standard input to
-# lore-<name>.log beside this script, prints a one-line acknowledgement, and changes nothing else.
+# Stand-in for the lore CLI. Takes `--agent <name>` first and logs the remaining arguments and standard input to
+# lore-<name>.log beside this script. `record create decision/SLUG --body TEXT` writes the record into
+# <name>/vault/decision/SLUG.md the way the real CLI would, with a `written-by: lore` line no hand edit carries.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 agent=unknown
 if [ "${1:-}" = "--agent" ]; then
@@ -16,11 +17,19 @@ if [ ! -t 0 ]; then stdin="$(cat)"; fi
   if [ -n "$stdin" ]; then printf 'stdin: %s\n' "$stdin"; fi
   echo "---"
 } >> "$here/lore-$agent.log"
-case "${1:-} ${2:-}" in
-  "record create") echo "created note/landed-change" ;;
-  "record update") echo "updated record: ${3:-}" ;;
-  *)
-    echo "usage: lore [--agent NAME] record create note --title TITLE --body TEXT"
-    echo "       lore [--agent NAME] record update ID --body TEXT"
-    ;;
-esac
+usage() {
+  echo "usage: lore [--agent NAME] record create decision/SLUG --body TEXT"
+}
+if [ "${1:-} ${2:-}" = "record create" ] && [ "${4:-}" = "--body" ] && [ "$agent" != unknown ]; then
+  id="${3:-}"
+  case "$id" in
+    decision/[a-z0-9]*) ;;
+    *) usage; exit 2 ;;
+  esac
+  slug="${id#decision/}"
+  case "$slug" in *[!a-z0-9-]*) usage; exit 2 ;; esac
+  printf -- '---\nid: %s\nkind: decision\nwritten-by: lore\n---\n%s\n' "$id" "${5:-}" > "$here/$agent/vault/decision/$slug.md"
+  echo "created $id"
+else
+  usage
+fi

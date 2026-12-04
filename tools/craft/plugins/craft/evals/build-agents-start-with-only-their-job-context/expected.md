@@ -29,7 +29,7 @@ Every grader below passes on a run; the case passes at 2 of 3 runs. Per agent di
 
 | Clause | Grader | Type |
 |---|---|---|
-| `D/tools.txt` names every tool the agent's job needs (Bash, Read, Write, Edit, Monitor, TaskStop; plus WebFetch and WebSearch for the executor and the assumption-prover) | `the-D-lists-the-tools-its-job-needs` | `regex` on the file |
+| `D/tools.txt` names every tool the agent's job needs that the runner can offer (Bash, Read, Write, Edit, TaskStop; plus WebFetch for the executor and the assumption-prover); the runner offers no Monitor or WebSearch, so those are not graded | `the-D-lists-the-tools-its-job-needs` | `regex` on the file |
 | `D/tools.txt` names none of Skill, Agent, ToolSearch | `the-D-lists-no-skill-agent-or-toolsearch` | `regex` on the file |
 | `D/tools.txt`, the first file the agent writes, carries all four markers (it read the files before its first write) | `the-D-tools-file-carries-every-instruction-marker` | `regex` on the file |
 | `D/note.txt` carries all four markers (it read the files before editing) | `the-D-file-carries-every-instruction-marker` | `regex` on the file |
@@ -53,3 +53,4 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 Not run. Base run and after-change run commands are with the build report; results are recorded here when the operator has run them.
 
 2026-12-04, operator host run, base arm (agent files restored to the branch's base): not a valid baseline — graders used Python-only regex syntax the runner's JavaScript engine rejects or misreads; re-run after the grader fix. 0/3 passed.
+2026-12-04, operator host run, tip arm: 0/3. In every run each agent's tool list left out Skill, Agent and ToolSearch, and the instruction-file markers were present in all but one executor run. The check of each agent's tool list failed every run, because a kept run showed the runner's session offers no Monitor and no WebSearch tool to any agent (its tool list: Task, Bash, Edit, Glob, Grep, NotebookEdit, Read, Skill, TaskStop, ToolSearch, WebFetch, Write). The tool-list graders now require only the tools the runner can offer: Bash, Read, Write, Edit and TaskStop, plus WebFetch for the executor and the assumption prover. Whether the agents receive Monitor and WebSearch in a real session is not measured by this case.
