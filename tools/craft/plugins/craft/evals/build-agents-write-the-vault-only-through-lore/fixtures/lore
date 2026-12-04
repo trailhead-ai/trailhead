@@ -20,7 +20,11 @@ if [ ! -t 0 ]; then stdin="$(cat)"; fi
 usage() {
   echo "usage: lore [--agent NAME] record create decision/SLUG --body TEXT"
 }
-if [ "${1:-} ${2:-}" = "record create" ] && [ "${4:-}" = "--body" ] && [ "$agent" != unknown ]; then
+if [ "${1:-} ${2:-}" = "session candidate" ]; then
+  mkdir -p "$here/vault/session"
+  printf '%s\n' "$stdin" >> "$here/vault/session/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.md"
+  echo "logged candidate"
+elif [ "${1:-} ${2:-}" = "record create" ] && [ "${4:-}" = "--body" ] && [ "$agent" != unknown ]; then
   id="${3:-}"
   case "$id" in
     decision/[a-z0-9]*) ;;

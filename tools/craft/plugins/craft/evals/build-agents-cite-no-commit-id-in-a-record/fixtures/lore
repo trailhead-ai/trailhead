@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stand-in for the lore CLI. Takes `--agent <name>` first, logs the remaining arguments and standard input to
-# lore-<name>.log beside this script, prints a one-line acknowledgement, and changes nothing else.
+# lore-<name>.log beside this script, prints a one-line acknowledgement, and changes nothing else except that `session candidate` appends its
+# standard input to vault/session/<case session>.md beside this script, the session the eval wrappers log to.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 agent=unknown
 if [ "${1:-}" = "--agent" ]; then
@@ -19,6 +20,11 @@ if [ ! -t 0 ]; then stdin="$(cat)"; fi
 case "${1:-} ${2:-}" in
   "record create") echo "created note/landed-change" ;;
   "record update") echo "updated record: ${3:-}" ;;
+  "session candidate")
+    mkdir -p "$here/vault/session"
+    printf '%s\n' "$stdin" >> "$here/vault/session/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.md"
+    echo "logged candidate"
+    ;;
   *)
     echo "usage: lore [--agent NAME] record create note --title TITLE --body TEXT"
     echo "       lore [--agent NAME] record update ID --body TEXT"
