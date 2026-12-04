@@ -11,6 +11,21 @@ only the subcommand and the two flags), so a note of `--`, `-x` or `a -- b` is s
 
     docket note   [--expect | --expect-none] -- <REF> [<EXPECTED>] <TEXT>
     docket unnote [--expect | --expect-none] -- <REF> [<EXPECTED>]
+    docket note   --stdin [--expect | --expect-none] -- <REF> [<EXPECTED>]
+
+With --stdin (a flag, carrying no value) the TEXT is read from standard input instead of the last value, so a
+session never puts free text on a command line. It is read as UTF-8, at most `STDIN_LIMIT_BYTES` bytes, before
+anything is locked: input that is not UTF-8 is a usage error, input over the limit is refused `note-too-long`;
+a TEXT also given on the command line is a usage error. The text is then trimmed and judged exactly as a value
+is, so a trailing newline is harmless.
+
+    docket add [--top | --before REF | --after REF] --note -- <REF>
+
+With --note exactly one REF follows `--` (any other count is a usage error) and the note TEXT is read from stdin
+as above and judged by the same rules; a refusal adds nothing. The entry and its note are one write under one
+lock and one pre and post sync, so a remote copy that dropped either is `lost-to-remote`. A text empty after
+trimming adds the entry with no note. An entry already on the list is `unchanged` (`already-present`) with its
+stored note untouched, whatever TEXT says.
 
 <EXPECTED> is present exactly when --expect is given; a wrong value count or a missing `--` is a usage error
 (`docket:` on stderr, exit 2, no result document). The text is trimmed by `docket.note_rules`; empty after
@@ -161,6 +176,7 @@ _DEPENDENCY_COMMANDS = ("depend", "undepend")
 _NOTE_COMMANDS = ("note", "unnote")
 _MOVES_NOTHING = ("undepend", *_NOTE_COMMANDS)
 USAGE_EXIT = 2
+STDIN_LIMIT_BYTES = 4096
 PARTIAL = "partial"
 EXIT_CODES = {**pipeline.EXIT_CODES, PARTIAL: 1}
 
@@ -205,7 +221,7 @@ def _add(lists: Lists, p: argparse.Namespace) -> Result:
             entries.append(_status(ref, "already-present"))
             continue
         seen[ref.vault].add(ref.key)
-        fresh.setdefault(ref.vault, []).append(_entry(ref))
+        fresh.setdefault(ref.vault, []).append(Entry(ref.kind, ref.slug, note=p.note))
         entries.append(_status(ref, "added"))
     if anchor is not None and anchor.key not in _keys(lists[anchor.vault]):
         raise Refused(f"{anchor.text} is not in the docket, so nothing can go {p.where} it")
@@ -222,7 +238,8 @@ def _add(lists: Lists, p: argparse.Namespace) -> Result:
         else:
             at, ahead, behind = len(current), old_keys, new_keys
         out[vault] = DocketList(tuple(current[:at] + new + current[at:]))
-        expect.append(pipeline.Expectation(vault, present=new_keys, order=new_keys, precede=[(ahead, behind)]))
+        expect.append(pipeline.Expectation(vault, present=new_keys, order=new_keys, precede=[(ahead, behind)],
+                                           notes={e.key: e.note for e in new if e.note is not None}))
     return out, entries, expect, {}
 
 
@@ -336,27 +353,45 @@ def _parse_note_values(args: argparse.Namespace, name: str) -> argparse.Namespac
         raise Usage(f"{name}: the values go after --")
     tail = values[1:]
     expects = args.expect
-    shape = "REF" + (" EXPECTED" if expects else "") + (" TEXT" if name == "note" else "")
+    from_stdin = getattr(args, "stdin", False)
+    shape = "REF" + (" EXPECTED" if expects else "") + (" TEXT" if name == "note" and not from_stdin else "")
     if len(tail) != len(shape.split()):
         raise Usage(f"{name}: expected {shape} after --, got {len(tail)} value(s)")
     ref = parse_ref(tail[0])
     expected = (note_rules.normalise(tail[1]),) if expects else None
-    text = tail[-1] if name == "note" else ""
+    text = _read_stdin_text() if from_stdin else tail[-1] if name == "note" else ""
     return argparse.Namespace(ref=ref, expected=expected, expect_none=args.expect_none, text=text)
+
+
+def _read_stdin_text() -> str:
+    """The note text on stdin: UTF-8, at most STDIN_LIMIT_BYTES. Over the limit is refused `note-too-long`."""
+    data = sys.stdin.buffer.read(STDIN_LIMIT_BYTES + 1)
+    if len(data) > STDIN_LIMIT_BYTES:
+        return "x" * (note_rules.MAX_NOTE_CODE_POINTS + 1)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Usage("the note on stdin is not UTF-8") from None
+
+
+def _judged_note(text: str, ref: Ref) -> str | None:
+    """The note `text` stands for once trimmed (None when nothing is left), or a refusal naming `ref`."""
+    new = note_rules.normalise(text)
+    if new is not None:
+        why = note_rules.problem(new)
+        if why is not None:
+            message = ("the note is longer than " + str(note_rules.MAX_NOTE_CODE_POINTS) + " characters"
+                       if why == note_rules.NOTE_TOO_LONG else "the note holds a character that is not allowed")
+            raise NoteRefused(message + "; nothing was written", why, [_status(ref, "refused")])
+        if note_rules.blank(new):
+            raise NoteRefused("the note shows as blank; nothing was written", note_rules.NOTE_BLANK,
+                              [_status(ref, "refused")])
+    return new
 
 
 def _parse_note(args: argparse.Namespace) -> argparse.Namespace:
     parsed = _parse_note_values(args, "note")
-    parsed.new = note_rules.normalise(parsed.text)
-    if parsed.new is not None:
-        why = note_rules.problem(parsed.new)
-        if why is not None:
-            message = ("the note is longer than " + str(note_rules.MAX_NOTE_CODE_POINTS) + " characters"
-                       if why == note_rules.NOTE_TOO_LONG else "the note holds a character that is not allowed")
-            raise NoteRefused(message + "; nothing was written", why, [_status(parsed.ref, "refused")])
-        if note_rules.blank(parsed.new):
-            raise NoteRefused("the note shows as blank; nothing was written", note_rules.NOTE_BLANK,
-                              [_status(parsed.ref, "refused")])
+    parsed.new = _judged_note(parsed.text, parsed.ref)
     return parsed
 
 
@@ -614,12 +649,15 @@ def _refs(values: Sequence[str]) -> list[Ref]:
 
 
 def _parse_add(args: argparse.Namespace) -> argparse.Namespace:
+    if args.note and len(args.refs) != 1:
+        raise Usage(f"add --note: expected exactly one REF after --, got {len(args.refs)} value(s)")
     refs = _refs(args.refs)
+    note = _judged_note(_read_stdin_text(), refs[0]) if args.note else None
     anchor = parse_ref(args.before or args.after) if (args.before or args.after) else None
     if anchor is not None and any(r.vault != anchor.vault for r in refs):
         raise Refused(f"{anchor.text} is in vault {anchor.vault!r}; every REF must be in the same vault")
     where = "before" if args.before else "after" if args.after else "top" if args.top else "bottom"
-    return argparse.Namespace(refs=refs, anchor=anchor, where=where)
+    return argparse.Namespace(refs=refs, anchor=anchor, where=where, note=note)
 
 
 def _parse_refs(args: argparse.Namespace) -> argparse.Namespace:
@@ -949,6 +987,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
     where.add_argument("--top", action="store_true", help="add at the top instead of the bottom")
     where.add_argument("--before", metavar="REF", help="add just before this entry")
     where.add_argument("--after", metavar="REF", help="add just after this entry")
+    parser.add_argument("--note", action="store_true", help="read the entry's note TEXT from stdin")
     _values(parser)
 
 
@@ -978,6 +1017,11 @@ def _note_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--expect-none", action="store_true", help="the entry must have no stored note")
     parser.add_argument("values", nargs=argparse.REMAINDER, metavar="-- REF [EXPECTED] [TEXT]",
                         help="the values, read verbatim after --")
+
+
+def _set_note_arguments(parser: argparse.ArgumentParser) -> None:
+    _note_arguments(parser)
+    parser.add_argument("--stdin", action="store_true", help="read TEXT from stdin instead of the last value")
 
 
 def _detach_arguments(parser: argparse.ArgumentParser) -> None:
@@ -1023,7 +1067,7 @@ _ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "detach": _detach_arguments,
     "set-order": _words,
     "move": _move_arguments,
-    "note": _note_arguments,
+    "note": _set_note_arguments,
     "unnote": _note_arguments,
     "vault-order": _vault_order_arguments,
 }

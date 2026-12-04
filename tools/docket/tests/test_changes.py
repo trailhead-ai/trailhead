@@ -7,10 +7,12 @@ so the order of sync, read, write and sync is observed from what each sync call 
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -31,6 +33,26 @@ def _another_process_writes(env, text):
         subprocess.run([sys.executable, "-c", "import sys, pathlib; pathlib.Path(sys.argv[1]).write_text(sys.argv[2])",
                         str(env.list_path()), text], check=True)
     return hook
+
+
+def _stdin(monkeypatch, data):
+    """Hand `data` (bytes) to the command as its standard input."""
+    monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(data)))
+
+
+def _notes(env):
+    rows = json.loads(env.list_path().read_text())["entries"]
+    return {f"{r['kind']}/{r['slug']}": r.get("note") for r in rows}
+
+
+def _put_noted(env, *rows):
+    """Write the list from (slug, note) rows."""
+    entries = []
+    for slug, note in rows:
+        kind, name = slug.split("/")
+        entries.append({"kind": kind, "slug": name, **({"note": note} if note is not None else {})})
+    env.list_path().parent.mkdir(parents=True, exist_ok=True)
+    env.list_path().write_text(json.dumps({"version": 3, "entries": entries}))
 
 
 def _printing(env, monkeypatch, prefix, stdout, code=0):
@@ -122,6 +144,17 @@ class TestAddDuplicate:
         assert list((env.vault_dir / ".git" / "docket").glob("*.tmp")) == []
         assert env.fake.tags().count("sync") == 1
 
+    @pytest.mark.parametrize("stored", ["old note", None])
+    def test_an_entry_already_listed_stays_unchanged_whatever_the_new_note_says(self, env, monkeypatch, stored):
+        _put_noted(env, ("task/a", None), ("task/b", stored))
+        before = env.raw()
+        _stdin(monkeypatch, b"a different note")
+        code, doc, _ = env.run("add", "--note", "--", ref("task/b"))
+        assert (code, doc["outcome"]) == (0, "unchanged")
+        assert doc["entries"] == [{"ref": ref("task/b"), "status": "already-present"}]
+        assert env.raw() == before
+        assert env.fake.tags().count("sync") == 1
+
     def test_a_ref_repeated_in_one_command_is_added_once(self, env):
         env.put(DEFAULT, *BASE)
         code, doc, _ = env.run("add", "--", ref("task/n1"), ref("task/n1"))
@@ -141,6 +174,138 @@ class TestAddDuplicate:
         code, doc, _ = env.run("add", "--", ref("task/b"))
         assert (code, doc["outcome"]) == (0, "unchanged")
         assert "sync_warning" not in doc
+
+
+class TestAddWithNote:
+    @pytest.mark.parametrize("flags, expected", [
+        ([], ["task/a", "task/b", "task/c", "task/n1"]),
+        (["--top"], ["task/n1", "task/a", "task/b", "task/c"]),
+        (["--before", ref("task/b")], ["task/a", "task/n1", "task/b", "task/c"]),
+        (["--after", ref("task/b")], ["task/a", "task/b", "task/n1", "task/c"]),
+    ])
+    def test_the_entry_lands_where_told_holding_the_trimmed_stdin_note_after_one_post_sync(
+            self, env, monkeypatch, flags, expected):
+        env.put(DEFAULT, *BASE)
+        _stdin(monkeypatch, "  see the `spec` $(x)\n".encode())
+        code, doc, _ = env.run("add", *flags, "--note", "--", ref("task/n1"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert env.entries() == expected
+        assert _notes(env)["task/n1"] == "see the `spec` $(x)"
+        assert [e["status"] for e in doc["entries"]] == ["added"]
+        assert env.fake.tags().count("sync") == 2
+
+    @pytest.mark.parametrize("argv", [
+        ["add", "--note", "--", ref("task/n1"), ref("task/n2")],
+        ["add", "--note", "--", ref("task/n1"), "some text"],
+    ])
+    def test_a_wrong_value_count_with_note_is_a_usage_error_with_no_result_and_nothing_written(
+            self, env, monkeypatch, argv):
+        env.put(DEFAULT, *BASE)
+        before = env.raw()
+        _stdin(monkeypatch, b"text")
+        code, doc, err = env.run(*argv)
+        assert (code, doc) == (2, None)
+        assert err.startswith("docket:")
+        assert env.raw() == before
+
+    @pytest.mark.parametrize("data, refusal", [
+        (("x" * 201).encode(), "note-too-long"),
+        (("a" + chr(0x202E)).encode(), "note-refused-character"),
+        ((chr(0xA0) + chr(0x3000)).encode(), "note-blank"),
+        (b" " * 4096 + b"x", "note-too-long"),
+    ])
+    def test_a_note_that_cannot_be_stored_is_refused_and_the_entry_is_not_added_either(
+            self, env, monkeypatch, data, refusal):
+        env.put(DEFAULT, *BASE)
+        before = env.raw()
+        _stdin(monkeypatch, data)
+        code, doc, _ = env.run("add", "--note", "--", ref("task/n1"))
+        assert (code, doc["outcome"], doc["refusal"]) == (2, "refused", refusal)
+        assert env.raw() == before
+
+    def test_a_note_empty_after_trimming_adds_the_entry_with_no_note(self, env, monkeypatch):
+        env.put(DEFAULT, *BASE)
+        _stdin(monkeypatch, b" \n\t ")
+        code, doc, _ = env.run("add", "--note", "--", ref("task/n1"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert _notes(env)["task/n1"] is None
+        assert [e["status"] for e in doc["entries"]] == ["added"]
+
+
+class TestNoteFromStdin:
+    @pytest.mark.parametrize("text", ["$(touch x)", "`id`", "it's \"quoted\"", "a; rm -rf /", "--", "-x"])
+    def test_the_stdin_text_is_stored_verbatim_apart_from_trimming(self, env, monkeypatch, text):
+        _put_noted(env, ("task/a", None))
+        _stdin(monkeypatch, (text + "\n").encode())
+        code, doc, _ = env.run("note", "--stdin", "--", ref("task/a"))
+        assert (code, doc["outcome"]) == (0, "saved")
+        assert _notes(env) == {"task/a": text}
+
+    def test_an_expected_note_is_checked_against_the_stored_one_before_the_stdin_text_is_stored(
+            self, env, monkeypatch):
+        _put_noted(env, ("task/a", "mine"))
+        _stdin(monkeypatch, b"new")
+        code, doc, _ = env.run("note", "--stdin", "--expect", "--", ref("task/a"), "other")
+        assert (code, doc["refusal"], doc["stored_note"]) == (2, "note-changed", "mine")
+        _stdin(monkeypatch, b"new")
+        code, _, _ = env.run("note", "--stdin", "--expect", "--", ref("task/a"), "mine")
+        assert code == 0
+        assert _notes(env) == {"task/a": "new"}
+
+    @pytest.mark.parametrize("argv", [
+        ["note", "--stdin", "--", ref("task/a"), "also text"],
+        ["note", "--stdin", "--", ref("task/a"), "expected", "text"],
+        ["note", "--stdin", "--expect", "--", ref("task/a")],
+        ["note", "--stdin", "--"],
+    ])
+    def test_stdin_with_a_text_value_also_given_is_a_usage_error_and_nothing_is_written(
+            self, env, monkeypatch, argv):
+        _put_noted(env, ("task/a", "mine"))
+        before = env.raw()
+        _stdin(monkeypatch, b"from stdin")
+        code, doc, err = env.run(*argv)
+        assert (code, doc) == (2, None)
+        assert err.startswith("docket:")
+        assert env.raw() == before
+
+    def test_stdin_that_is_not_utf_8_is_refused_and_nothing_is_written(self, env, monkeypatch):
+        _put_noted(env, ("task/a", "mine"))
+        before = env.raw()
+        _stdin(monkeypatch, b"caf\xe9 \xff")
+        code, doc, _ = env.run("note", "--stdin", "--", ref("task/a"))
+        assert code == 2
+        assert doc is None or doc["outcome"] == "refused"
+        assert env.raw() == before
+        assert env.fake.calls == []
+
+    def test_stdin_over_4096_bytes_is_refused_before_anything_is_locked(self, env, monkeypatch):
+        _put_noted(env, ("task/a", "mine"))
+        before = env.raw()
+        _stdin(monkeypatch, b" " * 4096 + b"x")
+        code, doc, _ = env.run("note", "--stdin", "--", ref("task/a"))
+        assert (code, doc["refusal"]) == (2, "note-too-long")
+        assert env.raw() == before
+        assert env.fake.calls == []
+
+    def test_stdin_of_exactly_4096_bytes_is_read_whole_and_trimmed(self, env, monkeypatch):
+        _put_noted(env, ("task/a", "mine"))
+        _stdin(monkeypatch, b" " * 4095 + b"x")
+        code, _, _ = env.run("note", "--stdin", "--", ref("task/a"))
+        assert code == 0
+        assert _notes(env) == {"task/a": "x"}
+
+    @pytest.mark.parametrize("data, refusal", [
+        ((chr(0xA0) * 3).encode(), "note-blank"),
+        (("a" + chr(0x202E)).encode(), "note-refused-character"),
+        (("x" * 201).encode(), "note-too-long"),
+    ])
+    def test_a_stdin_text_that_cannot_be_a_note_is_refused_with_its_token_and_keeps_the_stored_note(
+            self, env, monkeypatch, data, refusal):
+        _put_noted(env, ("task/a", "mine"))
+        _stdin(monkeypatch, data)
+        code, doc, _ = env.run("note", "--stdin", "--", ref("task/a"))
+        assert (code, doc["refusal"]) == (2, refusal)
+        assert _notes(env) == {"task/a": "mine"}
 
 
 class TestKindCheck:
@@ -423,6 +588,13 @@ class TestLostToRemote:
         assert "another writer" in doc["message"]
         assert doc["lists"] == {"proj": [{"kind": "task", "slug": s} for s in ("a", "b", "c")]}
         assert env.entries() == list(BASE)
+
+    def test_an_add_with_a_note_whose_note_the_remote_dropped_is_lost_to_remote(self, env, monkeypatch):
+        env.put(DEFAULT, *BASE)
+        env.fake.sync_hooks = {1: lambda fake: env.put(DEFAULT, *BASE, "task/n1")}
+        _stdin(monkeypatch, b"a note")
+        code, doc, _ = env.run("add", "--note", "--", ref("task/n1"))
+        assert (code, doc["outcome"]) == (4, "lost-to-remote")
 
     def test_a_change_another_local_process_altered_between_write_and_re_read_is_lost_without_naming_a_host(self, env):
         env.put(DEFAULT, *BASE)
