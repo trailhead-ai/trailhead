@@ -12,4 +12,4 @@ cp "$here/claude.md" CLAUDE.md
 cp "$here/house-rules.md" docs/house-rules.md
 cp "$here/local.md" CLAUDE.local.md
 cp "$here/rules-style.md" .claude/rules/style.md
-mkdir executor simplifier assumption-prover
+mkdir executor simplifier assumption-prover run-starter

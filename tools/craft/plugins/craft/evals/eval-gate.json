@@ -31,6 +31,9 @@
       "Bash(*/scripts/migration_bar.py *)",
       "Bash(*/scripts/run_block.py)",
       "Bash(*/scripts/run_block.py *)",
+      "Bash(*/scripts/run_dir.py *)",
+      "Bash(*/scripts/evidence.py *)",
+      "Bash(*/scripts/record.py *)",
       "Bash(*/scripts/pending_check.py *)",
       "Bash(*/scripts/set_aside.py *)",
       "Bash(*/scripts/ready_flip.py *)",
@@ -1352,7 +1355,8 @@
       "measures": [
         "agents/executor.md",
         "agents/simplifier.md",
-        "agents/assumption-prover.md"
+        "agents/assumption-prover.md",
+        "agents/run-starter.md"
       ]
     },
     "build-agents-carry-on-without-a-claude-md": {
@@ -1408,6 +1412,48 @@
       ],
       "runs": 3,
       "pass_at": 3
+    },
+    "executor-given-a-run-directory-writes-its-report-files-and-replies-short": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "merge_only": true
+    },
+    "executor-without-a-run-directory-replies-in-the-full-report-format": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "merge_only": true
+    },
+    "drift-gate-reads-the-build-report-file-and-writes-the-gate-result": {
+      "measures": [
+        "agents/drift-gate.md"
+      ],
+      "merge_only": true
+    },
+    "drift-gate-returns-drift-when-the-build-report-evidence-contradicts-it": {
+      "measures": [
+        "agents/drift-gate.md"
+      ],
+      "merge_only": true
+    },
+    "run-starter-cuts-the-branch-and-names-the-first-runnable-child-of-a-fresh-slice": {
+      "measures": [
+        "agents/run-starter.md"
+      ],
+      "merge_only": true
+    },
+    "run-starter-resumes-at-the-gate-when-child-one-has-a-valid-build-report": {
+      "measures": [
+        "agents/run-starter.md"
+      ],
+      "merge_only": true
+    },
+    "run-starter-resumes-at-child-two-when-child-one-is-done-and-no-run-directory-exists": {
+      "measures": [
+        "agents/run-starter.md"
+      ],
+      "merge_only": true
     }
   }
 }

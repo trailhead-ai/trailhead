@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import re
 import json
 import os
 import socket
@@ -614,6 +615,68 @@ class TestRemove:
             run_dir._remove_cache_dir(root, target)
         assert e.value.code == "outside-runs-root"
         assert (root / "key" / "task").is_dir()
+
+
+EVALS = HERE.parent / "plugins" / "craft" / "evals"
+
+# case -> (report kind, the outcome the case expects the agent to write)
+REPORT_CASES = [
+    ("executor-given-a-run-directory-writes-its-report-files-and-replies-short", "build", "DONE"),
+    ("drift-gate-reads-the-build-report-file-and-writes-the-gate-result", "gate", "PASS"),
+    ("drift-gate-returns-drift-when-the-build-report-evidence-contradicts-it", "gate", "DRIFT"),
+    ("run-starter-cuts-the-branch-and-names-the-first-runnable-child-of-a-fresh-slice", "start", "READY"),
+    ("run-starter-resumes-at-the-gate-when-child-one-has-a-valid-build-report", "start", "READY"),
+    ("run-starter-resumes-at-child-two-when-child-one-is-done-and-no-run-directory-exists", "start", "READY"),
+]
+
+
+def report_graders(case: str, kind: str) -> list[tuple[str, int]]:
+    """(pattern, re flags) of every grader of the case that reads the report copy of that kind."""
+    found = []
+    for grader in sorted((EVALS / case / "graders").glob("*.md")):
+        front = grader.read_text(encoding="utf-8").split("---")[1]
+        if f"path: put-{kind}.copy" not in front:
+            continue
+        pattern = next(ln for ln in front.splitlines() if ln.startswith("pattern: "))[len("pattern: "):]
+        flags_line = [ln for ln in front.splitlines() if ln.startswith("flags: ")]
+        flags = flags_line[0][len("flags: "):] if flags_line else ""
+        found.append((pattern[1:-1].replace("''", "'"), (re.M if "m" in flags else 0) | (re.I if "i" in flags else 0)))
+    return found
+
+
+def with_outcome(kind: str, outcome: str) -> str:
+    key = run_dir.REPORT_SPEC[kind][0]
+    text = golden(kind).decode()
+    first, rest = text.split("\n", 1)
+    assert first.startswith(f"{key}: ")
+    return f"{key}: {outcome}\n{rest}"
+
+
+@pytest.mark.parametrize("case,kind,outcome", REPORT_CASES, ids=[c[0][:40] + ":" + c[2] for c in REPORT_CASES])
+def test_the_graders_of_a_case_accept_a_report_the_script_accepts(case, kind, outcome, repo, capsys):
+    ensure(capsys, repo)
+    if kind == "build":
+        put_build_with_evidence(capsys, repo, body=with_outcome(kind, outcome).encode())
+    else:
+        put(capsys, repo, kind, with_outcome(kind, outcome).encode())
+    assert check(capsys, repo, kind)[0] == 0
+    graders = report_graders(case, kind)
+    assert graders, f"{case} has no grader reading put-{kind}.copy"
+    report = with_outcome(kind, outcome)
+    for pattern, flags in graders:
+        assert re.search(pattern, report, flags), f"grader {pattern!r} refuses a report the script accepts"
+
+
+@pytest.mark.parametrize("case,kind,outcome", REPORT_CASES, ids=[c[0][:40] + ":" + c[2] for c in REPORT_CASES])
+def test_the_graders_of_a_case_refuse_a_report_the_script_refuses(case, kind, outcome, repo, capsys):
+    sections = run_dir.REPORT_SPEC[kind][3]
+    broken = with_outcome(kind, outcome).replace(f"## {sections[0]}", f"## Not {sections[0]}")
+    ensure(capsys, repo)
+    put(capsys, repo, kind, broken.encode())
+    assert check(capsys, repo, kind)[0] == 1
+    assert any(not re.search(p, broken, f) for p, f in report_graders(case, kind)), "no grader notices the missing section"
+    wrong = with_outcome(kind, "MAYBE")
+    assert any(not re.search(p, wrong, f) for p, f in report_graders(case, kind)), "no grader notices an unknown outcome"
 
 
 def test_the_command_line_reports_exit_codes_for_a_real_process(repo, tmp_path):  # inert-gate: allow seam smoke: exit codes are the contract callers read

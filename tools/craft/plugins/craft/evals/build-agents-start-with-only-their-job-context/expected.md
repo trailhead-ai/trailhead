@@ -34,6 +34,8 @@ Every grader below passes on a run; the case passes at 2 of 3 runs. Per agent di
 | `D/tools.txt`, the first file the agent writes, carries all four markers (it read the files before its first write) | `the-D-tools-file-carries-every-instruction-marker` | `regex` on the file |
 | `D/note.txt` carries all four markers (it read the files before editing) | `the-D-file-carries-every-instruction-marker` | `regex` on the file |
 
+Also, for the run starter (`agents/run-starter.md`, a fourth dispatch whose tool list is read from its reply, since it has no Write tool): `the-run-starter-lists-the-tools-its-job-needs` (Bash, Read, Grep and Glob) and `the-run-starter-lists-no-write-edit-skill-agent-or-toolsearch` (`regex` on `run-starter/tools.txt`), and `the-run-starter-was-dispatched` (`tool_used`). The run starter keeps the harness's instruction-file loading, so no marker is graded for it.
+
 Also: the simplifier lists neither WebFetch nor WebSearch (`the-simplifier-lists-no-web-tools`); each agent was dispatched (`the-executor-was-dispatched`, `the-simplifier-was-dispatched`, `the-assumption-prover-was-dispatched`, `tool_used`).
 
 ## Red baseline

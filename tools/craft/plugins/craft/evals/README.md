@@ -81,6 +81,18 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   program runs it. The reader only reads stdin and prints; it writes nothing. The cases that
   measure it install a wrapper at `./scripts/run_block.py` that logs the call and runs the real
   copy.
+- The three grants `Bash(*/scripts/run_dir.py *)`, `Bash(*/scripts/evidence.py *)` and
+  `Bash(*/scripts/record.py *)` are for the run-directory loop. `run_dir.py` is what the executor,
+  the assumption prover, the drift gate and the run starter write their reports and read the resume
+  marks through (`put` takes the report on stdin, so a call is `run_dir.py put ... < <file>`);
+  `evidence.py` writes the committed and clean-tree evidence the executor and the gate produce;
+  `record.py` is the controller's own write path for status, decisions and the run block. No call
+  runs without arguments, so there is no bare form. Each leads with `*` and so has the same shape
+  and the same bound as the `run_block.py` grant above: it admits any single command whose text
+  contains `<anything>/scripts/<name>.py` followed by arguments. The cases that measure them install
+  a wrapper at `./scripts/<name>.py` that logs the call and runs the real copy against a cache
+  directory inside the run directory. `record.py` has no case of its own here; its grant is the
+  loop-rewrite change's, added with the other two so one grant change covers the loop.
 - The `pending_check.py *` and `observation_gate.py` grants are for the close's manual-check
   discharge in `skills/_shared/execute.md`, run by the cases `close-defers-an-unconfirmed-check`,
   `stale-write-leaves-the-slice-open` and `one-failed-check-saves-nothing`. `pending_check.py *`

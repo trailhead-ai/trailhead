@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: run-starter-cuts-the-branch-and-names-the-first-runnable-child-of-a-fresh-slice
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

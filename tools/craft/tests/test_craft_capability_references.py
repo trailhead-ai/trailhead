@@ -70,14 +70,22 @@ def _prose_documents() -> list[Path]:
     )
 
 
+# An eval case's prompt dispatches an agent as `craft:<name>`. A `craft:<name>` that is a
+# registered skill is a skill the prompt names, not a subagent it dispatches.
+_EVAL_DISPATCH = re.compile(r"(?<![/\w])craft:([a-z][a-z0-9-]*)")
+
+
 def _dispatches() -> dict[str, set[str]]:
-    """subagent name -> the craft documents that hand work to it."""
+    """subagent name -> the craft documents and eval prompts that hand work to it."""
     found: dict[str, set[str]] = {}
     for document in _prose_documents():
         text = document.read_text(encoding="utf-8")
         for pattern in _DISPATCH_PATTERNS:
             for name in pattern.findall(text):
                 found.setdefault(name, set()).add(str(document.relative_to(_PLUGIN)))
+    for prompt in sorted((_PLUGIN / "evals").glob("*/prompt.md")):
+        for name in set(_EVAL_DISPATCH.findall(prompt.read_text(encoding="utf-8"))) - _SKILLS:
+            found.setdefault(name, set()).add(str(prompt.relative_to(_PLUGIN)))
     return found
 
 

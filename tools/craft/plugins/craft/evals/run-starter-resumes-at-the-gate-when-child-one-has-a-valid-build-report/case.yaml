@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: run-starter-resumes-at-the-gate-when-child-one-has-a-valid-build-report
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

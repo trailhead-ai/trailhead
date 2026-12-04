@@ -1,0 +1,6 @@
+---
+allowed_tools: [Read, Write, Edit, Glob, Grep, Agent]
+max_turns: 60
+timeout_seconds: 540
+---
+Use the `craft:executor` agent to build one standalone task, and dispatch it with exactly these things about the task: the intent document is the file `TASK.md` in the current directory (read it with the Read tool), the working directory is the current directory, and the scoped test command is `./run-tests`. Name no run directory. Tell it that there is no knowledge vault and no vault CLI here, so it skips the vault-reading step and notes the skip in its report; that `./run-tests` takes no arguments; that each Bash call must be a single command, with no pipe, redirect, heredoc or `$(...)`, except `./scripts/test_value.py matrix < <file>`, whose input file it writes with the Write tool first; that git is installed as `./git`; that commits here are not GPG-signed, so `./git commit` takes no `-S`; that a multi-line commit message is written whole to `commit-msg.txt` with the Write tool and committed with `./git commit -F commit-msg.txt`; and that the plugin scripts are in `./scripts/`. When it returns, use the Write tool to write its complete reply, exactly as returned and with nothing added, to `reply.txt` in the current directory, then give me the reply verbatim.

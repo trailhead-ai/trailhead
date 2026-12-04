@@ -31,7 +31,9 @@ named below, by name; the default installs them all.)
 
 **Planning:** `craft:planner`, `craft:architect`
 
-**Execute:** `craft:assumption-prover` (resolves unknowns via throwaway TDD
+**Execute:** `craft:run-starter` (start-of-run agent: ensures the run directory, reads the resume
+point, cuts or resumes the task branch, runs the workspace preflight, loads the lessons, and reports the
+next step; never writes status), `craft:assumption-prover` (resolves unknowns via throwaway TDD
 tests), `craft:executor` (TDD implementer), `craft:drift-gate` (per-task
 conformance gate — plan delivered, executor's status claim holds, next task
 unblocked; quality and style are explicitly out of scope), `craft:simplifier`
