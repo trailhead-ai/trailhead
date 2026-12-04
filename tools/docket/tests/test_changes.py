@@ -272,9 +272,9 @@ class TestNoteFromStdin:
         _put_noted(env, ("task/a", "mine"))
         before = env.raw()
         _stdin(monkeypatch, b"caf\xe9 \xff")
-        code, doc, _ = env.run("note", "--stdin", "--", ref("task/a"))
-        assert code == 2
-        assert doc is None or doc["outcome"] == "refused"
+        code, doc, err = env.run("note", "--stdin", "--", ref("task/a"))
+        assert (code, doc) == (2, None)
+        assert err.startswith("docket:")
         assert env.raw() == before
         assert env.fake.calls == []
 

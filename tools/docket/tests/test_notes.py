@@ -79,10 +79,13 @@ class TestSetAndClear:
         assert notes(env) == {A: "new", B: None}
         assert doc["replaced_note"] == "old"
 
-    def test_a_note_set_with_none_stored_reports_no_replaced_note(self, env):
+    @pytest.mark.parametrize("argv, outcome", [(("note", "--", ref(A), "first"), "saved"),
+                                               (("unnote", "--", ref(A)), "unchanged")],
+                             ids=["note", "unnote"])
+    def test_a_note_set_with_none_stored_reports_no_replaced_note(self, env, argv, outcome):
         put(env, A)
-        _, doc, _ = env.run("note", "--", ref(A), "first")
-        assert doc["replaced_note"] is None
+        _, doc, _ = env.run(*argv)
+        assert (doc["outcome"], doc["replaced_note"]) == (outcome, None)
 
     def test_a_note_set_from_stdin_reports_the_note_it_replaced(self, env, monkeypatch):
         put(env, (A, "old"))
@@ -94,11 +97,6 @@ class TestSetAndClear:
         put(env, (A, "gone"))
         _, doc, _ = env.run("unnote", "--", ref(A))
         assert doc["replaced_note"] == "gone"
-
-    def test_unnote_with_none_stored_is_unchanged_with_a_null_replaced_note(self, env):
-        put(env, A)
-        _, doc, _ = env.run("unnote", "--", ref(A))
-        assert (doc["outcome"], doc["replaced_note"]) == ("unchanged", None)
 
     def test_setting_the_note_already_stored_reports_it_as_replaced(self, env):
         put(env, (A, "same"))
