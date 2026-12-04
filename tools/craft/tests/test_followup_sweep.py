@@ -806,7 +806,10 @@ def test_a_merge_into_an_entry_another_row_drops_is_listed_unchecked_with_its_sh
     assert entries_of(lore)["F2"].status_kind == "open" and not entries_of(lore)["F2"].verdicts
 
 
-def test_a_merge_row_the_checker_script_turned_unchecked_keeps_its_unsafe_shape_in_the_block(lore, tmp_path, capsys):
+@pytest.mark.parametrize("flags", [(), ("--dry-run",)], ids=["written", "dry-run"])
+def test_a_merge_row_the_checker_script_turned_unchecked_keeps_its_unsafe_shape_in_the_block(
+    lore, tmp_path, capsys, flags
+):
     import found_work
 
     s = Sweep(lore, tmp_path, five())
@@ -814,7 +817,7 @@ def test_a_merge_row_the_checker_script_turned_unchecked_keeps_its_unsafe_shape_
     rows = found_work.read_verdicts([{"id": "F2"}], {f"F{n}" for n in range(1, 6)}, reply, RUN)
     s.rows(*rows)
 
-    code, out, err = s.apply(capsys)
+    code, out, err = s.apply(capsys, *flags)
 
     assert code == 0, err
     assert any(line.strip().startswith("F2") and "bad-merge-target (itself)" in line for line in out.splitlines())

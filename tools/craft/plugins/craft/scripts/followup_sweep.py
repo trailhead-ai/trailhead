@@ -502,13 +502,16 @@ def _still_valid(moves, entries: dict[str, followups.Entry]) -> list:
 
 
 def _final_rows(moves, text: str) -> list[dict]:
-    """One dict per row as it ended: a merge the check turned into an unchecked row carries its shape."""
+    """One dict per row as it ended: an unchecked row the checker script or the check turned from an unsafe merge carries
+    its shape."""
     unsafe = dict(_UNSAFE_MERGE_RE.findall(text))
     rows = []
     for m in moves:
         r = m.row
         info = {"id": m.entry_id, "kind": r.kind, "reason": r.reason, "merge_into": r.merge_into, "run": r.run,
                 "held": r.held or r.security, "security": r.security, "code": r.code}
+        if r.kind == "unchecked" and r.shape:
+            info["code"] = f"{r.code} ({r.shape})"
         if m.entry_id in unsafe:
             info.update(kind="unchecked", code=f"bad-merge-target ({unsafe[m.entry_id]})")
         rows.append(info)
