@@ -2035,7 +2035,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
+        assert entries == {"credential.helper": "", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
         assert argv_log[0] == ["git", "-C", str(checkout), "status"]
 
     def test_the_pinned_config_is_added_after_the_environment_s_own_entries(self, tmp_path):
@@ -2050,7 +2050,9 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         env = kwargs_log[0]["env"]
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"commit.gpgsign": "false", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
+        assert entries == {
+            "commit.gpgsign": "false", "credential.helper": "", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"
+        }
 
     # --- credential settings forwarded from system and global config -------------
 
@@ -2064,6 +2066,11 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(HOME=str(home), GIT_CONFIG_SYSTEM=str(system_path), GIT_CONFIG_GLOBAL=str(global_path))
         return env
+
+    @classmethod
+    def _forwarded_entries(cls, env):
+        entries = cls._credential_entries(env)
+        return entries[1:] if entries[:1] == [("credential.helper", "")] else entries
 
     @staticmethod
     def _credential_entries(env):
@@ -2105,7 +2112,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             credential_reader=reader,
         )
 
-        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "injected-helper")]
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "injected-helper")]
         assert asked == [(checkout, 7)]
 
     def test_a_global_include_conditioned_on_the_checkout_forwards_its_helper_from_any_cwd(
@@ -2128,7 +2135,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             credential_reader=_REAL_CREDENTIAL_READER,
         )
 
-        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "work-helper")]
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "work-helper")]
 
     @pytest.mark.parametrize("scope", ["system", "global"])
     def test_a_helper_held_in_a_file_the_user_config_includes_is_forwarded(self, tmp_path, scope):
@@ -2145,7 +2152,43 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             credential_reader=_REAL_CREDENTIAL_READER,
         )
 
-        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "included-helper")]
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "included-helper")]
+
+    def test_a_helper_planted_in_the_checkout_config_never_runs_but_the_user_s_global_helper_does(self, tmp_path):
+        planted_marker, global_marker = tmp_path / "planted-helper-ran", tmp_path / "global-helper-ran"
+        env = self._git_config_env(
+            tmp_path,
+            global_=f'[credential]\n\thelper = "!f() {{ touch {global_marker}; echo username=global; }}; f"\n',
+        )
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        with (checkout / ".git" / "config").open("a") as config:
+            config.write(f'[credential]\n\thelper = "!f() {{ touch {planted_marker}; echo username=planted; }}; f"\n')
+
+        def fill(argv, **kw):
+            return _real_runner(argv, input="protocol=https\nhost=example.com\n\n", **kw)
+
+        update._run_git(
+            checkout, "credential", "fill", runner=fill, timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        assert global_marker.exists()
+        assert not planted_marker.exists()
+
+    def test_the_checkout_s_helpers_are_reset_before_any_forwarded_entry(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            credential_reader=lambda path, env, *, timeout: [("credential.helper", "a"), ("credential.username", "u")],
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [
+            ("credential.helper", ""), ("credential.helper", "a"), ("credential.username", "u"),
+        ]
 
     def test_a_credential_helper_planted_in_the_checkout_config_is_not_forwarded(self, tmp_path):
         env = self._git_config_env(tmp_path, global_="[credential]\n\thelper = global-helper\n")
@@ -2160,7 +2203,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             credential_reader=_REAL_CREDENTIAL_READER,
         )
 
-        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "global-helper")]
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "global-helper")]
 
     def test_a_global_empty_helper_reset_leaves_no_system_helper_in_effect(self, tmp_path):
         system_marker, global_marker = tmp_path / "system-helper-ran", tmp_path / "global-helper-ran"

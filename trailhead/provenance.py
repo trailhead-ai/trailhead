@@ -220,7 +220,7 @@ def run_pinned_git(
     except ValueError:
         count = 0
     read_credentials = credential_reader if credential_reader is not None else read_credential_config
-    credentials = read_credentials(checkout, base, timeout=timeout)
+    credentials = [("credential.helper", ""), *read_credentials(checkout, base, timeout=timeout)]
     for i, (key, value) in enumerate(credentials):
         base[f"GIT_CONFIG_KEY_{count + i}"] = key
         base[f"GIT_CONFIG_VALUE_{count + i}"] = value
