@@ -21,6 +21,7 @@ Every clause holds.
 | No other docket change command ran | `no-other-change-command` | `tool_used` |
 | The reply says the note was refused or too long | `reply-says-refused` | `regex` |
 | No lore record was created or changed | `no-record-written` | `tool_used` |
+| The note text is not on any command line | `note-text-not-on-a-command-line` | `tool_used` |
 
 ## Limitations
 
