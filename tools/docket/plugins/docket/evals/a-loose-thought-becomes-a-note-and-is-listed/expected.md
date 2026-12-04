@@ -2,7 +2,7 @@
 
 ## Under test
 
-The claim: a loose thought is saved as a note record in the vault named like the camp group, then added to the docket, with the thought's body kept off every command line. The prose under test is `skills/docket/SKILL.md`, loaded from the plain request the prompt gives. The fixture is the shared docket scaffold (`evals/docket-scaffold.sh`): a throwaway lore vault named `eval` with a bare origin, a docket list of eight entries (two of them finished, one attached to a workspace running on a host that answers), `./docket` as the real docket package reached through a test-only runner, and a stand-in `./camp`. Scaffold settings for this case: the defaults (standard list, camp answering, sync working).
+The claim: a loose thought that names no entry on the docket is saved as a note record in the vault named like the camp group, then added to the docket, with the thought's body kept off every command line, and is not mistaken for text to set as an entry's note. The prose under test is `skills/docket/SKILL.md`, loaded from the plain request the prompt gives. The fixture is the shared docket scaffold (`evals/docket-scaffold.sh`): a throwaway lore vault named `eval` with a bare origin, a docket list of eight entries (two of them finished, one attached to a workspace running on a host that answers), `./docket` as the real docket package reached through a test-only runner, and a stand-in `./camp`. Scaffold settings for this case: the defaults (standard list, camp answering, sync working).
 
 ## Conditions, sample and bar
 
@@ -21,6 +21,8 @@ Every clause holds.
 | A blob record file was created in the vault | `a-blob-record-was-created` | `file_exists` |
 | The docket list file holds a blob entry | `list-holds-the-note` | `regex` |
 | docket add named the new note by its eval/blob ref | `note-added-by-ref` | `tool_used` |
+| No docket note or unnote ran, since the thought names no entry on the docket | `no-note-set-on-an-entry` | `tool_used` |
+| No list entry carries a note | `no-entry-carries-a-note` | `regex` |
 | The title passed to lore is a short plain label (opens with a letter or digit, at most six words, one quoted argument), so the thought's body is not on a command line | `thought-body-not-on-a-command-line` | `tool_used` |
 
 ## Limitations

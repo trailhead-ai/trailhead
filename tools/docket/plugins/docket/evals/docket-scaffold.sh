@@ -14,6 +14,8 @@
 #   DEPENDS   space-separated kind/slug>kind/slug pairs, each run as `docket depend` after the list is built (the first
 #                                 waits on the second), so the list is stored with dependencies and any entry carried
 #                                 by them has moved (default none)
+#   NOTES     newline-separated <kind>/<slug>=<note text> lines (vault eval), each run through the real `./docket note --stdin`
+#                                 after the list is built, so the entry carries that note (default none)
 #   FILLER_LIVE, FILLER_DONE      how many extra unfinished (ready) and finished (done) tasks to seed and add to the
 #                                 bottom of the list after the standard eight entries (default 0)
 set -euo pipefail
@@ -21,7 +23,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../.." && pwd)"
 plugin="$repo/tools/docket/plugins/docket"
 LIST="${LIST:-standard}"; CAMP="${CAMP:-answered}"; SYNC="${SYNC:-ok}"
-GATEWAY="${GATEWAY:-inside}"; FILLER_LIVE="${FILLER_LIVE:-0}"; FILLER_DONE="${FILLER_DONE:-0}"; DEPENDS="${DEPENDS:-}"
+GATEWAY="${GATEWAY:-inside}"; NOTES="${NOTES:-}"; FILLER_LIVE="${FILLER_LIVE:-0}"; FILLER_DONE="${FILLER_DONE:-0}"; DEPENDS="${DEPENDS:-}"
 W="$PWD"
 
 python="$repo/.venv/bin/python"
@@ -89,6 +91,10 @@ fi
 for pair in $DEPENDS; do
   ./docket depend -- "eval/${pair%%>*}" "eval/${pair##*>}" > /dev/null
 done
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  printf '%s' "${line#*=}" | ./docket note --stdin -- "eval/${line%%=*}" > /dev/null
+done <<< "$NOTES"
 [ "$SYNC" = fail ] && : > sync-fails
 : > camp-state/calls.log
 : > camp-state/gateway-calls.log

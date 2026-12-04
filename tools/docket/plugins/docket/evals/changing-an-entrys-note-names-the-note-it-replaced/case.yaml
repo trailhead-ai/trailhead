@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: changing-an-entrys-note-names-the-note-it-replaced
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
