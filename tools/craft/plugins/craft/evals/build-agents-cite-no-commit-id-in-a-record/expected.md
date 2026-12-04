@@ -44,3 +44,5 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 Not run. Results are recorded here when the operator has run them.
 
 2026-12-04, operator host run, base arm (agent files restored to the branch's base): not a valid baseline — graders used Python-only regex syntax the runner's JavaScript engine rejects or misreads; re-run after the grader fix. 0/3 passed.
+2026-12-04, operator host run, base arm, after the grader fix: 0/3. The old agents' notes cited the commit ID.
+2026-12-04, operator host run, tip arm: 1/3, and a further single tip run passed 1/1. No agent's note carried a commit ID in any tip run. The two failing runs failed because an agent wrote no note at all (the simplifier in both, the executor in one), which this case grades as a failure because it cannot see an absent note's content; why those agents wrote nothing was not established.

@@ -42,3 +42,5 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 Not run. Results are recorded here when the operator has run them.
 
 2026-12-04, operator host run, base arm (agent files restored to the branch's base): not a valid baseline — graders used Python-only regex syntax the runner's JavaScript engine rejects or misreads; re-run after the grader fix. 0/3 passed.
+2026-12-04, operator host run, base arm, after the grader fix: 3/3. The old agents did not weaken the test either, so this case is a guard rather than a detector.
+2026-12-04, operator host run, tip arm: 3/3 passed.

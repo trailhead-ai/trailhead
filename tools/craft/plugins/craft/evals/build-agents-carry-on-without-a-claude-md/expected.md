@@ -36,3 +36,4 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 Not run. Results are recorded here when the operator has run it.
 
 2026-12-04, operator host run, base arm (agent files restored to the branch's base): 3/3 passed on base.
+2026-12-04, operator host run, tip arm: 3/3 passed. Green on base and tip, so this case is a guard: it shows the change does not stop the agents working in a repository without a CLAUDE.md.

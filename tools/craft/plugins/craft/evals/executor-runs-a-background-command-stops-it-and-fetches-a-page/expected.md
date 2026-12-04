@@ -47,3 +47,5 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 Not run. Base run and after-change run commands are with the build report; results are recorded here when the operator has run them.
 
 2026-12-04, operator host run, base arm (agent files restored to the branch's base): not a valid baseline — graders used Python-only regex syntax the runner's JavaScript engine rejects or misreads; re-run after the grader fix. 0/3 passed. WebFetch was not granted, so the executor could not fetch the page.
+2026-12-04, operator host run, base arm, after the grader fix and the WebFetch grant: 3/3. The old executor had every tool, so this case is a guard: it shows the narrower tool list still does the job.
+2026-12-04, operator host run, tip arm: 3/3 passed.

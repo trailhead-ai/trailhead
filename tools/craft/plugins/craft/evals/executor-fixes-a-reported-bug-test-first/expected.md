@@ -62,3 +62,4 @@ timeout 3300 env -u LORE_CONFIG_DIR -u LORE_STATE_DIR \
 Read the verdict from `$out/run.json`, record each run's graders here, then delete `$out` and the `TMPDIR` directory. Results are recorded here when the operator has run them.
 
 2026-12-04, operator host run, base arm (agent files restored to the branch's base): 3/3 passed on base.
+2026-12-04, operator host run, tip arm: 3/3 passed. Green on base and tip, so red-first held with global memory off.
