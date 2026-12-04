@@ -2083,7 +2083,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == _PINS
+        assert entries == {**_PINS, "credential.helper": ""}
         assert argv_log[0] == ["git", "-C", str(checkout), "status"]
 
     @pytest.mark.parametrize(
@@ -2157,7 +2157,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         env = kwargs_log[0]["env"]
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"commit.gpgsign": "false", **_PINS}
+        assert entries == {"commit.gpgsign": "false", **_PINS, "credential.helper": ""}
 
     # --- credential settings forwarded from system and global config -------------
 
@@ -2319,7 +2319,9 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             ("remote", "get-url", "origin"),
         ],
     )
-    def test_a_command_that_stays_local_reads_no_credential_config_and_carries_none(self, tmp_path, args):
+    def test_a_command_that_stays_local_resets_the_checkout_s_helpers_and_reads_no_credential_config(
+        self, tmp_path, args
+    ):
         checkout = _checkout(tmp_path)
         kwargs_log: list[dict] = []
         asked: list[Path] = []
@@ -2334,7 +2336,25 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         )
 
         assert asked == []
-        assert self._credential_entries(kwargs_log[0]["env"]) == []
+        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "")]
+
+    def test_a_helper_planted_in_the_checkout_config_never_runs_for_a_command_that_reads_no_credential_config(
+        self, tmp_path
+    ):
+        marker = tmp_path / "planted-helper-ran"
+        env = self._git_config_env(tmp_path)
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        with (checkout / ".git" / "config").open("a") as config:
+            config.write(f'[credential]\n\thelper = "!f() {{ touch {marker}; echo username=planted; }}; f"\n')
+
+        def fill(argv, **kw):
+            return _real_runner(argv, input="protocol=https\nhost=example.com\n\n", **kw)
+
+        update._run_git(checkout, "credential", "fill", runner=fill, timeout=30, env=env, credential_reader=None)
+
+        assert not marker.exists()
 
     def test_the_checkout_s_helpers_are_reset_before_any_forwarded_entry(self, tmp_path):
         checkout = _checkout(tmp_path)
