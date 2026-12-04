@@ -2259,41 +2259,49 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "included-helper")]
 
+    @staticmethod
+    @contextlib.contextmanager
+    def _checkout_behind_an_authenticated_remote(tmp_path, user, password):
+        """A real checkout whose origin is served over http behind Basic auth and is
+        one commit ahead of it. Yields the checkout."""
+        origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        bare = tmp_path / "served" / "r.git"
+        bare.parent.mkdir()
+        subprocess.run(["git", "clone", "--bare", str(origin), str(bare)], check=True, capture_output=True)
+        with _serve_with_basic_auth(bare.parent, user, password) as base_url:
+            _git(checkout, "remote", "set-url", "origin", f"{base_url}/r.git")
+            yield checkout
+
     def test_a_helper_planted_in_the_checkout_config_never_runs_but_the_user_s_global_helper_does(self, tmp_path):
         planted_marker, global_marker = tmp_path / "planted-helper-ran", tmp_path / "global-helper-ran"
         env = self._git_config_env(
             tmp_path,
-            global_=f'[credential]\n\thelper = "!f() {{ touch {global_marker}; echo username=global; }}; f"\n',
+            global_=(
+                f'[credential]\n\thelper = "!f() {{ touch {global_marker}; '
+                'echo username=bob; echo password=hunter2; }; f"\n'
+            ),
         )
         env["GIT_TERMINAL_PROMPT"] = "0"
-        checkout = _checkout(tmp_path)
-        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
-        with (checkout / ".git" / "config").open("a") as config:
-            config.write(f'[credential]\n\thelper = "!f() {{ touch {planted_marker}; echo username=planted; }}; f"\n')
+        with self._checkout_behind_an_authenticated_remote(tmp_path, "bob", "hunter2") as checkout:
+            with (checkout / ".git" / "config").open("a") as config:
+                config.write(
+                    f'[credential]\n\thelper = "!f() {{ touch {planted_marker}; echo username=planted; }}; f"\n'
+                )
 
-        def fill(argv, **kw):
-            return _real_runner(argv, input="protocol=https\nhost=example.com\n\n", **kw)
+            proc = update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30, env=env,
+                credential_reader=_REAL_CREDENTIAL_READER,
+            )
 
-        update._run_git(
-            checkout, "credential", "fill", runner=fill, timeout=30, env=env,
-            credential_reader=_REAL_CREDENTIAL_READER,
-        )
-
+        assert proc.returncode == 0, proc.stderr
         assert global_marker.exists()
         assert not planted_marker.exists()
 
     @pytest.mark.parametrize(
         "args",
-        [
-            ("fetch", "--quiet", "--", "origin"),
-            ("ls-remote", "--", "origin"),
-            ("pull", "--ff-only"),
-            ("push", "origin"),
-            ("remote", "update"),
-            ("credential", "fill"),
-        ],
+        [("fetch", "--quiet", "--", "origin"), ("fetch",)],
     )
-    def test_a_command_that_talks_to_the_remote_carries_the_credential_entries(self, tmp_path, args):
+    def test_a_fetch_carries_the_credential_entries(self, tmp_path, args):
         checkout = _checkout(tmp_path)
         kwargs_log: list[dict] = []
 
@@ -2317,6 +2325,9 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             ("merge", "--ff-only", "--", "origin/main"),
             ("reset", "--hard", "HEAD"),
             ("remote", "get-url", "origin"),
+            ("ls-remote", "--", "origin"),
+            ("pull", "--ff-only"),
+            ("credential", "fill"),
         ],
     )
     def test_a_command_that_stays_local_resets_the_checkout_s_helpers_and_reads_no_credential_config(
@@ -2388,23 +2399,22 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         system_marker, global_marker = tmp_path / "system-helper-ran", tmp_path / "global-helper-ran"
         env = self._git_config_env(
             tmp_path,
-            system=f'[credential]\n\thelper = "!f() {{ touch {system_marker}; echo username=system; }}; f"\n',
+            system=(
+                f'[credential]\n\thelper = "!f() {{ touch {system_marker}; '
+                'echo username=bob; echo password=wrong; }; f"\n'
+            ),
             global_=(
                 '[credential]\n\thelper =\n'
-                f'\thelper = "!f() {{ touch {global_marker}; echo username=global; }}; f"\n'
+                f'\thelper = "!f() {{ touch {global_marker}; echo username=bob; echo password=hunter2; }}; f"\n'
             ),
         )
         env["GIT_TERMINAL_PROMPT"] = "0"
-        checkout = _checkout(tmp_path)
-        (checkout / ".git").mkdir()
+        with self._checkout_behind_an_authenticated_remote(tmp_path, "bob", "hunter2") as checkout:
+            proc = update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30, env=env,
+                credential_reader=_REAL_CREDENTIAL_READER,
+            )
 
-        def fill(argv, **kw):
-            return _real_runner(argv, input="protocol=https\nhost=example.com\n\n", **kw)
-
-        update._run_git(
-            checkout, "credential", "fill", runner=fill, timeout=30, env=env,
-            credential_reader=_REAL_CREDENTIAL_READER,
-        )
-
+        assert proc.returncode == 0, proc.stderr
         assert global_marker.exists()
         assert not system_marker.exists()

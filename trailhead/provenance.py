@@ -206,13 +206,9 @@ def _pinned_config(env: dict[str, str]) -> tuple[tuple[str, str], ...]:
     return (*_PINNED_CONFIG, ("http.proxy", ""))
 
 
-#: The git subcommands that open a connection to a remote (or run a credential
-#: helper), the only ones that get credential entries.
-_REMOTE_SUBCOMMANDS = frozenset({"fetch", "ls-remote", "pull", "push", "clone", "credential"})
-
-
-def _reaches_a_remote(args: tuple[str, ...]) -> bool:
-    return bool(args) and (args[0] in _REMOTE_SUBCOMMANDS or args[:2] == ("remote", "update"))
+#: The git subcommands whose run gets the user's credential config: the ones the
+#: update check and the update itself use to open a connection to a remote.
+_CREDENTIAL_SUBCOMMANDS = frozenset({"fetch"})
 
 
 def run_pinned_git(
@@ -244,7 +240,7 @@ def run_pinned_git(
     Credential settings are the exception, because a helper in that file would
     run with the user's credentials.
 
-    For a subcommand that reaches a remote (see `_reaches_a_remote`), the
+    For a subcommand that reaches a remote (see `_CREDENTIAL_SUBCOMMANDS`), the
     `credential.*` entries of the user's system and global config are read
     (`read_credential_config`, or the injected `credential_reader`) and passed
     as environment config, after an empty `credential.helper =` reset. Config
@@ -265,7 +261,7 @@ def run_pinned_git(
     except ValueError:
         count = 0
     credentials: list[tuple[str, str]] = [("credential.helper", "")]
-    if _reaches_a_remote(args):
+    if args[:1] and args[0] in _CREDENTIAL_SUBCOMMANDS:
         read_credentials = credential_reader if credential_reader is not None else read_credential_config
         credentials.extend(read_credentials(checkout, base, timeout=timeout))
     for i, (key, value) in enumerate(credentials):
