@@ -38,6 +38,7 @@ DATA_BY_KIND = {
     "attempt-started": {},
     "attempt-verdict": {
         "verdict": "valid",
+        "reason": "criteria-met",
         "reportpath": "reports/step-3-attempt-2.md",
         "reportsha": events.short_hash(b"a full report body"),
     },
@@ -105,6 +106,8 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("attempt-verdict", "verdict", "mostly-fine"),
         ("attempt-verdict", "verdict", "pass"),
         ("attempt-verdict", "verdict", "fail"),
+        ("attempt-verdict", "reason", "the tests did not pass"),
+        ("attempt-verdict", "reason", 7),
         ("attempt-verdict", "reportsha", "0123456789abcdef0"),
         ("attempt-verdict", "reportsha", "0123456789ABCDEF"),
         ("attempt-verdict", "reportpath", "/etc/passwd"),
@@ -124,6 +127,23 @@ def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, fie
 def test_each_verdict_the_run_directory_names_is_accepted(verdict):
     event = _build("attempt-verdict", {**DATA_BY_KIND["attempt-verdict"], "verdict": verdict})
     assert event["data"]["verdict"] == verdict
+
+
+def test_an_attempt_verdict_without_a_reason_is_refused_naming_the_field():
+    data = {k: v for k, v in DATA_BY_KIND["attempt-verdict"].items() if k != "reason"}
+    with pytest.raises(events.EventError) as err:
+        _build("attempt-verdict", data)
+    assert err.value.reason == "missing-field:reason"
+
+
+def test_an_attempt_verdict_carries_its_reason_code_through_the_reader(tmp_path):
+    ev = _build("attempt-verdict", {**DATA_BY_KIND["attempt-verdict"], "reason": "criteria-unmet"})
+    _write_events(tmp_path / "events" / "h" / "a.jsonl", ev)
+
+    got, skips = events.read_events(tmp_path)
+
+    assert skips == []
+    assert got[0]["data"]["reason"] == "criteria-unmet"
 
 
 def test_a_required_data_field_that_is_missing_is_refused_naming_the_field():
