@@ -879,6 +879,7 @@ def test_the_summary_after_a_dry_run_prints_the_spec_block_and_the_warning(lore,
     assert code == 0, err
     assert out.splitlines()[0] == "Warning: 2 of 3 items sent to the checker came back unchecked."
     assert "F1" in out and "obsolete code" in out and RUN in out
+    assert "Checker runs (restore" not in out
 
 
 @pytest.mark.parametrize("breakage", ["rows-symlink", "read-symlink", "dir-symlink", "read-names-another-spec"])

@@ -72,7 +72,8 @@ Reasons are those found_work cleaned of control and invisible characters and scr
 only the location-only text. `--dry-run` prints the block from the rows (status `nothing-written`) without
 calling `check`. The result is also written to `DIR/../result-<n>.json`
 with the keys spec, status, reason_code, sent (rows), unchecked (rows that ended unchecked; every sent row when
-the spec ended left-unchecked, since nothing of it landed), run_ids and block.
+the spec ended left-unchecked, since nothing of it landed), run_ids (none for a dry run, which wrote nothing to
+restore) and block.
 
 `summary` reads every `result-<n>.json` of SWEEPDIR and, when present, `listing.jsonl` (the output of `list`),
 and prints a `Warning:` line first when more than half the items sent came back unchecked, then each block,
@@ -583,7 +584,7 @@ def apply_command(args, runner) -> tuple[int, str]:
     if args.dry_run:
         final = _final_rows(moves, "")
         block = _block(args.spec, final, "nothing-written", None, True)
-        _write_result(Path(args.dir), n, _result(args.spec, "nothing-written", None, sent, final, block))
+        _write_result(Path(args.dir), n, {**_result(args.spec, "nothing-written", None, sent, final, block), "run_ids": []})
         return 0, block
     code, reason, text = _attempt(args.spec, moves, revision, runner, args.session_id, args.vault)
     kept = moves
