@@ -2108,6 +2108,28 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "injected-helper")]
         assert asked == [(checkout, 7)]
 
+    def test_a_global_include_conditioned_on_the_checkout_forwards_its_helper_from_any_cwd(
+        self, tmp_path, monkeypatch
+    ):
+        checkout = _checkout(tmp_path).resolve()
+        included = tmp_path / "work-gitconfig"
+        included.write_text("[credential]\n\thelper = work-helper\n")
+        env = self._git_config_env(
+            tmp_path, global_=f'[includeIf "gitdir:{checkout}/"]\n\tpath = {included}\n'
+        )
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "work-helper")]
+
     def test_a_credential_helper_planted_in_the_checkout_config_is_not_forwarded(self, tmp_path):
         env = self._git_config_env(tmp_path, global_="[credential]\n\thelper = global-helper\n")
         checkout = _checkout(tmp_path)

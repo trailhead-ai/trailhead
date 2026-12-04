@@ -150,16 +150,20 @@ def read_credential_config(
 
     Each scope is read with `--system` / `--global`, which never open a
     repository's config, so the checkout's `.git/config` cannot contribute;
-    the variables that point git at another repository are dropped from the
-    environment as well. Includes are followed. A scope git cannot read
+    the variables that point git at another repository are replaced by the
+    checkout's own `.git`, and git runs from the checkout, so `includeIf`
+    conditions are judged against the checkout the way the real call judges
+    them. Includes are followed. A scope git cannot read
     contributes nothing.
     """
+    git_dir = str(checkout / ".git")
     read_env = {k: v for k, v in env.items() if k not in _GIT_REDIRECTS}
+    read_env.update(GIT_DIR=git_dir, GIT_COMMON_DIR=git_dir)
     entries: list[tuple[str, str]] = []
     for scope in ("--system", "--global"):
         try:
             proc = subprocess.run(
-                ["git", "config", scope, "--list", "-z", "--includes"],
+                ["git", "-C", str(checkout), "config", scope, "--list", "-z", "--includes"],
                 capture_output=True,
                 text=True,
                 timeout=timeout,
