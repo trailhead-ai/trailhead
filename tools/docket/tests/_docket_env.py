@@ -24,6 +24,7 @@ class FakeLore:
         self.vault_dir = vault_dir
         self.calls: list[list[str]] = []
         self.records: dict[str, list[str]] = {}
+        self.statuses: dict[str, str] = {}
         self.failing: set[str] = set()
         self.sync_plan: dict[int, str] = {}
         self.sync_hooks: dict[int, object] = {}
@@ -35,8 +36,9 @@ class FakeLore:
         self.holding_stderr = "lore: the push did not go through; needs a person\n"
         self.vault_ls_result = None
 
-    def know(self, ref, keywords=()):
+    def know(self, ref, keywords=(), status="active"):
         self.records[ref] = list(keywords)
+        self.statuses[ref] = status
 
     def tags(self):
         out = []
@@ -71,7 +73,8 @@ class FakeLore:
                 return completed(argv, 1, json.dumps(body), "lore: lookup failed\n")
             if ref not in self.records:
                 return completed(argv, 1, "", f"lore: no such record {record}\n")
-            body = {"record_id": record, "sidecar": {"title": "T", "status": "active", "keywords": self.records[ref]}}
+            sidecar = {"title": "T", "status": self.statuses[ref], "keywords": self.records[ref]}
+            body = {"record_id": record, "sidecar": sidecar}
             return completed(argv, 0, json.dumps(body), "revision: abc123\n")
         if argv[:2] == ["lore", "sync"]:
             assert argv[2:] == ["--vault", self.vault, "--json"], argv
