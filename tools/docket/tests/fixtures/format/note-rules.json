@@ -143,6 +143,14 @@
    5760
   ],
   [
+   6155,
+   6157
+  ],
+  [
+   6159,
+   6159
+  ],
+  [
    8192,
    8202
   ],
@@ -309,6 +317,13 @@
    "name": "only-variation-selector-supplement",
    "text": "\udb40\udd00",
    "normalised": "\udb40\udd00",
+   "problem": null,
+   "blank": true
+  },
+  {
+   "name": "only-mongolian-free-variation-selectors",
+   "text": "\u180b\u180c\u180d\u180f",
+   "normalised": "\u180b\u180c\u180d\u180f",
    "problem": null,
    "blank": true
   },

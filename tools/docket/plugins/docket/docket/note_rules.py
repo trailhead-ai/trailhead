@@ -6,7 +6,8 @@ character counts once) and holds no code point in REFUSED_RANGES. A text that is
 refused character is reported as too long.
 
 A note is blank when every code point of the trimmed, non-empty text is in BLANK_RANGES: general category Zs,
-U+2800 and the variation selectors (U+FE00-U+FE0F, U+E0100-U+E01EF), all of which show as nothing. Setting a
+U+2800, the Mongolian free variation selectors (U+180B-U+180D, U+180F) and the variation selectors
+(U+FE00-U+FE0F, U+E0100-U+E01EF), all of which show as nothing. Setting a
 blank note is refused ("note-blank"); a stored blank note is still read, kept, and can be replaced or cleared.
 
 REFUSED_RANGES and BLANK_RANGES are inclusive (low, high) code-point ranges. REFUSED_RANGES is every code
@@ -60,6 +61,8 @@ BLANK_RANGES: tuple[tuple[int, int], ...] = (
     (0x0020, 0x0020),
     (0x00A0, 0x00A0),
     (0x1680, 0x1680),
+    (0x180B, 0x180D),
+    (0x180F, 0x180F),
     (0x2000, 0x200A),
     (0x202F, 0x202F),
     (0x205F, 0x205F),

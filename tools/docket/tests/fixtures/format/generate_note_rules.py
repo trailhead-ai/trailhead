@@ -22,7 +22,7 @@ PLUGIN_ROOT = HERE.parents[2] / "plugins" / "docket"
 
 CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Zl", "Zp"}
 BLANK_CATEGORIES = {"Zs"}
-BLANK_EXTRAS = ((0x2800, 0x2800), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
+BLANK_EXTRAS = ((0x180B, 0x180D), (0x180F, 0x180F), (0x2800, 0x2800), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
 EXTRAS = (0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0)
 TRIM = [" ", "\t", "\n", "\r"]
 MAX_CODE_POINTS = 200
@@ -73,6 +73,7 @@ def text_cases(ranges: list[list[int]], blanks: list[list[int]]) -> list[dict]:
         ("only-braille-blank", chr(0x2800)),
         ("only-variation-selector", chr(0xFE0F)),
         ("only-variation-selector-supplement", chr(0xE0100)),
+        ("only-mongolian-free-variation-selectors", chr(0x180B) + chr(0x180C) + chr(0x180D) + chr(0x180F)),
         ("mixed-blanks", chr(0xA0) + chr(0x3000) + chr(0x2800) + chr(0xFE0F)),
         ("visible-character-among-blanks", chr(0xA0) + chr(0x3000) + "x" + chr(0x2800)),
         ("200-after-trim", " " + EMOJI * 200 + "\n"),
