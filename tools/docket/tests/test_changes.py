@@ -411,6 +411,7 @@ class TestLostToRemote:
         ("remove", ["remove", "--", ref("task/b")]),
         ("top", ["top", "--", ref("task/c")]),
         ("attach", ["attach", "--", ref("task/b"), "trailhead/docket"]),
+        ("note", ["note", "--", ref("task/b"), "remember this"]),
     ])
     def test_a_change_that_a_remote_copy_replaced_is_lost_to_remote_with_exit_4(self, env, op, argv):
         env.put(DEFAULT, *BASE)

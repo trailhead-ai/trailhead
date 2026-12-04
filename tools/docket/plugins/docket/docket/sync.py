@@ -96,7 +96,8 @@ class Expectation:
     """What must still hold in one vault's list after the post-change sync for the change to have survived.
 
     `dependencies` maps an entry to (must_depend_on, must_not_depend_on): the entry is present and its stored
-    dependencies include every ref of the first and none of the second."""
+    dependencies include every ref of the first and none of the second. `notes` maps an entry to the note it must
+    hold (None: no note): the entry is present and its stored note is exactly that."""
 
     vault: str
     present: Sequence[Key] = ()
@@ -105,6 +106,7 @@ class Expectation:
     precede: Sequence[tuple[Sequence[Key], Sequence[Key]]] = ()
     workspaces: dict[Key, Workspace | None] = field(default_factory=dict)
     dependencies: dict[Key, tuple[Sequence[Key], Sequence[Key]]] = field(default_factory=dict)
+    notes: dict[Key, str | None] = field(default_factory=dict)
 
     def holds(self, lst: DocketList) -> bool:
         index = {e.key: i for i, e in enumerate(lst.entries)}
@@ -126,6 +128,9 @@ class Expectation:
                 continue
             stored = set(lst.entries[index[key]].depends_on)
             if not stored.issuperset(present) or stored.intersection(absent):
+                return False
+        for key, note in self.notes.items():
+            if key not in index or lst.entries[index[key]].note != note:
                 return False
         return True
 

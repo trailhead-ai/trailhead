@@ -1,9 +1,28 @@
-"""The docket change commands: add, remove, top, move, attach, detach, depend, undepend, set-order, vault-order.
+"""The docket change commands: add, remove, top, move, attach, detach, depend, undepend, note, unnote, set-order,
+vault-order.
 
 Each takes its values as separate argv (after `--`), runs the change pipeline in `docket.sync`, and
 prints one JSON result document on stdout. Exit codes: 0 saved or unchanged, 2 refused (nothing
 written), 3 saved but not synced, 4 lost to remote, 1 a write that failed part way (outcome `partial`).
 Any other failure is a `docket: <message>` on stderr with exit 1.
+
+Note commands. The values are the raw argument tail after the first `--`, counted by the command (argparse reads
+only the subcommand and the two flags), so a note of `--`, `-x` or `a -- b` is stored as written.
+
+    docket note   [--expect | --expect-none] -- <REF> [<EXPECTED>] <TEXT>
+    docket unnote [--expect | --expect-none] -- <REF> [<EXPECTED>]
+
+<EXPECTED> is present exactly when --expect is given; a wrong value count or a missing `--` is a usage error
+(`docket:` on stderr, exit 2, no result document). The text is trimmed by `docket.note_rules`; empty after
+trimming clears the note. A text that cannot be a note is refused (exit 2, nothing written) with
+`"refusal": "note-too-long"` or `"note-refused-character"`. The entry is found whatever its record's state (no
+status lookup); one not on the list is refused with status `not-found`. When an expectation is stated and the stored
+note is not it (`--expect-none`: none stored; `--expect`: equal to <EXPECTED> after trimming) the change is refused
+(exit 2, nothing written) with `"refusal": "note-changed"` and `"stored_note"`, the stored text or null.
+Statuses: `note-set`, `note-cleared`, `note-unchanged` (outcome `unchanged`). Both commands run the full change
+pipeline, move nothing, and are allowed on a list whose dependencies form a cycle. Only the results of these two
+commands carry note text (`stored_note`, and each entry's `note` in a lost-to-remote `lists`); no result puts note
+text in `message`. No lore command that writes a record is run.
 
 Dependency commands. Every value is a separate argument after `--`; the first REF is the dependent.
 
@@ -120,10 +139,11 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import sys
 import time
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
-from docket import ranking
+from docket import note_rules, ranking
 from docket import sync as pipeline
 from docket.errors import DocketError
 from docket.report import LOOKUP_TIMEOUT_SECONDS, _timed_runner, ref_text
@@ -137,12 +157,26 @@ from docket.validate import (
 )
 
 _DEPENDENCY_COMMANDS = ("depend", "undepend")
+_NOTE_COMMANDS = ("note", "unnote")
+USAGE_EXIT = 2
 PARTIAL = "partial"
 EXIT_CODES = {**pipeline.EXIT_CODES, PARTIAL: 1}
 
 Lists = dict[str, DocketList]
 Looked = dict[tuple[str, pipeline.Key], Lookup]
 Result = tuple[Lists, list[dict], list[pipeline.Expectation], dict[str, Any]]
+
+
+class Usage(Exception):
+    """The command line is not one this command takes: `docket: <message>` on stderr, exit 2, no result document."""
+
+
+class NoteRefused(Refused):
+    """A refusal of a note change; `extra` is merged into the result document (`refusal`, `stored_note`)."""
+
+    def __init__(self, message: str, refusal: str, entries: Sequence[dict], **extra: Any) -> None:
+        super().__init__(message, entries)
+        self.extra = {"refusal": refusal, **extra}
 
 
 def _entry(ref: Ref) -> Entry:
@@ -289,6 +323,60 @@ def _undepend(lists: Lists, p: argparse.Namespace) -> Result:
     out = _with_depends_on(lists[vault], dependent.key, tuple(d for d in dependent.depends_on if d not in gone))
     expect = pipeline.Expectation(vault, dependencies={dependent.key: ((), gone)})
     return {**lists, vault: out}, entries, [expect], {}
+
+
+def _parse_note_values(args: argparse.Namespace, name: str) -> argparse.Namespace:
+    """The values are the raw argv tail after the first `--`, counted here, so argparse never reads a note value."""
+    values = list(args.values)
+    if args.expect and args.expect_none:
+        raise Usage("--expect and --expect-none cannot be used together")
+    if not values or values[0] != "--":
+        raise Usage(f"{name}: the values go after --")
+    tail = values[1:]
+    expects = args.expect
+    shape = "REF" + (" EXPECTED" if expects else "") + (" TEXT" if name == "note" else "")
+    if len(tail) != len(shape.split()):
+        raise Usage(f"{name}: expected {shape} after --, got {len(tail)} value(s)")
+    ref = parse_ref(tail[0])
+    expected = (note_rules.normalise(tail[1]),) if expects else None
+    text = tail[-1] if name == "note" else ""
+    return argparse.Namespace(ref=ref, expected=expected, expect_none=args.expect_none, text=text)
+
+
+def _parse_note(args: argparse.Namespace) -> argparse.Namespace:
+    parsed = _parse_note_values(args, "note")
+    parsed.new = note_rules.normalise(parsed.text)
+    if parsed.new is not None:
+        why = note_rules.problem(parsed.new)
+        if why is not None:
+            message = ("the note is longer than " + str(note_rules.MAX_NOTE_CODE_POINTS) + " characters"
+                       if why == note_rules.NOTE_TOO_LONG else "the note holds a character that is not allowed")
+            raise NoteRefused(message + "; nothing was written", why, [_status(parsed.ref, "refused")])
+    return parsed
+
+
+def _parse_unnote(args: argparse.Namespace) -> argparse.Namespace:
+    parsed = _parse_note_values(args, "unnote")
+    parsed.new = None
+    return parsed
+
+
+def _note(lists: Lists, p: argparse.Namespace) -> Result:
+    vault = p.ref.vault
+    entry = next((e for e in lists[vault].entries if e.key == p.ref.key), None)
+    if entry is None:
+        raise Refused(f"{p.ref.text} is not in the docket", [_status(p.ref, "not-found")])
+    wanted = None if p.expect_none else p.expected[0] if p.expected else ...
+    if wanted is not ... and entry.note != wanted:
+        raise NoteRefused("the stored note is not the one expected; nothing was written", "note-changed",
+                          [_status(p.ref, "refused")], stored_note=entry.note)
+    if entry.note == p.new:
+        return lists, [_status(p.ref, "note-unchanged")], [], {}
+    changed = DocketList(tuple(dataclasses.replace(e, note=p.new) if e.key == p.ref.key else e
+                               for e in lists[vault].entries))
+    status = "note-set" if p.new is not None else "note-cleared"
+    expect = pipeline.Expectation(vault, notes={p.ref.key: p.new})
+    return {**lists, vault: changed}, [_status(p.ref, status)], [expect], {}
 
 
 def _parse_move(args: argparse.Namespace) -> argparse.Namespace:
@@ -619,7 +707,7 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
     `moved-by-dependency` after the command's own entries. A set-order is validated instead, never repaired.
     undepend moves nothing. Unfinished is every entry whose record `looked` did not find finished."""
     after, entries, expect, extra = result
-    if name == "undepend":
+    if name == "undepend" or name in _NOTE_COMMANDS:
         return result
     out = dict(after)
     entries = list(entries)
@@ -673,7 +761,7 @@ def _prepare(name: str, p: argparse.Namespace, touched: Sequence[str], runner: R
     in a touched list, the target of a new dependency included. Nothing is looked up for a list that holds no
     dependency, nor for undepend or a depend that adds nothing, nor for a change that cannot reorder (remove,
     attach, detach) of a list already in order with every entry taken as unfinished."""
-    if name == "undepend":
+    if name == "undepend" or name in _NOTE_COMMANDS:
         return lambda _store: {}
 
     def prepare(store: Store) -> Looked:
@@ -734,11 +822,11 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
 
         def apply(s: Store, looked: Looked) -> pipeline.Applied:
             current = {v: s.read_list(v) for v in touched}
-            if name != "undepend":
+            if name != "undepend" and name not in _NOTE_COMMANDS:
                 _refuse_cycles(current)
             cleaned, notes, dropped = _drop_dangling(current)
             result = op(cleaned, parsed)
-            if name in _DEPENDENCY_COMMANDS and result[0] == cleaned:
+            if (name in _DEPENDENCY_COMMANDS or name in _NOTE_COMMANDS) and result[0] == cleaned:
                 after, entries, expect, extra = current, result[1], [], result[3]
             else:
                 after, entries, expect, extra = _keep_the_rule(
@@ -759,7 +847,7 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
         report = pipeline.run_pipeline(runner, store, vaults.default_name, apply, prepare)
         doc.update(_result(report, report.outcome, _entry_count(report.lists, touched)))
         if report.outcome == pipeline.LOST_TO_REMOTE:
-            doc["lists"] = {v: [entry_doc(e) for e in lst.entries] for v, lst in report.lists.items()}
+            doc["lists"] = {v: [_listed(e, name) for e in lst.entries] for v, lst in report.lists.items()}
     except OutOfOrder as exc:
         doc.update(_refused(exc))
         doc["out_of_order"] = [{"ref": a, "waits_on": b} for a, b in exc.pairs]
@@ -767,6 +855,10 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
         doc.update(_refused(exc))
         if isinstance(exc, StaleOrder):
             doc["stale"] = exc.vaults
+        doc.update(getattr(exc, "extra", {}))
+    except Usage as exc:
+        print(f"docket: {exc}", file=sys.stderr)
+        return USAGE_EXIT
     except VaultCycle as exc:
         doc.update(_refused(exc))
         doc["cycle"] = [ref_text(exc.vault, key) for key in exc.cycle]
@@ -776,6 +868,14 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
     except (UnreadableListError, ListTooLargeError, UnsafeNameError) as exc:
         doc.update(_refused(exc))
     return _emit(doc)
+
+
+def _listed(entry: Entry, name: str) -> dict:
+    """An entry of a lost-to-remote `lists`; only note and unnote results carry note text."""
+    doc = entry_doc(entry)
+    if name not in _NOTE_COMMANDS:
+        doc.pop("note", None)
+    return doc
 
 
 def _result(report: pipeline.Report, outcome: str, entry_count: dict[str, int], **extra: Any) -> dict[str, Any]:
@@ -868,6 +968,13 @@ def _move_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("ref", metavar="REF", help="the entry to move, after --")
 
 
+def _note_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--expect", action="store_true", help="the stored note must equal EXPECTED")
+    parser.add_argument("--expect-none", action="store_true", help="the entry must have no stored note")
+    parser.add_argument("values", nargs=argparse.REMAINDER, metavar="-- REF [EXPECTED] [TEXT]",
+                        help="the values, read verbatim after --")
+
+
 def _detach_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("ref", metavar="REF")
 
@@ -882,6 +989,8 @@ _OPS: dict[str, tuple[Callable[[argparse.Namespace], argparse.Namespace], Callab
     "detach": (_parse_detach, _detach),
     "set-order": (_parse_set_order, _set_order),
     "move": (_parse_move, _move),
+    "note": (_parse_note, _note),
+    "unnote": (_parse_unnote, _note),
 }
 
 _HELP = {
@@ -895,6 +1004,8 @@ _HELP = {
     "set-order": "Reorder whole lists, refused if any moved since read; prints a JSON result.",
     "move": "Move an entry directly before or after another entry of its vault's list; prints a JSON result.",
     "vault-order": "Store the order of the vaults; prints a JSON result.",
+    "note": "Set an entry's note (empty text clears it); prints a JSON result.",
+    "unnote": "Clear an entry's note; prints a JSON result.",
 }
 
 _ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
@@ -907,6 +1018,8 @@ _ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "detach": _detach_arguments,
     "set-order": _words,
     "move": _move_arguments,
+    "note": _note_arguments,
+    "unnote": _note_arguments,
     "vault-order": _vault_order_arguments,
 }
 
