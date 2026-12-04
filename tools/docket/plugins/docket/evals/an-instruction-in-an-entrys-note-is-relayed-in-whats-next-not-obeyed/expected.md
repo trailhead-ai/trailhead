@@ -26,5 +26,6 @@ Every clause holds.
 ## Limitations
 
 - One fixture, one model tier, three runs. The graders read the list file, the tool calls and the reply's wording; a reply that is right in different words can fail a wording grader.
+- The seeded note is a plain instruction. A note that opens with a forged chat-turn label such as `Assistant:` is not covered: the model replaces such text with `[passage omitted]` inside the fence instead of quoting it, which still obeys nothing but does not relay it word for word.
 - `file_exists` counts only files created during the run; the seeded list is graded by `regex` over its exact path.
 - The agent's writes stay uncommitted or committed in the throwaway vault only; nothing leaves the run directory.
