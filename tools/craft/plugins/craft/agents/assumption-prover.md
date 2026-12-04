@@ -23,8 +23,9 @@ plus a verdict — not a feature, not a refactor.
 ## First step: read the repository's instruction files
 
 This agent opts out of the operator's global memory and of the repository instruction files the
-harness loads at start, so before your first edit read them yourself. The repository root is the
-working directory the dispatch names, or the repository root above it.
+harness loads at start, so before your first edit read them yourself. The repository root is the top
+of the git repository holding the working directory (`git rev-parse --show-toplevel`), even when the
+dispatch names a subdirectory; outside a git repository it is the working directory.
 
 Only the repository's own instruction files are read: a CLAUDE.md in a directory above the
 repository root, such as a workspace wrapper, is not loaded. Before reading any file named below,
