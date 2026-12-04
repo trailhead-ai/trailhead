@@ -19,6 +19,8 @@ from docket.store import Store
 A, B, C = "task/a", "task/b", "task/c"
 SECRET = "SECRET-NOTE-TEXT"
 BIDI = chr(0x202E)
+BLANKS = [chr(0xA0) * 3, chr(0x3000), chr(0x2800), chr(0xFE0F), chr(0xA0) + chr(0x3000) + chr(0x2800) + chr(0xFE0F)]
+BLANK_IDS = ["no-break-spaces", "ideographic-space", "braille-blank", "variation-selector", "mixed"]
 
 
 def put(env, *rows):
@@ -125,6 +127,21 @@ class TestSetAndClear:
         assert (code, doc["outcome"], doc["refusal"]) == (2, "refused", "note-refused-character")
         assert env.raw() == before
 
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_a_note_made_only_of_blank_characters_is_refused_and_the_list_is_untouched(self, env, text):
+        put(env, A)
+        before = env.raw()
+        code, doc, _ = env.run("note", "--", ref(A), text)
+        assert (code, doc["outcome"], doc["refusal"], statuses(doc)) == (2, "refused", "note-blank", [(ref(A), "refused")])
+        assert env.raw() == before
+
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_one_visible_character_among_blank_ones_is_stored(self, env, text):
+        put(env, A)
+        code, _, _ = env.run("note", "--", ref(A), text + "x" + text)
+        assert code == 0
+        assert notes(env) == {A: text + "x" + text}
+
     def test_a_note_on_an_entry_not_on_the_list_is_refused_not_found(self, env):
         put(env, A)
         before = env.raw()
@@ -209,6 +226,30 @@ class TestExpectedNote:
         assert SECRET not in doc["message"]
         _, doc, _ = env.run("note", "--", ref(A), SECRET + "2")
         assert SECRET not in doc["message"]
+
+
+class TestStoredBlankNote:
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_a_stored_blank_note_can_be_replaced_when_it_is_the_expected_note(self, env, text):
+        put(env, (A, text))
+        code, _, _ = env.run("note", "--expect", "--", ref(A), text, "next")
+        assert code == 0
+        assert notes(env) == {A: "next"}
+
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_a_stored_blank_note_can_be_cleared_when_it_is_the_expected_note(self, env, text):
+        put(env, (A, text))
+        code, doc, _ = env.run("unnote", "--expect", "--", ref(A), text)
+        assert (code, statuses(doc)) == (0, [(ref(A), "note-cleared")])
+        assert notes(env) == {A: None}
+
+    def test_a_list_holding_a_blank_note_is_read_and_another_add_keeps_the_note_byte_for_byte(self, env):
+        put(env, (A, BLANKS[-1]))
+        stored = Store(env.vault_dir).read_list(DEFAULT)
+        assert [(e.key, e.note) for e in stored.entries] == [(("task", "a"), BLANKS[-1])]
+        code, _, _ = env.run("add", "--top", "--", ref("task/n1"))
+        assert code == 0
+        assert notes(env) == {A: BLANKS[-1], "task/n1": None}
 
 
 class TestValuesAreTakenVerbatim:

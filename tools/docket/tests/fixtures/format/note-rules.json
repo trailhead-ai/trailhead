@@ -129,864 +129,1098 @@
    1114109
   ]
  ],
+ "blank_ranges": [
+  [
+   32,
+   32
+  ],
+  [
+   160,
+   160
+  ],
+  [
+   5760,
+   5760
+  ],
+  [
+   8192,
+   8202
+  ],
+  [
+   8239,
+   8239
+  ],
+  [
+   8287,
+   8287
+  ],
+  [
+   10240,
+   10240
+  ],
+  [
+   12288,
+   12288
+  ],
+  [
+   65024,
+   65039
+  ],
+  [
+   917760,
+   917999
+  ]
+ ],
  "cases": [
   {
    "name": "plain",
    "text": "Call the vendor on Monday",
    "normalised": "Call the vendor on Monday",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "non-ascii",
    "text": "caf\u00e9 \u2713",
    "normalised": "caf\u00e9 \u2713",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "astral-200",
    "text": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
    "normalised": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "astral-201",
    "text": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
    "normalised": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
-   "problem": "note-too-long"
+   "problem": "note-too-long",
+   "blank": false
   },
   {
    "name": "empty",
    "text": "",
    "normalised": null,
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "only-trim-characters",
    "text": " \t\n\r ",
    "normalised": null,
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "inner-space",
    "text": "a b",
    "normalised": "a b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "inner-tab",
    "text": "a\tb",
    "normalised": "a\tb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "inner-line-feed",
    "text": "a\nb",
    "normalised": "a\nb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "no-break-space-is-not-trimmed",
    "text": "\u00a0x",
    "normalised": "\u00a0x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "variation-selector",
    "text": "a\ufe0f",
    "normalised": "a\ufe0f",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "variation-selector-supplement",
    "text": "a\udb40\udd00",
    "normalised": "a\udb40\udd00",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "lone-high-surrogate",
    "text": "a\ud800b",
    "normalised": "a\ud800b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "lone-low-surrogate",
    "text": "\udc00",
    "normalised": "\udc00",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "too-long-and-refused-is-too-long",
    "text": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\u0000",
    "normalised": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\u0000",
-   "problem": "note-too-long"
+   "problem": "note-too-long",
+   "blank": false
+  },
+  {
+   "name": "only-no-break-spaces",
+   "text": "\u00a0\u00a0\u00a0",
+   "normalised": "\u00a0\u00a0\u00a0",
+   "problem": null,
+   "blank": true
+  },
+  {
+   "name": "only-ideographic-spaces",
+   "text": "\u3000\u3000",
+   "normalised": "\u3000\u3000",
+   "problem": null,
+   "blank": true
+  },
+  {
+   "name": "only-braille-blank",
+   "text": "\u2800",
+   "normalised": "\u2800",
+   "problem": null,
+   "blank": true
+  },
+  {
+   "name": "only-variation-selector",
+   "text": "\ufe0f",
+   "normalised": "\ufe0f",
+   "problem": null,
+   "blank": true
+  },
+  {
+   "name": "only-variation-selector-supplement",
+   "text": "\udb40\udd00",
+   "normalised": "\udb40\udd00",
+   "problem": null,
+   "blank": true
+  },
+  {
+   "name": "mixed-blanks",
+   "text": "\u00a0\u3000\u2800\ufe0f",
+   "normalised": "\u00a0\u3000\u2800\ufe0f",
+   "problem": null,
+   "blank": true
+  },
+  {
+   "name": "visible-character-among-blanks",
+   "text": "\u00a0\u3000x\u2800",
+   "normalised": "\u00a0\u3000x\u2800",
+   "problem": null,
+   "blank": false
   },
   {
    "name": "200-after-trim",
    "text": " \ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\n",
    "normalised": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "leading-space",
    "text": " x",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "trailing-space",
    "text": "x ",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "leading-tab",
    "text": "\tx",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "trailing-tab",
    "text": "x\t",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "leading-line-feed",
    "text": "\nx",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "trailing-line-feed",
    "text": "x\n",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "leading-carriage-return",
    "text": "\rx",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "trailing-carriage-return",
    "text": "x\r",
    "normalised": "x",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-0000-001F",
    "text": "a\u0000b",
    "normalised": "a\u0000b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-0000-001F",
    "text": "a\u001fb",
    "normalised": "a\u001fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "above-0000-001F",
    "text": "a b",
    "normalised": "a b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-007F-009F",
    "text": "a\u007fb",
    "normalised": "a\u007fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-007F-009F",
    "text": "a\u009fb",
    "normalised": "a\u009fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-007F-009F",
    "text": "a~b",
    "normalised": "a~b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-007F-009F",
    "text": "a\u00a0b",
    "normalised": "a\u00a0b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-00AD-00AD",
    "text": "a\u00adb",
    "normalised": "a\u00adb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-00AD-00AD",
    "text": "a\u00adb",
    "normalised": "a\u00adb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-00AD-00AD",
    "text": "a\u00acb",
    "normalised": "a\u00acb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-00AD-00AD",
    "text": "a\u00aeb",
    "normalised": "a\u00aeb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-034F-034F",
    "text": "a\u034fb",
    "normalised": "a\u034fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-034F-034F",
    "text": "a\u034fb",
    "normalised": "a\u034fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-034F-034F",
    "text": "a\u034eb",
    "normalised": "a\u034eb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-034F-034F",
    "text": "a\u0350b",
    "normalised": "a\u0350b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-0600-0605",
    "text": "a\u0600b",
    "normalised": "a\u0600b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-0600-0605",
    "text": "a\u0605b",
    "normalised": "a\u0605b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-0600-0605",
    "text": "a\u05ffb",
    "normalised": "a\u05ffb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-0600-0605",
    "text": "a\u0606b",
    "normalised": "a\u0606b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-061C-061C",
    "text": "a\u061cb",
    "normalised": "a\u061cb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-061C-061C",
    "text": "a\u061cb",
    "normalised": "a\u061cb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-061C-061C",
    "text": "a\u061bb",
    "normalised": "a\u061bb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-061C-061C",
    "text": "a\u061db",
    "normalised": "a\u061db",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-06DD-06DD",
    "text": "a\u06ddb",
    "normalised": "a\u06ddb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-06DD-06DD",
    "text": "a\u06ddb",
    "normalised": "a\u06ddb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-06DD-06DD",
    "text": "a\u06dcb",
    "normalised": "a\u06dcb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-06DD-06DD",
    "text": "a\u06deb",
    "normalised": "a\u06deb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-070F-070F",
    "text": "a\u070fb",
    "normalised": "a\u070fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-070F-070F",
    "text": "a\u070fb",
    "normalised": "a\u070fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-070F-070F",
    "text": "a\u070eb",
    "normalised": "a\u070eb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-070F-070F",
    "text": "a\u0710b",
    "normalised": "a\u0710b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-0890-0891",
    "text": "a\u0890b",
    "normalised": "a\u0890b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-0890-0891",
    "text": "a\u0891b",
    "normalised": "a\u0891b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-0890-0891",
    "text": "a\u088fb",
    "normalised": "a\u088fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-0890-0891",
    "text": "a\u0892b",
    "normalised": "a\u0892b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-08E2-08E2",
    "text": "a\u08e2b",
    "normalised": "a\u08e2b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-08E2-08E2",
    "text": "a\u08e2b",
    "normalised": "a\u08e2b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-08E2-08E2",
    "text": "a\u08e1b",
    "normalised": "a\u08e1b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-08E2-08E2",
    "text": "a\u08e3b",
    "normalised": "a\u08e3b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-115F-1160",
    "text": "a\u115fb",
    "normalised": "a\u115fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-115F-1160",
    "text": "a\u1160b",
    "normalised": "a\u1160b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-115F-1160",
    "text": "a\u115eb",
    "normalised": "a\u115eb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-115F-1160",
    "text": "a\u1161b",
    "normalised": "a\u1161b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-180E-180E",
    "text": "a\u180eb",
    "normalised": "a\u180eb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-180E-180E",
    "text": "a\u180eb",
    "normalised": "a\u180eb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-180E-180E",
    "text": "a\u180db",
    "normalised": "a\u180db",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-180E-180E",
    "text": "a\u180fb",
    "normalised": "a\u180fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-200B-200F",
    "text": "a\u200bb",
    "normalised": "a\u200bb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-200B-200F",
    "text": "a\u200fb",
    "normalised": "a\u200fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-200B-200F",
    "text": "a\u200ab",
    "normalised": "a\u200ab",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-200B-200F",
    "text": "a\u2010b",
    "normalised": "a\u2010b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-2028-202E",
    "text": "a\u2028b",
    "normalised": "a\u2028b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-2028-202E",
    "text": "a\u202eb",
    "normalised": "a\u202eb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-2028-202E",
    "text": "a\u2027b",
    "normalised": "a\u2027b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-2028-202E",
    "text": "a\u202fb",
    "normalised": "a\u202fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-2060-2064",
    "text": "a\u2060b",
    "normalised": "a\u2060b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-2060-2064",
    "text": "a\u2064b",
    "normalised": "a\u2064b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-2060-2064",
    "text": "a\u205fb",
    "normalised": "a\u205fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-2060-2064",
    "text": "a\u2065b",
    "normalised": "a\u2065b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-2066-206F",
    "text": "a\u2066b",
    "normalised": "a\u2066b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-2066-206F",
    "text": "a\u206fb",
    "normalised": "a\u206fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-2066-206F",
    "text": "a\u2065b",
    "normalised": "a\u2065b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-2066-206F",
    "text": "a\u2070b",
    "normalised": "a\u2070b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-3164-3164",
    "text": "a\u3164b",
    "normalised": "a\u3164b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-3164-3164",
    "text": "a\u3164b",
    "normalised": "a\u3164b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-3164-3164",
    "text": "a\u3163b",
    "normalised": "a\u3163b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-3164-3164",
    "text": "a\u3165b",
    "normalised": "a\u3165b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-D800-F8FF",
    "text": "a\ud800b",
    "normalised": "a\ud800b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-D800-F8FF",
    "text": "a\uf8ffb",
    "normalised": "a\uf8ffb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-D800-F8FF",
    "text": "a\ud7ffb",
    "normalised": "a\ud7ffb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-D800-F8FF",
    "text": "a\uf900b",
    "normalised": "a\uf900b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-FEFF-FEFF",
    "text": "a\ufeffb",
    "normalised": "a\ufeffb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-FEFF-FEFF",
    "text": "a\ufeffb",
    "normalised": "a\ufeffb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-FEFF-FEFF",
    "text": "a\ufefeb",
    "normalised": "a\ufefeb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-FEFF-FEFF",
    "text": "a\uff00b",
    "normalised": "a\uff00b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-FFA0-FFA0",
    "text": "a\uffa0b",
    "normalised": "a\uffa0b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-FFA0-FFA0",
    "text": "a\uffa0b",
    "normalised": "a\uffa0b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-FFA0-FFA0",
    "text": "a\uff9fb",
    "normalised": "a\uff9fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-FFA0-FFA0",
    "text": "a\uffa1b",
    "normalised": "a\uffa1b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-FFF9-FFFB",
    "text": "a\ufff9b",
    "normalised": "a\ufff9b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-FFF9-FFFB",
    "text": "a\ufffbb",
    "normalised": "a\ufffbb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-FFF9-FFFB",
    "text": "a\ufff8b",
    "normalised": "a\ufff8b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-FFF9-FFFB",
    "text": "a\ufffcb",
    "normalised": "a\ufffcb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-110BD-110BD",
    "text": "a\ud804\udcbdb",
    "normalised": "a\ud804\udcbdb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-110BD-110BD",
    "text": "a\ud804\udcbdb",
    "normalised": "a\ud804\udcbdb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-110BD-110BD",
    "text": "a\ud804\udcbcb",
    "normalised": "a\ud804\udcbcb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-110BD-110BD",
    "text": "a\ud804\udcbeb",
    "normalised": "a\ud804\udcbeb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-110CD-110CD",
    "text": "a\ud804\udccdb",
    "normalised": "a\ud804\udccdb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-110CD-110CD",
    "text": "a\ud804\udccdb",
    "normalised": "a\ud804\udccdb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-110CD-110CD",
    "text": "a\ud804\udcccb",
    "normalised": "a\ud804\udcccb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-110CD-110CD",
    "text": "a\ud804\udcceb",
    "normalised": "a\ud804\udcceb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-13430-1343F",
    "text": "a\ud80d\udc30b",
    "normalised": "a\ud80d\udc30b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-13430-1343F",
    "text": "a\ud80d\udc3fb",
    "normalised": "a\ud80d\udc3fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-13430-1343F",
    "text": "a\ud80d\udc2fb",
    "normalised": "a\ud80d\udc2fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-13430-1343F",
    "text": "a\ud80d\udc40b",
    "normalised": "a\ud80d\udc40b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-1BCA0-1BCA3",
    "text": "a\ud82f\udca0b",
    "normalised": "a\ud82f\udca0b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-1BCA0-1BCA3",
    "text": "a\ud82f\udca3b",
    "normalised": "a\ud82f\udca3b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-1BCA0-1BCA3",
    "text": "a\ud82f\udc9fb",
    "normalised": "a\ud82f\udc9fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-1BCA0-1BCA3",
    "text": "a\ud82f\udca4b",
    "normalised": "a\ud82f\udca4b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-1D173-1D17A",
    "text": "a\ud834\udd73b",
    "normalised": "a\ud834\udd73b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-1D173-1D17A",
    "text": "a\ud834\udd7ab",
    "normalised": "a\ud834\udd7ab",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-1D173-1D17A",
    "text": "a\ud834\udd72b",
    "normalised": "a\ud834\udd72b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-1D173-1D17A",
    "text": "a\ud834\udd7bb",
    "normalised": "a\ud834\udd7bb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-E0001-E0001",
    "text": "a\udb40\udc01b",
    "normalised": "a\udb40\udc01b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-E0001-E0001",
    "text": "a\udb40\udc01b",
    "normalised": "a\udb40\udc01b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-E0001-E0001",
    "text": "a\udb40\udc00b",
    "normalised": "a\udb40\udc00b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-E0001-E0001",
    "text": "a\udb40\udc02b",
    "normalised": "a\udb40\udc02b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-E0020-E007F",
    "text": "a\udb40\udc20b",
    "normalised": "a\udb40\udc20b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-E0020-E007F",
    "text": "a\udb40\udc7fb",
    "normalised": "a\udb40\udc7fb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-E0020-E007F",
    "text": "a\udb40\udc1fb",
    "normalised": "a\udb40\udc1fb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-E0020-E007F",
    "text": "a\udb40\udc80b",
    "normalised": "a\udb40\udc80b",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-F0000-FFFFD",
    "text": "a\udb80\udc00b",
    "normalised": "a\udb80\udc00b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-F0000-FFFFD",
    "text": "a\udbbf\udffdb",
    "normalised": "a\udbbf\udffdb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-F0000-FFFFD",
    "text": "a\udb7f\udfffb",
    "normalised": "a\udb7f\udfffb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-F0000-FFFFD",
    "text": "a\udbbf\udffeb",
    "normalised": "a\udbbf\udffeb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "first-of-100000-10FFFD",
    "text": "a\udbc0\udc00b",
    "normalised": "a\udbc0\udc00b",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "last-of-100000-10FFFD",
    "text": "a\udbff\udffdb",
    "normalised": "a\udbff\udffdb",
-   "problem": "note-refused-character"
+   "problem": "note-refused-character",
+   "blank": false
   },
   {
    "name": "below-100000-10FFFD",
    "text": "a\udbbf\udfffb",
    "normalised": "a\udbbf\udfffb",
-   "problem": null
+   "problem": null,
+   "blank": false
   },
   {
    "name": "above-100000-10FFFD",
    "text": "a\udbff\udffeb",
    "normalised": "a\udbff\udffeb",
-   "problem": null
+   "problem": null,
+   "blank": false
   }
  ]
 }

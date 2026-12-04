@@ -15,7 +15,8 @@ only the subcommand and the two flags), so a note of `--`, `-x` or `a -- b` is s
 <EXPECTED> is present exactly when --expect is given; a wrong value count or a missing `--` is a usage error
 (`docket:` on stderr, exit 2, no result document). The text is trimmed by `docket.note_rules`; empty after
 trimming clears the note. A text that cannot be a note is refused (exit 2, nothing written) with
-`"refusal": "note-too-long"` or `"note-refused-character"`. The entry is found whatever its record's state (no
+`"refusal": "note-too-long"`, `"note-refused-character"` or `"note-blank"` (every character shows as blank; checked
+last and only on the new text of a set, never on an expected note). The entry is found whatever its record's state (no
 status lookup); one not on the list is refused with status `not-found`. When an expectation is stated and the stored
 note is not it (`--expect-none`: none stored; `--expect`: equal to <EXPECTED> after trimming) the change is refused
 (exit 2, nothing written) with `"refusal": "note-changed"` and `"stored_note"`, the stored text or null.
@@ -353,6 +354,9 @@ def _parse_note(args: argparse.Namespace) -> argparse.Namespace:
             message = ("the note is longer than " + str(note_rules.MAX_NOTE_CODE_POINTS) + " characters"
                        if why == note_rules.NOTE_TOO_LONG else "the note holds a character that is not allowed")
             raise NoteRefused(message + "; nothing was written", why, [_status(parsed.ref, "refused")])
+        if note_rules.blank(parsed.new):
+            raise NoteRefused("the note shows as blank; nothing was written", note_rules.NOTE_BLANK,
+                              [_status(parsed.ref, "refused")])
     return parsed
 
 
