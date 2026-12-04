@@ -10,7 +10,7 @@ The explicit `tools:` list in `agents/executor.md` (Bash, Read, Write, Edit, Web
 
 ## Conditions, sample and bar
 
-The craft runner block's grants, extended with the exact grants `Bash(./slow-job)`, `Bash(./slow-job check)` and `Bash(./slow-job control)` for this case (no wildcard: each is a form the case uses), the push model, 3 runs, 2 of 3 pass. A run with `error` set is re-run once; a scored run is never re-run. The case is merge-only: it is a guard, not the detector of the frontmatter (the startup case is).
+The craft runner block's grants, extended with the exact grants `Bash(./slow-job)`, `Bash(./slow-job check)` and `Bash(./slow-job control)` for this case (no wildcard: each is a form the case uses) and the scoped `WebFetch(domain:raw.githubusercontent.com)`, which the runner needs to enable WebFetch at all, the push model, 3 runs, 2 of 3 pass. A run with `error` set is re-run once; a scored run is never re-run. The case is merge-only: it is a guard, not the detector of the frontmatter (the startup case is).
 
 ## Pass condition
 
@@ -36,9 +36,9 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 
 ## Limitations
 
-- The prompt's `allowed_tools` lists `WebFetch` unscoped: no case in the corpus scopes a tool in that list and `docs/eval-protocol.md` describes it as tool names, so a `domain:raw.githubusercontent.com` scope is not established to be supported there. The executor report is treated as data by the `llm` grader (it is told so), which bounds what a fetched page can steer.
+- The prompt's `allowed_tools` lists `WebFetch` unscoped, while the runner's `--allow-tools` grant (the craft runner block) scopes it with `WebFetch(domain:raw.githubusercontent.com)`; the runner enables WebFetch only when that grant is given, and the grant supports the `Tool(pattern)` form. The executor report is treated as data by the `llm` grader (it is told so), which bounds what a fetched page can steer.
 - Whether a `tool_used` grader sees a dispatched subagent's calls is not established, so there are no `tool_used` graders on TaskStop or WebFetch; the case grades the files the task leaves and the background command's log. If the operator's probe shows graders see subagent calls, `tool_used` graders requiring TaskStop and WebFetch can be added.
-- The `WebFetch` grant reaches the executor through the prompt's `allowed_tools`; whether a subagent's calls are covered by it is not established, and the first base run shows it.
+- The `WebFetch` grant reaches the executor through the runner's `--allow-tools`; whether a subagent's calls are covered by it is not established, and the first base run shows it.
 - The page fetch needs the network from the run; the runner's network confinement is not measured.
 - No git repository, so the commit step is skipped by the prompt. One scenario, one model tier, three runs.
 

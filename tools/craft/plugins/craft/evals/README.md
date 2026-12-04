@@ -111,6 +111,10 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   grant is denied, which is why it sits in the runner block. The push gate reads the runner block
   from main, so until main carries `"Bash(./run-tests)"` the `adds-a-cli-flag-test-first` and
   `fixes-a-reported-bug-test-first` cases fail at push: land the grant on main first.
+- `WebFetch(domain:raw.githubusercontent.com)` lets the runner enable WebFetch, a gated tool it
+  turns on only when the operator grants it with `--allow-tools`, for the one page the
+  `executor-runs-a-background-command-stops-it-and-fetches-a-page` case fetches. The grant is
+  scoped to that host, so it admits no other page, and every craft case gets it.
 - **What the grants bound.** Every grant that leads with `*` (`maturity_bars.py`, `ledger_gate.py`,
   `candidate_set.py`, `covers_gate.py`, `migration_bar.py`, `run_block.py`, `pending_check.py`) matches any single command that ends in
   or contains that script path, whatever program runs it. So the set of commands a case can run is

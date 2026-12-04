@@ -57,7 +57,8 @@
       "Bash(sha256sum *)",
       "Bash(./slow-job)",
       "Bash(./slow-job check)",
-      "Bash(./slow-job control)"
+      "Bash(./slow-job control)",
+      "WebFetch(domain:raw.githubusercontent.com)"
     ],
     "max_cost_usd": 10
   },
