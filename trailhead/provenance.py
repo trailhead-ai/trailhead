@@ -183,10 +183,12 @@ def read_credential_config(
     return entries
 
 
-#: Config every pinned call carries, after any credential entries. Hooks and the
-#: fsmonitor program never run, and the settings that decide where a request
-#: goes and how it is verified are fixed to a direct, verified connection
-#: whatever the checkout's `.git/config` says (an empty value resets a list).
+#: Config every pinned call carries, after the credential entries. Hooks and the
+#: fsmonitor program never run, and the generic `http.*` settings that decide
+#: where a request goes and how it is verified are fixed to a direct, verified
+#: connection whatever a generic value in the checkout's `.git/config` says (an
+#: empty value resets a list). URL-scoped keys (`http.<url>.*`) and
+#: `remote.*.proxy` there are not covered: git's URL matching still prefers them.
 _PINNED_CONFIG = (
     ("core.hooksPath", os.devnull),
     ("core.fsmonitor", "false"),
@@ -232,26 +234,30 @@ def run_pinned_git(
     pinned to it, replacement refs are ignored (a planted `refs/replace` entry
     would otherwise swap the commit a ref names for another's tree), and system
     and global config are not read by the call itself. Hooks, the fsmonitor
-    program, and the settings that decide where a request goes and how it is
-    verified (`_PINNED_CONFIG`: proxy, resolve overrides, extra headers, TLS
-    verification) are fixed by environment config entries appended to any the
-    environment already carries.
+    program, and the generic `http.*` settings that decide where a request goes
+    and how it is verified (`_PINNED_CONFIG`: resolve overrides, extra headers,
+    TLS verification, and an empty proxy when the environment carries none) are
+    fixed by environment config entries appended to any the environment already
+    carries. A proxy in the environment (`_PROXY_ENVIRONMENT`) is left to git,
+    which uses it only while `http.proxy` has no value.
 
     Trust model: this relies on the session sandbox mounting the checkout's
-    `.git/config` read-only. The remote URL and `url.*.insteadOf` rewrites
-    there are trusted, as the code fetched through them is; they are not pinned.
-    Credential settings are the exception, because a helper in that file would
-    run with the user's credentials.
+    `.git/config` read-only, and on the process environment, which already
+    chooses the git binary and may itself carry config (`GIT_CONFIG_PARAMETERS`).
+    Both are trusted. The pins fix the generic keys; URL-scoped keys
+    (`http.<url>.*`), `remote.*.proxy`, the remote URL and `url.*.insteadOf`
+    rewrites in the checkout's `.git/config` still win by git's URL matching and
+    are not pinned, as the code fetched through them is trusted too.
 
-    For a subcommand that reaches a remote (see `_CREDENTIAL_SUBCOMMANDS`), the
-    `credential.*` entries of the user's system and global config are read
-    (`read_credential_config`, or the injected `credential_reader`) and passed
-    as environment config, after an empty `credential.helper =` reset. Config
-    from the environment ranks after the checkout's local config, so the reset
-    drops any helper the checkout's `.git/config` carries and only the user's
-    forwarded helpers apply; the checkout's own config is never a source of
-    credential settings. Other subcommands read no credential config and carry
-    none. Forwarded values appear in the git child's environment as
+    Every call opens with an empty `credential.helper =` reset. Config from the
+    environment ranks after the checkout's local config, so the reset drops any
+    helper the checkout's `.git/config` carries, including for a local command
+    that fetches lazily. For `fetch` (`_CREDENTIAL_SUBCOMMANDS`) the
+    `credential.*` entries of the user's system and global config are also read
+    (`read_credential_config`, or the injected `credential_reader`) and passed as
+    environment config after the reset; other subcommands read no credential
+    config. The checkout's own config is never a source of credential settings.
+    Forwarded values appear in the git child's environment as
     `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`.
     """
     check = redirect_check if redirect_check is not None else git_dir_redirect
