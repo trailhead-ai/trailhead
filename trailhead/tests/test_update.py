@@ -10,6 +10,9 @@ never a real state/home dir.
 
 from __future__ import annotations
 
+import base64
+import contextlib
+import http.server
 import json
 import os
 import subprocess
@@ -1839,6 +1842,69 @@ def _plant_redirect(tmp_path: Path, checkout: Path, *, config: str) -> Path:
     return marker
 
 
+@contextlib.contextmanager
+def _serve_with_basic_auth(root: Path, user: str, password: str):
+    """Serve the bare repositories under *root* over http on 127.0.0.1 through
+    `git http-backend`, answering 401 to any request without these Basic
+    credentials. Yields the base url."""
+    expected = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _serve(self):
+            if self.headers.get("Authorization") != expected:
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="git"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            path, _, query = self.path.partition("?")
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            cgi_env = {
+                "PATH": os.environ["PATH"],
+                "GIT_PROJECT_ROOT": str(root),
+                "GIT_HTTP_EXPORT_ALL": "1",
+                "REQUEST_METHOD": self.command,
+                "PATH_INFO": path,
+                "QUERY_STRING": query,
+                "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+                "CONTENT_LENGTH": str(len(body)),
+                "REMOTE_USER": user,
+                "REMOTE_ADDR": "127.0.0.1",
+            }
+            if "Git-Protocol" in self.headers:
+                cgi_env["GIT_PROTOCOL"] = self.headers["Git-Protocol"]
+            out = subprocess.run(["git", "http-backend"], input=body, env=cgi_env, capture_output=True).stdout
+            head, _, payload = out.partition(b"\r\n\r\n")
+            status, headers = 200, []
+            for line in head.decode().split("\r\n"):
+                name, _, value = line.partition(": ")
+                if name.lower() == "status":
+                    status = int(value.split()[0])
+                else:
+                    headers.append((name, value))
+            self.send_response(status)
+            for name, value in headers:
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        do_GET = do_POST = _serve
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 _HOSTILE_CONFIGS = {
     "fetch": (("fetch", "--quiet", "--", "origin"), '[remote "origin"]\n\turl = {url}\n\tuploadpack = {script}\n'),
     "status": (("status", "--porcelain"), "[core]\n\tfsmonitor = {script}\n"),
@@ -1946,7 +2012,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         update._run_git(
             checkout, "status", runner=runner, timeout=30,
-            env={"GIT_DIR": "/attacker", "GIT_COMMON_DIR": "/attacker", "PATH": "/bin"},
+            env={"GIT_DIR": "/attacker", "GIT_COMMON_DIR": "/attacker", "PATH": "/bin", "GIT_CONFIG_NOSYSTEM": "1"},
         )
 
         env = kwargs_log[0]["env"]
@@ -1972,3 +2038,78 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
         assert entries == {"commit.gpgsign": "false", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
+
+    # --- credential settings forwarded from system and global config -------------
+
+    @staticmethod
+    def _git_config_env(tmp_path, *, system="", global_=""):
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        system_path, global_path = tmp_path / "system-gitconfig", tmp_path / "global-gitconfig"
+        system_path.write_text(system)
+        global_path.write_text(global_)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=str(home), GIT_CONFIG_SYSTEM=str(system_path), GIT_CONFIG_GLOBAL=str(global_path))
+        return env
+
+    @staticmethod
+    def _credential_entries(env):
+        count = int(env["GIT_CONFIG_COUNT"])
+        pairs = [(env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"]) for i in range(count)]
+        return [(k, v) for k, v in pairs if k.startswith("credential.")]
+
+    @pytest.mark.seam_real
+    def test_the_update_check_fetches_a_remote_that_needs_the_global_credential_helper(self, tmp_path):
+        env = self._git_config_env(
+            tmp_path,
+            global_='[credential]\n\thelper = "!f() { echo username=bob; echo password=hunter2; }; f"\n',
+        )
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        origin, checkout, old_sha, _new = _init_real_repo_pair(tmp_path)
+        _install_stamp(tmp_path, env, sha=old_sha)
+        bare = tmp_path / "served" / "r.git"
+        bare.parent.mkdir()
+        subprocess.run(["git", "clone", "--bare", str(origin), str(bare)], check=True, capture_output=True)
+
+        with _serve_with_basic_auth(bare.parent, "bob", "hunter2") as base_url:
+            _git(checkout, "remote", "set-url", "origin", f"{base_url}/r.git")
+            result = update.check_for_update(env=env, runner=_real_runner)
+
+        assert result["outcome"] == "behind", result["reason"]
+        assert result["commits_behind"] == 1
+
+    def test_a_credential_helper_planted_in_the_checkout_config_is_not_forwarded(self, tmp_path):
+        env = self._git_config_env(tmp_path, global_="[credential]\n\thelper = global-helper\n")
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        with (checkout / ".git" / "config").open("a") as config:
+            config.write("[credential]\n\thelper = planted-helper\n")
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "global-helper")]
+
+    def test_a_global_empty_helper_reset_leaves_no_system_helper_in_effect(self, tmp_path):
+        system_marker, global_marker = tmp_path / "system-helper-ran", tmp_path / "global-helper-ran"
+        env = self._git_config_env(
+            tmp_path,
+            system=f'[credential]\n\thelper = "!f() {{ touch {system_marker}; echo username=system; }}; f"\n',
+            global_=(
+                '[credential]\n\thelper =\n'
+                f'\thelper = "!f() {{ touch {global_marker}; echo username=global; }}; f"\n'
+            ),
+        )
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        checkout = _checkout(tmp_path)
+        (checkout / ".git").mkdir()
+
+        def fill(argv, **kw):
+            return _real_runner(argv, input="protocol=https\nhost=example.com\n\n", **kw)
+
+        update._run_git(checkout, "credential", "fill", runner=fill, timeout=30, env=env)
+
+        assert global_marker.exists()
+        assert not system_marker.exists()

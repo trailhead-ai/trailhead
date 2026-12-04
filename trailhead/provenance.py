@@ -134,6 +134,46 @@ def git_dir_redirect(checkout: Path) -> str | None:
     return None
 
 
+#: Variables that point git at another repository or inject config from outside
+#: the user's files; none may reach the read of system and global config.
+_GIT_REDIRECTS = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG_PARAMETERS",
+)
+
+
+def _forwarded_credential_config(env: dict[str, str], *, timeout: int) -> list[tuple[str, str]]:
+    """The `credential.*` entries of system then global config, in git's order.
+
+    Each scope is read with `--system` / `--global`, which never open a
+    repository's config, so the checkout's `.git/config` cannot contribute;
+    the variables that point git at another repository are dropped from the
+    environment as well. Includes are followed. A scope git cannot read
+    contributes nothing.
+    """
+    read_env = {k: v for k, v in env.items() if k not in _GIT_REDIRECTS}
+    entries: list[tuple[str, str]] = []
+    for scope in ("--system", "--global"):
+        try:
+            proc = subprocess.run(
+                ["git", "config", scope, "--list", "-z", "--includes"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=read_env,
+            )
+        except (subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
+            continue
+        if proc is None or proc.returncode != 0:
+            continue
+        for item in (proc.stdout or "").split("\0"):
+            key, _, value = item.partition("\n")
+            if key.startswith("credential."):
+                entries.append((key, value))
+    return entries
+
+
 def run_pinned_git(
     checkout: Path,
     *args: str,
@@ -150,9 +190,18 @@ def run_pinned_git(
     as for an unavailable git); otherwise the git and common directories are
     pinned to it, replacement refs are ignored (a planted `refs/replace` entry
     would otherwise swap the commit a ref names for another's tree), system and
-    global config are not read, and hooks and the fsmonitor program are
+    global config are not read apart from their credential settings, and hooks and the fsmonitor program are
     switched off (as `core.hooksPath` and `core.fsmonitor` config entries
     appended to any the environment already carries).
+
+    The one thing read back from system and global config is the `credential.*`
+    entries (see `_forwarded_credential_config`), so a remote that needs the
+    user's credential helper stays reachable. They are passed as environment
+    config ahead of the hooks and fsmonitor pins, in git's own order so an empty
+    `credential.helper =` reset keeps its meaning. A session can write the
+    checkout's `.git` but not the user's system or global config, which makes
+    those the only trusted source; the checkout's own `.git/config` is never
+    consulted for credential settings.
     """
     check = redirect_check if redirect_check is not None else git_dir_redirect
     if check(checkout) is not None:
@@ -163,6 +212,11 @@ def run_pinned_git(
         count = int(base.get("GIT_CONFIG_COUNT", "0"))
     except ValueError:
         count = 0
+    credentials = _forwarded_credential_config(base, timeout=timeout)
+    for i, (key, value) in enumerate(credentials):
+        base[f"GIT_CONFIG_KEY_{count + i}"] = key
+        base[f"GIT_CONFIG_VALUE_{count + i}"] = value
+    count += len(credentials)
     # Config passed through the environment outranks every config file, and
     # leaves the argv shape the callers and their tests rely on unchanged.
     base.update(
