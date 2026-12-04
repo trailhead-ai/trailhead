@@ -71,7 +71,8 @@ the exit is 3, the status is `written` and the block says the write was not conf
 
 Reasons are those found_work cleaned of control and invisible characters and scrubbed; a security entry shows
 only the location-only text. `--dry-run` prints the block from the rows (status `nothing-written`) without
-calling `check`. The result is also written to `DIR/../result-<n>.json`
+calling `check`. When the result file cannot be saved after the write, the block is still printed with a line saying
+so before its status line, and the exit is 2 unless found_work's was higher. The result is also written to `DIR/../result-<n>.json`
 with the keys spec, status, reason_code, sent (rows), unchecked (rows that ended unchecked; every sent row when
 the spec ended left-unchecked, since nothing of it landed), run_ids (none for a dry run, which wrote nothing to
 restore) and block.
@@ -412,7 +413,10 @@ _LEFT_UNCHECKED_STEPS = {
     "stale-base": "the spec changed while it was being checked: run the sweep again on it",
     "capture-failed": "the decision lines could not be logged and nothing was written: run the sweep again on it",
 }
-_NO_RESULT_STEP = "its check did not finish: run the sweep again on it"
+_NO_RESULT_STEP = (
+    "its check did not finish or its result could not be saved: read its follow-ups to see whether verdicts were "
+    "written, then run the sweep again on it"
+)
 _LEFT_UNCHECKED_DEFAULT = "nothing was confirmed written: read the spec back, then run the sweep again on it"
 
 
@@ -568,6 +572,18 @@ def _write_result(directory: Path, n: int, record: dict) -> None:
             os.unlink(tmp)
 
 
+def _save_result(directory: Path, n: int, record: dict, code: int) -> tuple[int, str]:
+    """(exit code, the block to print): the block as saved, or with a line before its status line saying the result
+    file was not saved, which makes the exit 2 so the written spec is not read as a clean run."""
+    try:
+        _write_result(directory, n, record)
+    except (OSError, found_work.Refusal):
+        *rest, status = record["block"].split("\n")
+        note = "The result file was not saved: the summary will not show this block; the spec itself is as above."
+        return code or found_work.EXIT_CAPTURE_FAILED, "\n".join([*rest, note, status])
+    return code, record["block"]
+
+
 def _result(spec: str, status: str, reason: str | None, sent: int, final: list[dict], block: str) -> dict:
     return {
         "spec": spec, "status": status, "reason_code": reason, "sent": sent,
@@ -586,8 +602,8 @@ def apply_command(args, runner) -> tuple[int, str]:
     if args.dry_run:
         final = _final_rows(moves, "")
         block = _block(args.spec, final, "nothing-written", None, True)
-        _write_result(Path(args.dir), n, {**_result(args.spec, "nothing-written", None, sent, final, block), "run_ids": []})
-        return 0, block
+        record = {**_result(args.spec, "nothing-written", None, sent, final, block), "run_ids": []}
+        return _save_result(Path(args.dir), n, record, 0)
     code, reason, text = _attempt(args.spec, moves, revision, runner, args.session_id, args.vault)
     kept = moves
     if reason in _CHANGED_SINCE_READ:
@@ -605,8 +621,7 @@ def apply_command(args, runner) -> tuple[int, str]:
     else:
         status = "written" if any(r["kind"] != "unchecked" for r in final) else "nothing-written"
     block = _block(args.spec, final, status, reason, False)
-    _write_result(Path(args.dir), n, _result(args.spec, status, reason, sent, final, block))
-    return code, block
+    return _save_result(Path(args.dir), n, _result(args.spec, status, reason, sent, final, block), code)
 
 
 def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[str]]:

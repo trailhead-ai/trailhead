@@ -732,6 +732,22 @@ def test_a_write_that_landed_is_reported_written_when_the_read_back_that_confirm
     assert s.result()["unchecked"] == 0
 
 
+def test_a_result_file_that_cannot_be_saved_after_a_landed_write_still_prints_the_block_and_exits_2(
+    lore, tmp_path, capsys
+):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"))
+    (s.sweep / "result-1.json").mkdir()
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 2
+    assert entries_of(lore)["F1"].status_kind == "dropped"
+    assert "F1 dropped" in out and out.splitlines()[-1] == "status: written"
+    assert "result file was not saved" in out
+    assert "internal-error" not in err
+
+
 def test_a_decision_line_that_could_not_be_logged_leaves_the_spec_unchecked_and_writes_nothing(
     lore, tmp_path, capsys
 ):
