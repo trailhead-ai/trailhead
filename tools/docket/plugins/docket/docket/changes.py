@@ -35,9 +35,12 @@ last and only on the new text of a set, never on an expected note). The entry is
 status lookup); one not on the list is refused with status `not-found`. When an expectation is stated and the stored
 note is not it (`--expect-none`: none stored; `--expect`: equal to <EXPECTED> after trimming) the change is refused
 (exit 2, nothing written) with `"refusal": "note-changed"` and `"stored_note"`, the stored text or null.
+Every result of these commands that is not a refusal carries `"replaced_note"`: the note stored before the change,
+cleaned as a title is (a note that cleans to nothing is `""`), or null when none was stored; on `unchanged` it is
+the note still stored. A refusal carries none.
 Statuses: `note-set`, `note-cleared`, `note-unchanged` (outcome `unchanged`). Both commands run the full change
 pipeline, move nothing, and are allowed on a list whose dependencies form a cycle. Only the results of these two
-commands carry note text (`stored_note`, and each entry's `note` in a lost-to-remote `lists`); no result puts note
+commands carry note text (`stored_note`, `replaced_note`, and each entry's `note` in a lost-to-remote `lists`); no result puts note
 text in `message`. No lore command that writes a record is run.
 
 Dependency commands. Every value is a separate argument after `--`; the first REF is the dependent.
@@ -160,6 +163,7 @@ import time
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 from docket import note_rules, ranking
+from docket.clean import clean
 from docket import sync as pipeline
 from docket.errors import DocketError
 from docket.report import LOOKUP_TIMEOUT_SECONDS, _timed_runner, ref_text
@@ -410,13 +414,14 @@ def _note(lists: Lists, p: argparse.Namespace) -> Result:
     if wanted is not ... and entry.note != wanted:
         raise NoteRefused("the stored note is not the one expected; nothing was written", "note-changed",
                           [_status(p.ref, "refused")], stored_note=entry.note)
+    replaced = {"replaced_note": None if entry.note is None else clean(entry.note)}
     if entry.note == p.new:
-        return lists, [_status(p.ref, "note-unchanged")], [], {}
+        return lists, [_status(p.ref, "note-unchanged")], [], replaced
     changed = DocketList(tuple(dataclasses.replace(e, note=p.new) if e.key == p.ref.key else e
                                for e in lists[vault].entries))
     status = "note-set" if p.new is not None else "note-cleared"
     expect = pipeline.Expectation(vault, notes={p.ref.key: p.new})
-    return {**lists, vault: changed}, [_status(p.ref, status)], [expect], {}
+    return {**lists, vault: changed}, [_status(p.ref, status)], [expect], replaced
 
 
 def _parse_move(args: argparse.Namespace) -> argparse.Namespace:
