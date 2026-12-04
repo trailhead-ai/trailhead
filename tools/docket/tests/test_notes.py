@@ -173,7 +173,9 @@ class TestSetAndClear:
         put(env, A)
         before = env.raw()
         code, doc, _ = env.run("note", "--", ref(A), text)
-        assert (code, doc["outcome"], doc["refusal"], statuses(doc)) == (2, "refused", "note-blank", [(ref(A), "refused")])
+        assert (code, doc["outcome"], doc["refusal"], statuses(doc)) == (
+            2, "refused", "note-blank", [(ref(A), "refused")],
+        )
         assert env.raw() == before
 
     @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)

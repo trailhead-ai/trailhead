@@ -9,7 +9,8 @@ A note is blank when every code point of the trimmed, non-empty text is in BLANK
 U+2800 and the variation selectors (U+FE00-U+FE0F, U+E0100-U+E01EF), all of which show as nothing. Setting a
 blank note is refused ("note-blank"); a stored blank note is still read, kept, and can be replaced or cleared.
 
-REFUSED_RANGES and BLANK_RANGES are inclusive (low, high) code-point ranges: every code point in the general categories Cc,
+REFUSED_RANGES and BLANK_RANGES are inclusive (low, high) code-point ranges:
+every code point in the general categories Cc,
 Cf, Cs, Co, Zl and Zp, plus U+034F, U+115F, U+1160, U+3164 and U+FFA0. Variation selectors stay allowed.
 The tables are data, generated once by tests/fixtures/format/generate_note_rules.py from Unicode
 15.0.0 (the unicodedata of the interpreter that ran it) and committed as literals; nothing is looked up at
