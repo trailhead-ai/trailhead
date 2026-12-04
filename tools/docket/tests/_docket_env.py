@@ -73,7 +73,8 @@ class FakeLore:
                 return completed(argv, 1, json.dumps(body), "lore: lookup failed\n")
             if ref not in self.records:
                 return completed(argv, 1, "", f"lore: no such record {record}\n")
-            body = {"record_id": record, "sidecar": {"title": "T", "status": self.statuses[ref], "keywords": self.records[ref]}}
+            sidecar = {"title": "T", "status": self.statuses[ref], "keywords": self.records[ref]}
+            body = {"record_id": record, "sidecar": sidecar}
             return completed(argv, 0, json.dumps(body), "revision: abc123\n")
         if argv[:2] == ["lore", "sync"]:
             assert argv[2:] == ["--vault", self.vault, "--json"], argv

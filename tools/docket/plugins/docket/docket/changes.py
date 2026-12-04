@@ -760,8 +760,8 @@ def _prepare(name: str, p: argparse.Namespace, touched: Sequence[str], runner: R
              clock: Callable[[], float]) -> Callable[[Store], Looked]:
     """Look up, after the pre-sync and before the lock, the record status of every entry some entry waits on
     in a touched list, the target of a new dependency included. Nothing is looked up for a list that holds no
-    dependency, nor for undepend, note, unnote or a depend that adds nothing, nor for a change that cannot reorder (remove,
-    attach, detach) of a list already in order with every entry taken as unfinished."""
+    dependency, nor for undepend, note, unnote or a depend that adds nothing, nor for a change that cannot
+    reorder (remove, attach, detach) of a list already in order with every entry taken as unfinished."""
     if name in _MOVES_NOTHING:
         return lambda _store: {}
 
