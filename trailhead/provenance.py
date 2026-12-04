@@ -149,12 +149,12 @@ def read_credential_config(
     """The `credential.*` entries of system then global config, in git's order.
 
     Each scope is read with `--system` / `--global`, which never open a
-    repository's config, so the checkout's `.git/config` cannot contribute;
-    the variables that point git at another repository are replaced by the
-    checkout's own `.git`, and git runs from the checkout, so `includeIf`
-    conditions are judged against the checkout the way the real call judges
-    them. Includes are followed. A scope git cannot read
-    contributes nothing.
+    repository's config, so the checkout's `.git/config` cannot contribute.
+    git runs from the checkout with `GIT_DIR` / `GIT_COMMON_DIR` pinned to its
+    `.git`, so `includeIf` conditions are judged against the checkout the way
+    the real call judges them; the other variables that point git at a
+    repository or inject config are dropped from the environment. Includes are
+    followed. A scope git cannot read contributes nothing.
     """
     git_dir = str(checkout / ".git")
     read_env = {k: v for k, v in env.items() if k not in _GIT_REDIRECTS}
@@ -219,19 +219,29 @@ def run_pinned_git(
     planted there (see `git_dir_redirect`) makes the call refuse (returns None,
     as for an unavailable git); otherwise the git and common directories are
     pinned to it, replacement refs are ignored (a planted `refs/replace` entry
-    would otherwise swap the commit a ref names for another's tree), system and
-    global config are not read apart from their credential settings, and hooks and the fsmonitor program are
-    switched off (as `core.hooksPath` and `core.fsmonitor` config entries
-    appended to any the environment already carries).
+    would otherwise swap the commit a ref names for another's tree), and system
+    and global config are not read by the call itself. Hooks, the fsmonitor
+    program, and the settings that decide where a request goes and how it is
+    verified (`_PINNED_CONFIG`: proxy, resolve overrides, extra headers, TLS
+    verification) are fixed by environment config entries appended to any the
+    environment already carries.
 
-    The one thing read back from system and global config is the `credential.*`
-    entries (see `read_credential_config`, or the injected `credential_reader`), so a remote that needs the
-    user's credential helper stays reachable. They are passed as environment
-    config ahead of the hooks and fsmonitor pins, in git's own order so an empty
-    `credential.helper =` reset keeps its meaning. A session can write the
-    checkout's `.git` but not the user's system or global config, which makes
-    those the only trusted source; the checkout's own `.git/config` is never
-    consulted for credential settings.
+    Trust model: this relies on the session sandbox mounting the checkout's
+    `.git/config` read-only. The remote URL and `url.*.insteadOf` rewrites
+    there are trusted, as the code fetched through them is; they are not pinned.
+    Credential settings are the exception, because a helper in that file would
+    run with the user's credentials.
+
+    For a subcommand that reaches a remote (see `_reaches_a_remote`), the
+    `credential.*` entries of the user's system and global config are read
+    (`read_credential_config`, or the injected `credential_reader`) and passed
+    as environment config, after an empty `credential.helper =` reset. Config
+    from the environment ranks after the checkout's local config, so the reset
+    drops any helper the checkout's `.git/config` carries and only the user's
+    forwarded helpers apply; the checkout's own config is never a source of
+    credential settings. Other subcommands read no credential config and carry
+    none. Forwarded values appear in the git child's environment as
+    `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`.
     """
     check = redirect_check if redirect_check is not None else git_dir_redirect
     if check(checkout) is not None:
