@@ -2044,7 +2044,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"credential.helper": "", **_PINS}
+        assert entries == _PINS
         assert argv_log[0] == ["git", "-C", str(checkout), "status"]
 
     @pytest.mark.parametrize(
@@ -2083,7 +2083,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         env = kwargs_log[0]["env"]
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"commit.gpgsign": "false", "credential.helper": "", **_PINS}
+        assert entries == {"commit.gpgsign": "false", **_PINS}
 
     # --- credential settings forwarded from system and global config -------------
 
@@ -2139,7 +2139,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         kwargs_log: list[dict] = []
         update._run_git(
-            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=7,
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=7,
             credential_reader=reader,
         )
 
@@ -2162,7 +2162,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         kwargs_log: list[dict] = []
 
         update._run_git(
-            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
             credential_reader=_REAL_CREDENTIAL_READER,
         )
 
@@ -2179,7 +2179,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         kwargs_log: list[dict] = []
 
         update._run_git(
-            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
             credential_reader=_REAL_CREDENTIAL_READER,
         )
 
@@ -2208,12 +2208,66 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert global_marker.exists()
         assert not planted_marker.exists()
 
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("fetch", "--quiet", "--", "origin"),
+            ("ls-remote", "--", "origin"),
+            ("pull", "--ff-only"),
+            ("push", "origin"),
+            ("remote", "update"),
+            ("credential", "fill"),
+        ],
+    )
+    def test_a_command_that_talks_to_the_remote_carries_the_credential_entries(self, tmp_path, args):
+        checkout = _checkout(tmp_path)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, *args, runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            credential_reader=lambda path, env, *, timeout: [("credential.helper", "user-helper")],
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [
+            ("credential.helper", ""), ("credential.helper", "user-helper"),
+        ]
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("rev-parse", "HEAD"),
+            ("status", "--porcelain"),
+            ("rev-list", "--count", "HEAD..origin/main"),
+            ("diff", "--", "CHANGELOG.md"),
+            ("merge-base", "--is-ancestor", "HEAD", "--", "origin/main"),
+            ("merge", "--ff-only", "--", "origin/main"),
+            ("reset", "--hard", "HEAD"),
+            ("remote", "get-url", "origin"),
+        ],
+    )
+    def test_a_command_that_stays_local_reads_no_credential_config_and_carries_none(self, tmp_path, args):
+        checkout = _checkout(tmp_path)
+        kwargs_log: list[dict] = []
+        asked: list[Path] = []
+
+        def reader(path, env, *, timeout):
+            asked.append(path)
+            return [("credential.helper", "user-helper")]
+
+        update._run_git(
+            checkout, *args, runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            credential_reader=reader,
+        )
+
+        assert asked == []
+        assert self._credential_entries(kwargs_log[0]["env"]) == []
+
     def test_the_checkout_s_helpers_are_reset_before_any_forwarded_entry(self, tmp_path):
         checkout = _checkout(tmp_path)
         kwargs_log: list[dict] = []
 
         update._run_git(
-            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
             credential_reader=lambda path, env, *, timeout: [("credential.helper", "a"), ("credential.username", "u")],
         )
 
@@ -2230,7 +2284,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         kwargs_log: list[dict] = []
 
         update._run_git(
-            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
             credential_reader=_REAL_CREDENTIAL_READER,
         )
 

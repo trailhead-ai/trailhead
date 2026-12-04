@@ -194,6 +194,15 @@ _PINNED_CONFIG = (
 )
 
 
+#: The git subcommands that open a connection to a remote (or run a credential
+#: helper), the only ones that get credential entries.
+_REMOTE_SUBCOMMANDS = frozenset({"fetch", "ls-remote", "pull", "push", "clone", "credential"})
+
+
+def _reaches_a_remote(args: tuple[str, ...]) -> bool:
+    return bool(args) and (args[0] in _REMOTE_SUBCOMMANDS or args[:2] == ("remote", "update"))
+
+
 def run_pinned_git(
     checkout: Path,
     *args: str,
@@ -233,8 +242,10 @@ def run_pinned_git(
         count = int(base.get("GIT_CONFIG_COUNT", "0"))
     except ValueError:
         count = 0
-    read_credentials = credential_reader if credential_reader is not None else read_credential_config
-    credentials = [("credential.helper", ""), *read_credentials(checkout, base, timeout=timeout)]
+    credentials: list[tuple[str, str]] = []
+    if _reaches_a_remote(args):
+        read_credentials = credential_reader if credential_reader is not None else read_credential_config
+        credentials = [("credential.helper", ""), *read_credentials(checkout, base, timeout=timeout)]
     for i, (key, value) in enumerate(credentials):
         base[f"GIT_CONFIG_KEY_{count + i}"] = key
         base[f"GIT_CONFIG_VALUE_{count + i}"] = value
