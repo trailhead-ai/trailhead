@@ -224,6 +224,8 @@ def _add(lists: Lists, p: argparse.Namespace) -> Result:
         if ref.key in seen[ref.vault]:
             entries.append(_status(ref, "already-present"))
             continue
+        if p.note_refusal is not None:
+            raise p.note_refusal
         seen[ref.vault].add(ref.key)
         fresh.setdefault(ref.vault, []).append(Entry(ref.kind, ref.slug, note=p.note))
         entries.append(_status(ref, "added"))
@@ -657,12 +659,17 @@ def _parse_add(args: argparse.Namespace) -> argparse.Namespace:
     if args.note and len(args.refs) != 1:
         raise Usage(f"add --note: expected exactly one REF after --, got {len(args.refs)} value(s)")
     refs = _refs(args.refs)
-    note = _judged_note(_read_stdin_text(), refs[0]) if args.note else None
+    note, refusal = None, None
+    if args.note:
+        try:
+            note = _judged_note(_read_stdin_text(), refs[0])
+        except NoteRefused as e:
+            refusal = e
     anchor = parse_ref(args.before or args.after) if (args.before or args.after) else None
     if anchor is not None and any(r.vault != anchor.vault for r in refs):
         raise Refused(f"{anchor.text} is in vault {anchor.vault!r}; every REF must be in the same vault")
     where = "before" if args.before else "after" if args.after else "top" if args.top else "bottom"
-    return argparse.Namespace(refs=refs, anchor=anchor, where=where, note=note)
+    return argparse.Namespace(refs=refs, anchor=anchor, where=where, note=note, note_refusal=refusal)
 
 
 def _parse_refs(args: argparse.Namespace) -> argparse.Namespace:

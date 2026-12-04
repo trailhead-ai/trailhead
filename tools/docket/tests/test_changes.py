@@ -145,10 +145,17 @@ class TestAddDuplicate:
         assert env.fake.tags().count("sync") == 1
 
     @pytest.mark.parametrize("stored", ["old note", None])
-    def test_an_entry_already_listed_stays_unchanged_whatever_the_new_note_says(self, env, monkeypatch, stored):
+    @pytest.mark.parametrize("said", [
+        b"a different note",
+        ("x" * 201).encode(),
+        ("a" + chr(0x202E)).encode(),
+        (chr(0xA0) + chr(0x3000)).encode(),
+        b"",
+    ], ids=["storable", "too-long", "refused-character", "blank", "empty"])
+    def test_an_entry_already_listed_stays_unchanged_whatever_the_new_note_says(self, env, monkeypatch, stored, said):
         _put_noted(env, ("task/a", None), ("task/b", stored))
         before = env.raw()
-        _stdin(monkeypatch, b"a different note")
+        _stdin(monkeypatch, said)
         code, doc, _ = env.run("add", "--note", "--", ref("task/b"))
         assert (code, doc["outcome"]) == (0, "unchanged")
         assert doc["entries"] == [{"ref": ref("task/b"), "status": "already-present"}]
