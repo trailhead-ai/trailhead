@@ -84,7 +84,7 @@ DATA_FIELDS = {
     "step-entered": {},
     "attempt-started": {},
     "attempt-verdict": {
-        "verdict": (_enum("pass", "fail", "interrupted"), True),
+        "verdict": (_enum("valid", "failed", "interrupted"), True),
         "reportpath": (_path, False),
         "reportsha": (lambda v: isinstance(v, str) and HASH_RE.fullmatch(v) is not None, False),
     },

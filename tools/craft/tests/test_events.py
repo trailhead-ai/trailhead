@@ -37,7 +37,7 @@ DATA_BY_KIND = {
     "step-entered": {},
     "attempt-started": {},
     "attempt-verdict": {
-        "verdict": "pass",
+        "verdict": "valid",
         "reportpath": "reports/step-3-attempt-2.md",
         "reportsha": events.short_hash(b"a full report body"),
     },
@@ -103,6 +103,8 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("run-opened", "repokey", "has\nnewline"),
         ("run-opened", "repokey", 7),
         ("attempt-verdict", "verdict", "mostly-fine"),
+        ("attempt-verdict", "verdict", "pass"),
+        ("attempt-verdict", "verdict", "fail"),
         ("attempt-verdict", "reportsha", "0123456789abcdef0"),
         ("attempt-verdict", "reportsha", "0123456789ABCDEF"),
         ("attempt-verdict", "reportpath", "/etc/passwd"),
@@ -116,6 +118,12 @@ def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, fie
     with pytest.raises(events.EventError) as err:
         _build(kind, data)
     assert err.value.reason == f"bad-value:{field}"
+
+
+@pytest.mark.parametrize("verdict", ["valid", "failed", "interrupted"])
+def test_each_verdict_the_run_directory_names_is_accepted(verdict):
+    event = _build("attempt-verdict", {**DATA_BY_KIND["attempt-verdict"], "verdict": verdict})
+    assert event["data"]["verdict"] == verdict
 
 
 def test_a_required_data_field_that_is_missing_is_refused_naming_the_field():
