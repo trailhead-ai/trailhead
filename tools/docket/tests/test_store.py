@@ -793,6 +793,15 @@ class TestNoteRules:
         if trimmed is not None:
             assert note_rules.problem(trimmed) == case["problem"]
 
+    def test_exactly_the_fixtures_refused_ranges_are_refused_for_every_code_point(self):
+        refused = {cp for lo, hi in NOTE_RULES["refused_ranges"] for cp in range(lo, hi + 1)}
+        wrong = [
+            cp
+            for cp in range(0x110000)
+            if note_rules.problem("a" + chr(cp) + "b") != ("note-refused-character" if cp in refused else None)
+        ]
+        assert wrong == []
+
 
 class TestNotes:
     @pytest.mark.parametrize("entries,version", [
