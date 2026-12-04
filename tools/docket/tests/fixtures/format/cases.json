@@ -105,6 +105,56 @@
     ]
   },
   {
+    "file": "valid/list-note.json",
+    "kind": "list",
+    "valid": true,
+    "entries": [
+      {
+        "kind": "task",
+        "slug": "alpha",
+        "note": "caf\u00e9 \u2713 \ud83d\ude00 \ud834\udd1e"
+      },
+      {
+        "kind": "task",
+        "slug": "beta"
+      }
+    ]
+  },
+  {
+    "file": "valid/list-note-dependency.json",
+    "kind": "list",
+    "valid": true,
+    "entries": [
+      {
+        "kind": "task",
+        "slug": "alpha",
+        "depends_on": [
+          {
+            "kind": "task",
+            "slug": "beta"
+          }
+        ],
+        "note": "Wait for the quote"
+      },
+      {
+        "kind": "task",
+        "slug": "beta"
+      }
+    ]
+  },
+  {
+    "file": "valid/list-note-blob.json",
+    "kind": "list",
+    "valid": true,
+    "entries": [
+      {
+        "kind": "blob",
+        "slug": "a-note",
+        "note": "Pinned for later"
+      }
+    ]
+  },
+  {
     "file": "valid/order.json",
     "kind": "order",
     "valid": true,
@@ -217,6 +267,48 @@
   },
   {
     "file": "invalid/list-v1-depends-on.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "unknown-key"
+  },
+  {
+    "file": "invalid/list-note-untrimmed.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "note-untrimmed"
+  },
+  {
+    "file": "invalid/list-note-empty.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "note-empty"
+  },
+  {
+    "file": "invalid/list-note-too-long.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "note-too-long"
+  },
+  {
+    "file": "invalid/list-note-refused-character.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "note-refused-character"
+  },
+  {
+    "file": "invalid/list-note-not-string.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "note-not-string"
+  },
+  {
+    "file": "invalid/list-v2-note.json",
+    "kind": "list",
+    "valid": false,
+    "refusal": "unknown-key"
+  },
+  {
+    "file": "invalid/list-v1-note.json",
     "kind": "list",
     "valid": false,
     "refusal": "unknown-key"
