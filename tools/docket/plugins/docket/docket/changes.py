@@ -158,6 +158,7 @@ from docket.validate import (
 
 _DEPENDENCY_COMMANDS = ("depend", "undepend")
 _NOTE_COMMANDS = ("note", "unnote")
+_MOVES_NOTHING = ("undepend", *_NOTE_COMMANDS)
 USAGE_EXIT = 2
 PARTIAL = "partial"
 EXIT_CODES = {**pipeline.EXIT_CODES, PARTIAL: 1}
@@ -705,9 +706,9 @@ def _keep_the_rule(name: str, p: argparse.Namespace, before: Lists, result: Resu
     above an unfinished entry it waits on (the operation made it so, or it was read that way) is put right by
     raising what is waited on, the asked entry keeping its place; each entry carried is reported
     `moved-by-dependency` after the command's own entries. A set-order is validated instead, never repaired.
-    undepend moves nothing. Unfinished is every entry whose record `looked` did not find finished."""
+    undepend, note and unnote move nothing. Unfinished is every entry whose record `looked` did not find finished."""
     after, entries, expect, extra = result
-    if name == "undepend" or name in _NOTE_COMMANDS:
+    if name in _MOVES_NOTHING:
         return result
     out = dict(after)
     entries = list(entries)
@@ -759,9 +760,9 @@ def _prepare(name: str, p: argparse.Namespace, touched: Sequence[str], runner: R
              clock: Callable[[], float]) -> Callable[[Store], Looked]:
     """Look up, after the pre-sync and before the lock, the record status of every entry some entry waits on
     in a touched list, the target of a new dependency included. Nothing is looked up for a list that holds no
-    dependency, nor for undepend or a depend that adds nothing, nor for a change that cannot reorder (remove,
+    dependency, nor for undepend, note, unnote or a depend that adds nothing, nor for a change that cannot reorder (remove,
     attach, detach) of a list already in order with every entry taken as unfinished."""
-    if name == "undepend" or name in _NOTE_COMMANDS:
+    if name in _MOVES_NOTHING:
         return lambda _store: {}
 
     def prepare(store: Store) -> Looked:
@@ -822,7 +823,7 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
 
         def apply(s: Store, looked: Looked) -> pipeline.Applied:
             current = {v: s.read_list(v) for v in touched}
-            if name != "undepend" and name not in _NOTE_COMMANDS:
+            if name not in _MOVES_NOTHING:
                 _refuse_cycles(current)
             cleaned, notes, dropped = _drop_dangling(current)
             result = op(cleaned, parsed)
