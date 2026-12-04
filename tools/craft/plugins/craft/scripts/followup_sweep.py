@@ -20,9 +20,10 @@ and ordered by each parent's sidecar `updated-at`) and `repository` (the one rep
 against). A spec to skip has `spec`, `skip` and, when known, `vault`; the skip is one of:
 - `unsafe-id`: the spec, its vault or a slice parent has a name outside `[A-Za-z0-9][A-Za-z0-9._-]*`;
   the name never reaches a lore argv;
-- `spec-unreadable`: lore could not show the spec or a slice parent, the search for its slice parents failed
-  or could not be read, or its follow-ups are malformed; with `--spec`, also lore failing to say whether the spec
-  exists;
+- `spec-unreadable`: lore could not show the spec or its follow-ups are malformed; with `--spec`, also lore failing
+  to say whether the spec exists;
+- `slice-parent-unreadable`: the search for the spec's slice parents failed or could not be read, or lore could
+  not show one of them;
 - `nothing-to-check`: every open entry already carries a verdict;
 - `no-open-entries`: only with `--spec`: the spec is ready and has no open entry;
 - `read-only-vault`: the vault's scope is not `default`, `product` or `team` (an unrecognised scope fails
@@ -260,14 +261,14 @@ def _show(runner, vault: str, record: str) -> dict:
     try:
         done = _lore(runner, ["record", "show", record, "--vault", vault, "--json"])
     except Fail:
-        raise _Skip("spec-unreadable") from None
+        raise _Skip("slice-parent-unreadable") from None
     try:
         doc = json.loads(done.stdout) if done.returncode == 0 else None
     except ValueError:
         doc = None
     sidecar = doc.get("sidecar") if isinstance(doc, dict) else None
     if not isinstance(sidecar, dict):
-        raise _Skip("spec-unreadable")
+        raise _Skip("slice-parent-unreadable")
     return sidecar
 
 
@@ -275,7 +276,7 @@ def _newest_slice_parent(runner, vault: str, vault_path: str, spec: str) -> str 
     try:
         hits = _search(runner, f"kind:task related-spec:{spec} has:label.craft.slice-parent")
     except Fail:
-        raise _Skip("spec-unreadable") from None
+        raise _Skip("slice-parent-unreadable") from None
     prefix = f"{vault_path}/task/"
     names = []
     for hit in hits:
@@ -284,7 +285,7 @@ def _newest_slice_parent(runner, vault: str, vault_path: str, spec: str) -> str 
         if not isinstance(hit_vault, str) or hit_vault.rstrip("/") != vault_path:
             continue
         if not isinstance(hit_id, str) or not hit_id.startswith(prefix):
-            raise _Skip("spec-unreadable")
+            raise _Skip("slice-parent-unreadable")
         name = hit_id[len(prefix):]
         if not _SAFE_RE.fullmatch(name):
             raise _Skip("unsafe-id")
@@ -296,7 +297,7 @@ def _newest_slice_parent(runner, vault: str, vault_path: str, spec: str) -> str 
         related = sidecar.get("related")
         specs = related.get("spec") if isinstance(related, dict) else None
         if not isinstance(updated, str):
-            raise _Skip("spec-unreadable")
+            raise _Skip("slice-parent-unreadable")
         if isinstance(specs, list) and spec in specs and (newest is None or (updated, name) > newest):
             newest = (updated, name)
     return f"task/{newest[1]}" if newest else None
@@ -397,6 +398,7 @@ _STATUSES = frozenset({"written", "nothing-written", "left-unchecked"})
 _NEXT_STEPS = {
     "unsafe-id": "rename the record so its id uses only letters, digits, '.', '_' and '-'",
     "spec-unreadable": "run the sweep again; if it persists, read the spec with lore to see what is wrong with it",
+    "slice-parent-unreadable": "run the sweep again; if it persists, check that lore can search and show the spec's slice parent tasks",
     "nothing-to-check": "nothing to do: every open entry already carries a verdict",
     "no-open-entries": "nothing to do: the spec has no open follow-up entry",
     "read-only-vault": "check it from a workspace whose vault you can write",

@@ -335,7 +335,7 @@ def test_a_spec_whose_slice_parent_search_is_unreadable_is_skipped_and_the_other
     code, lines, err = run_list(lore, root, capsys)
 
     assert code == 0, err
-    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "spec-unreadable"}
+    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "slice-parent-unreadable"}
     assert by_spec(lines)["spec/fine"]["parent"] == "task/p"
 
 
@@ -355,7 +355,7 @@ def test_a_spec_whose_slice_parent_hit_is_not_a_task_in_its_vault_is_skipped_and
     code, lines, err = run_list(lore, root, capsys)
 
     assert code == 0, err
-    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "spec-unreadable"}
+    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "slice-parent-unreadable"}
     assert by_spec(lines)["spec/fine"]["parent"] == "task/p"
 
 
@@ -378,7 +378,7 @@ def test_a_spec_whose_slice_parent_cannot_be_read_is_skipped_and_the_others_are_
     code, lines, err = run_list(lore, root, capsys)
 
     assert code == 0, err
-    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "spec-unreadable"}
+    assert by_spec(lines)["spec/broken"] == {"spec": "spec/broken", "vault": "alpha", "skip": "slice-parent-unreadable"}
     assert by_spec(lines)["spec/fine"]["parent"] == "task/p"
 
 
@@ -1003,12 +1003,14 @@ def test_the_summary_lists_each_skip_and_left_unchecked_spec_with_its_next_step_
         {"spec": "spec/elsewhere", "vault": "alpha", "skip": "no-repository"},
         {"spec": "spec/both", "vault": "alpha", "skip": "several-repositories", "repositories": ["/ws/a", "/ws/b"]},
         {"spec": "spec/bare", "vault": "alpha", "skip": "no-slice-parent"},
+        {"spec": "spec/lost-parent", "vault": "alpha", "skip": "slice-parent-unreadable"},
     )) + "\n")
 
     code, out, err = run_summary(sweep_dir, capsys)
 
     assert code == 0, err
     text = out.splitlines()
+    assert any(l.startswith("spec/lost-parent") and "slice parent" in l and "read the spec" not in l for l in text)
     assert any(l.startswith("spec/elsewhere") and "run the sweep from the workspace that holds its repository" in l
                for l in text)
     assert any(l.startswith("spec/both") and "/ws/a" in l and "/ws/b" in l for l in text)
