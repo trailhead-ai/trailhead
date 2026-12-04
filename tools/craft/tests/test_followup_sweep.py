@@ -988,9 +988,11 @@ def test_an_argument_that_is_not_a_plain_name_is_refused_before_anything_is_read
     assert lore.calls == []
 
 
-def write_result(sweep_dir, n, *, sent, unchecked, run_ids=(RUN,), status="written", reason_code=None, block="spec/s"):
+def write_result(
+    sweep_dir, n, *, sent, unchecked, run_ids=(RUN,), status="written", reason_code=None, block="spec/s", vault="alpha"
+):
     (sweep_dir / f"result-{n}.json").write_text(json.dumps({
-        "spec": f"spec/s{n}", "status": status, "reason_code": reason_code, "sent": sent, "unchecked": unchecked,
+        "spec": f"spec/s{n}", "vault": vault, "status": status, "reason_code": reason_code, "sent": sent, "unchecked": unchecked,
         "run_ids": list(run_ids), "block": block,
     }))
 
@@ -1064,6 +1066,22 @@ def test_the_summary_names_a_spec_to_check_that_never_wrote_a_result_with_what_t
     assert not any(l.startswith("spec/s1") and "no result" in l for l in lines)
 
 
+def test_the_summary_names_a_spec_with_no_result_when_a_same_named_spec_in_another_vault_has_one(tmp_path, capsys):
+    sweep_dir = tmp_path / "sweep"
+    sweep_dir.mkdir()
+    write_result(sweep_dir, 1, sent=1, unchecked=0, vault="alpha")
+    (sweep_dir / "listing.jsonl").write_text("\n".join(json.dumps(x) for x in (
+        {"spec": "spec/s1", "vault": "alpha", "parent": "task/p", "repository": "/ws/repo"},
+        {"spec": "spec/s1", "vault": "beta", "parent": "task/q", "repository": "/ws/repo"},
+    )) + "\n")
+
+    code, out, err = run_summary(sweep_dir, capsys)
+
+    assert code == 0, err
+    missing = [l for l in out.splitlines() if "no result" in l]
+    assert len(missing) == 1 and missing[0].startswith("spec/s1 in beta")
+
+
 def test_the_summary_of_a_sweep_directory_with_an_unreadable_result_fails_with_a_reason_code(tmp_path, capsys):
     sweep_dir = tmp_path / "sweep"
     sweep_dir.mkdir()
@@ -1078,6 +1096,7 @@ def test_the_summary_prints_the_block_apply_wrote_for_a_spec(lore, tmp_path, cap
     s = Sweep(lore, tmp_path, five())
     s.rows(row("F1", "drop", "obsolete code"))
     assert s.apply(capsys)[0] == 0
+    assert s.result()["vault"] == "alpha"
 
     code, out, err = run_summary(s.sweep, capsys)
 

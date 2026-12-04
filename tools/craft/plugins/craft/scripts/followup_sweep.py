@@ -73,11 +73,11 @@ Reasons are those found_work cleaned of control and invisible characters and scr
 only the location-only text. `--dry-run` prints the block from the rows (status `nothing-written`) without
 calling `check`. When the result file cannot be saved after the write, the block is still printed with a line saying
 so before its status line, and the exit is 2 unless found_work's was higher. The result is also written to `DIR/../result-<n>.json`
-with the keys spec, status, reason_code, sent (rows), unchecked (rows that ended unchecked; every sent row when
+with the keys spec, vault, status, reason_code, sent (rows), unchecked (rows that ended unchecked; every sent row when
 the spec ended left-unchecked, since nothing of it landed), run_ids (none for a dry run, which wrote nothing to
 restore) and block.
 
-`summary` reads every `result-<n>.json` of SWEEPDIR and, when present, `listing.jsonl` (the output of `list`),
+`summary` matches results to the listing by vault and spec together. It reads every `result-<n>.json` of SWEEPDIR and, when present, `listing.jsonl` (the output of `list`),
 and prints a `Warning:` line first when more than half the items sent came back unchecked, then each block,
 then every skipped or left-unchecked spec with its reason and next step, every spec of the listing to check that
 has no result file (its check or apply did not finish), then every checker run id. An
@@ -583,9 +583,9 @@ def _save_result(directory: Path, n: int, record: dict, code: int) -> tuple[int,
     return code, record["block"]
 
 
-def _result(spec: str, status: str, reason: str | None, sent: int, final: list[dict], block: str) -> dict:
+def _result(spec: str, vault: str, status: str, reason: str | None, sent: int, final: list[dict], block: str) -> dict:
     return {
-        "spec": spec, "status": status, "reason_code": reason, "sent": sent,
+        "spec": spec, "vault": vault, "status": status, "reason_code": reason, "sent": sent,
         "unchecked": sent if status == "left-unchecked" else sum(1 for r in final if r["kind"] == "unchecked"),
         "run_ids": sorted({r["run"] for r in final if r["run"]}), "block": block,
     }
@@ -601,7 +601,7 @@ def apply_command(args, runner) -> tuple[int, str]:
     if args.dry_run:
         final = _final_rows(moves, "")
         block = _block(args.spec, final, "nothing-written", None, True)
-        record = {**_result(args.spec, "nothing-written", None, sent, final, block), "run_ids": []}
+        record = {**_result(args.spec, args.vault, "nothing-written", None, sent, final, block), "run_ids": []}
         return _save_result(Path(args.dir), n, record, 0)
     code, reason, text = _attempt(args.spec, moves, revision, runner, args.session_id, args.vault)
     kept = moves
@@ -620,10 +620,10 @@ def apply_command(args, runner) -> tuple[int, str]:
     else:
         status = "written" if any(r["kind"] != "unchecked" for r in final) else "nothing-written"
     block = _block(args.spec, final, status, reason, False)
-    return _save_result(Path(args.dir), n, _result(args.spec, status, reason, sent, final, block), code)
+    return _save_result(Path(args.dir), n, _result(args.spec, args.vault, status, reason, sent, final, block), code)
 
 
-def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[str]]:
+def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[tuple[str, str]]]:
     if not sweep_dir.is_dir():
         raise Fail("malformed-input")
     results = []
@@ -635,7 +635,8 @@ def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[str]]:
         except (OSError, ValueError):
             raise Fail("malformed-input") from None
         ok = (
-            isinstance(doc, dict) and isinstance(doc.get("spec"), str) and doc.get("status") in _STATUSES
+            isinstance(doc, dict) and isinstance(doc.get("spec"), str) and isinstance(doc.get("vault"), str)
+            and doc.get("status") in _STATUSES
             and _is_count(doc.get("sent")) and _is_count(doc.get("unchecked")) and isinstance(doc.get("block"), str)
             and isinstance(doc.get("run_ids"), list) and all(isinstance(r, str) and _RUN_RE.fullmatch(r) for r in doc["run_ids"])
             and isinstance(doc.get("reason_code"), (str, type(None)))
@@ -655,8 +656,10 @@ def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[str]]:
                         raise ValueError
                     if "skip" in doc:
                         skips.append(doc)
+                    elif isinstance(doc.get("vault"), str):
+                        to_check.append((doc["vault"], doc["spec"]))
                     else:
-                        to_check.append(doc["spec"])
+                        raise ValueError
         except (OSError, ValueError):
             raise Fail("malformed-input") from None
     return results, skips, to_check
@@ -683,10 +686,12 @@ def summary_command(args) -> str:
             code = r["reason_code"] or "unknown"
             step = _LEFT_UNCHECKED_STEPS.get(code, _LEFT_UNCHECKED_DEFAULT)
             not_done.append(f"{sanitize_text(r['spec'], 100)}: left unchecked ({sanitize_text(code, 50)}): {step}")
-    written = {r["spec"] for r in results}
-    for spec in to_check:
-        if spec not in written:
-            not_done.append(f"{sanitize_text(spec, 100)}: no result was written for it ({_NO_RESULT_STEP})")
+    written = {(r["vault"], r["spec"]) for r in results}
+    for vault, spec in to_check:
+        if (vault, spec) not in written:
+            not_done.append(
+                f"{sanitize_text(spec, 100)} in {sanitize_text(vault, 100)}: no result was written for it ({_NO_RESULT_STEP})"
+            )
     if not_done:
         lines += ["Not checked:", *not_done, ""]
     runs = sorted({run for r in results for run in r["run_ids"]})
