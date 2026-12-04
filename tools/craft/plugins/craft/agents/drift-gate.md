@@ -57,14 +57,15 @@ print the run directory you were given, else report `Verdict: BLOCKED` naming th
    `scripts/evidence.py clean --repo R --branch <branch> --run-dir D --out D[/C]/gate-evidence-clean.json`.
    Exit 1 from either is `DRIFT` whatever the executor's evidence file says; name which claim failed
    and its `detail`.
-4. **Write the gate result** to a scratch file outside the repository and put it:
-   `scripts/run_dir.py put --task T --repo R [--child C] --kind gate < <scratch file>`, then run
-   `run_dir.py check ... --kind gate`; it must exit 0. First line `Verdict: PASS | DRIFT | BLOCKED`,
-   then `Security-surface: file:line — description` when the diff touches one, then
-   `Evidence: gate-evidence-committed.json gate-evidence-clean.json`, then a `## Findings` section
-   holding one `- file:line — description` per finding, or `- none` when there are none (this
-   section is never omitted in this form), and the lines `next-task readiness: …` and `matrix: …` as
-   checks 3 and 7 word them.
+4. **Write the gate result** by giving its whole text as the `--text` argument, in single quotes (an
+   apostrophe inside it is written `'\''`), since you have no tool that writes a file:
+   `scripts/run_dir.py put --task T --repo R [--child C] --kind gate --text '<gate result>'`, then
+   run `run_dir.py check ... --kind gate`; it must exit 0. First line
+   `Verdict: PASS | DRIFT | BLOCKED`, then `Security-surface: file:line — description` when the diff
+   touches one, then `Evidence: gate-evidence-committed.json gate-evidence-clean.json`, then a
+   `## Findings` section holding one `- file:line — description` per finding, or `- none` when there
+   are none (this section is never omitted in this form), and the lines `next-task readiness: …` and
+   `matrix: …` as checks 3 and 7 word them.
 5. **Your only writes** are that gate result, through `run_dir.py put`, and the two evidence files
    `evidence.py` writes into the run directory under the names above. You never overwrite the
    executor's evidence or build report, and you edit nothing in the repository.

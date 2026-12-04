@@ -397,6 +397,33 @@ class TestPut:
         assert (d / "evidence-clean.json").read_bytes() == b"{}"
         assert stat.S_IMODE((d / "child-one" / "build.md").stat().st_mode) == 0o600
 
+    @pytest.mark.parametrize("text", ["Verdict: PASS\n\n## Findings\n- none", "Verdict: PASS\n\n## Findings\n- none\n"])
+    def test_a_text_argument_is_the_report_and_stdin_is_not_read(self, text, repo, capsys):
+        ensure(capsys, repo)
+        code, out, err = call(
+            capsys, "put", "--task", TASK, "--repo", str(repo), "--kind", "gate", "--text", text, stdin=b"from stdin"
+        )
+        assert code == 0, err
+        written = path_of(capsys, repo)[0] / "gate.md"
+        assert written.read_bytes() == b"Verdict: PASS\n\n## Findings\n- none\n"
+        assert stat.S_IMODE(written.stat().st_mode) == 0o600
+        assert out.strip() == f"run_dir.py: wrote {written}"
+
+    def test_a_text_argument_is_refused_when_empty(self, repo, capsys):
+        ensure(capsys, repo)
+        code, _, err = call(capsys, "put", "--task", TASK, "--repo", str(repo), "--kind", "gate", "--text", "")
+        assert (code, reason(err)) == (2, "usage")
+        assert not (path_of(capsys, repo)[0] / "gate.md").exists()
+
+    def test_a_text_argument_does_not_follow_a_symlinked_target(self, repo, tmp_path, capsys):
+        ensure(capsys, repo)
+        victim = tmp_path / "victim.txt"
+        victim.write_text("keep")
+        (path_of(capsys, repo)[0] / "gate.md").symlink_to(victim)
+        code, _, err = call(capsys, "put", "--task", TASK, "--repo", str(repo), "--kind", "gate", "--text", "Verdict: PASS")
+        assert (code, reason(err)) == (2, "symlink")
+        assert victim.read_text() == "keep"
+
     def test_a_second_put_replaces_the_first(self, repo, capsys):
         ensure(capsys, repo)
         put(capsys, repo, "gate", b"one")

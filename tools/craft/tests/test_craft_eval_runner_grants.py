@@ -37,6 +37,10 @@ def admits(grants: list[str], command: str) -> bool:
         "/p/scripts/evidence.py clean --repo . --branch b --run-dir /r --out /r/evidence-clean.json",
         "/p/scripts/record.py status --task t --to done",
         "/p/scripts/record.py decision --run-dir /r < /tmp/x/note.txt",
+        "git rev-parse --show-toplevel",
+        "ls /w/repo/.claude/rules",
+        "ls -a .claude/rules/",
+        "realpath /w/repo/docs/house-rules.md",
     ],
 )
 def test_the_runner_admits_a_script_command_the_loop_issues(command):
@@ -45,7 +49,15 @@ def test_the_runner_admits_a_script_command_the_loop_issues(command):
 
 @pytest.mark.parametrize(
     "command",
-    ["rm -rf /tmp/x", "/p/scripts/run_dir.pyc put", "/p/scripts/evidence.sh clean", "python3 /p/scripts/other.py x"],
+    [
+        "rm -rf /tmp/x",
+        "/p/scripts/run_dir.pyc put",
+        "/p/scripts/evidence.sh clean",
+        "python3 /p/scripts/other.py x",
+        "ls /etc",
+        "git rev-parse HEAD",
+        "realpathx /w/x",
+    ],
 )
 def test_the_runner_refuses_a_command_no_loop_script_issues(command):
     assert not admits(GRANTS, command), f"a runner grant admits: {command}"

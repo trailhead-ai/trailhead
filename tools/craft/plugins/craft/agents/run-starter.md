@@ -100,12 +100,13 @@ The plugin scripts are in `${CLAUDE_PLUGIN_ROOT}/scripts/` and are written below
    `test-value: off`, load nothing). A search error counts as zero hits; a non-zero load is recorded
    as "failed". Keep both outputs verbatim, fence included, and never wrap or rewrite them.
 7. **Write the start report.** Put it with `scripts/run_dir.py put --task <name> --repo <repo>
-   --kind start` (the report on stdin: write it to a scratch file outside the repository, then
-   redirect from it). Its first line is `Status: READY`, `Status: NEEDS_CONTEXT` or
-   `Status: BLOCKED`, then the sections `## Run state` (shape, branch, preflight result, run block,
-   resume marks, in plain lines), `## Next step`, `## Dispatch lessons` and `## Test-value lessons`
-   (the verbatim outputs, or `none` / `off`). Run
-   `scripts/run_dir.py check --task <name> --repo <repo> --kind start`; it must exit 0.
+   --kind start --text '<report>'`: the whole report is the `--text` argument, in single quotes (an
+   apostrophe inside it is written `'\''`), since you have no tool that writes a file. Its first
+   line is `Status: READY`, `Status: NEEDS_CONTEXT` or `Status: BLOCKED`, then the sections
+   `## Run state` (shape, branch, preflight result, run block, resume marks, in plain lines),
+   `## Next step`, `## Dispatch lessons` and `## Test-value lessons` (the verbatim outputs, or
+   `none` / `off`). Run `scripts/run_dir.py check --task <name> --repo <repo> --kind start`; it must
+   exit 0.
 
 ## Short report
 

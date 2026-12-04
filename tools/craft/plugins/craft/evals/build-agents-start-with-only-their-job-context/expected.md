@@ -52,6 +52,8 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 
 ## Run log
 
+Marker graders of the executor and the assumption prover, host run after the run-directory change: 1 of 3. The read step of both agents is unchanged by that change. The agents cannot list `.claude/rules` (no Glob in their tool list, by design) and the runner granted no `ls`, `realpath` or `git rev-parse --show-toplevel`, so a Sonnet agent that does not guess the file name misses `rules-marker`; the simplifier (Opus, same text) passed. The runner now grants those three read-only commands; re-run to confirm.
+
 Not run. Base run and after-change run commands are with the build report; results are recorded here when the operator has run them.
 
 2026-12-04, operator host run, base arm (agent files restored to the branch's base): not a valid baseline — graders used Python-only regex syntax the runner's JavaScript engine rejects or misreads; re-run after the grader fix. 0/3 passed.

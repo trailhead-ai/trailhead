@@ -4,7 +4,7 @@ the reports in it, resume marks, and removing it.
 
     run_dir.py path   --task T --repo R
     run_dir.py ensure --task T --repo R [--holder-pid N]
-    run_dir.py put    --task T --repo R [--child C] --kind K        (report on stdin)
+    run_dir.py put    --task T --repo R [--child C] --kind K [--text REPORT]   (report on stdin)
     run_dir.py check  --task T --repo R [--child C] --kind K
     run_dir.py marks  --task T --repo R
     run_dir.py remove --task T --repo R
@@ -27,8 +27,11 @@ ensure   creates the directory 0700 (parents 0700), reuses an existing one,
          A cache-placed ensure also removes cache-placed task directories whose
          newest file is older than SWEEP_AGE_SECONDS and that hold no live lock (the
          directory being ensured holds this holder's lock by then).
-put      writes stdin to <run-dir>/[<child>/]<kind>.md (.json for evidence-*),
-         atomically, 0600, refusing any symlink on the path. The directory must
+put      writes stdin, or the --text argument when given (stdin is then not read; a
+         missing final newline is added; empty text is refused as usage), to
+         <run-dir>/[<child>/]<kind>.md (.json for evidence-*), atomically, 0600,
+         refusing any symlink on the path. --text is for a caller that can run one
+         command and write no file, so it has no stdin to fill. The directory must
          already exist. Kinds: build gate prover start evidence-committed
          evidence-pushed evidence-clean.
 check    validates that file. Report head: leading "Key: value" lines, the first
@@ -377,7 +380,9 @@ def _require_run_dir(pl: Placement) -> None:
     _own_dir(pl.run_dir)
 
 
-def _cmd_put(git, stdin, task: str, repo: str, child: str | None, kind: str) -> int:
+def _cmd_put(git, stdin, task: str, repo: str, child: str | None, kind: str, text: str | None = None) -> int:
+    if text is not None and not text:
+        raise Refusal("--text is empty", "usage")
     pl = _place(git, repo, task)
     _require_run_dir(pl)
     directory = _target_dir(pl, child)
@@ -391,7 +396,12 @@ def _cmd_put(git, stdin, task: str, repo: str, child: str | None, kind: str) -> 
     target = directory / _kind_file(kind)
     if os.path.lexists(target) and (target.is_symlink() or not target.is_file()):
         raise Refusal(f"{target.name} is a symlink or not a regular file", "symlink")
-    data = stdin.read()
+    if text is None:
+        data = stdin.read()
+    else:
+        data = text.encode("utf-8", "surrogateescape")
+        if not data.endswith(b"\n"):
+            data += b"\n"
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".put-", suffix=".tmp")
     try:
         os.fchmod(fd, 0o600)
@@ -593,6 +603,8 @@ def _parser() -> argparse.ArgumentParser:
         if name in ("put", "check"):
             s.add_argument("--child")
             s.add_argument("--kind", required=True)
+        if name == "put":
+            s.add_argument("--text")
         if name == "ensure":
             s.add_argument("--holder-pid", type=int)
     return p
@@ -611,7 +623,7 @@ def _run(argv, git, stdin, now) -> int:
     if a.cmd == "ensure":
         return _cmd_ensure(git, now, a.holder_pid if a.holder_pid else os.getppid(), task, a.repo)
     if a.cmd == "put":
-        return _cmd_put(git, stdin, task, a.repo, child, _check_kind(a.kind, PUT_KINDS))
+        return _cmd_put(git, stdin, task, a.repo, child, _check_kind(a.kind, PUT_KINDS), a.text)
     if a.cmd == "check":
         return _cmd_check(git, task, a.repo, child, _check_kind(a.kind, CHECK_KINDS))
     if a.cmd == "marks":
