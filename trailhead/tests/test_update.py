@@ -2095,7 +2095,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             ("http.extraHeader", "Authorization: Basic YXR0YWNrZXI6", ""),
         ],
     )
-    def test_a_connection_setting_rewritten_in_the_checkout_config_is_overridden(
+    def test_a_generic_connection_setting_in_the_checkout_config_is_overridden_for_the_remote_url(
         self, tmp_path, key, hostile, pinned
     ):
         _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
@@ -2104,7 +2104,8 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
             config.write(f"[{section}]\n\t{name} = {hostile}\n")
 
         proc = update._run_git(
-            checkout, "config", "--get", key, runner=_real_runner, timeout=30, env=_env(tmp_path)
+            checkout, "config", "--get-urlmatch", key, "https://git.example.com/r.git",
+            runner=_real_runner, timeout=30, env=_env(tmp_path),
         )
 
         assert proc.returncode == 0
