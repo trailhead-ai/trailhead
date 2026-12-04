@@ -41,8 +41,7 @@ the note still stored. A refusal carries none.
 Statuses: `note-set`, `note-cleared`, `note-unchanged` (outcome `unchanged`). Both commands run the full change
 pipeline, move nothing, and are allowed on a list whose dependencies form a cycle. Only the results of these two
 commands carry note text (`stored_note`, `replaced_note`, and each entry's `note` in a lost-to-remote
-`lists`); no result puts note
-text in `message`. No lore command that writes a record is run.
+`lists`); no result puts note text in `message`. No lore command that writes a record is run.
 
 Dependency commands. Every value is a separate argument after `--`; the first REF is the dependent.
 

@@ -29,22 +29,7 @@ MAX_CODE_POINTS = 200
 EMOJI = chr(0x1F600)
 
 
-def refused_ranges() -> list[list[int]]:
-    points = [cp for cp in range(0x110000) if unicodedata.category(chr(cp)) in CATEGORIES]
-    points = sorted(set(points) | set(EXTRAS))
-    ranges: list[list[int]] = []
-    for cp in points:
-        if ranges and ranges[-1][1] == cp - 1:
-            ranges[-1][1] = cp
-        else:
-            ranges.append([cp, cp])
-    return ranges
-
-
-def blank_ranges() -> list[list[int]]:
-    points = {cp for cp in range(0x110000) if unicodedata.category(chr(cp)) in BLANK_CATEGORIES}
-    for lo, hi in BLANK_EXTRAS:
-        points |= set(range(lo, hi + 1))
+def _coalesce(points: set[int]) -> list[list[int]]:
     ranges: list[list[int]] = []
     for cp in sorted(points):
         if ranges and ranges[-1][1] == cp - 1:
@@ -52,6 +37,18 @@ def blank_ranges() -> list[list[int]]:
         else:
             ranges.append([cp, cp])
     return ranges
+
+
+def refused_ranges() -> list[list[int]]:
+    points = {cp for cp in range(0x110000) if unicodedata.category(chr(cp)) in CATEGORIES}
+    return _coalesce(points | set(EXTRAS))
+
+
+def blank_ranges() -> list[list[int]]:
+    points = {cp for cp in range(0x110000) if unicodedata.category(chr(cp)) in BLANK_CATEGORIES}
+    for lo, hi in BLANK_EXTRAS:
+        points |= set(range(lo, hi + 1))
+    return _coalesce(points)
 
 
 def text_cases(ranges: list[list[int]], blanks: list[list[int]]) -> list[dict]:
@@ -146,20 +143,20 @@ def write_valid_fixtures() -> None:
         (HERE / "valid" / name).write_bytes(written)
 
 
+def print_literal(name: str, ranges: list[list[int]]) -> None:
+    print("# Unicode", unicodedata.unidata_version)
+    print(name + " = (")
+    for lo, hi in ranges:
+        print("    (0x%04X, 0x%04X)," % (lo, hi))
+    print(")")
+
+
 def main(argv: list[str]) -> None:
     if argv == ["--ranges"]:
-        print("# Unicode", unicodedata.unidata_version)
-        print("REFUSED_RANGES = (")
-        for lo, hi in refused_ranges():
-            print("    (0x%04X, 0x%04X)," % (lo, hi))
-        print(")")
+        print_literal("REFUSED_RANGES", refused_ranges())
         return
     if argv == ["--blank-ranges"]:
-        print("# Unicode", unicodedata.unidata_version)
-        print("BLANK_RANGES = (")
-        for lo, hi in blank_ranges():
-            print("    (0x%04X, 0x%04X)," % (lo, hi))
-        print(")")
+        print_literal("BLANK_RANGES", blank_ranges())
         return
     write_rules_fixture()
     write_valid_fixtures()
