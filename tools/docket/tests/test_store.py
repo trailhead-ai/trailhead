@@ -845,7 +845,11 @@ class TestNotes:
     def test_a_note_with_non_ascii_and_astral_text_decodes_to_the_same_code_points_from_the_file_bytes(
         self, store, vault
     ):
-        note = "caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{CHECK MARK} " + EMOJI + " \N{MUSICAL SYMBOL G CLEF} \N{VARIATION SELECTOR-17}"
+        note = (
+            "caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{CHECK MARK} "
+            + EMOJI
+            + " \N{MUSICAL SYMBOL G CLEF} \N{VARIATION SELECTOR-17}"
+        )
         store.write_list("proj", DocketList((note_entry("a", note),)))
         stored = json.loads(list_file(vault).read_bytes().decode("utf-8"))["entries"][0]["note"]
         assert [ord(c) for c in stored] == [ord(c) for c in note]
