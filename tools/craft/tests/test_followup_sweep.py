@@ -748,6 +748,16 @@ def test_a_result_file_that_cannot_be_saved_after_a_landed_write_still_prints_th
     assert "internal-error" not in err
 
 
+def test_a_failure_code_is_read_from_the_end_of_a_result_line_never_from_a_title_echoed_in_it():
+    text = (
+        "found-work-result: failed | parent: task/p | finding: Tidy | record: spec/s#F1 | reason-code: write-failed\n"
+        "found-work-result: written | parent: task/p | finding: Tidy reason-code: index-stale | record: spec/s#F2"
+        " | reason-code: none"
+    )
+
+    assert sweep._failure_code(3, text) == "write-failed"
+
+
 def test_a_decision_line_that_could_not_be_logged_leaves_the_spec_unchecked_and_writes_nothing(
     lore, tmp_path, capsys
 ):

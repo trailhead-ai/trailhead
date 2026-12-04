@@ -465,8 +465,7 @@ def _read_inputs(args) -> tuple[int, list[dict], str]:
 def _failure_code(code: int, text: str) -> str:
     if text.startswith("capture-failed"):
         return "capture-failed"
-    found = _REASON_CODE_RE.findall(text) + [c for c in re.findall(r"reason-code: ([a-z0-9-]+)", text)]
-    return next((c for c in reversed(found) if c != "none"), "write-failed")
+    return next((c for c in reversed(_REASON_CODE_RE.findall(text)) if c != "none"), "write-failed")
 
 
 def _attempt(spec, moves, revision, runner, session_id, vault) -> tuple[int, str | None, str]:
