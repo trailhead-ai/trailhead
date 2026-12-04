@@ -59,7 +59,8 @@ open with no verdict and whose merge targets are still open are kept, and the wr
 the new revision; if that is refused too, or the re-read fails, nothing is written and the spec is left
 unchecked. Exit codes are found_work's: 0 done, 1 refused, 2 the decision lines could not be captured or a
 lookup failed, 3 the write failed. When the write landed and only the result lines could not be captured, the exit
-is 2 and the status is `written`. Its output is one block:
+is 2 and the status is `written`; when it landed and only the read back that confirms it failed (`readback-failed`),
+the exit is 3, the status is `written` and the block says the write was not confirmed. Its output is one block:
 
     spec/<id>
     Checker drops and merges:        (non-held drops and merges, with the checker run id)
@@ -389,6 +390,7 @@ _RUN_RE = re.compile(r"chk-[0-9a-f]{8}")
 _UNSAFE_MERGE_RE = re.compile(r"record: \S+#(F[1-9][0-9]*) \| check: unchecked bad-merge-target \(([a-z ]+)\)")
 _REASON_CODE_RE = re.compile(r"reason-code: ([a-z0-9-]+)\s*$", re.MULTILINE)
 _RESULT_NAME_RE = re.compile(r"result-([0-9]+)\.json")
+_UNCONFIRMED = "readback-failed"
 _CHANGED_SINCE_READ = frozenset({"stale-base", "entry-already-checked", "entry-not-open"})
 _STATUSES = frozenset({"written", "nothing-written", "left-unchecked"})
 _NEXT_STEPS = {
@@ -528,6 +530,8 @@ def _block(spec: str, rows: list[dict], status: str, code: str | None, dry_run: 
             if code == "stale-base" else f"Left unchecked: the write did not go through ({code})."
         )
     else:
+        if code == _UNCONFIRMED:
+            lines.append("Written, but reading the spec back did not confirm it (readback-failed): read the spec to see what landed.")
         drops = [r for r in rows if r["kind"] in ("drop", "merge") and not r["held"]]
         awaiting = [r for r in rows if r["kind"] in ("drop", "merge") and r["held"]]
         unchecked = [r for r in rows if r["kind"] == "unchecked"]
@@ -593,7 +597,7 @@ def apply_command(args, runner) -> tuple[int, str]:
         else:
             code, reason, text = _attempt(args.spec, kept, read[0], runner, args.session_id, args.vault)
     final = _final_rows(moves if kept is None else kept, text)
-    if reason:
+    if reason and reason != _UNCONFIRMED:
         status = "left-unchecked"
     else:
         status = "written" if any(r["kind"] != "unchecked" for r in final) else "nothing-written"

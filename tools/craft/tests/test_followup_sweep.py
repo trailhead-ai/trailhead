@@ -713,6 +713,25 @@ def test_a_write_that_failed_is_left_unchecked_even_when_its_result_line_could_n
     assert out.splitlines()[-1] == "status: left-unchecked write-failed"
 
 
+def test_a_write_that_landed_is_reported_written_when_the_read_back_that_confirms_it_failed(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", "obsolete"), row("F2"))
+    lore.inject(
+        lambda a, stdin: a[:3] == ["record", "show", "spec/s"]
+        and any(call[:2] == ["record", "update"] for call, _ in lore.calls),
+        returncode=1, stderr="boom", times=1,
+    )
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 3
+    assert entries_of(lore)["F1"].status_kind == "dropped"
+    assert out.splitlines()[-1] == "status: written"
+    assert "readback-failed" in out and "did not go through" not in out
+    assert s.result()["status"] == "written"
+    assert s.result()["unchecked"] == 0
+
+
 def test_a_decision_line_that_could_not_be_logged_leaves_the_spec_unchecked_and_writes_nothing(
     lore, tmp_path, capsys
 ):
