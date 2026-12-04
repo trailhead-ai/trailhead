@@ -2220,6 +2220,29 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "injected-helper")]
         assert asked == [(checkout, 7)]
 
+    @pytest.mark.parametrize(
+        ("written", "effective"),
+        [("\tuseHttpPath\n", "true"), ("\tuseHttpPath =\n", "false"), ("\tuseHttpPath = true\n", "true")],
+    )
+    def test_a_boolean_credential_key_means_to_the_forwarded_call_what_it_means_in_the_global_config(
+        self, tmp_path, written, effective
+    ):
+        env = self._git_config_env(tmp_path, global_=f"[credential]\n{written}")
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        seen = subprocess.run(
+            ["git", "-C", str(checkout), "config", "--type=bool", "--get", "credential.useHttpPath"],
+            env=kwargs_log[0]["env"], capture_output=True, text=True,
+        )
+        assert seen.stdout.strip() == effective
+
     def test_a_global_include_conditioned_on_the_checkout_forwards_its_helper_from_any_cwd(
         self, tmp_path, monkeypatch
     ):

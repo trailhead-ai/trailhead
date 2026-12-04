@@ -154,7 +154,8 @@ def read_credential_config(
     `.git`, so `includeIf` conditions are judged against the checkout the way
     the real call judges them; the other variables that point git at a
     repository or inject config are dropped from the environment. Includes are
-    followed. A scope git cannot read contributes nothing.
+    followed. A key written without a value is forwarded as `true`, the meaning
+    git gives it. A scope git cannot read contributes nothing.
     """
     git_dir = str(checkout / ".git")
     read_env = {k: v for k, v in env.items() if k not in _GIT_REDIRECTS}
@@ -174,9 +175,11 @@ def read_credential_config(
         if proc is None or proc.returncode != 0:
             continue
         for item in (proc.stdout or "").split("\0"):
-            key, _, value = item.partition("\n")
+            key, separator, value = item.partition("\n")
             if key.startswith("credential."):
-                entries.append((key, value))
+                # A key written without `=` has no newline separator; git reads it
+                # as true, while an explicit empty value reads as false.
+                entries.append((key, value if separator else "true"))
     return entries
 
 
