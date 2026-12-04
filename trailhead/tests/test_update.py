@@ -2025,7 +2025,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         update._run_git(
             checkout, "status", runner=runner, timeout=30,
-            env={"GIT_DIR": "/attacker", "GIT_COMMON_DIR": "/attacker", "PATH": "/bin", "GIT_CONFIG_NOSYSTEM": "1"},
+            env={"GIT_DIR": "/attacker", "GIT_COMMON_DIR": "/attacker", "PATH": "/bin", "GIT_CONFIG_NOSYSTEM": "0"},
         )
 
         env = kwargs_log[0]["env"]
