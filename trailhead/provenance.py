@@ -180,6 +180,20 @@ def read_credential_config(
     return entries
 
 
+#: Config every pinned call carries, after any credential entries. Hooks and the
+#: fsmonitor program never run, and the settings that decide where a request
+#: goes and how it is verified are fixed to a direct, verified connection
+#: whatever the checkout's `.git/config` says (an empty value resets a list).
+_PINNED_CONFIG = (
+    ("core.hooksPath", os.devnull),
+    ("core.fsmonitor", "false"),
+    ("http.proxy", ""),
+    ("http.curloptResolve", ""),
+    ("http.sslVerify", "true"),
+    ("http.extraHeader", ""),
+)
+
+
 def run_pinned_git(
     checkout: Path,
     *args: str,
@@ -227,6 +241,10 @@ def run_pinned_git(
     count += len(credentials)
     # Config passed through the environment outranks every config file, and
     # leaves the argv shape the callers and their tests rely on unchanged.
+    pins = _PINNED_CONFIG
+    for i, (key, value) in enumerate(pins):
+        base[f"GIT_CONFIG_KEY_{count + i}"] = key
+        base[f"GIT_CONFIG_VALUE_{count + i}"] = value
     base.update(
         {
             "GIT_DIR": git_dir,
@@ -234,11 +252,7 @@ def run_pinned_git(
             "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_COUNT": str(count + 2),
-            f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
-            f"GIT_CONFIG_VALUE_{count}": os.devnull,
-            f"GIT_CONFIG_KEY_{count + 1}": "core.fsmonitor",
-            f"GIT_CONFIG_VALUE_{count + 1}": "false",
+            "GIT_CONFIG_COUNT": str(count + len(pins)),
         }
     )
     try:

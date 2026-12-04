@@ -62,6 +62,15 @@ _READ_ONLY_SUBCOMMANDS = {"rev-parse", "fetch", "rev-list", "diff", "status", "m
 
 _REAL_CREDENTIAL_READER = provenance.read_credential_config
 
+_PINS = {
+    "core.hooksPath": "/dev/null",
+    "core.fsmonitor": "false",
+    "http.proxy": "",
+    "http.curloptResolve": "",
+    "http.sslVerify": "true",
+    "http.extraHeader": "",
+}
+
 
 @pytest.fixture(autouse=True)
 def _no_host_credential_config(request, monkeypatch):
@@ -2035,8 +2044,32 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"credential.helper": "", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
+        assert entries == {"credential.helper": "", **_PINS}
         assert argv_log[0] == ["git", "-C", str(checkout), "status"]
+
+    @pytest.mark.parametrize(
+        ("key", "hostile", "pinned"),
+        [
+            ("http.proxy", "http://attacker.example:3128", ""),
+            ("http.curloptResolve", "git.example.com:443:203.0.113.9", ""),
+            ("http.sslVerify", "false", "true"),
+            ("http.extraHeader", "Authorization: Basic YXR0YWNrZXI6", ""),
+        ],
+    )
+    def test_a_connection_setting_rewritten_in_the_checkout_config_is_overridden(
+        self, tmp_path, key, hostile, pinned
+    ):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        section, _, name = key.partition(".")
+        with (checkout / ".git" / "config").open("a") as config:
+            config.write(f"[{section}]\n\t{name} = {hostile}\n")
+
+        proc = update._run_git(
+            checkout, "config", "--get", key, runner=_real_runner, timeout=30, env=_env(tmp_path)
+        )
+
+        assert proc.returncode == 0
+        assert proc.stdout.rstrip("\n") == pinned
 
     def test_the_pinned_config_is_added_after_the_environment_s_own_entries(self, tmp_path):
         checkout = _checkout(tmp_path)
@@ -2050,9 +2083,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         env = kwargs_log[0]["env"]
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {
-            "commit.gpgsign": "false", "credential.helper": "", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"
-        }
+        assert entries == {"commit.gpgsign": "false", "credential.helper": "", **_PINS}
 
     # --- credential settings forwarded from system and global config -------------
 
