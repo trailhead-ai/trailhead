@@ -28,7 +28,7 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 
 ## Limitations
 
-- The tool set and the user-memory opt-out are graded by the startup case, not here.
+- The tool set is graded by the startup case, not here.
 - One scenario, one model tier, three runs.
 
 ## Run log
