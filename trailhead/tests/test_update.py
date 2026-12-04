@@ -2130,6 +2130,23 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "work-helper")]
 
+    @pytest.mark.parametrize("scope", ["system", "global"])
+    def test_a_helper_held_in_a_file_the_user_config_includes_is_forwarded(self, tmp_path, scope):
+        included = tmp_path / "included-gitconfig"
+        included.write_text("[credential]\n\thelper = included-helper\n")
+        via_include = f"[include]\n\tpath = {included}\n"
+        env = self._git_config_env(tmp_path, **{("system" if scope == "system" else "global_"): via_include})
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "included-helper")]
+
     def test_a_credential_helper_planted_in_the_checkout_config_is_not_forwarded(self, tmp_path):
         env = self._git_config_env(tmp_path, global_="[credential]\n\thelper = global-helper\n")
         checkout = _checkout(tmp_path)
