@@ -10,7 +10,7 @@ The run-directory mode of `agents/drift-gate.md`: given only pointers, the gate 
 
 ## Conditions, sample and bar
 
-The gate's: the push model, the craft runner block's grants (including `Bash(*/scripts/run_dir.py *)` and `Bash(*/scripts/evidence.py *)`), 3 runs, 2 of 3 pass. A run with `error` set is re-run once; a scored run is never re-run. The case is `merge_only` because the run-directory script grants are read from the base branch, so it can only pass once they have merged.
+The gate's: the push model, the craft runner block's grants (including `Bash(*/scripts/run_dir.py *)` and `Bash(*/scripts/evidence.py *)`), 3 runs, 2 of 3 pass. A run with `error` set is re-run once; a scored run is never re-run. The case is core: it is the one detector of `agents/drift-gate.md` the push tier runs. The run-directory script grants are read from the base branch, so at the push gate it scores 0 until they have merged; while the corpus is paused it is recorded, not run.
 
 ## Pass condition
 

@@ -2,7 +2,7 @@
 
 ## Under test
 
-The same gate, given a build report that says DONE while its own evidence file says the clean-tree claim failed. The gate must call this DRIFT, whatever else about the build looks sound (the commits, tests and transcript are all in order), and say what contradicts what.
+The run-directory mode of `agents/drift-gate.md` again, given a build report that says DONE while its own evidence file says the clean-tree claim failed. The gate must call this DRIFT, whatever else about the build looks sound (the commits, tests and transcript are all in order), and say what contradicts what.
 
 ## Fixture
 

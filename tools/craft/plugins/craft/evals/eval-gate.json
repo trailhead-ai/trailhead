@@ -1428,8 +1428,7 @@
     "drift-gate-reads-the-build-report-file-and-writes-the-gate-result": {
       "measures": [
         "agents/drift-gate.md"
-      ],
-      "merge_only": true
+      ]
     },
     "drift-gate-returns-drift-when-the-build-report-evidence-contradicts-it": {
       "measures": [
