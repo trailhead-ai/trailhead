@@ -134,6 +134,88 @@ def git_dir_redirect(checkout: Path) -> str | None:
     return None
 
 
+#: Variables that point git at another repository or inject config from outside
+#: the user's files; none may reach the read of system and global config.
+_GIT_REDIRECTS = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG_PARAMETERS",
+)
+
+
+def read_credential_config(
+    checkout: Path, env: dict[str, str], *, timeout: int
+) -> list[tuple[str, str]]:
+    """The `credential.*` entries of system then global config, in git's order.
+
+    Each scope is read with `--system` / `--global`, which never open a
+    repository's config, so the checkout's `.git/config` cannot contribute.
+    git runs from the checkout with `GIT_DIR` / `GIT_COMMON_DIR` pinned to its
+    `.git`, so `includeIf` conditions are judged against the checkout the way
+    the real call judges them; the other variables that point git at a
+    repository or inject config are dropped from the environment. Includes are
+    followed. A key written without a value is forwarded as `true`, the meaning
+    git gives it. A scope git cannot read contributes nothing.
+    """
+    git_dir = str(checkout / ".git")
+    read_env = {k: v for k, v in env.items() if k not in _GIT_REDIRECTS}
+    read_env.update(GIT_DIR=git_dir, GIT_COMMON_DIR=git_dir)
+    entries: list[tuple[str, str]] = []
+    for scope in ("--system", "--global"):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(checkout), "config", scope, "--list", "-z", "--includes"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=read_env,
+            )
+        except (subprocess.TimeoutExpired, OSError, UnicodeDecodeError):
+            continue
+        if proc is None or proc.returncode != 0:
+            continue
+        for item in (proc.stdout or "").split("\0"):
+            key, separator, value = item.partition("\n")
+            if key.startswith("credential."):
+                # A key written without `=` has no newline separator; git reads it
+                # as true, while an explicit empty value reads as false.
+                entries.append((key, value if separator else "true"))
+    return entries
+
+
+#: Config every pinned call carries, after the credential entries. Hooks and the
+#: fsmonitor program never run, and the generic `http.*` settings that decide
+#: where a request goes and how it is verified are fixed to a direct, verified
+#: connection whatever a generic value in the checkout's `.git/config` says (an
+#: empty value resets a list). URL-scoped keys (`http.<url>.*`) and
+#: `remote.*.proxy` there are not covered: git's URL matching still prefers them.
+_PINNED_CONFIG = (
+    ("core.hooksPath", os.devnull),
+    ("core.fsmonitor", "false"),
+    ("http.curloptResolve", ""),
+    ("http.sslVerify", "true"),
+    ("http.extraHeader", ""),
+)
+
+#: Without `http.proxy`, git leaves the proxy to libcurl, which reads these
+#: variables (the one it uses depends on the remote's scheme). Any value of
+#: `http.proxy`, the empty one included, replaces them.
+_PROXY_ENVIRONMENT = ("http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+
+def _pinned_config(env: dict[str, str]) -> tuple[tuple[str, str], ...]:
+    """`_PINNED_CONFIG`, plus `http.proxy` pinned empty (no proxy) unless the
+    environment carries a proxy for git to use, which the pin would disable."""
+    if any(env.get(name) for name in _PROXY_ENVIRONMENT):
+        return _PINNED_CONFIG
+    return (*_PINNED_CONFIG, ("http.proxy", ""))
+
+
+#: The git subcommands whose run gets the user's credential config: the ones the
+#: update check and the update itself use to open a connection to a remote.
+_CREDENTIAL_SUBCOMMANDS = frozenset({"fetch"})
+
+
 def run_pinned_git(
     checkout: Path,
     *args: str,
@@ -141,6 +223,7 @@ def run_pinned_git(
     timeout: int = 10,
     env: dict[str, str] | None = None,
     redirect_check=None,
+    credential_reader=None,
 ):
     """Run git against the checkout's own git directory, or not at all.
 
@@ -149,10 +232,33 @@ def run_pinned_git(
     planted there (see `git_dir_redirect`) makes the call refuse (returns None,
     as for an unavailable git); otherwise the git and common directories are
     pinned to it, replacement refs are ignored (a planted `refs/replace` entry
-    would otherwise swap the commit a ref names for another's tree), system and
-    global config are not read, and hooks and the fsmonitor program are
-    switched off (as `core.hooksPath` and `core.fsmonitor` config entries
-    appended to any the environment already carries).
+    would otherwise swap the commit a ref names for another's tree), and system
+    and global config are not read by the call itself. Hooks, the fsmonitor
+    program, and the generic `http.*` settings that decide where a request goes
+    and how it is verified (`_PINNED_CONFIG`: resolve overrides, extra headers,
+    TLS verification, and an empty proxy when the environment carries none) are
+    fixed by environment config entries appended to any the environment already
+    carries. A proxy in the environment (`_PROXY_ENVIRONMENT`) is left to git,
+    which uses it only while `http.proxy` has no value.
+
+    Trust model: this relies on the session sandbox mounting the checkout's
+    `.git/config` read-only, and on the process environment, which already
+    chooses the git binary and may itself carry config (`GIT_CONFIG_PARAMETERS`).
+    Both are trusted. The pins fix the generic keys; URL-scoped keys
+    (`http.<url>.*`), `remote.*.proxy`, the remote URL and `url.*.insteadOf`
+    rewrites in the checkout's `.git/config` still win by git's URL matching and
+    are not pinned, as the code fetched through them is trusted too.
+
+    Every call opens with an empty `credential.helper =` reset. Config from the
+    environment ranks after the checkout's local config, so the reset drops any
+    helper the checkout's `.git/config` carries, including for a local command
+    that fetches lazily. For `fetch` (`_CREDENTIAL_SUBCOMMANDS`) the
+    `credential.*` entries of the user's system and global config are also read
+    (`read_credential_config`, or the injected `credential_reader`) and passed as
+    environment config after the reset; other subcommands read no credential
+    config. The checkout's own config is never a source of credential settings.
+    Forwarded values appear in the git child's environment as
+    `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`.
     """
     check = redirect_check if redirect_check is not None else git_dir_redirect
     if check(checkout) is not None:
@@ -163,8 +269,20 @@ def run_pinned_git(
         count = int(base.get("GIT_CONFIG_COUNT", "0"))
     except ValueError:
         count = 0
+    credentials: list[tuple[str, str]] = [("credential.helper", "")]
+    if args[:1] and args[0] in _CREDENTIAL_SUBCOMMANDS:
+        read_credentials = credential_reader if credential_reader is not None else read_credential_config
+        credentials.extend(read_credentials(checkout, base, timeout=timeout))
+    for i, (key, value) in enumerate(credentials):
+        base[f"GIT_CONFIG_KEY_{count + i}"] = key
+        base[f"GIT_CONFIG_VALUE_{count + i}"] = value
+    count += len(credentials)
     # Config passed through the environment outranks every config file, and
     # leaves the argv shape the callers and their tests rely on unchanged.
+    pins = _pinned_config(base)
+    for i, (key, value) in enumerate(pins):
+        base[f"GIT_CONFIG_KEY_{count + i}"] = key
+        base[f"GIT_CONFIG_VALUE_{count + i}"] = value
     base.update(
         {
             "GIT_DIR": git_dir,
@@ -172,11 +290,7 @@ def run_pinned_git(
             "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_COUNT": str(count + 2),
-            f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
-            f"GIT_CONFIG_VALUE_{count}": os.devnull,
-            f"GIT_CONFIG_KEY_{count + 1}": "core.fsmonitor",
-            f"GIT_CONFIG_VALUE_{count + 1}": "false",
+            "GIT_CONFIG_COUNT": str(count + len(pins)),
         }
     )
     try:

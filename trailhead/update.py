@@ -290,11 +290,15 @@ def automatic_check_disabled(*, env: dict[str, str] | None = None) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _run_git(checkout: Path, *args: str, runner, timeout: int, env: dict[str, str] | None = None):
+def _run_git(
+    checkout: Path, *args: str, runner, timeout: int, env: dict[str, str] | None = None,
+    credential_reader=None,
+):
     """Run git against the checkout's own git directory, or not at all (see
     `provenance.run_pinned_git`); None when refused or git is unavailable."""
     return run_pinned_git(
-        checkout, *args, runner=runner, timeout=timeout, env=env, redirect_check=_git_dir_redirect
+        checkout, *args, runner=runner, timeout=timeout, env=env, redirect_check=_git_dir_redirect,
+        credential_reader=credential_reader,
     )
 
 

@@ -10,6 +10,9 @@ never a real state/home dir.
 
 from __future__ import annotations
 
+import base64
+import contextlib
+import http.server
 import json
 import os
 import subprocess
@@ -21,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from trailhead import update
+from trailhead import provenance, update
 from trailhead.tests.test_update_apply import (
     _ahead_only,
     _commit_locally,
@@ -55,6 +58,28 @@ _BRANCH = "origin/main"
 # The only git subcommands the check path may ever invoke — a mutation adding
 # any other subcommand (e.g. "pull") must fail item 14's assertion.
 _READ_ONLY_SUBCOMMANDS = {"rev-parse", "fetch", "rev-list", "diff", "status", "merge-base"}
+
+
+_REAL_CREDENTIAL_READER = provenance.read_credential_config
+
+_PINS = {
+    "core.hooksPath": "/dev/null",
+    "core.fsmonitor": "false",
+    "http.proxy": "",
+    "http.curloptResolve": "",
+    "http.sslVerify": "true",
+    "http.extraHeader": "",
+}
+
+
+_PROXY_VARIABLES = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_proxy(monkeypatch):
+    """The host's proxy variables decide whether the pinned runner pins an empty proxy."""
+    for name in _PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 def _env(tmp_path: Path) -> dict[str, str]:
@@ -1839,6 +1864,98 @@ def _plant_redirect(tmp_path: Path, checkout: Path, *, config: str) -> Path:
     return marker
 
 
+@contextlib.contextmanager
+def _serve_with_basic_auth(root: Path, user: str, password: str):
+    """Serve the bare repositories under *root* over http on 127.0.0.1 through
+    `git http-backend`, answering 401 to any request without these Basic
+    credentials. Yields the base url."""
+    expected = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _serve(self):
+            if self.headers.get("Authorization") != expected:
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="git"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            path, _, query = self.path.partition("?")
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            cgi_env = {
+                "PATH": os.environ["PATH"],
+                "GIT_PROJECT_ROOT": str(root),
+                "GIT_HTTP_EXPORT_ALL": "1",
+                "REQUEST_METHOD": self.command,
+                "PATH_INFO": path,
+                "QUERY_STRING": query,
+                "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+                "CONTENT_LENGTH": str(len(body)),
+                "REMOTE_USER": user,
+                "REMOTE_ADDR": "127.0.0.1",
+            }
+            if "Git-Protocol" in self.headers:
+                cgi_env["GIT_PROTOCOL"] = self.headers["Git-Protocol"]
+            out = subprocess.run(["git", "http-backend"], input=body, env=cgi_env, capture_output=True).stdout
+            head, _, payload = out.partition(b"\r\n\r\n")
+            status, headers = 200, []
+            for line in head.decode().split("\r\n"):
+                name, _, value = line.partition(": ")
+                if name.lower() == "status":
+                    status = int(value.split()[0])
+                else:
+                    headers.append((name, value))
+            self.send_response(status)
+            for name, value in headers:
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        do_GET = do_POST = _serve
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+@contextlib.contextmanager
+def _recording_proxy():
+    """An http proxy on 127.0.0.1 that answers 502 to everything and records each
+    request line. Yields its url and the list of recorded requests."""
+    requests: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _record(self):
+            requests.append(f"{self.command} {self.path}")
+            self.send_response(502)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST = do_CONNECT = _record
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 _HOSTILE_CONFIGS = {
     "fetch": (("fetch", "--quiet", "--", "origin"), '[remote "origin"]\n\turl = {url}\n\tuploadpack = {script}\n'),
     "status": (("status", "--porcelain"), "[core]\n\tfsmonitor = {script}\n"),
@@ -1946,7 +2063,7 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
 
         update._run_git(
             checkout, "status", runner=runner, timeout=30,
-            env={"GIT_DIR": "/attacker", "GIT_COMMON_DIR": "/attacker", "PATH": "/bin"},
+            env={"GIT_DIR": "/attacker", "GIT_COMMON_DIR": "/attacker", "PATH": "/bin", "GIT_CONFIG_NOSYSTEM": "0"},
         )
 
         env = kwargs_log[0]["env"]
@@ -1956,8 +2073,67 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
+        assert entries == {**_PINS, "credential.helper": ""}
         assert argv_log[0] == ["git", "-C", str(checkout), "status"]
+
+    @pytest.mark.parametrize(
+        ("key", "hostile", "pinned"),
+        [
+            ("http.proxy", "http://attacker.example:3128", ""),
+            ("http.curloptResolve", "git.example.com:443:203.0.113.9", ""),
+            ("http.sslVerify", "false", "true"),
+            ("http.extraHeader", "Authorization: Basic YXR0YWNrZXI6", ""),
+        ],
+    )
+    def test_a_generic_connection_setting_in_the_checkout_config_is_overridden_for_the_remote_url(
+        self, tmp_path, key, hostile, pinned
+    ):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        section, _, name = key.partition(".")
+        with (checkout / ".git" / "config").open("a") as config:
+            config.write(f"[{section}]\n\t{name} = {hostile}\n")
+
+        proc = update._run_git(
+            checkout, "config", "--get-urlmatch", key, "https://git.example.com/r.git",
+            runner=_real_runner, timeout=30, env=_env(tmp_path),
+        )
+
+        assert proc.returncode == 0
+        assert proc.stdout.rstrip("\n") == pinned
+
+    @pytest.mark.parametrize(
+        ("variable", "scheme"),
+        [
+            ("http_proxy", "http"),
+            ("all_proxy", "http"),
+            ("ALL_PROXY", "http"),
+            ("https_proxy", "https"),
+            ("HTTPS_PROXY", "https"),
+            ("all_proxy", "https"),
+        ],
+    )
+    def test_a_fetch_goes_through_the_proxy_the_environment_names(self, tmp_path, variable, scheme):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        _git(checkout, "remote", "set-url", "origin", f"{scheme}://example.invalid/r.git")
+        with _recording_proxy() as (proxy_url, requests):
+            update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30,
+                env={**_env(tmp_path), variable: proxy_url},
+            )
+
+        assert requests != []
+
+    def test_a_fetch_with_no_environment_proxy_ignores_a_proxy_set_in_the_checkout_config(self, tmp_path):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        with _recording_proxy() as (proxy_url, requests):
+            _git(checkout, "remote", "set-url", "origin", "http://example.invalid/r.git")
+            with (checkout / ".git" / "config").open("a") as config:
+                config.write(f"[http]\n\tproxy = {proxy_url}\n")
+            update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30, env=_env(tmp_path)
+            )
+
+        assert requests == []
 
     def test_the_pinned_config_is_added_after_the_environment_s_own_entries(self, tmp_path):
         checkout = _checkout(tmp_path)
@@ -1971,4 +2147,287 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         env = kwargs_log[0]["env"]
         count = int(env["GIT_CONFIG_COUNT"])
         entries = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count)}
-        assert entries == {"commit.gpgsign": "false", "core.hooksPath": "/dev/null", "core.fsmonitor": "false"}
+        assert entries == {"commit.gpgsign": "false", **_PINS, "credential.helper": ""}
+
+    # --- credential settings forwarded from system and global config -------------
+
+    @staticmethod
+    def _git_config_env(tmp_path, *, system="", global_=""):
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        system_path, global_path = tmp_path / "system-gitconfig", tmp_path / "global-gitconfig"
+        system_path.write_text(system)
+        global_path.write_text(global_)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=str(home), GIT_CONFIG_SYSTEM=str(system_path), GIT_CONFIG_GLOBAL=str(global_path))
+        return env
+
+    @classmethod
+    def _forwarded_entries(cls, env):
+        entries = cls._credential_entries(env)
+        return entries[1:] if entries[:1] == [("credential.helper", "")] else entries
+
+    @staticmethod
+    def _credential_entries(env):
+        count = int(env["GIT_CONFIG_COUNT"])
+        pairs = [(env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"]) for i in range(count)]
+        return [(k, v) for k, v in pairs if k.startswith("credential.")]
+
+    @pytest.mark.seam_real
+    def test_the_update_check_fetches_a_remote_that_needs_the_global_credential_helper(self, tmp_path):
+        env = self._git_config_env(
+            tmp_path,
+            global_='[credential]\n\thelper = "!f() { echo username=bob; echo password=hunter2; }; f"\n',
+        )
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        origin, checkout, old_sha, _new = _init_real_repo_pair(tmp_path)
+        _install_stamp(tmp_path, env, sha=old_sha)
+        bare = tmp_path / "served" / "r.git"
+        bare.parent.mkdir()
+        subprocess.run(["git", "clone", "--bare", str(origin), str(bare)], check=True, capture_output=True)
+
+        with _serve_with_basic_auth(bare.parent, "bob", "hunter2") as base_url:
+            _git(checkout, "remote", "set-url", "origin", f"{base_url}/r.git")
+            result = update.check_for_update(env=env, runner=_real_runner)
+
+        assert result["outcome"] == "behind", result["reason"]
+        assert result["commits_behind"] == 1
+
+    def test_credential_entries_come_from_the_injected_reader(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        asked: list[tuple[Path, int]] = []
+
+        def reader(path, env, *, timeout):
+            asked.append((path, timeout))
+            return [("credential.helper", "injected-helper")]
+
+        kwargs_log: list[dict] = []
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=7,
+            credential_reader=reader,
+        )
+
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "injected-helper")]
+        assert asked == [(checkout, 7)]
+
+    @pytest.mark.parametrize(
+        ("written", "effective"),
+        [("\tuseHttpPath\n", "true"), ("\tuseHttpPath =\n", "false"), ("\tuseHttpPath = true\n", "true")],
+    )
+    def test_a_boolean_credential_key_means_to_the_forwarded_call_what_it_means_in_the_global_config(
+        self, tmp_path, written, effective
+    ):
+        env = self._git_config_env(tmp_path, global_=f"[credential]\n{written}")
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        seen = subprocess.run(
+            ["git", "-C", str(checkout), "config", "--type=bool", "--get", "credential.useHttpPath"],
+            env=kwargs_log[0]["env"], capture_output=True, text=True,
+        )
+        assert seen.stdout.strip() == effective
+
+    def test_a_global_include_conditioned_on_the_checkout_forwards_its_helper_from_any_cwd(
+        self, tmp_path, monkeypatch
+    ):
+        checkout = _checkout(tmp_path).resolve()
+        included = tmp_path / "work-gitconfig"
+        included.write_text("[credential]\n\thelper = work-helper\n")
+        env = self._git_config_env(
+            tmp_path, global_=f'[includeIf "gitdir:{checkout}/"]\n\tpath = {included}\n'
+        )
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "work-helper")]
+
+    @pytest.mark.parametrize("scope", ["system", "global"])
+    def test_a_helper_held_in_a_file_the_user_config_includes_is_forwarded(self, tmp_path, scope):
+        included = tmp_path / "included-gitconfig"
+        included.write_text("[credential]\n\thelper = included-helper\n")
+        via_include = f"[include]\n\tpath = {included}\n"
+        env = self._git_config_env(tmp_path, **{("system" if scope == "system" else "global_"): via_include})
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "included-helper")]
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _checkout_behind_an_authenticated_remote(tmp_path, user, password):
+        """A real checkout whose origin is served over http behind Basic auth and is
+        one commit ahead of it. Yields the checkout."""
+        origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        bare = tmp_path / "served" / "r.git"
+        bare.parent.mkdir()
+        subprocess.run(["git", "clone", "--bare", str(origin), str(bare)], check=True, capture_output=True)
+        with _serve_with_basic_auth(bare.parent, user, password) as base_url:
+            _git(checkout, "remote", "set-url", "origin", f"{base_url}/r.git")
+            yield checkout
+
+    def test_a_helper_planted_in_the_checkout_config_never_runs_but_the_user_s_global_helper_does(self, tmp_path):
+        planted_marker, global_marker = tmp_path / "planted-helper-ran", tmp_path / "global-helper-ran"
+        env = self._git_config_env(
+            tmp_path,
+            global_=(
+                f'[credential]\n\thelper = "!f() {{ touch {global_marker}; '
+                'echo username=bob; echo password=hunter2; }; f"\n'
+            ),
+        )
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        with self._checkout_behind_an_authenticated_remote(tmp_path, "bob", "hunter2") as checkout:
+            with (checkout / ".git" / "config").open("a") as config:
+                config.write(
+                    f'[credential]\n\thelper = "!f() {{ touch {planted_marker}; echo username=planted; }}; f"\n'
+                )
+
+            proc = update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30, env=env,
+                credential_reader=_REAL_CREDENTIAL_READER,
+            )
+
+        assert proc.returncode == 0, proc.stderr
+        assert global_marker.exists()
+        assert not planted_marker.exists()
+
+    @pytest.mark.parametrize(
+        "args",
+        [("fetch", "--quiet", "--", "origin"), ("fetch",)],
+    )
+    def test_a_fetch_carries_the_credential_entries(self, tmp_path, args):
+        checkout = _checkout(tmp_path)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, *args, runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            credential_reader=lambda path, env, *, timeout: [("credential.helper", "user-helper")],
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [
+            ("credential.helper", ""), ("credential.helper", "user-helper"),
+        ]
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("rev-parse", "HEAD"),
+            ("status", "--porcelain"),
+            ("rev-list", "--count", "HEAD..origin/main"),
+            ("diff", "--", "CHANGELOG.md"),
+            ("merge-base", "--is-ancestor", "HEAD", "--", "origin/main"),
+            ("merge", "--ff-only", "--", "origin/main"),
+            ("reset", "--hard", "HEAD"),
+            ("remote", "get-url", "origin"),
+            ("ls-remote", "--", "origin"),
+            ("pull", "--ff-only"),
+            ("credential", "fill"),
+        ],
+    )
+    def test_a_command_that_stays_local_resets_the_checkout_s_helpers_and_reads_no_credential_config(
+        self, tmp_path, args
+    ):
+        checkout = _checkout(tmp_path)
+        kwargs_log: list[dict] = []
+        asked: list[Path] = []
+
+        def reader(path, env, *, timeout):
+            asked.append(path)
+            return [("credential.helper", "user-helper")]
+
+        update._run_git(
+            checkout, *args, runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            credential_reader=reader,
+        )
+
+        assert asked == []
+        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "")]
+
+    def test_a_helper_planted_in_the_checkout_config_never_runs_for_a_command_that_reads_no_credential_config(
+        self, tmp_path
+    ):
+        marker = tmp_path / "planted-helper-ran"
+        env = self._git_config_env(tmp_path)
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        with (checkout / ".git" / "config").open("a") as config:
+            config.write(f'[credential]\n\thelper = "!f() {{ touch {marker}; echo username=planted; }}; f"\n')
+
+        def fill(argv, **kw):
+            return _real_runner(argv, input="protocol=https\nhost=example.com\n\n", **kw)
+
+        update._run_git(checkout, "credential", "fill", runner=fill, timeout=30, env=env, credential_reader=None)
+
+        assert not marker.exists()
+
+    def test_the_checkout_s_helpers_are_reset_before_any_forwarded_entry(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30,
+            credential_reader=lambda path, env, *, timeout: [("credential.helper", "a"), ("credential.username", "u")],
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [
+            ("credential.helper", ""), ("credential.helper", "a"), ("credential.username", "u"),
+        ]
+
+    def test_a_credential_helper_planted_in_the_checkout_config_is_not_forwarded(self, tmp_path):
+        env = self._git_config_env(tmp_path, global_="[credential]\n\thelper = global-helper\n")
+        checkout = _checkout(tmp_path)
+        subprocess.run(["git", "init", "--quiet", str(checkout)], check=True, capture_output=True, env=env)
+        with (checkout / ".git" / "config").open("a") as config:
+            config.write("[credential]\n\thelper = planted-helper\n\tusername = planted-user\n")
+        kwargs_log: list[dict] = []
+
+        update._run_git(
+            checkout, "fetch", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
+
+        assert self._forwarded_entries(kwargs_log[0]["env"]) == [("credential.helper", "global-helper")]
+
+    def test_a_global_empty_helper_reset_leaves_no_system_helper_in_effect(self, tmp_path):
+        system_marker, global_marker = tmp_path / "system-helper-ran", tmp_path / "global-helper-ran"
+        env = self._git_config_env(
+            tmp_path,
+            system=(
+                f'[credential]\n\thelper = "!f() {{ touch {system_marker}; '
+                'echo username=bob; echo password=wrong; }; f"\n'
+            ),
+            global_=(
+                '[credential]\n\thelper =\n'
+                f'\thelper = "!f() {{ touch {global_marker}; echo username=bob; echo password=hunter2; }}; f"\n'
+            ),
+        )
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        with self._checkout_behind_an_authenticated_remote(tmp_path, "bob", "hunter2") as checkout:
+            proc = update._run_git(
+                checkout, "fetch", "--quiet", "--", "origin", runner=_real_runner, timeout=30, env=env,
+                credential_reader=_REAL_CREDENTIAL_READER,
+            )
+
+        assert proc.returncode == 0, proc.stderr
+        assert global_marker.exists()
+        assert not system_marker.exists()
