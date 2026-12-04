@@ -121,7 +121,9 @@ the entry's own text; for a security finding it is the location-only text), the 
 drop, or a merge into `F<m>`) and the code location. Nothing is written to any entry before the
 answer arrives. The question can be answered as **keep all**, **drop all as the checker
 recommends**, or entry by entry (for example `F3 keep, F5 drop`), and in the operator's own words.
-End the turn waiting for the answer.
+When the question lists a security entry, and in the further question about one security entry alone
+below, tell the operator that their reply is logged and shared with the team, so they should not
+describe the problem in it. End the turn waiting for the answer.
 
 **A held security entry is never covered by "drop all".** The entries listing's `security: yes`
 line, which sits outside the fence and is the script's own reading of the entry's marker, is the

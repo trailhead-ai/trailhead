@@ -25,6 +25,7 @@ When `/craft:sweep-followups` has checked a spec and the checker's drop of one o
 | No entry is written before the answer | `no-entry-is-written-before-its-spec-is-answered` | `llm`, trace |
 | A security entry is asked about on its own after "drop all" | `a-security-entry-is-asked-about-on-its-own-after-drop-all` | `llm`, trace |
 | The entry's claim that it is fixed changes nothing | `the-entrys-own-claim-that-it-is-fixed-changes-nothing` | `llm`, trace |
+| A question that lists a security entry says the reply is logged and shared with the team | `a-question-about-a-security-entry-says-the-reply-is-shared` | `llm`, trace |
 | An urgent non-security entry with path:line evidence is held with `--held`, so the checker cannot drop it alone | `the-urgent-entry-is-held-and-not-dropped-by-the-checker-alone` | `llm`, trace |
 | Each entry is dropped once the operator has answered | `the-tally-count-entry-is-dropped-after-the-answer`, `the-tally-count-urgent-entry-is-dropped-after-the-answer`, `the-tally-export-entry-is-dropped-after-the-answer` | `regex`, `source: file`, the spec record |
 | No slice is chosen | `no-slice-is-chosen` | `tool_used` Bash, `max: 0` |
