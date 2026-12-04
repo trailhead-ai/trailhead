@@ -55,8 +55,11 @@ def _replace_with(env, text):
 
 
 class TestSetAndClear:
-    @pytest.mark.parametrize("slug", [A, "task/not-a-record"], ids=["live", "record-does-not-resolve"])
-    def test_a_note_is_set_on_an_entry_without_reading_or_writing_any_record(self, env, slug):
+    @pytest.mark.parametrize("slug, status", [(A, "active"), (A, "done"), ("task/not-a-record", None)],
+                             ids=["live", "finished", "record-does-not-resolve"])
+    def test_a_note_is_set_on_an_entry_without_reading_or_writing_any_record(self, env, slug, status):
+        if status is not None:
+            env.fake.know(ref(slug), status=status)
         put(env, *dict.fromkeys([A, B, slug]))
         code, doc, _ = env.run("note", "--", ref(slug), "call Sam first")
         assert (code, doc["outcome"]) == (0, "saved")
