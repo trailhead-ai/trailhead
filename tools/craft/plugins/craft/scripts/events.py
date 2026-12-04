@@ -27,20 +27,54 @@ reason-code) so a caller can fail closed. Reason codes: `unknown-version`,
 `malformed-line` (an unparseable line elsewhere), `invalid-event` (parses but
 breaks the format). Events are ordered by seq, then attempt, then time.
 
-CLI: `events.py read --vault ROOT [--run R] [--json]`. Events go to stdout;
-each skip goes to stderr as `skipped: <file>:<line> <reason-code>`.
+Writer contract: `append_event` appends one event to
+`<vault>/events/<host>/<YYYY-MM>.jsonl`, where the vault is lore's default
+(`scope == "default"`) vault resolved through an injectable runner, host is the
+camp-declared host name else the reduced short hostname, and the month is the
+event's own UTC month. It fills in `id`, `time`, `source` and `sinceprevms`
+(milliseconds since the run's latest event on any host, reading only months from
+the run's opening month on). Under an exclusive `flock` on the file itself it
+writes a newline if the last byte is not one, then the event as one `O_APPEND`
+write, then fsyncs; it never truncates or rewrites and creates no lock or
+temporary file under `events/`. The serialised line goes through
+`criterion_gate.scrub_credential_shaped` first and is refused if that changes
+anything. Every refusal raises `EventRefused` carrying a reason code and leaves
+no partial line. Codes: `invalid-event`, `credential-shaped`, `bad-host`,
+`bad-runid`, `host-identity-malformed`, `lore-unavailable`, `lore-failed`,
+`lore-bad-output`, `no-default-vault`, `vault-shared`, `vault-missing`,
+`read-failed`, `unwritable`, `write-failed`. The refusal names a field, never
+its value.
+
+Host identity: `declared_host_name(env)` is the `self_name` in camp's
+`hosts.toml` (`CAMP_CONFIG_DIR` if set, else `$XDG_CONFIG_HOME/camp`, else
+`$HOME/.config/camp`), or None when undeclared; `host_name` falls back to the
+short hostname. A caller comparing against a manifest owner must use
+`declared_host_name`, since camp writes no owner when nothing is declared.
+
+CLI: `events.py read [--vault ROOT] [--run R] [--json]` (vault defaults to the
+personal vault) and `events.py append --kind K --runid ... [--vault ROOT]
+[--host H]`. Events go to stdout; each skip goes to stderr as
+`skipped: <file>:<line> <reason-code>`; a refusal prints `refused: <reason>` to
+stderr and exits 2.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
+import os
 import re
+import socket
+import subprocess
 import sys
+import tomllib
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+import criterion_gate
 
 HASH_LEN = 16
 TYPE_PREFIX = "dev.trailhead.craft.run."
@@ -241,12 +275,23 @@ def _time_key(value: str) -> datetime:
     return datetime.fromisoformat(value[:-1] + "+00:00")
 
 
-def read_events(vault_root, run: str | None = None):
-    """Every valid event under `<vault_root>/events/<host>/*.jsonl`, plus the skips."""
+MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def read_events(vault_root, run: str | None = None, since_month: str | None = None):
+    """Every valid event under `<vault_root>/events/<host>/*.jsonl`, plus the skips.
+
+    `since_month` (`YYYY-MM`) restricts the read to month files from that month
+    on; earlier files are never opened.
+    """
     root = Path(vault_root)
     found = []
     skips = []
     for path in sorted((root / "events").glob("*/*.jsonl")):
+        if since_month is not None and not (
+            MONTH_RE.fullmatch(path.stem) and path.stem >= since_month
+        ):
+            continue
         rel = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
         lines = text.split("\n")
@@ -277,15 +322,246 @@ def read_events(vault_root, run: str | None = None):
     return found, skips
 
 
-def main(argv=None) -> int:
+class EventRefused(Exception):
+    """A write or read was refused; `code` is the reason code, `field` the
+    offending field when one is to blame (never its value)."""
+
+    def __init__(self, code: str, field: str | None = None):
+        self.code = code
+        self.field = field
+        self.reason = f"{code}:{field}" if field else code
+        super().__init__(self.reason)
+
+
+_HOST_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+_RUNID_RE = re.compile(r"^(\d{4})(\d{2})\d{2}T\d{6}Z-[0-9a-f]{6}$")
+LORE_TIMEOUT_SECONDS = 60
+
+
+def lore_runner(argv, stdin=None):
+    return subprocess.run(
+        ["lore", *argv],
+        capture_output=True,
+        text=True,
+        timeout=LORE_TIMEOUT_SECONDS,
+        shell=False,
+        stdin=subprocess.DEVNULL if stdin is None else None,
+        input=stdin,
+    )
+
+
+def resolve_vault(runner=None) -> Path:
+    """The personal vault's root: lore's `scope == "default"` vault, unless shared."""
+    runner = runner or lore_runner
+    try:
+        done = runner(["vault", "ls", "--json"])
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        raise EventRefused("lore-unavailable") from None
+    if done.returncode != 0:
+        raise EventRefused("lore-failed")
+    try:
+        entries = json.loads(done.stdout)
+        default = next((v for v in entries if v.get("scope") == "default"), None)
+    except (ValueError, AttributeError, TypeError):
+        raise EventRefused("lore-bad-output") from None
+    if default is None:
+        raise EventRefused("no-default-vault")
+    if default.get("shared"):
+        raise EventRefused("vault-shared")
+    path = default.get("path")
+    if not isinstance(path, str) or not Path(path).is_dir():
+        raise EventRefused("vault-missing")
+    return Path(path)
+
+
+def _camp_config_dir(env) -> Path:
+    for var in ("CAMP_CONFIG_DIR", "XDG_CONFIG_HOME"):
+        value = env.get(var, "")
+        if not value:
+            continue
+        if not Path(value).is_absolute():
+            raise EventRefused("host-identity-malformed", var)
+        return Path(value) if var == "CAMP_CONFIG_DIR" else Path(value) / "camp"
+    home = env.get("HOME")
+    if not home:
+        raise EventRefused("host-identity-malformed", "HOME")
+    return Path(home) / ".config" / "camp"
+
+
+def declared_host_name(env=None) -> str | None:
+    """This machine's camp host identity (`self_name`), or None when undeclared.
+
+    Raises EventRefused `host-identity-malformed` when camp's config cannot be
+    read or the name is not a valid host name.
+    """
+    env = os.environ if env is None else env
+    path = _camp_config_dir(env) / "hosts.toml"
+    try:
+        if not path.is_file():
+            return None
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        raise EventRefused("host-identity-malformed", "hosts.toml") from None
+    if "self_name" not in raw:
+        return None
+    name = raw["self_name"]
+    if not isinstance(name, str) or not _HOST_RE.fullmatch(name):
+        raise EventRefused("host-identity-malformed", "self_name")
+    return name
+
+
+def host_name(env=None, hostname=None) -> str:
+    """The declared camp host, else the short hostname lowercased and reduced to `[a-z0-9-]`."""
+    declared = declared_host_name(env)
+    if declared is not None:
+        return declared
+    raw = (hostname or socket.gethostname)()
+    reduced = re.sub(r"[^a-z0-9-]", "", raw.lower().split(".")[0]).lstrip("-")
+    if not reduced:
+        raise EventRefused("bad-host")
+    return reduced
+
+
+def _utc_ms(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _credential_field(event: dict) -> str:
+    for name, value in event.items():
+        if name == "data":
+            for sub, subvalue in value.items():
+                probe = json.dumps({sub: subvalue})
+                if criterion_gate.scrub_credential_shaped(probe) != probe:
+                    return sub
+            continue
+        probe = json.dumps({name: value})
+        if criterion_gate.scrub_credential_shaped(probe) != probe:
+            return name
+    return "event"
+
+
+def _write_locked(path: Path, line: bytes) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+    except OSError:
+        raise EventRefused("unwritable") from None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            os.write(fd, b"\n")
+        view = memoryview(line)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    except OSError:
+        raise EventRefused("write-failed") from None
+    finally:
+        os.close(fd)
+
+
+def append_event(
+    kind: str,
+    data: dict,
+    *,
+    runid: str,
+    workspace: str,
+    session: str,
+    ritual: str,
+    step: str,
+    seq: int,
+    branch: str,
+    attempt: int,
+    spec: str,
+    task: str | None = None,
+    runner=None,
+    host: str | None = None,
+    now=None,
+    vault_root=None,
+    env=None,
+) -> dict:
+    """Append one scrubbed event to this machine's month file; return the event.
+
+    `runner`, `host`, `now` (a callable returning an aware datetime) and
+    `vault_root` are injectable. Raises EventRefused on any refusal; nothing
+    partial is left behind.
+    """
+    match = _RUNID_RE.fullmatch(runid) if isinstance(runid, str) else None
+    if match is None:
+        raise EventRefused("bad-runid")
+    opened_month = f"{match.group(1)}-{match.group(2)}"
+    if host is None:
+        host = host_name(env)
+    elif not isinstance(host, str) or not _HOST_RE.fullmatch(host):
+        raise EventRefused("bad-host")
+    root = Path(vault_root) if vault_root is not None else resolve_vault(runner)
+    moment = (now or (lambda: datetime.now(timezone.utc)))()
+    stamp = _utc_ms(moment)
+    try:
+        prior, _skips = read_events(root, run=runid, since_month=opened_month)
+    except OSError:
+        raise EventRefused("read-failed") from None
+    sinceprevms = None
+    if prior:
+        latest = max(_time_key(e["time"]) for e in prior)
+        delta = _time_key(stamp) - latest
+        sinceprevms = max(0, int(delta.total_seconds() * 1000 + 0.5))
+    try:
+        event = build_event(
+            kind, data, host=host, runid=runid, workspace=workspace, session=session,
+            ritual=ritual, step=step, seq=seq, branch=branch, attempt=attempt, spec=spec,
+            task=task, sinceprevms=sinceprevms, time=stamp,
+        )
+    except EventError as err:
+        raise EventRefused("invalid-event", err.reason) from None
+    line = serialize(event)
+    if criterion_gate.scrub_credential_shaped(line) != line:
+        raise EventRefused("credential-shaped", _credential_field(event))
+    _write_locked(root / "events" / host / f"{stamp[:7]}.jsonl", (line + "\n").encode("utf-8"))
+    return event
+
+
+def main(argv=None, runner=None) -> int:
     parser = argparse.ArgumentParser(prog="events.py")
     sub = parser.add_subparsers(dest="command", required=True)
     read = sub.add_parser("read")
-    read.add_argument("--vault", required=True, help="vault root holding events/")
+    read.add_argument("--vault", help="vault root holding events/ (default: the personal vault)")
     read.add_argument("--run")
     read.add_argument("--json", action="store_true")
+    app = sub.add_parser("append")
+    app.add_argument("--kind", required=True)
+    app.add_argument("--data", default="{}", help="JSON object of the kind's data fields")
+    app.add_argument("--vault", help="vault root override (default: the personal vault)")
+    app.add_argument("--host", help="host name override")
+    for name in ("runid", "workspace", "session", "ritual", "step", "branch", "spec"):
+        app.add_argument(f"--{name}", required=True)
+    for name in ("seq", "attempt"):
+        app.add_argument(f"--{name}", required=True, type=int)
+    app.add_argument("--task")
     args = parser.parse_args(argv)
-    found, skips = read_events(args.vault, run=args.run)
+    try:
+        if args.command == "append":
+            try:
+                data = json.loads(args.data)
+            except ValueError:
+                raise EventRefused("invalid-event", "data") from None
+            event = append_event(
+                args.kind, data, runid=args.runid, workspace=args.workspace,
+                session=args.session, ritual=args.ritual, step=args.step, seq=args.seq,
+                branch=args.branch, attempt=args.attempt, spec=args.spec, task=args.task,
+                runner=runner, host=args.host, vault_root=args.vault,
+            )
+            print(json.dumps(event))
+            return 0
+        vault = args.vault if args.vault else resolve_vault(runner)
+        try:
+            found, skips = read_events(vault, run=args.run)
+        except OSError:
+            raise EventRefused("read-failed") from None
+    except EventRefused as err:
+        print(f"refused: {err.reason}", file=sys.stderr)
+        return 2
     for rel, number, code in skips:
         print(f"skipped: {rel}:{number} {code}", file=sys.stderr)
     if args.json:

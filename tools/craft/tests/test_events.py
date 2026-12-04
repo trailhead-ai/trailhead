@@ -7,7 +7,9 @@ could not, so a caller can fail closed.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -303,3 +305,495 @@ def test_cli_run_filter_limits_the_printed_events(tmp_path):
 
     assert [e["runid"] for e in json.loads(done.stdout)] == ["run-b"]
     assert done.stderr == ""
+
+
+# --- writer -----------------------------------------------------------------
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from _lore_runner import lore_runner  # noqa: E402,F401  (the fixture)
+
+RUN = "20261104T120000Z-a1b2c3"
+T0 = datetime(2026, 11, 4, 12, 0, 0, tzinfo=timezone.utc)
+VAULT_LS = ["vault", "ls", "--json"]
+
+
+def _fields(**over):
+    fields = dict(
+        runid=RUN,
+        workspace="trailhead/engine",
+        session="3f2b8c1e-5a47-4d0e-9b6a-2c1d7e8f9a0b",
+        ritual="slice",
+        step="build",
+        seq=1,
+        branch="main",
+        attempt=1,
+        spec="the-spec",
+    )
+    fields.update(over)
+    return fields
+
+
+def _clock(at):
+    return lambda: at
+
+
+def _append(runner, kind="step-entered", data=None, *, host="hosta", at=T0, **over):
+    return events.append_event(
+        kind,
+        {} if data is None else data,
+        runner=runner,
+        host=host,
+        now=_clock(at),
+        **_fields(**over),
+    )
+
+
+def _vault(runner):
+    return runner.vault_path("default")
+
+
+def _lines(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_an_appended_event_lands_in_the_hosts_month_file_with_every_field(lore_runner):
+    event = _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    path = _vault(lore_runner) / "events" / "hosta" / "2026-11.jsonl"
+    (written,) = _lines(path)
+    assert written == event
+    events.validate_event(written)
+    assert written["source"] == "craft/hosta"
+    assert written["time"] == "2026-11-04T12:00:00.000Z"
+    assert written["sinceprevms"] is None
+    assert {"runid", "workspace", "session", "ritual", "step", "seq", "branch", "attempt", "spec"} <= written.keys()
+    assert "task" not in written
+
+
+def test_a_second_event_carries_the_clock_difference_since_the_runs_latest_event(lore_runner):
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+    second = _append(lore_runner, seq=2, at=T0 + timedelta(seconds=2, milliseconds=500))
+
+    assert second["sinceprevms"] == 2500
+    first, again = _lines(_vault(lore_runner) / "events" / "hosta" / "2026-11.jsonl")
+    assert first["sinceprevms"] is None and again["sinceprevms"] == 2500
+
+
+def test_since_previous_counts_from_the_latest_event_of_any_host_and_ignores_other_runs(lore_runner):
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"}, host="hosta")
+    _append(lore_runner, seq=2, host="hostb", at=T0 + timedelta(seconds=10))
+    _append(lore_runner, runid="20261104T110000Z-ffffff", host="hostb", at=T0 + timedelta(seconds=11))
+
+    third = _append(lore_runner, seq=3, host="hosta", at=T0 + timedelta(seconds=14))
+
+    assert third["sinceprevms"] == 4000
+
+
+def test_a_clock_behind_the_latest_event_reports_zero_milliseconds(lore_runner):
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"}, at=T0 + timedelta(seconds=5))
+
+    assert _append(lore_runner, seq=2, at=T0)["sinceprevms"] == 0
+
+
+def test_an_event_in_a_new_month_goes_to_a_new_file_and_still_counts_from_the_run_start(lore_runner):
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"}, at=datetime(2026, 11, 30, 23, 59, 59, tzinfo=timezone.utc))
+
+    second = _append(lore_runner, seq=2, at=datetime(2026, 12, 1, 0, 0, 1, tzinfo=timezone.utc))
+
+    hostdir = _vault(lore_runner) / "events" / "hosta"
+    assert sorted(p.name for p in hostdir.iterdir()) == ["2026-11.jsonl", "2026-12.jsonl"]
+    assert [e["seq"] for e in _lines(hostdir / "2026-12.jsonl")] == [2]
+    assert second["sinceprevms"] == 2000
+
+
+def test_two_hosts_write_two_files_and_neither_writes_the_others(lore_runner):
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"}, host="hosta")
+    _append(lore_runner, seq=2, host="hostb", at=T0 + timedelta(seconds=1))
+    _append(lore_runner, seq=3, host="hosta", at=T0 + timedelta(seconds=2))
+
+    root = _vault(lore_runner) / "events"
+    assert [e["seq"] for e in _lines(root / "hosta" / "2026-11.jsonl")] == [1, 3]
+    assert [e["seq"] for e in _lines(root / "hostb" / "2026-11.jsonl")] == [2]
+    assert {e["source"] for e in _lines(root / "hostb" / "2026-11.jsonl")} == {"craft/hostb"}
+
+
+def test_appends_only_add_bytes_and_a_torn_tail_gets_one_repair_newline(lore_runner):
+    path = _vault(lore_runner) / "events" / "hosta" / "2026-11.jsonl"
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+    before = path.read_bytes()
+    _append(lore_runner, seq=2, at=T0 + timedelta(seconds=1))
+    after = path.read_bytes()
+    assert after.startswith(before)
+    clean_added = after[len(before):]
+    assert clean_added.endswith(b"\n") and clean_added.count(b"\n") == 1
+
+    with path.open("ab") as handle:
+        handle.write(b'{"torn":')
+    torn = path.read_bytes()
+    _append(lore_runner, seq=3, at=T0 + timedelta(seconds=2))
+    repaired = path.read_bytes()
+
+    assert repaired.startswith(torn)
+    added = repaired[len(torn):]
+    assert added.startswith(b'\n{"') and added.endswith(b"\n") and added.count(b"\n") == 2
+    assert [e["seq"] for e in events.read_events(_vault(lore_runner))[0]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "kind,data,over,field",
+    [
+        ("step-entered", {}, {"task": "a" * 40 + "0123456789"}, "task"),
+        ("step-entered", {}, {"task": "ghp_" + "A1b2C3d4" * 4 + "wxyz"}, "task"),
+        ("attempt-verdict", {"verdict": "failed", "reason": "0123456789abcdef" * 3}, {}, "reason"),
+    ],
+)
+def test_a_credential_shaped_value_is_refused_naming_the_field_and_the_file_is_unchanged(
+    lore_runner, kind, data, over, field
+):
+    path = _vault(lore_runner) / "events" / "hosta" / "2026-11.jsonl"
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+    before = path.read_bytes()
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, kind, data, seq=2, at=T0 + timedelta(seconds=1), **over)
+
+    assert err.value.code == "credential-shaped"
+    assert err.value.reason == f"credential-shaped:{field}"
+    secret = (over.get("task") or data["reason"])
+    assert secret not in str(err.value)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_an_unwritable_host_directory_is_refused_and_nothing_is_created(lore_runner):
+    hostdir = _vault(lore_runner) / "events" / "hosta"
+    hostdir.mkdir(parents=True)
+    hostdir.chmod(0o500)
+    try:
+        with pytest.raises(events.EventRefused) as err:
+            _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+        assert err.value.code == "unwritable"
+        assert list(hostdir.iterdir()) == []
+    finally:
+        hostdir.chmod(0o700)
+
+
+def test_a_shared_default_vault_is_refused_and_nothing_is_written(lore_runner, tmp_path):
+    vault = _vault(lore_runner)
+    lore_runner.inject(
+        VAULT_LS,
+        returncode=0,
+        stdout=json.dumps([{"name": "default", "scope": "default", "shared": True, "path": str(vault), "records": 0}]),
+    )
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == "vault-shared"
+    assert not (vault / "events").exists()
+
+
+def test_months_before_the_runs_opening_month_are_never_read(lore_runner):
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+    earlier = _vault(lore_runner) / "events" / "hosta" / "2026-10.jsonl"
+    earlier.mkdir()
+
+    second = _append(lore_runner, seq=2, at=T0 + timedelta(seconds=1))
+
+    assert second["sinceprevms"] == 1000
+
+
+def test_an_unreadable_month_from_the_opening_month_on_is_refused(lore_runner):
+    (_vault(lore_runner) / "events" / "hosta" / "2026-11.jsonl").mkdir(parents=True)
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, seq=2)
+
+    assert err.value.code == "read-failed"
+
+
+@pytest.mark.parametrize(
+    "injection,code",
+    [
+        ({"returncode": 1, "stderr": "boom"}, "lore-failed"),
+        ({"raises": FileNotFoundError("lore")}, "lore-unavailable"),
+        ({"raises": subprocess.TimeoutExpired("lore", 1)}, "lore-unavailable"),
+        ({"returncode": 0, "stdout": "not json"}, "lore-bad-output"),
+        ({"returncode": 0, "stdout": "[]"}, "no-default-vault"),
+    ],
+)
+def test_a_lore_failure_is_refused_with_its_own_reason_code(lore_runner, injection, code):
+    lore_runner.inject(VAULT_LS, **injection)
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == code
+    assert not (_vault(lore_runner) / "events").exists()
+
+
+def test_a_vault_path_that_is_not_a_directory_is_refused(lore_runner, tmp_path):
+    lore_runner.inject(
+        VAULT_LS,
+        returncode=0,
+        stdout=json.dumps([{"name": "default", "scope": "default", "shared": False, "path": str(tmp_path / "gone")}]),
+    )
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == "vault-missing"
+
+
+def test_an_injected_vault_root_skips_lore_entirely(tmp_path):
+    def no_lore(argv, stdin=None):
+        raise AssertionError("lore was called")
+
+    events.append_event(
+        "step-entered", {}, runner=no_lore, vault_root=tmp_path, host="hosta", now=_clock(T0), **_fields()
+    )
+
+    assert (tmp_path / "events" / "hosta" / "2026-11.jsonl").is_file()
+
+
+@pytest.mark.parametrize("bad", ["Host", "-h", "a/b", "", "a b"])
+def test_an_injected_host_that_is_not_a_valid_name_is_refused(tmp_path, bad):
+    with pytest.raises(events.EventRefused) as err:
+        events.append_event("step-entered", {}, vault_root=tmp_path, host=bad, now=_clock(T0), **_fields())
+
+    assert err.value.code == "bad-host"
+    assert not (tmp_path / "events").exists()
+
+
+def test_a_runid_without_its_opening_timestamp_is_refused(tmp_path):
+    with pytest.raises(events.EventRefused) as err:
+        events.append_event(
+            "step-entered", {}, vault_root=tmp_path, host="hosta", now=_clock(T0), **_fields(runid="run-1")
+        )
+
+    assert err.value.code == "bad-runid"
+
+
+def test_an_event_that_breaks_the_format_is_refused_and_writes_nothing(tmp_path):
+    with pytest.raises(events.EventRefused) as err:
+        events.append_event(
+            "step-entered", {"extra": 1}, vault_root=tmp_path, host="hosta", now=_clock(T0), **_fields()
+        )
+
+    assert err.value.code == "invalid-event"
+    assert err.value.reason == "invalid-event:unknown-field:extra"
+    assert not (tmp_path / "events").exists()
+
+
+_CONCURRENT_WRITER = """
+import sys
+from datetime import datetime, timezone
+sys.path.insert(0, sys.argv[1])
+import events
+vault, label = sys.argv[2], sys.argv[3]
+now = lambda: datetime(2026, 11, 4, 12, 0, 0, tzinfo=timezone.utc)
+for i in range(int(sys.argv[4])):
+    events.append_event(
+        "step-entered", {}, vault_root=vault, host="hosta", now=now,
+        runid="20261104T120000Z-a1b2c3", workspace="none", session="s1", ritual="slice",
+        step="build", seq=i + 1, branch=label, attempt=1, spec="the-spec",
+    )
+"""
+
+
+def test_two_processes_appending_to_one_file_leave_every_line_whole(tmp_path):
+    procs = [
+        subprocess.Popen([sys.executable, "-c", _CONCURRENT_WRITER, str(SCRIPTS), str(tmp_path), label, "200"])
+        for label in ("left", "right")
+    ]
+    assert [p.wait(timeout=300) for p in procs] == [0, 0]
+
+    path = tmp_path / "events" / "hosta" / "2026-11.jsonl"
+    parsed = _lines(path)
+    assert len(parsed) == 400
+    found, skips = events.read_events(tmp_path)
+    assert skips == [] and len(found) == 400
+
+
+def test_an_append_waits_while_another_process_holds_the_files_lock(tmp_path):
+    path = tmp_path / "events" / "hosta" / "2026-11.jsonl"
+    path.parent.mkdir(parents=True)
+    holder = os.open(path, os.O_RDWR | os.O_CREAT)
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    writer = subprocess.Popen(
+        [sys.executable, "-c", _CONCURRENT_WRITER, str(SCRIPTS), str(tmp_path), "left", "1"]
+    )
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            writer.wait(timeout=1.5)
+        assert path.read_bytes() == b""
+    finally:
+        os.close(holder)
+    assert writer.wait(timeout=60) == 0
+    assert len(_lines(path)) == 1
+
+
+def _hosts_env(tmp_path, content=None, **extra):
+    cfg = tmp_path / "camp-cfg"
+    cfg.mkdir(exist_ok=True)
+    if content is not None:
+        (cfg / "hosts.toml").write_bytes(content if isinstance(content, bytes) else content.encode())
+    return {"HOME": str(tmp_path / "home"), "CAMP_CONFIG_DIR": str(cfg), **extra}
+
+
+def test_the_declared_camp_host_names_the_event_file_when_no_host_is_injected(lore_runner, tmp_path):
+    env = _hosts_env(tmp_path, 'self_name = "andromeda"\n')
+
+    event = events.append_event(
+        "step-entered", {}, runner=lore_runner, env=env, now=_clock(T0), **_fields()
+    )
+
+    assert event["source"] == "craft/andromeda"
+    assert (_vault(lore_runner) / "events" / "andromeda" / "2026-11.jsonl").is_file()
+
+
+@pytest.mark.parametrize(
+    "hostname,expected",
+    [("Tom-Laptop.local", "tom-laptop"), ("My_Host", "myhost"), ("ANDROMEDA", "andromeda"), ("-a_b-", "ab-")],
+)
+def test_an_undeclared_host_falls_back_to_the_short_hostname_reduced_to_name_characters(
+    tmp_path, hostname, expected
+):
+    env = _hosts_env(tmp_path)
+
+    assert events.declared_host_name(env) is None
+    assert events.host_name(env, hostname=lambda: hostname) == expected
+
+
+def test_a_hostname_with_nothing_usable_is_refused(tmp_path):
+    with pytest.raises(events.EventRefused) as err:
+        events.host_name(_hosts_env(tmp_path), hostname=lambda: "___")
+
+    assert err.value.code == "bad-host"
+
+
+def test_a_malformed_declared_name_is_refused_not_replaced_by_the_hostname(tmp_path):
+    env = _hosts_env(tmp_path, 'self_name = "Not Valid"\n')
+
+    with pytest.raises(events.EventRefused) as err:
+        events.host_name(env, hostname=lambda: "fallback")
+
+    assert err.value.code == "host-identity-malformed"
+
+
+_CAMP_PLUGIN_DIR = Path(__file__).resolve().parents[2] / "camp" / "plugins" / "camp"
+
+_GOLDEN = [
+    ("valid", 'self_name = "andromeda"\n', {}),
+    ("no-file", None, {}),
+    ("no-key", 'other = "x"\n', {}),
+    ("non-string", "self_name = 5\n", {}),
+    ("empty", 'self_name = ""\n', {}),
+    ("uppercase", 'self_name = "Andromeda"\n', {}),
+    ("leading-hyphen", 'self_name = "-x"\n', {}),
+    ("underscore", 'self_name = "a_b"\n', {}),
+    ("trailing-newline", 'self_name = "andromeda\\n"\n', {}),
+    ("malformed-toml", "self_name = \n", {}),
+    ("bad-utf8", b'self_name = "\xff\xfe"\n', {}),
+    ("camp-config-dir", 'self_name = "viaconfigdir"\n', {"layout": "camp_dir"}),
+    ("camp-config-dir-relative", 'self_name = "rel"\n', {"layout": "relative"}),
+    ("xdg-config-home", 'self_name = "viaxdg"\n', {"layout": "xdg"}),
+    ("home-only", 'self_name = "viahome"\n', {}),
+    ("empty-camp-config-dir-falls-through", 'self_name = "fall"\n', {"env_extra": {"CAMP_CONFIG_DIR": ""}}),
+]
+
+
+def _golden_env(tmp_path, case_id, content, layout="home", env_extra=None):
+    root = tmp_path / case_id
+    home = root / "home"
+    home.mkdir(parents=True)
+    env = {"HOME": str(home)}
+    if layout == "home":
+        cfg = home / ".config" / "camp"
+    elif layout == "xdg":
+        cfg = root / "xdg" / "camp"
+        env["XDG_CONFIG_HOME"] = str(root / "xdg")
+    elif layout == "camp_dir":
+        cfg = root / "camp-cfg"
+        env["CAMP_CONFIG_DIR"] = str(cfg)
+        env["XDG_CONFIG_HOME"] = str(root / "ignored-xdg")
+    else:
+        cfg = root / "relative-cfg"
+        env["CAMP_CONFIG_DIR"] = "relative-cfg"
+    if content is not None:
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "hosts.toml").write_bytes(content if isinstance(content, bytes) else content.encode())
+    env.update(env_extra or {})
+    return env
+
+
+@pytest.mark.parametrize("case_id,content,opts", _GOLDEN, ids=[c[0] for c in _GOLDEN])
+def test_declared_host_name_agrees_with_camps_own_reader(tmp_path, case_id, content, opts):
+    sys.path.insert(0, str(_CAMP_PLUGIN_DIR))
+    try:
+        from camp.host.config import self_host_name
+    finally:
+        sys.path.remove(str(_CAMP_PLUGIN_DIR))
+    env = _golden_env(tmp_path, case_id, content, **opts)
+
+    try:
+        expected = ("ok", self_host_name(env=dict(env)))
+    except Exception:
+        expected = ("raises", None)
+    try:
+        actual = ("ok", events.declared_host_name(dict(env)))
+    except events.EventRefused:
+        actual = ("raises", None)
+
+    assert actual == expected
+
+
+def _cli_append(tmp_path, *args, env=None):
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "append", "--vault", str(tmp_path), "--host", "hosta",
+         "--runid", RUN, "--workspace", "none", "--session", "s1", "--ritual", "slice",
+         "--step", "build", "--seq", "1", "--branch", "main", "--attempt", "1",
+         "--spec", "the-spec", *args],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def test_cli_append_writes_the_event_and_prints_it(tmp_path):
+    done = _cli_append(tmp_path, "--kind", "run-opened", "--data", '{"repokey": "0123456789abcdef"}')
+
+    assert done.returncode == 0, done.stderr
+    printed = json.loads(done.stdout)
+    files = list((tmp_path / "events" / "hosta").glob("*.jsonl"))
+    assert [_lines(f) for f in files] == [[printed]]
+
+
+def test_cli_append_refusal_exits_two_with_the_reason_and_never_the_value(tmp_path):
+    secret = "a" * 40 + "0123456789"
+
+    done = _cli_append(tmp_path, "--kind", "step-entered", "--task", secret)
+
+    assert done.returncode == 2
+    assert done.stderr.strip() == "refused: credential-shaped:task"
+    assert secret not in done.stdout + done.stderr
+    assert not (tmp_path / "events").exists()
+
+
+def test_cli_read_without_vault_reads_the_default_vault_through_lore(lore_runner, capsys):
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    code = events.main(["read", "--json"], runner=lore_runner)
+
+    assert code == 0
+    assert [e["seq"] for e in json.loads(capsys.readouterr().out)] == [1]
+
+
+def test_cli_read_without_vault_refuses_when_lore_cannot_name_one(lore_runner, capsys):
+    lore_runner.inject(VAULT_LS, returncode=1)
+
+    code = events.main(["read", "--json"], runner=lore_runner)
+
+    assert code == 2
+    assert capsys.readouterr().err.strip() == "refused: lore-failed"
