@@ -42,7 +42,7 @@ SPEC_A='# Tally count
 - **F2.** Word counting reads files with the platform encoding (ref 7be41a90)
   - status: open
   - what: count_words opens the file with no encoding, so a UTF-8 text file raises UnicodeDecodeError on a host whose default encoding is not UTF-8 and the tool prints no count at all.
-  - where: `tally/counter.py:2`
+  - where: `tally/counter.py`
   - found: found while checking the Count words slice, whose criterion AC1 depends on it
 '
 SPEC_B='# Tally export
