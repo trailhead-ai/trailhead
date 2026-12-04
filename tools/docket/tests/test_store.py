@@ -733,18 +733,22 @@ NOTE_REFUSAL_WORDS = {
 }
 
 
+def fixture_list(case):
+    """The list a shared fixture case declares in its `entries`."""
+    return DocketList(tuple(
+        Entry(e["kind"], e["slug"], Workspace(**e["workspace"]) if "workspace" in e else None,
+              tuple((d["kind"], d["slug"]) for d in e.get("depends_on", ())), e.get("note"))
+        for e in case["entries"]
+    ))
+
+
 class TestSharedFixtures:
     @pytest.mark.parametrize("case", [c for c in CASES if c["valid"]], ids=lambda c: c["file"])
     def test_every_valid_fixture_reads_to_its_declared_content(self, store, vault, case):
         text = (FIXTURES / case["file"]).read_text()
         if case["kind"] == "list":
             put(vault, text)
-            expected = DocketList(tuple(
-                Entry(e["kind"], e["slug"], Workspace(**e["workspace"]) if "workspace" in e else None,
-                      tuple((d["kind"], d["slug"]) for d in e.get("depends_on", ())), e.get("note"))
-                for e in case["entries"]
-            ))
-            assert store.read_list("proj") == expected
+            assert store.read_list("proj") == fixture_list(case)
         else:
             path = vault / "sites" / "docket" / "vault-order.json"
             path.parent.mkdir(parents=True)
@@ -852,18 +856,10 @@ class TestNotes:
         with pytest.raises(S.UnreadableListError, match="refused character"):
             store.read_list("proj")
 
-    @pytest.mark.parametrize("name", [c["file"] for c in CASES if c["valid"] and "note" in c["file"]])
-    def test_a_note_fixture_is_the_exact_bytes_the_store_writes_for_its_declared_entries(
-        self, store, vault, name
-    ):
-        case = next(c for c in CASES if c["file"] == name)
-        entries = tuple(
-            Entry(e["kind"], e["slug"], None, tuple((d["kind"], d["slug"]) for d in e.get("depends_on", ())),
-                  e.get("note"))
-            for e in case["entries"]
-        )
-        store.write_list("proj", DocketList(entries))
-        assert list_file(vault).read_bytes() == (FIXTURES / name).read_bytes()
+    @pytest.mark.parametrize("case", [c for c in CASES if c["valid"] and "note" in c["file"]], ids=lambda c: c["file"])
+    def test_a_note_fixture_is_the_exact_bytes_the_store_writes_for_its_declared_entries(self, store, vault, case):
+        store.write_list("proj", fixture_list(case))
+        assert list_file(vault).read_bytes() == (FIXTURES / case["file"]).read_bytes()
 
     def test_a_note_survives_an_update_that_touches_another_entry(self, store, vault):
         store.write_list("proj", DocketList((note_entry("a", "keep"), note_entry("b"))))
