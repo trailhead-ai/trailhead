@@ -547,10 +547,18 @@ class TestPathSafety:
         assert (put.code, put.reason) == (2, "symlink")
         assert list(outside.iterdir()) == []
 
-    @pytest.mark.parametrize("step, branches", [("build", "a" * 33), ("a" * 33, "w")])
-    def test_a_step_or_branch_name_the_scrub_would_rewrite_is_refused_at_begin(self, call, repo, vault, step, branches):
+    @pytest.mark.parametrize(
+        "step, branches, field",
+        [("build", "a" * 33, "branch"), ("a" * 33, "w", "step"), ("a" * 15, "b" * 15, "path")],
+    )
+    def test_a_name_or_path_the_scrub_would_rewrite_is_refused_at_begin_naming_the_field(
+        self, call, repo, vault, step, branches, field
+    ):
         run = open_run(call, repo)
         r = call("begin", "--run", run, "--step", step, "--branches", branches, repo=repo)
         assert (r.code, r.reason) == (2, "credential-shaped")
+        assert f"the {field} " in r.err
+        for other in {"step", "branch", "path"} - {field}:
+            assert f"the {other} " not in r.err
         assert "a" * 33 not in r.err
         assert not log(vault, "step-entered")

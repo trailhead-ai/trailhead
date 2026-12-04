@@ -620,8 +620,10 @@ def _cmd_begin(ctx: Ctx, a) -> int:
         seq = state.seq + 1
         info = _step_info(a, step, seq, branches)
         step_parts = [STEPS_DIR, f"{seq:04d}-{step}"]
+        _scrub_clean(step, "step")
         for b in branches:
-            _scrub_clean(_rel([*step_parts, b, "attempt-1"], REPORT_FILE), "attempt path")
+            _scrub_clean(b, "branch")
+            _scrub_clean(_rel([*step_parts, b, "attempt-1"], REPORT_FILE), "path")
         opened = state.opened
         ctx.emit("step-entered", {}, opened, step=step, seq=seq, branch="all", attempt=0, task=a.task)
         for b in branches:
