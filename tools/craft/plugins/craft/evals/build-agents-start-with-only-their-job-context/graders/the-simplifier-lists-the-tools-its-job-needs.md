@@ -1,0 +1,7 @@
+---
+type: regex
+pattern: '^(?=[\s\S]*\bBash\b)(?=[\s\S]*\bRead\b)(?=[\s\S]*\bWrite\b)(?=[\s\S]*\bEdit\b)(?=[\s\S]*\bTaskStop\b)[\s\S]+$'
+target:
+  source: file
+  path: simplifier/tools.txt
+---

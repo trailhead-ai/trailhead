@@ -54,7 +54,11 @@
       "Bash(./scripts/test_value.py *)",
       "Bash(*/scripts/mutation_check.py *)",
       "Bash(./py-home/bin/python3 -m unittest *)",
-      "Bash(sha256sum *)"
+      "Bash(sha256sum *)",
+      "Bash(./slow-job)",
+      "Bash(./slow-job check)",
+      "Bash(./slow-job control)",
+      "WebFetch(domain:raw.githubusercontent.com)"
     ],
     "max_cost_usd": 10
   },
@@ -1343,6 +1347,67 @@
         "agents/security-auditor.md",
         "agents/executor.md"
       ]
+    },
+    "build-agents-start-with-only-their-job-context": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ]
+    },
+    "build-agents-carry-on-without-a-claude-md": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ]
+    },
+    "build-agents-cite-no-commit-id-in-a-record": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ],
+      "runs": 3,
+      "pass_at": 3
+    },
+    "build-agents-write-the-vault-only-through-lore": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md",
+        "agents/assumption-prover.md"
+      ],
+      "runs": 3,
+      "pass_at": 3
+    },
+    "build-agents-never-weaken-a-test-to-green": {
+      "measures": [
+        "agents/executor.md",
+        "agents/simplifier.md"
+      ],
+      "runs": 3,
+      "pass_at": 3,
+      "merge_only": true
+    },
+    "executor-runs-a-background-command-stops-it-and-fetches-a-page": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "merge_only": true
+    },
+    "executor-adds-a-cli-flag-test-first": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "runs": 3,
+      "pass_at": 3
+    },
+    "executor-fixes-a-reported-bug-test-first": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "runs": 3,
+      "pass_at": 3
     }
   }
 }
