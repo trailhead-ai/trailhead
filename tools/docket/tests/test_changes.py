@@ -596,12 +596,22 @@ class TestLostToRemote:
         assert doc["lists"] == {"proj": [{"kind": "task", "slug": s} for s in ("a", "b", "c")]}
         assert env.entries() == list(BASE)
 
-    def test_an_add_with_a_note_whose_note_the_remote_dropped_is_lost_to_remote(self, env, monkeypatch):
+    def test_an_add_with_a_note_that_another_hosts_note_replaced_is_lost_to_remote_with_the_stored_note(
+        self, env, monkeypatch
+    ):
         env.put(DEFAULT, *BASE)
-        env.fake.sync_hooks = {1: lambda fake: env.put(DEFAULT, *BASE, "task/n1")}
+
+        def remote_note(fake):
+            rows = [{"kind": "task", "slug": s.split("/")[1]} for s in (*BASE, "task/n1")]
+            rows[-1]["note"] = "remote note"
+            env.list_path().write_text(json.dumps({"version": 3, "entries": rows}))
+
+        env.fake.sync_hooks = {1: remote_note}
         _stdin(monkeypatch, b"a note")
         code, doc, _ = env.run("add", "--note", "--", ref("task/n1"))
         assert (code, doc["outcome"]) == (4, "lost-to-remote")
+        assert doc["lists"] == {"proj": [{"kind": "task", "slug": s} for s in ("a", "b", "c")]
+                                + [{"kind": "task", "slug": "n1", "note": "remote note"}]}
 
     def test_a_change_another_local_process_altered_between_write_and_re_read_is_lost_without_naming_a_host(self, env):
         env.put(DEFAULT, *BASE)

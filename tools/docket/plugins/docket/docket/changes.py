@@ -902,7 +902,8 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
         report = pipeline.run_pipeline(runner, store, vaults.default_name, apply, prepare)
         doc.update(_result(report, report.outcome, _entry_count(report.lists, touched)))
         if report.outcome == pipeline.LOST_TO_REMOTE:
-            doc["lists"] = {v: [_listed(e, name) for e in lst.entries] for v, lst in report.lists.items()}
+            with_notes = name in _NOTE_COMMANDS or (name == "add" and args.note)
+            doc["lists"] = {v: [_listed(e, with_notes) for e in lst.entries] for v, lst in report.lists.items()}
     except OutOfOrder as exc:
         doc.update(_refused(exc))
         doc["out_of_order"] = [{"ref": a, "waits_on": b} for a, b in exc.pairs]
@@ -925,10 +926,10 @@ def _execute(name: str, args: argparse.Namespace, runner: Runner, store_kwargs: 
     return _emit(doc)
 
 
-def _listed(entry: Entry, name: str) -> dict:
-    """An entry of a lost-to-remote `lists`; only note and unnote results carry note text."""
+def _listed(entry: Entry, with_notes: bool) -> dict:
+    """An entry of a lost-to-remote `lists`; only note, unnote and add --note results carry note text."""
     doc = entry_doc(entry)
-    if name not in _NOTE_COMMANDS:
+    if not with_notes:
         doc.pop("note", None)
     return doc
 
