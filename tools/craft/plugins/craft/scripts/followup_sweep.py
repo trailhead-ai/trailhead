@@ -529,7 +529,7 @@ def _final_rows(moves, text: str) -> list[dict]:
 def _block(spec: str, rows: list[dict], status: str, code: str | None, dry_run: bool) -> str:
     lines = [spec]
     if dry_run:
-        lines.append("Dry run: nothing was written.")
+        lines.append("Dry run: the spec was not changed; the checker run was still logged to the session.")
     if status == "left-unchecked":
         lines.append(
             "Left unchecked: it changed while it was being checked, so nothing was written."

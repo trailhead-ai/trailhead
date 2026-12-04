@@ -890,6 +890,7 @@ def test_a_dry_run_prints_the_block_and_leaves_the_spec_byte_identical(lore, tmp
     assert code == 0, err
     assert "F1" in out and "obsolete code" in out and RUN in out
     assert out.splitlines()[-1] == "status: nothing-written"
+    assert out.splitlines()[1] == "Dry run: the spec was not changed; the checker run was still logged to the session."
     assert updates(lore) == []
     assert spec_state(lore) == before
 
