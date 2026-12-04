@@ -92,7 +92,11 @@ and the sweep goes on with them.
 `<parent>` is the listing's `parent` for this spec. It prints one block for the spec: the checker's
 drops and merges, `Awaiting your answer:`, `Unchecked:` and a final `status:` line. Print the block
 as it came. A non-zero exit is reported with its `reason-code:` token and the sweep goes on with the
-next spec; `status: left-unchecked` is not an error.
+next spec; `status: left-unchecked` is not an error. The block's final `status:` line says what
+became of the spec, and it wins over the exit code: `status: written` means the spec was written
+even when the exit is 2 (its result lines could not be logged) or 3 (its read back did not confirm
+it) and no `reason-code:` is printed, so report it as written, with that exit noted, and never as
+failed.
 7. Put the spec's held entries to the operator (step 3), then go on to the next spec.
 
 ## 3. Ask about a spec's held drops
