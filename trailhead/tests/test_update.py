@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from trailhead import update
+from trailhead import provenance, update
 from trailhead.tests.test_update_apply import (
     _ahead_only,
     _commit_locally,
@@ -58,6 +58,19 @@ _BRANCH = "origin/main"
 # The only git subcommands the check path may ever invoke — a mutation adding
 # any other subcommand (e.g. "pull") must fail item 14's assertion.
 _READ_ONLY_SUBCOMMANDS = {"rev-parse", "fetch", "rev-list", "diff", "status", "merge-base"}
+
+
+_REAL_CREDENTIAL_READER = provenance.read_credential_config
+
+
+@pytest.fixture(autouse=True)
+def _no_host_credential_config(request, monkeypatch):
+    """Keep the pinned git runner from reading the host's system and global config
+    in tests that hand it a fake runner; a test that means the real read injects
+    `_REAL_CREDENTIAL_READER` or is a `seam_real` test."""
+    if "seam_real" in request.keywords:
+        return
+    monkeypatch.setattr(provenance, "read_credential_config", lambda checkout, env, *, timeout: [])
 
 
 def _env(tmp_path: Path) -> dict[str, str]:
@@ -2078,6 +2091,23 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert result["outcome"] == "behind", result["reason"]
         assert result["commits_behind"] == 1
 
+    def test_credential_entries_come_from_the_injected_reader(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        asked: list[tuple[Path, int]] = []
+
+        def reader(path, env, *, timeout):
+            asked.append((path, timeout))
+            return [("credential.helper", "injected-helper")]
+
+        kwargs_log: list[dict] = []
+        update._run_git(
+            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=7,
+            credential_reader=reader,
+        )
+
+        assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "injected-helper")]
+        assert asked == [(checkout, 7)]
+
     def test_a_credential_helper_planted_in_the_checkout_config_is_not_forwarded(self, tmp_path):
         env = self._git_config_env(tmp_path, global_="[credential]\n\thelper = global-helper\n")
         checkout = _checkout(tmp_path)
@@ -2087,7 +2117,8 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         kwargs_log: list[dict] = []
 
         update._run_git(
-            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env
+            checkout, "status", runner=lambda argv, **kw: kwargs_log.append(kw), timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
         )
 
         assert self._credential_entries(kwargs_log[0]["env"]) == [("credential.helper", "global-helper")]
@@ -2109,7 +2140,10 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         def fill(argv, **kw):
             return _real_runner(argv, input="protocol=https\nhost=example.com\n\n", **kw)
 
-        update._run_git(checkout, "credential", "fill", runner=fill, timeout=30, env=env)
+        update._run_git(
+            checkout, "credential", "fill", runner=fill, timeout=30, env=env,
+            credential_reader=_REAL_CREDENTIAL_READER,
+        )
 
         assert global_marker.exists()
         assert not system_marker.exists()

@@ -143,7 +143,9 @@ _GIT_REDIRECTS = (
 )
 
 
-def _forwarded_credential_config(env: dict[str, str], *, timeout: int) -> list[tuple[str, str]]:
+def read_credential_config(
+    checkout: Path, env: dict[str, str], *, timeout: int
+) -> list[tuple[str, str]]:
     """The `credential.*` entries of system then global config, in git's order.
 
     Each scope is read with `--system` / `--global`, which never open a
@@ -181,6 +183,7 @@ def run_pinned_git(
     timeout: int = 10,
     env: dict[str, str] | None = None,
     redirect_check=None,
+    credential_reader=None,
 ):
     """Run git against the checkout's own git directory, or not at all.
 
@@ -195,7 +198,7 @@ def run_pinned_git(
     appended to any the environment already carries).
 
     The one thing read back from system and global config is the `credential.*`
-    entries (see `_forwarded_credential_config`), so a remote that needs the
+    entries (see `read_credential_config`, or the injected `credential_reader`), so a remote that needs the
     user's credential helper stays reachable. They are passed as environment
     config ahead of the hooks and fsmonitor pins, in git's own order so an empty
     `credential.helper =` reset keeps its meaning. A session can write the
@@ -212,7 +215,8 @@ def run_pinned_git(
         count = int(base.get("GIT_CONFIG_COUNT", "0"))
     except ValueError:
         count = 0
-    credentials = _forwarded_credential_config(base, timeout=timeout)
+    read_credentials = credential_reader if credential_reader is not None else read_credential_config
+    credentials = read_credentials(checkout, base, timeout=timeout)
     for i, (key, value) in enumerate(credentials):
         base[f"GIT_CONFIG_KEY_{count + i}"] = key
         base[f"GIT_CONFIG_VALUE_{count + i}"] = value
