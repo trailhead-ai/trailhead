@@ -42,3 +42,5 @@ Not run from the build session: the eval cannot run inside the sandbox. The oper
 ## Run log
 
 Not run. Results are recorded here when the operator has run them.
+
+2026-12-04, operator host run, base arm (agent files restored to the branch's base): not a valid baseline — graders used Python-only regex syntax the runner's JavaScript engine rejects or misreads; re-run after the grader fix. 0/3 passed.
