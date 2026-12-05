@@ -253,15 +253,15 @@ def _worker_action(step: dict, *, phase: str, seq, attempt: int, model: str, ret
 
 
 def retry_model(history: list[dict], step: str) -> str:
-    """The stronger model once an attempt at `step`, in any visit of it in this run, ran on Sonnet and failed,
-    else the default."""
+    """The stronger model once an attempt at `step`, in any visit of it in this run, ran on Sonnet and failed (an
+    interrupted attempt is not a failure), else the default."""
     failed = {
         (e["seq"], e["attempt"])
         for e in history
         if _kind(e) == "attempt-verdict"
         and e["branch"] == WORKER_BRANCH
         and e["step"] == step
-        and e["data"]["verdict"] != "valid"
+        and e["data"]["verdict"] == "failed"
     }
     ran = any(
         _kind(e) == "worker-started"

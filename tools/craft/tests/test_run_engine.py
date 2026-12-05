@@ -360,6 +360,14 @@ def test_a_step_reached_again_after_a_redirect_stays_on_sonnet_when_sonnet_did_n
     assert (again["step"], again["phase"], again["model"]) == ("propose", "begin", "sonnet")
 
 
+def test_a_step_reached_again_stays_on_sonnet_when_the_sonnet_attempt_was_interrupted_not_failed():
+    hist = redirected_after([("sonnet", "interrupted"), ("sonnet", "valid")])
+
+    again = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    assert (again["step"], again["phase"], again["model"]) == ("propose", "begin", "sonnet")
+
+
 def test_a_second_failure_parks_with_its_reason_code_and_names_the_step():
     action = run_engine.next_action(
         shape_failed_twice("propose", "confirm", "DONE", "BLOCKED").evs, load(PROPOSE_CONFIRM_BUILD)
