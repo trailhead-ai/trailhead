@@ -210,7 +210,7 @@ def _resolves_to_repo_path(segments: list[str]) -> bool:
     """True when `segments`, walked from the repo root, name a real file or
     directory at every step. The base64 character class excludes `.`, `-`,
     and other path-legal characters, so a real path involving them (e.g.
-    `skills/slice/SKILL.md`, `evals/ritual-deliverable-.../runs`) prints
+    `skills/slice/steps/propose.md`, `evals/ritual-deliverable-.../runs`) prints
     truncated — a segment is accepted when it exactly names an entry, or is
     an unambiguous prefix of exactly one entry, at that level.
     """

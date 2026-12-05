@@ -78,26 +78,25 @@ the refusal path — the refusal is read-only.
 The driver holds no state of its own: every checkpoint is a `## Driver run` block written onto the
 slice parent record chosen or reused below, and resume reconstructs the run from that block alone
 rather than from anything held in a transcript. This check runs before the slice ritual below is
-ever invoked, not after: `../slice/SKILL.md`'s own step 5 guard refuses to select or materialize a
-slice while any non-terminal slice parent is already linked to the spec, and on every resume that
-parent is exactly what is linked — `in-progress` or `blocked`. Running the slice ritual
-unconditionally on every entry, resume included, would hit that refusal and die before this
-checkpoint was ever read. Only run the slice selection below when there is no open slice parent to
-resume against.
+ever invoked, not after: the slice run's open-slice check refuses to select or materialize a slice
+while any non-terminal slice parent is already linked to the spec, and on every resume that parent
+is exactly what is linked — `in-progress` or `blocked`. Running the slice ritual unconditionally on
+every entry, resume included, would hit that refusal and die before this checkpoint was ever read.
+Only run the slice selection below when there is no open slice parent to resume against.
 
-Query for a slice parent already in flight on this spec, using the same detection
-`../slice/SKILL.md`'s own guard applies at its step 5, run exactly as that guard runs it:
+Query for a slice parent already in flight on this spec, using the same detection the slice run's
+open-slice check applies, run exactly as that check runs it:
 `lore search "kind:task related-spec:<spec-name> has:label.craft.slice-parent -status:done -status:dropped -status:superseded"`
 — no `--vault` flag. `lore search` carries no such flag at all — it is cross-vault by design — and
 passing one errors the call outright; an unqualified `lore search` reads across every configured
-vault the way `../slice/SKILL.md`'s own guard already relies on. Check the parent's body for the
+vault the way the slice run's open-slice check already relies on. Check the parent's body for the
 `## Driver run` block before doing anything else in this run.
 
-**This check is fail-closed too, matching `../slice/SKILL.md`'s own guard (`../slice/SKILL.md`, step
-5).** If the `lore search` call errors, or its output cannot be parsed into a definite list, treat
-that exactly like finding an open parent: refuse and stop rather than proceeding as though nothing
-was open — reading a search hiccup as "no open parent" would run the slice ritual anyway and
-reproduce exactly the failure this check exists to prevent.
+**This check is fail-closed too, matching the slice run's open-slice check.** If the `lore search`
+call errors, or its output cannot be parsed into a definite list, treat that exactly like finding an
+open parent: refuse and stop rather than proceeding as though nothing was open — reading a search
+hiccup as "no open parent" would run the slice ritual anyway and reproduce exactly the failure this
+check exists to prevent.
 
 **No open parent exists.** Resume gated from the start of the run: no slice parent is linked to the
 spec yet — nothing here has ever been driven before — so this pass already behaves exactly as a
@@ -128,18 +127,18 @@ checkpoints the plan phase (step 8 below) before it writes its `blocked` child �
 stopped on a Critical the operator has not dispositioned, and the driver does not silently proceed
 into the build phase against it: report the same `plan-critical` escalation again, pointing at the
 open child and the plan record's `## Council Review` section, and halt, rather than re-entering the
-build phase as though the question had been answered. This check is itself fail-closed, matching
-`../slice/SKILL.md`'s own guard: if the `lore search` call errors, or its output cannot be parsed
-into a definite list, treat that exactly like finding an open escalation and stop. Only once this
-comes back empty does the driver resolve the branch's state before building anything. Check the
-parent's `craft/branch` label (`_shared/status-ownership.md`, Label conventions) and, if the named
-branch already carries commits, the driver never re-enters the build phase onto it on the assumption
-it is starting clean: a second build's commits stacked onto a partial one is exactly the corruption
-this check exists to prevent. Escalate instead, under the `build-resume-dirty-branch` trigger,
-following the escalation contract below — this step names the trigger and the condition; the
-escalation record's full mechanics are defined once in that contract, not restated here, matching
-the multi-repo escalation below. Only once the branch is confirmed clean — no `craft/branch` label
-yet, or the label names a branch carrying no commits — does the driver proceed into the build phase.
+build phase as though the question had been answered. This check is itself fail-closed, matching the
+slice run's open-slice check: if the `lore search` call errors, or its output cannot be parsed into
+a definite list, treat that exactly like finding an open escalation and stop. Only once this comes
+back empty does the driver resolve the branch's state before building anything. Check the parent's
+`craft/branch` label (`_shared/status-ownership.md`, Label conventions) and, if the named branch
+already carries commits, the driver never re-enters the build phase onto it on the assumption it is
+starting clean: a second build's commits stacked onto a partial one is exactly the corruption this
+check exists to prevent. Escalate instead, under the `build-resume-dirty-branch` trigger, following
+the escalation contract below — this step names the trigger and the condition; the escalation
+record's full mechanics are defined once in that contract, not restated here, matching the
+multi-repo escalation below. Only once the branch is confirmed clean — no `craft/branch` label yet,
+or the label names a branch carrying no commits — does the driver proceed into the build phase.
 
 #### The stuck check on an open parent
 
@@ -165,16 +164,15 @@ that fails. Then run
   `blocked` parent exits 1 with `parent-blocked`); exit 2 is a read failure and is treated the same.
   Proceed exactly as the branch above says, as though this check had not run.
 
-#### Defer to the slice ritual — read it, don't invoke it
+#### Slicing is not run from here
 
-A skill-to-skill chain is unreliable, by `/craft:plan`'s own council-dispatch rule
-(`skills/plan/SKILL.md`, step 8.5). The driver therefore reads `../slice/SKILL.md`'s full procedure
-and follows it inline, the way `execute/SKILL.md` already defers to `../_shared/execute.md`, rather
-than invoking `/craft:slice` as a slash command. Read `../slice/SKILL.md` now and follow it in full.
-Run its numbered steps 1 through 10 exactly as written — including its own `--vault` binding, its
-own status guard, and its own value-claim statement to the operator — against `spec/<spec-name>`.
-This skill never restates that procedure: a second copy here is exactly how the two would drift
-apart.
+Choosing a slice is the slice ritual's job, and it now runs on the run engine with the operator
+present (`/craft:slice`); it does not run unattended in this release, and unattended slicing returns
+in a later one. The driver therefore never selects or materializes a slice itself. When step 4 found
+no open slice parent to resume against, stop here: say in plain words that `/craft:drive` cannot
+choose a slice because unattended slicing is not supported yet, and give the operator
+`/craft:slice spec/<spec-name>` to run first, then `/craft:drive spec/<spec-name>` again, which
+resumes against the slice parent it wrote. This stop writes nothing.
 
 #### Checkpoint the run
 
@@ -255,25 +253,19 @@ repos) and count its `members` array.
   unwritten. The note becomes record text and the diff stays in permanent, team-synced vault
   history: the operator runs it through the credential-pattern scrub in `../_shared/security.md`
   first, and never uses the drop to take out a secret already in the record — rotate the credential
-  and escalate for a history rewrite. This frees `../slice/SKILL.md`'s own guard to select the next
-  slice; the driver names this remedy but does not perform it.
+  and escalate for a history rewrite. This frees the slice run's open-slice check to let the next
+  slice be selected; the driver names this remedy but does not perform it.
 
 ### 6. Report the outcome
 
-`../slice/SKILL.md`'s procedure ends in exactly one of three outcomes. The driver owns no
-termination logic of its own — it reports what `/craft:slice`'s procedure produced, verbatim:
+The driver owns no slice-selection logic: it reports what step 4 found.
 
-- **A chosen slice parent.** The single-repo check in step 5 above passed. Report the chosen slice,
-  its value claim, and the parent task id, then continue into the plan phase below. **This outcome
-  does not halt the driver**; it is the one case where the loop keeps going.
-- **Spec complete.** No candidate slice remains against the spec's acceptance criteria. Report the
-  spec complete, matching `../slice/SKILL.md`'s own completion report, and **halt the driver** —
-  there is nothing left to drive. This halt writes nothing of its own — `../slice/SKILL.md`'s own
-  procedure already wrote whatever ledger update its termination entails.
-- **Early stop.** Nothing in the candidate set clears the value floor and no enabler applies. Report
-  what remains and why the loop stopped, matching `../slice/SKILL.md`'s own early-stop report, and
-  **halt the driver** — re-entry is the operator's act, by re-running `/craft:drive` once whatever
-  is blocking the early stop is resolved. This halt too writes nothing of its own.
+- **A slice parent to resume.** The single-repo check in step 5 above passed. Report the slice, its
+  value claim, and the parent task id, then continue into the plan phase below. **This outcome does
+  not halt the driver**; it is the one case where the loop keeps going.
+- **No open slice parent.** Step 4 stopped without choosing one, as it says, and **halts the
+  driver**. This halt writes nothing of its own. Re-entry is the operator's act:
+  `/craft:slice spec/<spec-name>`, then `/craft:drive` again.
 
 ### 7. Run the plan phase
 
@@ -282,14 +274,14 @@ Once step 6 reports a chosen slice, plan that slice parent on its slice-rooted p
 exists, so planning updates it in place and creates no second parent.
 
 **Read it, don't invoke it.** A skill-to-skill chain is unreliable, by `/craft:plan`'s own
-council-dispatch rule (`../plan/SKILL.md`, step 8.5) — the same deferral step 4 above already
-applies to `../slice/SKILL.md`. Read `../plan/SKILL.md` now and follow it in full. Run it inline in
-this session, running its Process steps 1 through 8 against the slice parent — stopping before that
-skill's own Council Review step (`../plan/SKILL.md`, step 8.5), which step 8 below runs instead,
-because the driver hangs its own checkpoint and its `plan-critical` escalation off that gate.
-Planning's Present for Approval step (`../plan/SKILL.md`, step 9) follows that gate rather than this
-one, exactly where planning's own ordering puts it — step 8 below runs it. This skill never restates
-that procedure: a second copy here is exactly how the two would drift apart.
+council-dispatch rule (`../plan/SKILL.md`, step 8.5) — the rule that keeps this driver off the slice
+ritual too. Read `../plan/SKILL.md` now and follow it in full. Run it inline in this session,
+running its Process steps 1 through 8 against the slice parent — stopping before that skill's own
+Council Review step (`../plan/SKILL.md`, step 8.5), which step 8 below runs instead, because the
+driver hangs its own checkpoint and its `plan-critical` escalation off that gate. Planning's Present
+for Approval step (`../plan/SKILL.md`, step 9) follows that gate rather than this one, exactly where
+planning's own ordering puts it — step 8 below runs it. This skill never restates that procedure: a
+second copy here is exactly how the two would drift apart.
 
 **Running it inline is what makes the plan phase attended, and that is the point.** A human is
 present in this session, so planning's own Clarify step asks the operator in this session rather
@@ -411,11 +403,10 @@ following the escalation contract below, with no retry.
 Once step 8 advances with no council Critical surviving, build the chosen slice parent's child task
 graph by running craft's shared execute procedure against it.
 
-The same deferral step 7 above applies to `../plan/SKILL.md` and step 4 applies to
-`../slice/SKILL.md`: **read it, don't invoke it.** Read `../_shared/execute.md` now and follow it in
-full. Read `../_shared/refine.md` now and follow it in full. Read
-`../receiving-code-review/SKILL.md` now and follow it in full. Read `../_shared/slice.md` now and
-follow it in full. Read `../_shared/status-ownership.md` now and follow it in full. Read
+The same deferral step 7 above applies to `../plan/SKILL.md`: **read it, don't invoke it.** Read
+`../_shared/execute.md` now and follow it in full. Read `../_shared/refine.md` now and follow it in
+full. Read `../receiving-code-review/SKILL.md` now and follow it in full. Read `../_shared/slice.md`
+now and follow it in full. Read `../_shared/status-ownership.md` now and follow it in full. Read
 `../_shared/security.md` now and follow it in full. Read `../_shared/escalation.md` now and follow
 it in full. Read `../_shared/council.md` now and follow it in full. Several of these are the
 documents its rules draw on without naming, and the escalation rule is the one execute.md applies to
@@ -548,11 +539,11 @@ lore record update task/<slice-parent-name> --status done --vault <elected-vault
 
 **This close writes exactly two things onto the vault: the parent's `done` status and the final
 `## Driver run` checkpoint** — nothing else, and certainly no `## Slices` ledger line. The next time
-`../slice/SKILL.md`'s procedure runs against this spec — the operator's own re-entry, or a later
-drive run — its step 4 ledger reconcile queries every linked slice at `done` and appends the line
-this closed slice is owed; the driver writes no `## Slices` line itself; that append is the slice
-ritual's own work on its next pass, never the driver's. Two writers of one ledger section is exactly
-how it ends up with duplicated or conflicting entries.
+the slice run (`/craft:slice`) runs against this spec — the operator's own re-entry, or a later
+drive run — its prepare step's ledger reconcile queries every linked slice at `done` and appends the
+line this closed slice is owed; the driver writes no `## Slices` line itself; that append is the
+slice ritual's own work on its next pass, never the driver's. Two writers of one ledger section is
+exactly how it ends up with duplicated or conflicting entries.
 
 Per step 4 above, write the final `## Driver run` checkpoint block recording
 `**Phase:** slice-close`. This is the last checkpoint this run writes: step 4's resume table above
@@ -587,9 +578,9 @@ stated as writing nothing at the site that defines it: the missing-argument stop
 above — nothing is resolved yet to write against), the shape-check refusal at step 1 (a
 vault-sourced value failing the safe-value shape — refusing loudly, writing nothing), the no-write
 refusal at step 3 (a spec whose status is not `ready` — refusing writes nothing by its own explicit
-contract), and the clean terminal halts at step 6 (spec complete, early stop — `../slice/SKILL.md`'s
-own termination outcomes, reported verbatim rather than escalated, each stating at its own site that
-it writes nothing of its own). Naming them here keeps the rule non-vacuous: a future stop path is
+contract), and the clean terminal halts at step 6 (spec complete, early stop — the slice run's own
+termination outcomes, reported verbatim rather than escalated, each stating at its own site that it
+writes nothing of its own). Naming them here keeps the rule non-vacuous: a future stop path is
 either one of these four named exceptions, or it writes the record — there is no unnamed third case.
 
 ### The trigger vocabulary
@@ -641,8 +632,8 @@ printf '%s' "$BODY" | lore record create \
 exists to interrupt.** A standalone `blocked` task becomes a selectable standalone the moment the
 operator answers it and it is promoted, and is then built outside this loop and off the slice's
 branch — exactly the collision `/craft:slice` already dodges by materializing its own parent
-`in-progress` (`../slice/SKILL.md`, step 9). Never drop the `--parent` flag to "simplify" this
-write; doing so reopens the very selection this record exists to stay outside of.
+`in-progress` (`scripts/slice_create.py`). Never drop the `--parent` flag to "simplify" this write;
+doing so reopens the very selection this record exists to stay outside of.
 
 For every trigger but `found-work-question` (below), `$BODY` names the slice, the typed trigger, and
 the decision needed — a pointer to where that decision actually lives (the plan record's Council
@@ -705,9 +696,9 @@ The escalation is not a hang — it is a stop that reads as intentional. Report,
   reads the `## Driver run` checkpoint at step 4, and continues from the phase after the one last
   recorded.
 
-This mirrors what the slice close already commits to at its own early-stop report
-(`../slice/SKILL.md`'s example: `Run /craft:slice spec/streaming-export again once <what's blocking>
-is resolved.`) — a concrete, runnable command, not a description of one.
+This mirrors what the slice close already commits to at its own early-stop report (the slice run's
+early-stop message: `Run /craft:slice spec/streaming-export again once <what's blocking> is
+resolved.`) — a concrete, runnable command, not a description of one.
 
 ## Outcome
 
@@ -718,6 +709,6 @@ own outcome — a `DONE` build advancing into the PR tail, which then either esc
 `READY <reason>`, or `STOPPED auto_merge disabled`) and advances into step 11's close, which reports
 the value claim, what shipped, and the fully formed re-entry command, then halts — or a
 `plan-failed` / `plan-critical` / `build-failed` escalation earlier in the run. On spec complete or
-early stop, report exactly as `../slice/SKILL.md` would and stop — the driver has no further action
+early stop, report as the slice run's own message says and stop — the driver has no further action
 to take. On a multi-repo escalation, report the escalation and the `multi-repo-slice` trigger and
 stop, following the escalation contract above.

@@ -8,6 +8,7 @@ LoreRunner.
 
 from __future__ import annotations
 
+import ast
 import io
 import json
 import os
@@ -1433,3 +1434,76 @@ def test_a_worker_started_by_an_answer_is_pointed_at_the_operators_words(world, 
     world.next()
     assert world.engine("answer", "--kind", "confirm", "--file", str(file)).code == 0
     assert world.next().json["action"] == "end"
+
+
+# -- the slice session's answers and the document that names them ------------
+
+SLICE_STEPS = SCRIPTS.parent / "skills" / "slice" / "steps.json"
+SLICE_SKILL = SCRIPTS.parent / "skills" / "slice" / "SKILL.md"
+
+
+def slice_steps():
+    return steps.load_steps(SLICE_STEPS, agents_dir=AGENTS, harness_names=[])
+
+
+def answered_at(step, kind):
+    hist = Hist().opened().entered(step, 1, "ask")
+    hist.add(
+        "ask",
+        {"messagepath": f"steps/0001-{step}/ask.md", "messagesha": "0123456789abcdef"},
+        step=step,
+        seq=1,
+        branch="ask",
+    )
+    hist.add(
+        "operator-answer",
+        {"akind": kind, "outcome": kind, "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
+        step=step,
+        seq=1,
+        branch="ask",
+    )
+    return hist
+
+
+SLICE_ANSWER_ROUTES = [
+    ("stop", "confirm", "create"),
+    ("stop", "redirect", "propose"),
+    ("stop", "choose", "propose"),
+    ("stop", "free", "propose"),
+    ("stop", "stop", "end"),
+    ("stop-decision", "choose", "propose"),
+    ("stop-decision", "free", "propose"),
+    ("stop-decision", "stop", "end"),
+    ("stop-result", "confirm", "finish"),
+    ("stop-result", "stop", "end"),
+    ("stop-changed", "redirect", "propose"),
+    ("stop-changed", "stop", "end"),
+    ("stop-blocked", "stop", "end"),
+]
+
+
+@pytest.mark.parametrize("step, kind, target", SLICE_ANSWER_ROUTES, ids=lambda v: str(v))
+def test_each_answer_kind_the_session_passes_moves_the_slice_run_to_the_step_its_route_names(step, kind, target):
+    action = run_engine.next_action(answered_at(step, kind).evs, slice_steps())
+
+    assert action["step"] == target
+
+
+def _printed_action_kinds() -> set[str]:
+    tree = ast.parse((SCRIPTS / "run_engine.py").read_text(encoding="utf-8"))
+    kinds = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "action" and isinstance(value, ast.Constant):
+                    kinds.add(value.value)
+    return kinds - {"script-run"}
+
+
+def test_the_slice_skill_names_every_action_kind_and_answer_kind_the_engine_emits():  # inert-gate: allow code-vs-document consistency check
+    text = SLICE_SKILL.read_text(encoding="utf-8")
+    wanted = _printed_action_kinds() | set(run_engine.ANSWER_KINDS)
+
+    assert wanted >= {"worker", "ask", "park", "end", "adopt", "confirm", "stop"}
+    missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
+    assert not missing, f"slice/SKILL.md never names {missing}"

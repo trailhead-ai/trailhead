@@ -20,7 +20,9 @@ _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
+import candidate_set  # noqa: E402
 import slice_prepare as prep  # noqa: E402
+import slice_render as sr  # noqa: E402
 
 RUN = "20261205T101500Z-a1b2c3"
 OTHER_RUN = "20261205T101500Z-ffffff"
@@ -314,3 +316,37 @@ def test_the_script_runs_as_a_process_against_the_real_lore_cli(lore, tmp_path):
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines()[0] == "outcome: candidates"
+
+
+LEDGER_LINE = "- **First slice** — a fixture value claim. (`task/first-slice`, closed 2026-01-01, covers AC1, AC99)"
+NINE = {f"AC{n}": "A fixture criterion. *Verified by: automated assertion.*" for n in range(1, 10)}
+
+
+GATE_REFUSALS = [
+    ("malformed-coverage-token", spec_body(NINE, ledger=[LEDGER_LINE.replace("AC1, AC99", "the approval flow")]), "AC1"),
+    ("undeclared-covered-identifier", spec_body(NINE, ledger=[LEDGER_LINE]), "AC1, AC99"),
+    ("coverage-contradicts-parent", spec_body(NINE, ledger=[LEDGER_LINE]), "AC1"),
+    ("duplicate-slices-heading", spec_body(NINE, ledger=[]) + "\n## Slices\n\nmore\n", "AC1"),
+    ("malformed-followups-section", spec_body(NINE, ledger=[], followups="- **F1.** x\n  - status: nonsense\n"), "AC1"),
+    ("malformed-waiting-section", spec_body(NINE, ledger=[], waiting="garbage line\n- **AC1.** no\n"), "AC1"),
+]
+
+
+@pytest.mark.parametrize(("code", "body", "parent_covers"), GATE_REFUSALS, ids=[g[0] for g in GATE_REFUSALS])
+def test_the_code_a_gate_refuses_with_reaches_the_prepare_result_and_the_stop_the_operator_reads(
+    code, body, parent_covers, lore, capsys, tmp_path
+):
+    seed_spec(lore, "the-spec", body)
+    seed_done_slice(lore, "the-spec", title="first slice", covers=parent_covers)
+    rc, fields, err, out_dir = run(lore, capsys, tmp_path)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
+    assert fields["remedy"]
+    assert code in "\n".join(sr._refused_lines(fields))
+    assert list(out_dir.iterdir()) == []
+
+
+def test_every_candidate_set_code_the_refusals_table_claims_is_one_the_gate_emits():  # inert-gate: allow code-vs-document consistency check
+    claimed = {code for code, _, _ in GATE_REFUSALS} - {"coverage-contradicts-parent"}
+    emitted = {getattr(candidate_set, n) for n in dir(candidate_set) if n.endswith("_REASON_CODE")}
+    assert claimed <= emitted

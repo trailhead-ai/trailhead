@@ -727,10 +727,10 @@ record until the operator decides what the slice should be.
   - **Reshape the slice or the spec:** stop. Plan writes nothing; the change to the slice or the
     spec goes through `/lore:correct`, and planning starts again against the corrected record.
   - **Drop the slice:** plan writes no status and no child task; the parent stays as it is. The drop
-    belongs to the slice ritual's existing drop procedure (`../slice/SKILL.md`, the open-slice
-    guard), which the operator runs: `lore record update task/<parent-name> --status dropped
-    --diff`, piping a unified diff that appends the why as a note, in the same invocation as the
-    flip, run through the credential-pattern scrub in `../_shared/security.md` first; then
+    belongs to the slice ritual's drop procedure (the slice run's open-slice check names the slice
+    that is still open), which the operator runs: `lore record update task/<parent-name> --status
+    dropped --diff`, piping a unified diff that appends the why as a note, in the same invocation as
+    the flip, run through the credential-pattern scrub in `../_shared/security.md` first; then
     `found_work.py reopen-abandoned --spec spec/<spec-name> --vault <vault> --session slice`, which
     returns the follow-ups step 1 folded into this slice to open. Say both commands in the reply.
     The criteria stay uncovered, and `/craft:slice` re-picks the same whole surface on its next run,

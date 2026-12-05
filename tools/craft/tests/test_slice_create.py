@@ -283,6 +283,32 @@ def test_a_proposal_with_an_unknown_field_is_refused(extra, lore, capsys, tmp_pa
     assert open_slices(lore) == []
 
 
+@pytest.mark.parametrize(
+    "bad_id",
+    ['AC7"; touch pwned #', "AC7`whoami`", "AC7\nrm -rf /", "this covers the login flow", "AC0", "ac1"],
+    ids=["double-quote", "backtick", "newline", "prose", "zero", "lowercase"],
+)
+def test_a_criterion_id_that_is_not_an_ac_number_is_refused_and_nothing_is_created(bad_id, lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[]))
+    proposal = proposal_for(lore, tmp_path, covers=[bad_id], criteria=[{"id": bad_id, "text": "First thing works."}])
+    rc, fields, _ = run(lore, capsys, tmp_path, "create", proposal)
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["invalid-proposal"])
+    assert open_slices(lore) == []
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Add retry logic\"; touch pwned; echo \"", "Add retry logic'; touch pwned; echo '", "Use `whoami` and $HOME"],
+    ids=["double-quote", "single-quote", "backtick-and-dollar"],
+)
+def test_a_title_with_quotes_and_shell_characters_is_created_as_that_exact_title(title, lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal_for(lore, tmp_path, title=title))
+    assert (rc, fields["outcome"]) == (0, ["created"]), err
+    assert shown(lore, fields["parent"][0])["sidecar"]["title"] == title
+    assert not (tmp_path / "pwned").exists() and not Path("pwned").exists()
+
+
 def test_a_set_aside_criterion_that_the_slice_also_covers_is_refused(lore, capsys, tmp_path):
     seed_spec(lore, "the-spec", spec_body(ALL, ledger=[]))
     proposal = proposal_for(lore, tmp_path, set_asides=[{"criterion": "AC1", "waits_on": "legal"}])

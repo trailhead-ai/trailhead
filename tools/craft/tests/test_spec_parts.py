@@ -250,3 +250,102 @@ def test_the_inputs_file_refuses_a_symlink_as_its_target(lore, capsys, tmp_path)
     rc, _, err = run(lore, capsys, "slice-inputs", "--spec", "the-spec", "--out", str(link))
     assert (rc, code_of(err)) == (2, "unsafe-output")
     assert target.read_text() == "{}"
+
+
+NINE = {f"AC{n}": "A fixture criterion. *Verified by: automated assertion.*" for n in range(1, 10)}
+
+
+@pytest.mark.parametrize(
+    ("covers", "partial", "covered", "partly", "left", "eligible"),
+    [
+        (None, None, "none", "none", "AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9", "no"),
+        ("AC2, AC5", None, "AC2, AC5", "none", "AC1, AC3, AC4, AC6, AC7, AC8, AC9", "yes"),
+        (None, "AC7", "none", "AC7", "AC1, AC2, AC3, AC4, AC5, AC6, AC7, AC8, AC9", "yes"),
+        ("AC5", "AC2", "AC5", "AC2", "AC1, AC2, AC3, AC4, AC6, AC7, AC8, AC9", "yes"),
+    ],
+    ids=["no-coverage", "covers-only", "partial-only", "covers-and-partial"],
+)
+def test_a_done_slice_missing_from_the_ledger_gets_a_line_that_carries_exactly_its_coverage(
+    covers, partial, covered, partly, left, eligible
+):
+    from test_candidate_set import _run, _tokens
+
+    parent = sp.Parent("streaming-export", "The streaming export slice", "Exports stream.", covers, partial, "2026-09-03")
+    body = sp.reconcile(spec_body(NINE, ledger=[]), [parent])
+
+    result = _run(body)
+    assert result.returncode == 0, result.stderr
+    tokens = _tokens(result.stdout)
+    assert (tokens["covered"], tokens["partial"], tokens["candidates"], tokens["complete-eligible"]) == (
+        covered, partly, left, eligible)
+
+
+# -- a ledger line that lacks its parent's coverage ----------------------------
+
+
+def _legacy(name, covers=None, partial=None):
+    return sp.Parent(name, name, "A claim.", covers, partial, "2026-01-01")
+
+
+def _entries(body):
+    import candidate_set
+
+    return {e.task_id: e for e in candidate_set.parse_ledger_entries(body)}
+
+
+def test_a_no_token_ledger_line_gains_its_parents_coverage_once_and_a_second_pass_changes_nothing():
+    from test_ledger_gate import BACKFILL_MONOTONIC
+
+    parent = _legacy("legacy", covers="AC1, AC2")
+    once = sp.reconcile(BACKFILL_MONOTONIC, [parent])
+
+    assert _entries(BACKFILL_MONOTONIC)["legacy"].covers == []
+    assert _entries(once)["legacy"].covers == ["AC1", "AC2"]
+    assert sp.reconcile(once, [parent]) == once
+    assert len(_entries(once)) == 1
+
+
+def test_a_ledger_line_that_already_carries_a_token_is_never_rewritten_when_its_parent_disagrees(tmp_path):
+    from test_ledger_gate import WIDENED_CONTRADICTS_PARENT, _run, _write_parent_coverage
+
+    result = sp.reconcile(WIDENED_CONTRADICTS_PARENT, [_legacy("alpha", covers="AC9")])
+
+    assert result == WIDENED_CONTRADICTS_PARENT
+    gate = _run(result, ["--parent-coverage", _write_parent_coverage(tmp_path, {"alpha": {"covers": "AC9"}})])
+    assert gate.returncode == 1 and "coverage-contradicts-parent" in gate.stderr
+
+
+def test_a_no_token_ledger_line_stays_as_it_is_when_its_parent_carries_no_coverage_either():
+    from test_ledger_gate import BACKFILL_MONOTONIC, _run
+
+    assert sp.reconcile(BACKFILL_MONOTONIC, [_legacy("legacy")]) == BACKFILL_MONOTONIC
+    assert _run(BACKFILL_MONOTONIC).returncode == 0
+
+
+def test_a_lenient_ledger_line_that_already_names_coverage_is_not_extended_on_any_pass():
+    lenient = (
+        "## Acceptance Criteria\n\n- **AC1.** A fixture criterion.\n- **AC2.** A fixture criterion.\n\n"
+        "## Slices\n\n- **First slice** — a fixture value claim with a malformed parenthetical. "
+        "(`task/lenient`, covers AC1)\n"
+    )
+    parent = _legacy("lenient", covers="AC2")
+    once = sp.reconcile(lenient, [parent])
+    assert once == lenient
+    assert sp.reconcile(sp.reconcile(once, [parent]), [parent]) == lenient
+
+
+def test_the_ledger_gate_and_the_candidate_set_accept_a_ledger_after_its_lines_gain_their_coverage(tmp_path):
+    from test_candidate_set import _run as run_candidates
+    from test_ledger_gate import _run as run_ledger, _write_parent_coverage
+
+    fixture = (Path(__file__).parent / "fixtures" / "ledger_backfill_end_to_end.md").read_text(encoding="utf-8")
+    before = run_candidates(fixture)
+    assert "complete-eligible: no" in before.stdout and "candidates: AC1, AC2" in before.stdout
+
+    parents = [_legacy("legacy-one", covers="AC1"), _legacy("legacy-two", covers="AC2")]
+    body = sp.reconcile(fixture, parents)
+    coverage = _write_parent_coverage(tmp_path, {"legacy-one": {"covers": "AC1"}, "legacy-two": {"covers": "AC2"}})
+
+    assert run_ledger(body, ["--parent-coverage", coverage]).returncode == 0
+    after = run_candidates(body)
+    assert "complete-eligible: yes" in after.stdout and "candidates: none" in after.stdout

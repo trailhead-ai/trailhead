@@ -225,7 +225,7 @@ def test_a_slash_heavy_path_alone_does_not_trip_the_exit_code(tmp_path):
     f = _write(
         tmp_path,
         "path-only.txt",
-        "Read tools/craft/plugins/craft/skills/slice/SKILL.md for the ritual.\n",
+        "Read tools/craft/plugins/craft/skills/slice/steps/propose.md for the ritual.\n",
     )
     result = _run(f)
     assert result.returncode == 0, (

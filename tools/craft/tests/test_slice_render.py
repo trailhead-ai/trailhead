@@ -11,6 +11,7 @@ import pytest
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import pending_check  # noqa: E402
 import slice_render as sr  # noqa: E402
 
 SPEC_BODY = """# The spec
@@ -185,3 +186,18 @@ def test_an_unreadable_render_exits_with_a_reason_code_and_prints_nothing(tmp_pa
     code = sr.main(["--repo", str(tmp_path), "--run", "nope", "--step", "stop", "--spec", "s"], env={})
     out = capsys.readouterr()
     assert code == 2 and out.out == "" and "reason-code: render-failed" in out.err
+
+
+@pytest.mark.parametrize("code", [*pending_check.STUCK_REASON_CODES, "unread"])
+def test_an_open_slice_blocked_for_any_stuck_detector_code_is_named_with_a_reason_sentence(code):
+    line = sr._open_slice_lines({"open-slice": [f"task/first | First slice | {code}"]})[-1]
+    reason = line.partition("task/first: First slice (")[2].removesuffix(")")
+    assert reason
+    if code in sr._FOLLOWUP_CODES:
+        assert reason == sr._FOLLOWUP_CODES[code]
+    else:
+        assert reason == "it has not reached done, dropped or superseded"
+
+
+def test_the_open_slice_reasons_the_stop_explains_are_codes_the_stuck_detector_emits():  # inert-gate: allow code-vs-document consistency check
+    assert set(sr._FOLLOWUP_CODES) <= {*pending_check.STUCK_REASON_CODES, "unread"}

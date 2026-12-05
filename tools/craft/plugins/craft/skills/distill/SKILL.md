@@ -71,12 +71,12 @@ names, and vault names all arrive from a git-synced vault a teammate can write, 
 substitutes them into `lore search`, `lore record show`, and `lore record update` invocations
 throughout. Validate each one against the safe-value shape `^[A-Za-z0-9._/-]+$` **before ANY
 substitution** — the same rule `_shared/security.md` codifies for any vault-sourced value entering a
-command, and the same one `plan/SKILL.md` and `slice/SKILL.md` already apply. This validation
-**governs every substitution site** in this document, not a fixed count of them: a site added later
-is covered by it without amending this rule. A value that fails the check is **never substituted,
-quoted, or escaped in** — refuse loudly and stop. Silently omitting it would turn a refusal into a
-query that returns zero hits and reads as "nothing found", which is exactly the wrong report for a
-record whose id could not be trusted.
+command, and the same one `plan/SKILL.md` and `slice/SKILL.md` (its Argument section) already apply.
+This validation **governs every substitution site** in this document, not a fixed count of them: a
+site added later is covered by it without amending this rule. A value that fails the check is
+**never substituted, quoted, or escaped in** — refuse loudly and stop. Silently omitting it would
+turn a refusal into a query that returns zero hits and reads as "nothing found", which is exactly
+the wrong report for a record whose id could not be trusted.
 
 **Every batch update passes `--vault <name>` explicitly.** `lore record update` locates a record by
 scanning the configured vaults in **config order**, so an unscoped update in a multi-vault install
@@ -129,9 +129,9 @@ On success the first line is `lore distill-queue — nothing waiting` (report th
 
   > no task edges — link tasks or distill by target
 
-  Both remedies are named on purpose: the spec may be genuinely unlinked (link the tasks and
-  re-sweep) or simply distillable from its own text (use targeted mode). Guessing at the tree from
-  prose alone is how a cluster comes out wrong.
+Both remedies are named on purpose: the spec may be genuinely unlinked (link the tasks and re-sweep)
+or simply distillable from its own text (use targeted mode). Guessing at the tree from prose alone
+is how a cluster comes out wrong.
 - A line `<vault>/spec/ (a record whose name is not a valid record id)` names nothing the sweep can
   act on: report it as unusable and go on. This fixed-phrase line is exempt from the stop below: it
   is reported and skipped, and nothing from it is substituted anywhere.

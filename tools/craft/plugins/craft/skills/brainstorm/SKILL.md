@@ -75,11 +75,12 @@ into `lore record create` and `lore record update` invocations — most exposed 
 routed-task close-out in step 6a, which interpolates two such names into one executed command.
 Validate each one against the safe-value shape `^[A-Za-z0-9._/-]+$` **before ANY substitution** —
 the same untrusted-vault-value rule `_shared/security.md` codifies, and the same one
-`slice/SKILL.md`, `plan/SKILL.md`, and `distill/SKILL.md` already apply. This validation **governs
-every substitution site** in this document, not a fixed count of them: a site added later is covered
-by it without amending this rule. A value that fails the check is **never substituted, quoted, or
-escaped in** — refuse loudly and stop. Silently omitting it would turn a refusal into a command that
-reads as an ordinary result, which is exactly the wrong report for a name that could not be trusted.
+`slice/SKILL.md` (its Argument section), `plan/SKILL.md`, and `distill/SKILL.md` already apply. This
+validation **governs every substitution site** in this document, not a fixed count of them: a site
+added later is covered by it without amending this rule. A value that fails the check is **never
+substituted, quoted, or escaped in** — refuse loudly and stop. Silently omitting it would turn a
+refusal into a command that reads as an ordinary result, which is exactly the wrong report for a
+name that could not be trusted.
 
 ## Process
 
@@ -122,8 +123,8 @@ and take the absence path directly, stating `production` for that repository —
 file yields empty stdin, and empty stdin is the resolver's own fail-closed path (exit 2,
 `reason-code: empty-stdin`), never the absence path, so invoking the resolver on it would leak a
 non-zero exit into the session instead of resolving a level. When the file exists, pipe it into the
-resolver, by the same absolute-path convention the existing gate invocations use (`slice/SKILL.md`,
-`gauntlet/SKILL.md`):
+resolver, by the same absolute-path convention the existing gate invocations use
+(`gauntlet/SKILL.md`, `plan/SKILL.md`):
 
 ```sh
 cat <repo-root>/CLAUDE.md | ${CLAUDE_PLUGIN_ROOT}/scripts/maturity_resolve.py

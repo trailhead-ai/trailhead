@@ -7,6 +7,12 @@ document says; only a run can show what it causes.
 Same role as `MANUAL-SMOKE.md`, different boundary — that file covers the plugin-system
 boundary (install, agent registration); this one covers the behavioral boundary.
 
+**Note on the slice procedure.** Entries below that cite `skills/slice/SKILL.md` and its numbered steps are dated
+measurement records of the old procedure. That procedure was deleted when the slice moved onto the run engine: its
+`SKILL.md` is now the short loop a session runs, and the work it described lives in the engine's scripts and in
+`skills/slice/steps/propose.md`. The old fingerprints and line references no longer match any file; they are kept as
+the record of what was measured.
+
 **The protocol — how to write and run a case with the plugin eval runner, what its
 sandbox confines, and the retained discipline for a result — is in
 [`docs/eval-protocol.md`](../../docs/eval-protocol.md).** This file is craft's
