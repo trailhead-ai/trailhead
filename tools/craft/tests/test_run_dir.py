@@ -257,6 +257,21 @@ class TestAllocation:
         assert meta["evidence_required"] == {"DONE": ["committed", "clean"]}
 
 
+    def test_repeated_require_for_one_outcome_merges_its_claims(self, call, repo):
+        run = open_run(call, repo)
+        r = call("begin", "--run", run, "--step", "build", "--outcomes", "DONE", "--success", "DONE",
+                 "--require", "DONE=committed", "--require", "DONE=clean+committed", repo=repo)
+        meta = json.loads((attempt_of(r).parents[1] / "step.json").read_text())
+        assert meta["evidence_required"] == {"DONE": ["committed", "clean"]}
+
+    @pytest.mark.parametrize("item", ["DONE=", "DONE"])
+    def test_a_require_with_no_claims_is_refused_and_writes_nothing(self, call, repo, vault, item):
+        run = open_run(call, repo)
+        r = begin(call, repo, run, require=item)
+        assert (r.code, r.reason) == (2, "usage")
+        assert log(vault, "step-entered") == []
+
+
 class TestBranchesAndFencing:
     def test_begin_creates_one_attempt_folder_and_event_per_branch(self, call, repo, vault):
         run = open_run(call, repo)

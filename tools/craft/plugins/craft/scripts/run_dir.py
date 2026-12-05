@@ -639,7 +639,10 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
     for item in a.require:
         outcome, _, claims = item.partition("=")
         _check(outcome, OUTCOME_RE, "--require outcome")
-        requires[outcome] = _parse_names(claims.replace("+", ","), CLAIM_RE, "--require claim")
+        listed = _parse_names(claims.replace("+", ","), CLAIM_RE, "--require claim")
+        if not listed:
+            raise Refusal(f"--require {outcome} names no claims", "usage")
+        requires[outcome] = [*requires.get(outcome, []), *(c for c in listed if c not in requires.get(outcome, []))]
     for name in success:
         if name not in outcomes:
             raise Refusal(f"success outcome {name} is not among --outcomes", "usage")
