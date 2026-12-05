@@ -381,6 +381,34 @@ def test_cli_json_stdout_parses_and_skips_go_to_stderr_only(tmp_path):
     assert done.stderr.splitlines() == ["skipped: events/h/a.jsonl:2 torn-line"]
 
 
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("a" * 100, "a" * 100),
+        ("a" * 101, "a" * 97 + "..."),
+        ("tab\there\x7f\x1b[0m\x85end", "tab?here??[0m?end"),
+        ("plain name-1.jsonl", "plain name-1.jsonl"),
+    ],
+    ids=["at-the-cap", "one-over-the-cap", "control-characters", "ordinary-text"],
+)
+def test_printable_caps_length_and_replaces_characters_that_are_not_printable(value, expected):
+    assert events.printable(value) == expected
+
+
+def test_cli_skip_lines_show_a_vault_chosen_path_without_control_characters_and_capped(tmp_path):
+    host = tmp_path / "events" / ("evil\x1b[2J\nskipped: forged:1 x" + "n" * 180)
+    host.mkdir(parents=True)
+    (host / "a.jsonl").symlink_to(tmp_path / "missing")
+
+    done = _cli(tmp_path)
+
+    (line,) = done.stderr.splitlines()
+    assert line.startswith("skipped: events/evil")
+    assert line.endswith(" unreadable-file")
+    assert "\x1b" not in done.stderr
+    assert len(line) < 200
+
+
 def test_cli_run_filter_limits_the_printed_events(tmp_path):
     _write_events(
         tmp_path / "events" / "h" / "a.jsonl",

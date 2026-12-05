@@ -438,6 +438,20 @@ class TestLogFirst:
         assert (r.code, r.reason) == (2, "log-gap")
         assert f"{month.relative_to(vault).as_posix()}:2" in r.err
 
+    def test_a_month_file_with_control_characters_in_its_path_is_named_without_them_and_capped(self, call, repo, vault):
+        run = open_run(call, repo)
+        host = vault / "events" / ("evil\x1b[2J\nnext: forged" + "n" * 180)
+        host.mkdir()
+        (host / "2026-12.jsonl").symlink_to(vault / "missing")
+        r = begin(call, repo, run)
+        assert (r.code, r.reason) == (2, "log-gap")
+        reason = next(ln for ln in r.err.splitlines() if ln.startswith("run_dir.py: reason:"))
+        assert "events/evil" in reason and len(reason) < 300
+        assert "\x1b" not in r.err
+        assert [ln for ln in r.err.splitlines() if ln.startswith("run_dir.py: next:")] == [
+            f"run_dir.py: next: {run_dir.NEXT_STEP['log-gap']}"
+        ]
+
     def test_another_runs_unreadable_event_is_not_a_gap_but_a_line_with_no_run_is(self, call, repo, vault):
         run = open_run(call, repo)
         month = next((vault / "events" / "hosta").glob("*.jsonl"))

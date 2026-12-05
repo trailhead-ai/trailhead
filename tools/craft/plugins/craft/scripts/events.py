@@ -39,8 +39,9 @@ event's own UTC month. It fills in `id`, `time`, `source` and `sinceprevms`
 the month before the run's opening month on). Under an exclusive `flock` on the vault's `.lore.lock` (the lock `lore sync` holds while it
 rebases) and then on the file itself it
 writes a newline if the last byte is not one, then the event as one `O_APPEND`
-write, then fsyncs; it never truncates or rewrites and creates no lock or
-temporary file under `events/`. The serialised line goes through
+write, then fsyncs; a failed write is rolled back by truncating the file to the size it had
+under the lock, earlier lines are never rewritten, and no lock or temporary file is created under
+`events/`. The serialised line goes through
 `criterion_gate.scrub_credential_shaped` first and is refused if that changes
 anything. Every refusal raises `EventRefused` carrying a reason code and leaves
 no partial line. Codes: `invalid-event`, `credential-shaped`, `bad-host`,
@@ -375,6 +376,12 @@ def read_events(vault_root, run: str | None = None, since_month: str | None = No
     return found, skips
 
 
+def printable(value, limit: int = 100) -> str:
+    """`value` as one line of printable characters, at most `limit` long, for a path the vault chose."""
+    text = "".join(c if c.isprintable() else "?" for c in str(value))
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 class EventRefused(Exception):
     """A write or read was refused; `code` is the reason code, `field` the
     offending field when one is to blame (never its value)."""
@@ -647,7 +654,7 @@ def main(argv=None, runner=None) -> int:
         print(f"refused: {err.reason}", file=sys.stderr)
         return 2
     for rel, number, code in skips:
-        print(f"skipped: {rel}:{number} {code}", file=sys.stderr)
+        print(f"skipped: {printable(rel)}:{number} {code}", file=sys.stderr)
     if args.json:
         print(json.dumps(found))
     else:

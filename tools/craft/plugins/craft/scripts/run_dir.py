@@ -424,7 +424,7 @@ def _read(vault: Path, runid: str | None):
         raise events.EventRefused("read-failed") from None
     for rel, line, code in skips:
         if not _skip_is_another_runs(vault, rel, line, runid):
-            raise Refusal(f"the event log has a line this run cannot account for: {rel}:{line} ({code})", "log-gap")
+            raise Refusal(f"the event log has a line this run cannot account for: {events.printable(rel)}:{line} ({code})", "log-gap")
     return found
 
 
