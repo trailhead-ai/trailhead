@@ -778,16 +778,17 @@ def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(w
 # -- records over the log ---------------------------------------------------
 
 
-def test_a_parent_existing_while_the_log_shows_create_pending_yields_adopt_with_a_disagreement_line(world):
+def test_a_parent_another_run_created_does_not_pre_empt_the_create_step(world):
     world.use(CREATE_FIRST)
     world.stub.parent = "the-slice-parent"
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
     world.open()
 
-    action = world.next().json
+    first = world.next().json
+    second = world.next().json
 
-    assert action["action"] == "adopt" and action["parent"] == "the-slice-parent" and action["step"] == "create"
-    assert "create" in action["disagreement"] and "the-slice-parent" in action["disagreement"]
-    assert world.stub.script_calls == []
+    assert first["action"] == "end" and second["action"] == "end"
+    assert [c[0] for c in world.stub.script_calls] == ["creator.py"]
 
 
 def test_a_parent_this_run_created_is_reported_once_and_the_next_call_advances_into_create(world):
@@ -825,6 +826,15 @@ def test_the_default_records_reader_finds_the_slice_parent_linked_to_the_spec(lo
 
     assert found == {"parent": "a-slice-parent", "created_here": False}
     assert run_engine.read_records("another-spec", runner=lore) == {"parent": None, "created_here": False}
+
+
+@pytest.mark.parametrize("status", ["done", "dropped"])
+def test_the_default_records_reader_ignores_a_slice_parent_that_is_no_longer_open(lore, status):
+    argv = ["record", "create", "--kind", "task", "--title", "Old parent", "--status", status]
+    argv += ["--label", "craft/slice-parent=true", "--label", f"craft/slice-run={RUNID}"]
+    assert lore(argv + ["--related", f"spec={SPEC}"], "body\n").returncode == 0
+
+    assert run_engine.read_records(SPEC, runner=lore, run_id=RUNID) == {"parent": None, "created_here": False}
 
 
 def test_the_default_records_reader_prefers_the_parent_carrying_this_runs_id(lore):

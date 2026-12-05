@@ -165,7 +165,7 @@ def _park(reason: str, step: str | None, **extra) -> dict:
 
 def _adopt(step: dict, records) -> dict | None:
     parent = (records or {}).get("parent")
-    if step["name"] != "create" or step["kind"] != "script" or not parent:
+    if step["name"] != "create" or step["kind"] != "script" or not parent or not (records or {}).get("created_here"):
         return None
     line = f"the log shows step create pending but the records show slice parent {parent} exists; going by the records"
     return {
@@ -312,9 +312,6 @@ def _item_count(history: list[dict], loop: str) -> int:
 def _after_script(step, seq, here, history, stepfile, records) -> dict:
     prepared = _ran(here)
     if not prepared:
-        adopt = _adopt(step, records)
-        if adopt and not adopt["created_here"]:
-            return adopt
         return {
             "action": "script-run",
             "phase": "run",
@@ -402,13 +399,13 @@ def real_script(path: Path, args: list[str]):
 
 
 def read_records(spec: str, runner=None, run_id: str | None = None) -> dict:
-    """What the records say about a run's spec: `{"parent": <name of its slice parent task> or None,
+    """What the records say about a run's spec: `{"parent": <name of its open slice parent task> or None,
     "created_here": <whether that parent carries the label craft/slice-run=<run_id>>}`. A parent this run
     created is preferred over another one."""
     runner = runner or events.lore_runner
     if not events.NAME_RE.fullmatch(spec):
         raise EngineRefusal("unsafe-record-name", "the spec name is not a safe name")
-    query = f"kind:task related-spec:{spec} has:label.craft.slice-parent"
+    query = f"kind:task related-spec:{spec} has:label.craft.slice-parent -status:done -status:dropped -status:superseded"
     try:
         done = runner(["search", query, "--json", "--limit", "20"])
         hits = json.loads(done.stdout).get("hits") if done.returncode == 0 else None
