@@ -681,9 +681,20 @@ def _cmd_begin(ctx: Ctx, a) -> int:
             _scrub_clean(b, "branch")
             _scrub_clean(_rel([*step_parts, b, "attempt-1"], REPORT_FILE), "path")
         opened = state.opened
-        ctx.emit("step-entered", {"stepsha": _step_hash(info)}, opened, step=step, seq=seq, branch="all", attempt=0, task=a.task)
-        for b in branches:
-            ctx.emit("attempt-started", {}, opened, step=step, seq=seq, branch=b, attempt=1, task=a.task)
+        landed = []
+        try:
+            ctx.emit("step-entered", {"stepsha": _step_hash(info)}, opened, step=step, seq=seq, branch="all", attempt=0, task=a.task)
+            landed.append(f"step-entered for seq {seq}")
+            for b in branches:
+                ctx.emit("attempt-started", {}, opened, step=step, seq=seq, branch=b, attempt=1, task=a.task)
+                landed.append(f"attempt-started for {b}")
+        except events.EventRefused as e:
+            if not landed:
+                raise
+            raise Refusal(
+                f"{e.reason}; the log already holds {', '.join(landed)}", e.code,
+                "run check --context resume for each branch named above, then begin the step again; it takes the next seq",
+            ) from None
         step_dir = _mkdir_inside(root, step_parts)
         _atomic_write(step_dir, "step.json", (json.dumps(info, indent=2) + "\n").encode())
         print(f"seq: {seq}")

@@ -398,7 +398,31 @@ class TestLogFirst:
         finally:
             host_dir.chmod(0o700)
         assert r.code == 2 and r.reason in ("unwritable", "write-failed")
+        assert "nothing was written to the log" in r.err
         assert not (tmp_path / "cache" / "craft" / "runs" / run / "steps").exists()
+
+    def test_a_begin_that_fails_after_some_events_landed_names_them_and_how_to_continue(self, call, repo, vault):
+        import resource
+        import signal
+
+        run = open_run(call, repo)
+        begin(call, repo, run, branches="a")
+        verdict(call, repo, run, "a")
+        month = next((vault / "events" / "hosta").glob("*.jsonl"))
+        sizes = [len(ln) + 1 for ln in month.read_bytes().splitlines()[-2:]]
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        previous = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (month.stat().st_size + sum(sizes) + 50, hard))
+        try:
+            r = begin(call, repo, run, step="gate", branches="a,b")
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+            signal.signal(signal.SIGXFSZ, previous)
+        assert (r.code, r.reason) == (2, "write-failed")
+        assert "nothing was written" not in r.err
+        assert "step-entered for seq 2" in r.err and "attempt-started for a" in r.err and "a, b" not in r.err
+        assert "check --context resume" in r.err
+        assert [(e["seq"], e["branch"]) for e in log(vault)[-2:]] == [(2, "all"), (2, "a")]
 
     def test_a_planted_file_where_the_folder_goes_leaves_the_attempt_open_until_resume_check(self, call, repo, tmp_path):
         run = open_run(call, repo)
