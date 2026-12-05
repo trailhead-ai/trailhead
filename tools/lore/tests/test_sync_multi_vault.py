@@ -1915,6 +1915,49 @@ def test_sync_leaves_other_files_under_events_uncommitted_and_names_them(tmp_pat
     assert stray in r.stderr, r.stderr
 
 
+@pytest.mark.parametrize("kind", ["symlink", "trailing-newline-name"])
+def test_sync_leaves_an_event_path_that_is_not_a_plain_jsonl_file_uncommitted_and_names_it(tmp_path, kind):
+    """A symlink or a name that only matches `*.jsonl` up to a trailing newline is
+    never staged, while the regular event file beside it still is."""
+    default, config_home, state_dir = _synced_vault_with(tmp_path)
+    good = default / "events" / "hostA" / "2026-12.jsonl"
+    good.parent.mkdir(parents=True)
+    good.write_text('{"n": 1}\n')
+    if kind == "symlink":
+        stray = "events/hostA/link.jsonl"
+        (default / stray).symlink_to(good)
+    else:
+        stray = "events/hostA/x.jsonl\n"
+        (default / stray).write_text("x\n")
+
+    r = run_cli(["sync"], config_home=config_home, state_dir=state_dir)
+
+    assert r.returncode == 0, r.stderr
+    tracked = _git(default, "ls-files", "-z").stdout.split("\0")
+    assert "events/hostA/2026-12.jsonl" in tracked
+    assert stray not in tracked
+    assert stray in r.stderr, r.stderr
+
+
+def test_sync_commits_the_rest_of_the_vault_when_an_event_file_is_gitignored_and_names_it(tmp_path):
+    """An event file the vault's .gitignore hides is named in the notice and never
+    handed to `git add`, so it cannot make the whole vault's sync fail."""
+    default, config_home, state_dir = _synced_vault_with(tmp_path)
+    (default / ".gitignore").write_text((default / ".gitignore").read_text() + "events/hostA/hidden.jsonl\n")
+    good = default / "events" / "hostA" / "2026-12.jsonl"
+    good.parent.mkdir(parents=True)
+    good.write_text('{"n": 1}\n')
+    (default / "events" / "hostA" / "hidden.jsonl").write_text('{"n": 2}\n')
+
+    r = run_cli(["sync"], config_home=config_home, state_dir=state_dir)
+
+    assert r.returncode == 0, r.stderr
+    tracked = _git(default, "ls-files").stdout.split()
+    assert "events/hostA/2026-12.jsonl" in tracked
+    assert "events/hostA/hidden.jsonl" not in tracked
+    assert "events/hostA/hidden.jsonl" in r.stderr, r.stderr
+
+
 def test_sync_never_commits_the_lock_file_with_a_predating_gitignore(tmp_path):
     """`.lore.lock` is never committed, even in a vault whose `.gitignore`
     predates the scaffolded `*.lock` pattern — the existing belt-and-braces

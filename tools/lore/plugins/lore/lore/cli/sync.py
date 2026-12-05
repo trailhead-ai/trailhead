@@ -95,6 +95,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import time
 from contextlib import ExitStack
@@ -1079,19 +1080,36 @@ def _push_one(
 _COMMIT_SCOPE_ROOT_FILES = (".gitignore",)
 
 #: The only files under `events/` that are committed: `events/<host>/<name>.jsonl`.
-_EVENT_FILE_RE = re.compile(r"^" + re.escape(EVENTS_DIR) + r"/[^/]+/[^/]+\.jsonl$")
+_EVENT_FILE_RE = re.compile(re.escape(EVENTS_DIR) + r"/[^/]+/[^/]+\.jsonl")
 
 
-def _untracked_event_paths(vault: Path) -> list[str]:
+def _untracked_event_paths(vault: Path, *, include_ignored: bool = True) -> list[str]:
     """Every untracked file under `events/`, one path per file (a status line
-    collapses an untracked directory to its name). Ignored files are listed too,
-    so a stray the vault's `.gitignore` hides is still named in the notice."""
+    collapses an untracked directory to its name). Ignored files are listed too
+    unless *include_ignored* is false, so a stray the vault's `.gitignore` hides
+    is still named in the notice."""
     if not (vault / EVENTS_DIR).is_dir():
         return []
-    rc, out, _ = _git(vault, "ls-files", "-z", "--others", "--", EVENTS_DIR)
+    ignore_args = [] if include_ignored else ["--exclude-standard"]
+    rc, out, _ = _git(vault, "ls-files", "-z", "--others", *ignore_args, "--", EVENTS_DIR)
     if rc != 0:
         return []
     return sorted(p for p in out.split("\0") if p)
+
+
+def _stageable_event_paths(vault: Path) -> list[str]:
+    """The untracked event files staging may add: not ignored, named
+    `events/<host>/<name>.jsonl` exactly, and a regular file (never a symlink)."""
+    out = []
+    for p in _untracked_event_paths(vault, include_ignored=False):
+        if not _EVENT_FILE_RE.fullmatch(p):
+            continue
+        try:
+            if stat.S_ISREG(os.lstat(vault / p).st_mode):
+                out.append(p)
+        except OSError:
+            continue
+    return out
 
 def _untracked_allowlist_pathspecs(vault: Path) -> list[str]:
     """The allow-listed pathspecs an UNTRACKED addition may be staged under in
@@ -1115,13 +1133,13 @@ def _untracked_allowlist_pathspecs(vault: Path) -> list[str]:
     """
     candidates = sorted(record_model.KINDS) + [_SITES_DIR, *_COMMIT_SCOPE_ROOT_FILES]
     paths = [name for name in candidates if (vault / name).exists()]
-    paths += [
-        f":(literal){p}" for p in _untracked_event_paths(vault) if _EVENT_FILE_RE.match(p)
-    ]
+    paths += [f":(literal){p}" for p in _stageable_event_paths(vault)]
     return paths
 
 
-def _stray_untracked_paths(status_lines: list[str], allowed_tops: set[str]) -> list[str]:
+def _stray_untracked_paths(
+    status_lines: list[str], allowed_tops: set[str], stageable_events: set[str]
+) -> list[str]:
     """Untracked paths in *status_lines* whose top-level component is not one of
     *allowed_tops* — content that will never be staged and must be reported
     rather than silently swallowed. Tracked lines (any code other than ``??``)
@@ -1134,7 +1152,7 @@ def _stray_untracked_paths(status_lines: list[str], allowed_tops: set[str]) -> l
         path = line[3:].strip()
         top = path.split("/", 1)[0]
         if top == EVENTS_DIR:
-            if not _EVENT_FILE_RE.match(path):
+            if path not in stageable_events:
                 strays.append(path)
         elif top not in allowed_tops:
             strays.append(path)
@@ -1160,7 +1178,7 @@ def _probe_vault_status(vault: Path) -> tuple[int, list[str], list[str], list[st
         lines.append(ln)
     lines += [f"?? {p}" for p in _untracked_event_paths(vault)]
     allowed = set(_untracked_allowlist_pathspecs(vault))
-    strays = _stray_untracked_paths(lines, allowed)
+    strays = _stray_untracked_paths(lines, allowed, set(_stageable_event_paths(vault)))
     stray_set = set(strays)
     committable = [
         ln for ln in lines
