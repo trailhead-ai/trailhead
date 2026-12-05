@@ -137,7 +137,6 @@ PUT_KINDS = {"full": "full.md", "report": "report.json"}
 REPORT_FILE = "report.json"
 STEP_FILE = "step.json"
 EVIDENCE_DIR = "evidence"
-HEAD_CLAIMS = ("committed", "clean")
 REPORT_KEYS = frozenset({"outcome", "summary", "decision", "files", "evidence"})
 SUMMARY_MAX_LINES = 3
 SUMMARY_MAX_LINE = 200
@@ -831,7 +830,11 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
     absent = [c for c in required if c not in listed]
     if absent:
         raise Refusal(f"the report leaves out required claims: {' '.join(absent)}", "evidence-missing")
-    head = None
+    top = _repo_top(ctx.git, a.repo)
+    r = ctx.git(["rev-parse", "HEAD"], top)
+    head = r.stdout.strip() if r.returncode == 0 else ""
+    r = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"], top)
+    branch = r.stdout.strip() if r.returncode == 0 else ""
     for claim in listed:
         raw = _read_regular(attempt_dir / EVIDENCE_DIR / f"{claim}.json", EVIDENCE_MAX_BYTES)
         try:
@@ -842,13 +845,14 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
             raise Refusal(f"no evidence.py file for {claim}", "evidence-missing")
         if not ev["ok"]:
             raise Refusal(f"the evidence for {claim} shows it does not hold", "evidence-contradicts-report")
-        if claim in HEAD_CLAIMS:
-            if head is None:
-                r = ctx.git(["rev-parse", "HEAD"], _repo_top(ctx.git, a.repo))
-                head = r.stdout.strip() if r.returncode == 0 else ""
-            if ev["head"] != head:
-                raise Refusal(f"the {claim} evidence was taken at {str(ev['head'])[:12]}, the checkout is at {head[:12]}",
-                              "evidence-contradicts-report")
+        if not isinstance(ev["repo"], str) or os.path.realpath(ev["repo"]) != str(top):
+            raise Refusal(f"the {claim} evidence was taken in another repository", "evidence-contradicts-report")
+        if ev["branch"] != branch:
+            raise Refusal(f"the {claim} evidence names branch {str(ev['branch'])[:40]!r}, the checkout is on {branch[:40]!r}",
+                          "evidence-contradicts-report")
+        if ev["head"] != head:
+            raise Refusal(f"the {claim} evidence was taken at {str(ev['head'])[:12]}, the checkout is at {head[:12]}",
+                          "evidence-contradicts-report")
 
 
 def _judge_report(ctx: Ctx, a, root: Path, state: RunState, attempt_dir: Path, context: str) -> tuple[str, str, bytes | None]:

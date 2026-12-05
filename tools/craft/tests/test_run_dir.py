@@ -732,3 +732,35 @@ class TestEvidenceBacksSuccess:
         assert json.loads((d / "evidence" / "clean.json").read_text())["ok"] is False
         assert self.judged(call, repo, vault, run, evidence_names=("clean",), outcome="BLOCKED") == (
             "failed", "evidence-contradicts-report")
+
+    @pytest.mark.parametrize("kind", ["repo", "branch"])
+    def test_evidence_taken_for_another_repository_or_branch_fails_the_attempt(self, call, repo, vault, tmp_path, kind):
+        run, d, root, base, sha = self.started(call, repo, require="DONE=clean")
+        if kind == "repo":
+            other = tmp_path / "clone"
+            git(tmp_path, "clone", "-q", str(repo), str(other))
+            self.claim(other, root, d, "clean")
+        else:
+            self.claim(repo, root, d, "clean", "--branch", "elsewhere")
+        assert json.loads((d / "evidence" / "clean.json").read_text())["ok"] is True
+        assert self.judged(call, repo, vault, run, evidence_names=("clean",)) == ("failed", "evidence-contradicts-report")
+
+    def pushed_setup(self, call, repo, tmp_path):
+        remote = tmp_path / "remote.git"
+        git(tmp_path, "init", "-q", "--bare", str(remote))
+        git(repo, "remote", "add", "origin", str(remote))
+        run, d, root, base, sha = self.started(call, repo, require="DONE=pushed")
+        git(repo, "push", "-q", "origin", "work")
+        self.claim(repo, root, d, "pushed", "--attempts", "1")
+        return run
+
+    def test_a_pushed_claim_at_the_checkout_head_is_valid(self, call, repo, vault, tmp_path):
+        run = self.pushed_setup(call, repo, tmp_path)
+        assert self.judged(call, repo, vault, run, evidence_names=("pushed",)) == ("valid", "report-present")
+
+    def test_a_pushed_claim_taken_before_a_later_commit_fails_the_attempt(self, call, repo, vault, tmp_path):
+        run = self.pushed_setup(call, repo, tmp_path)
+        (repo / "later.txt").write_text("l\n")
+        git(repo, "add", "later.txt")
+        git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "later")
+        assert self.judged(call, repo, vault, run, evidence_names=("pushed",)) == ("failed", "evidence-contradicts-report")
