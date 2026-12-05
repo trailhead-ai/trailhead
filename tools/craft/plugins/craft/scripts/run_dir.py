@@ -50,7 +50,10 @@ off the host holding the run. A workspace-placed run is held by the owner its
 manifest names, compared against the camp-declared host name only; a manifest
 with no owner is an ownerless workspace, held by the host it is on. A
 cache-placed run is held by the host named in its run-opened event. The refusal
-names the holder.
+names the holder. The rule stops two hosts, or a worker left on a former host,
+from writing one run by accident; it is not a defence against a hostile process
+of the same user, which controls the environment and hosts.toml the host name is
+read from.
 
 Transfer. camp transfer carries member worktrees, their history and
 conversations, never the workspace directory's craft-runs/, and it sets the
