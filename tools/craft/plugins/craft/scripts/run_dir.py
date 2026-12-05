@@ -6,7 +6,7 @@ step and attempt positions that come from the event log, never from the disk.
     run_dir.py begin  [--run R] --step NAME [--branches a,b] [--task T]
                       [--outcomes A,B] [--success A] [--require A=claim+claim ...]
     run_dir.py retry  [--run R] --branch B
-    run_dir.py put    [--run R] --branch B --attempt K --kind full|report [--text BODY]
+    run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
     run_dir.py check  [--run R] --branch B --context returned|resume
     run_dir.py status [--run R] [--json]
     run_dir.py close  [--run R] [--outcome completed|failed|abandoned]
@@ -697,6 +697,7 @@ def _cmd_retry(ctx: Ctx, a) -> int:
         ctx.emit("attempt-started", {}, state.opened, step=state.step, seq=state.seq, branch=branch,
                  attempt=attempt, task=state.task)
         d = _mkdir_inside(root, parts)
+        print(f"seq: {state.seq}")
         print(f"branch: {branch} attempt: {attempt} dir: {d}")
         return 0
 
@@ -722,8 +723,8 @@ def _cmd_put(ctx: Ctx, a) -> int:
         if state.closed:
             raise Refusal("the run is closed", "run-closed")
         b = state.branches.get(branch)
-        if b is None or not b.open or b.last != a.attempt:
-            raise Refusal(f"branch {branch} attempt {a.attempt} is not the open attempt", "stale-attempt")
+        if state.seq != a.seq or b is None or not b.open or b.last != a.attempt:
+            raise Refusal(f"step {a.seq} branch {branch} attempt {a.attempt} is not the open attempt", "stale-attempt")
         d = _mkdir_inside(root, _attempt_parts(state, branch, a.attempt))
         if a.kind == "report":
             _validate_report(data, _load_step(root, state), d)
@@ -1026,6 +1027,7 @@ def _parser() -> argparse.ArgumentParser:
         if name in ("retry", "put", "check"):
             s.add_argument("--branch", required=True)
         if name == "put":
+            s.add_argument("--seq", required=True, type=int)
             s.add_argument("--attempt", required=True, type=int)
             s.add_argument("--kind", required=True)
             s.add_argument("--text")

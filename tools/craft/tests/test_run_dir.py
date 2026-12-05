@@ -152,8 +152,8 @@ def good_report(**over) -> dict:
     return {**base, **over}
 
 
-def put_report(call, repo, run, body, branch="a", attempt=1) -> Out:
-    return call("put", "--run", run, "--branch", branch, "--attempt", str(attempt), "--kind", "report",
+def put_report(call, repo, run, body, branch="a", attempt=1, seq=1) -> Out:
+    return call("put", "--run", run, "--branch", branch, "--seq", str(seq), "--attempt", str(attempt), "--kind", "report",
                 stdin=json.dumps(body).encode(), repo=repo)
 
 
@@ -274,7 +274,7 @@ class TestBranchesAndFencing:
         run = open_run(call, repo)
         begin(call, repo, run, branches="a,b")
         assert call("retry", "--run", run, "--branch", "a", repo=repo).reason == "attempt-open"
-        assert call("put", "--run", run, "--branch", "b", "--attempt", "1", "--kind", "full",
+        assert call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full",
                     "--text", "x", repo=repo).code == 0
         assert put_report(call, repo, run, good_report(), branch="b").code == 0
         verdict(call, repo, run, "b")
@@ -285,15 +285,31 @@ class TestBranchesAndFencing:
         r = begin(call, repo, run, branches="b")
         d1 = Path(r.out.split("dir: ")[1].split("\n")[0])
         verdict(call, repo, run, "b")
-        closed = call("put", "--run", run, "--branch", "b", "--attempt", "1", "--kind", "full", "--text", "x", repo=repo)
+        closed = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "x", repo=repo)
         assert (closed.code, closed.reason) == (2, "stale-attempt")
         call("retry", "--run", run, "--branch", "b", repo=repo)
-        put1 = call("put", "--run", run, "--branch", "b", "--attempt", "1", "--kind", "full", "--text", "old", repo=repo)
+        put1 = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "old", repo=repo)
         assert (put1.code, put1.reason) == (2, "stale-attempt")
         assert not (d1 / "full.md").exists()
-        put2 = call("put", "--run", run, "--branch", "b", "--attempt", "2", "--kind", "full", "--text", "new", repo=repo)
+        put2 = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "2", "--kind", "full", "--text", "new", repo=repo)
         assert put2.code == 0
         assert (d1.parent / "attempt-2" / "full.md").read_text() == "new\n"
+
+
+    def test_put_from_an_earlier_step_into_the_same_branch_and_attempt_number_is_refused(self, call, repo):
+        run = open_run(call, repo)
+        begin(call, repo, run, branches="worker")
+        verdict(call, repo, run, "worker")
+        second = begin(call, repo, run, branches="worker")
+        d2 = attempt_of(second)
+        late = call("put", "--run", run, "--branch", "worker", "--seq", "1", "--attempt", "1", "--kind", "full",
+                    "--text", "from step one", repo=repo)
+        assert (late.code, late.reason) == (2, "stale-attempt")
+        assert not (d2 / "full.md").exists()
+        current = call("put", "--run", run, "--branch", "worker", "--seq", "2", "--attempt", "1", "--kind", "full",
+                       "--text", "from step two", repo=repo)
+        assert current.code == 0
+        assert (d2 / "full.md").read_text() == "from step two\n"
 
 
 class TestVerdicts:
@@ -472,7 +488,7 @@ class TestHolder:
         before = (vault / "events").stat().st_mtime, len(log(vault))
         for cmd in (
             ["begin", "--run", run, "--step", "gate"],
-            ["put", "--run", run, "--branch", "a", "--attempt", "1", "--kind", "full", "--text", "x"],
+            ["put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "x"],
             ["check", "--run", run, "--branch", "a", "--context", "returned"],
             ["close", "--run", run],
         ):
@@ -529,7 +545,7 @@ class TestConcurrency:
         fd = os.open(d1.parents[3] / ".lock", os.O_RDWR)
         fcntl.flock(fd, fcntl.LOCK_EX)
         try:
-            put = self._spawn(["put", *common, "--attempt", "1", "--kind", "full", "--text", "late"], env)
+            put = self._spawn(["put", *common, "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "late"], env)
             with pytest.raises(subprocess.TimeoutExpired):
                 put.wait(timeout=1.0)
             assert not (d1 / "full.md").exists()
@@ -559,7 +575,7 @@ class TestPathSafety:
         outside.mkdir()
         d1.rmdir()
         d1.symlink_to(outside)
-        put = call("put", "--run", run, "--branch", "b", "--attempt", "1", "--kind", "full", "--text", "x", repo=repo)
+        put = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "x", repo=repo)
         assert (put.code, put.reason) == (2, "symlink")
         assert list(outside.iterdir()) == []
 
@@ -621,7 +637,7 @@ class TestReportShape:
     def test_a_report_that_is_not_a_json_object_is_refused(self, call, repo):
         run = open_run(call, repo)
         begin(call, repo, run)
-        r = call("put", "--run", run, "--branch", "a", "--attempt", "1", "--kind", "report", "--text", "[1]", repo=repo)
+        r = call("put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", "report", "--text", "[1]", repo=repo)
         assert (r.code, r.reason) == (2, "report-shape")
 
     def test_the_limits_of_the_summary_are_accepted(self, call, repo):
