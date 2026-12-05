@@ -155,7 +155,7 @@ def _decide(runner, args, out_dir: Path, notes: list[str] | None = None) -> _Out
             "open-slice",
             *(f"open-slice: task/{n} | {title} | {code}" for n, title, code in parents["blocking"]),
         )
-    sp.gather_state(runner, read, parents)
+    sp.gather_state(runner, read, parents)  # result discarded: this call is a gate that refuses before the reopen write
     note = _reopen_note(runner, read)
     if note and notes is not None:
         notes.append(note)

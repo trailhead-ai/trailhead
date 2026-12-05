@@ -374,6 +374,21 @@ def test_pushed_holds_for_a_non_local_upstream_url(repo, run_dir, tmp_path, url)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+@pytest.mark.parametrize(
+    ("url", "local"),
+    [
+        ("/tmp/a://b", True),
+        ("://host/x", True),
+        ("file:///srv/r.git", True),
+        ("https://example.com/r.git", False),
+        ("ssh://git@host/r", False),
+        ("git@host:r", False),
+    ],
+)
+def test_is_local_url_reads_local_paths_containing_a_scheme_separator_as_local(url, local):
+    assert evidence._is_local_url(url) is local
+
+
 def _flaky(real, fail_first: int):
     calls = {"ls-remote": 0}
 

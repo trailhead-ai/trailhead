@@ -182,8 +182,6 @@ def _check_committed(git, repo: Path, branch: str, base: str | None, shas: list[
 def _is_local_url(url: str) -> bool:
     if url.startswith("file:"):
         return True
-    if "://" in url:
-        return False
     colon, slash = url.find(":"), url.find("/")
     return not (colon > 0 and (slash < 0 or colon < slash))
 
