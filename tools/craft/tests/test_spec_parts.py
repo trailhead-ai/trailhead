@@ -200,6 +200,14 @@ def test_a_spec_name_failing_the_safe_shape_stops_before_any_lore_call(spec, lor
     assert lore.calls == []
 
 
+@pytest.mark.parametrize("vault", ["../escape", "-flag", "has space"], ids=["dotdot", "leading-dash", "space"])
+def test_a_vault_name_failing_the_safe_shape_stops_before_any_lore_call(vault, lore, capsys, tmp_path):
+    out_file = str(tmp_path / "x.json")
+    rc, out, err = run(lore, capsys, "slice-inputs", "--spec", "the-spec", f"--vault={vault}", "--out", out_file)
+    assert (rc, out, code_of(err)) == (2, "", "invalid-name")
+    assert lore.calls == []
+
+
 def test_a_task_name_from_lore_failing_the_safe_shape_never_reaches_a_command(lore, capsys, tmp_path):
     seed_spec(lore, "the-spec", spec_body(ledger=[]))
     vault_dir = lore(["vault", "ls"]).stdout.split("\t")[2].strip()
