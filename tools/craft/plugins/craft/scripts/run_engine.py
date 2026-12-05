@@ -517,7 +517,8 @@ PARK_MESSAGES = {
     ),
     "step-visit-cap": (
         "Step {step} has been reached " + str(STEP_VISIT_CAP) + " times in this run, so the run is parked "
-        "rather than go round again. No record changed. Tell the operator and ask whether to continue."
+        "rather than go round again. No record changed. Tell the operator; no command continues a parked run, so "
+        "to go on they start a new run."
     ),
     "script-failed": (
         "The script for step {step} failed or printed no outcome, so the run is parked. No record changed. "
