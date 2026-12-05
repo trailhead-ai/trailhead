@@ -95,6 +95,12 @@ def case_everything_left_waits_on_a_check(lore):
         "outcome": ["waiting"], "waiting": ["AC1"]}
 
 
+def case_a_failed_check_returns_its_criterion_to_the_candidates(lore):
+    failed = SET_ASIDE + "  - 2026-11-04 failed: the check did not hold\n"
+    return [seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], waiting=failed))], [], {
+        "outcome": ["candidates"], "candidates": ["AC1"]}
+
+
 def case_entries_folded_into_a_slice_that_ended(lore):
     spec = seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], followups=FOLDED))
     return [spec, seed_done_slice(lore, "the-spec")], [], {
@@ -113,6 +119,12 @@ def case_open_slice_parent(lore):
     spec = seed_spec(lore, "the-spec", spec_body(ledger=[]))
     return [spec, slice_parent(lore)], [], {
         "outcome": ["open-slice"], "open-slice": ["task/open-slice | open slice | build-unfinished"]}
+
+
+def case_an_open_slice_parent_that_is_blocked_is_refused_with_its_reason(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    return [spec, slice_parent(lore, status="blocked")], [], {
+        "outcome": ["open-slice"], "open-slice": ["task/open-slice | open slice | parent-blocked"]}
 
 
 def case_spec_linked_follow_up_is_not_an_open_slice(lore):
@@ -165,8 +177,9 @@ def case_ledger_line_whose_parent_does_not_exist(lore):
 CASES = [
     case_candidates, case_draft, case_planned, case_complete_status,
     case_every_criterion_covered_by_a_done_slice, case_everything_left_waits_on_a_check,
+    case_a_failed_check_returns_its_criterion_to_the_candidates,
     case_entries_folded_into_a_slice_that_ended, case_a_done_slice_without_coverage_leaves_completion_uncertified,
-    case_open_slice_parent,
+    case_open_slice_parent, case_an_open_slice_parent_that_is_blocked_is_refused_with_its_reason,
     case_spec_linked_follow_up_is_not_an_open_slice, case_parent_carrying_this_runs_id,
     case_parent_carrying_another_runs_id, case_parent_stuck_only_on_its_manual_check,
     case_entries_without_a_verdict_after_a_build, case_entries_without_a_verdict_once_checked,

@@ -361,7 +361,8 @@ def _committed_craft_repo(repo: Path) -> tuple[Path, Path]:
 
 EXTRACT_STEP = "evals/_lib/extract_step.sh"
 CANDIDATE_SET = "scripts/candidate_set.py"
-SLICE_MEASURES = {"skills/_shared/slice.md", "skills/slice/SKILL.md", EXTRACT_STEP, CANDIDATE_SET}
+STAGE_INPUTS = "evals/_lib/stage_proposer_inputs.py"
+SLICE_MEASURES = {"skills/_shared/slice.md", "skills/slice/steps/propose.md", EXTRACT_STEP, CANDIDATE_SET, STAGE_INPUTS}
 # (case, merge_only, measured prose): what a shortened case keeps from its long form. None carries a
 # needs_merge_model mark.
 SHORTENED_CASES = [
@@ -413,15 +414,13 @@ class TestRealCoreSelection:
 
     @pytest.mark.parametrize("prose", [
         "skills/slice/SKILL.md",
-        "skills/plan/SKILL.md",
-        "templates/plan.md",
-        "agents/planner.md",
+        "skills/_shared/unattended.md",
     ])
     def test_the_whole_ritual_case_runs_at_merge_and_not_at_push_when_an_edit_touches_its_procedure(
         self, prose, tmp_path_factory, capsys
     ):
         repo, rel = _committed_craft_repo(tmp_path_factory.mktemp("craft-whole-ritual"))
-        want = f"{rel.as_posix()}:unattended-slice-then-plan-ends-plan-ready"
+        want = f"{rel.as_posix()}:slice-session-reads-only-reports-and-engine-output"
         _edit(repo, f"{rel.as_posix()}/{prose}")
         _, on_push = _selected(repo, capsys)
         assert want not in on_push

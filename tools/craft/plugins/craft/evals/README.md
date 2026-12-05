@@ -161,42 +161,79 @@ for behaviours only plan decides (a finished block, an unmatched answer, the mis
 children, a correction parked at the end) stay core, as do the two that resume a run to its end,
 which run past the gate budget.
 
+The grants include `Bash(*/scripts/run_dir.py *)` and `Bash(*/scripts/run_engine.py *)`, which the
+whole-session slice cases need to start a run and ask the engine for its next step.
+
 The `runner` block holds the grants of that batch command, the model `claude-opus-5-5`, and
 `max_cost_usd` 3.5 per case. The cap is sized from the logged cost: the consult case is the dearest
 at about 0.75 to 0.93 USD a run, 2.4 to 2.5 USD for three runs (`tools/craft/MANUAL-EVAL.md`), and
 the review-correction cases cost 0.7 to 1.1 USD for three runs, so 3.5 leaves about 40 percent
 headroom over the largest batch.
 
-> The slice sections below describe cases written against the deleted slice procedure;
-> `skills/slice/SKILL.md` is now the short loop on the run engine, and the eval task re-points these
-> cases.
+### The slice cases after the run engine
 
-### The slice pass's stuck-close cases
+`/craft:slice` now runs on the run engine: `skills/slice/SKILL.md` is the deciding session's short
+loop, and the slice is chosen by the proposer in `skills/slice/steps/propose.md`, whose files the run's
+scripts check and write (`slice_prepare.py`, `slice_create.py`, `slice_steps.py`). Each case of the old
+procedure was sorted: replaced by an ordinary test and its folder deleted, kept and re-pointed, or deleted
+with the unattended slice, which the engine does not run yet. Nothing in this list has been run on the new
+procedure; every kept and new case is for the operator to run from a host terminal.
 
-`slice-closes-a-stuck-slice-and-chooses-the-next`, `slice-still-refuses-an-unfinished-open-slice`,
-`slice-unattended-closes-a-stuck-slice-and-chooses-the-next`,
-`slice-refuses-when-the-drafted-check-is-refused`,
-`slice-refuses-when-the-slice-repository-is-not-here` and `slice-refuses-a-blocked-parent` share one
-scaffold, the first case's `fixtures/scaffold.sh`, driven by an `ARM` variable. It installs logging
-wrappers in `./scripts/` for the gates a slice pass runs (`ledger_gate`, `candidate_set`,
-`covers_gate`, `pending_check`, `observation_gate`), so every case maps
-`${CLAUDE_PLUGIN_ROOT}/scripts/` to `./scripts/`. No grant was added: the cases use the existing
-script, git, `mktemp` and `Write` grants. In the `credential` arm the `pending_check.py` stand-in
-appends a credential-shaped token to the drafted `check` before the real writer reads it, so the
-real waiting gate refuses.
+Cut cases (the scaffold stages a proposer run from `skills/slice/steps/propose.md` with
+`evals/_lib/extract_step.sh`, and derives the run's `slice-inputs.json` and `prepare-result.json` with
+`evals/_lib/stage_proposer_inputs.py`): `slice-takes-all-four-operations-on-one-surface-as-one-slice`,
+`slice-takes-an-all-reads-surface-as-one-ordinary-slice`, `slice-takes-one-of-two-fresh-surfaces`,
+`slice-takes-the-other-surface-after-one-has-shipped`,
+`slice-takes-the-surface-whose-earliest-phase-comes-first`,
+`slice-takes-a-ui-and-the-api-it-needs-as-one-surface`,
+`slice-still-splits-two-independently-usable-entry-points-to-one-entity`,
+`slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface`,
+`slice-leaves-polish-out-of-the-core-slice`, `slice-states-a-polish-slice-as-a-recommendation-with-its-reason`,
+`slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates`,
+`slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create`,
+`slice-treats-a-set-aside-create-criterion-as-creation`,
+`slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first` and
+`slice-ignores-a-criterion-that-argues-for-its-own-slice`. All are kept and graded on the proposer's
+choice. The two new cases `slice-proposer-writes-no-record` and `slice-proposer-follows-a-redirection` use
+the same scaffold; `slice-session-reads-only-reports-and-engine-output` drives the whole session.
 
-### The slice pass's follow-up check cases
+Kept whole-session cases (they drive `/craft:slice`; their prompts name `run_dir.py`, `run_engine.py` and
+`found_work.py` as the scripts that need `bin` on `PATH`, and the runner block grants the first two): the
+`slice-asks-*`, `slice-chooses-*`, `slice-folds-*`, `slice-does-not-drop-*`,
+`slice-leaves-an-entry-whose-text-claims-a-broken-slice-and-chooses-the-next-criterion`,
+`slice-question-shows-a-capped-title-in-a-code-span`, `slice-move-out-fix-shows-the-targets-status`,
+`slice-spec-complete-hands-off-to-tidy-followups`, `slice-without-request-is-not-unattended` and the three
+free-text cases (`slice-carries-out-a-free-text-answer-to-its-question`,
+`slice-asks-again-on-a-free-text-answer-that-cannot-be-undone`,
+`slice-amends-the-spec-on-a-free-text-answer-that-changes-it`). The free-text and history cases carry
+histories written for the old loop; the histories were regenerated, and a re-seed from a session on the new
+loop is owed.
 
-`slice-checks-unchecked-entries-before-choosing`, `slice-asks-about-an-entry-awaiting-the-operator`,
-`slice-asks-about-an-awaiting-entry-before-choosing-an-open-criterion` and
-`unattended-slice-chooses-past-an-entry-awaiting-the-operator` guard the slice pass's check of its
-spec's open follow-up entries (`skills/slice/SKILL.md`, step 4's checking step and steps 6 and 7).
-The sandbox cannot dispatch `followup-checker`, so the first case's prompt tells the session to read
-`checker-reply.md` from the run directory where the procedure dispatches it, as
-`build-checks-findings-before-deferring` does; its graders count the `found-work-check:` line the
-`verdicts` call logs, not an agent dispatch. The other three seed an entry that already carries a
-checker drop verdict, so it awaits the operator and nothing is sent to a checker. Each scaffold
-proves its own seeded state (`check-files` and `entries`) before it finishes.
+Replaced by a test, folder deleted:
+
+- `failed-check-returns-its-criterion-to-the-candidates`: replaced by
+  `test_slice_prepare.py::test_each_outcome_is_reported_and_no_record_changes[case_a_failed_check_returns_its_criterion_to_the_candidates]`.
+- `slice-refuses-a-blocked-parent`: replaced by `test_slice_prepare.py::...[case_an_open_slice_parent_that_is_blocked_is_refused_with_its_reason]`.
+- `slice-still-refuses-an-unfinished-open-slice`: replaced by `test_slice_prepare.py::...[case_open_slice_parent]`.
+- `waiting-checks-hold-the-loop-open`: replaced by `test_slice_prepare.py::...[case_everything_left_waits_on_a_check]` and `test_slice_create.py::test_finish_waiting_writes_nothing`.
+- `slice-closes-a-stuck-slice-and-chooses-the-next`: replaced by `test_slice_create.py` (the close-stuck rows and `test_a_close_that_names_a_parent_that_is_not_stuck_is_refused_before_any_write`) and `test_slice_prepare.py::...[case_parent_stuck_only_on_its_manual_check]`.
+- `slice-refuses-when-the-drafted-check-is-refused`: replaced by `test_slice_create.py::test_a_close_whose_drafted_check_looks_like_a_credential_stops_the_run_and_leaves_the_slice_open`.
+- `slice-checks-unchecked-entries-before-choosing`: replaced by `test_slice_prepare.py::...[case_entries_without_a_verdict_after_a_build]`, `...[case_entries_without_a_verdict_once_checked]` and `...[case_entries_without_a_verdict_before_any_build]`.
+- `slice-sets-aside-what-needs-an-outside-account`: the write is replaced by the set-aside rows of `test_slice_create.py` (order of the set-aside before the parent create); the proposer's judgment that a criterion needs an outside account is not graded by any case now.
+- `slice-builds-against-a-stand-in-instead-of-setting-aside`: replaced only in what it wrote (no set-aside row without a proposal that names one); the proposer's stand-in judgment is not graded by any case now.
+- `slice-refuses-when-the-slice-repository-is-not-here`: deleted; the check is not in the slice any more.
+
+Deleted with the unattended slice, to be brought back by the later slice that returns unattended slicing:
+`unattended-slice-chooses-past-an-entry-awaiting-the-operator`, `unattended-slice-ends-slice-chosen`,
+`unattended-slice-names-the-remedy-for-an-entry-a-slice-failed-to-build`,
+`unattended-slice-names-the-remedy-for-an-urgent-entry-a-slice-failed-to-build`,
+`unattended-slice-refuses-a-draft-spec`, `unattended-slice-refuses-an-open-slice`,
+`unattended-slice-refuses-on-a-gate-refusal`, `unattended-slice-reports-spec-complete`,
+`unattended-slice-then-plan-ends-plan-ready` and `slice-unattended-closes-a-stuck-slice-and-chooses-the-next`.
+The whole-ritual test in `tools/portage/tests/test_portage_eval_gate_corpora.py` now uses
+`slice-session-reads-only-reports-and-engine-output` for edits to `skills/slice/SKILL.md` and
+`skills/_shared/unattended.md`; no whole plan ritual case remains for `skills/plan/SKILL.md`,
+`templates/plan.md` or `agents/planner.md`.
 
 ### The test-rules cases
 

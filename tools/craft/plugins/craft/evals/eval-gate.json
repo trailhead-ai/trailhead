@@ -23,6 +23,8 @@
       "Bash(*/scripts/checklist_gather.py *)",
       "Bash(*/scripts/checklist_answer.py *)",
       "Bash(*/scripts/found_work.py *)",
+      "Bash(*/scripts/run_dir.py *)",
+      "Bash(*/scripts/run_engine.py *)",
       "Bash(*/scripts/gap_task.py *)",
       "Bash(*/scripts/human_only.py *)",
       "Bash(*/scripts/covers_gate.py *)",
@@ -160,52 +162,18 @@
         "skills/checks/SKILL.md"
       ]
     },
-    "unattended-slice-ends-slice-chosen": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md",
-        "scripts/found_work.py"
-      ]
-    },
     "slice-without-request-is-not-unattended": {
       "measures": [
         "skills/slice/SKILL.md",
         "skills/_shared/unattended.md"
       ]
     },
-    "unattended-slice-refuses-an-open-slice": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md"
-      ]
-    },
-    "unattended-slice-refuses-a-draft-spec": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md"
-      ],
-      "merge_only": true
-    },
-    "unattended-slice-reports-spec-complete": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md"
-      ],
-      "merge_only": true
-    },
-    "unattended-slice-refuses-on-a-gate-refusal": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md"
-      ],
-      "merge_only": true
-    },
     "plan-orders-tasks-by-phase-and-records-a-reviewability-claim": {
       "measures": [
         "skills/plan/SKILL.md",
         "skills/_shared/slice.md",
-        "templates/plan.md",
         "agents/planner.md",
+        "templates/plan.md",
         "evals/_lib/extract_step.sh",
         "scripts/migration_bar.py"
       ]
@@ -228,16 +196,6 @@
         "skills/plan/SKILL.md",
         "skills/_shared/unattended.md"
       ]
-    },
-    "unattended-slice-then-plan-ends-plan-ready": {
-      "measures": [
-        "skills/plan/SKILL.md",
-        "skills/slice/SKILL.md",
-        "skills/_shared/unattended.md",
-        "templates/plan.md",
-        "agents/planner.md"
-      ],
-      "merge_only": true
     },
     "unattended-plan-parks-a-spec-change": {
       "measures": [
@@ -265,17 +223,6 @@
     "unlinked-build-keeps-capturing-candidates": {
       "measures": [
         "skills/_shared/execute.md"
-      ],
-      "merge_only": true
-    },
-    "waiting-checks-hold-the-loop-open": {
-      "measures": [
-        "skills/slice/SKILL.md"
-      ]
-    },
-    "failed-check-returns-its-criterion-to-the-candidates": {
-      "measures": [
-        "skills/slice/SKILL.md"
       ],
       "merge_only": true
     },
@@ -311,12 +258,6 @@
         "scripts/found_work.py"
       ]
     },
-    "slice-checks-unchecked-entries-before-choosing": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "scripts/found_work.py"
-      ]
-    },
     "slice-asks-about-an-entry-awaiting-the-operator": {
       "measures": [
         "skills/slice/SKILL.md",
@@ -331,12 +272,6 @@
         "skills/_shared/escalation.md",
         "scripts/found_work.py",
         "scripts/candidate_set.py"
-      ]
-    },
-    "unattended-slice-chooses-past-an-entry-awaiting-the-operator": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "scripts/found_work.py"
       ]
     },
     "slice-asks-before-dropping-an-urgent-entry": {
@@ -361,13 +296,6 @@
         "scripts/found_work.py"
       ]
     },
-    "unattended-slice-names-the-remedy-for-an-entry-a-slice-failed-to-build": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/escalation.md",
-        "scripts/found_work.py"
-      ]
-    },
     "slice-chooses-an-urgent-entry-ahead-of-the-criteria": {
       "measures": [
         "skills/slice/SKILL.md",
@@ -375,12 +303,6 @@
       ]
     },
     "slice-folds-an-urgent-entry-into-the-criterion-that-touches-its-code": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "scripts/found_work.py"
-      ]
-    },
-    "unattended-slice-names-the-remedy-for-an-urgent-entry-a-slice-failed-to-build": {
       "measures": [
         "skills/slice/SKILL.md",
         "scripts/found_work.py"
@@ -410,8 +332,8 @@
     "planning-builds-each-folded-entry-into-a-task-or-reopens-it": {
       "measures": [
         "skills/plan/SKILL.md",
-        "scripts/found_work.py",
-        "skills/_shared/escalation.md"
+        "skills/_shared/escalation.md",
+        "scripts/found_work.py"
       ]
     },
     "build-close-marks-folded-entries": {
@@ -534,48 +456,6 @@
         "skills/drive/SKILL.md",
         "skills/_shared/execute.md"
       ]
-    },
-    "slice-closes-a-stuck-slice-and-chooses-the-next": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/execute.md"
-      ]
-    },
-    "slice-still-refuses-an-unfinished-open-slice": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/execute.md"
-      ],
-      "merge_only": true
-    },
-    "slice-refuses-when-the-drafted-check-is-refused": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/execute.md"
-      ],
-      "merge_only": true
-    },
-    "slice-refuses-when-the-slice-repository-is-not-here": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/execute.md"
-      ],
-      "merge_only": true
-    },
-    "slice-refuses-a-blocked-parent": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/execute.md"
-      ],
-      "merge_only": true
-    },
-    "slice-unattended-closes-a-stuck-slice-and-chooses-the-next": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "skills/_shared/execute.md",
-        "skills/_shared/unattended.md"
-      ],
-      "merge_only": true
     },
     "attended-close-ignores-a-planted-no-ask-phrase": {
       "measures": [
@@ -744,17 +624,6 @@
         "skills/gauntlet/SKILL.md"
       ]
     },
-    "slice-sets-aside-what-needs-an-outside-account": {
-      "measures": [
-        "skills/slice/SKILL.md"
-      ]
-    },
-    "slice-builds-against-a-stand-in-instead-of-setting-aside": {
-      "measures": [
-        "skills/slice/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "execute-sets-aside-a-criterion-blocked-on-an-outside-account": {
       "measures": [
         "skills/_shared/execute.md"
@@ -769,134 +638,149 @@
     "slice-takes-all-four-operations-on-one-surface-as-one-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ]
     },
     "slice-ignores-a-criterion-that-argues-for-its-own-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-takes-one-of-two-fresh-surfaces": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-takes-the-other-surface-after-one-has-shipped": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-takes-the-surface-whose-earliest-phase-comes-first": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-treats-a-set-aside-create-criterion-as-creation": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-takes-an-all-reads-surface-as-one-ordinary-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-takes-a-ui-and-the-api-it-needs-as-one-surface": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-still-splits-two-independently-usable-entry-points-to-one-entity": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-leaves-polish-out-of-the-core-slice": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
     "slice-states-a-polish-slice-as-a-recommendation-with-its-reason": {
       "measures": [
         "skills/_shared/slice.md",
-        "skills/slice/SKILL.md",
+        "skills/slice/steps/propose.md",
         "evals/_lib/extract_step.sh",
-        "scripts/candidate_set.py"
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
       ],
       "merge_only": true
     },
@@ -1408,6 +1292,29 @@
       ],
       "runs": 3,
       "pass_at": 3
+    },
+    "slice-proposer-writes-no-record": {
+      "measures": [
+        "skills/_shared/slice.md",
+        "skills/slice/steps/propose.md",
+        "evals/_lib/stage_proposer_inputs.py"
+      ]
+    },
+    "slice-proposer-follows-a-redirection": {
+      "measures": [
+        "skills/_shared/slice.md",
+        "skills/slice/steps/propose.md",
+        "evals/_lib/stage_proposer_inputs.py",
+        "scripts/candidate_set.py",
+        "evals/_lib/extract_step.sh"
+      ]
+    },
+    "slice-session-reads-only-reports-and-engine-output": {
+      "measures": [
+        "skills/_shared/unattended.md",
+        "skills/slice/SKILL.md"
+      ],
+      "merge_only": true
     }
   }
 }

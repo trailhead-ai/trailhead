@@ -430,6 +430,21 @@ def test_a_close_that_names_a_parent_that_is_not_stuck_is_refused_before_any_wri
     assert revisions(lore, [SPEC, parent]) == before
 
 
+def test_a_close_whose_drafted_check_looks_like_a_credential_stops_the_run_and_leaves_the_slice_open(
+    lore, capsys, tmp_path
+):
+    done, _ = seed_full(lore)
+    secret = "AKIAABCDEFGHIJKLMNOP"
+    leaky = {**STUCK_ENTRY, "check": f"the banner shows after signing in with {secret}"}
+    proposal = full_proposal(lore, tmp_path, done)
+    proposal["close_stuck"] = [{"parent": "task/open-slice", "entries": [leaky]}]
+    rc, _, err = run(lore, capsys, tmp_path, "create", proposal)
+    shown_text = err + capsys.readouterr().out
+    assert rc == 2 and "reason-code: credential-shaped-text" in err
+    assert secret not in shown_text and secret not in shown(lore, SPEC)["body"]
+    assert open_slices(lore) == ["open-slice"]
+
+
 # --- replay ---------------------------------------------------------------------
 
 
