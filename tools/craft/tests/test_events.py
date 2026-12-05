@@ -248,6 +248,53 @@ def test_reader_skips_an_event_whose_time_is_shaped_right_but_is_not_a_moment(tm
     assert skips == [("events/h/a.jsonl", 2, "invalid-event")]
 
 
+def _fifo(path):
+    os.mkfifo(path)
+
+
+def _symlink_to_file(path):
+    path.symlink_to(path.parent / "a.jsonl")
+
+
+def _symlink_host_dir(path):
+    path.symlink_to(path.parent / "h")
+
+
+@pytest.mark.parametrize(
+    "bad, make",
+    [
+        ("events/h/pipe.jsonl", _fifo),
+        ("events/h/link.jsonl", _symlink_to_file),
+        ("events/linked/a.jsonl", lambda p: _symlink_host_dir(p.parent)),
+    ],
+    ids=["fifo", "symlinked-file", "symlinked-host-directory"],
+)
+def test_reader_skips_a_month_file_that_is_not_a_plain_file_in_a_plain_directory(tmp_path, bad, make):
+    _write_events(tmp_path / "events" / "h" / "a.jsonl", _build("run-opened", seq=1))
+    make(tmp_path / bad)
+
+    got, skips = events.read_events(tmp_path)
+
+    assert [e["seq"] for e in got] == [1]
+    assert skips == [(bad, 0, "unreadable-file")]
+
+
+@pytest.mark.parametrize(
+    "slack, seqs, skips_expected",
+    [(0, [1], []), (-1, [], [("events/h/a.jsonl", 0, "unreadable-file")])],
+    ids=["at-the-cap", "one-byte-over"],
+)
+def test_reader_skips_a_month_file_larger_than_the_size_cap(tmp_path, monkeypatch, slack, seqs, skips_expected):
+    f = tmp_path / "events" / "h" / "a.jsonl"
+    _write_events(f, _build("run-opened", seq=1))
+    monkeypatch.setattr(events, "MAX_EVENT_FILE_BYTES", f.stat().st_size + slack)
+
+    got, skips = events.read_events(tmp_path)
+
+    assert [e["seq"] for e in got] == seqs
+    assert skips == skips_expected
+
+
 def test_run_filter_keeps_one_run_across_host_files_ordered_by_seq_attempt_then_time(tmp_path):
     t = lambda s: f"2026-12-04T23:00:{s:02d}Z"  # noqa: E731
     mine = "run-mine"
@@ -486,6 +533,33 @@ def test_an_unwritable_host_directory_is_refused_and_nothing_is_created(lore_run
         assert list(hostdir.iterdir()) == []
     finally:
         hostdir.chmod(0o700)
+
+
+def test_a_symlinked_host_directory_is_refused_and_its_target_is_untouched(lore_runner, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (_vault(lore_runner) / "events").mkdir()
+    (_vault(lore_runner) / "events" / "hosta").symlink_to(elsewhere)
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == "unwritable"
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_symlinked_month_file_is_refused_and_its_target_is_untouched(lore_runner, tmp_path):
+    target = tmp_path / "target.jsonl"
+    target.write_text("keep\n")
+    hostdir = _vault(lore_runner) / "events" / "hosta"
+    hostdir.mkdir(parents=True)
+    (hostdir / "2026-11.jsonl").symlink_to(target)
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == "read-failed"
+    assert target.read_text() == "keep\n"
 
 
 def test_a_shared_default_vault_is_refused_and_nothing_is_written(lore_runner, tmp_path):

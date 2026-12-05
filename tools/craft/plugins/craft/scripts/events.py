@@ -25,7 +25,8 @@ Reader contract: `read_events(vault_root, run=None)` returns `(events, skips)`.
 reason-code) so a caller can fail closed. Reason codes: `unknown-version`,
 `unknown-kind`, `torn-line` (an unparseable last line with no newline),
 `malformed-line` (an unparseable line elsewhere), `invalid-event` (parses but
-breaks the format). Events are ordered by seq, then attempt, then time.
+breaks the format), `unreadable-file` (line 0: a month file that is not a regular
+file in a real directory, or is over `MAX_EVENT_FILE_BYTES`; it is never read). Events are ordered by seq, then attempt, then time.
 
 Writer contract: `append_event` appends one event to
 `<vault>/events/<host>/<YYYY-MM>.jsonl`, where the vault is lore's default
@@ -67,6 +68,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tomllib
@@ -284,6 +286,28 @@ def parse_time(value: str) -> datetime:
 
 
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+MAX_EVENT_FILE_BYTES = 64 << 20
+
+
+def _read_month_file(path: Path) -> str | None:
+    """The file's text, or None when it is not a regular file in a real directory or is over the cap."""
+    if path.parent.is_symlink():
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = b""
+        while chunk := os.read(fd, 1 << 20):
+            data += chunk
+            if len(data) > MAX_EVENT_FILE_BYTES:
+                return None
+        return data.decode("utf-8", errors="replace")
+    finally:
+        os.close(fd)
 
 
 def read_events(vault_root, run: str | None = None, since_month: str | None = None):
@@ -301,7 +325,10 @@ def read_events(vault_root, run: str | None = None, since_month: str | None = No
         ):
             continue
         rel = path.relative_to(root).as_posix()
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = _read_month_file(path)
+        if text is None:
+            skips.append((rel, 0, "unreadable-file"))
+            continue
         lines = text.split("\n")
         torn_tail = lines[-1] != ""
         if not torn_tail:
@@ -451,7 +478,9 @@ def _credential_field(event: dict) -> str:
 def _write_locked(path: Path, line: bytes) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+        if path.parent.is_symlink() or path.parent.parent.is_symlink():
+            raise EventRefused("unwritable")
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     except OSError:
         raise EventRefused("unwritable") from None
     try:
@@ -507,9 +536,11 @@ def append_event(
     moment = (now or (lambda: datetime.now(timezone.utc)))()
     stamp = _utc_ms(moment)
     try:
-        prior, _skips = read_events(root, run=runid, since_month=opened_month)
+        prior, skips = read_events(root, run=runid, since_month=opened_month)
     except OSError:
         raise EventRefused("read-failed") from None
+    if any(code == "unreadable-file" for _, _, code in skips):
+        raise EventRefused("read-failed")
     sinceprevms = None
     if prior:
         latest = max(parse_time(e["time"]) for e in prior)

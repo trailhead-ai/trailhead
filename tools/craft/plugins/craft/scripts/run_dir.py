@@ -401,6 +401,8 @@ def _month_of(runid: str) -> str:
 
 
 def _skip_is_another_runs(vault: Path, rel: str, line: int, runid: str | None) -> bool:
+    if line < 1:
+        return False
     try:
         text = (vault / rel).read_text(encoding="utf-8", errors="replace").split("\n")
         obj = json.loads(text[line - 1])

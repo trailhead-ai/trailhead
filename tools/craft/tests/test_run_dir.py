@@ -393,6 +393,16 @@ class TestLogFirst:
             f.write(json.dumps({"runid": "20200101T000000Z-aaaaaa", "type": "x"}) + "\n")
         assert begin(call, repo, run).code == 0
 
+    def test_a_month_file_that_is_not_a_plain_file_makes_begin_refuse_naming_the_file(self, call, repo, vault, tmp_path):
+        run = open_run(call, repo)
+        other = tmp_path / "other.jsonl"
+        other.write_text(json.dumps({"runid": "20200101T000000Z-aaaaaa", "type": "x"}))
+        (vault / "events" / "hostb").mkdir()
+        (vault / "events" / "hostb" / "2026-12.jsonl").symlink_to(other)
+        r = begin(call, repo, run)
+        assert (r.code, r.reason) == (2, "log-gap")
+        assert "events/hostb/2026-12.jsonl" in r.err
+
     def test_position_survives_losing_the_cache_directory(self, call, repo, tmp_path):
         import shutil
 
