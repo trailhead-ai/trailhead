@@ -1257,7 +1257,7 @@ class TestEvidenceBacksSuccess:
         d = attempt_of(begin(call, repo, run, require=require))
         return run, d, d.parents[3], base, sha
 
-    def claim(self, repo, root, d, name, *extra):
+    def claim(self, repo, root, d, name, *extra, git_fn=evidence._git):
         rc = evidence.main(
             [
                 name,
@@ -1270,7 +1270,8 @@ class TestEvidenceBacksSuccess:
                 "--out",
                 str(d / "evidence" / f"{name}.json"),
                 *extra,
-            ]
+            ],
+            git=git_fn,
         )
         return rc
 
@@ -1344,14 +1345,22 @@ class TestEvidenceBacksSuccess:
             "evidence-contradicts-report",
         )
 
+    def reading(self, bare):
+        def wrapper(args, cwd):
+            if args[0] == "ls-remote":
+                args = [args[0], str(bare), *args[2:]]
+            return evidence._git(args, cwd)
+
+        return wrapper
+
     def pushed_setup(self, call, repo, tmp_path):
         remote = tmp_path / "remote.git"
         git(tmp_path, "init", "-q", "--bare", str(remote))
-        git(repo, "remote", "add", "origin", str(remote))
+        git(repo, "remote", "add", "origin", "https://example.invalid/remote.git")
         git(repo, "config", "branch.work.remote", "origin")
         run, d, root, base, sha = self.started(call, repo, require="DONE=pushed")
-        git(repo, "push", "-q", "origin", "work")
-        self.claim(repo, root, d, "pushed", "--attempts", "1")
+        git(repo, "push", "-q", str(remote), "work")
+        self.claim(repo, root, d, "pushed", "--attempts", "1", git_fn=self.reading(remote))
         return run
 
     def test_a_pushed_claim_at_the_checkout_head_is_valid(self, call, repo, vault, tmp_path):

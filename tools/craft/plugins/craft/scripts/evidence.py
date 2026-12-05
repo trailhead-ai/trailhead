@@ -179,6 +179,15 @@ def _check_committed(git, repo: Path, branch: str, base: str | None, shas: list[
     return True, "commits on " + branch + " after base: " + " ".join(passed), base_full
 
 
+def _is_local_url(url: str) -> bool:
+    if url.startswith("file:"):
+        return True
+    if "://" in url:
+        return False
+    colon, slash = url.find(":"), url.find("/")
+    return not (colon > 0 and (slash < 0 or colon < slash))
+
+
 def _upstream_remote(git, repo: Path, branch: str, requested: str | None) -> str:
     """The branch's configured upstream remote, which `requested` may only repeat."""
     r = git(["config", "--get", f"branch.{branch}.remote"], repo)
@@ -192,6 +201,9 @@ def _upstream_remote(git, repo: Path, branch: str, requested: str | None) -> str
         )
     if git(["config", "--get", f"remote.{upstream}.url"], repo).returncode != 0:
         raise Refusal(f"upstream remote {upstream[:60]!r} is not a configured remote", "remote-not-configured")
+    resolved = git(["remote", "get-url", upstream], repo)
+    if resolved.returncode != 0 or _is_local_url(resolved.stdout.strip()):
+        raise Refusal(f"upstream remote {upstream[:60]!r} is a local path, not a remote", "remote-local")
     return _safe_ref(upstream, "upstream remote")
 
 
