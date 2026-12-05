@@ -717,6 +717,7 @@ def test_the_check_worker_is_handed_the_definition_of_the_agent_its_step_names(s
     assert steps.agent_tools(Path(check["procedure"]))
 
 
+# inert-gate: allow seam smoke: the shipped step file and the shipped agent definition must name the same tools
 def test_the_check_step_declares_exactly_the_tools_its_agent_definition_grants():
     check = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])["steps"]["check-entries"]
 
