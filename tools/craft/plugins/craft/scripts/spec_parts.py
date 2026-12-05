@@ -77,6 +77,7 @@ from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
 PROG = "spec_parts.py"
 GATE_TIMEOUT_SECONDS = 60
 OPEN_STATUSES = ("open", "ready", "in-progress", "blocked")
+OPEN_STATUS_QUERY = "-status:done -status:dropped -status:superseded"
 RUN_LABEL = "craft/slice-run"
 SLICES_HEADING = "## Slices"
 WAITING_HEADING = "## Waiting"
@@ -237,7 +238,7 @@ def reconcile(body: str, parents: list[Parent]) -> str:
         text = "\n".join(lines[start + 1 : end])
         for parent in parents:
             entry = existing.get(parent.name)
-            if entry is not None and not entry.covers and not entry.partial and _tokens(parent):
+            if entry is not None and not entry.covers and not entry.partial:
                 pattern = re.compile(
                     r"(\(`task/" + re.escape(parent.name) + r"`,\s+closed\s+\d{4}-\d{2}-\d{2})\)"
                 )
@@ -345,28 +346,32 @@ def certify(runner, read: SpecRead, parents: list[Parent], body: str) -> tuple[s
 # --- the open slice parents ----------------------------------------------------
 
 
+def stuck_criteria(runner, spec: str, parent: str, vault: str) -> tuple[int, list[str] | None, str]:
+    """(exit code, the criteria pending_check.py's `stuck` names, its stderr) for one open parent. The criteria
+    are None when its stdout carries no `stuck:` line."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = pending_check.main(["stuck", f"--spec={spec}", f"--parent={parent}", f"--vault={vault}"], runner)
+    text = out.getvalue()
+    ids = text.strip().removeprefix("stuck: ").split(", ") if text.startswith("stuck: ") else None
+    return rc, ids, err.getvalue()
+
+
 def classify_open_parents(runner, read: SpecRead, run_id: str | None = None) -> dict:
     """{"all": names, "adopt": the name of a parent carrying this run's id (or None), "stuck": [(name,
     [criteria])], "blocking": [(name, title, reason-code)]}. A parent is stuck when pending_check.py
     certifies that only an unconfirmed manual check keeps it open; every other open parent blocks."""
-    parents = slice_parents(
-        runner, read.vault, read.name, "-status:done -status:dropped -status:superseded", OPEN_STATUSES
-    )
+    parents = slice_parents(runner, read.vault, read.name, OPEN_STATUS_QUERY, OPEN_STATUSES)
     out: dict = {"all": [p[0] for p in parents], "adopt": None, "stuck": [], "blocking": []}
     for name, sidecar, _ in parents:
         if run_id is not None and gather._labels(sidecar).get(RUN_LABEL) == run_id:
             out["adopt"] = out["adopt"] or name
             continue
-        out_buf, err_buf = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
-            rc = pending_check.main(
-                ["stuck", f"--spec={read.name}", f"--parent={name}", f"--vault={read.vault}"], runner
-            )
-        if rc == 0 and out_buf.getvalue().startswith("stuck: "):
-            ids = out_buf.getvalue().strip().removeprefix("stuck: ").split(", ")
+        rc, ids, err = stuck_criteria(runner, read.name, name, read.vault)
+        if rc == 0 and ids is not None:
             out["stuck"].append((name, ids))
             continue
-        match = _REASON_CODE_RE.search(err_buf.getvalue())
+        match = _REASON_CODE_RE.search(err)
         title = gather.sanitize_title(str(sidecar.get("title", "")))
         out["blocking"].append((name, title, match.group(1) if match and rc == 1 else "unread"))
     return out

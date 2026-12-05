@@ -284,10 +284,7 @@ def load_proposal(path: str) -> Proposal:
         asides.append(_exact(item, ("criterion", "waits_on"), "a set-aside"))
     if asides:
         sw.require_utf8_text(asides)
-        try:
-            set_aside._refuse_unfit_text(asides)
-        except Refusal:
-            raise
+        set_aside._refuse_unfit_text(asides)
         if not all(
             isinstance(a["criterion"], str) and _AC_RE.fullmatch(a["criterion"]) and isinstance(a["waits_on"], str)
                    and a["waits_on"].strip() for a in asides) or len({a["criterion"] for a in asides}) != len(asides):
@@ -675,14 +672,8 @@ def validate_criteria(ctx: Ctx, read: sp.SpecRead) -> None:
 def validate_closes(ctx: Ctx) -> None:
     for item in ctx.p.closes:
         parent = _task(item["parent"], "parent")
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = pending_check.main(
-                ["stuck", f"--spec={ctx.name}", f"--parent={parent}", f"--vault={ctx.vault}"], ctx.runner)
-        stuck = (
-            out.getvalue().strip().removeprefix("stuck: ").split(", ") if out.getvalue().startswith("stuck: ") else []
-        )
-        if rc != 0 or not {e["criterion"] for e in item["entries"]} <= set(stuck):
+        rc, stuck, _ = sp.stuck_criteria(ctx.runner, ctx.name, parent, ctx.vault)
+        if rc != 0 or not {e["criterion"] for e in item["entries"]} <= set(stuck or []):
             raise Refusal(f"task/{parent} is not stuck on those manual checks alone", "close-not-stuck", 1)
 
 
@@ -734,8 +725,7 @@ class _Wrote(Exception):
 
 
 def _open_parents(ctx: Ctx):
-    found = sp.slice_parents(
-        ctx.runner, ctx.vault, ctx.name, "-status:done -status:dropped -status:superseded", sp.OPEN_STATUSES)
+    found = sp.slice_parents(ctx.runner, ctx.vault, ctx.name, sp.OPEN_STATUS_QUERY, sp.OPEN_STATUSES)
     adopted = next(
         (n for n, side, body in found if ctx.run and gather._labels(side).get(sp.RUN_LABEL) == ctx.run), None
     )

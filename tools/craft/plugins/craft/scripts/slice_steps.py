@@ -69,7 +69,6 @@ NO_PROPOSAL_FILE = "no-proposal.json"
 REPLY_FILE = "reply.md"
 FINISH_REASON_FILE = "finish-reason.txt"
 NO_PROPOSAL_RESULTS = ("complete", "waiting", "stopped")
-MAX_REASON_CHARS = 500
 _FIELD_RE = re.compile(r"^([a-z][a-z-]*): ?(.*)$")
 
 
@@ -220,7 +219,7 @@ def _create(run: Run, runner) -> str:
 
 
 def _one_line(text: str) -> str:
-    return " ".join(str(text).split())[:MAX_REASON_CHARS]
+    return " ".join(str(text).split())[:slice_create.MAX_REASON_CHARS]
 
 
 def finish_source(run: Run) -> tuple[str, str]:

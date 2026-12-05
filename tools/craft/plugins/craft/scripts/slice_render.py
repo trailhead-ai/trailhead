@@ -37,8 +37,6 @@ what they show as arguments; `main` gathers it from the run, the spec and `slice
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import json
 import os
 import re
@@ -301,13 +299,11 @@ def _need(doc, keys: tuple[str, ...], what: str):
 
 def _plan(run: steps.Run, proposal: Path, runner) -> tuple[str, dict[str, list[str]]]:
     argv = ["plan", f"--spec={run.spec}", "--proposal", str(proposal), "--dir", str(run.root), "--run", run.runid]
-    out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = slice_create.main(argv, runner=runner)
-    if code != 0 or not out.getvalue().startswith("outcome: "):
+    code, out, _ = steps._call(slice_create.main, argv, runner=runner)
+    if code != 0 or not out.startswith("outcome: "):
         raise RenderError("slice_create.py plan could not run")
-    first, _, _ = out.getvalue().partition("\n")
-    return first.removeprefix("outcome: "), steps._fields(out.getvalue())
+    first, _, _ = out.partition("\n")
+    return first.removeprefix("outcome: "), steps._fields(out)
 
 
 def with_notes(text: str, notes: list[str]) -> str:
