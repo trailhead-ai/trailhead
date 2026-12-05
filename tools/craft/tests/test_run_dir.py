@@ -571,6 +571,18 @@ class TestStatusAndChoosing:
         listing = call("status", repo=repo)
         assert first in listing.out and second in listing.out
 
+    def test_a_damaged_log_line_is_warned_about_when_listing_runs_but_still_stops_a_write(self, call, repo, vault):
+        run = open_run(call, repo)
+        month = next((vault / "events" / "hosta").glob("*.jsonl"))
+        with month.open("a") as f:
+            f.write("not json at all\n")
+        listing = call("status", repo=repo)
+        assert listing.code == 0
+        assert f"run: {run}" in listing.out
+        assert f"run_dir.py: warning: skipped {month.relative_to(vault).as_posix()}:2 malformed-line" in listing.err
+        write = call("begin", "--step", "build", "--outcomes", "DONE", "--success", "DONE", repo=repo)
+        assert (write.code, write.reason) == (2, "log-gap")
+
     def test_a_closed_run_is_no_longer_a_candidate(self, call, repo):
         first = open_run(call, repo, token=lambda: "aaaaaa")
         call("close", "--run", first, repo=repo)

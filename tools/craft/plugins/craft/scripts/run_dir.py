@@ -43,7 +43,9 @@ worker left over from an earlier attempt cannot overwrite the current one.
 
 Fail closed. Position is derived only from a clean read: a line the reader
 skipped that is not provably another run's makes the command refuse with
-log-gap, naming file and line.
+log-gap, naming file and line. Listing the open runs (choosing a default run, status without --run)
+only warns about a skipped line on stderr and goes on; the command that then acts on a run re-reads its log
+and fails closed.
 
 Who may write. begin, retry, put, check and close refuse with not-run-holder
 off the host holding the run. A workspace-placed run is held by the owner its
@@ -515,7 +517,14 @@ class Ctx:
 
 
 def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
-    found = _read(ctx.vault, None)
+    """The open runs of this placement. A line the reader skipped is warned about, not fatal: choosing
+    a run only lists them, and every command that acts on one re-reads its log and fails closed."""
+    try:
+        found, skips = events.read_events(ctx.vault)
+    except OSError:
+        raise events.EventRefused("read-failed") from None
+    for rel, line, code in skips:
+        print(f"{PROG}: warning: skipped {events.printable(rel)}:{line} {code}", file=sys.stderr)
     by_run: dict[str, list[dict]] = {}
     for e in found:
         by_run.setdefault(e["runid"], []).append(e)
