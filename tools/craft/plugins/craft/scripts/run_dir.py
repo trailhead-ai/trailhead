@@ -1067,7 +1067,13 @@ def _cmd_close(ctx: Ctx, a) -> int:
                  seq=state.seq, branch="run", attempt=0, task=state.task)
         removed = False
         if present:
-            shutil.rmtree(root)
+            try:
+                shutil.rmtree(root)
+            except OSError as e:
+                raise Refusal(
+                    f"the run is closed in the log, but its folder {root} could not be removed ({e.strerror}) and was left in place",
+                    "folder-failed", "nothing more is needed for the run; remove the folder by hand if it matters",
+                ) from None
             removed = True
     print(f"run: {runid} closed ({a.outcome})")
     print(f"run-dir: {'removed' if removed else 'left in place'} {root}")

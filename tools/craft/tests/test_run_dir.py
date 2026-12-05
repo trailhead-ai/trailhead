@@ -615,6 +615,23 @@ class TestClose:
         assert call("close", "--run", run, repo=repo).code == 0
         assert log(vault, "run-closed")[-1].get("task") == task
 
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+    def test_a_folder_that_cannot_be_removed_is_a_refusal_saying_the_run_is_closed_and_the_folder_left(self, call, repo, vault):
+        run = open_run(call, repo)
+        root = run_root(call("path", "--run", run, repo=repo))
+        stuck = root / "stuck"
+        stuck.mkdir()
+        (stuck / "f").write_text("x")
+        stuck.chmod(0o500)
+        try:
+            r = call("close", "--run", run, repo=repo)
+        finally:
+            stuck.chmod(0o700)
+        assert (r.code, r.reason) == (2, "folder-failed")
+        assert "run is closed" in r.err and "left in place" in r.err
+        assert "remove the folder by hand" in r.err
+        assert root.is_dir() and len(log(vault, "run-closed")) == 1
+
     def test_a_workspace_run_is_left_in_place_and_closed_in_the_log(self, call, ws, vault):
         _, member = ws
         run = open_run(call, member)
