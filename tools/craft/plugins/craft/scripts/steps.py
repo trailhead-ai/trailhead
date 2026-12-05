@@ -7,9 +7,10 @@ The file is JSON: {"ritual": NAME (optional), "steps": [STEP, ...]}. The first s
 A step is an object with a `name`, a `kind` and the fields its kind takes:
 
     worker   agent (a craft agent name), outcomes, success (the outcomes that count as success), requires
-             (success outcome -> the evidence claims it needs; optional)
+             (success outcome -> the evidence claims it needs; optional), tools (the most tools the agent may
+             hold; optional)
     script   script, outcomes
-    ask      outcomes
+    ask      outcomes, render (a script that renders the ask's message; optional)
     end      nothing further
 
 `outcomes` maps an outcome name to the name of the step it leads to. A loop is a script step with an `item`
@@ -19,13 +20,16 @@ injected as `harness_names`; the CLI reads them from `trailhead worker harnesses
 
 A worker step may not name an agent whose definition can start another agent. Only the `tools:` line of the
 agent file is read, and it fails closed: no frontmatter, an unterminated one, or no `tools:` key is refused,
-because an agent with no `tools:` line inherits every tool, `Agent` included.
+because an agent with no `tools:` line inherits every tool, `Agent` included. A worker step that declares
+`tools` (a list of tool names, the most its agent may hold) is refused `agent-tool-not-declared` when the agent's
+`tools:` line grants anything outside that list, so a write-free role cannot be handed a shell by editing its
+definition; the same fail-closed reading applies.
 
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
-     "steps": {name: {"name", "kind", "agent", "script", "outcomes", "success", "requires"}}}
-in file order, with a field a kind does not take set to None (`outcomes` and `requires` to {}, `success` to
-[]), or raises StepFileError(code, step, field, message); step is None for a file-level refusal.
+     "steps": {name: {"name", "kind", "agent", "script", "render", "tools", "outcomes", "success", "requires"}}}
+in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes` and `requires`
+to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a file-level refusal.
 
 Exit codes: 0 loaded; 1 the file is refused; 2 it could not be checked (usage, or the harness names could
 not be read). Every refusal prints `steps.py: reason-code: <code> (step S, field F)` on stderr.
@@ -45,9 +49,9 @@ DEFAULT_AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
 
 KINDS = ("worker", "script", "ask", "end")
 _KIND_FIELDS = {
-    "worker": {"agent", "outcomes", "success", "requires"},
+    "worker": {"agent", "outcomes", "success", "requires", "tools"},
     "script": {"script", "outcomes"},
-    "ask": {"outcomes"},
+    "ask": {"outcomes", "render"},
     "end": set(),
 }
 _REQUIRED = {"worker": ("agent", "outcomes", "success"), "script": ("script", "outcomes"), "ask": ("outcomes",), "end": ()}
@@ -57,6 +61,7 @@ _TOP_KEYS = {"ritual", "steps"}
 _EXPRESSION = re.compile(r"\$\{|\{\{|\$\(|\$[A-Za-z_]|==|!=|&&|\|\||>=|<=|=>")
 _AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _CLAIM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
 class StepFileError(Exception):
@@ -75,8 +80,8 @@ class AgentDefinitionError(Exception):
         self.code, self.message = code, message
 
 
-def agent_can_start_agent(path: Path) -> bool:
-    """True when the agent file's `tools:` line lists `Agent`; refuses (AgentDefinitionError) when it cannot say."""
+def agent_tools(path: Path) -> list[str]:
+    """The tools named on the agent file's `tools:` line; refuses (AgentDefinitionError) when it cannot say."""
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
@@ -93,9 +98,13 @@ def agent_can_start_agent(path: Path) -> bool:
         m = re.match(r"^tools:\s*(.*)$", line)
         if m:
             raw = m.group(1).strip().strip("[]")
-            tools = [t.strip().strip("'\"") for t in raw.split(",") if t.strip()]
-            return any(t == "Agent" or t.startswith("Agent(") for t in tools)
+            return [t.strip().strip("'\"") for t in raw.split(",") if t.strip()]
     raise AgentDefinitionError("agent-tools-missing", f"{path} has no tools: line, so it inherits every tool")
+
+
+def agent_can_start_agent(path: Path) -> bool:
+    """True when the agent file's `tools:` line lists `Agent`; refuses (AgentDefinitionError) when it cannot say."""
+    return any(t == "Agent" or t.startswith("Agent(") for t in agent_tools(path))
 
 
 def _strings(value):
@@ -152,8 +161,18 @@ def _check_step(raw, index, harness, agents_dir):
     for key in _REQUIRED[kind]:
         if key not in raw:
             raise StepFileError("missing-field", name, key, f"a {kind} step needs {key!r}")
-    step = {"name": name, "kind": kind, "agent": None, "script": None, "outcomes": {}, "success": [], "requires": {}}
-    for key in ("agent", "script"):
+    step = {
+        "name": name,
+        "kind": kind,
+        "agent": None,
+        "script": None,
+        "render": None,
+        "tools": None,
+        "outcomes": {},
+        "success": [],
+        "requires": {},
+    }
+    for key in ("agent", "script", "render"):
         if key in raw:
             _need_str(raw[key], name, key)
             step[key] = raw[key]
@@ -189,12 +208,30 @@ def _check_step(raw, index, harness, agents_dir):
         agent = step["agent"]
         if not _AGENT_NAME.match(agent):
             raise StepFileError("bad-agent-name", name, "agent", f"{agent!r} is not a plain agent name")
+        declared = raw.get("tools")
+        if "tools" in raw:
+            if (
+                not isinstance(declared, list)
+                or not declared
+                or not all(isinstance(t, str) and _TOOL_NAME.match(t) for t in declared)
+            ):
+                raise StepFileError("bad-type", name, "tools", "tools must list tool names")
+            step["tools"] = list(declared)
         try:
-            spawns = agent_can_start_agent(Path(agents_dir) / f"{agent}.md")
+            granted = agent_tools(Path(agents_dir) / f"{agent}.md")
         except AgentDefinitionError as exc:
             raise StepFileError(exc.code, name, "agent", exc.message) from None
-        if spawns:
+        if any(t == "Agent" or t.startswith("Agent(") for t in granted):
             raise StepFileError("agent-can-start-agent", name, "agent", f"agent {agent!r} can start another agent")
+        if declared is not None:
+            extra = [t for t in granted if t not in declared]
+            if extra:
+                raise StepFileError(
+                    "agent-tool-not-declared",
+                    name,
+                    "agent",
+                    f"agent {agent!r} grants {', '.join(extra)}, outside the step's declared tools",
+                )
     return step
 
 

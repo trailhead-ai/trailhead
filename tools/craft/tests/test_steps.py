@@ -51,6 +51,9 @@ def agents(tmp_path):
     _agent(tmp_path, "lookalike", ["---", "name: lookalike", "tools: Read, AgentLog", "---", "body"])
     _agent(tmp_path, "spawner", ["---", "name: spawner", "tools: Read, Grep, Agent", "---", "body"])
     _agent(tmp_path, "spawner-solo", ["---", "name: spawner-solo", "tools: Agent", "---", "body"])
+    _agent(tmp_path, "writer", ["---", "name: writer", "tools: Read, Write", "---", "body"])
+    _agent(tmp_path, "reader", ["---", "name: reader", "tools: Read", "---", "body"])
+    _agent(tmp_path, "shell-writer", ["---", "name: shell-writer", "tools: Read, Write, Bash", "---", "body"])
     _agent(tmp_path, "no-tools", ["---", "name: no-tools", "description: x", "---", "body"])
     _agent(tmp_path, "no-frontmatter", ["just a body"])
     _agent(tmp_path, "unterminated", ["---", "name: unterminated", "tools: Read"])
@@ -287,3 +290,70 @@ def test_the_cli_could_not_check_when_the_harness_names_cannot_be_read(tmp_path,
     code, out, err = _cli(tmp_path, agents, _doc(), reader)
     assert code == 2 and out == ""
     assert "reason-code: harness-names-unreadable" in err
+
+
+@pytest.mark.parametrize(
+    "agent,declared,ok",
+    [
+        ("writer", ["Read", "Write"], True),
+        ("reader", ["Read", "Write"], True),
+        ("shell-writer", ["Read", "Write"], False),
+        ("writer", ["Read"], False),
+        ("spawner", ["Read", "Grep", "Agent"], False),
+    ],
+    ids=["exactly-the-declared-tools", "fewer-than-declared", "extra-shell-tool", "write-not-declared", "agent-tool-even-when-declared"],
+)
+def test_a_worker_agent_may_hold_no_tool_beyond_the_ones_its_step_declares(tmp_path, agents, agent, declared, ok):
+    def f(doc):
+        _step(doc, "draft")["agent"] = agent
+        _step(doc, "draft")["tools"] = declared
+
+    if ok:
+        assert _load(tmp_path, agents, _doc(f))["steps"]["draft"]["tools"] == declared
+    else:
+        err = _refusal(tmp_path, agents, _doc(f))
+        assert (err.step, err.field) == ("draft", "agent")
+        assert err.code in ("agent-tool-not-declared", "agent-can-start-agent")
+
+
+def test_a_worker_agent_with_no_tools_line_is_still_refused_when_its_step_declares_tools(tmp_path, agents):
+    def f(doc):
+        _step(doc, "draft")["agent"] = "no-tools"
+        _step(doc, "draft")["tools"] = ["Read", "Write"]
+
+    assert _refusal(tmp_path, agents, _doc(f)).code == "agent-tools-missing"
+
+
+def test_a_step_without_declared_tools_loads_with_tools_none(tmp_path, agents):
+    assert _load(tmp_path, agents, _doc())["steps"]["draft"]["tools"] is None
+
+
+@pytest.mark.parametrize("value", ["Read", [], ["Read", 3], ["Read Write"]], ids=["string", "empty", "non-string", "not-a-name"])
+def test_declared_tools_that_are_not_a_list_of_tool_names_are_refused(tmp_path, agents, value):
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "tools", value)))
+    assert (err.code, err.step, err.field) == ("bad-type", "draft", "tools")
+
+
+@pytest.mark.parametrize("step", ["confirm", "each", "stop"], ids=["ask", "script", "end"])
+def test_tools_on_a_step_that_is_not_a_worker_are_refused(tmp_path, agents, step):
+    err = _refusal(tmp_path, agents, _doc(_set(step, "tools", ["Read"])))
+    assert (err.code, err.step, err.field) == ("field-not-for-kind", step, "tools")
+
+
+def test_an_ask_step_may_name_a_render_script_and_it_loads_with_it(tmp_path, agents):
+    loaded = _load(tmp_path, agents, _doc(_set("confirm", "render", "render_ask.py")))
+    assert loaded["steps"]["confirm"]["render"] == "render_ask.py"
+    assert loaded["steps"]["draft"]["render"] is None
+
+
+@pytest.mark.parametrize(
+    "mutate,code",
+    [
+        (_set("confirm", "render", "run_${X}.py"), "forbidden-value"),
+        (_set("confirm", "render", ""), "bad-type"),
+        (_set("each", "render", "render_ask.py"), "field-not-for-kind"),
+    ],
+    ids=["expression", "empty", "on-a-script-step"],
+)
+def test_a_render_script_name_that_is_malformed_or_on_the_wrong_step_is_refused(tmp_path, agents, mutate, code):
+    assert _refusal(tmp_path, agents, _doc(mutate)).code == code

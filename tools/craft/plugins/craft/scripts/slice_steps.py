@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Slice steps: the one script every script step of the slice step file names.
+
+    slice_steps.py --repo R --run RUNID --step prepare|recheck|create|finish --spec S [--vault V]
+
+The run engine runs a script step as `python <script> --repo R --run RUNID --step STEPNAME --spec SPEC [--vault V]`
+and reads the `{"outcome": O}` JSON line that ends the script's stdout. This adapter maps that call onto the
+slice scripts, which keep their own command lines, and prints the outcome line. `--vault` is the vault root the
+run's events live in; it is used to find the run and is never passed on, because the slice scripts take a vault
+by name and resolve the spec's vault themselves.
+
+    prepare   runs slice_prepare.py over the run directory (`--dir`). Outcomes: candidates, needs-check, adopt,
+              complete, waiting, stopped, open-slice, refused.
+    recheck   first applies the follow-up checker's reply, when the check-entries attempt left one as `reply.md`
+              in its attempt folder (found_work.py `verdicts`, then its `check` move under the `check-parent` the
+              prepare step printed), then runs slice_prepare.py `--after-check`. The same outcomes as prepare
+              but needs-check.
+    create    runs slice_create.py `create` over the proposal.json of the latest propose attempt. Outcomes:
+              created, adopted, stale, refused.
+    finish    runs slice_create.py `finish`. The result comes from where the run stopped: the no-proposal.json of
+              the latest propose attempt when the proposer said no-proposal, else the prepare or recheck result.
+              Outcomes: finished, refused.
+
+The proposal is found through the run's own log, never a path a worker supplied: the latest propose step the log
+shows, its last attempt with a report-outcome event, and that attempt's folder. Each script's own stdout is kept
+in the run directory as JSON (`prepare-result.json`, `create-result.json`, `finish-result.json`, each `{step,
+outcome, fields}` with every `key: value` line of the script's output grouped by key) so the stop message can
+say what happened without running anything again. An outcome a step does not route, or a script that exits
+non-zero, is a failed step: stderr gets `slice_steps.py: reason-code: <code>` and the exit is 2.
+
+`open_run`, `latest_attempt`, `last_entered` and `read_result` are the helpers slice_render.py shares.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import re
+import secrets
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import events  # noqa: E402
+import found_work  # noqa: E402
+import run_dir  # noqa: E402
+import slice_create  # noqa: E402
+import slice_prepare  # noqa: E402
+import spec_parts as sp  # noqa: E402
+from gate_plumbing import Refusal  # noqa: E402
+
+PROG = "slice_steps.py"
+STEPS = ("prepare", "recheck", "create", "finish")
+PREPARE_OUTCOMES = ("candidates", "needs-check", "adopt", "complete", "waiting", "stopped", "open-slice", "refused")
+CREATE_OUTCOMES = ("created", "adopted", "stale", "refused")
+FINISH_OUTCOMES = ("finished", "refused")
+RESULT_FILES = {"prepare": "prepare-result.json", "recheck": "prepare-result.json", "create": "create-result.json",
+                "finish": "finish-result.json"}
+PROPOSAL_FILE = "proposal.json"
+NO_PROPOSAL_FILE = "no-proposal.json"
+REPLY_FILE = "reply.md"
+FINISH_REASON_FILE = "finish-reason.txt"
+NO_PROPOSAL_RESULTS = ("complete", "waiting", "stopped")
+MAX_REASON_CHARS = 500
+_FIELD_RE = re.compile(r"^([a-z][a-z-]*): ?(.*)$")
+
+
+class StepFailed(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+class Run:
+    """The run a slice step works in: its directory, its events and where the step and its workers stand."""
+
+    def __init__(self, root: Path, state, runid: str):
+        self.root, self.state, self.runid = Path(root), state, runid
+
+    @property
+    def spec(self) -> str:
+        return self.state.opened["spec"]
+
+
+def open_run(repo: str, runid: str, vault: str | None, *, env, git=run_dir._git, now=None, runner=None,
+             hostname=None) -> Run:
+    ctx = run_dir.Ctx(
+        SimpleNamespace(vault=vault), git, env, now or (lambda: datetime.now(timezone.utc)), runner, hostname,
+        lambda: secrets.token_hex(3),
+    )
+    try:
+        _, root, state, _ = run_dir.read_run(ctx, repo, runid)
+    except (run_dir.Refusal, events.EventRefused) as exc:
+        raise StepFailed("run-unreadable", f"the run could not be read: {getattr(exc, 'code', 'refused')}") from None
+    return Run(root, state, state.opened["runid"])
+
+
+def _kind(event: dict) -> str:
+    return event["type"].split(".")[-2]
+
+
+def last_entered(run: Run, names: tuple[str, ...]) -> str | None:
+    """The latest of the named steps the log shows entered, or None."""
+    entered = [e for e in run.state.events if _kind(e) == "step-entered" and e["step"] in names]
+    return max(entered, key=lambda e: e["seq"])["step"] if entered else None
+
+
+def latest_attempt(run: Run, step: str) -> tuple[Path, str] | None:
+    """(attempt folder, reported outcome) of the latest worker attempt at `step` whose report the log accepted."""
+    entered = [e["seq"] for e in run.state.events if _kind(e) == "step-entered" and e["step"] == step]
+    for seq in sorted(entered, reverse=True):
+        reports = [e for e in run.state.events if _kind(e) == "report-outcome" and e["seq"] == seq
+                   and e["branch"] == "worker"]
+        if reports:
+            last = max(reports, key=lambda e: e["attempt"])
+            folder = run.root / run_dir.STEPS_DIR / f"{seq:04d}-{step}" / "worker" / f"attempt-{last['attempt']}"
+            return folder, last["data"]["outcome"]
+    return None
+
+
+def read_json(path: Path, code: str):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise StepFailed(code, f"{path.name} is missing or is not JSON") from None
+
+
+def read_result(run: Run, step: str) -> dict:
+    return read_json(run.root / RESULT_FILES[step], "result-missing")
+
+
+def _fields(text: str) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        m = _FIELD_RE.match(line)
+        if m:
+            out.setdefault(m.group(1), []).append(m.group(2))
+    return out
+
+
+def _call(main, argv: list[str], **kwargs) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(argv, **kwargs)
+    return code, out.getvalue(), err.getvalue()
+
+
+def _run_script(main, argv, allowed: tuple[str, ...], runner, what: str) -> tuple[str, dict]:
+    code, out, err = _call(main, argv, runner=runner)
+    if code != 0:
+        raise StepFailed("script-failed", f"{what} could not run (exit {code})")
+    first = out.splitlines()[0] if out.strip() else ""
+    outcome = first.removeprefix("outcome: ") if first.startswith("outcome: ") else ""
+    if outcome not in allowed:
+        raise StepFailed("outcome-not-routed", f"{what} said {outcome[:40]!r}, which this step does not route")
+    return outcome, _fields(out)
+
+
+def _store(run: Run, step: str, outcome: str, fields: dict) -> None:
+    sp.write_json_atomically(str(run.root / RESULT_FILES[step]), {"step": step, "outcome": outcome, "fields": fields})
+
+
+def _apply_verdicts(run: Run, runner, env) -> None:
+    """Record the checker's verdicts on the entries it judged, when its reply is in the check attempt's folder.
+    The writes go through the lore session of the operator's conversation, never a session named by the run.
+    A move the writer refuses never stops the step: the entries stay as the refusal left them."""
+    attempt = latest_attempt(run, "check-entries")
+    if attempt is None or not (attempt[0] / REPLY_FILE).is_file():
+        return
+    reply = (attempt[0] / REPLY_FILE).read_text(encoding="utf-8", errors="replace")
+    parent = (read_result(run, "prepare")["fields"].get("check-parent") or [None])[0]
+    if not parent:
+        return
+    code, out, _ = _call(
+        found_work.main,
+        ["verdicts", "--items", str(run.root / "items.json"), "--open-entries", str(run.root / "open-entries.json"),
+         "--session", "slice"],
+        stdin=reply, runner=runner, env=env,
+    )
+    rows = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    if code not in (0, 2) or not rows:
+        return
+    doc = {"transition": "check", "parent": parent, "spec": f"spec/{run.spec}", "verdicts": rows}
+    _call(found_work.main, ["entry", "--session", "slice"], stdin=json.dumps(doc), runner=runner, env=env)
+
+
+def _prepare(run: Run, step: str, runner, env) -> str:
+    if step == "recheck":
+        _apply_verdicts(run, runner, env)
+    argv = [f"--spec={run.spec}", "--dir", str(run.root), "--run", run.runid]
+    if step == "recheck":
+        argv.append("--after-check")
+    outcome, fields = _run_script(slice_prepare.main, argv, PREPARE_OUTCOMES, runner, "slice_prepare.py")
+    _store(run, step, outcome, fields)
+    return outcome
+
+
+def _proposal(run: Run) -> Path:
+    attempt = latest_attempt(run, "propose")
+    path = attempt[0] / PROPOSAL_FILE if attempt else None
+    if path is None or not path.is_file():
+        raise StepFailed("no-proposal", "the log shows no accepted propose attempt that left a proposal.json")
+    return path
+
+
+def _create(run: Run, runner) -> str:
+    argv = ["create", f"--spec={run.spec}", "--proposal", str(_proposal(run)), "--dir", str(run.root), "--run",
+            run.runid]
+    outcome, fields = _run_script(slice_create.main, argv, CREATE_OUTCOMES, runner, "slice_create.py")
+    _store(run, "create", outcome, fields)
+    return outcome
+
+
+def _one_line(text: str) -> str:
+    return " ".join(str(text).split())[:MAX_REASON_CHARS]
+
+
+def finish_source(run: Run) -> tuple[str, str]:
+    """(result, reason) the finish step records: what the proposer or the prepare step ended the run on."""
+    came = last_entered(run, ("prepare", "recheck", "propose"))
+    if came == "propose":
+        attempt = latest_attempt(run, "propose")
+        doc = read_json(attempt[0] / NO_PROPOSAL_FILE, "no-proposal-missing") if attempt else {}
+        result, reason = doc.get("result"), doc.get("reason")
+        if result not in NO_PROPOSAL_RESULTS or not isinstance(reason, str) or not reason.strip():
+            raise StepFailed("no-proposal-malformed", "no-proposal.json needs result and reason")
+        return result, _one_line(reason)
+    prepared = read_result(run, came or "prepare")
+    result = prepared["outcome"]
+    if result not in NO_PROPOSAL_RESULTS:
+        raise StepFailed("nothing-to-finish", f"the prepare step ended on {result}, which finish does not record")
+    fields = prepared["fields"]
+    reason = "; ".join(f"{k}: {', '.join(v)}" for k, v in fields.items() if k in ("reason-code", "entries-folded"))
+    return result, _one_line(reason or result)
+
+
+def _finish(run: Run, runner) -> str:
+    result, reason = finish_source(run)
+    argv = ["finish", f"--spec={run.spec}", "--result", result]
+    if result == "stopped":
+        path = run.root / FINISH_REASON_FILE
+        path.write_text(reason + "\n", encoding="utf-8")
+        argv += ["--reason-file", str(path)]
+    outcome, fields = _run_script(slice_create.main, argv, FINISH_OUTCOMES, runner, "slice_create.py")
+    _store(run, "finish", outcome, fields)
+    return outcome
+
+
+def _parse(argv: list[str]):
+    class _P(argparse.ArgumentParser):
+        def error(self, message):
+            raise StepFailed("usage", message)
+
+    ap = _P(prog=PROG, description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--step", required=True, choices=STEPS)
+    ap.add_argument("--spec", required=True)
+    ap.add_argument("--vault")
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None) -> int:
+    runner = runner or found_work.lore_runner
+    env = os.environ if env is None else env
+    try:
+        a = _parse(argv)
+        run = open_run(a.repo, a.run, a.vault, env=env, git=git, now=now, runner=runner, hostname=hostname)
+        if run.spec != a.spec.removeprefix("spec/"):
+            raise StepFailed("spec-mismatch", "the run was opened for a different spec")
+        try:
+            if a.step in ("prepare", "recheck"):
+                outcome = _prepare(run, a.step, runner, env)
+            elif a.step == "create":
+                outcome = _create(run, runner)
+            else:
+                outcome = _finish(run, runner)
+        except Refusal as r:
+            raise StepFailed(r.reason_code, "a slice script refused") from None
+    except StepFailed as failed:
+        print(f"{PROG}: reason: {failed}", file=sys.stderr)
+        print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)
+        return 2
+    print(f"{a.step}: {outcome}")
+    print(json.dumps({"outcome": outcome}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

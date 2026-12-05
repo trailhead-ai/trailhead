@@ -24,7 +24,8 @@ starting a retry), then prints one JSON object, the first action the session mus
     worker  {"action": "worker", "run", "step", "seq", "branch", "attempt", "agent", "model", "retry",
              "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <abs path of the
              agent's definition>, "inputs": {"run_dir", "attempt_dir", "step_file", "report_file",
-             "full_report", "item" (a loop body only)}, "outcomes", "success", "requires", "resumed"}
+             "full_report", "item" (a loop body only), "answer_file" and "answer_kind" (after an answer)},
+             "outcomes", "success", "requires", "resumed"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [...]}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
@@ -36,6 +37,13 @@ directory named `<name>.py`; it is run as `python <script> --repo R --run RUN --
 [--vault V]` and prints, as the last line of its stdout, `{"outcome": O}` (a loop adds `"item": NAME` for
 `item`). Each run is a `preparation-step` event. A script that fails or prints anything else parks the run
 (`script-failed`) with its step left to run again.
+
+An ask step may name a `render` script, run with the same argv; its whole stdout is the ask's message file in
+place of the generic message. A render that exits non-zero or prints nothing parks the run the same way
+(`script-failed`, logged as a `preparation-step`), asks nothing, and runs again at the next `next`.
+
+A worker started by the operator's answer (the step before it was an ask that has an answer) gets two more
+inputs: `answer_file`, the absolute path of the stored words, and `answer_kind`, the answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
 `second-failure` (a worker's second attempt at a step failed), `loop-cap` (a loop script returned `item`
@@ -673,8 +681,11 @@ class Engine:
             for outcome in step["outcomes"]:
                 if not run_dir.OUTCOME_RE.fullmatch(outcome):
                     raise EngineRefusal("unsafe-value", f"outcome {outcome[:40]!r} is not a safe outcome name")
-            if step["script"] is not None and not SCRIPT_RE.fullmatch(step["script"]):
-                raise EngineRefusal("unsafe-value", f"script {step['script'][:40]!r} is not a plain script file name")
+            for field in ("script", "render"):
+                if step[field] is not None and not SCRIPT_RE.fullmatch(step[field]):
+                    raise EngineRefusal(
+                        "unsafe-value", f"{field} {step[field][:40]!r} is not a plain script file name"
+                    )
         return sf
 
     def records(self, sf: dict, state) -> dict | None:
@@ -763,16 +774,25 @@ class Engine:
             return self.perform_ask(action, sf, state)
         return self.perform_worker(action, sf, state)
 
+    def run_script(self, script: str, step: dict, state) -> subprocess.CompletedProcess:
+        """Run a step's script (its `script`, or an ask's `render`) with the argv every script gets."""
+        args = ["--repo", self.a.repo, "--run", self.runid, "--step", step["name"], "--spec", state.opened["spec"]]
+        if self.a.vault:
+            args += ["--vault", self.a.vault]
+        return self.seams.script(self.scripts_dir / script, args)
+
+    def script_failed(self, step: dict, script: str, state) -> dict:
+        self.emit("preparation-step", {"outcome": SCRIPT_FAILED}, state, branch=SCRIPT_BRANCH, attempt=1)
+        parked = _park("script-failed", step["name"], script=script)
+        return {**parked, "message": describe(parked)}
+
     def perform_script(self, action, sf, state):
         step = sf["steps"][action["step"]]
         if action["phase"] == "begin":
             self.begin(step, SCRIPT_BRANCH, state)
             return None
-        args = ["--repo", self.a.repo, "--run", self.runid, "--step", step["name"], "--spec", state.opened["spec"]]
-        if self.a.vault:
-            args += ["--vault", self.a.vault]
         try:
-            done = self.seams.script(self.scripts_dir / step["script"], args)
+            done = self.run_script(step["script"], step, state)
             result = _last_json_line(done.stdout) if done.returncode == 0 else None
         except (OSError, subprocess.TimeoutExpired):
             result = None
@@ -781,9 +801,7 @@ class Engine:
         if not (isinstance(outcome, str) and run_dir.OUTCOME_RE.fullmatch(outcome)) or (
             item is not None and not (isinstance(item, str) and events.NAME_RE.fullmatch(item))
         ):
-            self.emit("preparation-step", {"outcome": SCRIPT_FAILED}, state, branch=SCRIPT_BRANCH, attempt=1)
-            parked = _park("script-failed", step["name"], script=step["script"])
-            return {**parked, "message": describe(parked)}
+            return self.script_failed(step, step["script"], state)
         data = {"outcome": outcome, **({"item": item} if item is not None else {})}
         self.emit("preparation-step", data, state, branch=SCRIPT_BRANCH, attempt=1)
         self.emit(
@@ -799,7 +817,16 @@ class Engine:
         step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
         message = step_dir / "ask.md"
         if action["phase"] == "present":
-            body = render_ask(step, state, self.root, self.a.steps)
+            if step["render"]:
+                try:
+                    done = self.run_script(step["render"], step, state)
+                    body = done.stdout if done.returncode == 0 else ""
+                except (OSError, subprocess.TimeoutExpired):
+                    body = ""
+                if not body.strip():
+                    return self.script_failed(step, step["render"], state)
+            else:
+                body = render_ask(step, state, self.root, self.a.steps)
             fd = os.open(message, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(body)
@@ -865,6 +892,7 @@ class Engine:
             item = _item_for(step["name"], state.events, self.stepfile())
         if item is not None:
             inputs["item"] = item
+        inputs.update(self.answer_pointer(state))
         return {
             "action": "worker",
             "step": step["name"],
@@ -882,6 +910,18 @@ class Engine:
             "success": list(step["success"]),
             "requires": {k: list(v) for k, v in step["requires"].items()},
         }
+
+    def answer_pointer(self, state) -> dict:
+        """`answer_file` and `answer_kind` when the step before this one was an ask the operator answered: the
+        stored words a fresh worker follows or says why it cannot."""
+        before = [e["seq"] for e in state.events if _kind(e) == "step-entered" and e["seq"] < state.seq]
+        if not before:
+            return {}
+        answers = [e for e in state.events if _kind(e) == "operator-answer" and e["seq"] == max(before)]
+        if not answers:
+            return {}
+        data = answers[-1]["data"]
+        return {"answer_file": str(self.root / data["answerpath"]), "answer_kind": data["akind"]}
 
     # -- returned ----------------------------------------------------------
 

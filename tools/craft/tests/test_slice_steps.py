@@ -1,0 +1,410 @@
+"""slice_steps.py and the slice step file: the slice ritual driven through the real run engine.
+
+The engine runs against a real run directory and event log under tmp_path; the harness seam is the stub from
+test_run_engine, except that the script seam runs the real slice_steps.py and slice_render.py in-process against a
+vault seeded through the in-process LoreRunner. The "workers" are played by the test: it writes the files a worker
+would leave in its attempt folder and files its report, which is all the engine ever sees of one.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from _lore_runner import LoreRunner
+from test_run_engine import AGENTS, SPEC, Stub, World, hermetic  # noqa: F401
+from test_run_dir import env_for, make_repo
+from test_slice_prepare import FOLDED, ONE, SET_ASIDE
+from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
+
+SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import run_engine  # noqa: E402
+import slice_render  # noqa: E402
+import slice_steps  # noqa: E402
+import spec_parts as sp  # noqa: E402
+import steps  # noqa: E402
+
+STEP_FILE = SCRIPTS.parent / "skills" / "slice" / "steps.json"
+REPLY = '```json\n{"verdicts": [{"id": "F1", "verdict": "keep", "reason": "the helper is still duplicated"}]}\n```\n'
+
+
+class RealScripts(Stub):
+    """The engine's script seam running the real slice scripts in-process, recording the argv each got."""
+
+    def __init__(self, lore, env):
+        super().__init__()
+        self.lore, self.env = lore, env
+        self.argvs: list[tuple[str, list[str]]] = []
+
+    def script(self, path, args):
+        name = Path(path).name
+        self.argvs.append((name, list(args)))
+        main = {"slice_steps.py": slice_steps.main, "slice_render.py": slice_render.main}[name]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(list(args), runner=self.lore, env=self.env)
+        return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
+
+
+@pytest.fixture
+def lore(tmp_path):
+    return LoreRunner(tmp_path / "lore-root")
+
+
+@pytest.fixture
+def slice_world(tmp_path, capsys, lore):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    env = env_for(tmp_path)
+    world = World(tmp_path, capsys, vault, make_repo(tmp_path / "repo"), env, RealScripts(lore, env), lore)
+    world.use(json.loads(STEP_FILE.read_text()))
+    return world
+
+
+def snapshot(lore):
+    return sp.build_inputs(sp.gather_state(lore, sp.read_spec(lore, SPEC, None)))["snapshot"]
+
+
+def proposal(lore, **over):
+    base = {
+        "spec": SPEC, "snapshot": snapshot(lore), "title": "First slice of the thing",
+        "claim": "you can do the first thing.", "enumerated_states": None,
+        "criteria": [{"id": "AC1", "text": "First thing works."}], "covers": ["AC1"], "partial_covers": [],
+        "folds": [], "fold_reason": None, "entry_moves": [], "set_asides": [], "close_stuck": [],
+    }
+    base.update(over)
+    return base
+
+
+STATEMENT = {"try_it": "Open the app and do the first thing.", "why": "It is the smallest surface that works alone."}
+
+
+def attempt_dir(action) -> Path:
+    return Path(action["inputs"]["attempt_dir"])
+
+
+def worker_returns(world, action, outcome, files=None, **report):
+    for name, content in (files or {}).items():
+        (attempt_dir(action) / name).write_text(content if isinstance(content, str) else json.dumps(content))
+    world.put_report(action, outcome=outcome, files=list(files or {}), **report)
+    got = world.returned()
+    assert got.code == 0, got.err
+    return got
+
+
+def message_of(world, ask) -> str:
+    return Path(ask["message_file"]).read_text() if "message_file" in ask else ask["message"]
+
+
+def answer(world, kind, text="ok"):
+    words = world.tmp_path / "words.txt"
+    words.write_text(text)
+    got = world.engine("answer", "--kind", kind, "--file", str(words))
+    assert got.code == 0, got.err
+
+
+# -- the prepare step: one row per outcome the step file routes ---------------------------------
+
+
+def seed_candidates(lore):
+    seed_spec(lore, SPEC, spec_body(ledger=[]))
+
+
+def seed_needs_check(lore):
+    seed_spec(lore, SPEC, spec_body(ledger=[], followups=ENTRY))
+    seed_done_slice(lore, SPEC)
+
+
+def seed_complete(lore):
+    seed_spec(lore, SPEC, spec_body(ONE, ledger=[]))
+    seed_done_slice(lore, SPEC)
+
+
+def seed_waiting(lore):
+    seed_spec(lore, SPEC, spec_body(ONE, ledger=[], waiting=SET_ASIDE))
+
+
+def seed_open_slice(lore):
+    seed_spec(lore, SPEC, spec_body(ledger=[]))
+    seed_task(lore, "open slice", "**Value claim:** x.\n", "in-progress", SPEC)
+
+
+def seed_refused(lore):
+    seed_spec(lore, SPEC, spec_body(), status="draft")
+
+
+PREPARE_ROWS = [
+    (seed_candidates, "candidates", "propose"),
+    (seed_needs_check, "needs-check", "check-entries"),
+    (seed_complete, "complete", "stop-result"),
+    (seed_waiting, "waiting", "stop-result"),
+    (seed_open_slice, "open-slice", "stop-blocked"),
+    (seed_refused, "refused", "stop-blocked"),
+]
+
+
+@pytest.mark.parametrize(
+    "seed, outcome, next_step", PREPARE_ROWS, ids=[row[1] for row in PREPARE_ROWS]
+)
+def test_prepare_outcome_routes_to_the_step_the_ritual_names(seed, outcome, next_step, slice_world, lore):
+    seed(lore)
+    slice_world.open()
+
+    first = slice_world.next().json
+
+    assert first["step"] == next_step, first
+    name, argv = slice_world.stub.argvs[0]
+    assert name == "slice_steps.py"
+    assert argv[:2] == ["--repo", str(slice_world.repo)] and argv[argv.index("--step") + 1] == "prepare"
+    assert argv[argv.index("--spec") + 1] == SPEC
+    assert argv[argv.index("--run") + 1] == slice_world.run
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (result["step"], result["outcome"]) == ("prepare", outcome)
+
+
+def test_the_adapter_refuses_a_run_opened_for_another_spec(slice_world, lore, capsys):
+    seed_candidates(lore)
+    run = slice_world.open()
+
+    code = slice_steps.main(
+        ["--repo", str(slice_world.repo), "--run", run, "--step", "prepare", "--spec", "other-spec",
+         "--vault", str(slice_world.vault)],
+        runner=lore, env=slice_world.env,
+    )
+
+    out = capsys.readouterr()
+    assert code == 2 and "reason-code: spec-mismatch" in out.err and '"outcome"' not in out.out
+
+
+def test_the_adapter_prints_the_outcome_as_the_last_stdout_line(slice_world, lore, capsys):
+    seed_candidates(lore)
+    run = slice_world.open()
+
+    code = slice_steps.main(
+        ["--repo", str(slice_world.repo), "--run", run, "--step", "prepare", "--spec", SPEC,
+         "--vault", str(slice_world.vault)],
+        runner=lore, env=slice_world.env,
+    )
+
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert (code, json.loads(last)) == (0, {"outcome": "candidates"})
+
+
+# -- propose, confirm and create ---------------------------------------------------------------
+
+
+def to_the_stop(world, lore, **over):
+    seed_candidates(lore)
+    world.open()
+    propose = world.next().json
+    assert propose["step"] == "propose"
+    worker_returns(
+        world, propose, "proposed",
+        {"proposal.json": proposal(lore, **over), "statement.json": STATEMENT},
+    )
+    return propose
+
+
+def test_a_proposal_reaches_the_stop_as_a_rendered_message_and_confirming_writes_the_slice(slice_world, lore):
+    to_the_stop(slice_world, lore)
+
+    ask = slice_world.next().json
+
+    assert (ask["action"], ask["step"]) == ("ask", "stop")
+    text = message_of(slice_world, ask)
+    assert "First slice of the thing" in text and "First thing works" in text
+    assert "create-parent | task/<new> | First slice of the thing" in text
+    answer(slice_world, "confirm")
+    done = slice_world.next().json
+
+    assert done["action"] == "end"
+    found = json.loads(lore(["search", f"kind:task related-spec:{SPEC} has:label.craft.slice-parent", "--json"]).stdout)
+    assert len(found["hits"]) == 1
+
+
+def test_a_stale_proposal_routes_back_to_a_stop_that_offers_no_confirm(slice_world, lore):
+    to_the_stop(slice_world, lore, snapshot="0" * 64)
+    ask = slice_world.next().json
+    assert ask["step"] == "stop"
+    assert "confirm:" not in message_of(slice_world, ask)
+
+    answer(slice_world, "confirm")
+    changed = slice_world.next().json
+
+    assert (changed["action"], changed["step"]) == ("ask", "stop-changed")
+    assert "was not written" in message_of(slice_world, changed)
+    found = json.loads(lore(["search", f"kind:task related-spec:{SPEC} has:label.craft.slice-parent", "--json"]).stdout)
+    assert found["hits"] == []
+
+
+def test_a_redirect_sends_the_operators_words_to_a_fresh_proposer(slice_world, lore):
+    to_the_stop(slice_world, lore)
+    slice_world.next()
+    answer(slice_world, "redirect", "make it smaller please")
+
+    again = slice_world.next().json
+
+    assert (again["action"], again["step"]) == ("worker", "propose")
+    assert Path(again["inputs"]["answer_file"]).read_text() == "make it smaller please"
+    assert again["inputs"]["answer_kind"] == "redirect"
+    assert Path(again["procedure"]).name == "slice-proposer.md"
+    assert again["model"] == "sonnet"
+
+
+def test_confirming_after_a_redirect_writes_the_latest_proposal_not_the_first(slice_world, lore):
+    to_the_stop(slice_world, lore)
+    slice_world.next()
+    answer(slice_world, "redirect", "call it something else")
+    again = slice_world.next().json
+    worker_returns(
+        slice_world, again, "proposed",
+        {"proposal.json": proposal(lore, title="Second slice of the thing"), "statement.json": STATEMENT},
+    )
+    slice_world.next()
+
+    answer(slice_world, "confirm")
+    assert slice_world.next().json["action"] == "end"
+
+    hits = json.loads(lore(["search", f"kind:task related-spec:{SPEC} has:label.craft.slice-parent", "--json"]).stdout)["hits"]
+    assert [h["title"] for h in hits] == ["Second slice of the thing"]
+
+
+def test_a_needs_decision_report_reaches_the_operator_as_numbered_options(slice_world, lore):
+    seed_candidates(lore)
+    slice_world.open()
+    propose = slice_world.next().json
+    decision = {"question": "Which surface first?", "options": ["the CLI", "the web page"], "recommendation": "the CLI"}
+    worker_returns(slice_world, propose, "needs-decision", decision=decision)
+
+    ask = slice_world.next().json
+
+    assert (ask["action"], ask["step"]) == ("ask", "stop-decision")
+    text = message_of(slice_world, ask)
+    assert "1. the CLI" in text and "2. the web page" in text and "Recommended: 1. the CLI" in text
+
+
+# -- no proposal and finish ---------------------------------------------------------------------
+
+
+def labels_of(lore):
+    shown = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)
+    return [f"{k}={v}" for k, v in shown["sidecar"].get("labels", {}).items()]
+
+
+def propose_no_proposal(world, lore, result, reason="nothing can be built from here"):
+    seed_candidates(lore)
+    world.open()
+    propose = world.next().json
+    worker_returns(world, propose, "no-proposal", {"no-proposal.json": {"result": result, "reason": reason}})
+    return world.next().json
+
+
+def test_confirming_a_no_proposal_stopped_sets_the_loop_label_and_notes_the_reason(slice_world, lore):
+    ask = propose_no_proposal(slice_world, lore, "stopped", "the gate wants a human")
+    text = message_of(slice_world, ask)
+    assert (ask["step"], "craft/slice-loop=stopped" in text, "the gate wants a human" in text) == (
+        "stop-result", True, True)
+
+    answer(slice_world, "confirm")
+    done = slice_world.next().json
+
+    assert done["action"] == "end"
+    assert "craft/slice-loop=stopped" in labels_of(lore)
+    assert "the gate wants a human" in json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+
+
+def test_a_complete_the_records_do_not_support_is_refused_and_writes_nothing(slice_world, lore):
+    propose_no_proposal(slice_world, lore, "complete", "every criterion is built")
+    before = revisions(lore, [f"spec/{SPEC}"])
+
+    answer(slice_world, "confirm")
+    blocked = slice_world.next().json
+
+    assert (blocked["action"], blocked["step"]) == ("ask", "stop-blocked")
+    assert "not-complete" in message_of(slice_world, blocked)
+    assert revisions(lore, [f"spec/{SPEC}"]) == before
+
+
+def test_a_complete_spec_is_finished_without_asking_a_worker(slice_world, lore):
+    seed_complete(lore)
+    slice_world.open()
+    ask = slice_world.next().json
+    assert ask["step"] == "stop-result"
+
+    answer(slice_world, "confirm")
+    slice_world.next()
+
+    assert "craft/slice-loop=complete" in labels_of(lore)
+    assert slice_world.stub.dispatch_calls == []
+
+
+def test_confirming_a_stopped_prepare_records_the_stop_with_the_entries_that_caused_it(slice_world, lore):
+    seed_spec(lore, SPEC, spec_body(ONE, ledger=[], followups=FOLDED))
+    seed_done_slice(lore, SPEC)
+    slice_world.open()
+    ask = slice_world.next().json
+    assert ask["step"] == "stop-result" and "F1" in message_of(slice_world, ask)
+
+    answer(slice_world, "confirm")
+    done = slice_world.next().json
+
+    assert done["action"] == "end" and "craft/slice-loop=stopped" in labels_of(lore)
+    assert "entries-folded" in json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+
+
+def test_stopping_at_a_no_proposal_writes_nothing(slice_world, lore):
+    seed_complete(lore)
+    slice_world.open()
+    slice_world.next()
+    before = revisions(lore, [f"spec/{SPEC}"])
+
+    answer(slice_world, "stop")
+    done = slice_world.next().json
+
+    assert done["action"] == "end" and revisions(lore, [f"spec/{SPEC}"]) == before
+
+
+# -- the follow-up check ------------------------------------------------------------------------
+
+
+def test_the_checker_reply_is_applied_before_the_prepare_step_runs_again(slice_world, lore):
+    seed_needs_check(lore)
+    slice_world.open()
+    check = slice_world.next().json
+    assert check["step"] == "check-entries" and Path(check["procedure"]).name == "followup-checker.md"
+    before = revisions(lore, [f"spec/{SPEC}"])
+
+    worker_returns(slice_world, check, "checked", {"reply.md": REPLY})
+    nxt = slice_world.next().json
+
+    assert nxt["step"] == "propose"
+    assert revisions(lore, [f"spec/{SPEC}"]) != before
+    body = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+    assert "verdict: keep" in body
+    assert json.loads((slice_world.run_root() / "prepare-result.json").read_text())["step"] == "recheck"
+
+
+def test_a_checker_that_left_no_reply_still_lets_the_run_go_on(slice_world, lore):
+    seed_needs_check(lore)
+    slice_world.open()
+    check = slice_world.next().json
+
+    worker_returns(slice_world, check, "unchecked")
+
+    assert slice_world.next().json["step"] == "propose"
+
+
+# -- the step file ---------------------------------------------------------------------------------
+
+
+def test_the_slice_step_file_loads_against_the_real_agents():
+    doc = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])
+    propose = doc["steps"]["propose"]
+    assert propose["tools"] == ["Read", "Write"] and propose["agent"] == "slice-proposer"
+    assert steps.agent_tools(AGENTS / "slice-proposer.md") == ["Read", "Write"]

@@ -144,6 +144,26 @@ ASK_ONLY = {
 }
 
 
+RENDERED_REVIEW = {
+    "steps": [
+        {
+            "name": "propose",
+            "kind": "worker",
+            "agent": "executor",
+            "outcomes": {"DONE": "review"},
+            "success": ["DONE"],
+        },
+        {
+            "name": "review",
+            "kind": "ask",
+            "render": "shower.py",
+            "outcomes": {"confirm": "finish", "redirect": "propose", "stop": "finish"},
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+
+
 def load(doc):
     return steps.validate_steps(doc, agents_dir=AGENTS, harness_names=[])
 
@@ -361,6 +381,7 @@ class Stub:
         self.session_usage = [model_usage(output_tokens=100)]
         self.session = "sess-1"
         self.scripts = {}
+        self.renders = {}
         self.parent = None
         self.created_here = False
 
@@ -395,6 +416,13 @@ class Stub:
     def script(self, path, args):
         name = Path(path).name
         self.script_calls.append((name, args))
+        if name in self.renders:
+            shown = self.renders[name]
+            if isinstance(shown, tuple):
+                return subprocess.CompletedProcess([str(path)], shown[0], shown[1], "boom")
+            if isinstance(shown, int):
+                return subprocess.CompletedProcess([str(path)], shown, "", "boom")
+            return subprocess.CompletedProcess([str(path)], 0, shown, "")
         queue = self.scripts.get(name, [{"outcome": "none"}])
         answer = queue.pop(0) if len(queue) > 1 else queue[0]
         if isinstance(answer, int):
@@ -1319,3 +1347,89 @@ def test_the_command_line_runs_next_through_a_real_process_with_the_real_run_dir
 
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)["reason"] == "dispatch-refused"
+
+
+# -- an ask that renders its own message --------------------------------------
+
+
+@pytest.mark.parametrize("shown", ["# The slice\n\nYou will be able to export.\n", "Nothing to slice: waiting.\n"])
+def test_an_ask_with_a_render_script_shows_the_scripts_stdout_as_its_message(world, shown):
+    world.use(RENDERED_REVIEW)
+    world.stub.renders["shower.py"] = shown
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["step"] == "review"
+    assert Path(action["message_file"]).read_text() == shown
+    name, args = world.stub.script_calls[-1]
+    assert name == "shower.py"
+    assert args[args.index("--step") + 1] == "review" and args[args.index("--spec") + 1] == SPEC
+    ask = world.log("ask")[0]
+    assert ask["data"]["messagesha"] == events.short_hash(shown.encode())
+
+
+@pytest.mark.parametrize(
+    "failure", [3, "", (3, "half a message\n")], ids=["exit-code", "no-output", "exit-code-after-output"]
+)
+def test_an_ask_whose_render_script_fails_parks_with_script_failed_and_asks_nothing(world, failure):
+    world.use(RENDERED_REVIEW)
+    world.stub.renders["shower.py"] = failure
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "review"
+    assert world.log("ask") == []
+    (prep,) = world.log("preparation-step")
+    assert prep["step"] == "review" and prep["data"]["outcome"] == "script-failed"
+    world.stub.renders["shower.py"] = "now it works\n"
+    assert Path(world.next().json["message_file"]).read_text() == "now it works\n"
+
+
+def test_a_render_script_name_that_could_leave_the_scripts_directory_is_refused(world):
+    world.use(
+        {
+            "steps": [
+                {"name": "review", "kind": "ask", "render": "../evil.py", "outcomes": {"stop": "finish"}},
+                {"name": "finish", "kind": "end"},
+            ]
+        }
+    )
+    world.open()
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "unsafe-value"
+    assert world.stub.script_calls == []
+
+
+@pytest.mark.parametrize("words", ["make it smaller\n", "split by surface\r\n"])
+def test_a_worker_started_by_an_answer_is_pointed_at_the_operators_words(world, tmp_path, words):
+    world.use(RENDERED_REVIEW)
+    world.stub.renders["shower.py"] = "look\n"
+    world.open()
+    first = world.next().json
+    assert "answer_file" not in first["inputs"]
+    world.put_report(first)
+    world.returned()
+    world.next()
+    file = tmp_path / "w.txt"
+    file.write_bytes(words.encode())
+    assert world.engine("answer", "--kind", "redirect", "--file", str(file)).code == 0
+
+    again = world.next().json
+
+    assert again["step"] == "propose" and again["attempt"] == 1
+    pointed = Path(again["inputs"]["answer_file"])
+    assert pointed.is_absolute() and pointed.read_bytes() == words.encode()
+    assert again["inputs"]["answer_kind"] == "redirect"
+    world.put_report(again)
+    world.returned()
+    world.next()
+    assert world.engine("answer", "--kind", "confirm", "--file", str(file)).code == 0
+    assert world.next().json["action"] == "end"

@@ -1,0 +1,178 @@
+"""slice_render.py: the message at each stop of the slice ritual. The renderers are pure; each test feeds one what
+it shows and reads what the operator would read. The criteria words come from a spec body with `###` groups.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import slice_render as sr  # noqa: E402
+
+SPEC_BODY = """# The spec
+
+## Acceptance Criteria
+
+### Capture
+
+- **AC1.** A note can be saved. *Verified by: automated assertion.*
+- **AC2.** A note can be edited. *Verified by: automated assertion.*
+
+### Sharing
+
+- **AC3.** A note can be shared by link. *Verified by: manual check.*
+- **AC4.** A shared note can be revoked. *Verified by: automated assertion.*
+"""
+
+TOKENS = {"candidates": ["AC1", "AC2", "AC4"], "partial": [], "waiting": ["AC3"]}
+STATEMENT = {"try_it": "Save a note, then open it.", "why": "Saving is the base the rest stands on."}
+
+
+def proposal(**over):
+    base = {
+        "spec": "s", "snapshot": "x", "title": "Save a note", "claim": "you can save a note.",
+        "enumerated_states": None, "criteria": [{"id": "AC1", "text": "WORDS THE PROPOSER MADE UP"}],
+        "covers": ["AC1"], "partial_covers": [], "folds": [], "fold_reason": None, "entry_moves": [],
+        "set_asides": [], "close_stuck": [],
+    }
+    base.update(over)
+    return base
+
+
+def shown(prop=None, tokens=TOKENS, writes=("- create-parent | task/<new> | Save a note",), blocked=None):
+    spec = sr.SpecView(SPEC_BODY)
+    return sr.render_proposal(prop or proposal(), STATEMENT, spec, tokens, list(writes), blocked)
+
+
+def test_the_proposal_sections_come_in_the_order_the_operator_reads_them():
+    text = shown()
+    heads = [text.index(f"## {h}") for h in sr.SECTION_ORDER]
+    assert heads == sorted(heads)
+    assert text.index("## Writes confirming will make") > heads[-1]
+    assert text.index("## Your choices") > text.index("## Writes confirming will make")
+
+
+def test_a_covered_criterion_is_shown_in_the_specs_words_not_the_proposers():
+    text = shown()
+    assert "- AC1: A note can be saved." in text and "WORDS THE PROPOSER MADE UP" not in text
+
+
+def test_covered_criteria_sit_under_the_headings_the_spec_gave_them():
+    text = shown(proposal(covers=["AC1", "AC4"]))
+    capture, sharing = text.index("### Capture"), text.index("### Sharing")
+    assert capture < text.index("- AC1:") < sharing < text.index("- AC4:")
+    assert "### Capture\n\n- AC1" in text
+
+
+def test_a_partly_covered_criterion_is_marked_partly():
+    text = shown(proposal(covers=["AC1"], partial_covers=["AC2"]))
+    assert "- AC2 (partly): A note can be edited." in text and "- AC1 (partly)" not in text
+
+
+def test_what_is_left_counts_the_candidates_per_heading_after_this_slice():
+    text = shown(proposal(covers=["AC1", "AC2"]))
+    left = text[text.index("## What is left of the spec"):text.index("## Criteria this slice covers")]
+    assert "- Capture: 0 of 2 left" in left and "- Sharing: 1 of 2 left" in left
+    assert "Waiting on a check, not counted above:" in left and "- AC3: A note can be shared by link." in left
+
+
+def test_a_set_aside_criterion_is_named_with_what_it_waits_on_and_is_not_counted_as_left():
+    prop = proposal(set_asides=[{"criterion": "AC4", "waits_on": "legal sign-off"}])
+    left = shown(prop)
+    assert "- AC4: A shared note can be revoked. (waits on: legal sign-off)" in left
+    assert "- Sharing: 0 of 2 left" in left
+
+
+def test_a_spec_without_numbered_criteria_says_so_instead_of_counting():
+    spec = sr.SpecView("# Spec\n\nNothing numbered here.\n")
+    text = sr.render_proposal(proposal(covers=[], criteria=[]), STATEMENT, spec, None, [])
+    assert "no numbered criteria" in text and "makes no criterion green" in text
+
+
+def test_a_proposal_naming_a_criterion_the_spec_lacks_cannot_be_rendered():
+    with pytest.raises(sr.RenderError):
+        shown(proposal(covers=["AC9"]))
+
+
+def test_enumerated_visual_states_replace_the_no_visual_surface_line():
+    assert "touches no visual surface" in shown()
+    text = shown(proposal(enumerated_states="empty list; one note; error banner"))
+    assert "empty list; one note; error banner" in text and "touches no visual surface" not in text
+
+
+def test_the_writes_confirming_will_make_are_listed_one_line_each():
+    text = shown(writes=["- create-parent | task/<new> | Save a note", "- ledger | spec/s | line"])
+    assert "- create-parent | task/<new> | Save a note\n- ledger | spec/s | line" in text
+
+
+def test_a_blocked_proposal_gives_the_reason_and_offers_no_confirm():
+    text = shown(blocked=["- the spec changed: AC2"])
+    assert "- the spec changed: AC2" in text and "- confirm:" not in text
+    assert "- redirect:" in text and "- stop:" in text and "## Writes confirming will make" not in text
+
+
+def test_a_proposal_offers_confirm_redirect_and_stop():
+    text = shown()
+    assert [c in text for c in ("- confirm:", "- redirect:", "- stop:")] == [True, True, True]
+
+
+DECISION = {"question": "Which surface first?", "options": ["the CLI", "the web page"], "recommendation": "the web page"}
+
+
+def test_a_decision_lists_numbered_options_and_the_recommendation_by_number():
+    text = sr.render_decision(DECISION, "Two surfaces fit.")
+    assert "1. the CLI\n2. the web page" in text and "Recommended: 2. the web page" in text
+    assert "Two surfaces fit." in text and "- choose:" in text and "- free:" in text and "- stop:" in text
+
+
+def test_a_spec_changing_decision_says_choosing_amends_the_spec():
+    text = sr.render_decision({**DECISION, "question": "SPEC-CHANGING: drop AC3?"}, "Summary.")
+    assert "drop AC3?" in text and "SPEC-CHANGING" not in text and "changes the spec itself" in text
+    assert "changes the spec itself" not in sr.render_decision(DECISION, "Summary.")
+
+
+@pytest.mark.parametrize(
+    "result, writes",
+    [("complete", "craft/slice-loop=complete"), ("waiting", "writes nothing"), ("stopped", "craft/slice-loop=stopped")],
+)
+def test_a_no_proposal_result_says_what_confirming_records(result, writes):
+    text = sr.render_result(result, "The reason.", [])
+    assert "The reason." in text and writes in text and "- confirm:" in text and "- stop:" in text
+
+
+def test_a_stale_create_lists_what_changed_and_offers_no_confirm():
+    text = sr.render_changed("stale", {"changed": ["AC2 text changed"], "remedy": ["propose again"]})
+    assert "- AC2 text changed" in text and "Nothing was written" in text and "- confirm:" not in text
+    assert "- redirect:" in text
+
+
+def test_a_refused_create_names_the_reason_code():
+    text = sr.render_changed("refused", {"reason-code": ["criterion-text-mismatch"]})
+    assert "criterion-text-mismatch" in text and "- confirm:" not in text
+
+
+def test_an_open_slice_is_named_with_why_it_is_open_and_stop_is_the_only_choice():
+    lines = sr._open_slice_lines({"open-slice": ["task/first | First slice | build-unfinished"]})
+    text = sr.render_blocked(lines)
+    assert "task/first: First slice" in text and "its build is not finished" in text
+    assert "- stop:" in text and "- confirm:" not in text and "- redirect:" not in text
+
+
+def test_a_no_candidate_prepare_result_is_explained_from_its_fields():
+    spec = sr.SpecView(SPEC_BODY)
+    waiting, detail = sr._no_candidate_detail(spec, {"waiting": ["AC3"]})
+    assert "1 criteria are waiting" in waiting and "- AC3: A note can be shared by link." in detail
+    ended, _ = sr._no_candidate_detail(spec, {"ended": ["criteria-met"]})
+    assert "criteria-met" in ended
+    stuck, detail = sr._no_candidate_detail(spec, {"reason-code": ["entries-folded"], "entries-folded": ["F1"]})
+    assert "entries-folded" in stuck and "F1" in detail[0]
+
+
+def test_an_unreadable_render_exits_with_a_reason_code_and_prints_nothing(tmp_path, capsys):
+    code = sr.main(["--repo", str(tmp_path), "--run", "nope", "--step", "stop", "--spec", "s"], env={})
+    out = capsys.readouterr()
+    assert code == 2 and out.out == "" and "reason-code: render-failed" in out.err
