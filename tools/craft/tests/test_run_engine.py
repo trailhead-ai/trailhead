@@ -1117,6 +1117,29 @@ def test_oneoff_starts_an_ordinary_worker_when_dispatch_offers_no_fork(world, tm
     }
 
 
+@pytest.mark.parametrize("role", ["builder", "advocate", "breaker", "researcher"])
+def test_oneoff_refuses_a_role_whose_definition_can_start_another_agent(role, world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", role, steps=False)
+
+    assert r.code == 2 and r.reason == "agent-can-start-agent"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+def test_oneoff_refuses_a_role_that_has_no_agent_definition(world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "no-such-agent", steps=False)
+
+    assert r.code == 2 and r.reason == "unknown-agent"
+    assert world.stub.dispatch_calls == []
+
+
 def test_oneoff_parks_when_dispatch_offers_neither_kind(world, tmp_path):
     world.stub.no_dispatch.update({("executor", "forked"), ("executor", "ordinary")})
     world.open()

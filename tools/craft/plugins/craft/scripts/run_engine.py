@@ -1171,6 +1171,14 @@ class Engine:
         role = self.a.role
         if not AGENT_RE.fullmatch(role):
             raise EngineRefusal("usage", f"--role {role[:40]!r} is not a plain agent name")
+        try:
+            starts_agents = steps.agent_can_start_agent(self.agents_dir / f"{role}.md")
+        except steps.AgentDefinitionError as exc:
+            raise EngineRefusal(exc.code, exc.message, "pass the name of a craft agent") from None
+        if starts_agents:
+            raise EngineRefusal(
+                "agent-can-start-agent", f"agent {role!r} can start another agent", "pass a role that cannot"
+            )
         state = self.read()
         raw = self.read_file(self.a.file)
         kind, model = "forked", None
