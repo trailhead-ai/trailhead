@@ -17,7 +17,8 @@ clean       no tracked or untracked change outside the allow list; an allow
 The evidence file is one JSON object with the keys claim, ok, repo, branch,
 head, base, checked_at, detail. It is written to a temp file beside --out,
 chmod 0600, then renamed into place. --out must resolve (symlinks followed)
-to a path inside --run-dir, the run root; an attempt's evidence goes to
+to a path inside --run-dir, the run root, a directory holding a run.json whose
+runid has the run-id shape; an attempt's evidence goes to
 <attempt>/evidence/<claim>.json.
 
 Exit 0 the claim holds; 1 it does not; 2 fail-closed (nothing written), with
@@ -37,6 +38,8 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+import events
 
 PROG = "evidence.py"
 GIT_TIMEOUT_SECONDS = 30.0
@@ -96,6 +99,13 @@ def _contained_out(run_dir: str, out: str) -> tuple[Path, Path]:
     root = Path(run_dir).resolve()
     if not root.is_dir():
         raise Refusal(f"--run-dir {run_dir[:60]!r} is not a directory", "bad-run-dir")
+    try:
+        meta = json.loads((root / "run.json").read_text())
+    except (OSError, ValueError, RecursionError):
+        meta = None
+    runid = meta.get("runid") if isinstance(meta, dict) else None
+    if not (isinstance(runid, str) and events.RUNID_RE.fullmatch(runid)):
+        raise Refusal(f"--run-dir {run_dir[:60]!r} holds no run.json naming a run", "bad-run-dir")
     target = Path(out).resolve()
     if target == root or root not in target.parents:
         raise Refusal(f"--out {out[:60]!r} is not inside --run-dir", "out-outside-run-dir")

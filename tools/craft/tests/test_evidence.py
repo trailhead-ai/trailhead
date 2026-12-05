@@ -22,6 +22,7 @@ import pytest
 REPO_ROOT = Path(__file__).parent.parent
 SCRIPT = REPO_ROOT / "plugins" / "craft" / "scripts" / "evidence.py"
 
+sys.path.insert(0, str(SCRIPT.parent))
 _spec = importlib.util.spec_from_file_location("evidence", SCRIPT)
 evidence = importlib.util.module_from_spec(_spec)
 sys.modules["evidence"] = evidence
@@ -66,6 +67,7 @@ def repo(tmp_path) -> Path:
 def run_dir(tmp_path) -> Path:
     d = tmp_path / "run"
     d.mkdir()
+    (d / "run.json").write_text(json.dumps({"runid": "20261104T120000Z-a1b2c3"}))
     return d
 
 
@@ -298,6 +300,22 @@ def test_clean_allow_entry_without_a_trailing_slash_is_an_exact_path_not_a_prefi
 
 
 # evidence file and containment
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [None, "not json", "[1]", json.dumps({"runid": "run-one"}), json.dumps({"other": 1})],
+    ids=["no-run-json", "not-json", "not-an-object", "runid-wrong-shape", "no-runid"],
+)
+def test_a_run_dir_that_is_not_a_run_root_is_refused_and_nothing_is_written(repo, tmp_path, meta):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    if meta is not None:
+        (plain / "run.json").write_text(meta)
+    r = run("clean", repo, plain)
+    assert r.returncode == 2
+    assert "reason-code: bad-run-dir" in r.stderr
+    assert not (plain / "ev.json").exists()
 
 
 def test_evidence_file_is_mode_0600(repo, run_dir):
