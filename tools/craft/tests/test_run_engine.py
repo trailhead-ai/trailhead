@@ -713,6 +713,42 @@ def test_reaching_end_closes_the_run_and_the_end_action_says_it_closed(world):
     assert closed["data"]["outcome"] == "completed"
 
 
+def _leave_result(world, name, outcome, fields):
+    (world.run_root() / name).write_text(json.dumps({"step": name.split("-")[0], "outcome": outcome, "fields": fields}))
+
+
+def test_the_end_action_after_a_create_names_the_parent_and_the_parents_it_closed_stuck(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(
+        world,
+        "create-result.json",
+        "created",
+        {
+            "parent": ["task/the-new-slice"],
+            "write": ["close-stuck | task/an-older-slice | AC3 move to pending checks", "task | task/the-new-slice | x"],
+        },
+    )
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["closed"] is True
+    assert action["parent"] == "task/the-new-slice"
+    assert action["closed_stuck"] == ["task/an-older-slice"]
+
+
+def test_the_end_action_names_no_parent_when_the_last_script_step_created_nothing(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "stale", {"parent": ["task/not-this-one"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["parent"] is None and action["closed_stuck"] == []
+
+
 def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_moves_on(world):
     world.use(LOOP)
     world.stub.scripts["lister.py"] = [

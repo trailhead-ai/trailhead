@@ -29,7 +29,10 @@ starting a retry), then prints one JSON object, the first action the session mus
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [...]}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
-    end     {"action": "end", "run", "step", "closed", "message"}
+    end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "message"}; `parent` and
+             `closed_stuck` come from the `<step>-result.json` the last script step left in the run directory
+             (read before the run closes): the created or adopted parent, or null, and the parents it closed
+             because only a manual check kept them open
     adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
 
 `script-run` is never printed: the engine runs the step's script itself. A script is a file in the scripts
@@ -760,12 +763,15 @@ class Engine:
                     "attempt-verdict", {"verdict": "valid", "reason": "step-ended"}, state, branch=END_BRANCH, attempt=1
                 )
                 return None
+            made = self.last_result(state)
             if phase == "entered":
                 self.rd("close")
             return {
                 "action": "end",
                 "step": action["step"],
                 "closed": True,
+                "parent": made[0],
+                "closed_stuck": made[1],
                 "message": "The ritual reached its end and the run is closed.",
             }
         if kind == "script-run":
@@ -773,6 +779,22 @@ class Engine:
         if kind == "ask":
             return self.perform_ask(action, sf, state)
         return self.perform_worker(action, sf, state)
+
+    def last_result(self, state) -> tuple[str | None, list[str]]:
+        """(parent, closed-stuck parents) from the result the last script step left in the run directory."""
+        ran = _ran(state.events)
+        if not ran:
+            return None, []
+        try:
+            doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
+            fields = doc["fields"]
+            if doc["outcome"] not in ("created", "adopted"):
+                return None, []
+            parent = fields["parent"][0]
+            stuck = [w.split(" | ")[1] for w in fields.get("write", []) if w.startswith("close-stuck | ")]
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            return None, []
+        return parent, stuck
 
     def run_script(self, script: str, step: dict, state) -> subprocess.CompletedProcess:
         """Run a step's script (its `script`, or an ask's `render`) with the argv every script gets."""

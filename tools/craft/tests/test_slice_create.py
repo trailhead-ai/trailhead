@@ -296,6 +296,26 @@ def test_a_criterion_id_that_is_not_an_ac_number_is_refused_and_nothing_is_creat
     assert open_slices(lore) == []
 
 
+@pytest.mark.parametrize("bad_id", ['AC7"; touch pwned #', "this covers the login flow", "AC0"], ids=["quote", "prose", "zero"])
+def test_a_covered_id_that_is_not_an_ac_number_is_refused_even_when_every_criteria_item_is_valid(
+    bad_id, lore, capsys, tmp_path
+):
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[]))
+    proposal = proposal_for(lore, tmp_path, covers=[bad_id])
+    rc, fields, _ = run(lore, capsys, tmp_path, "create", proposal)
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["invalid-proposal"])
+    assert open_slices(lore) == []
+
+
+@pytest.mark.parametrize("bad_id", ['AC7"; touch pwned #', "this covers the login flow", "AC0"], ids=["quote", "prose", "zero"])
+def test_a_partly_covered_id_that_is_not_an_ac_number_is_refused_and_nothing_is_created(bad_id, lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[]))
+    proposal = proposal_for(lore, tmp_path, covers=["AC1"], partial_covers=[bad_id])
+    rc, fields, _ = run(lore, capsys, tmp_path, "create", proposal)
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["invalid-proposal"])
+    assert open_slices(lore) == []
+
+
 @pytest.mark.parametrize(
     "title",
     ["Add retry logic\"; touch pwned; echo \"", "Add retry logic'; touch pwned; echo '", "Use `whoami` and $HOME"],

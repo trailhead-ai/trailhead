@@ -76,6 +76,10 @@ _FOLLOWUP_CODES = {
     "lore-too-old": "this install is too old to close it; run trailhead update and slice again",
     "parent-blocked": "it is blocked, and a slice pass never closes a blocked slice; set it back to in progress "
     "or run execute on it",
+    "not-a-slice-parent": "it is not an in-progress slice parent related to this spec, so a slice pass cannot "
+    "close it",
+    "no-unconfirmed-manual-check": "no criterion it covers is an unconfirmed manual check, so there is nothing "
+    "to move to pending checks",
     "unread": "its state could not be read",
 }
 

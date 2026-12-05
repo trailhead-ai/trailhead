@@ -188,15 +188,19 @@ def test_an_unreadable_render_exits_with_a_reason_code_and_prints_nothing(tmp_pa
     assert code == 2 and out.out == "" and "reason-code: render-failed" in out.err
 
 
+FALLBACK_REASON = "it has not reached done, dropped or superseded"
+
+
 @pytest.mark.parametrize("code", [*pending_check.STUCK_REASON_CODES, "unread"])
-def test_an_open_slice_blocked_for_any_stuck_detector_code_is_named_with_a_reason_sentence(code):
+def test_an_open_slice_blocked_for_any_stuck_detector_code_is_named_with_its_own_reason(code):
     line = sr._open_slice_lines({"open-slice": [f"task/first | First slice | {code}"]})[-1]
     reason = line.partition("task/first: First slice (")[2].removesuffix(")")
-    assert reason
-    if code in sr._FOLLOWUP_CODES:
-        assert reason == sr._FOLLOWUP_CODES[code]
-    else:
-        assert reason == "it has not reached done, dropped or superseded"
+    assert reason and reason != FALLBACK_REASON
+
+
+def test_an_open_slice_blocked_for_a_code_the_detector_does_not_emit_gets_the_general_reason():
+    line = sr._open_slice_lines({"open-slice": ["task/first | First slice | some-new-code"]})[-1]
+    assert line == f"- task/first: First slice ({FALLBACK_REASON})"
 
 
 def test_the_open_slice_reasons_the_stop_explains_are_codes_the_stuck_detector_emits():  # inert-gate: allow code-vs-document consistency check

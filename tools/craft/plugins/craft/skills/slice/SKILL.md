@@ -118,14 +118,13 @@ The run is closed. Close the pass:
 
 1. Run `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --session slice` once and put the
    sentences it prints at the top of your closing message, unchanged and as their own block.
-2. Read `create-result.json` in the run's directory (`${CLAUDE_PLUGIN_ROOT}/scripts/run_dir.py path`
-   prints it); it is the create step's own output. Its `fields.parent` is the new parent task, and
-   every `close-stuck` line in `fields.write` names a parent the slice closed because only a manual
-   check kept it open. Name the parent in your message. A parent that was closed this way is not
-   pushed and not marked done by this session; say which one it was and that pushing it follows the
-   build's rules, run separately.
+2. The `end` action carries `parent` (the slice parent this run created or adopted, or null) and
+   `closed_stuck` (a list of parents the slice closed because only a manual check kept them open).
+   Take both from the action and read no file. Name the parent in your message. A parent listed in
+   `closed_stuck` is not pushed and not marked done by this session; say which one it was and that
+   pushing it follows the build's rules, run separately.
 3. Hand off, by what the run ended in, with the real ids, bare and fenced:
-   - a slice was created or adopted: `/craft:plan task/<new parent>`;
+   - a slice was created or adopted (`parent` is not null): `/craft:plan <parent>`;
    - the operator confirmed the spec complete: say so and hand off with
      `/craft:tidy-followups spec/<spec>`;
    - criteria are waiting on checks: name them as the last message did, then `/craft:checks` and

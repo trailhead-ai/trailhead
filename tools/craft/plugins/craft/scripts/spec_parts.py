@@ -325,6 +325,11 @@ def certify(runner, read: SpecRead, parents: list[Parent], body: str) -> tuple[s
         except (OSError, subprocess.TimeoutExpired):
             raise Refusal("lore could not read the criteria state", "lore-failed", 2)
         if state.returncode != 0:
+            # lore cannot state the criteria of a body the candidate-set gate would refuse (a duplicate
+            # `## Acceptance Criteria` heading); the gate's own code names the repair, not lore's failure.
+            blind = _run_gate("candidate_set.py", body)
+            if blind.returncode != 0 and _REASON_CODE_RE.search(blind.stderr):
+                raise _gate_refusal("candidate_set.py", blind)
             raise Refusal("lore could not read the criteria state", "lore-failed", 2)
         state_path = Path(tmp) / "state.json"
         state_path.write_text(state.stdout, encoding="utf-8")

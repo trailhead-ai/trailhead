@@ -21,6 +21,7 @@ if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
 import candidate_set  # noqa: E402
+import covers_gate  # noqa: E402
 import slice_prepare as prep  # noqa: E402
 import slice_render as sr  # noqa: E402
 
@@ -327,6 +328,11 @@ GATE_REFUSALS = [
     ("undeclared-covered-identifier", spec_body(NINE, ledger=[LEDGER_LINE]), "AC1, AC99"),
     ("coverage-contradicts-parent", spec_body(NINE, ledger=[LEDGER_LINE]), "AC1"),
     ("duplicate-slices-heading", spec_body(NINE, ledger=[]) + "\n## Slices\n\nmore\n", "AC1"),
+    (
+        "duplicate-acceptance-criteria-heading",
+        spec_body(NINE, ledger=[]) + "\n## Acceptance Criteria\n\n- **AC10.** Another. *Verified by: automated assertion.*\n",
+        "AC1",
+    ),
     ("malformed-followups-section", spec_body(NINE, ledger=[], followups="- **F1.** x\n  - status: nonsense\n"), "AC1"),
     ("malformed-waiting-section", spec_body(NINE, ledger=[], waiting="garbage line\n- **AC1.** no\n"), "AC1"),
 ]
@@ -348,5 +354,5 @@ def test_the_code_a_gate_refuses_with_reaches_the_prepare_result_and_the_stop_th
 
 def test_every_candidate_set_code_the_refusals_table_claims_is_one_the_gate_emits():  # inert-gate: allow code-vs-document consistency check
     claimed = {code for code, _, _ in GATE_REFUSALS} - {"coverage-contradicts-parent"}
-    emitted = {getattr(candidate_set, n) for n in dir(candidate_set) if n.endswith("_REASON_CODE")}
+    emitted = {getattr(mod, n) for mod in (candidate_set, covers_gate) for n in dir(mod) if n.endswith("_REASON_CODE")}
     assert claimed <= emitted
