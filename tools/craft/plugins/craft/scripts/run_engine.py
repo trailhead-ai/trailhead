@@ -2,7 +2,7 @@
 """The run engine: names a ritual's next action from the event log and records every step it takes.
 
     run_engine.py next     --steps FILE [--task T]
-    run_engine.py returned --steps FILE --branch B --worker-id ID
+    run_engine.py returned --steps FILE --branch B --worker-id ID     (--branch oneoff: records usage only)
     run_engine.py answer   --steps FILE --kind confirm|redirect|stop|choose|free --file F [--outcome O]
     run_engine.py decide   --option N --basis operator|recommendation|session
     run_engine.py oneoff   --file F [--role R]
@@ -972,6 +972,8 @@ class Engine:
         sf = self.stepfile()
         if state.closed:
             raise EngineRefusal("run-closed", "the run is closed", "open a new run")
+        if branch == ONEOFF_BRANCH:
+            return self.oneoff_returned(worker_id, state)
         b = state.branches.get(branch)
         step = sf["steps"].get(state.step)
         if b is None or not b.open or step is None:
@@ -1031,6 +1033,30 @@ class Engine:
             "Tell the operator, read the reports under the run directory, then decide whether to restart the step."
         )
         return self.say(out)
+
+    def oneoff_returned(self, worker_id: str, state) -> int:
+        """Record the usage of a one-off worker the session started: a `worker-finished` event on the oneoff
+        branch, nothing else (a one-off has no report to check and no step to route)."""
+        here = [e for e in state.events if e["seq"] == state.seq and e["branch"] == ONEOFF_BRANCH]
+        if sum(_kind(e) == "worker-started" for e in here) <= sum(_kind(e) == "worker-finished" for e in here):
+            raise EngineRefusal(
+                "no-open-attempt",
+                "no one-off worker is waiting to be recorded as returned",
+                "run oneoff to start one first",
+            )
+        usage = normalize_usage(self.seams.usage(worker_id))
+        self.emit(
+            "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
+            step=state.step or "oneoff",
+        )
+        return self.say(
+            {
+                "run": self.runid,
+                "verdict": "recorded",
+                "branch": ONEOFF_BRANCH,
+                "message": "The one-off worker's usage is recorded. Nothing to run next for it.",
+            }
+        )
 
     def block_task(self, task: str, reason: str) -> bool:
         runner = self.runner or events.lore_runner

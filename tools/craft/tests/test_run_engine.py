@@ -1129,6 +1129,32 @@ def test_oneoff_parks_when_dispatch_offers_neither_kind(world, tmp_path):
     assert world.log("worker-started") == []
 
 
+def test_a_oneoff_workers_usage_is_recorded_on_a_worker_finished_event_when_the_session_reports_it_returned(
+    world, tmp_path
+):
+    world.stub.worker_usage["w9"] = model_usage(input_tokens=7, output_tokens=21)
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 0, r.err
+    (finished,) = world.log("worker-finished")
+    assert finished["branch"] == "oneoff" and finished["data"]["workerid"] == "w9"
+    assert finished["data"]["usage"] == {"claude-sonnet-4-5": {"in": 7, "cache_write": 0, "cache_read": 0, "out": 21}}
+
+
+def test_returned_for_a_oneoff_that_was_never_started_is_refused_and_writes_nothing(world):
+    world.open()
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 2 and r.reason == "no-open-attempt"
+    assert world.log("worker-finished") == []
+
+
 # -- usage ------------------------------------------------------------------
 
 

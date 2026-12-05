@@ -98,8 +98,10 @@ answers the step accepts; an answer it does not accept is refused, so choose aga
 
 A request from the operator that is not an answer ("look at this file first") goes to
 `${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py oneoff --file <file holding their words>`. It prints a
-`worker` action; start that worker as above but do not run `returned` for it, show the operator what
-it says, then show the same message again.
+`worker` action; start that worker as above, show the operator what it says, then run
+`${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py returned --steps <steps file> --branch oneoff --worker-id <id>`
+once, which only records the worker's usage (there is no report to check), then show the same
+message again.
 
 ### `park`
 
