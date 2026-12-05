@@ -36,6 +36,18 @@ class TestCuratedHelp:
     def test_help_exits_zero(self):
         assert _run(["--help"])[0] == 0
 
+class TestWorkerVerbsListed:
+    def test_curated_help_lists_both_worker_verbs(self):
+        _, out, _ = _run([])
+        assert "worker dispatch" in out and "worker usage" in out
+
+    def test_worker_dispatch_help_exits_zero(self):
+        assert _run(["worker", "dispatch", "--help"])[0] == 0
+
+    def test_worker_usage_help_exits_zero(self):
+        assert _run(["worker", "usage", "--help"])[0] == 0
+
+
 class TestSubcommandHelp:
     def test_doctor_help_exits_zero(self):
         assert _run(["doctor", "--help"])[0] == 0

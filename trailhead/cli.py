@@ -87,6 +87,7 @@ from trailhead.update import (
     check_for_update,
     run_update_apply,
 )
+from trailhead import worker as worker_verbs
 from trailhead.wire import LockError, WireError
 
 # Named error family — maps to a clean 'trailhead: <message>' line.
@@ -121,6 +122,8 @@ Commands:
   update      Upgrade the install (or --check for a read-only freshness check).
   shellenv    Print shell env to put the camp/lore CLIs on PATH (brew-style).
   core show   Print a record from trailhead's own core vault (`core show <kind>/<name>`).
+  worker dispatch   Print how this harness starts a worker (JSON; ordinary or forked).
+  worker usage      Print a worker's or the session's token totals per model (JSON).
 
 Install is config-driven and non-interactive. By default it auto-detects your
 harness (e.g. ~/.claude → claude_code) and installs every plugin. Override with:
@@ -264,6 +267,13 @@ def _cmd_core(args: argparse.Namespace) -> int:
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
     return result.code
+
+
+def _cmd_worker(args: argparse.Namespace) -> int:
+    if args.worker_command is None:
+        print("trailhead: worker needs a verb: dispatch or usage", file=sys.stderr)
+        return 1
+    return worker_verbs.run(args)
 
 
 def _cmd_broker_header(args: argparse.Namespace) -> int:
@@ -792,6 +802,21 @@ def _build_parser() -> argparse.ArgumentParser:
     outcome_p.add_argument("--output-file", required=True, metavar="PATH", help="The session's captured final output.")
     outcome_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
 
+    worker_p = subparsers.add_parser("worker", help="Start workers and read their token usage through the harness (JSON).")
+    worker_sub = worker_p.add_subparsers(dest="worker_command", metavar="<verb>")
+    wdispatch_p = worker_sub.add_parser("dispatch", help="Print how the harness starts a worker of a role and kind.")
+    wdispatch_p.add_argument("--role", required=True, help="The worker's role (a craft agent name).")
+    wdispatch_p.add_argument("--kind", required=True, help="ordinary or forked.")
+    wdispatch_p.add_argument(
+        "--model", default=None, help="Model tier for an ordinary worker (default sonnet; pass the stronger tier only after a failed sonnet attempt)."
+    )
+    wdispatch_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+    wusage_p = worker_sub.add_parser("usage", help="Print token totals per model for one worker or this session.")
+    wusage_group = wusage_p.add_mutually_exclusive_group(required=True)
+    wusage_group.add_argument("--worker", metavar="ID", help="The worker's id, as its Agent result names it.")
+    wusage_group.add_argument("--session", action="store_true", default=False, help="This session's own transcript.")
+    wusage_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+
     broker_p = subparsers.add_parser(
         "broker-header",
         help="Print the Authorization header for a session's broker credentials (JSON, for a header helper).",
@@ -828,6 +853,7 @@ def main() -> int:
         "forge-rules": _cmd_forge_rules,
         "pr-state": _cmd_pr_state,
         "broker-header": _cmd_broker_header,
+        "worker": _cmd_worker,
         "gateway": _cmd_gateway,
     }
     handler = dispatch.get(args.command)

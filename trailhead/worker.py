@@ -1,0 +1,125 @@
+"""`trailhead worker dispatch` and `trailhead worker usage`: the run engine's view of the harness worker seam.
+
+Role, kind and model come from closed allowlists; a refusal is a `WorkerError` carrying a reason code and
+never a traceback. Everything harness-specific (the call that starts a worker, the transcript that holds its
+usage) is behind `Harness.worker_dispatch`, `worker_usage` and `session_usage`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from trailhead.harness import detect_harnesses
+
+#: Craft's subagent roles, by agent name.
+ROLES = (
+    "advocate",
+    "architect",
+    "assumption-prover",
+    "attacker",
+    "breaker",
+    "builder",
+    "code-reviewer",
+    "consistency-auditor",
+    "divergence-prober",
+    "doc-finder",
+    "drift-gate",
+    "executor",
+    "followup-checker",
+    "log-sifter",
+    "planner",
+    "premise-attacker",
+    "researcher",
+    "security-auditor",
+    "simplifier",
+    "test-runner",
+    "test-value-reviewer",
+    "troubleshooter",
+)
+KINDS = ("ordinary", "forked")
+DEFAULT_MODEL = "sonnet"
+#: The stronger tier, passed only when the caller says a Sonnet attempt at the step failed.
+STRONGER_MODEL = "opus"
+MODELS = (DEFAULT_MODEL, STRONGER_MODEL)
+
+
+class WorkerError(Exception):
+    """A refusal of a worker verb; ``code`` is the reason code printed with it."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(f"worker: {message} [reason: {code}]")
+        self.code = code
+        self.message = message
+
+
+def _harness(env):
+    found = detect_harnesses(env)
+    if not found:
+        raise WorkerError("no-harness", "no harness is installed that can start or read workers")
+    return found[0]
+
+
+def _check_allowed(value: str, allowed: tuple[str, ...], what: str) -> None:
+    if value not in allowed:
+        raise WorkerError(f"unknown-{what}", f"unknown {what} {value!r}; allowed: {', '.join(allowed)}")
+
+
+def cmd_dispatch(args, env: dict[str, str]) -> dict:
+    _check_allowed(args.role, ROLES, "role")
+    _check_allowed(args.kind, KINDS, "kind")
+    if args.model is not None:
+        _check_allowed(args.model, MODELS, "model")
+    if args.kind == "forked":
+        if args.model is not None:
+            raise WorkerError("fork-takes-no-model", "a forked worker runs on the operator's model; pass no --model")
+        model = None
+    else:
+        model = args.model or DEFAULT_MODEL
+    d = _harness(env).worker_dispatch(args.role, args.kind, model)
+    if d is None:
+        return {"dispatch": None}
+    return {
+        "dispatch": {
+            "kind": d.kind,
+            "role": d.role,
+            "model": d.model,
+            "tool": d.tool,
+            "arguments": d.arguments,
+            "worker_id_field": d.worker_id_field,
+        }
+    }
+
+
+def cmd_usage(args, env: dict[str, str]) -> dict:
+    harness = _harness(env)
+    session_id = harness.current_session_id(env)
+    if session_id is None:
+        raise WorkerError("no-session-id", "this session's id is not in the environment")
+    if args.session:
+        result = harness.session_usage(session_id, env=env)
+    else:
+        result = harness.worker_usage(session_id, args.worker, env=env)
+    if result is None:
+        return {"unreadable": True, "reason": "unsupported-harness"}
+    if hasattr(result, "reason"):
+        if result.reason in ("invalid-session-id", "invalid-worker-id"):
+            raise WorkerError(result.reason, f"{result.reason.replace('-', ' ')} is not a safe name")
+        return {"unreadable": True, "reason": result.reason}
+    return {"unreadable": False, "models": result}
+
+
+def run(args) -> int:
+    """Run the worker verb `args` names; print its JSON answer, or the refusal on stdout and stderr, exit 1."""
+    env = dict(os.environ)
+    try:
+        if not args.json:
+            raise WorkerError("json-required", f"{args.worker_command} prints JSON; pass --json")
+        answer = cmd_dispatch(args, env) if args.worker_command == "dispatch" else cmd_usage(args, env)
+    except WorkerError as exc:
+        print(json.dumps({"error": exc.code, "message": exc.message}))
+        print(f"trailhead: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer))
+    return 0

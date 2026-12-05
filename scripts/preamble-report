@@ -59,20 +59,26 @@ Exits 2 with `preamble-report: <message>` when --root is missing.
 from __future__ import annotations
 
 import argparse
-import errno
 import json
 import os
 import re
-import stat
 import statistics
 import sys
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from trailhead.harness.claude_code import (  # noqa: E402
+    USAGE_CONTEXT_KEYS,
+    USAGE_KEYS,
+    meta_agent_type,
+    transcript_rows,
+    usage_count,
+)
+
 _TYPE_RE = re.compile(r"[a-z0-9_:.-]{1,64}")
-_CONTEXT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-_USAGE_KEYS = (*_CONTEXT_KEYS, "output_tokens")
 _REASONS = ("unreadable-file", "malformed-line", "no-meta", "no-timestamp", "no-usage-call")
 
 
@@ -95,13 +101,7 @@ class Run:
         return _context(self.calls[0])
 
 
-_MAX_COUNT = 2**53
-_META_MAX_BYTES = 1 << 20
-_MAX_LINE_BYTES = 64 << 20
-
-
-def _num(v) -> int:
-    return v if isinstance(v, int) and not isinstance(v, bool) and abs(v) <= _MAX_COUNT else 0
+_num = usage_count
 
 
 def _has_tool_result(row: dict) -> bool:
@@ -114,33 +114,7 @@ def _has_tool_result(row: dict) -> bool:
 
 def _context(call: dict) -> int:
     u = call["usage"]
-    return sum(_num(u.get(k)) for k in _CONTEXT_KEYS)
-
-
-def _open_regular(path: Path):
-    """Open `path` for binary reading only if the descriptor itself is a regular file.
-
-    O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps a FIFO from blocking the open, so a file swapped for
-    either after the walk listed it cannot redirect or hang the read.
-    """
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(errno.EINVAL, "not a regular file")
-        return os.fdopen(fd, "rb")
-    except BaseException:
-        os.close(fd)
-        raise
-
-
-def _agent_type(meta_path: Path) -> str | None:
-    try:
-        with _open_regular(meta_path) as f:
-            raw = f.read(_META_MAX_BYTES)
-        value = json.loads(raw.decode("utf-8")).get("agentType")
-    except (OSError, ValueError, RecursionError, AttributeError):
-        return None
-    return value if isinstance(value, str) else None
+    return sum(_num(u.get(k)) for k in USAGE_CONTEXT_KEYS)
 
 
 def _rendered_size(row: dict) -> int | None:
@@ -167,97 +141,67 @@ def _final_text(block) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _bounded_lines(f):
-    """Yield each line of `f` as bytes, or None for a line longer than _MAX_LINE_BYTES.
-
-    No more than _MAX_LINE_BYTES + 1 bytes of a line are ever buffered; the rest of an over-long line is
-    read and thrown away in chunks of that size.
-    """
-    while True:
-        raw = f.readline(_MAX_LINE_BYTES + 1)
-        if not raw:
-            return
-        if len(raw) > _MAX_LINE_BYTES and not raw.endswith(b"\n"):
-            while raw and not raw.endswith(b"\n"):
-                raw = f.readline(_MAX_LINE_BYTES + 1)
-            yield None
-        else:
-            yield raw
-
-
 def parse_run(path: Path) -> Run:
     """Stream one transcript into a Run. Raises OSError when it cannot be read."""
     name = path.name[: -len(".jsonl")]
-    run = Run(agent_type=_agent_type(path.with_name(name + ".meta.json")), start=None)
+    run = Run(agent_type=meta_agent_type(path.with_name(name + ".meta.json")), start=None)
     by_id: dict[str, dict] = {}
-    with _open_regular(path) as f:
-        for raw in _bounded_lines(f):
-            if raw is None:
-                run.malformed_lines += 1
-                continue
-            line = raw.decode("utf-8", errors="replace")
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-            except (ValueError, RecursionError):
-                run.malformed_lines += 1
-                continue
-            if not isinstance(row, dict):
-                run.malformed_lines += 1
-                continue
-            ts = row.get("timestamp")
-            if run.start is None and isinstance(ts, str):
-                run.start = ts
-            row_size = len(line.rstrip("\r\n"))
-            att = row.get("attachment")
-            if isinstance(att, dict):
-                rendered = _rendered_size(row)
-                if rendered is not None:
-                    row_size = rendered
-                elif att.get("type") == "nested_memory":
-                    memory = att.get("content")
-                    memory = memory.get("content") if isinstance(memory, dict) else memory
-                    if isinstance(memory, str):
-                        row_size = len(memory)
-            if row.get("type") != "assistant":
-                run.rows.append(
-                    {
-                        "type": row.get("type"),
-                        "attachment_type": att.get("type") if isinstance(att, dict) else None,
-                        "tool_result": _has_tool_result(row),
-                        "size": row_size,
-                        "virtual": row.get("isVirtual") is True,
-                        "after_calls": len(run.calls),
-                    }
-                )
-                continue
-            msg = row.get("message")
-            if not isinstance(msg, dict):
-                continue
-            mid = msg.get("id")
-            if not isinstance(mid, str):
-                mid = None
-            usage = msg.get("usage")
-            if not isinstance(usage, dict) or not any(_num(usage.get(k)) for k in _USAGE_KEYS):
-                continue
-            content = msg.get("content")
-            if isinstance(content, list):
-                for block in content:
-                    text = _final_text(block)
-                    if text is not None:
-                        if mid is not None and mid == run._final_id:
-                            run.final_message += "\n" + text
-                        else:
-                            run.final_message = text
-                            run._final_id = mid
-            if mid in by_id:
-                by_id[mid]["size"] += row_size
-                continue
-            call = {"usage": usage, "size": row_size}
-            if mid is not None:
-                by_id[mid] = call
-            run.calls.append(call)
+    for row, line in transcript_rows(path):
+        if row is None:
+            run.malformed_lines += 1
+            continue
+        ts = row.get("timestamp")
+        if run.start is None and isinstance(ts, str):
+            run.start = ts
+        row_size = len(line.rstrip("\r\n"))
+        att = row.get("attachment")
+        if isinstance(att, dict):
+            rendered = _rendered_size(row)
+            if rendered is not None:
+                row_size = rendered
+            elif att.get("type") == "nested_memory":
+                memory = att.get("content")
+                memory = memory.get("content") if isinstance(memory, dict) else memory
+                if isinstance(memory, str):
+                    row_size = len(memory)
+        if row.get("type") != "assistant":
+            run.rows.append(
+                {
+                    "type": row.get("type"),
+                    "attachment_type": att.get("type") if isinstance(att, dict) else None,
+                    "tool_result": _has_tool_result(row),
+                    "size": row_size,
+                    "virtual": row.get("isVirtual") is True,
+                    "after_calls": len(run.calls),
+                }
+            )
+            continue
+        msg = row.get("message")
+        if not isinstance(msg, dict):
+            continue
+        mid = msg.get("id")
+        if not isinstance(mid, str):
+            mid = None
+        usage = msg.get("usage")
+        if not isinstance(usage, dict) or not any(_num(usage.get(k)) for k in USAGE_KEYS):
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):
+            for block in content:
+                text = _final_text(block)
+                if text is not None:
+                    if mid is not None and mid == run._final_id:
+                        run.final_message += "\n" + text
+                    else:
+                        run.final_message = text
+                        run._final_id = mid
+        if mid in by_id:
+            by_id[mid]["size"] += row_size
+            continue
+        call = {"usage": usage, "size": row_size}
+        if mid is not None:
+            by_id[mid] = call
+        run.calls.append(call)
     return run
 
 
