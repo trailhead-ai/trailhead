@@ -34,7 +34,7 @@ Writer contract: `append_event` appends one event to
 camp-declared host name else the reduced short hostname, and the month is the
 event's own UTC month. It fills in `id`, `time`, `source` and `sinceprevms`
 (milliseconds since the run's latest event on any host, reading only months from
-the run's opening month on). Under an exclusive `flock` on the file itself it
+the month before the run's opening month on). Under an exclusive `flock` on the file itself it
 writes a newline if the last byte is not one, then the event as one `O_APPEND`
 write, then fsyncs; it never truncates or rewrites and creates no lock or
 temporary file under `events/`. The serialised line goes through
@@ -286,6 +286,14 @@ def parse_time(value: str) -> datetime:
 
 
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def read_floor_month(runid: str) -> str:
+    """The first month file a read for `runid` opens: the month before the run's
+    opening, so a host whose clock runs slow is not missed."""
+    year, month = int(runid[:4]), int(runid[4:6])
+    year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+    return f"{year:04d}-{month:02d}"
 MAX_EVENT_FILE_BYTES = 64 << 20
 
 
@@ -527,7 +535,7 @@ def append_event(
     match = RUNID_RE.fullmatch(runid) if isinstance(runid, str) else None
     if match is None:
         raise EventRefused("bad-runid")
-    opened_month = f"{match.group(1)}-{match.group(2)}"
+    opened_month = read_floor_month(runid)
     if host is None:
         host = host_name(env)
     elif not isinstance(host, str) or not _HOST_RE.fullmatch(host):

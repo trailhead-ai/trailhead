@@ -399,10 +399,6 @@ def _locked(run_root: Path, host: str, now):
 # -- the event log ----------------------------------------------------------
 
 
-def _month_of(runid: str) -> str:
-    return f"{runid[:4]}-{runid[4:6]}"
-
-
 def _skip_is_another_runs(vault: Path, rel: str, line: int, runid: str | None) -> bool:
     if line < 1:
         return False
@@ -420,7 +416,7 @@ def _skip_is_another_runs(vault: Path, rel: str, line: int, runid: str | None) -
 def _read(vault: Path, runid: str | None):
     try:
         found, skips = events.read_events(
-            vault, run=runid, since_month=_month_of(runid) if runid else None
+            vault, run=runid, since_month=events.read_floor_month(runid) if runid else None
         )
     except OSError:
         raise events.EventRefused("read-failed") from None

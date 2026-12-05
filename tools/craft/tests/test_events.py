@@ -577,14 +577,31 @@ def test_a_shared_default_vault_is_refused_and_nothing_is_written(lore_runner, t
     assert not (vault / "events").exists()
 
 
-def test_months_before_the_runs_opening_month_are_never_read(lore_runner):
+def test_a_month_before_the_month_preceding_the_runs_opening_is_never_read(lore_runner):
     _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
-    earlier = _vault(lore_runner) / "events" / "hosta" / "2026-10.jsonl"
+    earlier = _vault(lore_runner) / "events" / "hosta" / "2026-09.jsonl"
     earlier.mkdir()
 
     second = _append(lore_runner, seq=2, at=T0 + timedelta(seconds=1))
 
     assert second["sinceprevms"] == 1000
+
+
+@pytest.mark.parametrize(
+    "runid, floor",
+    [("20261104T120000Z-a1b2c3", "2026-10"), ("20260101T000000Z-a1b2c3", "2025-12"), ("20260301T000000Z-a1b2c3", "2026-02")],
+)
+def test_reads_for_a_run_start_at_the_month_before_its_opening(runid, floor):
+    assert events.read_floor_month(runid) == floor
+
+
+def test_the_month_preceding_the_runs_opening_is_read_for_a_host_with_a_slow_clock(lore_runner):
+    (_vault(lore_runner) / "events" / "hostb" / "2026-10.jsonl").mkdir(parents=True)
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, seq=2)
+
+    assert err.value.code == "read-failed"
 
 
 def test_an_unreadable_month_from_the_opening_month_on_is_refused(lore_runner):

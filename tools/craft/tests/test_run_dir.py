@@ -403,6 +403,21 @@ class TestLogFirst:
         assert (r.code, r.reason) == (2, "log-gap")
         assert "events/hostb/2026-12.jsonl" in r.err
 
+    def test_a_verdict_a_slow_clock_host_stamped_in_the_previous_month_is_part_of_the_position(self, call, repo, vault):
+        run = open_run(call, repo)
+        begin(call, repo, run)
+        year, month = int(run[:4]), int(run[4:6])
+        before = f"{year - (month == 1)}-{(month - 2) % 12 + 1:02d}"
+        late = events.build_event(
+            "attempt-verdict", {"verdict": "failed", "reason": "report-missing"}, host="hostb", runid=run,
+            workspace="none", session="none", ritual="craft", step="build", seq=1, branch="a", attempt=1,
+            spec=SPEC, sinceprevms=None, time=f"{before}-28T23:59:59.000Z",
+        )
+        path = vault / "events" / "hostb" / f"{before}.jsonl"
+        path.parent.mkdir()
+        path.write_text(events.serialize(late) + "\n")
+        assert begin(call, repo, run, step="gate").code == 0
+
     def test_position_survives_losing_the_cache_directory(self, call, repo, tmp_path):
         import shutil
 
