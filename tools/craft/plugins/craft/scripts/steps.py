@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""A ritual's step file: loaded, validated, and refused before any run starts when malformed.
+
+    steps.py FILE            print the validated structure as JSON (exit 0)
+
+The file is JSON: {"ritual": NAME (optional), "steps": [STEP, ...]}. The first step is where a run starts.
+A step is an object with a `name`, a `kind` and the fields its kind takes:
+
+    worker   agent (a craft agent name), outcomes, success (the outcomes that count as success), requires
+             (success outcome -> the evidence claims it needs; optional)
+    script   script, outcomes
+    ask      outcomes
+    end      nothing further
+
+`outcomes` maps an outcome name to the name of the step it leads to. A loop is a script step with an `item`
+outcome (back into the loop body) and a `none` outcome (past the loop). Values are plain names: a variable,
+template, condition or expression is refused, and so is any harness name (the registry's names and aliases,
+injected as `harness_names`; the CLI reads them from `trailhead worker harnesses --json`).
+
+A worker step may not name an agent whose definition can start another agent. Only the `tools:` line of the
+agent file is read, and it fails closed: no frontmatter, an unterminated one, or no `tools:` key is refused,
+because an agent with no `tools:` line inherits every tool, `Agent` included.
+
+load_steps(path, *, agents_dir, harness_names) returns
+    {"ritual": str | None, "start": str,
+     "steps": {name: {"name", "kind", "agent", "script", "outcomes", "success", "requires"}}}
+in file order, with a field a kind does not take set to None (`outcomes` and `requires` to {}, `success` to
+[]), or raises StepFileError(code, step, field, message); step is None for a file-level refusal.
+
+Exit codes: 0 loaded; 1 the file is refused; 2 it could not be checked (usage, or the harness names could
+not be read). Every refusal prints `steps.py: reason-code: <code> (step S, field F)` on stderr.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PROG = "steps.py"
+DEFAULT_AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
+
+KINDS = ("worker", "script", "ask", "end")
+_KIND_FIELDS = {
+    "worker": {"agent", "outcomes", "success", "requires"},
+    "script": {"script", "outcomes"},
+    "ask": {"outcomes"},
+    "end": set(),
+}
+_REQUIRED = {"worker": ("agent", "outcomes", "success"), "script": ("script", "outcomes"), "ask": ("outcomes",), "end": ()}
+_ALL_FIELDS = {"name", "kind"}.union(*_KIND_FIELDS.values())
+_CONDITION_KEYS = {"if", "when", "expr"}
+_TOP_KEYS = {"ritual", "steps"}
+_EXPRESSION = re.compile(r"\$\{|\{\{|\$\(|\$[A-Za-z_]|==|!=|&&|\|\||>=|<=|=>")
+_AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_CLAIM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+class StepFileError(Exception):
+    def __init__(self, code: str, step: str | None, field: str | None, message: str):
+        super().__init__(message)
+        self.code, self.step, self.field, self.message = code, step, field, message
+
+
+class HarnessNamesUnavailable(Exception):
+    """The harness names could not be read, so a file cannot be checked for them."""
+
+
+class AgentDefinitionError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def agent_can_start_agent(path: Path) -> bool:
+    """True when the agent file's `tools:` line lists `Agent`; refuses (AgentDefinitionError) when it cannot say."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        raise AgentDefinitionError("unknown-agent", f"no agent definition at {path}") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise AgentDefinitionError("agent-unreadable", f"cannot read {path}: {exc}") from None
+    if not lines or lines[0].strip() != "---":
+        raise AgentDefinitionError("agent-unreadable", f"{path} has no frontmatter")
+    try:
+        end = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
+    except StopIteration:
+        raise AgentDefinitionError("agent-unreadable", f"{path} has an unterminated frontmatter") from None
+    for line in lines[1:end]:
+        m = re.match(r"^tools:\s*(.*)$", line)
+        if m:
+            raw = m.group(1).strip().strip("[]")
+            tools = [t.strip().strip("'\"") for t in raw.split(",") if t.strip()]
+            return any(t == "Agent" or t.startswith("Agent(") for t in tools)
+    raise AgentDefinitionError("agent-tools-missing", f"{path} has no tools: line, so it inherits every tool")
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield str(k)
+            yield from _strings(v)
+
+
+def _harness_pattern(names):
+    if not names:
+        return None
+    alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{alt})(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def _scan(value, step, field, harness):
+    for s in _strings(value):
+        if _EXPRESSION.search(s):
+            raise StepFileError("forbidden-value", step, field, f"{s!r} holds a variable, template, condition or expression")
+        if harness and harness.search(s):
+            raise StepFileError("harness-name", step, field, f"{s!r} names a harness; a ritual is harness-neutral")
+
+
+def _need_str(value, step, field):
+    if not isinstance(value, str) or not value:
+        raise StepFileError("bad-type", step, field, f"{field} must be a non-empty string")
+
+
+def _check_step(raw, index, harness, agents_dir):
+    if not isinstance(raw, dict):
+        raise StepFileError("bad-type", None, f"steps[{index}]", f"step {index} must be an object")
+    name = raw.get("name")
+    label = name if isinstance(name, str) and name else f"steps[{index}]"
+    for key in raw:
+        if key in _CONDITION_KEYS:
+            raise StepFileError("condition-key", label, key, f"{key!r} is a condition; a step file branches only on outcomes")
+        if key not in _ALL_FIELDS:
+            raise StepFileError("unknown-key", label, key, f"unknown key {key!r}")
+    for key, value in raw.items():
+        _scan(value, label, key, harness)
+    _need_str(name, label, "name")
+    kind = raw.get("kind")
+    if kind not in KINDS:
+        raise StepFileError("unknown-kind", name, "kind", f"kind {kind!r} is not one of {', '.join(KINDS)}")
+    for key in raw:
+        if key not in ("name", "kind") and key not in _KIND_FIELDS[kind]:
+            raise StepFileError("field-not-for-kind", name, key, f"a {kind} step takes no {key!r}")
+    for key in _REQUIRED[kind]:
+        if key not in raw:
+            raise StepFileError("missing-field", name, key, f"a {kind} step needs {key!r}")
+    step = {"name": name, "kind": kind, "agent": None, "script": None, "outcomes": {}, "success": [], "requires": {}}
+    for key in ("agent", "script"):
+        if key in raw:
+            _need_str(raw[key], name, key)
+            step[key] = raw[key]
+    if "outcomes" in raw:
+        outs = raw["outcomes"]
+        if not isinstance(outs, dict) or not outs or not all(isinstance(v, str) and v for v in outs.values()):
+            raise StepFileError("bad-type", name, "outcomes", "outcomes must map each outcome name to a step name")
+        step["outcomes"] = dict(outs)
+    if kind == "script":
+        outs = step["outcomes"]
+        if "item" in outs and "none" not in outs:
+            raise StepFileError("loop-missing-none", name, "outcomes", "a loop needs a 'none' outcome past the loop")
+        if "none" in outs and "item" not in outs:
+            raise StepFileError("loop-missing-item", name, "outcomes", "a loop needs an 'item' outcome into the loop body")
+    if kind == "worker":
+        succ = raw["success"]
+        if not isinstance(succ, list) or not succ or not all(isinstance(s, str) for s in succ):
+            raise StepFileError("bad-type", name, "success", "success must list outcome names")
+        for s in succ:
+            if s not in step["outcomes"]:
+                raise StepFileError("unknown-outcome", name, "success", f"success outcome {s!r} is not an outcome")
+        step["success"] = list(succ)
+        req = raw.get("requires", {})
+        if not isinstance(req, dict) or not all(isinstance(v, list) and all(isinstance(c, str) for c in v) for v in req.values()):
+            raise StepFileError("bad-type", name, "requires", "requires must map a success outcome to a list of claims")
+        for outcome, claims in req.items():
+            if outcome not in step["success"]:
+                raise StepFileError("unknown-outcome", name, "requires", f"{outcome!r} is not a success outcome")
+            for c in claims:
+                if not _CLAIM.match(c):
+                    raise StepFileError("bad-type", name, "requires", f"claim {c!r} is not a plain claim name")
+        step["requires"] = {k: list(v) for k, v in req.items()}
+        agent = step["agent"]
+        if not _AGENT_NAME.match(agent):
+            raise StepFileError("bad-agent-name", name, "agent", f"{agent!r} is not a plain agent name")
+        try:
+            spawns = agent_can_start_agent(Path(agents_dir) / f"{agent}.md")
+        except AgentDefinitionError as exc:
+            raise StepFileError(exc.code, name, "agent", exc.message) from None
+        if spawns:
+            raise StepFileError("agent-can-start-agent", name, "agent", f"agent {agent!r} can start another agent")
+    return step
+
+
+def validate_steps(doc, *, agents_dir, harness_names) -> dict:
+    harness = _harness_pattern(harness_names)
+    if not isinstance(doc, dict):
+        raise StepFileError("bad-type", None, None, "the file must hold a JSON object")
+    for key in doc:
+        if key not in _TOP_KEYS:
+            if key in _CONDITION_KEYS:
+                raise StepFileError("condition-key", None, key, f"{key!r} is a condition")
+            raise StepFileError("unknown-key", None, key, f"unknown key {key!r}")
+    ritual = doc.get("ritual")
+    if "ritual" in doc:
+        _scan(ritual, None, "ritual", harness)
+        _need_str(ritual, None, "ritual")
+    raw_steps = doc.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        raise StepFileError("no-steps", None, "steps", "the file needs a non-empty steps list")
+    steps: dict[str, dict] = {}
+    for i, raw in enumerate(raw_steps):
+        step = _check_step(raw, i, harness, agents_dir)
+        if step["name"] in steps:
+            raise StepFileError("duplicate-step", step["name"], "name", f"step {step['name']!r} appears twice")
+        steps[step["name"]] = step
+    for step in steps.values():
+        for outcome, target in step["outcomes"].items():
+            if target not in steps:
+                raise StepFileError("unknown-step", step["name"], f"outcomes.{outcome}", f"outcome {outcome!r} leads to {target!r}, which is not a step")
+    start = next(iter(steps))
+    seen, stack = {start}, [start]
+    while stack:
+        for target in steps[stack.pop()]["outcomes"].values():
+            if target not in seen:
+                seen.add(target)
+                stack.append(target)
+    for name in steps:
+        if name not in seen:
+            raise StepFileError("unreachable-step", name, "name", f"step {name!r} cannot be reached from {start!r}")
+    return {"ritual": ritual, "start": start, "steps": steps}
+
+
+def load_steps(path, *, agents_dir=DEFAULT_AGENTS_DIR, harness_names) -> dict:
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise StepFileError("unreadable-file", None, None, f"cannot read {path}: {exc}") from None
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        raise StepFileError("not-json", None, None, f"{path} is not JSON: {exc}") from None
+    return validate_steps(doc, agents_dir=agents_dir, harness_names=harness_names)
+
+
+def read_harness_names() -> list[str]:
+    """The registry's harness names and aliases, from `trailhead worker harnesses --json`."""
+    try:
+        r = subprocess.run(["trailhead", "worker", "harnesses", "--json"], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise HarnessNamesUnavailable(f"trailhead worker harnesses exited {r.returncode}")
+        answer = json.loads(r.stdout)
+        return [*answer["harnesses"], *answer["aliases"]]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        raise HarnessNamesUnavailable(f"trailhead worker harnesses could not be read: {exc}") from None
+
+
+def main(argv=None, *, agents_dir=DEFAULT_AGENTS_DIR, harness_reader=read_harness_names, stdout=None, stderr=None) -> int:
+    out, err = stdout or sys.stdout, stderr or sys.stderr
+    parser = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
+    parser.add_argument("file")
+    try:
+        args = parser.parse_args(argv)
+    except (argparse.ArgumentError, SystemExit):
+        print(f"{PROG}: reason-code: usage (step -, field -)\nusage: {PROG} FILE", file=err)
+        return 2
+    try:
+        names = harness_reader()
+    except HarnessNamesUnavailable as exc:
+        print(f"{PROG}: reason-code: harness-names-unreadable (step -, field -)\n{exc}", file=err)
+        return 2
+    try:
+        loaded = load_steps(args.file, agents_dir=agents_dir, harness_names=names)
+    except StepFileError as exc:
+        print(f"{PROG}: reason-code: {exc.code} (step {exc.step or '-'}, field {exc.field or '-'})\n{exc.message}", file=err)
+        return 1
+    print(json.dumps(loaded), file=out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

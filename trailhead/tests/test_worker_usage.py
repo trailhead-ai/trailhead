@@ -280,3 +280,18 @@ def test_cli_usage_without_a_session_id_in_the_environment_is_refused(cli_env, m
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     code, _, err = _cli(["worker", "usage", "--session", "--json"], None)
     assert code != 0 and "no-session-id" in err
+
+
+def test_cli_harnesses_prints_the_registrys_names_and_aliases(cli_env):
+    from trailhead.harness import _ALIASES, known_harness_names
+
+    code, out, _ = _cli(["worker", "harnesses", "--json"], None)
+    assert code == 0
+    assert json.loads(out) == {"harnesses": known_harness_names(), "aliases": sorted(_ALIASES)}
+    assert {"claude_code", "claude", "claude-code"} <= set(json.loads(out)["harnesses"]) | set(json.loads(out)["aliases"])
+
+
+def test_cli_harnesses_without_json_is_refused_with_a_reason_code(cli_env):
+    code, out, err = _cli(["worker", "harnesses"], None)
+    assert code == 1 and err.startswith("trailhead: worker:") and "json-required" in err
+    assert json.loads(out)["error"] == "json-required"

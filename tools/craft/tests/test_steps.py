@@ -1,0 +1,289 @@
+"""Tests for steps.py: a ritual's JSON step file is loaded and refused when malformed.
+
+Agent definitions are written under tmp_path so each case varies the `tools:` line; the harness names are
+injected, so no test reads the live registry or the `trailhead` CLI.
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import steps  # noqa: E402
+
+HARNESSES = ["claude_code", "claude", "claude-code"]
+
+GOOD = {
+    "ritual": "demo",
+    "steps": [
+        {"name": "confirm", "kind": "ask", "outcomes": {"yes": "draft", "no": "stop"}},
+        {
+            "name": "draft",
+            "kind": "worker",
+            "agent": "safe",
+            "outcomes": {"done": "each", "failed": "stop"},
+            "success": ["done"],
+            "requires": {"done": ["tests-run", "diff-reviewed"]},
+        },
+        {"name": "each", "kind": "script", "script": "next_item.py", "outcomes": {"next": "draft", "done": "stop"}},
+        {"name": "stop", "kind": "end"},
+    ],
+}
+
+
+def _agent(tmp_path, name, frontmatter_lines):
+    d = tmp_path / "agents"
+    d.mkdir(exist_ok=True)
+    (d / f"{name}.md").write_text("\n".join(frontmatter_lines) + "\n")
+    return d
+
+
+@pytest.fixture
+def agents(tmp_path):
+    _agent(tmp_path, "safe", ["---", "name: safe", "tools: Read, Grep, Bash", "---", "body"])
+    _agent(tmp_path, "lookalike", ["---", "name: lookalike", "tools: Read, AgentLog", "---", "body"])
+    _agent(tmp_path, "spawner", ["---", "name: spawner", "tools: Read, Grep, Agent", "---", "body"])
+    _agent(tmp_path, "spawner-solo", ["---", "name: spawner-solo", "tools: Agent", "---", "body"])
+    _agent(tmp_path, "no-tools", ["---", "name: no-tools", "description: x", "---", "body"])
+    _agent(tmp_path, "no-frontmatter", ["just a body"])
+    _agent(tmp_path, "unterminated", ["---", "name: unterminated", "tools: Read"])
+    return tmp_path / "agents"
+
+
+def _doc(mutate=None):
+    doc = copy.deepcopy(GOOD)
+    if mutate:
+        mutate(doc)
+    return doc
+
+
+def _step(doc, name):
+    return next(s for s in doc["steps"] if s["name"] == name)
+
+
+def _load(tmp_path, agents, doc, harnesses=HARNESSES):
+    p = tmp_path / "ritual.json"
+    p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    return steps.load_steps(p, agents_dir=agents, harness_names=harnesses)
+
+
+def _refusal(tmp_path, agents, doc, harnesses=HARNESSES):
+    with pytest.raises(steps.StepFileError) as e:
+        _load(tmp_path, agents, doc, harnesses)
+    return e.value
+
+
+def test_a_well_formed_file_loads_with_each_step_reachable_by_name(tmp_path, agents):
+    loaded = _load(tmp_path, agents, _doc())
+    assert list(loaded["steps"]) == ["confirm", "draft", "each", "stop"]
+    assert loaded["start"] == "confirm"
+    assert loaded["steps"]["each"]["outcomes"] == {"next": "draft", "done": "stop"}
+    draft = loaded["steps"]["draft"]
+    assert (draft["kind"], draft["agent"], draft["outcomes"]) == ("worker", "safe", {"done": "each", "failed": "stop"})
+    assert (draft["success"], draft["requires"]) == (["done"], {"done": ["tests-run", "diff-reviewed"]})
+    assert loaded["steps"]["each"]["script"] == "next_item.py"
+    assert loaded["steps"]["stop"]["outcomes"] == {}
+
+
+def _set(step, key, value):
+    def f(doc):
+        _step(doc, step)[key] = value
+
+    return f
+
+
+def _drop(step, key):
+    def f(doc):
+        del _step(doc, step)[key]
+
+    return f
+
+
+def _toplevel(key, value):
+    def f(doc):
+        doc[key] = value
+
+    return f
+
+
+def _orphan(doc):
+    doc["steps"].append({"name": "orphan", "kind": "end"})
+
+
+def _dangle(doc):
+    _step(doc, "draft")["outcomes"]["done"] = "nowhere"
+
+
+def _outcome_key_token(doc):
+    _step(doc, "each")["outcomes"]["${next}"] = "stop"
+
+
+def _claim_token(doc):
+    _step(doc, "draft")["requires"]["done"] = ["a || b"]
+
+
+REFUSALS = [
+    ("unknown-step-key", _set("draft", "colour", "red"), "unknown-key", "draft", "colour"),
+    ("unknown-top-level-key", _toplevel("owner", "x"), "unknown-key", None, "owner"),
+    ("unknown-kind", _set("draft", "kind", "loop"), "unknown-kind", "draft", "kind"),
+    ("variable-in-script", _set("each", "script", "run_${X}.py"), "forbidden-value", "each", "script"),
+    ("template-in-script", _set("each", "script", "run_{{x}}.py"), "forbidden-value", "each", "script"),
+    ("substitution-in-script", _set("each", "script", "$(date).py"), "forbidden-value", "each", "script"),
+    ("equality-in-script", _set("each", "script", "a == b"), "forbidden-value", "each", "script"),
+    ("and-operator-in-script", _set("each", "script", "a && b"), "forbidden-value", "each", "script"),
+    ("token-in-outcome-name", _outcome_key_token, "forbidden-value", "each", "outcomes"),
+    ("token-in-evidence-claim", _claim_token, "forbidden-value", "draft", "requires"),
+    ("if-key", _set("draft", "if", "x"), "condition-key", "draft", "if"),
+    ("when-key", _set("draft", "when", "x"), "condition-key", "draft", "when"),
+    ("expr-key", _set("draft", "expr", "x"), "condition-key", "draft", "expr"),
+    ("outcome-leads-nowhere", _dangle, "unknown-step", "draft", "outcomes.done"),
+    ("step-never-reached", _orphan, "unreachable-step", "orphan", "name"),
+    ("worker-without-agent", _drop("draft", "agent"), "missing-field", "draft", "agent"),
+    ("worker-without-success", _drop("draft", "success"), "missing-field", "draft", "success"),
+    ("success-outcome-not-an-outcome", _set("draft", "success", ["finished"]), "unknown-outcome", "draft", "success"),
+    ("script-step-with-agent", _set("each", "agent", "safe"), "field-not-for-kind", "each", "agent"),
+    ("outcomes-on-end-step", _set("stop", "outcomes", {"x": "stop"}), "field-not-for-kind", "stop", "outcomes"),
+    ("duplicate-step-name", lambda d: d["steps"].append({"name": "stop", "kind": "end"}), "duplicate-step", "stop", "name"),
+]
+
+
+@pytest.mark.parametrize("mutate,code,step,field", [r[1:] for r in REFUSALS], ids=[r[0] for r in REFUSALS])
+def test_a_malformed_file_is_refused_with_the_reason_code_step_and_field(tmp_path, agents, mutate, code, step, field):
+    err = _refusal(tmp_path, agents, _doc(mutate))
+    assert (err.code, err.step, err.field) == (code, step, field)
+
+
+def test_a_file_that_is_not_json_is_refused(tmp_path, agents):
+    assert _refusal(tmp_path, agents, "{not json").code == "not-json"
+
+
+def _loop(doc):
+    _step(doc, "each")["outcomes"] = {"item": "draft", "none": "stop"}
+
+
+def test_a_loop_with_item_and_none_outcomes_validates(tmp_path, agents):
+    loaded = _load(tmp_path, agents, _doc(_loop))
+    assert loaded["steps"]["each"]["outcomes"] == {"item": "draft", "none": "stop"}
+
+
+def test_a_loop_missing_its_none_outcome_is_refused(tmp_path, agents):
+    def f(doc):
+        _step(doc, "each")["outcomes"] = {"item": "draft", "other": "stop"}
+
+    err = _refusal(tmp_path, agents, _doc(f))
+    assert (err.code, err.step, err.field) == ("loop-missing-none", "each", "outcomes")
+
+
+def test_a_none_outcome_with_no_item_outcome_is_refused(tmp_path, agents):
+    def f(doc):
+        _step(doc, "each")["outcomes"] = {"none": "stop", "other": "draft"}
+
+    err = _refusal(tmp_path, agents, _doc(f))
+    assert (err.code, err.step, err.field) == ("loop-missing-item", "each", "outcomes")
+
+
+@pytest.mark.parametrize("agent", ["spawner", "spawner-solo"])
+def test_a_worker_naming_an_agent_that_can_start_another_agent_is_refused(tmp_path, agents, agent):
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "agent", agent)))
+    assert (err.code, err.step, err.field) == ("agent-can-start-agent", "draft", "agent")
+
+
+def test_a_worker_naming_an_agent_without_agent_dispatch_loads(tmp_path, agents):
+    assert _load(tmp_path, agents, _doc(_set("draft", "agent", "lookalike")))["steps"]["draft"]["agent"] == "lookalike"
+
+
+@pytest.mark.parametrize(
+    "agent,code",
+    [
+        ("no-tools", "agent-tools-missing"),
+        ("no-frontmatter", "agent-unreadable"),
+        ("unterminated", "agent-unreadable"),
+        ("absent", "unknown-agent"),
+        ("../safe", "bad-agent-name"),
+    ],
+)
+def test_an_agent_whose_tools_cannot_be_read_is_refused_not_assumed_safe(tmp_path, agents, agent, code):
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "agent", agent)))
+    assert (err.code, err.step, err.field) == (code, "draft", "agent")
+
+
+def _in_ritual(doc):
+    doc["ritual"] = "run on claude"
+
+
+def _in_script(doc):
+    _step(doc, "each")["script"] = "claude_code_next.py"
+
+
+def _in_outcome_name(doc):
+    _step(doc, "each")["outcomes"] = {"next": "draft", "done": "stop", "Claude-Code": "stop"}
+
+
+def _in_claim(doc):
+    _step(doc, "draft")["requires"]["done"] = ["claude-ok"]
+
+
+def _in_step_name(doc):
+    doc["steps"].append({"name": "claude-stop", "kind": "end"})
+
+
+@pytest.mark.parametrize(
+    "mutate,step,field",
+    [
+        (_in_ritual, None, "ritual"),
+        (_in_script, "each", "script"),
+        (_in_outcome_name, "each", "outcomes"),
+        (_in_claim, "draft", "requires"),
+        (_in_step_name, "claude-stop", "name"),
+    ],
+    ids=["ritual-name", "script", "outcome-name", "evidence-claim", "step-name"],
+)
+def test_a_harness_name_in_any_field_is_refused(tmp_path, agents, mutate, step, field):
+    err = _refusal(tmp_path, agents, _doc(mutate))
+    assert (err.code, err.step, err.field) == ("harness-name", step, field)
+
+
+def test_the_harness_names_are_the_injected_ones_so_a_name_not_in_the_list_is_allowed(tmp_path, agents):
+    assert _load(tmp_path, agents, _doc(_in_script), harnesses=["other"])["steps"]["each"]["script"] == "claude_code_next.py"
+
+
+def test_the_shipped_agent_definitions_name_which_agents_can_start_another_agent(tmp_path):
+    shipped = SCRIPTS.parent / "agents"
+    assert steps.agent_can_start_agent(shipped / "executor.md") is False
+    assert steps.agent_can_start_agent(shipped / "builder.md") is True
+
+
+def _cli(tmp_path, agents, doc, reader):
+    p = tmp_path / "ritual.json"
+    p.write_text(json.dumps(doc))
+    out, err = io.StringIO(), io.StringIO()
+    code = steps.main([str(p)], agents_dir=agents, harness_reader=reader, stdout=out, stderr=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_the_cli_prints_the_loaded_structure_and_exits_zero(tmp_path, agents):
+    code, out, _ = _cli(tmp_path, agents, _doc(), lambda: HARNESSES)
+    assert code == 0
+    assert list(json.loads(out)["steps"]) == ["confirm", "draft", "each", "stop"]
+
+
+def test_the_cli_refuses_with_a_reason_code_line_naming_the_step_and_field(tmp_path, agents):
+    code, out, err = _cli(tmp_path, agents, _doc(_dangle), lambda: HARNESSES)
+    assert code == 1 and out == ""
+    assert "reason-code: unknown-step" in err and "step draft" in err and "field outcomes.done" in err
+
+
+def test_the_cli_could_not_check_when_the_harness_names_cannot_be_read(tmp_path, agents):
+    def reader():
+        raise steps.HarnessNamesUnavailable("trailhead worker harnesses exited 1")
+
+    code, out, err = _cli(tmp_path, agents, _doc(), reader)
+    assert code == 2 and out == ""
+    assert "reason-code: harness-names-unreadable" in err

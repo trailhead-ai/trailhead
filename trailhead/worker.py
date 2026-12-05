@@ -1,4 +1,4 @@
-"""`trailhead worker dispatch` and `trailhead worker usage`: the run engine's view of the harness worker seam.
+"""`trailhead worker dispatch`, `trailhead worker usage` and `trailhead worker harnesses`: the run engine's view of the harness worker seam.
 
 Role, kind and model come from closed allowlists; a refusal is a `WorkerError` carrying a reason code and
 never a traceback. Everything harness-specific (the call that starts a worker, the transcript that holds its
@@ -11,7 +11,7 @@ import json
 import os
 import sys
 
-from trailhead.harness import detect_harnesses
+from trailhead.harness import _ALIASES, detect_harnesses, known_harness_names
 
 #: Craft's subagent roles, by agent name.
 ROLES = (
@@ -110,13 +110,18 @@ def cmd_usage(args, env: dict[str, str]) -> dict:
     return {"unreadable": False, "models": result}
 
 
+def cmd_harnesses(args, env: dict[str, str]) -> dict:
+    return {"harnesses": known_harness_names(), "aliases": sorted(_ALIASES)}
+
+
 def run(args) -> int:
     """Run the worker verb `args` names; print its JSON answer, or the refusal on stdout and stderr, exit 1."""
     env = dict(os.environ)
     try:
         if not args.json:
             raise WorkerError("json-required", f"{args.worker_command} prints JSON; pass --json")
-        answer = cmd_dispatch(args, env) if args.worker_command == "dispatch" else cmd_usage(args, env)
+        verb = {"dispatch": cmd_dispatch, "usage": cmd_usage, "harnesses": cmd_harnesses}[args.worker_command]
+        answer = verb(args, env)
     except WorkerError as exc:
         print(json.dumps({"error": exc.code, "message": exc.message}))
         print(f"trailhead: {exc}", file=sys.stderr)

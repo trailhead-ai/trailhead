@@ -124,6 +124,7 @@ Commands:
   core show   Print a record from trailhead's own core vault (`core show <kind>/<name>`).
   worker dispatch   Print how this harness starts a worker (JSON; ordinary or forked).
   worker usage      Print a worker's or the session's token totals per model (JSON).
+  worker harnesses  Print the harness names and aliases trailhead knows (JSON).
 
 Install is config-driven and non-interactive. By default it auto-detects your
 harness (e.g. ~/.claude → claude_code) and installs every plugin. Override with:
@@ -271,7 +272,7 @@ def _cmd_core(args: argparse.Namespace) -> int:
 
 def _cmd_worker(args: argparse.Namespace) -> int:
     if args.worker_command is None:
-        print("trailhead: worker needs a verb: dispatch or usage", file=sys.stderr)
+        print("trailhead: worker needs a verb: dispatch, usage or harnesses", file=sys.stderr)
         return 1
     return worker_verbs.run(args)
 
@@ -816,6 +817,8 @@ def _build_parser() -> argparse.ArgumentParser:
     wusage_group.add_argument("--worker", metavar="ID", help="The worker's id, as its Agent result names it.")
     wusage_group.add_argument("--session", action="store_true", default=False, help="This session's own transcript.")
     wusage_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+    wharnesses_p = worker_sub.add_parser("harnesses", help="Print the harness names and aliases a ritual file may not name.")
+    wharnesses_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
 
     broker_p = subparsers.add_parser(
         "broker-header",
