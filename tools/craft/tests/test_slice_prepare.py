@@ -31,6 +31,7 @@ MANUAL = {
 }
 SET_ASIDE = "- **AC1.** set aside\n  - waits on: legal sign-off\n  - 2026-11-03 waiting: parked\n"
 FOLDED = ENTRY.replace("status: open", "status: folded into task/other-slice")
+SECURITY_ENTRY = ENTRY.replace("A deferred cleanup", "Security finding at a.py:3")
 STUCK_PARENT = (
     "**Value claim:** you can close with a check waiting.\n\n**Covers:** AC2\n\n"
     "## Criterion observations\n\n- **AC2** — manual-check — looked at the banner\n\n"
@@ -220,6 +221,39 @@ def test_a_failed_search_is_a_refusal_not_an_absence_of_open_slices(lore, capsys
     lore.inject(["search"], returncode=1, stderr="boom")
     rc, fields, _, _ = run(lore, capsys, tmp_path)
     assert (rc, fields["outcome"]) == (0, ["refused"])
+
+
+def test_an_entry_folded_into_a_dropped_slice_is_open_in_the_slice_inputs(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=FOLDED))
+    seed_task(lore, "other slice", "**Value claim:** x.\n", "dropped", "the-spec")
+    rc, fields, err, out_dir = run(lore, capsys, tmp_path, "--after-check")
+    inputs = json.loads((out_dir / "slice-inputs.json").read_text())
+    assert (rc, fields["outcome"]) == (0, ["candidates"]), err
+    assert [(e["id"]) for e in inputs["entries"]] == ["F1"]
+
+
+def _unreadable_reading(entry):
+    return None
+
+
+def _failing_reading(entry):
+    raise ValueError("no reading")
+
+
+@pytest.mark.parametrize("reading", [_unreadable_reading, _failing_reading], ids=["missing", "raises"])
+def test_an_entry_whose_security_reading_cannot_be_read_refuses_the_prepare(reading, lore, capsys, tmp_path, monkeypatch):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    monkeypatch.setattr(prep.found_work, "_is_security_urgent", reading)
+    rc, fields, err, out_dir = run(lore, capsys, tmp_path, "--after-check")
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["security-reading-unreadable"]), err
+    assert not (out_dir / "slice-inputs.json").exists()
+
+
+def test_a_security_entry_is_urgent_in_the_slice_inputs(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=SECURITY_ENTRY))
+    _, _, _, out_dir = run(lore, capsys, tmp_path, "--after-check")
+    entry = json.loads((out_dir / "slice-inputs.json").read_text())["entries"][0]
+    assert (entry["security"], entry["security_urgent"]) == (True, True)
 
 
 def test_a_run_id_of_the_wrong_shape_is_a_usage_error(lore, capsys, tmp_path):

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Slice prepare: the slice step file's `prepare` script step. It carries the mechanical checks that come before a
-slice is proposed and reports which way the step goes. It writes nothing to any record.
+slice is proposed and reports which way the step goes. It writes no record but that reopening.
 
     slice_prepare.py --spec S --dir DIR [--run RUNID] [--vault V] [--after-check]
+
+The one write it makes is found_work.py's `reopen-abandoned` (its library entry, through the operator's lore
+session), run on each pass once the spec is ready and no slice is open, before the inputs are gathered, so an
+entry folded into a slice that was dropped or superseded is open in them again. A move it cannot make leaves the
+entry folded for the next pass; it never changes the outcome.
 
 `S` is a bare spec name or `spec/<name>`; it must match the safe-name shape with no `..` segment and no leading
 `-` (give such a value as `--spec=<value>`). `DIR` is the run directory the files below land in. `--run` is this
@@ -40,7 +45,7 @@ decides:
                 no candidate is left but open follow-up entries or entries awaiting the operator remain: the
                 proposer decides on those.
 
-Open parents that are stuck do not stop the step. All reads: the open-slice guard filters by the
+Open parents that are stuck do not stop the step. Otherwise reads only: the open-slice guard filters by the
 `craft/slice-parent` label, the ledger is reconciled in memory, then ledger_gate.py and candidate_set.py run over
 the reconciled body.
 """
@@ -140,6 +145,8 @@ def _decide(runner, args, out_dir: Path) -> _Outcome:
             "open-slice",
             *(f"open-slice: task/{n} | {title} | {code}" for n, title, code in parents["blocking"]),
         )
+    found_work.reopen_abandoned(f"spec/{read.name}", runner, None, vault=read.vault, phase="Slice")
+    read = sp.read_spec(runner, name, args.vault)
     state = sp.gather_state(runner, read, parents)
     tokens = state.tokens
     if not args.after_check and any(not e.verdicts for e in sp.open_entries(state.reconciled)):

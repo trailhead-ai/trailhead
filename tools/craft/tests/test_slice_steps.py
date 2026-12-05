@@ -377,7 +377,7 @@ def test_the_checker_reply_is_applied_before_the_prepare_step_runs_again(slice_w
     seed_needs_check(lore)
     slice_world.open()
     check = slice_world.next().json
-    assert check["step"] == "check-entries" and Path(check["procedure"]).name == "followup-checker.md"
+    assert check["step"] == "check-entries" and Path(check["procedure"]).name == "slice-entry-checker.md"
     before = revisions(lore, [f"spec/{SPEC}"])
 
     worker_returns(slice_world, check, "checked", {"reply.md": REPLY})
@@ -400,6 +400,21 @@ def test_a_checker_that_left_no_reply_still_lets_the_run_go_on(slice_world, lore
     assert slice_world.next().json["step"] == "propose"
 
 
+def test_a_checker_that_writes_nothing_parks_the_run_after_its_second_attempt(slice_world, lore):
+    seed_needs_check(lore)
+    slice_world.open()
+    slice_world.next()
+
+    first = slice_world.returned()
+    assert first.json["verdict"] == "failed" and first.json["reason"] == "report-missing"
+    assert slice_world.next().json["attempt"] == 2
+    second = slice_world.returned()
+    assert second.json["verdict"] == "failed"
+
+    parked = slice_world.next().json
+    assert (parked["action"], parked["reason"], parked["step"]) == ("park", "second-failure", "check-entries")
+
+
 # -- the step file ---------------------------------------------------------------------------------
 
 
@@ -408,3 +423,11 @@ def test_the_slice_step_file_loads_against_the_real_agents():
     propose = doc["steps"]["propose"]
     assert propose["tools"] == ["Read", "Write"] and propose["agent"] == "slice-proposer"
     assert steps.agent_tools(AGENTS / "slice-proposer.md") == ["Read", "Write"]
+
+
+def test_the_check_step_names_an_agent_that_can_write_its_reply_within_the_declared_cap():
+    doc = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])
+    check = doc["steps"]["check-entries"]
+    assert check["agent"] == "slice-entry-checker" and check["tools"] == ["Read", "Grep", "Glob", "Write"]
+    assert steps.agent_tools(AGENTS / "slice-entry-checker.md") == ["Read", "Grep", "Glob", "Write"]
+    assert steps.agent_tools(AGENTS / "followup-checker.md") == ["Read", "Grep", "Glob"]

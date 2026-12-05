@@ -377,6 +377,18 @@ def open_entries(body: str) -> list[followups.Entry]:
         raise Refusal("the spec's follow-ups section is not readable", "malformed-followups-section", 2)
 
 
+def _security_urgent(e: followups.Entry) -> bool:
+    """The entry's security-urgent reading; a reading that is missing or cannot be made is a refusal, never
+    "not urgent", because the proposer trusts this flag to put an urgent finding first."""
+    try:
+        urgent = found_work._is_security_urgent(e)
+    except Exception:
+        urgent = None
+    if not isinstance(urgent, bool):
+        raise Refusal(f"the security-urgent reading of {e.id} is missing or unreadable", "security-reading-unreadable", 2)
+    return urgent
+
+
 def _entry_reading(e: followups.Entry) -> dict:
     verdict = e.governing_verdict
     return {
@@ -388,7 +400,7 @@ def _entry_reading(e: followups.Entry) -> dict:
         "verdict": verdict[0] if verdict else None,
         "awaits_operator": e.awaits_operator,
         "security": found_work._is_marked(e),
-        "security_urgent": found_work._is_security_urgent(e),
+        "security_urgent": _security_urgent(e),
         "severity": e.severity,
         "category": e.category,
     }

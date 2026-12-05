@@ -19,7 +19,8 @@
     {
       "name": "check-entries",
       "kind": "worker",
-      "agent": "followup-checker",
+      "agent": "slice-entry-checker",
+      "tools": ["Read", "Grep", "Glob", "Write"],
       "outcomes": {"checked": "recheck", "unchecked": "recheck"},
       "success": ["checked"]
     },
