@@ -9,7 +9,8 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
     worker   agent (a craft agent name), outcomes, success (the outcomes that count as success), requires
              (success outcome -> the evidence claims it needs; optional), files (success outcome -> the file
              names its report must leave in the attempt folder, each a regular file and, for a .json name, one
-             JSON object; optional), tools (the most tools the agent may hold; optional)
+             JSON object; optional), file_keys (a .json file name -> the keys it must hold as non-empty strings;
+             the file must be named in `files`; optional), tools (the most tools the agent may hold; optional)
     script   script, outcomes
     ask      outcomes, render (a script that renders the ask's message; optional)
     end      nothing further
@@ -32,7 +33,7 @@ definition; the same fail-closed reading applies.
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
      "steps": {name: {"name", "kind", "agent", "script", "render", "tools", "outcomes", "success", "requires",
-                      "files"}}}
+                      "files", "file_keys"}}}
 in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
 file-level refusal.
@@ -55,7 +56,7 @@ DEFAULT_AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
 
 KINDS = ("worker", "script", "ask", "end")
 _KIND_FIELDS = {
-    "worker": {"agent", "outcomes", "success", "requires", "files", "tools"},
+    "worker": {"agent", "outcomes", "success", "requires", "files", "file_keys", "tools"},
     "script": {"script", "outcomes"},
     "ask": {"outcomes", "render"},
     "end": set(),
@@ -199,6 +200,7 @@ def _check_step(raw, index, harness, agents_dir):
         "success": [],
         "requires": {},
         "files": {},
+        "file_keys": {},
     }
     for key in ("agent", "script", "render"):
         if key in raw:
@@ -247,6 +249,17 @@ def _check_step(raw, index, harness, agents_dir):
             if outcome not in step["success"]:
                 raise StepFileError("unknown-outcome", name, "files", f"{outcome!r} is not a success outcome")
         step["files"] = {k: list(v) for k, v in wanted.items()}
+        keyed = raw.get("file_keys", {})
+        if not isinstance(keyed, dict) or not all(
+            isinstance(v, list) and v and all(isinstance(k, str) and _TOOL_NAME.match(k) for k in v)
+            for v in keyed.values()
+        ):
+            raise StepFileError("bad-type", name, "file_keys", "file_keys must map a file name to a list of keys")
+        named = {n for names in step["files"].values() for n in names}
+        for fname in keyed:
+            if fname not in named or not fname.endswith(".json"):
+                raise StepFileError("unknown-file", name, "file_keys", f"{fname!r} is not a .json file in files")
+        step["file_keys"] = {k: list(v) for k, v in keyed.items()}
         agent = step["agent"]
         if not _AGENT_NAME.match(agent):
             raise StepFileError("bad-agent-name", name, "agent", f"{agent!r} is not a plain agent name")

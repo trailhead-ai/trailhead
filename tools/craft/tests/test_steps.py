@@ -102,6 +102,14 @@ def _set(step, key, value):
     return f
 
 
+def _both(first, second):
+    def f(doc):
+        first(doc)
+        second(doc)
+
+    return f
+
+
 def _drop(step, key):
     def f(doc):
         del _step(doc, step)[key]
@@ -379,6 +387,30 @@ def test_a_worker_step_that_names_the_files_a_success_outcome_must_leave_loads_t
     loaded = _load(tmp_path, agents, _doc(_set("draft", "files", {"done": ["out.json", "note.md"]})))
 
     assert loaded["steps"]["draft"]["files"] == {"done": ["out.json", "note.md"]}
+
+
+def test_a_worker_step_that_names_the_keys_a_json_file_must_hold_loads_them(tmp_path, agents):
+    loaded = _load(tmp_path, agents, _doc(_both(_set("draft", "files", {"done": ["out.json"]}),
+                                               _set("draft", "file_keys", {"out.json": ["a", "b_c"]}))))
+
+    assert loaded["steps"]["draft"]["file_keys"] == {"out.json": ["a", "b_c"]}
+
+
+@pytest.mark.parametrize(
+    "keys,code",
+    [
+        ({"out.json": []}, "bad-type"),
+        ({"out.json": ["a b"]}, "bad-type"),
+        ({"other.json": ["a"]}, "unknown-file"),
+        ({"note.md": ["a"]}, "unknown-file"),
+    ],
+    ids=["empty-list", "not-a-key-name", "file-not-in-files", "not-a-json-file"],
+)
+def test_a_file_keys_field_that_names_no_listed_json_file_or_no_keys_is_refused(tmp_path, agents, keys, code):
+    err = _refusal(tmp_path, agents, _doc(_both(_set("draft", "files", {"done": ["out.json", "note.md"]}),
+                                                _set("draft", "file_keys", keys))))
+
+    assert (err.code, err.step, err.field) == (code, "draft", "file_keys")
 
 
 @pytest.mark.parametrize(

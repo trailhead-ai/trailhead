@@ -444,6 +444,15 @@ MALFORMED_PROPOSED = {
     "statement-not-json": ({"proposal.json": "proposal", "statement.json": "{not json"}, "file-malformed"),
     "proposal-missing": ({"statement.json": STATEMENT}, "file-missing"),
     "proposal-not-json": ({"proposal.json": "[1,", "statement.json": STATEMENT}, "file-malformed"),
+    "statement-without-why": (
+        {"proposal.json": "proposal", "statement.json": {"try_it": "Open it."}}, "file-malformed"
+    ),
+    "statement-blank-try-it": (
+        {"proposal.json": "proposal", "statement.json": {"try_it": "  ", "why": "Because."}}, "file-malformed"
+    ),
+    "statement-with-a-list-for-why": (
+        {"proposal.json": "proposal", "statement.json": {"try_it": "Open it.", "why": ["Because."]}}, "file-malformed"
+    ),
 }
 
 

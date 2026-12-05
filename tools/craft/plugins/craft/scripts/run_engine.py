@@ -762,6 +762,8 @@ class Engine:
             args += ["--require", f"{outcome}={'+'.join(claims)}"]
         for outcome, names in step["files"].items():
             args += ["--require-file", f"{outcome}={'+'.join(names)}"]
+        for fname, keys in step["file_keys"].items():
+            args += ["--require-key", f"{fname}={'+'.join(keys)}"]
         task = self.task(state)
         if task:
             args += ["--task", task]

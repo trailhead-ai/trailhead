@@ -45,7 +45,8 @@
       "tools": ["Read", "Write"],
       "outcomes": {"proposed": "stop", "no-proposal": "stop-result", "needs-decision": "stop-decision"},
       "success": ["proposed", "no-proposal", "needs-decision"],
-      "files": {"proposed": ["proposal.json", "statement.json"]}
+      "files": {"proposed": ["proposal.json", "statement.json"]},
+      "file_keys": {"statement.json": ["try_it", "why"]}
     },
     {
       "name": "stop",

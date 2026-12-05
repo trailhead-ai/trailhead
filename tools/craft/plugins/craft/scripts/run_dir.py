@@ -5,7 +5,7 @@ step and attempt positions that come from the event log, never from the disk.
     run_dir.py open   --spec S [--ritual R] [--session ID]
     run_dir.py begin  [--run R] --step NAME [--branches a,b] [--task T]
                       [--outcomes A,B] [--success A] [--require A=claim+claim ...] [--require-file A=name+name ...]
-                      [--clean-allow PATH ...]
+                      [--require-key FILE=key+key ...] [--clean-allow PATH ...]
     run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...
                       --require-file A=name+name ... --clean-allow PATH ...]
     run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
@@ -107,7 +107,8 @@ symlink anywhere under the run root, the evidence folder included.
 
 A success outcome may also name files (begin's --require-file, kept in step.json as files_required): each must
 be a regular file in the attempt folder, listed or not, and a name ending in .json must hold one JSON object. A
-missing one is failed with file-missing, an unreadable one with file-malformed.
+`--require-key FILE=key+key` (kept as file_keys) also needs each key to hold a non-empty string in that object.
+A missing file is failed with file-missing, an unreadable one or one without its keys with file-malformed.
 
 close writes run-closed, removes a cache-placed directory whose run.json names
 the run, and leaves a workspace-placed one to go with its workspace.
@@ -158,6 +159,7 @@ STEPS_DIR = "steps"
 _GIT_ENV_STRIP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 STEP_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 CLAIM_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
 REQUIRED_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 OUTCOME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 
@@ -789,6 +791,15 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
             raise Refusal(f"--require-file {outcome} names no files", "usage")
         have = files_required.get(outcome, [])
         files_required[outcome] = [*have, *(n for n in listed if n not in have)]
+    file_keys = {}
+    for item in a.require_key:
+        fname, _, keys = item.partition("=")
+        _check(fname, REQUIRED_FILE_RE, "--require-key file")
+        listed = _parse_names(keys.replace("+", ","), KEY_RE, "--require-key key")
+        if not listed:
+            raise Refusal(f"--require-key {fname} names no keys", "usage")
+        have = file_keys.get(fname, [])
+        file_keys[fname] = [*have, *(k for k in listed if k not in have)]
     clean_allow = []
     for entry in a.clean_allow:
         if not entry or entry.startswith("-") or "\0" in entry or "\\" in entry or ".." in Path(entry).parts:
@@ -814,6 +825,8 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
         info["clean_allow"] = clean_allow
     if files_required:
         info["files_required"] = files_required
+    if file_keys:
+        info["file_keys"] = file_keys
     return info
 
 
@@ -1027,18 +1040,23 @@ def _check_listed_file(attempt_dir: Path, f: str) -> None:
         raise Refusal(f"file {f[:60]!r} is not a regular file", "file-not-regular")
 
 
-def _check_required_file(attempt_dir: Path, name: str) -> None:
-    """Refuse unless the step's required file is in the attempt folder and, when it is JSON, holds an object."""
+def _check_required_file(attempt_dir: Path, name: str, keys: list[str] = ()) -> None:
+    """Refuse unless the step's required file is in the attempt folder and, when it is JSON, holds an object
+    whose `keys` are each a non-empty string."""
     _check_listed_file(attempt_dir, name)
     if not name.endswith(".json"):
         return
     try:
         raw = _read_regular(attempt_dir / name, REPORT_MAX_BYTES)
-        ok = raw is not None and isinstance(json.loads(raw), dict)
+        doc = json.loads(raw) if raw is not None else None
+        ok = isinstance(doc, dict)
     except (_TooLarge, *_UNREADABLE):
         ok = False
     if not ok:
         raise Refusal(f"required file {name[:60]!r} is not one JSON object", "file-malformed")
+    for key in keys:
+        if not isinstance(doc.get(key), str) or not doc[key].strip():
+            raise Refusal(f"required file {name[:60]!r} has no non-empty string {key}", "file-malformed")
 
 
 def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
@@ -1086,7 +1104,7 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
     for f in files:
         _check_listed_file(attempt_dir, f)
     for name in step.get("files_required", {}).get(report["outcome"], []):
-        _check_required_file(attempt_dir, name)
+        _check_required_file(attempt_dir, name, step.get("file_keys", {}).get(name, []))
     if not _str_list(report["evidence"]):
         raise Refusal("evidence must be a list of claim names", "evidence-shape")
     for claim in report["evidence"]:
@@ -1381,6 +1399,7 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--success", default="")
             s.add_argument("--require", action="append", default=[])
             s.add_argument("--require-file", action="append", default=[])
+            s.add_argument("--require-key", action="append", default=[])
             s.add_argument("--clean-allow", action="append", default=[])
         if name in ("retry", "put", "check"):
             s.add_argument("--branch", required=True)
@@ -1389,6 +1408,7 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--success", default="")
             s.add_argument("--require", action="append", default=[])
             s.add_argument("--require-file", action="append", default=[])
+            s.add_argument("--require-key", action="append", default=[])
             s.add_argument("--clean-allow", action="append", default=[])
         if name == "acknowledge":
             s.add_argument("--file", required=True)
