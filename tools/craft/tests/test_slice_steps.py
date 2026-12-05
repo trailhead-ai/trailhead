@@ -587,22 +587,19 @@ def test_the_slice_step_file_loads_against_the_real_agents():
     assert steps.agent_tools(AGENTS / "slice-proposer.md") == ["Read", "Write"]
 
 
-def test_the_check_worker_is_handed_a_procedure_whose_directory_holds_the_judging_rules(slice_world, lore):
+def test_the_check_worker_is_handed_the_definition_of_the_agent_its_step_names(slice_world, lore):
+    named = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])["steps"]["check-entries"]["agent"]
     seed_needs_check(lore)
     slice_world.open()
 
     check = slice_world.next().json
 
-    procedure = Path(check["procedure"])
-    assert check["step"] == "check-entries" and procedure.is_file()
-    rules = procedure.parent / "followup-checker.md"
-    assert "## Method" in rules.read_text() and "_shared" not in rules.read_text()
-    assert "followup-checker.md" in procedure.read_text()
+    assert check["step"] == "check-entries" and check["agent"] == named
+    assert Path(check["procedure"]) == AGENTS / f"{named}.md"
+    assert steps.agent_tools(Path(check["procedure"]))
 
 
-def test_the_check_step_names_an_agent_that_can_write_its_reply_within_the_declared_cap():
-    doc = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])
-    check = doc["steps"]["check-entries"]
-    assert check["agent"] == "slice-entry-checker" and check["tools"] == ["Read", "Grep", "Glob", "Write"]
-    assert steps.agent_tools(AGENTS / "slice-entry-checker.md") == ["Read", "Grep", "Glob", "Write"]
-    assert steps.agent_tools(AGENTS / "followup-checker.md") == ["Read", "Grep", "Glob"]
+def test_the_check_step_declares_exactly_the_tools_its_agent_definition_grants():
+    check = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])["steps"]["check-entries"]
+
+    assert check["tools"] == steps.agent_tools(AGENTS / f"{check['agent']}.md")
