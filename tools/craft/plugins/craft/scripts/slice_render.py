@@ -13,8 +13,9 @@ run's events live in) and shows its whole stdout as the ask's message. The step 
                    slice over the other surfaces`; then the visual-surface call, every write `slice_create.py
                    plan` says confirming would make, and the choices: confirm, redirect in your own words, stop.
                    The words of a criterion are read from the spec by its number; the words a proposal quotes are
-                   never shown. When the plan says the proposal is stale or refused, the writes section gives
-                   the reason instead and confirm is not offered.
+                   never shown. When the plan says the proposal is stale, the writes section gives the reason
+                   instead and confirm is not offered; when it says refused, the message is the fixed line
+                   `proposal refused: <reason-code>` and none of the proposal's words.
     stop-decision  a needs-decision report: its question, numbered options and recommendation (a question that
                    begins `SPEC-CHANGING:` says choosing changes the spec), with replies `choose` (the option's
                    words), `free` (the operator's own words) and `stop`.
@@ -41,6 +42,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -84,6 +86,20 @@ _FOLLOWUP_CODES = {
 
 class RenderError(Exception):
     pass
+
+
+_HEADING_LINE = re.compile(r"^( {0,3})(#|=+\s*$|-{2,}\s*$)")
+
+
+def plain(text, *, lines: bool = False) -> str:
+    """Worker text made safe to print: control characters (ESC and every other C0 or C1 one but newline) are
+    dropped, a line that would read as a heading in markdown (`#`, or a `===`/`---` underline) is escaped with a
+    backslash, and with `lines` false the text is one line (its newlines become spaces)."""
+    text = str(text).replace("\u2028", "\n").replace("\u2029", "\n")
+    text = "".join(ch for ch in text if ch == "\n" or unicodedata.category(ch) != "Cc")
+    if not lines:
+        text = " ".join(text.split())
+    return "\n".join(_HEADING_LINE.sub(lambda m: f"{m.group(1)}\\{m.group(2)}", ln) for ln in text.split("\n"))
 
 
 class SpecView:
@@ -143,7 +159,7 @@ def _left(spec: SpecView, proposal: dict, tokens: dict | None) -> list[str]:
         lines += ["", "Waiting on a check, not counted above:", *_bullets(spec, tokens["waiting"])]
     if aside:
         lines += ["", "Set aside by this slice (it waits on something from outside), not counted above:",
-                  *(f"- {s['criterion']}: {spec.say(s['criterion'])} (waits on: {s['waits_on']})"
+                  *(f"- {s['criterion']}: {spec.say(s['criterion'])} (waits on: {plain(s['waits_on'])})"
                     for s in proposal["set_asides"])]
     return lines
 
@@ -183,11 +199,13 @@ CHOICES_NO_CONFIRM = (
 def render_proposal(proposal: dict, statement: dict, spec: SpecView, tokens: dict | None, writes: list[str],
                     blocked: list[str] | None = None) -> str:
     """The stop message for a proposal. `blocked` holds the plan's reason lines when confirming cannot go on."""
-    out = [f"# Slice proposal: {proposal['title']}", "", f"## {HEAD_BE_ABLE}", "", proposal["claim"], "",
-           f"## {HEAD_TRY}", "", statement["try_it"], "", f"## {HEAD_LEFT}", "", *_left(spec, proposal, tokens), "",
-           f"## {HEAD_CRITERIA}", "", *_criteria(spec, proposal), "", f"## {HEAD_WHY}", "", statement["why"], ""]
+    out = [f"# Slice proposal: {plain(proposal['title'])}", "", f"## {HEAD_BE_ABLE}", "", plain(proposal["claim"]), "",
+           f"## {HEAD_TRY}", "", plain(statement["try_it"], lines=True), "", f"## {HEAD_LEFT}", "",
+           *_left(spec, proposal, tokens), "", f"## {HEAD_CRITERIA}", "", *_criteria(spec, proposal), "",
+           f"## {HEAD_WHY}", "", plain(statement["why"], lines=True), ""]
     states = proposal["enumerated_states"]
-    out += ["## Visual surface", "", states if states else "This slice touches no visual surface.", ""]
+    out += ["## Visual surface", "", plain(states, lines=True) if states else "This slice touches no visual surface.",
+            ""]
     if blocked:
         out += ["## The proposal cannot be applied as it stands", "", *blocked, ""]
     else:
@@ -196,18 +214,29 @@ def render_proposal(proposal: dict, statement: dict, spec: SpecView, tokens: dic
     return "\n".join(out) + "\n"
 
 
+_CODE = re.compile(r"[A-Za-z0-9-]{1,60}")
+
+
+def render_refused(codes: list[str]) -> str:
+    """The stop message for a proposal the plan refused: a fixed line, never the proposal's own words."""
+    code = ", ".join(c for c in codes if _CODE.fullmatch(c)) or "unknown"
+    return "\n".join(["# The proposal cannot be applied", "", f"proposal refused: {code}", "",
+                      "Nothing was written. A fresh proposal reads the spec as it is now.", "", "## Your choices", "",
+                      *CHOICES_NO_CONFIRM]) + "\n"
+
+
 def render_decision(decision: dict, summary: str) -> str:
-    question = decision["question"]
+    question = plain(decision["question"])
     spec_changing = question.startswith(SPEC_CHANGING)
-    out = ["# A decision is needed before a slice can be proposed", "", summary.strip(), "",
+    out = ["# A decision is needed before a slice can be proposed", "", plain(summary, lines=True).strip(), "",
            question.removeprefix(SPEC_CHANGING).strip(), ""]
     if spec_changing:
         out += ["Choosing here changes the spec itself. It is made as an amend of the spec with your reason, not "
                 "by this run.", ""]
     out += ["## Options", ""]
-    out += [f"{n}. {option}" for n, option in enumerate(decision["options"], 1)]
+    out += [f"{n}. {plain(option)}" for n, option in enumerate(decision["options"], 1)]
     n = decision["options"].index(decision["recommendation"]) + 1
-    out += ["", f"Recommended: {n}. {decision['recommendation']}", "", "## Your choices", "",
+    out += ["", f"Recommended: {n}. {plain(decision['recommendation'])}", "", "## Your choices", "",
             "- choose: reply with the option you pick, in the option's own words (answer kind `choose`)",
             "- free: reply in your own words (answer kind `free`)",
             "- stop: end the run here and write nothing (answer kind `stop`)"]
@@ -224,7 +253,7 @@ _RESULT_HEAD = {"complete": "the spec is complete", "waiting": "nothing can be b
 
 
 def render_result(result: str, reason: str, detail: list[str]) -> str:
-    out = [f"# Nothing to slice: {_RESULT_HEAD[result]}", "", reason.strip(), "", *detail]
+    out = [f"# Nothing to slice: {_RESULT_HEAD[result]}", "", plain(reason, lines=True).strip(), "", *detail]
     if detail:
         out.append("")
     out += ["## What confirming does", "", _RESULT_WRITES[result], "", "## Your choices", "",
@@ -336,9 +365,10 @@ def _stop_message(step: str, run: steps.Run, spec: SpecView, runner) -> str:
             outcome, fields = _plan(run, folder / steps.PROPOSAL_FILE, runner)
             writes = [f"- {w}" for w in fields.get("write", [])]
             blocked = None
+            if outcome == "refused":
+                return render_refused(fields.get("reason-code", []))
             if outcome != "plan":
-                blocked = ([f"- {c}" for c in fields.get("changed", [])]
-                           or [f"Refused: {', '.join(fields.get('reason-code', ['no reason given']))}."])
+                blocked = [f"- {c}" for c in fields.get("changed", [])]
             return render_proposal(proposal, statement, spec, tokens, writes, blocked)
         except (KeyError, TypeError) as exc:
             raise RenderError(f"proposal.json is not a proposal ({exc})") from None

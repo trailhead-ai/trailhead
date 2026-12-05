@@ -373,6 +373,26 @@ def test_a_proposer_that_invents_an_operator_answer_is_refused_at_the_stop_and_n
     assert revisions(lore, [f"spec/{SPEC}"]) == before
 
 
+def test_a_refused_proposal_is_shown_as_a_fixed_message_that_does_not_echo_the_proposals_text(slice_world, lore):
+    seed_candidates(lore)
+    slice_world.open()
+    propose = slice_world.next().json
+    bad = proposal_from_inputs(
+        slice_world, lore, title="Leaky title", claim="leaky claim.",
+        criteria=[{"id": "AC1", "text": "words the proposer made up"}],
+    )
+    worker_returns(
+        slice_world, propose, "proposed",
+        {"proposal.json": bad, "statement.json": {"try_it": "leaky try it", "why": "leaky why"}},
+    )
+
+    text = message_of(slice_world, slice_world.next().json)
+
+    assert "proposal refused: criterion-quoted-differently" in text
+    assert not [leak for leak in ("Leaky title", "leaky claim", "leaky try it", "leaky why", "made up") if leak in text]
+    assert "- confirm:" not in text and "- redirect:" in text and "- stop:" in text
+
+
 def test_a_needs_decision_report_reaches_the_operator_as_numbered_options(slice_world, lore):
     seed_candidates(lore)
     slice_world.open()
