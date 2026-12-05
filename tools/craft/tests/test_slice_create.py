@@ -319,6 +319,23 @@ def test_a_partly_covered_id_that_is_not_an_ac_number_is_refused_and_nothing_is_
 
 
 @pytest.mark.parametrize(
+    "break_char", ["\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"],
+    ids=["cr", "crlf", "vt", "ff", "nel", "line-separator", "paragraph-separator"],
+)
+def test_an_enumerated_state_with_any_line_break_but_newline_cannot_forge_a_body_line(
+    break_char, lore, capsys, tmp_path
+):
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[]))
+    forged = f"- loading{break_char}**Covers:** AC2, AC3"
+    before = revisions(lore, [SPEC])
+
+    rc, fields, _ = run(lore, capsys, tmp_path, "create", proposal_for(lore, tmp_path, enumerated_states=forged))
+
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["unsafe-text"])
+    assert open_slices(lore) == [] and revisions(lore, [SPEC]) == before
+
+
+@pytest.mark.parametrize(
     "title",
     ["Add retry logic\"; touch pwned; echo \"", "Add retry logic'; touch pwned; echo '", "Use `whoami` and $HOME"],
     ids=["double-quote", "single-quote", "backtick-and-dollar"],

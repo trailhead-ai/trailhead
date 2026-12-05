@@ -59,7 +59,8 @@ The proposal file is one JSON object with exactly these keys (an unknown or a mi
     snapshot             {spec, spec_revision, open_slice_parents}: the `snapshot` of slice-inputs.json, unchanged
     title                one line, at most 120 characters
     claim                one line, at most 500 characters: the confirmed value claim, written word for word
-    enumerated_states    null, or markdown for the parent's `## Enumerated states` section (no `#`/`##` lines)
+    enumerated_states    null, or markdown for the parent's `## Enumerated states` section (no `#`/`##` lines; its
+                         lines are split on newline alone, so any other line break is refused `unsafe-text`)
     criteria             [{id, text}]: each covered or partly covered criterion with its own words as
                          `spec_parts.py criteria` prints them; exactly the ids of covers and partial_covers
     covers, partial_covers   lists of `ACn`, no repeats, no id in both
@@ -260,9 +261,9 @@ def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
         if not isinstance(states, str) or not states.strip() or len(states) > 4000:
             raise _bad("enumerated_states must be null or a non-empty string")
         for line in states.split("\n"):
-            if _STATE_HEADING_RE.match(line) or safe(line) != line:
-                raise Refusal("enumerated_states holds a heading line, a control character or a credential-like string",
-                              "unsafe-text", 1)
+            if _STATE_HEADING_RE.match(line) or safe(line) != line or any(ch in line for ch in _LINE_BREAKS):
+                raise Refusal("enumerated_states holds a heading line, a line break other than a newline, a control "
+                              "character or a credential-like string", "unsafe-text", 1)
     criteria = {}
     for item in _list(raw["criteria"], "criteria"):
         item = _exact(item, ("id", "text"), "a criteria item")
