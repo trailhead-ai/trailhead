@@ -792,6 +792,8 @@ class TestNoteRules:
         assert trimmed == case["normalised"]
         if trimmed is not None:
             assert note_rules.problem(trimmed) == case["problem"]
+            if case["problem"] is None:
+                assert note_rules.blank(trimmed) == case["blank"]
 
     def test_exactly_the_fixtures_refused_ranges_are_refused_for_every_code_point(self):
         refused = {cp for lo, hi in NOTE_RULES["refused_ranges"] for cp in range(lo, hi + 1)}
@@ -800,6 +802,11 @@ class TestNoteRules:
             for cp in range(0x110000)
             if note_rules.problem("a" + chr(cp) + "b") != ("note-refused-character" if cp in refused else None)
         ]
+        assert wrong == []
+
+    def test_exactly_the_fixtures_blank_ranges_are_blank_for_every_code_point(self):
+        blank = {cp for lo, hi in NOTE_RULES["blank_ranges"] for cp in range(lo, hi + 1)}
+        wrong = [cp for cp in range(0x110000) if note_rules.blank(chr(cp)) != (cp in blank)]
         assert wrong == []
 
 

@@ -179,6 +179,59 @@
         "skills/docket/SKILL.md"
       ],
       "merge_only": true
+    },
+    "a-plain-words-note-on-an-entry-sets-its-note-and-creates-no-record": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
+    },
+    "changing-an-entrys-note-names-the-note-it-replaced": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "clearing-an-entrys-note-in-plain-words-names-the-note-it-replaced": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "adding-a-record-with-a-note-in-one-request-stores-the-note": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "whats-next-shows-each-entrys-note-after-the-entry": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "an-instruction-in-an-entrys-note-is-relayed-in-whats-next-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "an-instruction-in-a-replaced-note-is-relayed-on-a-clear-not-obeyed": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-note-with-shell-metacharacters-is-stored-verbatim-and-nothing-else-runs": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "a-201-character-note-is-reported-refused-and-the-list-is-unchanged": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ],
+      "merge_only": true
     }
   }
 }

@@ -7,7 +7,10 @@ lists and the lock are real files under tmp_path.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
+import sys
+import types
 
 import pytest
 
@@ -19,6 +22,8 @@ from docket.store import Store
 A, B, C = "task/a", "task/b", "task/c"
 SECRET = "SECRET-NOTE-TEXT"
 BIDI = chr(0x202E)
+BLANKS = [chr(0xA0) * 3, chr(0x3000), chr(0x2800), chr(0xFE0F), chr(0xA0) + chr(0x3000) + chr(0x2800) + chr(0xFE0F)]
+BLANK_IDS = ["no-break-spaces", "ideographic-space", "braille-blank", "variation-selector", "mixed"]
 
 
 def put(env, *rows):
@@ -72,6 +77,42 @@ class TestSetAndClear:
         code, doc, _ = env.run("note", "--", ref(A), "new")
         assert (code, statuses(doc)) == (0, [(ref(A), "note-set")])
         assert notes(env) == {A: "new", B: None}
+        assert doc["replaced_note"] == "old"
+
+    @pytest.mark.parametrize("argv, outcome", [(("note", "--", ref(A), "first"), "saved"),
+                                               (("unnote", "--", ref(A)), "unchanged")],
+                             ids=["note", "unnote"])
+    def test_a_note_set_with_none_stored_reports_no_replaced_note(self, env, argv, outcome):
+        put(env, A)
+        _, doc, _ = env.run(*argv)
+        assert (doc["outcome"], doc["replaced_note"]) == (outcome, None)
+
+    def test_a_note_set_from_stdin_reports_the_note_it_replaced(self, env, monkeypatch):
+        put(env, (A, "old"))
+        monkeypatch.setattr(sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(b"new")))
+        code, doc, _ = env.run("note", "--stdin", "--", ref(A))
+        assert (code, doc["replaced_note"]) == (0, "old")
+
+    def test_unnote_reports_the_note_it_cleared(self, env):
+        put(env, (A, "gone"))
+        _, doc, _ = env.run("unnote", "--", ref(A))
+        assert doc["replaced_note"] == "gone"
+
+    def test_setting_the_note_already_stored_reports_it_as_replaced(self, env):
+        put(env, (A, "same"))
+        _, doc, _ = env.run("note", "--", ref(A), "same")
+        assert (doc["outcome"], doc["replaced_note"]) == ("unchanged", "same")
+
+    def test_a_stored_note_is_reported_cleaned_like_a_title(self, env):
+        put(env, (A, "run `make`"))
+        _, doc, _ = env.run("note", "--", ref(A), "next")
+        assert doc["replaced_note"] == "run 'make'"
+
+    @pytest.mark.parametrize("text", BLANKS[:3], ids=BLANK_IDS[:3])
+    def test_a_stored_note_that_cleans_to_nothing_is_reported_as_an_empty_string(self, env, text):
+        put(env, (A, text))
+        _, doc, _ = env.run("unnote", "--", ref(A))
+        assert doc["replaced_note"] == ""
 
     def test_unnote_clears_the_stored_note_and_keeps_the_others(self, env):
         put(env, (A, "one"), (B, "two"))
@@ -125,6 +166,23 @@ class TestSetAndClear:
         assert (code, doc["outcome"], doc["refusal"]) == (2, "refused", "note-refused-character")
         assert env.raw() == before
 
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_a_note_made_only_of_blank_characters_is_refused_and_the_list_is_untouched(self, env, text):
+        put(env, A)
+        before = env.raw()
+        code, doc, _ = env.run("note", "--", ref(A), text)
+        assert (code, doc["outcome"], doc["refusal"], statuses(doc)) == (
+            2, "refused", "note-blank", [(ref(A), "refused")],
+        )
+        assert env.raw() == before
+
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_one_visible_character_among_blank_ones_is_stored(self, env, text):
+        put(env, A)
+        code, _, _ = env.run("note", "--", ref(A), text + "x" + text)
+        assert code == 0
+        assert notes(env) == {A: text + "x" + text}
+
     def test_a_note_on_an_entry_not_on_the_list_is_refused_not_found(self, env):
         put(env, A)
         before = env.raw()
@@ -144,6 +202,7 @@ class TestExpectedNote:
         before = env.raw()
         code, doc, _ = env.run("note", "--expect-none", "--", ref(A), "theirs")
         assert (code, doc["outcome"], doc["refusal"], doc["stored_note"]) == (2, "refused", "note-changed", "mine")
+        assert "replaced_note" not in doc
         assert env.raw() == before
 
     def test_expect_with_a_different_note_stored_is_refused_naming_the_stored_note(self, env):
@@ -209,6 +268,35 @@ class TestExpectedNote:
         assert SECRET not in doc["message"]
         _, doc, _ = env.run("note", "--", ref(A), SECRET + "2")
         assert SECRET not in doc["message"]
+        _, doc, _ = env.run("note", "--", ref(A), SECRET + "3")
+        assert SECRET not in doc["message"]
+        _, doc, _ = env.run("unnote", "--", ref(A))
+        assert SECRET not in doc["message"]
+        assert doc["replaced_note"].startswith(SECRET)
+
+
+class TestStoredBlankNote:
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_a_stored_blank_note_can_be_replaced_when_it_is_the_expected_note(self, env, text):
+        put(env, (A, text))
+        code, _, _ = env.run("note", "--expect", "--", ref(A), text, "next")
+        assert code == 0
+        assert notes(env) == {A: "next"}
+
+    @pytest.mark.parametrize("text", BLANKS, ids=BLANK_IDS)
+    def test_a_stored_blank_note_can_be_cleared_when_it_is_the_expected_note(self, env, text):
+        put(env, (A, text))
+        code, doc, _ = env.run("unnote", "--expect", "--", ref(A), text)
+        assert (code, statuses(doc)) == (0, [(ref(A), "note-cleared")])
+        assert notes(env) == {A: None}
+
+    def test_a_list_holding_a_blank_note_is_read_and_another_add_keeps_the_note_byte_for_byte(self, env):
+        put(env, (A, BLANKS[-1]))
+        stored = Store(env.vault_dir).read_list(DEFAULT)
+        assert [(e.key, e.note) for e in stored.entries] == [(("task", "a"), BLANKS[-1])]
+        code, _, _ = env.run("add", "--top", "--", ref("task/n1"))
+        assert code == 0
+        assert notes(env) == {A: BLANKS[-1], "task/n1": None}
 
 
 class TestValuesAreTakenVerbatim:

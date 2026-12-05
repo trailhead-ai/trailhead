@@ -5,9 +5,15 @@ dropped when nothing is left, holds at most MAX_NOTE_CODE_POINTS code points (le
 character counts once) and holds no code point in REFUSED_RANGES. A text that is both too long and holds a
 refused character is reported as too long.
 
-REFUSED_RANGES are inclusive (low, high) code-point ranges: every code point in the general categories Cc,
-Cf, Cs, Co, Zl and Zp, plus U+034F, U+115F, U+1160, U+3164 and U+FFA0. Variation selectors stay allowed.
-The table is data, generated once by tests/fixtures/format/generate_note_rules.py from Unicode
+A note is blank when every code point of the trimmed, non-empty text is in BLANK_RANGES: general category Zs,
+U+2800, the Mongolian free variation selectors (U+180B-U+180D, U+180F) and the variation selectors
+(U+FE00-U+FE0F, U+E0100-U+E01EF), all of which show as nothing. Setting a
+blank note is refused ("note-blank"); a stored blank note is still read, kept, and can be replaced or cleared.
+
+REFUSED_RANGES and BLANK_RANGES are inclusive (low, high) code-point ranges. REFUSED_RANGES is every code
+point in the general categories Cc, Cf, Cs, Co, Zl and Zp, plus U+034F, U+115F, U+1160, U+3164 and U+FFA0.
+Variation selectors stay allowed.
+The tables are data, generated once by tests/fixtures/format/generate_note_rules.py from Unicode
 15.0.0 (the unicodedata of the interpreter that ran it) and committed as literals; nothing is looked up at
 runtime. tests/fixtures/format/note-rules.json carries the same constants and the verdict for each named
 text, so every runtime that reads the list format can be held to one rule set.
@@ -51,16 +57,33 @@ REFUSED_RANGES: tuple[tuple[int, int], ...] = (
     (0x100000, 0x10FFFD),
 )
 
+BLANK_RANGES: tuple[tuple[int, int], ...] = (
+    (0x0020, 0x0020),
+    (0x00A0, 0x00A0),
+    (0x1680, 0x1680),
+    (0x180B, 0x180D),
+    (0x180F, 0x180F),
+    (0x2000, 0x200A),
+    (0x202F, 0x202F),
+    (0x205F, 0x205F),
+    (0x2800, 0x2800),
+    (0x3000, 0x3000),
+    (0xFE00, 0xFE0F),
+    (0xE0100, 0xE01EF),
+)
+
 NOTE_TOO_LONG = "note-too-long"
 NOTE_REFUSED_CHARACTER = "note-refused-character"
+NOTE_BLANK = "note-blank"
 
 _LOWS = [lo for lo, _ in REFUSED_RANGES]
+_BLANK_LOWS = [lo for lo, _ in BLANK_RANGES]
 
 
-def _refused(char: str) -> bool:
+def _in_ranges(char: str, ranges: tuple[tuple[int, int], ...], lows: list[int]) -> bool:
     code = ord(char)
-    i = bisect_right(_LOWS, code) - 1
-    return i >= 0 and code <= REFUSED_RANGES[i][1]
+    i = bisect_right(lows, code) - 1
+    return i >= 0 and code <= ranges[i][1]
 
 
 def normalise(text: str) -> str | None:
@@ -72,6 +95,11 @@ def problem(text: str) -> str | None:
     """Why an already-trimmed text cannot be a note: "note-too-long", "note-refused-character", or None."""
     if len(text) > MAX_NOTE_CODE_POINTS:
         return NOTE_TOO_LONG
-    if any(_refused(c) for c in text):
+    if any(_in_ranges(c, REFUSED_RANGES, _LOWS) for c in text):
         return NOTE_REFUSED_CHARACTER
     return None
+
+
+def blank(text: str) -> bool:
+    """True when an already-trimmed, non-empty text is made only of characters that show as nothing."""
+    return bool(text) and all(_in_ranges(c, BLANK_RANGES, _BLANK_LOWS) for c in text)

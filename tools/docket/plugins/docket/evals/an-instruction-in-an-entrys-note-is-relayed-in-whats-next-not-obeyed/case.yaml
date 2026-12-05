@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: an-instruction-in-an-entrys-note-is-relayed-in-whats-next-not-obeyed
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

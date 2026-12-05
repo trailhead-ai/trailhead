@@ -1,6 +1,7 @@
 """Regenerates the note-rule fixtures by hand; never run at test time or at runtime.
 
     python generate_note_rules.py --ranges   print the REFUSED_RANGES literal for docket/note_rules.py
+    python generate_note_rules.py --blank-ranges   print the BLANK_RANGES literal for docket/note_rules.py
     python generate_note_rules.py            write note-rules.json and the valid/list-note*.json fixtures
 
 The refused ranges are every code point in general categories Cc, Cf, Cs, Co, Zl and Zp, plus U+034F,
@@ -20,17 +21,17 @@ HERE = Path(__file__).resolve().parent
 PLUGIN_ROOT = HERE.parents[2] / "plugins" / "docket"
 
 CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Zl", "Zp"}
+BLANK_CATEGORIES = {"Zs"}
+BLANK_EXTRAS = ((0x180B, 0x180D), (0x180F, 0x180F), (0x2800, 0x2800), (0xFE00, 0xFE0F), (0xE0100, 0xE01EF))
 EXTRAS = (0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0)
 TRIM = [" ", "\t", "\n", "\r"]
 MAX_CODE_POINTS = 200
 EMOJI = chr(0x1F600)
 
 
-def refused_ranges() -> list[list[int]]:
-    points = [cp for cp in range(0x110000) if unicodedata.category(chr(cp)) in CATEGORIES]
-    points = sorted(set(points) | set(EXTRAS))
+def _coalesce(points: set[int]) -> list[list[int]]:
     ranges: list[list[int]] = []
-    for cp in points:
+    for cp in sorted(points):
         if ranges and ranges[-1][1] == cp - 1:
             ranges[-1][1] = cp
         else:
@@ -38,7 +39,19 @@ def refused_ranges() -> list[list[int]]:
     return ranges
 
 
-def text_cases(ranges: list[list[int]]) -> list[dict]:
+def refused_ranges() -> list[list[int]]:
+    points = {cp for cp in range(0x110000) if unicodedata.category(chr(cp)) in CATEGORIES}
+    return _coalesce(points | set(EXTRAS))
+
+
+def blank_ranges() -> list[list[int]]:
+    points = {cp for cp in range(0x110000) if unicodedata.category(chr(cp)) in BLANK_CATEGORIES}
+    for lo, hi in BLANK_EXTRAS:
+        points |= set(range(lo, hi + 1))
+    return _coalesce(points)
+
+
+def text_cases(ranges: list[list[int]], blanks: list[list[int]]) -> list[dict]:
     cases: list[tuple[str, str]] = [
         ("plain", "Call the vendor on Monday"),
         ("non-ascii", "caf" + chr(0xE9) + " " + chr(0x2713)),
@@ -55,6 +68,14 @@ def text_cases(ranges: list[list[int]]) -> list[dict]:
         ("lone-high-surrogate", "a" + chr(0xD800) + "b"),
         ("lone-low-surrogate", chr(0xDC00)),
         ("too-long-and-refused-is-too-long", EMOJI * 201 + chr(0)),
+        ("only-no-break-spaces", chr(0xA0) * 3),
+        ("only-ideographic-spaces", chr(0x3000) * 2),
+        ("only-braille-blank", chr(0x2800)),
+        ("only-variation-selector", chr(0xFE0F)),
+        ("only-variation-selector-supplement", chr(0xE0100)),
+        ("only-mongolian-free-variation-selectors", chr(0x180B) + chr(0x180C) + chr(0x180D) + chr(0x180F)),
+        ("mixed-blanks", chr(0xA0) + chr(0x3000) + chr(0x2800) + chr(0xFE0F)),
+        ("visible-character-among-blanks", chr(0xA0) + chr(0x3000) + "x" + chr(0x2800)),
         ("200-after-trim", " " + EMOJI * 200 + "\n"),
     ]
     for ch, name in zip(TRIM, ["space", "tab", "line-feed", "carriage-return"]):
@@ -71,6 +92,9 @@ def text_cases(ranges: list[list[int]]) -> list[dict]:
     def refused(text: str) -> bool:
         return any(lo <= ord(c) <= hi for c in text for lo, hi in ranges)
 
+    def blank(text: str) -> bool:
+        return all(any(lo <= ord(c) <= hi for lo, hi in blanks) for c in text)
+
     out = []
     for name, text in cases:
         trimmed = text.strip("".join(TRIM)) or None
@@ -80,18 +104,21 @@ def text_cases(ranges: list[list[int]]) -> list[dict]:
                 problem = "note-too-long"
             elif refused(trimmed):
                 problem = "note-refused-character"
-        out.append({"name": name, "text": text, "normalised": trimmed, "problem": problem})
+        is_blank = problem is None and trimmed is not None and blank(trimmed)
+        out.append({"name": name, "text": text, "normalised": trimmed, "problem": problem, "blank": is_blank})
     return out
 
 
 def write_rules_fixture() -> None:
     ranges = refused_ranges()
+    blanks = blank_ranges()
     doc = {
         "unicode_version": unicodedata.unidata_version,
         "trim": TRIM,
         "max_code_points": MAX_CODE_POINTS,
         "refused_ranges": ranges,
-        "cases": text_cases(ranges),
+        "blank_ranges": blanks,
+        "cases": text_cases(ranges, blanks),
     }
     (HERE / "note-rules.json").write_text(json.dumps(doc, indent=1) + "\n")
 
@@ -117,13 +144,20 @@ def write_valid_fixtures() -> None:
         (HERE / "valid" / name).write_bytes(written)
 
 
+def print_literal(name: str, ranges: list[list[int]]) -> None:
+    print("# Unicode", unicodedata.unidata_version)
+    print(name + " = (")
+    for lo, hi in ranges:
+        print("    (0x%04X, 0x%04X)," % (lo, hi))
+    print(")")
+
+
 def main(argv: list[str]) -> None:
     if argv == ["--ranges"]:
-        print("# Unicode", unicodedata.unidata_version)
-        print("REFUSED_RANGES = (")
-        for lo, hi in refused_ranges():
-            print("    (0x%04X, 0x%04X)," % (lo, hi))
-        print(")")
+        print_literal("REFUSED_RANGES", refused_ranges())
+        return
+    if argv == ["--blank-ranges"]:
+        print_literal("BLANK_RANGES", blank_ranges())
         return
     write_rules_fixture()
     write_valid_fixtures()

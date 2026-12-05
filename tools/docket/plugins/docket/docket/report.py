@@ -21,7 +21,7 @@ Document:
              "depends_on": [{"ref", "finished", "missing", "status_unknown"}...],
              "waiting_on": ["<vault>/<kind>/<slug>"...],
              "out_of_order": true | false,
-             "data": {"title", "status"[, "running_on": [host...] | null]}}
+             "data": {"title", "status"[, "note"][, "running_on": [host...] | null]}}
 
 `depends_on` is the entry's stored dependencies that are still in the list (one naming an entry not in the
 list is left out), in stored order, each with the flags of that entry's own lookup. `waiting_on` is the refs
@@ -37,6 +37,10 @@ live_count 0; the other vaults still report. `missing` is true only when `lore r
 "record not found"; a record whose lookup failed, timed out, printed something unreadable or fell past
 the lookup cap or the total time budget is `status_unknown` and stays live. `running_on` is camp's host
 list for the attached workspace, or null when the state is unknown (see `docket.camp`).
+
+`data.note` is the entry's stored note, cleaned like the title, and is present only when a note is stored: a
+stored note that cleans to nothing (the store's reader still accepts one made only of blank-looking characters)
+is the empty string, never null and never absent.
 
 Everything derived from a record or from camp is cleaned (`docket.clean`) and appears only under
 `data`. Each entry is looked up once and its document shared by every view that lists it.
@@ -97,6 +101,8 @@ def _dependency_docs(vault: str, entries: list[Entry], found: list[Lookup]) -> l
 def _entry_doc(vault: str, entry: Entry, found: Lookup, state: camp.CampState) -> dict:
     status = found.status
     data: dict[str, Any] = {"title": found.title, "status": status}
+    if entry.note is not None:
+        data["note"] = clean(entry.note)
     workspace = None
     if entry.workspace is not None:
         workspace = {"group": entry.workspace.group, "slug": entry.workspace.slug}

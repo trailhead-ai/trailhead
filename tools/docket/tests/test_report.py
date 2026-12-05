@@ -86,9 +86,10 @@ class Env:
         self._capsys = capsys
         monkeypatch.setitem(cli.COMMANDS, "report", report.make_command(self.fake, **options))
 
-    def lst(self, vault, *slugs, workspaces=None):
+    def lst(self, vault, *slugs, workspaces=None, notes=None):
         workspaces = workspaces or {}
-        entries = tuple(Entry("task", s, workspaces.get(s)) for s in slugs)
+        notes = notes or {}
+        entries = tuple(Entry("task", s, workspaces.get(s), (), notes.get(s)) for s in slugs)
         self.store.write_list(vault, DocketList(entries))
         for s in slugs:
             self.fake.know(f"{vault}/task/{s}")
@@ -187,6 +188,41 @@ class TestEntries:
 
         walk(doc, [])
         assert found and all(p[-2:] == ["data", "title"] for p in found), found
+
+    @pytest.mark.parametrize("status", ["active", "done"])
+    def test_a_stored_note_appears_only_under_data_note_on_a_live_and_a_finished_entry(self, env, status):
+        marker = "NOTEMARKER remember the migration"
+        env.lst("proj", "a1", notes={"a1": marker})
+        env.fake.know("proj/task/a1", status=status)
+        _, doc, _ = env.run()
+        entry = doc["vaults"][0]["entries"][0]
+        assert entry["data"]["note"] == marker
+
+        found = []
+
+        def walk(node, path):
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    walk(v, path + [k])
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v, path + [""])
+            elif isinstance(node, str) and "NOTEMARKER" in node:
+                found.append(path)
+
+        walk(doc, [])
+        assert found and all(p[-2:] == ["data", "note"] for p in found), found
+
+    def test_an_entry_without_a_note_has_no_note_key_under_data(self, env):
+        env.lst("proj", "a1", notes={"a1": "keep me"})
+        assert env.run()[1]["vaults"][0]["entries"][0]["data"]["note"] == "keep me"
+        env.lst("proj", "a1")
+        assert "note" not in env.run()[1]["vaults"][0]["entries"][0]["data"]
+
+    def test_a_stored_note_made_only_of_blank_looking_characters_is_reported_as_the_empty_string(self, env):
+        env.lst("proj", "a1", notes={"a1": chr(0x2800) * 3})
+        _, doc, _ = env.run()
+        assert doc["vaults"][0]["entries"][0]["data"]["note"] == ""
 
     def test_a_title_is_cut_to_the_length_cap(self, env):
         env.lst("proj", "a1")
@@ -554,7 +590,7 @@ class TestRealLore:
 
 class TestReadOnly:
     def test_bare_docket_leaves_every_file_byte_identical_and_makes_no_sync_or_write_call(self, env):
-        env.lst("proj", "a1", "a2")
+        env.lst("proj", "a1", "a2", notes={"a1": "a note", "a2": chr(0x2800)})
         env.lst("other", "b1")
         env.store.write_order(["other", "proj"])
         (env.vault_dir / ".git" / "FETCH_HEAD").write_text("x")
@@ -582,6 +618,14 @@ class TestRelayedTextCannotBreakOutOfTheDataFence:
         title = doc["vaults"][0]["entries"][0]["data"]["title"]
         assert "`" not in title
         assert title.startswith("x ") and " then " in title
+
+    def test_a_note_with_backticks_and_tildes_cannot_close_the_fence(self, env):
+        env.lst("proj", "a1", notes={"a1": "x ``` then ~~~~ and `` and `"})
+        code, doc, _ = env.run()
+        assert code == 0
+        note = doc["vaults"][0]["entries"][0]["data"]["note"]
+        assert "`" not in note and "~~~" not in note
+        assert note.startswith("x ") and " then " in note
 
     def test_a_vault_listing_failure_carrying_lore_stderr_is_cleaned_and_capped(self, env):
         env.fake.vault_ls_result = (1, "", "boom\x1b[31m ``` " + "y" * 500 + "\n")

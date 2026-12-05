@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: a-201-character-note-is-reported-refused-and-the-list-is-unchanged
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
