@@ -17,9 +17,9 @@ clean       no tracked or untracked change outside the allow list; an allow
 The evidence file is one JSON object with the keys claim, ok, repo, branch,
 head, base, checked_at, detail. It is written to a temp file beside --out,
 chmod 0600, then renamed into place. --out must resolve (symlinks followed)
-to a path inside --run-dir, the run root, a directory holding a run.json whose
-runid has the run-id shape; an attempt's evidence goes to
-<attempt>/evidence/<claim>.json.
+to `steps/<step>/<branch>/attempt-<n>/evidence/<claim>.json` inside --run-dir, the run
+root, a directory holding a run.json whose runid has the run-id shape; any other
+path, or a file name other than the claim's, is refused.
 
 Exit 0 the claim holds; 1 it does not; 2 fail-closed (nothing written), with
 a "reason-code: <code>" line on stderr: out-outside-run-dir, bad-run-dir,
@@ -50,6 +50,8 @@ CLAIMS = ("committed", "pushed", "clean")
 #: The keys of every evidence file `_run` writes; run_dir.py accepts a file only with exactly these.
 EVIDENCE_KEYS = frozenset({"claim", "ok", "repo", "branch", "head", "base", "checked_at", "detail"})
 
+EVIDENCE_DIR = "evidence"
+_EVIDENCE_OUT = r"steps/[^/]+/[^/]+/attempt-[0-9]+/" + EVIDENCE_DIR + r"/{claim}\.json"
 _SAFE_REF = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]*")
 _SAFE_SHA = re.compile(r"[0-9a-f]{7,64}")
 _GIT_ENV_STRIP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
@@ -95,7 +97,7 @@ def _safe_path(value: str) -> str:
     return value
 
 
-def _contained_out(run_dir: str, out: str) -> tuple[Path, Path]:
+def _contained_out(run_dir: str, out: str, claim: str) -> tuple[Path, Path]:
     root = Path(run_dir).resolve()
     if not root.is_dir():
         raise Refusal(f"--run-dir {run_dir[:60]!r} is not a directory", "bad-run-dir")
@@ -109,6 +111,11 @@ def _contained_out(run_dir: str, out: str) -> tuple[Path, Path]:
     target = Path(out).resolve()
     if target == root or root not in target.parents:
         raise Refusal(f"--out {out[:60]!r} is not inside --run-dir", "out-outside-run-dir")
+    if not re.fullmatch(_EVIDENCE_OUT.format(claim=claim), target.relative_to(root).as_posix()):
+        raise Refusal(
+            f"--out {out[:60]!r} is not steps/<step>/<branch>/attempt-<n>/{EVIDENCE_DIR}/{claim}.json under --run-dir",
+            "out-outside-run-dir",
+        )
     return root, target
 
 
@@ -225,7 +232,7 @@ def _run(argv, git, sleep) -> int:
         a = _parser().parse_args(argv)
     except (argparse.ArgumentError, SystemExit):
         raise Refusal("bad arguments", "usage")
-    _, target = _contained_out(a.run_dir, a.out)
+    _, target = _contained_out(a.run_dir, a.out, a.claim)
     branch = _safe_ref(a.branch, "--branch")
     remote = _safe_ref(a.remote, "--remote")
     shas = [_safe_sha(s, "--sha") for s in a.sha]

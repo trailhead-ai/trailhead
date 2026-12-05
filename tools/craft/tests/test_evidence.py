@@ -79,18 +79,27 @@ def remote(tmp_path, repo) -> Path:
     return bare
 
 
-def run(claim, repo, run_dir, *extra, out="ev.json", branch="work"):
+def evidence_out(claim):
+    return f"steps/0001-build/a/attempt-1/evidence/{claim}.json"
+
+
+def run(claim, repo, run_dir, *extra, out=None, branch="work"):
     cmd = [
         sys.executable, str(SCRIPT), claim,
         "--repo", str(repo), f"--branch={branch}",
-        "--run-dir", str(run_dir), "--out", str(run_dir / out),
+        "--run-dir", str(run_dir), "--out", str(run_dir / (out or evidence_out(claim))),
         *extra,
     ]
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
-def read(run_dir, out="ev.json") -> dict:
-    return json.loads((run_dir / out).read_text())
+def written(run_dir) -> list[Path]:
+    return sorted(run_dir.glob("steps/*/*/attempt-*/evidence/*.json"))
+
+
+def read(run_dir) -> dict:
+    (path,) = written(run_dir)
+    return json.loads(path.read_text())
 
 
 # committed
@@ -159,17 +168,18 @@ def test_committed_unknown_sha_is_bad_ref(repo, run_dir):
     r = run("committed", repo, run_dir, "--base", base, "--sha", "f" * 40)
     assert r.returncode == 2
     assert "reason-code: bad-ref" in r.stderr
-    assert not (run_dir / "ev.json").exists()
+    assert not written(run_dir)
 
 
 def test_a_missing_git_is_fail_closed_with_a_reason_code(repo, run_dir, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
     rc = evidence.main(
-        ["clean", "--repo", str(repo), "--branch", "work", "--run-dir", str(run_dir), "--out", str(run_dir / "ev.json")]
+        ["clean", "--repo", str(repo), "--branch", "work", "--run-dir", str(run_dir),
+         "--out", str(run_dir / evidence_out("clean"))]
     )
     assert rc == 2
     assert "reason-code: not-a-repo" in capsys.readouterr().err
-    assert not (run_dir / "ev.json").exists()
+    assert not written(run_dir)
 
 
 def test_not_a_repo_is_fail_closed(tmp_path, run_dir):
@@ -220,7 +230,7 @@ def test_pushed_unreachable_remote_is_remote_unreadable(repo, run_dir, tmp_path)
     r = run("pushed", repo, run_dir, "--attempts", "2", "--retry-delay", "0")
     assert r.returncode == 2
     assert "reason-code: remote-unreadable" in r.stderr
-    assert not (run_dir / "ev.json").exists()
+    assert not written(run_dir)
 
 
 def _flaky(real, fail_first: int):
@@ -239,7 +249,7 @@ def _flaky(real, fail_first: int):
 def _main(repo, run_dir, git_fn, attempts):
     return evidence.main(
         ["pushed", "--repo", str(repo), "--branch", "work",
-         "--run-dir", str(run_dir), "--out", str(run_dir / "ev.json"),
+         "--run-dir", str(run_dir), "--out", str(run_dir / evidence_out("pushed")),
          "--attempts", str(attempts), "--retry-delay", "0"],
         git=git_fn,
         sleep=lambda s: None,
@@ -325,7 +335,7 @@ def test_a_run_dir_that_is_not_a_run_root_is_refused_and_nothing_is_written(repo
     r = run("clean", repo, plain)
     assert r.returncode == 2
     assert "reason-code: bad-run-dir" in r.stderr
-    assert not (plain / "ev.json").exists()
+    assert not written(plain)
 
 
 def test_the_evidence_folder_is_created_0700(repo, run_dir):
@@ -341,7 +351,8 @@ def test_the_evidence_folder_is_created_0700(repo, run_dir):
 
 def test_evidence_file_is_mode_0600(repo, run_dir):
     run("clean", repo, run_dir)
-    assert stat.S_IMODE(os.stat(run_dir / "ev.json").st_mode) == 0o600
+    (path,) = written(run_dir)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 @pytest.mark.parametrize("previous", [None, '{"old": true}\n'])
@@ -389,9 +400,42 @@ def test_out_through_a_symlink_out_of_run_dir_is_refused(repo, run_dir, tmp_path
     assert not (target / "ev.json").exists()
 
 
+@pytest.mark.parametrize(
+    "out",
+    [
+        "ev.json",
+        "run.json",
+        "steps/0001-build/a/attempt-1/report.json",
+        "steps/0001-build/a/attempt-1/evidence/pushed.json",
+        "steps/0001-build/a/attempt-1/evidence/nested/clean.json",
+        "steps/0001-build/a/evidence/clean.json",
+        "steps/0001-build/attempt-1/evidence/clean.json",
+        "steps/0001-build/a/b/attempt-1/evidence/clean.json",
+        "steps/0001-build/a/attempt-/evidence/clean.json",
+        "steps/0001-build/a/attempt-x/evidence/clean.json",
+        "steps/0001-build/a/attempt-1/evidence/clean.json.bak",
+    ],
+)
+def test_out_must_be_the_claims_file_in_an_attempts_evidence_folder(repo, run_dir, out):
+    before = (run_dir / "run.json").read_text()
+    r = run("clean", repo, run_dir, out=out)
+    assert r.returncode == 2
+    assert "reason-code: out-outside-run-dir" in r.stderr
+    assert not written(run_dir) and not (run_dir / "ev.json").exists()
+    assert (run_dir / "run.json").read_text() == before
+
+
+@pytest.mark.parametrize("claim", ["clean", "committed"])
+def test_each_claim_is_written_to_its_own_file_in_the_attempts_evidence_folder(repo, run_dir, claim):
+    extra = ["--base", git(repo, "rev-parse", "HEAD"), "--sha", git(repo, "rev-parse", "HEAD")] if claim == "committed" else []
+    r = run(claim, repo, run_dir, *extra)
+    assert r.returncode in (0, 1), r.stderr
+    assert [p.name for p in written(run_dir)] == [f"{claim}.json"]
+
+
 @pytest.mark.parametrize("branch", ["a/../b", "-bad", "--upload-pack=x", "bad branch", ""])
 def test_unsafe_branch_value_is_refused(repo, run_dir, branch):
     r = run("clean", repo, run_dir, branch=branch)
     assert r.returncode == 2
     assert "reason-code: unsafe-value" in r.stderr
-    assert not (run_dir / "ev.json").exists()
+    assert not written(run_dir)
