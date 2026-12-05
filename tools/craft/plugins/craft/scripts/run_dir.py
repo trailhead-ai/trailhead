@@ -189,7 +189,7 @@ NEXT_STEP = {
     "evidence-contradicts-report": "make the claim true (commit, push or clean up), rerun evidence.py for it, and retry",
 }
 VERDICT_NEXT = {
-    "report-missing": "put the report, then check again; retry the branch if the attempt was lost",
+    "report-missing": "retry the branch to open a new attempt, then put the report into it",
 }
 
 
