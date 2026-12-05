@@ -216,7 +216,8 @@ def _route(target: str, history: list[dict], stepfile: dict, records) -> dict:
         return _park("step-visit-cap", target)
     kind = step["kind"]
     if kind == "worker":
-        action = _worker_action(step, phase="begin", seq=None, attempt=1, model=DEFAULT_MODEL, retry=False)
+        model = retry_model(history, target)
+        action = _worker_action(step, phase="begin", seq=None, attempt=1, model=model, retry=False)
         item = _item_for(target, history, stepfile)
         if item is not None:
             action["item"] = item
@@ -251,9 +252,25 @@ def _worker_action(step: dict, *, phase: str, seq, attempt: int, model: str, ret
     }
 
 
-def retry_model(here: list[dict]) -> str:
-    """The stronger model once an attempt at this step ran on Sonnet and failed, else the default."""
-    ran = [e for e in here if _kind(e) == "worker-started" and e["data"].get("model") == DEFAULT_MODEL]
+def retry_model(history: list[dict], step: str) -> str:
+    """The stronger model once an attempt at `step`, in any visit of it in this run, ran on Sonnet and failed,
+    else the default."""
+    failed = {
+        (e["seq"], e["attempt"])
+        for e in history
+        if _kind(e) == "attempt-verdict"
+        and e["branch"] == WORKER_BRANCH
+        and e["step"] == step
+        and e["data"]["verdict"] != "valid"
+    }
+    ran = any(
+        _kind(e) == "worker-started"
+        and e["branch"] == WORKER_BRANCH
+        and e["step"] == step
+        and e["data"].get("model") == DEFAULT_MODEL
+        and (e["seq"], e["attempt"]) in failed
+        for e in history
+    )
     return STRONGER_MODEL if ran else DEFAULT_MODEL
 
 
@@ -292,13 +309,15 @@ def _after_worker(step, seq, here, history, stepfile, records) -> dict:
     dispatched = _of_branch(here, "worker-started", WORKER_BRANCH)
     outcomes = _of_branch(here, "report-outcome", WORKER_BRANCH)
     if not started:
-        return _worker_action(step, phase="begin", seq=seq, attempt=1, model=DEFAULT_MODEL, retry=False)
+        return _worker_action(
+            step, phase="begin", seq=seq, attempt=1, model=retry_model(history, step["name"]), retry=False
+        )
     last = max(started)
     if last not in verdicts:
         phase = "resume" if last in dispatched else "dispatch"
         model = dispatched[last]["data"].get("model") if last in dispatched else None
         if model is None:
-            model = retry_model([e for e in here if e["attempt"] < last]) if last > 1 else DEFAULT_MODEL
+            model = retry_model(history, step["name"]) if last > 1 else DEFAULT_MODEL
         return _worker_action(step, phase=phase, seq=seq, attempt=last, model=model, retry=last > 1)
     verdict = verdicts[last]["data"]["verdict"]
     if verdict == "valid":
@@ -310,7 +329,8 @@ def _after_worker(step, seq, here, history, stepfile, records) -> dict:
     failures = sum(1 for v in verdicts.values() if v["data"]["verdict"] != "valid")
     if failures >= FAILURES_BEFORE_PARK:
         return _park("second-failure", step["name"], reason_code=verdicts[last]["data"]["reason"])
-    return _worker_action(step, phase="retry", seq=seq, attempt=last + 1, model=retry_model(here), retry=True)
+    model = retry_model(history, step["name"])
+    return _worker_action(step, phase="retry", seq=seq, attempt=last + 1, model=model, retry=True)
 
 
 def _item_count(history: list[dict], loop: str) -> int:
@@ -1008,7 +1028,7 @@ class Engine:
             return self.say(out)
         failures = state.branches[branch].count("failed") + state.branches[branch].count("interrupted")
         if failures < FAILURES_BEFORE_PARK:
-            model = retry_model([e for e in state.events if e["seq"] == state.seq])
+            model = retry_model(state.events, state.step)
             self.rd("retry", "--branch", branch)
             out["retry"] = {"attempt": b.last + 1, "model": model}
             out["message"] = (

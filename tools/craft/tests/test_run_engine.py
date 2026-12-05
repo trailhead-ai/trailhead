@@ -324,6 +324,42 @@ def test_a_retry_after_a_failed_sonnet_attempt_asks_for_the_stronger_model():
         assert plain["model"] == "sonnet"
 
 
+def redirected_after(first_attempts):
+    """propose runs (attempts as `first_attempts` lists them), the operator redirects at confirm, and the
+    run goes back to propose."""
+    hist = Hist().opened().entered("propose", 1, "worker")
+    for n, (model, verdict) in enumerate(first_attempts, 1):
+        if n > 1:
+            hist.retried("propose", 1, n)
+        hist.started("propose", 1, n, model=model).verdict(
+            "propose", 1, n, verdict, "report-present" if verdict == "valid" else "report-missing"
+        )
+    hist.outcome("propose", 1, len(first_attempts), "DONE").entered("confirm", 2, "ask")
+    hist.add("ask", {"messagepath": "steps/0002-confirm/ask.md", "messagesha": "0123456789abcdef"},
+             step="confirm", seq=2, branch="ask")
+    return hist.add(
+        "operator-answer",
+        {"akind": "redirect", "outcome": "redirect", "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
+        step="confirm", seq=2, branch="ask",
+    )
+
+
+def test_a_step_reached_again_after_a_redirect_starts_on_the_stronger_model_when_sonnet_failed_there_before():
+    hist = redirected_after([("sonnet", "failed"), ("opus", "valid")])
+
+    again = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    assert (again["step"], again["phase"], again["attempt"], again["model"]) == ("propose", "begin", 1, "opus")
+
+
+def test_a_step_reached_again_after_a_redirect_stays_on_sonnet_when_sonnet_did_not_fail_there():
+    hist = redirected_after([("sonnet", "valid")])
+
+    again = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    assert (again["step"], again["phase"], again["model"]) == ("propose", "begin", "sonnet")
+
+
 def test_a_second_failure_parks_with_its_reason_code_and_names_the_step():
     action = run_engine.next_action(
         shape_failed_twice("propose", "confirm", "DONE", "BLOCKED").evs, load(PROPOSE_CONFIRM_BUILD)
