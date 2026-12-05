@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Slice create: applies a confirmed slice proposal to the vault, and makes a no-proposal end's writes.
 
-    slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--vault V]
-    slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--vault V]
+    slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--answer-file A] [--vault V]
+    slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--answer-file A] [--vault V]
     slice_create.py finish --spec S --result complete|waiting|stopped [--reason-file F] [--vault V]
 
 `S` is a bare spec name or `spec/<name>` (shape-checked; give a value starting with `-` as `--spec=<value>`).
@@ -67,6 +67,9 @@ The proposal file is one JSON object with exactly these keys (an unknown or a mi
     fold_reason          null when folds is empty, else one line naming the overlapping path (at most 300)
     entry_moves          [{transition, parent, entries, reason, operator_answer}]: transition `drop`, `restore` or
                          `keep`; parent `task/<name>`; entries a list of `F<n>`; operator_answer null or a string
+                         that equals (whitespace aside) the operator's answer the run stored, read from the file
+                         `--answer-file` names. A proposal never supplies an answer of its own: one the store does
+                         not hold, or holds differently, is refused `operator-answer-not-recorded`.
     set_asides           [{criterion, waits_on}] as set_aside.py reads them
     close_stuck          [{parent, entries}]: parent `task/<name>` of an open slice stuck only on its manual check,
                          entries [{criterion, check, how, changed_behaviour}] as pending_check.py reads them
@@ -130,6 +133,7 @@ _REMEDIES = {
     "set-aside-also-covered": "a criterion cannot be both set aside and covered; propose again",
     "close-not-stuck": "that slice is no longer stuck on its manual check alone; propose again",
     "adopted-parent-differs": "the slice this run already created differs from this proposal; settle that slice first",
+    "operator-answer-not-recorded": "an operator_answer must be the operator's own recorded answer; ask them again",
     "fold-not-open": "fold only entries that are open and not awaiting the operator; propose again",
     "not-complete": "the spec cannot be certified complete; run prepare again",
     "reason-required": "give the reason the loop stopped in --reason-file",
@@ -209,7 +213,27 @@ class Proposal:
     digest: str
 
 
-def load_proposal(path: str) -> Proposal:
+MAX_ANSWER_BYTES = 64 * 1024
+
+
+def read_recorded_answer(path: str | None) -> str | None:
+    """The operator's stored answer as text, or None when there is none or it cannot be read."""
+    if path is None:
+        return None
+    try:
+        raw = Path(path).read_bytes()
+        if len(raw) > MAX_ANSWER_BYTES:
+            return None
+        return raw.decode("utf-8").strip() or None
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _same_words(a: str, b: str) -> bool:
+    return " ".join(a.split()) == " ".join(b.split())
+
+
+def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
     try:
         raw_bytes = Path(path).read_bytes()
         if len(raw_bytes) > MAX_PROPOSAL_BYTES:
@@ -264,6 +288,13 @@ def load_proposal(path: str) -> Proposal:
             raise _bad("an entry move needs a transition of drop, restore or keep and a reason")
         if item["operator_answer"] is not None and not isinstance(item["operator_answer"], str):
             raise _bad("operator_answer must be null or a string")
+        if item["operator_answer"] is not None and (
+            recorded_answer is None or not _same_words(item["operator_answer"], recorded_answer)
+        ):
+            raise Refusal(
+                "an entry move carries an operator_answer the run's stored answer does not hold",
+                "operator-answer-not-recorded", 1,
+            )
         doc = {
             "transition": item["transition"], "parent": f"task/{_task(item['parent'], 'parent')}",
             "spec": f"spec/{spec}",
@@ -273,7 +304,7 @@ def load_proposal(path: str) -> Proposal:
         if doc["entries"] is None:
             raise _bad("an entry move names at least one entry")
         if item["operator_answer"] is not None:
-            doc["operator_answer"] = item["operator_answer"]
+            doc["operator_answer"] = recorded_answer
         try:
             found_work.build_moves(json.dumps(doc))
         except found_work.Refusal as r:
@@ -551,6 +582,15 @@ def _move_landed(ctx: Ctx, doc: dict, test: Callable[[followups.Entry], bool] | 
     return lambda: _entries_state(ctx, doc["entries"], test)
 
 
+def _move_detail(doc: dict) -> str:
+    detail = f"{', '.join(doc['entries'])} for {doc['parent']}: {doc['reason']}"
+    answer = doc.get("operator_answer")
+    if answer is None:
+        return detail
+    quoted = " ".join(answer.split())
+    return f"{detail} (held entry, security or operator-owned, moved on the operator's recorded answer: \"{quoted}\")"
+
+
 def build_writes(ctx: Ctx) -> list[Write]:
     p, writes = ctx.p, []
     spec_id = ctx.spec_id
@@ -579,7 +619,7 @@ def build_writes(ctx: Ctx) -> list[Write]:
         }.get(kind)
         writes.append(Write(
             f"{p.digest}:entry-{kind}:{i}", f"entry-{kind}", spec_id,
-            lambda doc=doc: f"{', '.join(doc['entries'])} for {doc['parent']}: {doc['reason']}",
+            lambda doc=doc: _move_detail(doc),
             lambda: [spec_id], lambda doc=doc: _apply_move(ctx, doc),
             landed=_move_landed(ctx, doc, test),
         ))
@@ -743,7 +783,7 @@ def _prepare(args, runner, require_run: bool):
     run_dir = Path(args.dir)
     if not run_dir.is_dir():
         raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
-    proposal = load_proposal(args.proposal)
+    proposal = load_proposal(args.proposal, read_recorded_answer(args.answer_file))
     if proposal.spec != name:
         raise _bad("the proposal is for another spec")
     read = sp.read_spec(runner, name, args.vault)
@@ -863,6 +903,7 @@ def _parse(argv: list[str]):
         p.add_argument("--proposal", required=True)
         p.add_argument("--dir", required=True)
         p.add_argument("--run")
+        p.add_argument("--answer-file")
         p.add_argument("--vault")
     f = sub.add_parser("finish")
     f.add_argument("--spec", required=True)

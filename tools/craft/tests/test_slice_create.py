@@ -695,3 +695,56 @@ def test_finish_stopped_without_a_reason_is_refused(lore, capsys, tmp_path):
     seed_spec(lore, "the-spec", spec_body(ledger=[]))
     rc, fields, _ = finish(lore, capsys, tmp_path, "stopped")
     assert (fields["outcome"], fields["reason-code"], loop_label(lore)) == (["refused"], ["reason-required"], None)
+
+
+# --- the operator's answer comes from the run's store, never from the proposal ----
+
+
+AWAITING = ENTRY + "  - verdict: drop: moot\n"
+THE_ANSWER = "keep it, it is a real problem"
+
+
+def seed_awaiting(lore):
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[], followups=AWAITING))
+    return seed_done_slice(lore, "the-spec", covers="AC4")
+
+
+def keep_proposal(lore, tmp_path, done, answer):
+    return proposal_for(lore, tmp_path, entry_moves=[{
+        "transition": "keep", "parent": done, "entries": ["F1"], "reason": "the operator wants it kept",
+        "operator_answer": answer,
+    }])
+
+
+def stored_answer(tmp_path, text):
+    path = tmp_path / "stored-answer.txt"
+    path.write_text(text, encoding="utf-8")
+    return ["--answer-file", str(path)]
+
+
+@pytest.mark.parametrize("stored", [None, "drop it please"], ids=["nothing-stored", "stored-answer-differs"])
+def test_a_proposal_that_carries_an_operator_answer_the_run_did_not_record_is_refused_and_writes_nothing(
+    stored, lore, capsys, tmp_path
+):
+    done = seed_awaiting(lore)
+    before = revisions(lore, [SPEC, done])
+    extra = stored_answer(tmp_path, stored) if stored else []
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["operator-answer-not-recorded"]), err
+    assert revisions(lore, [SPEC, done]) == before and open_slices(lore) == []
+
+
+def test_an_operator_answer_equal_to_the_stored_one_lifts_the_hold_and_the_plan_quotes_it(lore, capsys, tmp_path):
+    done = seed_awaiting(lore)
+    extra = stored_answer(tmp_path, THE_ANSWER + "\n")
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), err
+    line = next(w for w in fields["write"] if w.startswith("entry-keep"))
+    assert "held entry" in line and "security or operator-owned" in line and f'"{THE_ANSWER}"' in line
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra)
+    assert (rc, fields["outcome"]) == (0, ["created"]), err
+    assert "verdict: kept by operator" in shown(lore, SPEC)["body"]

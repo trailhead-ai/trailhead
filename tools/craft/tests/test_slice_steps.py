@@ -318,6 +318,61 @@ def test_confirming_after_a_redirect_writes_the_latest_proposal_not_the_first(sl
     assert [h["title"] for h in hits] == ["Second slice of the thing"]
 
 
+AWAITING = ENTRY + "  - verdict: drop: moot\n"
+
+
+def awaiting_move(lore, answer):
+    return {"transition": "keep", "parent": seed_done_slice(lore, SPEC, covers="AC2"), "entries": ["F1"],
+            "reason": "the operator wants it kept", "operator_answer": answer}
+
+
+def to_the_decision(world, lore):
+    seed_spec(lore, SPEC, spec_body(ledger=[], followups=AWAITING))
+    world.open()
+    propose = world.next().json
+    decision = {"question": "Keep F1?", "options": ["keep all", "drop all"], "recommendation": "keep all"}
+    worker_returns(world, propose, "needs-decision", decision=decision)
+    assert world.next().json["step"] == "stop-decision"
+
+
+def test_an_operator_answer_the_operator_gave_at_the_decision_reaches_the_entry_move_and_confirming_applies_it(
+    slice_world, lore
+):
+    to_the_decision(slice_world, lore)
+    answer(slice_world, "free", "keep all of them, they are real")
+    again = slice_world.next().json
+    move = awaiting_move(lore, "keep all of them, they are real")
+    worker_returns(
+        slice_world, again, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+    ask = slice_world.next().json
+    assert ask["step"] == "stop" and "keep all of them, they are real" in message_of(slice_world, ask)
+    answer(slice_world, "confirm", "ok")
+
+    assert slice_world.next().json["action"] == "end"
+    assert "verdict: kept by operator" in json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+
+
+def test_a_proposer_that_invents_an_operator_answer_is_refused_at_the_stop_and_nothing_is_written(slice_world, lore):
+    to_the_decision(slice_world, lore)
+    answer(slice_world, "free", "drop all of them")
+    again = slice_world.next().json
+    move = awaiting_move(lore, "keep all of them, they are real")
+    worker_returns(
+        slice_world, again, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+    before = revisions(lore, [f"spec/{SPEC}"])
+
+    ask = slice_world.next().json
+
+    assert "operator-answer-not-recorded" in message_of(slice_world, ask)
+    answer(slice_world, "confirm", "ok")
+    assert slice_world.next().json["step"] == "stop-changed"
+    assert revisions(lore, [f"spec/{SPEC}"]) == before
+
+
 def test_a_needs_decision_report_reaches_the_operator_as_numbered_options(slice_world, lore):
     seed_candidates(lore)
     slice_world.open()

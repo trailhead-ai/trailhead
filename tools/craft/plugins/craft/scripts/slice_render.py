@@ -298,7 +298,8 @@ def _need(doc, keys: tuple[str, ...], what: str):
 
 
 def _plan(run: steps.Run, proposal: Path, runner) -> tuple[str, dict[str, list[str]]]:
-    argv = ["plan", f"--spec={run.spec}", "--proposal", str(proposal), "--dir", str(run.root), "--run", run.runid]
+    argv = ["plan", f"--spec={run.spec}", "--proposal", str(proposal), "--dir", str(run.root), "--run", run.runid,
+            *steps.answer_argv(run)]
     code, out, _ = steps._call(slice_create.main, argv, runner=runner)
     if code != 0 or not out.startswith("outcome: "):
         raise RenderError("slice_create.py plan could not run")

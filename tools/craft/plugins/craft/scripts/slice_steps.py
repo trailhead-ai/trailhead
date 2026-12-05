@@ -125,6 +125,26 @@ def latest_attempt(run: Run, step: str) -> tuple[Path, str] | None:
     return None
 
 
+def recorded_answer_file(run: Run) -> Path | None:
+    """The operator's answer the latest propose step was started on: the answer stored for the ask that came
+    before it (script steps aside), the same one the engine hands the proposer. None when there is none."""
+    entered = sorted((e for e in run.state.events if _kind(e) == "step-entered"), key=lambda e: e["seq"])
+    proposes = [i for i, e in enumerate(entered) if e["step"] == "propose"]
+    if not proposes:
+        return None
+    asked = next((e for e in reversed(entered[: proposes[-1]]) if e["step"] not in STEPS), None)
+    answers = [e for e in run.state.events if _kind(e) == "operator-answer" and asked and e["seq"] == asked["seq"]]
+    if not answers:
+        return None
+    path = (run.root / str(answers[-1]["data"].get("answerpath", ""))).resolve()
+    return path if path.is_file() and (run.root.resolve() / "answers") in path.parents else None
+
+
+def answer_argv(run: Run) -> list[str]:
+    path = recorded_answer_file(run)
+    return ["--answer-file", str(path)] if path else []
+
+
 def read_json(path: Path, code: str):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -212,7 +232,7 @@ def _proposal(run: Run) -> Path:
 
 def _create(run: Run, runner) -> str:
     argv = ["create", f"--spec={run.spec}", "--proposal", str(_proposal(run)), "--dir", str(run.root), "--run",
-            run.runid]
+            run.runid, *answer_argv(run)]
     outcome, fields = _run_script(slice_create.main, argv, CREATE_OUTCOMES, runner, "slice_create.py")
     _store(run, "create", outcome, fields)
     return outcome
