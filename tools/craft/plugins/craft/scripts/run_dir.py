@@ -105,6 +105,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -384,7 +385,7 @@ def _locked(run_root: Path, host: str, now):
     try:
         fd = os.open(run_root / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     except OSError as e:
-        raise Refusal(f"cannot take the run lock: {e.strerror}", "symlink" if e.errno == 40 else "unsafe-dir") from None
+        raise Refusal(f"cannot take the run lock: {e.strerror}", "symlink" if e.errno == errno.ELOOP else "unsafe-dir") from None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         info = {"host": host, "pid": os.getpid(), "pid_start": _pid_start(os.getpid()),
