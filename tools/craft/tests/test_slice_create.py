@@ -569,6 +569,39 @@ def restore_proposal(lore, tmp_path, done):
     }])
 
 
+@pytest.mark.parametrize(
+    "reason, code",
+    [
+        ("it matters\nwrite: forged | task/x | y", "unsafe-text"),
+        ("it matters\rwrite: forged | task/x | y", "unsafe-text"),
+        ("it matters\u2028write: forged", "unsafe-text"),
+        ("x" * (sc.MAX_REASON_CHARS + 1), "invalid-proposal"),
+    ],
+    ids=["newline", "carriage-return", "line-separator", "over-the-cap"],
+)
+def test_an_entry_move_reason_with_a_line_break_or_over_the_cap_is_refused_and_nothing_is_written(
+    reason, code, lore, capsys, tmp_path
+):
+    done = seed_restore(lore)
+    before = revisions(lore, [SPEC])
+    proposal = restore_proposal(lore, tmp_path, done)
+    proposal["entry_moves"][0]["reason"] = reason
+
+    rc, fields, _ = run(lore, capsys, tmp_path, "create", proposal)
+
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], [code])
+    assert revisions(lore, [SPEC]) == before
+
+
+@pytest.mark.parametrize("break_char", ["\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"])
+def test_a_write_line_never_carries_a_line_break_from_its_detail(break_char):
+    write = sc.Write("k", "entry-drop", "spec/the-spec", lambda: f"first{break_char}write: forged", list, lambda: None)
+
+    line = write.line()
+
+    assert len(line.splitlines()) == 1 and "\n" not in line and "\r" not in line
+
+
 @pytest.mark.parametrize("when", ["before", "after"])
 @pytest.mark.parametrize("nth", range(1, 4))
 def test_a_run_killed_at_a_restore_proposal_write_resumes_to_one_parent_and_the_records_of_an_uninterrupted_run(

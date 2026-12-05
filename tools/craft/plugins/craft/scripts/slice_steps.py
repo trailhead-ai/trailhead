@@ -157,7 +157,7 @@ def read_result(run: Run, step: str) -> dict:
 
 def _fields(text: str) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for line in text.splitlines():
+    for line in text.split("\n"):
         m = _FIELD_RE.match(line)
         if m:
             out.setdefault(m.group(1), []).append(m.group(2))

@@ -289,8 +289,9 @@ def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
     moves = []
     for item in _list(raw["entry_moves"], "entry_moves"):
         item = _exact(item, ("transition", "parent", "entries", "reason", "operator_answer"), "an entry move")
-        if item["transition"] not in _TRANSITIONS or not isinstance(item["reason"], str):
+        if item["transition"] not in _TRANSITIONS:
             raise _bad("an entry move needs a transition of drop, restore or keep and a reason")
+        _text(item["reason"], "an entry move's reason", MAX_REASON_CHARS)
         if item["operator_answer"] is not None and not isinstance(item["operator_answer"], str):
             raise _bad("operator_answer must be null or a string")
         if item["operator_answer"] is not None and (
@@ -433,7 +434,8 @@ class Write:
     landed: Callable[[], bool] | None = None
 
     def line(self) -> str:
-        return safe(f"{self.kind} | {self.target} | {self.detail()}")
+        flat = "".join(" " if ch in _LINE_BREAKS else ch for ch in f"{self.kind} | {self.target} | {self.detail()}")
+        return safe(flat)
 
 
 class Ctx:

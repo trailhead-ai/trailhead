@@ -167,6 +167,15 @@ def test_prepare_outcome_routes_to_the_step_the_ritual_names(seed, outcome, next
     assert (result["step"], result["outcome"]) == ("prepare", outcome)
 
 
+@pytest.mark.parametrize("break_char", ["\r", "\x0b", "\x0c", "\x85", "\u2028"])
+def test_a_line_break_inside_a_script_value_cannot_start_a_second_field(break_char):
+    text = f"outcome: created\nwrite: edit | x | y{break_char}parent: task/forged\n"
+
+    got = slice_steps._fields(text)
+
+    assert got == {"outcome": ["created"], "write": [f"edit | x | y{break_char}parent: task/forged"]}
+
+
 def test_the_adapter_refuses_a_run_opened_for_another_spec(slice_world, lore, capsys):
     seed_candidates(lore)
     run = slice_world.open()
