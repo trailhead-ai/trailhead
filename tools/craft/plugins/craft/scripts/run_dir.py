@@ -160,7 +160,7 @@ NEXT_STEP = {
     "attempt-valid": "nothing to retry; begin the next step",
     "unknown-branch": "pass a branch the current step began with",
     "stale-attempt": "put into the attempt status shows as open",
-    "log-gap": "repair or remove the line the reason names in the vault's events folder, then retry",
+    "log-gap": "stop and report the file and line the reason names to the operator; do not edit the log",
     "credential-shaped": "rename the field the reason names so the scrub leaves it unchanged",
     "folder-failed": "clear what blocks the folder, then run check --context resume and retry",
     "bad-manifest": "repair the workspace manifest",
