@@ -130,7 +130,7 @@ ENVELOPE_CHECKS = {
     "specversion": lambda v: v == "1.0",
     "id": lambda v: _is_uuid4(v),
     "source": lambda v: isinstance(v, str) and SOURCE_RE.fullmatch(v) is not None,
-    "time": lambda v: isinstance(v, str) and TIME_RE.fullmatch(v) is not None,
+    "time": lambda v: _time(v),
     "runid": _name,
     "workspace": lambda v: isinstance(v, str) and WORKSPACE_RE.fullmatch(v) is not None,
     "session": _name,
@@ -152,6 +152,16 @@ class EventError(ValueError):
         self.code = code
         self.field = field
         self.reason = f"{code}:{field}"
+
+
+def _time(v) -> bool:
+    if not (isinstance(v, str) and TIME_RE.fullmatch(v)):
+        return False
+    try:
+        parse_time(v)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_uuid4(v) -> bool:

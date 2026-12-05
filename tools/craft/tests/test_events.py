@@ -164,6 +164,7 @@ def test_a_required_data_field_that_is_missing_is_refused_naming_the_field():
         ({"sinceprevms": "12"}, "bad-value:sinceprevms"),
         ({"host": "bad host"}, "bad-value:source"),
         ({"time": "2026-12-04 23:00:00"}, "bad-value:time"),
+        ({"time": "2026-13-45T25:61:61Z"}, "bad-value:time"),
         ({"id": "not-a-uuid"}, "bad-value:id"),
     ],
 )
@@ -232,6 +233,19 @@ def test_reader_reports_a_line_that_parses_but_breaks_the_format(tmp_path):
 
     assert got == []
     assert skips == [("events/h/a.jsonl", 1, "invalid-event"), ("events/h/a.jsonl", 2, "invalid-event")]
+
+
+@pytest.mark.parametrize("stamp", ["2026-13-45T25:61:61Z", "2026-02-30T00:00:00Z"])
+def test_reader_skips_an_event_whose_time_is_shaped_right_but_is_not_a_moment(tmp_path, stamp):
+    bad = {**_build("step-entered", seq=2), "time": stamp}
+    f = tmp_path / "events" / "h" / "a.jsonl"
+    f.parent.mkdir(parents=True)
+    f.write_text("".join(json.dumps(e) + "\n" for e in (_build("run-opened", seq=1), bad, _build("step-entered", seq=3))))
+
+    got, skips = events.read_events(tmp_path)
+
+    assert [e["seq"] for e in got] == [1, 3]
+    assert skips == [("events/h/a.jsonl", 2, "invalid-event")]
 
 
 def test_run_filter_keeps_one_run_across_host_files_ordered_by_seq_attempt_then_time(tmp_path):
