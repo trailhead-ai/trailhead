@@ -21,6 +21,10 @@ artifacts by a path relative to the run directory plus `reportsha`, the first
 `HASH_LEN` hex characters of the artifact's SHA-256. Token usage is reserved
 as `"usage": {"in": n, "out": n}`.
 
+`line-acknowledged` records that the holder has seen a skipped line: `file` is the
+skip's vault-relative path and `line` its 1-based number. The log is never edited; run_dir.py reads
+the acknowledgement and stops refusing for that line.
+
 Reader contract: `read_events(vault_root, run=None)` returns `(events, skips)`.
 `skips` is a list of (file relative to the vault root, 1-based line,
 reason-code) so a caller can fail closed. Reason codes: `unknown-version`,
@@ -47,7 +51,8 @@ under the lock, earlier lines are never rewritten, and no lock or temporary file
 anything. Every refusal raises `EventRefused` carrying a reason code and leaves
 no partial line. Codes: `invalid-event`, `credential-shaped`, `bad-host`,
 `bad-runid`, `host-identity-malformed`, `lore-unavailable`, `lore-failed`,
-`lore-bad-output`, `no-default-vault`, `vault-shared`, `vault-missing`,
+`lore-bad-output`, `no-default-vault`, `vault-shared`, `vault-shared-unknown`
+(lore did not report `shared` as an explicit false), `vault-missing` (no absolute path to a directory),
 `read-failed`, `unwritable`, `write-failed`. The refusal names a field, never
 its value.
 
@@ -132,6 +137,7 @@ DATA_FIELDS = {
         "reportsha": (_hash, False),
     },
     "run-closed": {"outcome": (_enum("completed", "failed", "abandoned"), True)},
+    "line-acknowledged": {"file": (_path, True), "line": (_int, True)},
 }
 
 ENVELOPE_CHECKS = {
@@ -412,8 +418,10 @@ def resolve_vault(runner=None) -> Path:
     runner = runner or lore_runner
     try:
         done = runner(["vault", "ls", "--json"])
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired):
         raise EventRefused("lore-unavailable") from None
+    except UnicodeDecodeError:
+        raise EventRefused("lore-bad-output") from None
     if done.returncode != 0:
         raise EventRefused("lore-failed")
     try:
@@ -423,10 +431,13 @@ def resolve_vault(runner=None) -> Path:
         raise EventRefused("lore-bad-output") from None
     if default is None:
         raise EventRefused("no-default-vault")
-    if default.get("shared"):
+    shared = default.get("shared")
+    if shared is True:
         raise EventRefused("vault-shared")
+    if shared is not False:
+        raise EventRefused("vault-shared-unknown")
     path = default.get("path")
-    if not isinstance(path, str) or not Path(path).is_dir():
+    if not isinstance(path, str) or not os.path.isabs(path) or not Path(path).is_dir():
         raise EventRefused("vault-missing")
     return Path(path)
 

@@ -76,7 +76,13 @@ def remote(tmp_path, repo) -> Path:
     bare = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
     git(repo, "remote", "add", "origin", str(bare))
+    set_upstream(repo, "origin")
     return bare
+
+
+def set_upstream(repo: Path, remote_name: str) -> None:
+    git(repo, "config", "branch.work.remote", remote_name)
+    git(repo, "config", "branch.work.merge", "refs/heads/work")
 
 
 def evidence_out(claim):
@@ -217,6 +223,52 @@ def test_pushed_holds_when_remote_head_equals_local(repo, run_dir, remote):
     assert ev["ok"] is True and ev["head"] == git(repo, "rev-parse", "HEAD")
 
 
+def test_pushed_without_remote_checks_the_branchs_upstream_remote(repo, run_dir, tmp_path):
+    bare = tmp_path / "mirror.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    git(repo, "remote", "add", "mirror", str(bare))
+    set_upstream(repo, "mirror")
+    git(repo, "push", "-q", "mirror", "work")
+    r = run("pushed", repo, run_dir)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "mirror" in read(run_dir)["detail"]
+
+
+@pytest.mark.parametrize("how", ["relative-path-to-a-bare-repo", "configured-remote-that-is-not-the-upstream"])
+def test_pushed_refuses_a_remote_that_is_not_the_branchs_upstream_and_writes_nothing(
+    repo, run_dir, remote, tmp_path, how
+):
+    git(repo, "push", "-q", "origin", "work")
+    if how == "relative-path-to-a-bare-repo":
+        named = "inside.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(repo / named)], check=True)
+        git(repo, "push", "-q", named, "work")
+    else:
+        git(repo, "remote", "add", "mirror", str(remote))
+        named = "mirror"
+    r = run("pushed", repo, run_dir, "--remote", named)
+    assert r.returncode == 2
+    assert "reason-code: remote-not-upstream" in r.stderr
+    assert not written(run_dir)
+
+
+def test_pushed_refuses_a_branch_with_no_configured_upstream_and_writes_nothing(repo, run_dir, remote):
+    git(repo, "push", "-q", "origin", "work")
+    git(repo, "config", "--unset", "branch.work.remote")
+    r = run("pushed", repo, run_dir)
+    assert r.returncode == 2
+    assert "reason-code: remote-not-upstream" in r.stderr
+    assert not written(run_dir)
+
+
+def test_pushed_refuses_an_upstream_remote_that_is_not_configured_and_writes_nothing(repo, run_dir):
+    set_upstream(repo, "ghost")
+    r = run("pushed", repo, run_dir)
+    assert r.returncode == 2
+    assert "reason-code: remote-not-configured" in r.stderr
+    assert not written(run_dir)
+
+
 def test_pushed_fails_for_an_unpushed_local_commit(repo, run_dir, remote):
     git(repo, "push", "-q", "origin", "work")
     commit(repo, "new.txt")
@@ -243,6 +295,7 @@ def test_pushed_missing_remote_branch_names_it(repo, run_dir, remote):
 
 def test_pushed_unreachable_remote_is_remote_unreadable(repo, run_dir, tmp_path):
     git(repo, "remote", "add", "origin", str(tmp_path / "does-not-exist.git"))
+    set_upstream(repo, "origin")
     r = run("pushed", repo, run_dir, "--attempts", "2", "--retry-delay", "0")
     assert r.returncode == 2
     assert "reason-code: remote-unreadable" in r.stderr
@@ -320,6 +373,19 @@ def test_clean_fails_for_a_modified_tracked_file_and_lists_it(repo, run_dir):
     r = run("clean", repo, run_dir)
     assert r.returncode == 1
     assert "base.txt" in read(run_dir)["detail"]
+
+
+@pytest.mark.parametrize("allow", [[], ["notes/"], ["a.txt", "b/"]])
+def test_clean_evidence_records_the_allow_list_it_was_taken_with(repo, run_dir, allow):
+    extra = [arg for entry in allow for arg in ("--allow", entry)]
+    assert run("clean", repo, run_dir, *extra).returncode == 0
+    assert read(run_dir)["allow"] == allow
+
+
+def test_only_clean_evidence_carries_an_allow_list(repo, run_dir, remote):
+    git(repo, "push", "-q", "origin", "work")
+    assert run("pushed", repo, run_dir).returncode == 0
+    assert "allow" not in read(run_dir)
 
 
 def test_clean_ignores_an_allowed_path_but_not_others(repo, run_dir):

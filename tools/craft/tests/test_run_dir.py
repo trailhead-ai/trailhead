@@ -642,6 +642,61 @@ class TestLogFirst:
         assert (r.code, r.reason) == (2, "log-gap")
         assert f"{month.relative_to(vault).as_posix()}:2" in r.err
 
+    def test_an_acknowledged_damaged_line_stops_refusing_while_a_later_damaged_line_still_does(
+        self, call, repo, vault
+    ):
+        run = open_run(call, repo)
+        month = next((vault / "events" / "hosta").glob("*.jsonl"))
+        rel = month.relative_to(vault).as_posix()
+        with month.open("a") as f:
+            f.write('{"torn": ')
+        assert begin(call, repo, run).reason == "log-gap"
+        before = month.read_bytes()
+
+        ack = call("acknowledge", "--run", run, "--file", rel, "--line", "2", repo=repo)
+
+        assert ack.code == 0, ack.err
+        assert month.read_bytes().startswith(before)
+        found, _ = events.read_events(vault)
+        (event,) = [e for e in found if e["type"].endswith(".line-acknowledged.v1")]
+        assert event["data"] == {"file": rel, "line": 2}
+        assert begin(call, repo, run).code == 0
+        assert call("status", "--run", run, repo=repo).code == 0
+        with month.open("a") as f:
+            f.write('{"again": ')
+        later = len(month.read_text().splitlines())
+        r = call("status", "--run", run, repo=repo)
+        assert (r.code, r.reason) == (2, "log-gap")
+        assert f"{rel}:{later}" in r.err and f"{rel}:2 " not in r.err
+
+    def test_an_unreadable_month_file_cannot_be_acknowledged_and_still_refuses(self, call, repo, vault, tmp_path):
+        run = open_run(call, repo)
+        other = tmp_path / "other.jsonl"
+        other.write_text("{}")
+        (vault / "events" / "hostb").mkdir()
+        (vault / "events" / "hostb" / "2026-12.jsonl").symlink_to(other)
+        r = call("acknowledge", "--run", run, "--file", "events/hostb/2026-12.jsonl", "--line", "0", repo=repo)
+        assert (r.code, r.reason) == (2, "not-a-gap")
+        assert begin(call, repo, run).reason == "log-gap"
+
+    @pytest.mark.parametrize("line", ["1", "9", "0"])
+    def test_acknowledging_a_line_that_is_not_a_gap_is_refused_and_writes_nothing(self, call, repo, vault, line):
+        run = open_run(call, repo)
+        month = next((vault / "events" / "hosta").glob("*.jsonl"))
+        before = month.read_bytes()
+        r = call(
+            "acknowledge",
+            "--run",
+            run,
+            "--file",
+            month.relative_to(vault).as_posix(),
+            "--line",
+            line,
+            repo=repo,
+        )
+        assert (r.code, r.reason) == (2, "not-a-gap")
+        assert month.read_bytes() == before
+
     def test_a_line_nested_too_deeply_to_parse_makes_begin_refuse_naming_file_and_line(self, call, repo, vault):
         run = open_run(call, repo)
         month = next((vault / "events" / "hosta").glob("*.jsonl"))
@@ -873,6 +928,7 @@ class TestHolder:
             ["put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "x"],
             ["check", "--run", run, "--branch", "a", "--context", "returned"],
             ["close", "--run", run],
+            ["acknowledge", "--run", run, "--file", "events/hosta/2026-12.jsonl", "--line", "2"],
         ):
             r = call(cmd[0], *cmd[1:], repo=member, env=other)
             assert (r.code, r.reason) == (2, "not-run-holder"), cmd
@@ -1008,6 +1064,64 @@ class TestReportShape:
         data = log(vault, "attempt-verdict")[-1]["data"]
         assert (got.fields()["verdict"], data["verdict"]) == ("valid", "valid")
         assert data["reportsha"] == events.short_hash((d / "report.json").read_bytes())
+
+    @staticmethod
+    def _plant(d: Path, kind: str, tmp_path: Path) -> list[str]:
+        """Make an entry of the given kind in attempt folder d and return the files list naming it."""
+        outside = tmp_path / "outside.md"
+        outside.write_text("secret\n")
+        if kind == "evidence-folder":
+            (d / "evidence").mkdir()
+            return ["evidence"]
+        if kind == "fifo":
+            os.mkfifo(d / "pipe")
+            return ["pipe"]
+        if kind == "symlink-to-a-file-inside":
+            (d / "notes.md").write_text("n\n")
+            (d / "link.md").symlink_to("notes.md")
+            return ["link.md"]
+        if kind == "symlink-out-of-the-folder":
+            (d / "link.md").symlink_to(outside)
+            return ["link.md"]
+        (d / "real").mkdir()
+        (d / "real" / "x.md").write_text("x\n")
+        (d / "sub").symlink_to("real")
+        return ["sub/x.md"]
+
+    @pytest.mark.parametrize(
+        "kind, code",
+        [
+            ("evidence-folder", "file-not-regular"),
+            ("fifo", "file-not-regular"),
+            ("symlink-to-a-file-inside", "symlink"),
+            ("symlink-out-of-the-folder", "symlink"),
+            ("symlinked-folder-component", "symlink"),
+        ],
+    )
+    def test_a_files_entry_that_is_not_a_regular_file_in_the_attempt_folder_is_refused_with_its_code(
+        self, call, repo, tmp_path, kind, code
+    ):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        listed = self._plant(d, kind, tmp_path)
+        r = put_report(call, repo, run, good_report(files=listed))
+        assert (r.code, r.reason) == (2, code)
+        assert not (d / "report.json").exists()
+
+    def test_a_listed_file_swapped_for_a_symlink_after_put_is_refused_at_check_and_no_verdict_is_recorded(
+        self, call, repo, vault, tmp_path
+    ):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        (d / "notes.md").write_text("n\n")
+        assert put_report(call, repo, run, good_report(files=["notes.md"])).code == 0
+        outside = tmp_path / "outside.md"
+        outside.write_text("secret\n")
+        (d / "notes.md").unlink()
+        (d / "notes.md").symlink_to(outside)
+        r = call("check", "--run", run, "--branch", "a", "--context", "returned", repo=repo)
+        assert (r.code, r.reason) == (2, "symlink")
+        assert not log(vault, "attempt-verdict")
 
     @pytest.mark.parametrize(
         "body, code",
@@ -1234,6 +1348,7 @@ class TestEvidenceBacksSuccess:
         remote = tmp_path / "remote.git"
         git(tmp_path, "init", "-q", "--bare", str(remote))
         git(repo, "remote", "add", "origin", str(remote))
+        git(repo, "config", "branch.work.remote", "origin")
         run, d, root, base, sha = self.started(call, repo, require="DONE=pushed")
         git(repo, "push", "-q", "origin", "work")
         self.claim(repo, root, d, "pushed", "--attempts", "1")
@@ -1261,3 +1376,97 @@ class TestEvidenceBacksSuccess:
         body["repo"] = "x\x00y"
         path.write_text(json.dumps(body))
         assert self.judged(call, repo, vault, run, evidence_names=("clean",)) == ("failed", "report-unreadable")
+
+    def begin_allowing(self, call, repo, *allowed):
+        base = git(repo, "rev-parse", "HEAD")
+        run = open_run(call, repo)
+        extra = [arg for entry in allowed for arg in ("--clean-allow", entry)]
+        r = call(
+            "begin",
+            "--run",
+            run,
+            "--step",
+            "build",
+            "--branches",
+            "a",
+            "--outcomes",
+            "DONE,BLOCKED",
+            "--success",
+            "DONE",
+            "--require",
+            "DONE=clean",
+            *extra,
+            repo=repo,
+        )
+        assert r.code == 0, r.err
+        d = attempt_of(r)
+        return run, d, d.parents[3], base
+
+    @pytest.mark.parametrize(
+        "step_allows, taken_with, expected",
+        [
+            ([], [], ("valid", "report-present")),
+            (["notes/"], ["notes/"], ("valid", "report-present")),
+            (["notes/"], ["notes/a.md", "notes/sub/"], ("valid", "report-present")),
+            (["a.txt"], ["a.txt"], ("valid", "report-present")),
+            ([], ["notes/"], ("failed", "clean-allow-too-wide")),
+            (["notes/"], ["docs/"], ("failed", "clean-allow-too-wide")),
+            (["notes/"], ["notes"], ("failed", "clean-allow-too-wide")),
+            (["a.txt"], ["a.txt", "b.txt"], ("failed", "clean-allow-too-wide")),
+            (["a.txt"], ["a.txt2"], ("failed", "clean-allow-too-wide")),
+            (["notes/"], ["notes/a.md", "docs/"], ("failed", "clean-allow-too-wide")),
+        ],
+        ids=lambda v: "-".join(v) if isinstance(v, list) and v else ("none" if isinstance(v, list) else ""),
+    )
+    def test_clean_evidence_is_held_to_the_allow_list_the_step_permits(
+        self, call, repo, vault, step_allows, taken_with, expected
+    ):
+        run, d, root, base = self.begin_allowing(call, repo, *step_allows)
+        extra = [arg for entry in taken_with for arg in ("--allow", entry)]
+        self.claim(repo, root, d, "clean", *extra)
+        assert self.judged(call, repo, vault, run, evidence_names=("clean",)) == expected
+
+    def test_begin_records_the_clean_allow_list_in_step_json_and_leaves_the_key_out_when_none_is_given(
+        self, call, repo
+    ):
+        run, d, root, base = self.begin_allowing(call, repo, "notes/", "a.txt", "notes/")
+        assert json.loads((d.parents[1] / "step.json").read_text())["clean_allow"] == ["notes/", "a.txt"]
+        plain = open_run(call, repo)
+        d2 = attempt_of(begin(call, repo, plain))
+        assert "clean_allow" not in json.loads((d2.parents[1] / "step.json").read_text())
+
+    @pytest.mark.parametrize("edit", ["drop-the-allow-key", "allow-not-a-list"])
+    def test_clean_evidence_without_a_usable_allow_list_fails_the_attempt(self, call, repo, vault, edit):
+        run, d, root, base = self.begin_allowing(call, repo)
+        self.claim(repo, root, d, "clean")
+        path = d / "evidence" / "clean.json"
+        body = json.loads(path.read_text())
+        if edit == "drop-the-allow-key":
+            del body["allow"]
+        else:
+            body["allow"] = "notes/"
+        path.write_text(json.dumps(body))
+        assert self.judged(call, repo, vault, run, evidence_names=("clean",)) == ("failed", "evidence-missing")
+
+    def test_an_evidence_folder_replaced_by_a_symlink_to_a_passing_claim_is_refused_at_check(
+        self, call, repo, vault, tmp_path
+    ):
+        run, d, root, base = self.begin_allowing(call, repo)
+        self.claim(repo, root, d, "clean")
+        assert put_report(call, repo, run, good_report(evidence=["clean"])).code == 0
+        elsewhere = tmp_path / "elsewhere"
+        (d / "evidence").rename(elsewhere)
+        (d / "evidence").symlink_to(elsewhere)
+        assert json.loads((elsewhere / "clean.json").read_text())["ok"] is True
+        r = call("check", "--run", run, "--branch", "a", "--context", "returned", repo=repo)
+        assert (r.code, r.reason) == (2, "symlink")
+        assert not log(vault, "attempt-verdict")
+
+    def test_retry_refuses_a_symlink_anywhere_under_the_run_root(self, call, repo, tmp_path):
+        run, d, root, base = self.begin_allowing(call, repo)
+        verdict(call, repo, run, "a")
+        (root / "steps" / "stray").symlink_to(tmp_path)
+        r = call("retry", "--run", run, "--branch", "a", repo=repo)
+        assert (r.code, r.reason) == (2, "symlink")
+        (root / "steps" / "stray").unlink()
+        assert call("retry", "--run", run, "--branch", "a", repo=repo).code == 0

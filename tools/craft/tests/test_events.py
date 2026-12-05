@@ -44,6 +44,7 @@ DATA_BY_KIND = {
         "reportsha": events.short_hash(b"a full report body"),
     },
     "run-closed": {"outcome": "completed"},
+    "line-acknowledged": {"file": "events/hosta/2026-11.jsonl", "line": 2},
 }
 
 
@@ -115,6 +116,10 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("attempt-verdict", "reportpath", "../outside.md"),
         ("attempt-verdict", "reportpath", "reports/a b.md"),
         ("run-closed", "outcome", "done, mostly"),
+        ("line-acknowledged", "file", "/etc/passwd"),
+        ("line-acknowledged", "file", "events/../x.jsonl"),
+        ("line-acknowledged", "line", 0.5),
+        ("line-acknowledged", "line", "2"),
         ("step-entered", "stepsha", "0123456789abcdef0"),
         ("step-entered", "stepsha", "0123456789ABCDEF"),
     ],
@@ -738,6 +743,8 @@ def test_an_unreadable_month_from_the_opening_month_on_is_refused(lore_runner):
         ({"raises": subprocess.TimeoutExpired("lore", 1)}, "lore-unavailable"),
         ({"returncode": 0, "stdout": "not json"}, "lore-bad-output"),
         ({"returncode": 0, "stdout": "[]"}, "no-default-vault"),
+        ({"raises": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")}, "lore-bad-output"),
+        ({"raises": PermissionError("lore")}, "lore-unavailable"),
     ],
 )
 def test_a_lore_failure_is_refused_with_its_own_reason_code(lore_runner, injection, code):
@@ -748,6 +755,34 @@ def test_a_lore_failure_is_refused_with_its_own_reason_code(lore_runner, injecti
 
     assert err.value.code == code
     assert not (_vault(lore_runner) / "events").exists()
+
+
+@pytest.mark.parametrize(
+    "listing, code",
+    [
+        ({"scope": "default", "path": "VAULT"}, "vault-shared-unknown"),
+        ({"scope": "default", "shared": "false", "path": "VAULT"}, "vault-shared-unknown"),
+        ({"scope": "default", "shared": None, "path": "VAULT"}, "vault-shared-unknown"),
+        ({"scope": "default", "shared": True, "path": "VAULT"}, "vault-shared"),
+        ({"scope": "default", "shared": False, "path": "relative/vault"}, "vault-missing"),
+    ],
+    ids=["no-shared-key", "shared-as-string", "shared-null", "shared-true", "relative-path"],
+)
+def test_a_vault_listing_that_does_not_prove_it_is_private_and_absolute_is_refused(
+    lore_runner, tmp_path, monkeypatch, listing, code
+):
+    vault = _vault(lore_runner)
+    relative = tmp_path / "relative" / "vault"
+    relative.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    entry = {k: (str(vault) if v == "VAULT" else v) for k, v in listing.items()}
+    lore_runner.inject(VAULT_LS, returncode=0, stdout=json.dumps([entry]))
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == code
+    assert not (vault / "events").exists()
 
 
 def test_a_vault_path_that_is_not_a_directory_is_refused(lore_runner, tmp_path):

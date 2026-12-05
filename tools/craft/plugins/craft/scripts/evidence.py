@@ -3,16 +3,23 @@
 
     evidence.py committed --repo R --branch B --base SHA --sha SHA [--sha SHA ...]
                           --run-dir D --out F
-    evidence.py pushed    --repo R --branch B [--remote origin]
+    evidence.py pushed    --repo R --branch B [--remote NAME]
                           [--attempts N] [--retry-delay S] --run-dir D --out F
     evidence.py clean     --repo R --branch B [--allow PATH ...] --run-dir D --out F
 
 committed   every named SHA is a commit on branch B, reachable from HEAD, and
             strictly after BASE (BASE is an ancestor of it and is not it)
 pushed      the remote's branch head, read with `git ls-remote` (never a
-            tracking ref), equals the local HEAD
+            tracking ref), equals the local HEAD. The remote is the branch's
+            configured upstream remote (branch.<B>.remote) and no other:
+            --remote may only repeat it, and it must be a configured remote
+            name, never a path or URL. A branch with no upstream remote is
+            refused.
 clean       no tracked or untracked change outside the allow list; an allow
-            entry is an exact path, or a directory prefix when it ends in "/"
+            entry is an exact path, or a directory prefix when it ends in "/".
+            The evidence file records the list it was taken with as `allow`
+            (the only claim whose file has that key), so run_dir.py check can
+            hold it to what the step permits.
 
 The evidence file is one JSON object with the keys claim, ok, repo, branch,
 head, base, checked_at, detail. It is written to a temp file beside --out,
@@ -23,7 +30,8 @@ path, or a file name other than the claim's, is refused.
 
 Exit 0 the claim holds; 1 it does not; 2 fail-closed (nothing written), with
 a "reason-code: <code>" line on stderr: out-outside-run-dir, bad-run-dir,
-unsafe-value, not-a-repo, bad-ref, remote-unreadable, usage.
+unsafe-value, not-a-repo, bad-ref, remote-unreadable, remote-not-upstream,
+remote-not-configured, usage.
 """
 
 from __future__ import annotations
@@ -49,6 +57,8 @@ MAX_ATTEMPTS = 10
 CLAIMS = ("committed", "pushed", "clean")
 #: The keys of every evidence file `_run` writes; run_dir.py accepts a file only with exactly these.
 EVIDENCE_KEYS = frozenset({"claim", "ok", "repo", "branch", "head", "base", "checked_at", "detail"})
+#: The keys of a `clean` file: the common keys plus the allow list the check ran with.
+CLEAN_EVIDENCE_KEYS = EVIDENCE_KEYS | {"allow"}
 
 EVIDENCE_DIR = "evidence"
 _EVIDENCE_OUT = r"steps/[^/]+/[^/]+/attempt-[0-9]+/" + EVIDENCE_DIR + r"/{claim}\.json"
@@ -169,6 +179,22 @@ def _check_committed(git, repo: Path, branch: str, base: str | None, shas: list[
     return True, "commits on " + branch + " after base: " + " ".join(passed), base_full
 
 
+def _upstream_remote(git, repo: Path, branch: str, requested: str | None) -> str:
+    """The branch's configured upstream remote, which `requested` may only repeat."""
+    r = git(["config", "--get", f"branch.{branch}.remote"], repo)
+    upstream = r.stdout.strip() if r.returncode == 0 else ""
+    if not upstream:
+        raise Refusal(f"branch {branch!r} has no configured upstream remote", "remote-not-upstream")
+    if requested is not None and requested != upstream:
+        raise Refusal(
+            f"--remote {requested[:60]!r} is not branch {branch!r}'s upstream remote {upstream[:60]!r}",
+            "remote-not-upstream",
+        )
+    if git(["config", "--get", f"remote.{upstream}.url"], repo).returncode != 0:
+        raise Refusal(f"upstream remote {upstream[:60]!r} is not a configured remote", "remote-not-configured")
+    return _safe_ref(upstream, "upstream remote")
+
+
 def _check_pushed(git, sleep, repo: Path, branch: str, remote: str, attempts: int, delay: float, head: str):
     out = None
     for attempt in range(attempts):
@@ -215,7 +241,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--out", required=True)
     p.add_argument("--base")
     p.add_argument("--sha", action="append", default=[])
-    p.add_argument("--remote", default="origin")
+    p.add_argument("--remote")
     p.add_argument("--allow", action="append", default=[])
     p.add_argument("--attempts", type=int, default=DEFAULT_ATTEMPTS)
     p.add_argument("--retry-delay", type=float, default=DEFAULT_RETRY_DELAY)
@@ -229,7 +255,7 @@ def _run(argv, git, sleep) -> int:
         raise Refusal("bad arguments", "usage")
     _, target = _contained_out(a.run_dir, a.out, a.claim)
     branch = _safe_ref(a.branch, "--branch")
-    remote = _safe_ref(a.remote, "--remote")
+    requested = _safe_ref(a.remote, "--remote") if a.remote is not None else None
     shas = [_safe_sha(s, "--sha") for s in a.sha]
     base = _safe_sha(a.base, "--base") if a.base else None
     allow = [_safe_path(p) for p in a.allow]
@@ -251,23 +277,24 @@ def _run(argv, git, sleep) -> int:
     if a.claim == "committed":
         ok, detail, base_out = _check_committed(git, repo, branch, base, shas)
     elif a.claim == "pushed":
+        remote = _upstream_remote(git, repo, branch, requested)
         ok, detail = _check_pushed(git, sleep, repo, branch, remote, a.attempts, a.retry_delay, head)
     else:
         ok, detail = _check_clean(git, repo, allow)
 
-    _write_atomic(
-        target,
-        {
-            "claim": a.claim,
-            "ok": ok,
-            "repo": str(repo),
-            "branch": branch,
-            "head": head,
-            "base": base_out,
-            "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "detail": detail,
-        },
-    )
+    payload = {
+        "claim": a.claim,
+        "ok": ok,
+        "repo": str(repo),
+        "branch": branch,
+        "head": head,
+        "base": base_out,
+        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "detail": detail,
+    }
+    if a.claim == "clean":
+        payload["allow"] = allow
+    _write_atomic(target, payload)
     print(f"{PROG}: {a.claim} {'holds' if ok else 'does not hold'}: {detail}")
     return 0 if ok else 1
 
