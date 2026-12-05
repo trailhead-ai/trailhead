@@ -90,7 +90,7 @@ stderr and exits 2. Codes: usage, unsafe-value, bad-kind, not-a-repo, unsafe-dir
 symlink, no-run-dir, outside-runs-root, not-run-holder, wrong-placement,
 unknown-run, no-open-run, ambiguous-run, run-closed, attempt-open,
 attempt-not-open, attempt-valid, unknown-branch, stale-attempt, log-gap,
-credential-shaped, folder-failed, bad-manifest, step-file-missing, report-not-json,
+credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, report-not-json,
 report-shape, outcome-unknown, summary-empty, summary-too-long,
 summary-line-too-long, decision-shape, decision-options-few,
 recommendation-not-an-option, files-shape, file-outside-attempt, file-missing,
@@ -141,6 +141,8 @@ REPORT_KEYS = frozenset({"outcome", "summary", "decision", "files", "evidence"})
 SUMMARY_MAX_LINES = 3
 SUMMARY_MAX_LINE = 200
 EVIDENCE_MAX_BYTES = 1 << 16
+REPORT_MAX_BYTES = 1 << 20
+FULL_MAX_BYTES = 16 << 20
 
 NEXT_STEP = {
     "usage": "run with --help to see the arguments",
@@ -177,6 +179,8 @@ NEXT_STEP = {
     "file-outside-attempt": "list only files inside the attempt folder and put it again",
     "file-missing": "write the listed file into the attempt folder, or drop it from files, and put it again",
     "evidence-shape": "make evidence a list of claim names and put it again",
+    "report-unreadable": "write a report the parser can read: no NUL bytes, modest nesting and at most 1 MiB; retry the branch if the attempt already failed",
+    "too-large": "shorten what is put: a report is at most 1 MiB and a full report at most 16 MiB",
     "evidence-claim-unknown": "name only committed, pushed or clean in evidence and put it again",
     "evidence-missing": "run evidence.py for every claim the outcome requires into the attempt's evidence folder, list each in the report, then retry",
     "evidence-contradicts-report": "make the claim true (commit, push or clean up), rerun evidence.py for it, and retry",
@@ -716,14 +720,17 @@ def _cmd_put(ctx: Ctx, a) -> int:
     branch = _check(a.branch, STEP_RE, "--branch")
     if a.text is not None and not a.text:
         raise Refusal("--text is empty", "usage")
+    limit = REPORT_MAX_BYTES if a.kind == "report" else FULL_MAX_BYTES
     if a.text is None:
-        data = ctx.stdin.read()
+        data = ctx.stdin.read(limit + 1)
         if not data:
             raise Refusal("nothing on stdin to write", "usage")
     else:
         data = a.text.encode("utf-8", "surrogateescape")
         if not data.endswith(b"\n"):
             data += b"\n"
+    if len(data) > limit:
+        raise Refusal(f"the {a.kind} is over {limit} bytes", "too-large")
 
     def run(pl, root, state):
         if state.closed:
@@ -741,7 +748,15 @@ def _cmd_put(ctx: Ctx, a) -> int:
     return _with_run(ctx, a, run)
 
 
+class _TooLarge(Exception):
+    pass
+
+
+_UNREADABLE = (ValueError, RecursionError, OSError)
+
+
 def _read_regular(path: Path, limit: int | None = None) -> bytes | None:
+    """The file's bytes, None when it is absent or not a regular file; raises _TooLarge past limit."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
@@ -755,17 +770,17 @@ def _read_regular(path: Path, limit: int | None = None) -> bytes | None:
             chunks.append(chunk)
             size += len(chunk)
             if limit is not None and size > limit:
-                return None
+                raise _TooLarge()
         return b"".join(chunks)
     finally:
         os.close(fd)
 
 
 def _load_step(root: Path, state: RunState) -> dict | None:
-    raw = _read_regular(root.joinpath(STEPS_DIR, f"{state.seq:04d}-{state.step}", STEP_FILE), EVIDENCE_MAX_BYTES)
     try:
+        raw = _read_regular(root.joinpath(STEPS_DIR, f"{state.seq:04d}-{state.step}", STEP_FILE), EVIDENCE_MAX_BYTES)
         info = json.loads(raw) if raw is not None else None
-    except ValueError:
+    except (_TooLarge, *_UNREADABLE):
         return None
     return info if isinstance(info, dict) else None
 
@@ -776,6 +791,13 @@ def _str_list(value) -> bool:
 
 def _validate_report(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
     """The parsed report, or a Refusal whose code says what is wrong with it."""
+    try:
+        return _validate_report_body(raw, step, attempt_dir)
+    except _UNREADABLE:
+        raise Refusal("the report could not be parsed or checked", "report-unreadable") from None
+
+
+def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
     if step is None:
         raise Refusal("the step folder holds no readable step.json", "step-file-missing")
     try:
@@ -836,10 +858,10 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
     r = ctx.git(["symbolic-ref", "--short", "-q", "HEAD"], top)
     branch = r.stdout.strip() if r.returncode == 0 else ""
     for claim in listed:
-        raw = _read_regular(attempt_dir / EVIDENCE_DIR / f"{claim}.json", EVIDENCE_MAX_BYTES)
         try:
+            raw = _read_regular(attempt_dir / EVIDENCE_DIR / f"{claim}.json", EVIDENCE_MAX_BYTES)
             ev = json.loads(raw) if raw is not None else None
-        except ValueError:
+        except (_TooLarge, *_UNREADABLE):
             ev = None
         if not (isinstance(ev, dict) and set(ev) == evidence.EVIDENCE_KEYS and ev["claim"] == claim and isinstance(ev["ok"], bool)):
             raise Refusal(f"no evidence.py file for {claim}", "evidence-missing")
@@ -857,7 +879,10 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
 
 def _judge_report(ctx: Ctx, a, root: Path, state: RunState, attempt_dir: Path, context: str) -> tuple[str, str, bytes | None]:
     """Verdict, reason-code and report bytes for an attempt's report."""
-    raw = _read_regular(attempt_dir / REPORT_FILE)
+    try:
+        raw = _read_regular(attempt_dir / REPORT_FILE, REPORT_MAX_BYTES)
+    except _TooLarge:
+        return "failed", "report-unreadable", None
     if raw is None:
         return ("interrupted" if context == "resume" else "failed"), "report-missing", None
     step = _load_step(root, state)
@@ -866,6 +891,8 @@ def _judge_report(ctx: Ctx, a, root: Path, state: RunState, attempt_dir: Path, c
         _check_evidence(ctx, a, report, step, attempt_dir)
     except Refusal as r:
         return "failed", r.code, raw
+    except _UNREADABLE:
+        return "failed", "report-unreadable", raw
     return "valid", "report-present", raw
 
 

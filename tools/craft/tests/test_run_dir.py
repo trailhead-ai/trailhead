@@ -654,6 +654,49 @@ class TestReportShape:
                            decision={"question": "q", "options": ["a", "b"], "recommendation": "b"})
         assert put_report(call, repo, run, body).code == 0
 
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            json.dumps(good_report(files=["a\x00b"])).encode(),
+            b"[" * 100000 + b"]" * 100000,
+            json.dumps(good_report()).encode() + b" " * (run_dir.REPORT_MAX_BYTES + 1),
+        ],
+        ids=["nul-in-files-entry", "deep-nesting", "oversized"],
+    )
+    def test_a_report_the_parser_cannot_handle_fails_the_attempt_with_a_verdict(self, call, repo, vault, raw):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        (d / "report.json").write_bytes(raw)
+        got = verdict(call, repo, run, "a")
+        assert (got.fields()["verdict"], got.fields()["reason"]) == ("failed", "report-unreadable")
+        assert log(vault, "attempt-verdict")[-1]["data"]["reason"] == "report-unreadable"
+        assert call("retry", "--run", run, "--branch", "a", repo=repo).code == 0
+
+    @pytest.mark.parametrize(
+        "kind, raw, code",
+        [
+            ("report", json.dumps(good_report(files=["a\x00b"])).encode(), "report-unreadable"),
+            ("report", b" " * (run_dir.REPORT_MAX_BYTES + 1), "too-large"),
+            ("full", b"x" * (run_dir.FULL_MAX_BYTES + 1), "too-large"),
+        ],
+        ids=["nul-in-files-entry", "oversized-report", "oversized-full"],
+    )
+    def test_put_refuses_input_it_cannot_handle_and_writes_nothing(self, call, repo, kind, raw, code):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        r = call("put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", kind,
+                 stdin=raw, repo=repo)
+        assert (r.code, r.reason) == (2, code)
+        assert list(d.iterdir()) == []
+
+    def test_put_accepts_a_full_report_larger_than_a_report_may_be(self, call, repo):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        r = call("put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", "full",
+                 stdin=b"x" * (run_dir.REPORT_MAX_BYTES + 1), repo=repo)
+        assert r.code == 0
+        assert (d / "full.md").stat().st_size == run_dir.REPORT_MAX_BYTES + 1
+
     def test_a_report_written_past_put_that_breaks_the_shape_fails_the_attempt(self, call, repo, vault):
         run = open_run(call, repo)
         d = attempt_of(begin(call, repo, run))
@@ -764,3 +807,12 @@ class TestEvidenceBacksSuccess:
         git(repo, "add", "later.txt")
         git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "later")
         assert self.judged(call, repo, vault, run, evidence_names=("pushed",)) == ("failed", "evidence-contradicts-report")
+
+    def test_an_evidence_file_with_a_value_the_checker_cannot_resolve_fails_the_attempt(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo, require="DONE=clean")
+        self.claim(repo, root, d, "clean")
+        path = d / "evidence" / "clean.json"
+        body = json.loads(path.read_text())
+        body["repo"] = "x\x00y"
+        path.write_text(json.dumps(body))
+        assert self.judged(call, repo, vault, run, evidence_names=("clean",)) == ("failed", "report-unreadable")
