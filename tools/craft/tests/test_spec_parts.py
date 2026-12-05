@@ -270,7 +270,9 @@ def test_a_done_slice_missing_from_the_ledger_gets_a_line_that_carries_exactly_i
 ):
     from test_candidate_set import _run, _tokens
 
-    parent = sp.Parent("streaming-export", "The streaming export slice", "Exports stream.", covers, partial, "2026-09-03")
+    parent = sp.Parent(
+        "streaming-export", "The streaming export slice", "Exports stream.", covers, partial, "2026-09-03"
+    )
     body = sp.reconcile(spec_body(NINE, ledger=[]), [parent])
 
     result = _run(body)

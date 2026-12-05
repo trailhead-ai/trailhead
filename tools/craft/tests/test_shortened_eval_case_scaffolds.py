@@ -54,7 +54,9 @@ PLAN_STEPS = [("### 7. Define Tasks", True), ("### 8. Write the Plan", False)]
 PROCEDURES = {case: ("skills/slice/steps/propose.md", SLICE_STEPS) for case in SLICE_CASE_SPECS}
 PROCEDURES[PLAN_CASE] = ("skills/plan/SKILL.md", PLAN_STEPS)
 STEP_ROWS = [
-    pytest.param(case, skill, heading, reaches, id=f"{case}-step-{heading.split()[1]}-{'reaches' if reaches else 'past-stop'}")
+    pytest.param(
+        case, skill, heading, reaches, id=f"{case}-step-{heading.split()[1]}-{'reaches' if reaches else 'past-stop'}"
+    )
     for case, (skill, steps) in PROCEDURES.items()
     for heading, reaches in steps
 ]

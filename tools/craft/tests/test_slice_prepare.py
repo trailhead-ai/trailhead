@@ -298,7 +298,9 @@ def _failing_reading(entry):
 
 
 @pytest.mark.parametrize("reading", [_unreadable_reading, _failing_reading], ids=["missing", "raises"])
-def test_an_entry_whose_security_reading_cannot_be_read_refuses_the_prepare(reading, lore, capsys, tmp_path, monkeypatch):
+def test_an_entry_whose_security_reading_cannot_be_read_refuses_the_prepare(
+    reading, lore, capsys, tmp_path, monkeypatch
+):
     seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
     monkeypatch.setattr(prep.found_work, "_is_security_urgent", reading)
     rc, fields, err, out_dir = run(lore, capsys, tmp_path, "--after-check")
@@ -337,13 +339,18 @@ NINE = {f"AC{n}": "A fixture criterion. *Verified by: automated assertion.*" for
 
 
 GATE_REFUSALS = [
-    ("malformed-coverage-token", spec_body(NINE, ledger=[LEDGER_LINE.replace("AC1, AC99", "the approval flow")]), "AC1"),
+    (
+        "malformed-coverage-token",
+        spec_body(NINE, ledger=[LEDGER_LINE.replace("AC1, AC99", "the approval flow")]),
+        "AC1",
+    ),
     ("undeclared-covered-identifier", spec_body(NINE, ledger=[LEDGER_LINE]), "AC1, AC99"),
     ("coverage-contradicts-parent", spec_body(NINE, ledger=[LEDGER_LINE]), "AC1"),
     ("duplicate-slices-heading", spec_body(NINE, ledger=[]) + "\n## Slices\n\nmore\n", "AC1"),
     (
         "duplicate-acceptance-criteria-heading",
-        spec_body(NINE, ledger=[]) + "\n## Acceptance Criteria\n\n- **AC10.** Another. *Verified by: automated assertion.*\n",
+        spec_body(NINE, ledger=[])
+        + "\n## Acceptance Criteria\n\n- **AC10.** Another. *Verified by: automated assertion.*\n",
         "AC1",
     ),
     ("malformed-followups-section", spec_body(NINE, ledger=[], followups="- **F1.** x\n  - status: nonsense\n"), "AC1"),
@@ -365,7 +372,8 @@ def test_the_code_a_gate_refuses_with_reaches_the_prepare_result_and_the_stop_th
     assert list(out_dir.iterdir()) == []
 
 
-def test_every_candidate_set_code_the_refusals_table_claims_is_one_the_gate_emits():  # inert-gate: allow code-vs-document consistency check
+# inert-gate: allow code-vs-document consistency check
+def test_every_candidate_set_code_the_refusals_table_claims_is_one_the_gate_emits():
     claimed = {code for code, _, _ in GATE_REFUSALS} - {"coverage-contradicts-parent"}
     emitted = {getattr(mod, n) for mod in (candidate_set, covers_gate) for n in dir(mod) if n.endswith("_REASON_CODE")}
     assert claimed <= emitted

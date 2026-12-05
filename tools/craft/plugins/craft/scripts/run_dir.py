@@ -1115,7 +1115,8 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
             wide = [e for e in allow if not any(e == p or (p.endswith("/") and e.startswith(p)) for p in permitted)]
             if wide:
                 raise Refusal(
-                    f"the clean evidence allowed {len(wide)} path(s) the step does not: {events.printable(wide[0], 60)}",
+                    f"the clean evidence allowed {len(wide)} path(s) the step does not: "
+                    f"{events.printable(wide[0], 60)}",
                     "clean-allow-too-wide",
                 )
 

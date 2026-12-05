@@ -54,7 +54,12 @@ _KIND_FIELDS = {
     "ask": {"outcomes", "render"},
     "end": set(),
 }
-_REQUIRED = {"worker": ("agent", "outcomes", "success"), "script": ("script", "outcomes"), "ask": ("outcomes",), "end": ()}
+_REQUIRED = {
+    "worker": ("agent", "outcomes", "success"),
+    "script": ("script", "outcomes"),
+    "ask": ("outcomes",),
+    "end": (),
+}
 _ALL_FIELDS = {"name", "kind"}.union(*_KIND_FIELDS.values())
 _CONDITION_KEYS = {"if", "when", "expr"}
 _TOP_KEYS = {"ritual", "steps"}
@@ -129,7 +134,9 @@ def _harness_pattern(names):
 def _scan(value, step, field, harness):
     for s in _strings(value):
         if _EXPRESSION.search(s):
-            raise StepFileError("forbidden-value", step, field, f"{s!r} holds a variable, template, condition or expression")
+            raise StepFileError(
+                "forbidden-value", step, field, f"{s!r} holds a variable, template, condition or expression"
+            )
         if harness and harness.search(s):
             raise StepFileError("harness-name", step, field, f"{s!r} names a harness; a ritual is harness-neutral")
 
@@ -146,7 +153,9 @@ def _check_step(raw, index, harness, agents_dir):
     label = name if isinstance(name, str) and name else f"steps[{index}]"
     for key in raw:
         if key in _CONDITION_KEYS:
-            raise StepFileError("condition-key", label, key, f"{key!r} is a condition; a step file branches only on outcomes")
+            raise StepFileError(
+                "condition-key", label, key, f"{key!r} is a condition; a step file branches only on outcomes"
+            )
         if key not in _ALL_FIELDS:
             raise StepFileError("unknown-key", label, key, f"unknown key {key!r}")
     for key, value in raw.items():
@@ -186,7 +195,9 @@ def _check_step(raw, index, harness, agents_dir):
         if "item" in outs and "none" not in outs:
             raise StepFileError("loop-missing-none", name, "outcomes", "a loop needs a 'none' outcome past the loop")
         if "none" in outs and "item" not in outs:
-            raise StepFileError("loop-missing-item", name, "outcomes", "a loop needs an 'item' outcome into the loop body")
+            raise StepFileError(
+                "loop-missing-item", name, "outcomes", "a loop needs an 'item' outcome into the loop body"
+            )
     if kind == "worker":
         succ = raw["success"]
         if not isinstance(succ, list) or not succ or not all(isinstance(s, str) for s in succ):
@@ -196,7 +207,9 @@ def _check_step(raw, index, harness, agents_dir):
                 raise StepFileError("unknown-outcome", name, "success", f"success outcome {s!r} is not an outcome")
         step["success"] = list(succ)
         req = raw.get("requires", {})
-        if not isinstance(req, dict) or not all(isinstance(v, list) and all(isinstance(c, str) for c in v) for v in req.values()):
+        if not isinstance(req, dict) or not all(
+            isinstance(v, list) and all(isinstance(c, str) for c in v) for v in req.values()
+        ):
             raise StepFileError("bad-type", name, "requires", "requires must map a success outcome to a list of claims")
         for outcome, claims in req.items():
             if outcome not in step["success"]:
@@ -260,7 +273,12 @@ def validate_steps(doc, *, agents_dir, harness_names) -> dict:
     for step in steps.values():
         for outcome, target in step["outcomes"].items():
             if target not in steps:
-                raise StepFileError("unknown-step", step["name"], f"outcomes.{outcome}", f"outcome {outcome!r} leads to {target!r}, which is not a step")
+                raise StepFileError(
+                    "unknown-step",
+                    step["name"],
+                    f"outcomes.{outcome}",
+                    f"outcome {outcome!r} leads to {target!r}, which is not a step",
+                )
     start = next(iter(steps))
     seen, stack = {start}, [start]
     while stack:
@@ -298,7 +316,9 @@ def read_harness_names() -> list[str]:
         raise HarnessNamesUnavailable(f"trailhead worker harnesses could not be read: {exc}") from None
 
 
-def main(argv=None, *, agents_dir=DEFAULT_AGENTS_DIR, harness_reader=read_harness_names, stdout=None, stderr=None) -> int:
+def main(
+    argv=None, *, agents_dir=DEFAULT_AGENTS_DIR, harness_reader=read_harness_names, stdout=None, stderr=None
+) -> int:
     out, err = stdout or sys.stdout, stderr or sys.stderr
     parser = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
     parser.add_argument("file")
@@ -315,7 +335,10 @@ def main(argv=None, *, agents_dir=DEFAULT_AGENTS_DIR, harness_reader=read_harnes
     try:
         loaded = load_steps(args.file, agents_dir=agents_dir, harness_names=names)
     except StepFileError as exc:
-        print(f"{PROG}: reason-code: {exc.code} (step {exc.step or '-'}, field {exc.field or '-'})\n{exc.message}", file=err)
+        print(
+            f"{PROG}: reason-code: {exc.code} (step {exc.step or '-'}, field {exc.field or '-'})\n{exc.message}",
+            file=err,
+        )
         return 1
     print(json.dumps(loaded), file=out)
     return 0

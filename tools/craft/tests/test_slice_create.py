@@ -8,9 +8,7 @@ could not run, exits 2.
 
 from __future__ import annotations
 
-import contextlib
 import copy
-import io
 import json
 import re
 import sys
@@ -296,7 +294,9 @@ def test_a_criterion_id_that_is_not_an_ac_number_is_refused_and_nothing_is_creat
     assert open_slices(lore) == []
 
 
-@pytest.mark.parametrize("bad_id", ['AC7"; touch pwned #', "this covers the login flow", "AC0"], ids=["quote", "prose", "zero"])
+@pytest.mark.parametrize(
+    "bad_id", ['AC7"; touch pwned #', "this covers the login flow", "AC0"], ids=["quote", "prose", "zero"]
+)
 def test_a_covered_id_that_is_not_an_ac_number_is_refused_even_when_every_criteria_item_is_valid(
     bad_id, lore, capsys, tmp_path
 ):
@@ -307,7 +307,9 @@ def test_a_covered_id_that_is_not_an_ac_number_is_refused_even_when_every_criter
     assert open_slices(lore) == []
 
 
-@pytest.mark.parametrize("bad_id", ['AC7"; touch pwned #', "this covers the login flow", "AC0"], ids=["quote", "prose", "zero"])
+@pytest.mark.parametrize(
+    "bad_id", ['AC7"; touch pwned #', "this covers the login flow", "AC0"], ids=["quote", "prose", "zero"]
+)
 def test_a_partly_covered_id_that_is_not_an_ac_number_is_refused_and_nothing_is_created(bad_id, lore, capsys, tmp_path):
     seed_spec(lore, "the-spec", spec_body(ALL, ledger=[]))
     proposal = proposal_for(lore, tmp_path, covers=["AC1"], partial_covers=[bad_id])
@@ -578,7 +580,12 @@ def test_the_second_run_for_the_same_run_adopts_the_first_parent_and_writes_noth
     ids = [SPEC, first["parent"][0]]
     before = revisions(lore, ids)
     rc, second, err = run(lore, capsys, tmp_path, "create", proposal)
-    assert (rc, second["outcome"], second["parent"], second.get("write")) == (0, ["adopted"], first["parent"], None), err
+    assert (rc, second["outcome"], second["parent"], second.get("write")) == (
+        0,
+        ["adopted"],
+        first["parent"],
+        None,
+    ), err
     assert revisions(lore, ids) == before and len(open_slices(lore)) == 1
 
 
@@ -635,7 +642,7 @@ def loop_label(lore):
 
 
 def test_nothing_is_written_until_finish_runs_and_finish_complete_then_writes_the_loop_label(lore, capsys, tmp_path):
-    parent = covered_spec(lore)
+    covered_spec(lore)
     out = tmp_path / "prepare"
     out.mkdir()
     assert prep.main(["--spec=the-spec", "--dir", str(out)], runner=lore) == 0

@@ -71,7 +71,9 @@ def _session_usage(store):
 
 
 def test_worker_usage_counts_streamed_duplicates_of_one_message_id_once(store):
-    store.worker("aaa", [_asst("m1", inp=5, out=7), _asst("m1", inp=5, out=7), _asst("m1", inp=5, out=7), _asst("m2", out=1)])
+    store.worker(
+        "aaa", [_asst("m1", inp=5, out=7), _asst("m1", inp=5, out=7), _asst("m1", inp=5, out=7), _asst("m2", out=1)]
+    )
     assert _worker_usage(store, "aaa") == {"claude-sonnet-5-5": _tokens(inp=5, out=8)}
 
 
@@ -83,7 +85,11 @@ def test_worker_usage_ignores_a_line_with_all_zero_usage(store):
 def test_worker_usage_totals_two_models_separately(store):
     store.worker(
         "aaa",
-        [_asst("m1", out=2, cache_read=10), _asst("m2", model="claude-opus-5-5", out=4, cache_write=6), _asst("m3", out=1)],
+        [
+            _asst("m1", out=2, cache_read=10),
+            _asst("m2", model="claude-opus-5-5", out=4, cache_write=6),
+            _asst("m3", out=1),
+        ],
     )
     assert _worker_usage(store, "aaa") == {
         "claude-sonnet-5-5": _tokens(out=3, cache_read=10),
@@ -99,7 +105,14 @@ def test_worker_usage_sums_only_the_named_workers_file(store, named, expected_ou
 
 
 def test_session_usage_counts_the_sessions_own_lines_and_none_of_its_workers(store):
-    store.operator([_asst("o1", out=5), _asst("o1", out=5), _asst("o2", model="<synthetic>", out=99), _asst("o3", model="claude-opus-5-5", inp=2)])
+    store.operator(
+        [
+            _asst("o1", out=5),
+            _asst("o1", out=5),
+            _asst("o2", model="<synthetic>", out=99),
+            _asst("o3", model="claude-opus-5-5", inp=2),
+        ]
+    )
     store.worker("aaa", [_asst("w1", out=1000)])
     assert _session_usage(store) == {"claude-sonnet-5-5": _tokens(out=5), "claude-opus-5-5": _tokens(inp=2)}
 
@@ -152,7 +165,12 @@ def _fork_rows(parent_id, own):
 
 def test_worker_usage_for_a_fork_leaves_out_the_replayed_spawning_message(store):
     store.operator([_asst("o1", out=1), _asst("spawn", model="claude-opus-5-5", inp=2, out=548)])
-    store.worker("fff", _fork_rows(SESSION, [_asst("f1", model="claude-opus-5-5", out=30), _asst("f1", model="claude-opus-5-5", out=30)]))
+    store.worker(
+        "fff",
+        _fork_rows(
+            SESSION, [_asst("f1", model="claude-opus-5-5", out=30), _asst("f1", model="claude-opus-5-5", out=30)]
+        ),
+    )
     assert _worker_usage(store, "fff") == {"claude-opus-5-5": _tokens(out=30)}
 
 
@@ -177,7 +195,12 @@ def test_ordinary_dispatch_renders_a_plugin_scoped_agent_call_with_the_model_ali
 def test_forked_dispatch_renders_a_fork_call_without_a_model():
     d = ClaudeCodeHarness().worker_dispatch("executor", "forked", None)
     assert d == WorkerDispatch(
-        kind="forked", role="executor", model=None, tool="Agent", arguments={"subagent_type": "fork"}, worker_id_field="agentId"
+        kind="forked",
+        role="executor",
+        model=None,
+        tool="Agent",
+        arguments={"subagent_type": "fork"},
+        worker_id_field="agentId",
     )
 
 
@@ -224,7 +247,9 @@ def test_cli_dispatch_prints_the_rendered_call_with_sonnet_by_default(cli_env):
 
 
 def test_cli_dispatch_passes_a_stronger_model_only_when_named(cli_env):
-    code, out, _ = _cli(["worker", "dispatch", "--role", "executor", "--kind", "ordinary", "--model", "opus", "--json"], None)
+    code, out, _ = _cli(
+        ["worker", "dispatch", "--role", "executor", "--kind", "ordinary", "--model", "opus", "--json"], None
+    )
     assert code == 0
     assert json.loads(out)["dispatch"]["model"] == "opus"
 
@@ -232,7 +257,9 @@ def test_cli_dispatch_passes_a_stronger_model_only_when_named(cli_env):
 def test_cli_forked_dispatch_takes_no_model(cli_env):
     code, out, _ = _cli(["worker", "dispatch", "--role", "executor", "--kind", "forked", "--json"], None)
     assert (code, json.loads(out)["dispatch"]["arguments"]) == (0, {"subagent_type": "fork"})
-    code, out, err = _cli(["worker", "dispatch", "--role", "executor", "--kind", "forked", "--model", "opus", "--json"], None)
+    code, out, err = _cli(
+        ["worker", "dispatch", "--role", "executor", "--kind", "forked", "--model", "opus", "--json"], None
+    )
     assert code != 0 and err.startswith("trailhead:") and "fork-takes-no-model" in err
 
 
@@ -299,7 +326,9 @@ def test_cli_harnesses_prints_the_registrys_names_and_aliases(cli_env):
     code, out, _ = _cli(["worker", "harnesses", "--json"], None)
     assert code == 0
     assert json.loads(out) == {"harnesses": known_harness_names(), "aliases": sorted(_ALIASES)}
-    assert {"claude_code", "claude", "claude-code"} <= set(json.loads(out)["harnesses"]) | set(json.loads(out)["aliases"])
+    assert {"claude_code", "claude", "claude-code"} <= (
+        set(json.loads(out)["harnesses"]) | set(json.loads(out)["aliases"])
+    )
 
 
 def test_cli_harnesses_without_json_is_refused_with_a_reason_code(cli_env):
@@ -309,7 +338,9 @@ def test_cli_harnesses_without_json_is_refused_with_a_reason_code(cli_env):
 
 
 def _shipped_worker_agents():
-    steps_files = sorted((Path(__file__).resolve().parents[2] / "tools/craft/plugins/craft/skills").glob("*/steps.json"))
+    steps_files = sorted(
+        (Path(__file__).resolve().parents[2] / "tools/craft/plugins/craft/skills").glob("*/steps.json")
+    )
     pairs = [
         (f.parent.name, step["agent"])
         for f in steps_files

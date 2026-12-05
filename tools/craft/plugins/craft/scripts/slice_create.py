@@ -101,7 +101,6 @@ import events  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import followups  # noqa: E402
 import found_work  # noqa: E402
-import parent_coverage  # noqa: E402
 import pending_check  # noqa: E402
 import set_aside  # noqa: E402
 import slice_prepare as prep  # noqa: E402
@@ -173,7 +172,9 @@ def _text(value, where: str, limit: int) -> str:
     if not isinstance(value, str) or not value or value != value.strip() or len(value) > limit:
         raise _bad(f"{where} must be a non-empty string of at most {limit} characters with no outer space")
     if any(ch in value for ch in _LINE_BREAKS) or safe(value) != value:
-        raise Refusal(f"{where} carries a line break, a control character or a credential-like string", "unsafe-text", 1)
+        raise Refusal(
+            f"{where} carries a line break, a control character or a credential-like string", "unsafe-text", 1
+        )
     return value
 
 
@@ -223,9 +224,13 @@ def load_proposal(path: str) -> Proposal:
     raw = _exact(raw, keys, "the proposal")
     spec = _name(raw["spec"], "spec")
     snap = _exact(raw["snapshot"], ("spec", "spec_revision", "open_slice_parents"), "snapshot")
-    if snap["spec"] != spec or not (isinstance(snap["spec_revision"], str) and _REVISION_RE.fullmatch(snap["spec_revision"])):
+    if snap["spec"] != spec or not (
+        isinstance(snap["spec_revision"], str) and _REVISION_RE.fullmatch(snap["spec_revision"])
+    ):
         raise _bad("the snapshot is not this spec's")
-    snap["open_slice_parents"] = [_name(n, "open_slice_parents") for n in _list(snap["open_slice_parents"], "open_slice_parents")]
+    snap["open_slice_parents"] = [
+        _name(n, "open_slice_parents") for n in _list(snap["open_slice_parents"], "open_slice_parents")
+    ]
     states = raw["enumerated_states"]
     if states is not None:
         if not isinstance(states, str) or not states.strip() or len(states) > 4000:
@@ -261,7 +266,9 @@ def load_proposal(path: str) -> Proposal:
             raise _bad("operator_answer must be null or a string")
         doc = {
             "transition": item["transition"], "parent": f"task/{_task(item['parent'], 'parent')}",
-            "spec": f"spec/{spec}", "entries": _ids(item["entries"], _F_RE, "entries") or None, "reason": item["reason"],
+            "spec": f"spec/{spec}",
+            "entries": _ids(item["entries"], _F_RE, "entries") or None,
+            "reason": item["reason"],
         }
         if doc["entries"] is None:
             raise _bad("an entry move names at least one entry")
@@ -281,7 +288,8 @@ def load_proposal(path: str) -> Proposal:
             set_aside._refuse_unfit_text(asides)
         except Refusal:
             raise
-        if not all(isinstance(a["criterion"], str) and _AC_RE.fullmatch(a["criterion"]) and isinstance(a["waits_on"], str)
+        if not all(
+            isinstance(a["criterion"], str) and _AC_RE.fullmatch(a["criterion"]) and isinstance(a["waits_on"], str)
                    and a["waits_on"].strip() for a in asides) or len({a["criterion"] for a in asides}) != len(asides):
             raise _bad("each set-aside needs a distinct ACn criterion and a non-empty waits_on")
     closes = []
@@ -585,7 +593,10 @@ def build_writes(ctx: Ctx) -> list[Write]:
             lambda: "; ".join(f"{a['criterion']} waits on: {a['waits_on']}" for a in p.set_asides),
             lambda: [spec_id], lambda: _apply_set_aside(ctx),
             landed=lambda: all(
-                any(k[0] == c and e.kind == "set aside" and e.status == "waiting" for k, e in ctx.waiting_keys().items())
+                any(
+                    k[0] == c and e.kind == "set aside" and e.status == "waiting"
+                    for k, e in ctx.waiting_keys().items()
+                )
                 for c in criteria),
         ))
     writes.append(Write(
@@ -643,7 +654,9 @@ def validate_criteria(ctx: Ctx, read: sp.SpecRead) -> None:
     p = ctx.p
     wanted = set(p.covers) | set(p.partial)
     if set(p.criteria) != wanted:
-        raise Refusal("the quoted criteria must be exactly those the slice covers or partly covers", "criteria-not-quoted", 1)
+        raise Refusal(
+            "the quoted criteria must be exactly those the slice covers or partly covers", "criteria-not-quoted", 1
+        )
     try:
         words = checklist_gather._criteria(read.body)
     except covers_gate.DuplicateHeadingError as err:
@@ -666,7 +679,9 @@ def validate_closes(ctx: Ctx) -> None:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = pending_check.main(
                 ["stuck", f"--spec={ctx.name}", f"--parent={parent}", f"--vault={ctx.vault}"], ctx.runner)
-        stuck = out.getvalue().strip().removeprefix("stuck: ").split(", ") if out.getvalue().startswith("stuck: ") else []
+        stuck = (
+            out.getvalue().strip().removeprefix("stuck: ").split(", ") if out.getvalue().startswith("stuck: ") else []
+        )
         if rc != 0 or not {e["criterion"] for e in item["entries"]} <= set(stuck):
             raise Refusal(f"task/{parent} is not stuck on those manual checks alone", "close-not-stuck", 1)
 
@@ -708,7 +723,10 @@ class Outcome:
 
 
 def _refused(r: Refusal) -> Outcome:
-    return Outcome("refused", [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"])
+    return Outcome(
+        "refused",
+        [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"],
+    )
 
 
 class _Wrote(Exception):
@@ -718,7 +736,9 @@ class _Wrote(Exception):
 def _open_parents(ctx: Ctx):
     found = sp.slice_parents(
         ctx.runner, ctx.vault, ctx.name, "-status:done -status:dropped -status:superseded", sp.OPEN_STATUSES)
-    adopted = next((n for n, side, body in found if ctx.run and gather._labels(side).get(sp.RUN_LABEL) == ctx.run), None)
+    adopted = next(
+        (n for n, side, body in found if ctx.run and gather._labels(side).get(sp.RUN_LABEL) == ctx.run), None
+    )
     bodies = {n: body for n, _, body in found}
     return [n for n, _, _ in found], adopted, bodies
 

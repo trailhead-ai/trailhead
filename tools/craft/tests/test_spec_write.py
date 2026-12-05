@@ -80,7 +80,9 @@ def test_place_refuses_a_spec_changed_after_its_read_and_leaves_the_other_writer
     done = lore(["record", "update", "spec/the-spec", "--base", stale], other)
     assert done.returncode == 0, done.stderr
     left = revisions(lore, ["spec/the-spec"])
-    rc, out, err = place(lore, capsys, tmp_path, "- **mine** — a claim. (`task/mine`, closed 2026-02-04)\n", revision=stale)
+    rc, out, err = place(
+        lore, capsys, tmp_path, "- **mine** — a claim. (`task/mine`, closed 2026-02-04)\n", revision=stale
+    )
     assert (rc, out, code_of(err)) == (2, "", "stale-spec")
     assert revisions(lore, ["spec/the-spec"]) == left
     assert "**mine**" not in body_of(lore)

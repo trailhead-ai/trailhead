@@ -121,7 +121,11 @@ def test_a_proposal_offers_confirm_redirect_and_stop():
     assert [c in text for c in ("- confirm:", "- redirect:", "- stop:")] == [True, True, True]
 
 
-DECISION = {"question": "Which surface first?", "options": ["the CLI", "the web page"], "recommendation": "the web page"}
+DECISION = {
+    "question": "Which surface first?",
+    "options": ["the CLI", "the web page"],
+    "recommendation": "the web page",
+}
 
 
 def test_a_decision_lists_numbered_options_and_the_recommendation_by_number():
@@ -178,7 +182,11 @@ def test_a_prepare_note_is_shown_above_the_choices_at_every_stop():
     for text in (shown(), sr.render_result("waiting", "The reason.", []), sr.render_blocked(["It is blocked."])):
         noted = sr.with_notes(text, notes)
         head, _, choices = noted.partition("## Your choices")
-        assert "## Notes" in head and "- reopen-abandoned: write-failed" in head and choices == text.partition("## Your choices")[2]
+        assert (
+            "## Notes" in head
+            and "- reopen-abandoned: write-failed" in head
+            and choices == text.partition("## Your choices")[2]
+        )
         assert sr.with_notes(text, []) == text
 
 
@@ -203,5 +211,6 @@ def test_an_open_slice_blocked_for_a_code_the_detector_does_not_emit_gets_the_ge
     assert line == f"- task/first: First slice ({FALLBACK_REASON})"
 
 
-def test_the_open_slice_reasons_the_stop_explains_are_codes_the_stuck_detector_emits():  # inert-gate: allow code-vs-document consistency check
+# inert-gate: allow code-vs-document consistency check
+def test_the_open_slice_reasons_the_stop_explains_are_codes_the_stuck_detector_emits():
     assert set(sr._FOLLOWUP_CODES) <= {*pending_check.STUCK_REASON_CODES, "unread"}

@@ -1,4 +1,5 @@
-"""`trailhead worker dispatch`, `trailhead worker usage` and `trailhead worker harnesses`: the run engine's view of the harness worker seam.
+"""`trailhead worker dispatch`, `trailhead worker usage` and `trailhead worker harnesses`: the run engine's view of
+the harness worker seam.
 
 Role, kind and model come from closed allowlists; a refusal is a `WorkerError` carrying a reason code and
 never a traceback. Everything harness-specific (the call that starts a worker, the transcript that holds its

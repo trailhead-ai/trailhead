@@ -153,7 +153,13 @@ REFUSALS = [
     ("success-outcome-not-an-outcome", _set("draft", "success", ["finished"]), "unknown-outcome", "draft", "success"),
     ("script-step-with-agent", _set("each", "agent", "safe"), "field-not-for-kind", "each", "agent"),
     ("outcomes-on-end-step", _set("stop", "outcomes", {"x": "stop"}), "field-not-for-kind", "stop", "outcomes"),
-    ("duplicate-step-name", lambda d: d["steps"].append({"name": "stop", "kind": "end"}), "duplicate-step", "stop", "name"),
+    (
+        "duplicate-step-name",
+        lambda d: d["steps"].append({"name": "stop", "kind": "end"}),
+        "duplicate-step",
+        "stop",
+        "name",
+    ),
 ]
 
 
@@ -254,7 +260,9 @@ def test_a_harness_name_in_any_field_is_refused(tmp_path, agents, mutate, step, 
 
 
 def test_the_harness_names_are_the_injected_ones_so_a_name_not_in_the_list_is_allowed(tmp_path, agents):
-    assert _load(tmp_path, agents, _doc(_in_script), harnesses=["other"])["steps"]["each"]["script"] == "claude_code_next.py"
+    assert _load(tmp_path, agents, _doc(_in_script), harnesses=["other"])["steps"]["each"]["script"] == (
+        "claude_code_next.py"
+    )
 
 
 def test_the_shipped_agent_definitions_name_which_agents_can_start_another_agent(tmp_path):
@@ -301,7 +309,13 @@ def test_the_cli_could_not_check_when_the_harness_names_cannot_be_read(tmp_path,
         ("writer", ["Read"], False),
         ("spawner", ["Read", "Grep", "Agent"], False),
     ],
-    ids=["exactly-the-declared-tools", "fewer-than-declared", "extra-shell-tool", "write-not-declared", "agent-tool-even-when-declared"],
+    ids=[
+        "exactly-the-declared-tools",
+        "fewer-than-declared",
+        "extra-shell-tool",
+        "write-not-declared",
+        "agent-tool-even-when-declared",
+    ],
 )
 def test_a_worker_agent_may_hold_no_tool_beyond_the_ones_its_step_declares(tmp_path, agents, agent, declared, ok):
     def f(doc):
@@ -328,7 +342,9 @@ def test_a_step_without_declared_tools_loads_with_tools_none(tmp_path, agents):
     assert _load(tmp_path, agents, _doc())["steps"]["draft"]["tools"] is None
 
 
-@pytest.mark.parametrize("value", ["Read", [], ["Read", 3], ["Read Write"]], ids=["string", "empty", "non-string", "not-a-name"])
+@pytest.mark.parametrize(
+    "value", ["Read", [], ["Read", 3], ["Read Write"]], ids=["string", "empty", "non-string", "not-a-name"]
+)
 def test_declared_tools_that_are_not_a_list_of_tool_names_are_refused(tmp_path, agents, value):
     err = _refusal(tmp_path, agents, _doc(_set("draft", "tools", value)))
     assert (err.code, err.step, err.field) == ("bad-type", "draft", "tools")

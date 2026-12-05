@@ -727,7 +727,10 @@ def test_the_end_action_after_a_create_names_the_parent_and_the_parents_it_close
         "created",
         {
             "parent": ["task/the-new-slice"],
-            "write": ["close-stuck | task/an-older-slice | AC3 move to pending checks", "task | task/the-new-slice | x"],
+            "write": [
+                "close-stuck | task/an-older-slice | AC3 move to pending checks",
+                "task | task/the-new-slice | x",
+            ],
         },
     )
 
@@ -1536,7 +1539,8 @@ def _printed_action_kinds() -> set[str]:
     return kinds - {"script-run"}
 
 
-def test_the_slice_skill_names_every_action_kind_and_answer_kind_the_engine_emits():  # inert-gate: allow code-vs-document consistency check
+# inert-gate: allow code-vs-document consistency check
+def test_the_slice_skill_names_every_action_kind_and_answer_kind_the_engine_emits():
     text = SLICE_SKILL.read_text(encoding="utf-8")
     wanted = _printed_action_kinds() | set(run_engine.ANSWER_KINDS)
 

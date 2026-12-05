@@ -803,13 +803,20 @@ def _build_parser() -> argparse.ArgumentParser:
     outcome_p.add_argument("--output-file", required=True, metavar="PATH", help="The session's captured final output.")
     outcome_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
 
-    worker_p = subparsers.add_parser("worker", help="Start workers and read their token usage through the harness (JSON).")
+    worker_p = subparsers.add_parser(
+        "worker", help="Start workers and read their token usage through the harness (JSON)."
+    )
     worker_sub = worker_p.add_subparsers(dest="worker_command", metavar="<verb>")
     wdispatch_p = worker_sub.add_parser("dispatch", help="Print how the harness starts a worker of a role and kind.")
     wdispatch_p.add_argument("--role", required=True, help="The worker's role (a craft agent name).")
     wdispatch_p.add_argument("--kind", required=True, help="ordinary or forked.")
     wdispatch_p.add_argument(
-        "--model", default=None, help="Model tier for an ordinary worker (default sonnet; pass the stronger tier only after a failed sonnet attempt)."
+        "--model",
+        default=None,
+        help=(
+            "Model tier for an ordinary worker "
+            "(default sonnet; pass the stronger tier only after a failed sonnet attempt)."
+        ),
     )
     wdispatch_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
     wusage_p = worker_sub.add_parser("usage", help="Print token totals per model for one worker or this session.")
@@ -817,7 +824,9 @@ def _build_parser() -> argparse.ArgumentParser:
     wusage_group.add_argument("--worker", metavar="ID", help="The worker's id, as its Agent result names it.")
     wusage_group.add_argument("--session", action="store_true", default=False, help="This session's own transcript.")
     wusage_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
-    wharnesses_p = worker_sub.add_parser("harnesses", help="Print the harness names and aliases a ritual file may not name.")
+    wharnesses_p = worker_sub.add_parser(
+        "harnesses", help="Print the harness names and aliases a ritual file may not name."
+    )
     wharnesses_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
 
     broker_p = subparsers.add_parser(

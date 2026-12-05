@@ -24,7 +24,6 @@ from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_t
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-import run_engine  # noqa: E402
 import slice_render  # noqa: E402
 import slice_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -271,7 +270,9 @@ def test_confirming_after_a_redirect_writes_the_latest_proposal_not_the_first(sl
     answer(slice_world, "confirm")
     assert slice_world.next().json["action"] == "end"
 
-    hits = json.loads(lore(["search", f"kind:task related-spec:{SPEC} has:label.craft.slice-parent", "--json"]).stdout)["hits"]
+    hits = json.loads(lore(["search", f"kind:task related-spec:{SPEC} has:label.craft.slice-parent", "--json"]).stdout)[
+        "hits"
+    ]
     assert [h["title"] for h in hits] == ["Second slice of the thing"]
 
 

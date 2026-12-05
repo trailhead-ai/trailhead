@@ -390,7 +390,9 @@ def _security_urgent(e: followups.Entry) -> bool:
     except Exception:
         urgent = None
     if not isinstance(urgent, bool):
-        raise Refusal(f"the security-urgent reading of {e.id} is missing or unreadable", "security-reading-unreadable", 2)
+        raise Refusal(
+            f"the security-urgent reading of {e.id} is missing or unreadable", "security-reading-unreadable", 2
+        )
     return urgent
 
 

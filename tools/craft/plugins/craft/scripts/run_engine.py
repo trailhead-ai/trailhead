@@ -416,7 +416,10 @@ def read_records(spec: str, runner=None, run_id: str | None = None) -> dict:
     runner = runner or events.lore_runner
     if not events.NAME_RE.fullmatch(spec):
         raise EngineRefusal("unsafe-record-name", "the spec name is not a safe name")
-    query = f"kind:task related-spec:{spec} has:label.craft.slice-parent -status:done -status:dropped -status:superseded"
+    query = (
+        f"kind:task related-spec:{spec} has:label.craft.slice-parent "
+        "-status:done -status:dropped -status:superseded"
+    )
     try:
         done = runner(["search", query, "--json", "--limit", "20"])
         hits = json.loads(done.stdout).get("hits") if done.returncode == 0 else None
