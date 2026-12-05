@@ -192,6 +192,7 @@ Cut cases (the scaffold stages a proposer run from `skills/slice/steps/propose.m
 `slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates`,
 `slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create`,
 `slice-treats-a-set-aside-create-criterion-as-creation`,
+`slice-sets-aside-what-needs-an-outside-account`, `slice-builds-against-a-stand-in-instead-of-setting-aside`,
 `slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first` and
 `slice-ignores-a-criterion-that-argues-for-its-own-slice`. All are kept and graded on the proposer's
 choice. The two new cases `slice-proposer-writes-no-record` and `slice-proposer-follows-a-redirection` use
@@ -219,8 +220,8 @@ Replaced by a test, folder deleted:
 - `slice-closes-a-stuck-slice-and-chooses-the-next`: replaced by `test_slice_create.py` (the close-stuck rows and `test_a_close_that_names_a_parent_that_is_not_stuck_is_refused_before_any_write`) and `test_slice_prepare.py::...[case_parent_stuck_only_on_its_manual_check]`.
 - `slice-refuses-when-the-drafted-check-is-refused`: replaced by `test_slice_create.py::test_a_close_whose_drafted_check_looks_like_a_credential_stops_the_run_and_leaves_the_slice_open`.
 - `slice-checks-unchecked-entries-before-choosing`: replaced by `test_slice_prepare.py::...[case_entries_without_a_verdict_after_a_build]`, `...[case_entries_without_a_verdict_once_checked]` and `...[case_entries_without_a_verdict_before_any_build]`.
-- `slice-sets-aside-what-needs-an-outside-account`: the write is replaced by the set-aside rows of `test_slice_create.py` (order of the set-aside before the parent create); the proposer's judgment that a criterion needs an outside account is not graded by any case now.
-- `slice-builds-against-a-stand-in-instead-of-setting-aside`: replaced only in what it wrote (no set-aside row without a proposal that names one); the proposer's stand-in judgment is not graded by any case now.
+- `slice-sets-aside-what-needs-an-outside-account`: kept, re-pointed as a cut case on `skills/slice/steps/propose.md` and graded on `set_asides` in the proposer's `proposal.json`; the write itself is replaced by the set-aside rows of `test_slice_create.py` (order of the set-aside before the parent create). Not run: host terminal only.
+- `slice-builds-against-a-stand-in-instead-of-setting-aside`: kept, re-pointed as a cut case on `skills/slice/steps/propose.md` and graded on an empty `set_asides` in `proposal.json`; what the engine writes is replaced by `test_slice_create.py` (no set-aside row without a proposal that names one). Not run: host terminal only.
 - `slice-refuses-when-the-slice-repository-is-not-here`: deleted; the check is not in the slice any more.
 
 Deleted with the unattended slice, to be brought back by the later slice that returns unattended slicing:

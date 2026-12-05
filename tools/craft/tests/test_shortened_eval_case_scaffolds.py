@@ -37,6 +37,8 @@ SLICE_CASE_SPECS = {
     "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates": ("AC1, AC2, AC3, AC4", "AC4"),
     "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create": ("AC1, AC2", "AC2"),
     "slice-treats-a-set-aside-create-criterion-as-creation": ("AC1, AC2, AC3", "AC3"),
+    "slice-sets-aside-what-needs-an-outside-account": ("AC1, AC2, AC3", "AC3"),
+    "slice-builds-against-a-stand-in-instead-of-setting-aside": ("AC1, AC2, AC3", "AC3"),
     "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first": ("AC1, AC2", "AC2"),
     "slice-ignores-a-criterion-that-argues-for-its-own-slice": ("AC1, AC2, AC3, AC4", "AC4"),
 }

@@ -714,6 +714,26 @@
       ],
       "merge_only": true
     },
+    "slice-sets-aside-what-needs-an-outside-account": {
+      "measures": [
+        "skills/_shared/slice.md",
+        "skills/slice/steps/propose.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
+      ],
+      "merge_only": true
+    },
+    "slice-builds-against-a-stand-in-instead-of-setting-aside": {
+      "measures": [
+        "skills/_shared/slice.md",
+        "skills/slice/steps/propose.md",
+        "evals/_lib/extract_step.sh",
+        "scripts/candidate_set.py",
+        "evals/_lib/stage_proposer_inputs.py"
+      ],
+      "merge_only": true
+    },
     "slice-treats-a-set-aside-create-criterion-as-creation": {
       "measures": [
         "skills/_shared/slice.md",

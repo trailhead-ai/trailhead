@@ -380,6 +380,8 @@ SHORTENED_CASES = [
         "slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates",
         "slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create",
         "slice-treats-a-set-aside-create-criterion-as-creation",
+        "slice-sets-aside-what-needs-an-outside-account",
+        "slice-builds-against-a-stand-in-instead-of-setting-aside",
         "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first",
         "slice-ignores-a-criterion-that-argues-for-its-own-slice",
     )),
