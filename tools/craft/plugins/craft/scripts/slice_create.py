@@ -123,6 +123,7 @@ _F_RE = re.compile(r"F[1-9][0-9]*")
 _TASK_RE = re.compile(r"task/([A-Za-z0-9._/-]+)")
 _REVISION_RE = re.compile(r"[0-9a-f]{64}")
 _STATE_HEADING_RE = re.compile(r"^ {0,3}#{1,2}(?:[ \t]|\Z)")
+_STATE_FIELD_RE = re.compile(r"^ {0,3}(?:\*\*[^*\n]+:\*\*|-[ \t]+\*\*AC[0-9]+\*\*[ \t]*\u2014)")
 _LINE_BREAKS = "\n\r\x0b\x0c\x85  "
 _TRANSITIONS = ("drop", "restore", "keep")
 _REMEDIES = {
@@ -261,9 +262,12 @@ def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
         if not isinstance(states, str) or not states.strip() or len(states) > 4000:
             raise _bad("enumerated_states must be null or a non-empty string")
         for line in states.split("\n"):
-            if _STATE_HEADING_RE.match(line) or safe(line) != line or any(ch in line for ch in _LINE_BREAKS):
-                raise Refusal("enumerated_states holds a heading line, a line break other than a newline, a control "
-                              "character or a credential-like string", "unsafe-text", 1)
+            if (
+                _STATE_HEADING_RE.match(line) or _STATE_FIELD_RE.match(line) or safe(line) != line
+                or any(ch in line for ch in _LINE_BREAKS)
+            ):
+                raise Refusal("enumerated_states holds a heading or field line, a line break other than a newline, a "
+                              "control character or a credential-like string", "unsafe-text", 1)
     criteria = {}
     for item in _list(raw["criteria"], "criteria"):
         item = _exact(item, ("id", "text"), "a criteria item")

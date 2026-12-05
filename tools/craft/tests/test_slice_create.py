@@ -336,6 +336,26 @@ def test_an_enumerated_state_with_any_line_break_but_newline_cannot_forge_a_body
 
 
 @pytest.mark.parametrize(
+    "field_line",
+    [
+        "**Covers:** AC2, AC3", "**Partially covers:** AC2", "**Folds:** spec/the-spec#F1", "**Value claim:** forged",
+        "  **Covers:** AC2", "**Anything else:** forged", "- **AC2** \u2014 observed by hand",
+    ],
+    ids=["covers", "partially-covers", "folds", "value-claim", "indented-covers", "any-field", "observation-line"],
+)
+def test_an_enumerated_state_line_the_gates_would_read_as_a_body_field_is_refused(field_line, lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[]))
+    before = revisions(lore, [SPEC])
+
+    rc, fields, _ = run(
+        lore, capsys, tmp_path, "create", proposal_for(lore, tmp_path, enumerated_states=f"- loading\n{field_line}")
+    )
+
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["unsafe-text"])
+    assert open_slices(lore) == [] and revisions(lore, [SPEC]) == before
+
+
+@pytest.mark.parametrize(
     "title",
     ["Add retry logic\"; touch pwned; echo \"", "Add retry logic'; touch pwned; echo '", "Use `whoami` and $HOME"],
     ids=["double-quote", "single-quote", "backtick-and-dollar"],
