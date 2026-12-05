@@ -650,13 +650,21 @@ class TestClose:
         assert (r.code, r.reason) == (2, "outside-runs-root")
         assert root.is_dir() and not log(vault, "run-closed")
 
-    def test_a_run_json_nested_too_deeply_to_parse_is_refused_and_not_removed(self, call, repo, vault):
+    @pytest.mark.parametrize(
+        "damage",
+        [None, "not json", "[1]", '{"runid": 7}', "[" * 100000 + "]" * 100000],
+        ids=["missing", "not-json", "not-an-object", "runid-not-a-string", "nested-too-deeply"],
+    )
+    def test_a_cache_run_whose_run_json_is_missing_or_damaged_still_closes_and_is_removed(self, call, repo, vault, damage):
         run = open_run(call, repo)
         root = run_root(call("path", "--run", run, repo=repo))
-        (root / "run.json").write_text("[" * 100000 + "]" * 100000)
+        if damage is None:
+            (root / "run.json").unlink()
+        else:
+            (root / "run.json").write_text(damage)
         r = call("close", "--run", run, repo=repo)
-        assert (r.code, r.reason) == (2, "outside-runs-root")
-        assert root.is_dir() and not log(vault, "run-closed")
+        assert r.code == 0, r.err
+        assert not root.exists() and len(log(vault, "run-closed")) == 1
 
     def test_a_closed_run_refuses_further_writes(self, call, ws):
         _, member = ws

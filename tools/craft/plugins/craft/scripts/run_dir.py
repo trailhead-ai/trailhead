@@ -1034,7 +1034,9 @@ def _cmd_path(ctx: Ctx, a) -> int:
 
 
 def _cache_dir_names_run(pl: Placement, root: Path, runid: str) -> bool:
-    """True when root is a directory to remove, False when it is absent; refuses anything else."""
+    """True when root is a directory to remove, False when it is absent; refuses a symlink, a
+    directory outside the runs root and one whose run.json names another run. A run.json that is
+    missing or unreadable does not make the folder another run's: it is this run's cache."""
     if not os.path.lexists(root):
         return False
     real_root = Path(os.path.realpath(pl.runs_root))
@@ -1044,7 +1046,7 @@ def _cache_dir_names_run(pl: Placement, root: Path, runid: str) -> bool:
         named = json.loads((root / "run.json").read_text()).get("runid")
     except (OSError, ValueError, RecursionError, AttributeError):
         named = None
-    if named != runid:
+    if isinstance(named, str) and named != runid:
         raise Refusal(f"{root} holds run.json naming {str(named)[:40]!r}, not {runid}", "outside-runs-root")
     return True
 
