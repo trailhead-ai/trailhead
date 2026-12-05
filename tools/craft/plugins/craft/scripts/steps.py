@@ -21,7 +21,10 @@ injected as `harness_names`; the CLI reads them from `trailhead worker harnesses
 
 A worker step may not name an agent whose definition can start another agent. Only the `tools:` line of the
 agent file is read, and it fails closed: no frontmatter, an unterminated one, or no `tools:` key is refused,
-because an agent with no `tools:` line inherits every tool, `Agent` included. A worker step that declares
+because an agent with no `tools:` line inherits every tool, `Agent` included. So is a `tools:` line that is
+not one plain comma list: an empty one (`agent-tools-empty`), a block list or a folded or literal scalar
+(`agent-tools-block`), one holding a `#` (`agent-tools-comment`), and a second `tools:` key
+(`agent-tools-duplicate`). A worker step that declares
 `tools` (a list of tool names, the most its agent may hold) is refused `agent-tool-not-declared` when the agent's
 `tools:` line grants anything outside that list, so a write-free role cannot be handed a shell by editing its
 definition; the same fail-closed reading applies.
@@ -103,12 +106,23 @@ def agent_tools(path: Path) -> list[str]:
         end = next(i for i, line in enumerate(lines[1:], 1) if line.strip() == "---")
     except StopIteration:
         raise AgentDefinitionError("agent-unreadable", f"{path} has an unterminated frontmatter") from None
-    for line in lines[1:end]:
-        m = re.match(r"^tools:\s*(.*)$", line)
-        if m:
-            raw = m.group(1).strip().strip("[]")
-            return [t.strip().strip("'\"") for t in raw.split(",") if t.strip()]
-    raise AgentDefinitionError("agent-tools-missing", f"{path} has no tools: line, so it inherits every tool")
+    front = lines[1:end]
+    found = [i for i, line in enumerate(front) if re.match(r"^tools:", line)]
+    if not found:
+        raise AgentDefinitionError("agent-tools-missing", f"{path} has no tools: line, so it inherits every tool")
+    if len(found) > 1:
+        raise AgentDefinitionError("agent-tools-duplicate", f"{path} has more than one tools: line")
+    i = found[0]
+    raw = front[i][len("tools:") :].strip()
+    if "#" in raw:
+        raise AgentDefinitionError("agent-tools-comment", f"{path}: the tools: line holds a #, which is not read")
+    following = front[i + 1] if i + 1 < len(front) else ""
+    if raw[:1] in ("|", ">") or (not raw and (following[:1] in (" ", "\t") or following.startswith("- "))):
+        raise AgentDefinitionError("agent-tools-block", f"{path}: tools is a block list or scalar, not one line")
+    listed = [t.strip().strip("'\"") for t in raw.strip("[]").split(",") if t.strip()]
+    if not listed:
+        raise AgentDefinitionError("agent-tools-empty", f"{path}: the tools: line names no tool")
+    return listed
 
 
 def agent_can_start_agent(path: Path) -> bool:

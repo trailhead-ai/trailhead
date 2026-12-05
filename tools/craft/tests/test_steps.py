@@ -395,3 +395,31 @@ def test_a_files_field_that_is_not_names_for_success_outcomes_is_refused(tmp_pat
     err = _refusal(tmp_path, agents, _doc(_set("draft", "files", files)))
 
     assert (err.code, err.step, err.field) == (code, "draft", "files")
+
+
+@pytest.mark.parametrize(
+    "tools_lines,code",
+    [
+        (["tools:"], "agent-tools-empty"),
+        (["tools: []"], "agent-tools-empty"),
+        (["tools:", "  - Read", "  - Agent"], "agent-tools-block"),
+        (["tools:", "- Read", "- Agent"], "agent-tools-block"),
+        (["tools: >", "  Read, Agent"], "agent-tools-block"),
+        (["tools: |", "  Read, Agent"], "agent-tools-block"),
+        (["tools: Agent # a comment"], "agent-tools-comment"),
+        (["tools: Read, Write # Agent"], "agent-tools-comment"),
+        (["tools: Read", "tools: Read, Agent"], "agent-tools-duplicate"),
+    ],
+    ids=[
+        "empty", "empty-flow-list", "block-list", "unindented-block-list", "folded-scalar", "literal-scalar",
+        "comment-hiding-agent", "comment-after-tools", "duplicate-key",
+    ],
+)
+def test_a_tools_line_that_cannot_be_read_as_one_plain_list_is_refused_not_read_as_no_tools(
+    tmp_path, agents, tools_lines, code
+):
+    _agent(tmp_path, "odd", ["---", "name: odd", *tools_lines, "---", "body"])
+
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "agent", "odd")))
+
+    assert (err.code, err.step, err.field) == (code, "draft", "agent")
