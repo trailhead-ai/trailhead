@@ -34,7 +34,8 @@ Writer contract: `append_event` appends one event to
 camp-declared host name else the reduced short hostname, and the month is the
 event's own UTC month. It fills in `id`, `time`, `source` and `sinceprevms`
 (milliseconds since the run's latest event on any host, reading only months from
-the month before the run's opening month on). Under an exclusive `flock` on the file itself it
+the month before the run's opening month on). Under an exclusive `flock` on the vault's `.lore.lock` (the lock `lore sync` holds while it
+rebases) and then on the file itself it
 writes a newline if the last byte is not one, then the event as one `O_APPEND`
 write, then fsyncs; it never truncates or rewrites and creates no lock or
 temporary file under `events/`. The serialised line goes through
@@ -62,6 +63,7 @@ stderr and exits 2.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -483,6 +485,24 @@ def _credential_field(event: dict) -> str:
     return "event"
 
 
+VAULT_LOCK_NAME = ".lore.lock"
+
+
+@contextlib.contextmanager
+def _vault_lock(root: Path):
+    """Hold lore's vault write lock (the exclusive flock on `<vault>/.lore.lock` that
+    `lore sync` holds across a rebase), so an append never lands mid-rebase."""
+    try:
+        fd = os.open(root / VAULT_LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    except OSError:
+        raise EventRefused("unwritable") from None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def _write_locked(path: Path, line: bytes) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -573,7 +593,8 @@ def append_event(
     line = serialize(event)
     if criterion_gate.scrub_credential_shaped(line) != line:
         raise EventRefused("credential-shaped", _credential_field(event))
-    _write_locked(root / "events" / host / f"{stamp[:7]}.jsonl", (line + "\n").encode("utf-8"))
+    with _vault_lock(root):
+        _write_locked(root / "events" / host / f"{stamp[:7]}.jsonl", (line + "\n").encode("utf-8"))
     return event
 
 

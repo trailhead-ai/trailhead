@@ -767,6 +767,23 @@ def test_an_append_waits_while_another_process_holds_the_files_lock(tmp_path):
     assert len(_lines(path)) == 1
 
 
+def test_an_append_waits_while_the_vaults_write_lock_is_held(tmp_path):
+    lock = os.open(tmp_path / ".lore.lock", os.O_RDWR | os.O_CREAT)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    writer = subprocess.Popen(
+        [sys.executable, "-c", _CONCURRENT_WRITER, str(SCRIPTS), str(tmp_path), "left", "1"]
+    )
+    path = tmp_path / "events" / "hosta" / "2026-11.jsonl"
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            writer.wait(timeout=1.5)
+        assert not path.exists() or path.read_bytes() == b""
+    finally:
+        os.close(lock)
+    assert writer.wait(timeout=60) == 0
+    assert len(_lines(path)) == 1
+
+
 def _hosts_env(tmp_path, content=None, **extra):
     cfg = tmp_path / "camp-cfg"
     cfg.mkdir(exist_ok=True)
