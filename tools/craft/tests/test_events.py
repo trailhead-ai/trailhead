@@ -667,6 +667,18 @@ def test_a_vault_path_that_is_not_a_directory_is_refused(lore_runner, tmp_path):
     assert err.value.code == "vault-missing"
 
 
+def test_an_injected_vault_root_that_does_not_exist_is_refused_and_not_created(tmp_path):
+    gone = tmp_path / "gone"
+
+    with pytest.raises(events.EventRefused) as err:
+        events.append_event(
+            "run-opened", {"repokey": "0123456789abcdef"}, host="hosta", now=_clock(T0), vault_root=gone, **_fields()
+        )
+
+    assert err.value.code == "vault-missing"
+    assert not gone.exists()
+
+
 def test_an_injected_vault_root_skips_lore_entirely(tmp_path):
     def no_lore(argv, stdin=None):
         raise AssertionError("lore was called")

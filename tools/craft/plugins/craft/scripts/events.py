@@ -547,6 +547,8 @@ def append_event(
     elif not isinstance(host, str) or not _HOST_RE.fullmatch(host):
         raise EventRefused("bad-host")
     root = Path(vault_root) if vault_root is not None else resolve_vault(runner)
+    if not root.is_dir():
+        raise EventRefused("vault-missing")
     moment = (now or (lambda: datetime.now(timezone.utc)))()
     stamp = _utc_ms(moment)
     try:
