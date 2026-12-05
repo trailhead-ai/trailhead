@@ -454,6 +454,47 @@ def test_a_run_killed_at_any_write_resumes_to_one_parent_and_the_records_of_an_u
     assert state_of(lore, [SPEC, done, stuck, f"task/{parents[0]}"]) == expected
 
 
+DROPPED_ENTRY = ENTRY.replace("status: open", "status: dropped: nowhere: another service")
+
+
+def seed_restore(lore):
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[], followups=DROPPED_ENTRY))
+    return seed_done_slice(lore, "the-spec", covers="AC4")
+
+
+def restore_proposal(lore, tmp_path, done):
+    return proposal_for(lore, tmp_path, entry_moves=[{
+        "transition": "restore", "parent": done, "entries": ["F1"], "reason": "it matters after all",
+        "operator_answer": None,
+    }])
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("nth", range(1, 4))
+def test_a_run_killed_at_a_restore_proposal_write_resumes_to_one_parent_and_the_records_of_an_uninterrupted_run(
+    nth, when, lore, capsys, tmp_path
+):
+    clean_root = tmp_path / "clean"
+    clean_root.mkdir()
+    clean = LoreRunner(clean_root / "lore")
+    clean_done = seed_restore(clean)
+    rc, fields, err = run(clean, capsys, clean_root, "create", restore_proposal(clean, clean_root, clean_done))
+    assert rc == 0, err
+    expected = state_of(clean, [SPEC, clean_done, fields["parent"][0]])
+    assert "restored from F1" in expected[SPEC][0]
+
+    done = seed_restore(lore)
+    proposal = restore_proposal(lore, tmp_path, done)
+    with pytest.raises(Crash):
+        run(lore, capsys, tmp_path, "create", proposal, runner=CrashingRunner(lore, nth, when))
+    capsys.readouterr()
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal)
+    assert rc == 0 and fields["outcome"][0] in ("created", "adopted"), (fields, err)
+    parents = open_slices(lore)
+    assert len(parents) == 1
+    assert state_of(lore, [SPEC, done, f"task/{parents[0]}"]) == expected
+
+
 def test_a_change_by_another_writer_between_the_kill_and_the_rerun_is_still_stale(lore, capsys, tmp_path):
     done, stuck = seed_full(lore)
     proposal = full_proposal(lore, tmp_path, done)

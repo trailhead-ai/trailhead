@@ -530,6 +530,22 @@ def _entries_state(ctx: Ctx, ids: list[str], test: Callable[[followups.Entry], b
     return all(i in entries and test(entries[i]) for i in ids)
 
 
+def _move_landed(ctx: Ctx, doc: dict, test: Callable[[followups.Entry], bool] | None) -> Callable[[], bool] | None:
+    if doc["transition"] == "restore":
+        def restored() -> bool:
+            try:
+                entries = ctx.entries().values()
+            except (followups.FollowupsError, covers_gate.DuplicateHeadingError, Refusal):
+                return False
+            return all(
+                any(e.status_kind == "open" and e.found == f"restored from {i}" for e in entries)
+                for i in doc["entries"])
+        return restored
+    if test is None:
+        return None
+    return lambda: _entries_state(ctx, doc["entries"], test)
+
+
 def build_writes(ctx: Ctx) -> list[Write]:
     p, writes = ctx.p, []
     spec_id = ctx.spec_id
@@ -560,7 +576,7 @@ def build_writes(ctx: Ctx) -> list[Write]:
             f"{p.digest}:entry-{kind}:{i}", f"entry-{kind}", spec_id,
             lambda doc=doc: f"{', '.join(doc['entries'])} for {doc['parent']}: {doc['reason']}",
             lambda: [spec_id], lambda doc=doc: _apply_move(ctx, doc),
-            landed=(lambda doc=doc, test=test: _entries_state(ctx, doc["entries"], test)) if test else None,
+            landed=_move_landed(ctx, doc, test),
         ))
     if p.set_asides:
         criteria = [a["criterion"] for a in p.set_asides]
