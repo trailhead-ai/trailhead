@@ -1064,7 +1064,7 @@ def _cmd_close(ctx: Ctx, a) -> int:
         if state.closed:
             raise Refusal("the run is already closed", "run-closed")
         ctx.emit("run-closed", {"outcome": a.outcome}, state.opened, step=state.step or "close",
-                 seq=state.seq, branch="run", attempt=0)
+                 seq=state.seq, branch="run", attempt=0, task=state.task)
         removed = False
         if present:
             shutil.rmtree(root)

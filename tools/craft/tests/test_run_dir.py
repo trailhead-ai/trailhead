@@ -606,6 +606,15 @@ class TestClose:
         assert r.code == 0 and not root.exists()
         assert log(vault, "run-closed")[-1]["data"]["outcome"] == "failed"
 
+    @pytest.mark.parametrize("task", ["t-one", None])
+    def test_the_closing_event_names_the_task_of_the_runs_current_step_when_it_has_one(self, call, repo, vault, task):
+        run = open_run(call, repo)
+        args = ["--run", run, "--step", "build", "--outcomes", "DONE", "--success", "DONE"]
+        assert call("begin", *args, *(["--task", task] if task else []), repo=repo).code == 0
+        verdict(call, repo, run, "worker")
+        assert call("close", "--run", run, repo=repo).code == 0
+        assert log(vault, "run-closed")[-1].get("task") == task
+
     def test_a_workspace_run_is_left_in_place_and_closed_in_the_log(self, call, ws, vault):
         _, member = ws
         run = open_run(call, member)
