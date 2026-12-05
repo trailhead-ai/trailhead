@@ -725,10 +725,10 @@ class TestEvidenceBacksSuccess:
         (d / "evidence" / "clean.json").write_text('{"claim": "clean", "ok": true}')
         assert self.judged(call, repo, vault, run) == ("failed", "evidence-missing")
 
-    def test_a_non_success_outcome_is_not_held_to_its_evidence(self, call, repo, vault):
+    def test_a_non_success_outcome_listing_a_claim_the_script_found_false_fails_the_attempt(self, call, repo, vault):
         run, d, root, base, sha = self.started(call, repo)
         (repo / "stray.txt").write_text("s\n")
         self.claim(repo, root, d, "clean")
         assert json.loads((d / "evidence" / "clean.json").read_text())["ok"] is False
         assert self.judged(call, repo, vault, run, evidence_names=("clean",), outcome="BLOCKED") == (
-            "valid", "report-present")
+            "failed", "evidence-contradicts-report")

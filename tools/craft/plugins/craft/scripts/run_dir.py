@@ -824,10 +824,8 @@ def _validate_report(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
 
 
 def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) -> None:
-    """Refuse unless a success outcome's claims all rest on evidence.py's files for this checkout."""
+    """Refuse unless every claim the report lists rests on evidence.py's files for this checkout, and the report lists the claims step.json requires for its outcome (only success outcomes have any)."""
     outcome = report["outcome"]
-    if outcome not in step.get("success_outcomes", []):
-        return
     listed = report["evidence"]
     required = step.get("evidence_required", {}).get(outcome, [])
     absent = [c for c in required if c not in listed]
