@@ -1445,3 +1445,18 @@ class TestInitWritesNoVaultDenyRules:
         assert refused.returncode == 2, refused.stderr
         allowed = _run_guard(vault / "sites" / "a" / "index.html", roots, exempt=exempt)
         assert allowed.returncode == 0, allowed.stderr
+
+    def test_hook_refuses_an_event_log_edit_after_init(self, tmp_path):
+        state, config, home = _dirs(tmp_path)
+        res = _run_init(["init"], state=state, config=config, home=home)
+        assert res.returncode == 0, res.stderr
+
+        data = json.loads((home / ".claude" / "settings.json").read_text())
+        roots = data["env"]["LORE_VAULT_GUARD_ROOT"].split(GUARD_ROOT_DELIM)
+        exempt = data["env"]["LORE_VAULT_GUARD_EXEMPT"].split(GUARD_EXEMPT_DELIM)
+        vault = state / "lore" / "vaults" / "default"
+
+        refused = _run_guard(
+            vault / "events" / "hostA" / "2026-12.jsonl", roots, tool_name="Edit", exempt=exempt
+        )
+        assert refused.returncode == 2, refused.stderr

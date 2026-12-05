@@ -200,6 +200,18 @@ class TestCampRemoveSuccess:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    def test_remove_deletes_a_craft_runs_folder_that_is_not_a_member(self, remove_env):
+        """A full teardown takes the workspace's non-member craft-runs/ folder with it."""
+        run = remove_env["ws_dir"] / "craft-runs" / "20261204T223100Z-a1b2c3"
+        run.mkdir(parents=True)
+        (run / "run.json").write_text("{}")
+
+        r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
+
+        assert r.returncode == 0, r.stderr
+        assert not run.exists()
+        assert not remove_env["ws_dir"].exists()
+
     def test_remove_removes_manifest(self, remove_env):
         """camp remove <slug> removes the central manifest."""
         manifest = _manifest_path(remove_env)

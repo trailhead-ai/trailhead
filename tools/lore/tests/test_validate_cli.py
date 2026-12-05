@@ -118,6 +118,20 @@ def test_bad_status_is_one_invalid_sidecar_line_naming_the_record(world):
     assert "invalid-sidecar" in r.stderr.splitlines()[0]
 
 
+def test_event_logs_are_neither_counted_nor_flagged(world):
+    root = world.roots["default"]
+    _put(root, "lesson", "good")
+    events = root / "events" / "hostA"
+    events.mkdir(parents=True)
+    (events / "2026-12.jsonl").write_text('{"n": 1}\n{torn\n')
+    (events / "sidecar-lookalike.json").write_text("{not json")
+    (events / "note.json").write_text(json.dumps({"kind": "lesson", "title": "x", "status": "bogus"}))
+    (events / "note.md").write_text("# stray\n")
+    r = world.run()
+    assert (r.returncode, r.stdout) == (0, "")
+    assert summary(r) == (1, 1, 0)
+
+
 def test_unparseable_sidecar_is_one_line_naming_the_record(world):
     _put(world.roots["default"], "lesson", "torn")
     (world.roots["default"] / "lesson" / "torn.json").write_text("{not json")

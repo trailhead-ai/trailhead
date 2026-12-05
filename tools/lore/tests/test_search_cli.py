@@ -137,6 +137,35 @@ def _run(args, *, vault, state, env_extra=None):
 # ---------------------------------------------------------------------------
 
 
+def test_event_logs_are_never_indexed_or_returned(tmp_path):
+    vault = tmp_path / "vault"
+    state = tmp_path / "state"
+    vault.mkdir()
+    state.mkdir()
+    _write_record(
+        vault,
+        "lesson",
+        "kept",
+        {"title": "Kept", "status": "active", "created-at": "2026-03-01", "updated-at": "2026-03-02"},
+        "A lesson mentioning zebraquartz in its body.",
+    )
+    events = vault / "events" / "hostA"
+    events.mkdir(parents=True)
+    (events / "2026-12.jsonl").write_text('{"note": "zebraquartz"}\n')
+    (events / "note.md").write_text("zebraquartz in a stray markdown file\n")
+    (events / "note.json").write_text(json.dumps(
+            {"title": "Ghost", "status": "active", "created-at": "2026-03-01", "updated-at": "2026-03-02"}
+        ))
+    _build_index(state, [vault], owned=vault)
+
+    result = _run(["zebraquartz"], vault=vault, state=state)
+
+    assert result.returncode == 0, result.stderr
+    assert "lesson/kept" in result.stdout
+    assert "events" not in result.stdout, result.stdout
+    assert result.stdout.count("lesson/") == 1, result.stdout
+
+
 def test_kind_filter_returns_specs(tmp_path):
     personal, shared, state = _make_fixture(tmp_path)
     r = _run(["kind:spec"], vault=personal, state=state)
