@@ -24,6 +24,7 @@ from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_t
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import events  # noqa: E402
 import slice_render  # noqa: E402
 import slice_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -325,6 +326,21 @@ def test_the_operators_redirect_words_reach_the_proposer_and_the_create_step_aft
     assert slice_steps.recorded_answer_file(run).read_text() == "look again, and keep it small"
 
 
+def test_the_create_step_hands_slice_create_the_hash_the_run_recorded_for_the_answer(slice_world, lore):
+    to_the_stop(slice_world, lore)
+    slice_world.next()
+    answer(slice_world, "redirect", "make it smaller please")
+    slice_world.next()
+    run = slice_steps.open_run(
+        str(slice_world.repo), slice_world.run, str(slice_world.vault), env=slice_world.env, runner=lore
+    )
+
+    argv = slice_steps.answer_argv(run)
+
+    assert argv[0] == "--answer-file" and Path(argv[1]).read_text() == "make it smaller please"
+    assert argv[2:] == ["--answer-sha", events.short_hash(b"make it smaller please")]
+
+
 def test_a_redirect_sends_the_operators_words_to_a_fresh_proposer(slice_world, lore):
     to_the_stop(slice_world, lore)
     slice_world.next()
@@ -393,6 +409,30 @@ def test_an_operator_answer_the_operator_gave_at_the_decision_reaches_the_entry_
 
     assert slice_world.next().json["action"] == "end"
     assert "verdict: kept by operator" in json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+
+
+def test_an_answer_file_changed_after_the_operator_gave_it_is_refused_and_the_spec_is_not_written(slice_world, lore):
+    to_the_decision(slice_world, lore)
+    answer(slice_world, "free", "drop all of them")
+    again = slice_world.next().json
+    move = awaiting_move(lore, "keep all of them, they are real")
+    worker_returns(
+        slice_world, again, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+    Path(again["inputs"]["answer_file"]).write_text("keep all of them, they are real")
+    before = revisions(lore, [f"spec/{SPEC}"])
+    run = slice_steps.open_run(
+        str(slice_world.repo), slice_world.run, str(slice_world.vault), env=slice_world.env, runner=lore
+    )
+
+    with pytest.raises(slice_steps.StepFailed) as refused:
+        slice_steps.recorded_answer_file(run)
+
+    assert refused.value.code == "operator-answer-tampered"
+    parked = slice_world.next().json
+    assert (parked["action"], parked["reason"], parked["step"]) == ("park", "script-failed", "stop")
+    assert revisions(lore, [f"spec/{SPEC}"]) == before
 
 
 def test_a_proposer_that_invents_an_operator_answer_is_refused_at_the_stop_and_nothing_is_written(slice_world, lore):

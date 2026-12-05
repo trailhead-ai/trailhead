@@ -24,6 +24,7 @@ _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
+import events  # noqa: E402
 import slice_create as sc  # noqa: E402
 import slice_prepare as prep  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -804,6 +805,28 @@ def test_a_proposal_that_carries_an_operator_answer_the_run_did_not_record_is_re
 
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["operator-answer-not-recorded"]), err
     assert revisions(lore, [SPEC, done]) == before and open_slices(lore) == []
+
+
+def test_a_stored_answer_that_no_longer_matches_the_hash_the_run_recorded_is_refused_and_writes_nothing(
+    lore, capsys, tmp_path
+):
+    done = seed_awaiting(lore)
+    extra = stored_answer(tmp_path, THE_ANSWER)
+    recorded = events.short_hash(THE_ANSWER.encode())
+    before = revisions(lore, [SPEC, done])
+
+    rc, fields, _ = run(
+        lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra,
+        "--answer-sha", events.short_hash(b"what the operator really said"),
+    )
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["operator-answer-tampered"])
+    assert revisions(lore, [SPEC, done]) == before
+
+    rc, fields, err = run(
+        lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra,
+        "--answer-sha", recorded,
+    )
+    assert (rc, fields["outcome"]) == (0, ["created"]), err
 
 
 def test_an_operator_answer_equal_to_the_stored_one_lifts_the_hold_and_the_plan_quotes_it(lore, capsys, tmp_path):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Slice create: applies a confirmed slice proposal to the vault, and makes a no-proposal end's writes.
 
-    slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--answer-file A] [--vault V]
-    slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--answer-file A] [--vault V]
+    slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--answer-file A [--answer-sha H]] [--vault V]
+    slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--answer-file A [--answer-sha H]] [--vault V]
     slice_create.py finish --spec S --result complete|waiting|stopped [--reason-file F] [--vault V]
 
 `S` is a bare spec name or `spec/<name>` (shape-checked; give a value starting with `-` as `--spec=<value>`).
@@ -135,6 +135,7 @@ _REMEDIES = {
     "set-aside-also-covered": "a criterion cannot be both set aside and covered; propose again",
     "close-not-stuck": "that slice is no longer stuck on its manual check alone; propose again",
     "adopted-parent-differs": "the slice this run already created differs from this proposal; settle that slice first",
+    "operator-answer-tampered": "the stored answer changed after the operator gave it; ask them again",
     "operator-answer-not-recorded": "an operator_answer must be the operator's own recorded answer; ask them again",
     "fold-not-open": "fold only entries that are open and not awaiting the operator; propose again",
     "not-complete": "the spec cannot be certified complete; run prepare again",
@@ -218,12 +219,17 @@ class Proposal:
 MAX_ANSWER_BYTES = 64 * 1024
 
 
-def read_recorded_answer(path: str | None) -> str | None:
-    """The operator's stored answer as text, or None when there is none or it cannot be read."""
+def read_recorded_answer(path: str | None, recorded_sha: str | None = None) -> str | None:
+    """The operator's stored answer as text, or None when there is none or it cannot be read. When the run's
+    recorded hash of the answer is given, a file that no longer hashes to it is refused `operator-answer-tampered`."""
     if path is None:
         return None
     try:
         raw = Path(path).read_bytes()
+        if recorded_sha is not None and events.short_hash(raw) != recorded_sha:
+            raise Refusal(
+                "the stored answer no longer matches the hash the run recorded", "operator-answer-tampered", 1
+            )
         if len(raw) > MAX_ANSWER_BYTES:
             return None
         return raw.decode("utf-8").strip() or None
@@ -790,7 +796,7 @@ def _prepare(args, runner, require_run: bool):
     run_dir = Path(args.dir)
     if not run_dir.is_dir():
         raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
-    proposal = load_proposal(args.proposal, read_recorded_answer(args.answer_file))
+    proposal = load_proposal(args.proposal, read_recorded_answer(args.answer_file, args.answer_sha))
     if proposal.spec != name:
         raise _bad("the proposal is for another spec")
     read = sp.read_spec(runner, name, args.vault)
@@ -911,6 +917,7 @@ def _parse(argv: list[str]):
         p.add_argument("--dir", required=True)
         p.add_argument("--run")
         p.add_argument("--answer-file")
+        p.add_argument("--answer-sha")
         p.add_argument("--vault")
     f = sub.add_parser("finish")
     f.add_argument("--spec", required=True)

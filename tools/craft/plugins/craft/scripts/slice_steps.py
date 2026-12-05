@@ -125,23 +125,37 @@ def latest_attempt(run: Run, step: str) -> tuple[Path, str] | None:
     return None
 
 
-def recorded_answer_file(run: Run) -> Path | None:
-    """The operator's answer the latest propose step was started on: the latest answer stored for an ask that
-    came before it, the same one the engine hands the proposer. None when there is none."""
+def _recorded_answer(run: Run) -> tuple[Path, str] | None:
+    """(file, the hash the run recorded for it) of the answer the latest propose step was started on: the latest
+    answer stored for an ask that came before it, the same one the engine hands the proposer. None when there is
+    none; a file that no longer hashes to the recorded value is refused `operator-answer-tampered`."""
     proposes = [e["seq"] for e in run.state.events if _kind(e) == "step-entered" and e["step"] == "propose"]
     if not proposes:
         return None
     answers = [e for e in run.state.events if _kind(e) == "operator-answer" and e["seq"] < max(proposes)]
     if not answers:
         return None
-    latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
-    path = (run.root / str(latest["data"].get("answerpath", ""))).resolve()
-    return path if path.is_file() and (run.root.resolve() / "answers") in path.parents else None
+    data = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))["data"]
+    path = (run.root / str(data.get("answerpath", ""))).resolve()
+    if not (path.is_file() and (run.root.resolve() / "answers") in path.parents):
+        return None
+    try:
+        held = events.short_hash(path.read_bytes())
+    except OSError:
+        return None
+    if held != data.get("answersha"):
+        raise StepFailed("operator-answer-tampered", "the stored answer no longer matches the hash the run recorded")
+    return path, held
+
+
+def recorded_answer_file(run: Run) -> Path | None:
+    found = _recorded_answer(run)
+    return found[0] if found else None
 
 
 def answer_argv(run: Run) -> list[str]:
-    path = recorded_answer_file(run)
-    return ["--answer-file", str(path)] if path else []
+    found = _recorded_answer(run)
+    return ["--answer-file", str(found[0]), "--answer-sha", found[1]] if found else []
 
 
 def read_json(path: Path, code: str):
