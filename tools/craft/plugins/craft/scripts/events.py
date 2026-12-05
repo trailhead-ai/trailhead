@@ -10,7 +10,14 @@ Closed fields: `data` holds only the fields listed for its kind in
 `DATA_FIELDS`, each an enum, a name-shaped string, an integer, a relative
 run-directory path or a 16-hex hash (`step-entered` carries an optional `stepsha`, the hash of the step's
 canonical step.json). There is no free-text field, so neither
-operator nor worker text reaches an event.
+operator nor worker text reaches an event. The run engine's kinds: `worker-started` (role, model, `wkind`
+ordinary or forked), `worker-finished` (`workerid`, the worker's whole `usage`), `report-outcome` (the
+outcome the engine routes on, with the report's path and hash), `decision` (the option index chosen and its
+basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer),
+`preparation-step` (a script step's outcome and, for a loop, its item) and `ask` (the rendered message's path
+and hash). Every kind may also carry `opsession` (the operator session's id), `optotal` (its running usage
+per model) and `opusage` (what it used since the run's previous event); a usage value is `{model: {"in",
+"out", "cache_write", "cache_read"}}` or `{"unreadable": <reason-code>}`, never both.
 
 Scrub safety: `criterion_gate.scrub_credential_shaped` redacts any run of 40
 or more hex characters and any run of 32 or more of letters, digits, `+` and
@@ -125,8 +132,35 @@ def _enum(*values):
     return lambda v: isinstance(v, str) and v in values
 
 
+USAGE_KEYS = ("in", "out", "cache_write", "cache_read")
+
+
+def _usage(v):
+    """Token counts per model, `{model: {"in": n, "out": n, ...}}`, or `{"unreadable": <reason-code>}`."""
+    if not isinstance(v, dict):
+        return False
+    if "unreadable" in v:
+        return set(v) == {"unreadable"} and _name(v["unreadable"])
+    return all(
+        _name(model)
+        and isinstance(counts, dict)
+        and counts
+        and set(counts) <= set(USAGE_KEYS)
+        and all(_int(n) for n in counts.values())
+        for model, counts in v.items()
+    )
+
+
+# The operator session a run engine event was written from: its id, its running total, and what it used
+# since the run's previous event. Optional on every kind.
+SESSION_FIELDS = {
+    "opsession": (_name, False),
+    "optotal": (_usage, False),
+    "opusage": (_usage, False),
+}
+
 # kind -> {field: (checker, required)}
-DATA_FIELDS = {
+_KIND_FIELDS = {
     "run-opened": {"repokey": (_name, True)},
     "step-entered": {"stepsha": (_hash, False)},
     "attempt-started": {},
@@ -138,7 +172,24 @@ DATA_FIELDS = {
     },
     "run-closed": {"outcome": (_enum("completed", "failed", "abandoned"), True)},
     "line-acknowledged": {"file": (_path, True), "line": (_int, True)},
+    "worker-started": {
+        "role": (_name, True),
+        "model": (_enum("sonnet", "opus"), False),
+        "wkind": (_enum("ordinary", "forked"), True),
+    },
+    "worker-finished": {"workerid": (_name, True), "usage": (_usage, True)},
+    "report-outcome": {"outcome": (_name, True), "reportpath": (_path, False), "reportsha": (_hash, False)},
+    "decision": {"option": (_int, True), "basis": (_enum("operator", "recommendation", "session"), True)},
+    "operator-answer": {
+        "akind": (_enum("confirm", "redirect", "stop", "choose", "free"), True),
+        "outcome": (_name, False),
+        "answerpath": (_path, True),
+        "answersha": (_hash, True),
+    },
+    "preparation-step": {"outcome": (_name, True), "item": (_name, False)},
+    "ask": {"messagepath": (_path, True), "messagesha": (_hash, True)},
 }
+DATA_FIELDS = {kind: {**fields, **SESSION_FIELDS} for kind, fields in _KIND_FIELDS.items()}
 
 ENVELOPE_CHECKS = {
     "specversion": lambda v: v == "1.0",

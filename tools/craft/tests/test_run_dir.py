@@ -516,6 +516,24 @@ class TestVerdicts:
         assert got.fields()["next"].startswith("retry the branch")
         assert mentions in got.fields()["next"]
 
+    def test_an_annotation_provider_adds_its_fields_to_every_event_a_command_writes(self, call, repo, vault):
+        asked = []
+
+        def annotate(kind):
+            asked.append(kind)
+            return {"opsession": "sess-1", "optotal": {"claude-opus-4-5": {"in": len(asked), "out": 0}}}
+
+        run = open_run(call, repo)
+        begin(call, repo, run, annotate=annotate)
+        verdict(call, repo, run, "a")  # no annotate here: a command without a provider adds nothing
+
+        by_kind = {e["type"].split(".")[-2]: e["data"] for e in log(vault)}
+        assert asked == ["step-entered", "attempt-started"]
+        assert by_kind["step-entered"]["opsession"] == "sess-1"
+        assert by_kind["attempt-started"]["optotal"] == {"claude-opus-4-5": {"in": 2, "out": 0}}
+        assert "opsession" not in by_kind["attempt-verdict"]
+        assert "opsession" not in by_kind["run-opened"]
+
     def test_a_verdict_is_written_once_per_attempt(self, call, repo):
         run = open_run(call, repo)
         begin(call, repo, run)

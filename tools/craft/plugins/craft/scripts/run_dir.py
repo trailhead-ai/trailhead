@@ -15,7 +15,9 @@ step and attempt positions that come from the event log, never from the disk.
     run_dir.py path   [--run R]
 
 Every command takes --repo (default: the current directory) and --vault (the
-vault root holding events/; default: the personal vault).
+vault root holding events/; default: the personal vault). `main` also takes `annotate`, a callable from an
+event kind to extra data fields that every event the command writes then carries (the run engine uses it to
+stamp the operator session's usage), and `read_run` is the read the run engine drives a run from.
 
 Placement. Inside a camp workspace (the parent of the checkout's git top level
 holds a manifest.json whose members[].worktree_path real-paths to that top
@@ -542,8 +544,9 @@ def _since(ctx, value: str) -> int:
 
 
 class Ctx:
-    def __init__(self, a, git, env, now, runner, hostname, token):
+    def __init__(self, a, git, env, now, runner, hostname, token, annotate=None):
         self.git = git
+        self.annotate = annotate
         self.env = env
         self.now = now
         self.runner = runner
@@ -566,6 +569,8 @@ class Ctx:
         return self._host
 
     def emit(self, kind, data, opened, *, step, seq, branch, attempt, task=None):
+        if self.annotate is not None:
+            data = {**data, **self.annotate(kind)}
         return events.append_event(
             kind,
             data,
@@ -1378,7 +1383,20 @@ COMMANDS = {
 }
 
 
-def main(argv=None, *, git=_git, stdin=None, now=None, env=None, runner=None, hostname=None, token=None) -> int:
+def read_run(ctx: Ctx, repo: str, run_arg: str | None):
+    """(placement, run root, RunState, gaps) of the run `run_arg` names, or of the one open run here.
+
+    The lines the log holds that this run cannot account for come back as `gaps` ((file, line, reason-code)
+    triples) instead of refusing, so a caller that drives the run can say what it will not act on."""
+    pl = _place(ctx.git, repo, ctx.env)
+    runid = _choose(ctx, pl, run_arg, gaps_ok=True).opened["runid"]
+    found, gaps = _read_log(ctx.vault, runid)
+    return pl, _run_root(pl, runid), RunState(found), gaps
+
+
+def main(
+    argv=None, *, git=_git, stdin=None, now=None, env=None, runner=None, hostname=None, token=None, annotate=None
+) -> int:
     try:
         try:
             a = _parser().parse_args(sys.argv[1:] if argv is None else argv)
@@ -1392,6 +1410,7 @@ def main(argv=None, *, git=_git, stdin=None, now=None, env=None, runner=None, ho
             runner,
             hostname,
             token or (lambda: secrets.token_hex(3)),
+            annotate,
         )
         ctx.stdin = stdin or sys.stdin.buffer
         return COMMANDS[a.cmd](ctx, a)

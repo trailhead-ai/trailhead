@@ -1,0 +1,1211 @@
+#!/usr/bin/env python3
+"""The run engine: names a ritual's next action from the event log and records every step it takes.
+
+    run_engine.py next     --steps FILE [--task T]
+    run_engine.py returned --steps FILE --branch B --worker-id ID
+    run_engine.py answer   --steps FILE --kind confirm|redirect|stop|choose|free --file F [--outcome O]
+    run_engine.py decide   --option N --basis operator|recommendation|session
+    run_engine.py oneoff   --file F [--role R]
+
+Every command takes --repo (default: the current directory), --vault (the vault root holding events/;
+default: the personal vault), --run (default: the one open run here) and --session-id (the operator
+session's id, stored with every event; default `unknown`). A session drives a run by calling these and
+doing only what `next` says: the engine reads the run's log, runs every script step itself, and stops at the
+first action that needs the session or the operator. It never edits the log and never decides anything the
+step file does not.
+
+`next_action(history, stepfile, records=None)` is the pure core: it maps the run's events to the next action
+for any ritual. Its kinds: `worker`, `ask`, `script-run`, `park`, `end` and `adopt`, each with a `phase`
+(`begin`: the step is not entered yet; `retry`, `dispatch`, `resume`, `run`, `present`, `waiting`,
+`entered`). `next` performs every phase it can (entering steps through run_dir.py, running scripts,
+starting a retry), then prints one JSON object, the first action the session must take:
+
+    worker  {"action": "worker", "run", "step", "seq", "branch", "attempt", "agent", "model", "retry",
+             "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <abs path of the
+             agent's definition>, "inputs": {"run_dir", "attempt_dir", "step_file", "report_file",
+             "full_report", "item" (a loop body only)}, "outcomes", "success", "requires", "resumed"}
+    ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
+             "outcomes": [...], "answer_kinds": [...]}
+    park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
+    end     {"action": "end", "run", "step", "closed", "message"}
+    adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
+
+`script-run` is never printed: the engine runs the step's script itself. A script is a file in the scripts
+directory named `<name>.py`; it is run as `python <script> --repo R --run RUN --step S --spec SPEC
+[--vault V]` and prints, as the last line of its stdout, `{"outcome": O}` (a loop adds `"item": NAME` for
+`item`). Each run is a `preparation-step` event. A script that fails or prints anything else parks the run
+(`script-failed`) with its step left to run again.
+
+Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
+`second-failure` (a worker's second attempt at a step failed), `loop-cap` (a loop script returned `item`
+more than ITEM_CAP times), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times already),
+`script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
+step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
+event of its own.
+
+Records over the log. When the step to run is named `create` and the records show a slice parent for the
+run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
+records.
+
+Retry and block. `returned` stores the worker's id with its attempt, reads its token usage by that id, runs
+`run_dir.py check`, and records the report's outcome when it is valid. A first failed attempt is retried at
+once through `run_dir.py retry`, asking for the stronger model when the failed attempt was Sonnet. A second
+failure blocks the run's task (when the run has one) with the reason and tells the operator, in plain
+words, what happened, whether any record changed and what to run next.
+
+Usage. Every event the engine writes, or has run_dir.py write for it, carries `opsession`, `optotal` (the
+operator session's running total per model) and `opusage` (that total minus the one on the run's previous
+event, or the whole total when the session id differs). `worker-finished` carries the worker's whole usage.
+An unreadable reading is recorded as `{"unreadable": <reason-code>}`, never as a number.
+
+Safety. A task, step, branch or spec name read from the log, and a record name read from a record, must be
+name-shaped or the run stops with `unsafe-record-name` before any command; a worker id must be
+`[A-Za-z0-9][A-Za-z0-9_-]{0,63}` (`unsafe-worker-id`) before any read. An operator's answer is stored as
+the exact bytes in `<run>/answers/` and an event holds only its relative path and hash. A failed event write
+stops the command and prints the writer's reason-code. Every refusal prints `reason`, `reason-code` and
+`next` lines on stderr and exits 2.
+
+The harness seam (`Seams`) answers dispatch, usage, records, scripts and the session id, so a test injects
+stubs; nothing here names a harness.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import events
+import run_dir
+import steps
+
+PROG = "run_engine.py"
+SCRIPTS_DIR = Path(__file__).resolve().parent
+ITEM_CAP = 20
+STEP_VISIT_CAP = 3
+FAILURES_BEFORE_PARK = 2
+DEFAULT_MODEL = "sonnet"
+STRONGER_MODEL = "opus"
+ANSWER_KINDS = ("confirm", "redirect", "stop", "choose", "free")
+DECISION_BASES = ("operator", "recommendation", "session")
+WORKER_BRANCH, SCRIPT_BRANCH, ASK_BRANCH, END_BRANCH, ONEOFF_BRANCH = "worker", "script", "ask", "end", "oneoff"
+WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+SCRIPT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.py$")
+AGENT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
+MAX_INPUT_BYTES = 1 << 20
+MAX_STEPS_PER_COMMAND = 500
+HARNESS_TIMEOUT_SECONDS = 60
+SCRIPT_TIMEOUT_SECONDS = 600
+DEFAULT_ONEOFF_ROLE = "executor"
+SESSION_UNKNOWN = "unknown"
+USAGE_UNAVAILABLE = "usage-unavailable"
+
+
+class EngineRefusal(Exception):
+    def __init__(
+        self, code: str, message: str, next_step: str = "fix what the reason names, then run the command again"
+    ):
+        super().__init__(message)
+        self.code = code
+        self.next_step = next_step
+
+
+# -- the pure core ----------------------------------------------------------
+
+
+def _kind(event: dict) -> str:
+    return event["type"].split(".")[-2]
+
+
+def _reach(stepfile: dict, start: str) -> set[str]:
+    seen, stack = {start}, [start]
+    while stack:
+        for target in stepfile["steps"][stack.pop()]["outcomes"].values():
+            if target not in seen:
+                seen.add(target)
+                stack.append(target)
+    return seen
+
+
+def loop_body(stepfile: dict, loop: str) -> set[str]:
+    """The steps a loop script's items run through, itself included: reachable from its `item` target and
+    leading back to it."""
+    inside = {
+        name for name in _reach(stepfile, stepfile["steps"][loop]["outcomes"]["item"]) if loop in _reach(stepfile, name)
+    }
+    return inside | {loop}
+
+
+def _loops(stepfile: dict) -> list[str]:
+    return [n for n, s in stepfile["steps"].items() if s["kind"] == "script" and "item" in s["outcomes"]]
+
+
+def _exempt_from_visit_cap(stepfile: dict) -> set[str]:
+    out: set[str] = set()
+    for loop in _loops(stepfile):
+        out |= loop_body(stepfile, loop)
+    return out
+
+
+def _park(reason: str, step: str | None, **extra) -> dict:
+    return {"action": "park", "phase": None, "reason": reason, "step": step, **extra}
+
+
+def _adopt(step: dict, records) -> dict | None:
+    parent = (records or {}).get("parent")
+    if step["name"] != "create" or step["kind"] != "script" or not parent:
+        return None
+    line = f"the log shows step create pending but the records show slice parent {parent} exists; going by the records"
+    return {"action": "adopt", "phase": None, "step": "create", "parent": parent, "disagreement": line}
+
+
+def _item_for(target: str, history: list[dict], stepfile: dict) -> str | None:
+    prep = [e for e in history if _kind(e) == "preparation-step"]
+    if not prep or prep[-1]["data"]["outcome"] != "item":
+        return None
+    last = prep[-1]
+    loop = stepfile["steps"].get(last["step"])
+    if loop is None or loop["kind"] != "script" or "item" not in loop["outcomes"]:
+        return None
+    return last["data"].get("item") if target in loop_body(stepfile, last["step"]) - {last["step"]} else None
+
+
+def _route(target: str, history: list[dict], stepfile: dict, records) -> dict:
+    step = stepfile["steps"][target]
+    adopt = _adopt(step, records)
+    if adopt:
+        return adopt
+    visits = sum(1 for e in history if _kind(e) == "step-entered" and e["step"] == target)
+    if visits >= STEP_VISIT_CAP and target not in _exempt_from_visit_cap(stepfile):
+        return _park("step-visit-cap", target)
+    kind = step["kind"]
+    if kind == "worker":
+        action = _worker_action(step, phase="begin", seq=None, attempt=1, model=DEFAULT_MODEL, retry=False)
+        item = _item_for(target, history, stepfile)
+        if item is not None:
+            action["item"] = item
+        return action
+    if kind == "script":
+        return {
+            "action": "script-run",
+            "phase": "begin",
+            "step": target,
+            "script": step["script"],
+            "loop": "item" in step["outcomes"],
+        }
+    if kind == "ask":
+        return {"action": "ask", "phase": "begin", "step": target, "outcomes": list(step["outcomes"])}
+    return {"action": "end", "phase": "begin", "step": target}
+
+
+def _worker_action(step: dict, *, phase: str, seq, attempt: int, model: str, retry: bool) -> dict:
+    return {
+        "action": "worker",
+        "phase": phase,
+        "step": step["name"],
+        "seq": seq,
+        "branch": WORKER_BRANCH,
+        "attempt": attempt,
+        "agent": step["agent"],
+        "model": model,
+        "retry": retry,
+        "outcomes": list(step["outcomes"]),
+        "success": list(step["success"]),
+        "requires": {k: list(v) for k, v in step["requires"].items()},
+    }
+
+
+def retry_model(here: list[dict]) -> str:
+    """The stronger model once an attempt at this step ran on Sonnet and failed, else the default."""
+    ran = [e for e in here if _kind(e) == "worker-started" and e["data"].get("model") == DEFAULT_MODEL]
+    return STRONGER_MODEL if ran else DEFAULT_MODEL
+
+
+def _of_branch(here: list[dict], kind: str, branch: str) -> dict[int, dict]:
+    return {e["attempt"]: e for e in here if _kind(e) == kind and e["branch"] == branch}
+
+
+def next_action(history: list[dict], stepfile: dict, records=None) -> dict:
+    """The next action for the run whose events are `history`, the same way for every step file."""
+    if not any(_kind(e) == "run-opened" for e in history):
+        raise ValueError("the history holds no run-opened event")
+    if any(_kind(e) == "run-closed" for e in history):
+        last = [e for e in history if _kind(e) == "step-entered"]
+        return {"action": "end", "phase": "closed", "step": last[-1]["step"] if last else None, "closed": True}
+    entered = [e for e in history if _kind(e) == "step-entered"]
+    if not entered:
+        return _route(stepfile["start"], history, stepfile, records)
+    cur = max(entered, key=lambda e: e["seq"])
+    step = stepfile["steps"].get(cur["step"])
+    if step is None:
+        return _park("unknown-step", cur["step"])
+    here = [e for e in history if e["seq"] == cur["seq"]]
+    kind = step["kind"]
+    if kind == "worker":
+        return _after_worker(step, cur["seq"], here, history, stepfile, records)
+    if kind == "script":
+        return _after_script(step, cur["seq"], here, history, stepfile, records)
+    if kind == "ask":
+        return _after_ask(step, cur["seq"], here, history, stepfile, records)
+    return {"action": "end", "phase": "entered", "step": step["name"], "seq": cur["seq"]}
+
+
+def _after_worker(step, seq, here, history, stepfile, records) -> dict:
+    started = _of_branch(here, "attempt-started", WORKER_BRANCH)
+    verdicts = _of_branch(here, "attempt-verdict", WORKER_BRANCH)
+    dispatched = _of_branch(here, "worker-started", WORKER_BRANCH)
+    outcomes = _of_branch(here, "report-outcome", WORKER_BRANCH)
+    if not started:
+        return _worker_action(step, phase="begin", seq=seq, attempt=1, model=DEFAULT_MODEL, retry=False)
+    last = max(started)
+    if last not in verdicts:
+        phase = "resume" if last in dispatched else "dispatch"
+        model = dispatched[last]["data"].get("model") if last in dispatched else None
+        if model is None:
+            model = retry_model([e for e in here if e["attempt"] < last]) if last > 1 else DEFAULT_MODEL
+        return _worker_action(step, phase=phase, seq=seq, attempt=last, model=model, retry=last > 1)
+    verdict = verdicts[last]["data"]["verdict"]
+    if verdict == "valid":
+        reported = outcomes.get(last)
+        target = step["outcomes"].get(reported["data"]["outcome"]) if reported else None
+        if target is None:
+            return _park("no-route", step["name"])
+        return _route(target, history, stepfile, records)
+    failures = sum(1 for v in verdicts.values() if v["data"]["verdict"] != "valid")
+    if failures >= FAILURES_BEFORE_PARK:
+        return _park("second-failure", step["name"], reason_code=verdicts[last]["data"]["reason"])
+    return _worker_action(step, phase="retry", seq=seq, attempt=last + 1, model=retry_model(here), retry=True)
+
+
+def _item_count(history: list[dict], loop: str) -> int:
+    count = 0
+    for e in history:
+        if _kind(e) == "preparation-step" and e["step"] == loop:
+            count = count + 1 if e["data"]["outcome"] == "item" else 0
+    return count
+
+
+def _after_script(step, seq, here, history, stepfile, records) -> dict:
+    prepared = [e for e in here if _kind(e) == "preparation-step"]
+    if not prepared:
+        adopt = _adopt(step, records)
+        if adopt:
+            return adopt
+        return {
+            "action": "script-run",
+            "phase": "run",
+            "step": step["name"],
+            "seq": seq,
+            "script": step["script"],
+            "loop": "item" in step["outcomes"],
+        }
+    outcome = prepared[-1]["data"]["outcome"]
+    if outcome == "item" and _item_count(history, step["name"]) > ITEM_CAP:
+        return _park("loop-cap", step["name"])
+    target = step["outcomes"].get(outcome)
+    if target is None:
+        return _park("no-route", step["name"])
+    return _route(target, history, stepfile, records)
+
+
+def _after_ask(step, seq, here, history, stepfile, records) -> dict:
+    answered = [e for e in here if _kind(e) == "operator-answer"]
+    if answered:
+        outcome = answered[-1]["data"].get("outcome")
+        if outcome is None:
+            return _park("operator-stopped", step["name"])
+        target = step["outcomes"].get(outcome)
+        if target is None:
+            return _park("no-route", step["name"])
+        return _route(target, history, stepfile, records)
+    asked = any(_kind(e) == "ask" for e in here)
+    return {
+        "action": "ask",
+        "phase": "waiting" if asked else "present",
+        "step": step["name"],
+        "seq": seq,
+        "outcomes": list(step["outcomes"]),
+    }
+
+
+# -- the harness seam -------------------------------------------------------
+
+
+def _trailhead(argv: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(["trailhead", *argv], capture_output=True, text=True, timeout=HARNESS_TIMEOUT_SECONDS)
+
+
+def _name_or(value, fallback: str) -> str:
+    return value if isinstance(value, str) and events.NAME_RE.fullmatch(value) else fallback
+
+
+def real_dispatch(role: str, kind: str, model: str | None):
+    """The dispatch object `trailhead worker dispatch` returns, or None when the harness offers none."""
+    argv = ["worker", "dispatch", "--role", role, "--kind", kind, "--json"]
+    if model:
+        argv += ["--model", model]
+    try:
+        done = _trailhead(argv)
+        doc = json.loads(done.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        raise EngineRefusal("dispatch-unavailable", "trailhead worker dispatch could not be run") from None
+    except ValueError:
+        raise EngineRefusal("dispatch-unreadable", "trailhead worker dispatch printed no JSON") from None
+    if done.returncode != 0 or not isinstance(doc, dict) or "error" in doc:
+        code = _name_or(doc.get("error") if isinstance(doc, dict) else None, "dispatch-refused-by-seam")
+        raise EngineRefusal(code, f"trailhead worker dispatch refused: {code}")
+    return doc.get("dispatch")
+
+
+def real_usage(worker_id: str | None) -> dict:
+    """A worker's token usage by its id, or the operator session's when `worker_id` is None; never raises."""
+    argv = ["worker", "usage", *(["--worker", worker_id] if worker_id else ["--session"]), "--json"]
+    try:
+        doc = json.loads(_trailhead(argv).stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return {"unreadable": True, "reason": USAGE_UNAVAILABLE}
+    if not isinstance(doc, dict):
+        return {"unreadable": True, "reason": USAGE_UNAVAILABLE}
+    if "error" in doc:
+        return {"unreadable": True, "reason": _name_or(doc["error"], USAGE_UNAVAILABLE)}
+    return doc
+
+
+def real_script(path: Path, args: list[str]):
+    return subprocess.run(
+        [sys.executable, str(path), *args], capture_output=True, text=True, timeout=SCRIPT_TIMEOUT_SECONDS
+    )
+
+
+def read_records(spec: str, runner=None) -> dict:
+    """What the records say about a run's spec: `{"parent": <name of its slice parent task> or None}`."""
+    runner = runner or events.lore_runner
+    if not events.NAME_RE.fullmatch(spec):
+        raise EngineRefusal("unsafe-record-name", "the spec name is not a safe name")
+    query = f"kind:task related-spec:{spec} has:label.craft.slice-parent"
+    try:
+        done = runner(["search", query, "--json", "--limit", "20"])
+        hits = json.loads(done.stdout).get("hits") if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        hits = None
+    if not isinstance(hits, list):
+        raise EngineRefusal("records-unreadable", "lore could not say whether the spec has a slice parent")
+    names = []
+    for hit in hits:
+        hit_id = hit.get("id") if isinstance(hit, dict) else None
+        parts = hit_id.rsplit("/", 2) if isinstance(hit_id, str) else []
+        if len(parts) == 3 and parts[1] == "task":
+            names.append(parts[2])
+    for name in names:
+        if not events.NAME_RE.fullmatch(name):
+            raise EngineRefusal("unsafe-record-name", "a record the spec links to has a name that is not a safe name")
+    return {"parent": sorted(names)[0] if names else None}
+
+
+class Seams:
+    """What the engine asks of the outside world; every field is a callable a test can replace."""
+
+    def __init__(self, dispatch=None, usage=None, records=None, script=None, session_id=None):
+        self.dispatch = dispatch or real_dispatch
+        self.usage = usage or real_usage
+        self.records = records or read_records
+        self.script = script or real_script
+        self.session_id = session_id or (lambda: SESSION_UNKNOWN)
+
+
+def normalize_usage(raw) -> dict:
+    """The event form of a `trailhead worker usage` answer: per-model counts, or `{"unreadable": code}`."""
+    if not isinstance(raw, dict) or raw.get("unreadable") is not False or not isinstance(raw.get("models"), dict):
+        reason = raw.get("reason") if isinstance(raw, dict) else None
+        return {"unreadable": _name_or(reason, USAGE_UNAVAILABLE)}
+    names = {
+        "in": "input_tokens",
+        "out": "output_tokens",
+        "cache_write": "cache_creation_input_tokens",
+        "cache_read": "cache_read_input_tokens",
+    }
+    out: dict = {}
+    for model, counts in raw["models"].items():
+        key = re.sub(r"[^A-Za-z0-9._-]", "-", str(model))[:100].lstrip("-._") or "model"
+        mine = out.setdefault(key, {k: 0 for k in names})
+        for short, long in names.items():
+            n = counts.get(long, 0) if isinstance(counts, dict) else 0
+            mine[short] += n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+    return out
+
+
+def usage_since(total: dict, session: str, previous: dict | None) -> dict:
+    """What the session used since the previous event: the whole total when there is no comparable earlier
+    reading (none, another session, or an unreadable one), else the per-model difference."""
+    if "unreadable" in total or previous is None:
+        return total
+    if previous["session"] != session or "unreadable" in previous["total"]:
+        return total
+    return {
+        model: {k: max(0, n - previous["total"].get(model, {}).get(k, 0)) for k, n in counts.items()}
+        for model, counts in total.items()
+    }
+
+
+# -- messages ---------------------------------------------------------------
+
+PARK_MESSAGES = {
+    "dispatch-refused": (
+        "This harness offers no way to start the {role} worker, so the run is parked at step {step}. "
+        "No record changed. Run `trailhead worker dispatch --role {role} --kind ordinary --json` to see why, "
+        "then run next again."
+    ),
+    "second-failure": (
+        "The worker at step {step} failed twice ({reason_code}), so the run is parked. No record changed "
+        "here (a blocked task, if the run has one, was set when the second report was checked). Read the "
+        "reports under the run directory, then decide whether to restart the step."
+    ),
+    "loop-cap": (
+        "The loop at step {step} returned more than " + str(ITEM_CAP) + " items, so the run is parked. "
+        "No record changed. Look at the script's output for why it never says none, then run next again."
+    ),
+    "step-visit-cap": (
+        "Step {step} has been reached " + str(STEP_VISIT_CAP) + " times in this run, so the run is parked "
+        "rather than go round again. No record changed. Tell the operator and ask whether to continue."
+    ),
+    "script-failed": (
+        "The script for step {step} failed or printed no outcome, so the run is parked. No record changed. "
+        "Fix the script's problem, then run next again to run it again."
+    ),
+    "operator-stopped": (
+        "The operator answered stop and step {step} has no stop outcome, so the run is parked. No record "
+        "changed. Close the run with run_dir.py close when you are sure."
+    ),
+    "no-route": (
+        "The outcome recorded at step {step} leads nowhere in the step file, so the run is parked. No "
+        "record changed. Check the step file against the report, then run next again."
+    ),
+    "unknown-step": (
+        "The log's current step {step} is not in the step file, so the run is parked. No record changed. "
+        "Pass the step file the run started with."
+    ),
+}
+
+
+def describe(action: dict) -> str:
+    return PARK_MESSAGES.get(action.get("reason"), "The run is parked. No record changed.").format(
+        role=action.get("role"), step=action.get("step"), reason_code=action.get("reason_code")
+    )
+
+
+# -- the commands -----------------------------------------------------------
+
+
+class Called:
+    def __init__(self, code, out, err):
+        self.code, self.out, self.err = code, out, err
+
+    def line(self, key: str, default: str | None = None) -> str | None:
+        for ln in self.err.splitlines():
+            if ln.startswith(f"{run_dir.PROG}: {key}: "):
+                return ln.split(": ", 2)[2]
+        return default
+
+    def fields(self) -> dict:
+        return dict(ln.split(": ", 1) for ln in self.out.splitlines() if ": " in ln)
+
+
+class Engine:
+    def __init__(self, a, *, seams, harness_reader, agents_dir, scripts_dir, git, now, env, runner, hostname, token):
+        self.a = a
+        self.seams = seams
+        self.harness_reader = harness_reader
+        self.agents_dir = Path(agents_dir)
+        self.scripts_dir = Path(scripts_dir)
+        self.runner = runner
+        now = now or (lambda: datetime.now(timezone.utc))
+        token = token or (lambda: secrets.token_hex(3))
+        self.rd_kw = {
+            "git": git,
+            "now": now,
+            "env": env,
+            "runner": runner,
+            "hostname": hostname,
+            "token": token,
+            "annotate": self.annotate,
+        }
+        self.ctx = run_dir.Ctx(
+            SimpleNamespace(vault=a.vault), git, env, now, runner, hostname, token, annotate=self.annotate
+        )
+        self._stepfile = None
+        self.runid = None
+        self._session = None
+        self._records = None
+        self.root = None
+
+    # -- run_dir -----------------------------------------------------------
+
+    def rd(self, cmd: str, *args: str) -> dict:
+        argv = [cmd, "--repo", self.a.repo]
+        if self.a.vault:
+            argv += ["--vault", self.a.vault]
+        argv += ["--run", self.runid, *args]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_dir.main(argv, **self.rd_kw)
+        called = Called(code, out.getvalue(), err.getvalue())
+        if code != 0:
+            raise EngineRefusal(
+                called.line("reason-code", "run-dir-refused"),
+                called.line("reason", "run_dir.py refused"),
+                called.line("next", "see run_dir.py's reason"),
+            )
+        return called.fields()
+
+    def read(self):
+        pl, root, state, gaps = run_dir.read_run(self.ctx, self.a.repo, self.a.run)
+        for rel, line, code in gaps:
+            key = _unsafe_name_key(self.ctx.vault, rel, line)
+            if key:
+                raise EngineRefusal(
+                    "unsafe-record-name",
+                    f"the event log holds a {key} that is not a safe name: {events.printable(rel)}:{line}",
+                    "stop and report the file and line to the operator; do not edit the log",
+                )
+            raise EngineRefusal(
+                "log-gap",
+                f"the event log has a line this run cannot account for: {events.printable(rel)}:{line} ({code})",
+                "stop and report the file and line to the operator; do not edit the log",
+            )
+        run_dir._assert_holder(self.ctx, pl, state.opened)
+        self.runid = state.opened["runid"]
+        self.root = root
+        return state
+
+    def emit(self, kind, data, state, *, branch, attempt, step=None, seq=None):
+        return self.ctx.emit(
+            kind,
+            data,
+            state.opened,
+            step=step or state.step or "run",
+            seq=state.seq if seq is None else seq,
+            branch=branch,
+            attempt=attempt,
+            task=state.task,
+        )
+
+    # -- usage -------------------------------------------------------------
+
+    def annotate(self, kind: str) -> dict:
+        if self._session is None:
+            self._session = (self.seams.session_id(), normalize_usage(self.seams.usage(None)))
+        session, total = self._session
+        previous = None
+        try:
+            prior, _ = events.read_events(
+                self.ctx.vault, run=self.runid, since_month=events.read_floor_month(self.runid)
+            )
+        except OSError:
+            prior = []
+        if prior and "optotal" in prior[-1]["data"]:
+            previous = {"session": prior[-1]["data"].get("opsession"), "total": prior[-1]["data"]["optotal"]}
+        return {"opsession": session, "optotal": total, "opusage": usage_since(total, session, previous)}
+
+    # -- step file and records ---------------------------------------------
+
+    def stepfile(self) -> dict:
+        if self._stepfile is None:
+            self._stepfile = self._load_stepfile()
+        return self._stepfile
+
+    def _load_stepfile(self) -> dict:
+        if not self.a.steps:
+            raise EngineRefusal("usage", "--steps is required", "pass --steps naming the ritual's step file")
+        try:
+            sf = steps.load_steps(self.a.steps, agents_dir=self.agents_dir, harness_names=self.harness_reader())
+        except steps.StepFileError as e:
+            raise EngineRefusal(e.code, e.message, "repair the step file") from None
+        except steps.HarnessNamesUnavailable as e:
+            raise EngineRefusal("harness-names-unreadable", str(e), "run trailhead worker harnesses --json") from None
+        for step in sf["steps"].values():
+            if not run_dir.STEP_RE.fullmatch(step["name"]):
+                raise EngineRefusal(
+                    "unsafe-value",
+                    f"step name {step['name'][:40]!r} is not a safe step name ({run_dir.STEP_RE.pattern})",
+                )
+            for outcome in step["outcomes"]:
+                if not run_dir.OUTCOME_RE.fullmatch(outcome):
+                    raise EngineRefusal("unsafe-value", f"outcome {outcome[:40]!r} is not a safe outcome name")
+            if step["script"] is not None and not SCRIPT_RE.fullmatch(step["script"]):
+                raise EngineRefusal("unsafe-value", f"script {step['script'][:40]!r} is not a plain script file name")
+        return sf
+
+    def records(self, sf: dict, state) -> dict | None:
+        if "create" not in sf["steps"]:
+            return None
+        if self._records is None:
+            found = self.seams.records(state.opened["spec"])
+            parent = found.get("parent")
+            if parent is not None and not (isinstance(parent, str) and events.NAME_RE.fullmatch(parent)):
+                raise EngineRefusal(
+                    "unsafe-record-name", "a record the run's spec links to has a name that is not a safe name"
+                )
+            self._records = found
+        return self._records
+
+    # -- paths -------------------------------------------------------------
+
+    def attempt_dir(self, state, branch: str, attempt: int) -> Path:
+        return self.root.joinpath(*run_dir._attempt_parts(state, branch, attempt))
+
+    def say(self, out: dict) -> int:
+        print(json.dumps(out))
+        return 0
+
+    # -- next --------------------------------------------------------------
+
+    def cmd_next(self) -> int:
+        for _ in range(MAX_STEPS_PER_COMMAND):
+            state = self.read()
+            sf = self.stepfile()
+            action = next_action(state.events, sf, self.records(sf, state))
+            out = self.perform(action, sf, state)
+            if out is not None:
+                return self.say({"run": self.runid, **out})
+        raise EngineRefusal("loop-runaway", "the engine ran too many steps in one command")
+
+    def task(self, state) -> str | None:
+        return getattr(self.a, "task", None) or state.task
+
+    def begin(self, step: dict, branch: str, state) -> None:
+        self.settle(state)
+        args = ["--step", step["name"], "--branches", branch, "--outcomes", ",".join(step["outcomes"])]
+        if step["success"]:
+            args += ["--success", ",".join(step["success"])]
+        for outcome, claims in step["requires"].items():
+            args += ["--require", f"{outcome}={'+'.join(claims)}"]
+        task = self.task(state)
+        if task:
+            args += ["--task", task]
+        self.rd("begin", *args)
+
+    def settle(self, state) -> None:
+        """Close an attempt of a step the engine itself ran, left open when an earlier command stopped."""
+        for name, b in state.branches.items():
+            if b.open and name != WORKER_BRANCH:
+                self.emit(
+                    "attempt-verdict", {"verdict": "valid", "reason": "settled"}, state, branch=name, attempt=b.last
+                )
+
+    def perform(self, action: dict, sf: dict, state) -> dict | None:
+        kind, phase = action["action"], action["phase"]
+        if kind in ("park", "adopt"):
+            return {**action, "message": describe(action) if kind == "park" else _adopt_message(action)}
+        if kind == "end":
+            if phase == "begin":
+                self.begin(sf["steps"][action["step"]], END_BRANCH, state)
+                state = self.read()
+                self.emit(
+                    "attempt-verdict", {"verdict": "valid", "reason": "step-ended"}, state, branch=END_BRANCH, attempt=1
+                )
+                return None
+            return {
+                "action": "end",
+                "step": action["step"],
+                "closed": bool(action.get("closed")),
+                "message": "The ritual reached its end. Close the run with run_dir.py close when its work is done.",
+            }
+        if kind == "script-run":
+            return self.perform_script(action, sf, state)
+        if kind == "ask":
+            return self.perform_ask(action, sf, state)
+        return self.perform_worker(action, sf, state)
+
+    def perform_script(self, action, sf, state):
+        step = sf["steps"][action["step"]]
+        if action["phase"] == "begin":
+            self.begin(step, SCRIPT_BRANCH, state)
+            return None
+        args = ["--repo", self.a.repo, "--run", self.runid, "--step", step["name"], "--spec", state.opened["spec"]]
+        if self.a.vault:
+            args += ["--vault", self.a.vault]
+        try:
+            done = self.seams.script(self.scripts_dir / step["script"], args)
+            result = _last_json_line(done.stdout) if done.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired):
+            result = None
+        outcome = result.get("outcome") if isinstance(result, dict) else None
+        item = result.get("item") if isinstance(result, dict) else None
+        if not (isinstance(outcome, str) and run_dir.OUTCOME_RE.fullmatch(outcome)) or (
+            item is not None and not (isinstance(item, str) and events.NAME_RE.fullmatch(item))
+        ):
+            parked = _park("script-failed", step["name"], script=step["script"])
+            return {**parked, "message": describe(parked)}
+        data = {"outcome": outcome, **({"item": item} if item is not None else {})}
+        self.emit("preparation-step", data, state, branch=SCRIPT_BRANCH, attempt=1)
+        self.emit(
+            "attempt-verdict", {"verdict": "valid", "reason": "script-ran"}, state, branch=SCRIPT_BRANCH, attempt=1
+        )
+        return None
+
+    def perform_ask(self, action, sf, state):
+        step = sf["steps"][action["step"]]
+        if action["phase"] == "begin":
+            self.begin(step, ASK_BRANCH, state)
+            return None
+        step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
+        message = step_dir / "ask.md"
+        if action["phase"] == "present":
+            body = render_ask(step, state, self.root, self.a.steps)
+            fd = os.open(message, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+            raw = message.read_bytes()
+            rel = f"{run_dir.STEPS_DIR}/{step_dir.name}/ask.md"
+            self.emit(
+                "ask", {"messagepath": rel, "messagesha": events.short_hash(raw)}, state, branch=ASK_BRANCH, attempt=1
+            )
+        return {
+            "action": "ask",
+            "step": step["name"],
+            "seq": state.seq,
+            "message_file": str(message),
+            "outcomes": list(step["outcomes"]),
+            "answer_kinds": list(ANSWER_KINDS),
+        }
+
+    def dispatch(self, role: str, kind: str, model: str | None):
+        return self.seams.dispatch(role, kind, model)
+
+    def perform_worker(self, action, sf, state):
+        step = sf["steps"][action["step"]]
+        phase = action["phase"]
+        if phase == "retry":
+            self.rd("retry", "--branch", WORKER_BRANCH)
+            return None
+        dispatch = self.dispatch(step["agent"], "ordinary", action["model"])
+        if dispatch is None:
+            return self.refused(step)
+        if phase == "begin":
+            self.begin(step, WORKER_BRANCH, state)
+            state = self.read()
+            return self.start_worker(step, state, 1, dispatch, action.get("item"))
+        if phase == "dispatch":
+            return self.start_worker(step, state, action["attempt"], dispatch, action.get("item"))
+        return self.worker_output(step, state, action["attempt"], action["model"], dispatch, resumed=True)
+
+    def refused(self, step: dict) -> dict:
+        parked = _park("dispatch-refused", step["name"], role=step["agent"])
+        return {**parked, "message": describe(parked)}
+
+    def start_worker(self, step, state, attempt, dispatch, item):
+        model = dispatch["model"] or DEFAULT_MODEL
+        self.emit(
+            "worker-started",
+            {"role": step["agent"], "model": model, "wkind": "ordinary"},
+            state,
+            branch=WORKER_BRANCH,
+            attempt=attempt,
+        )
+        return self.worker_output(step, state, attempt, model, dispatch, resumed=False, item=item)
+
+    def worker_output(self, step, state, attempt, model, dispatch, *, resumed, item=None):
+        attempt_dir = self.attempt_dir(state, WORKER_BRANCH, attempt)
+        inputs = {
+            "run_dir": str(self.root),
+            "attempt_dir": str(attempt_dir),
+            "step_file": str(attempt_dir.parents[1] / run_dir.STEP_FILE),
+            "report_file": str(attempt_dir / run_dir.REPORT_FILE),
+            "full_report": str(attempt_dir / "full.md"),
+        }
+        if item is None:
+            item = _item_for(step["name"], state.events, self.stepfile())
+        if item is not None:
+            inputs["item"] = item
+        return {
+            "action": "worker",
+            "step": step["name"],
+            "seq": state.seq,
+            "branch": WORKER_BRANCH,
+            "attempt": attempt,
+            "agent": step["agent"],
+            "model": model,
+            "retry": attempt > 1,
+            "resumed": resumed,
+            "dispatch": dispatch,
+            "procedure": str(self.agents_dir / f"{step['agent']}.md"),
+            "inputs": inputs,
+            "outcomes": list(step["outcomes"]),
+            "success": list(step["success"]),
+            "requires": {k: list(v) for k, v in step["requires"].items()},
+        }
+
+    # -- returned ----------------------------------------------------------
+
+    def cmd_returned(self) -> int:
+        worker_id = self.a.worker_id
+        if not isinstance(worker_id, str) or not WORKER_ID_RE.fullmatch(worker_id):
+            raise EngineRefusal(
+                "unsafe-worker-id", "the worker id is not a safe name", "pass the id the harness gave the worker"
+            )
+        branch = self.a.branch
+        if not run_dir.STEP_RE.fullmatch(branch):
+            raise EngineRefusal("usage", f"--branch {branch[:40]!r} is not a safe branch name")
+        state = self.read()
+        sf = self.stepfile()
+        if state.closed:
+            raise EngineRefusal("run-closed", "the run is closed", "open a new run")
+        b = state.branches.get(branch)
+        step = sf["steps"].get(state.step)
+        if b is None or not b.open or step is None:
+            raise EngineRefusal(
+                "no-open-attempt",
+                f"branch {branch} has no open attempt at the current step",
+                "run next to see where the run is",
+            )
+        usage = normalize_usage(self.seams.usage(worker_id))
+        self.emit("worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=branch, attempt=b.last)
+        fields = self.rd("check", "--branch", branch, "--context", "returned")
+        verdict, reason = fields["verdict"], fields["reason"]
+        out = {"verdict": verdict, "reason": reason, "branch": branch, "attempt": b.last}
+        state = self.read()
+        if verdict == "valid":
+            parts = run_dir._attempt_parts(state, branch, b.last)
+            report = (self.root.joinpath(*parts) / run_dir.REPORT_FILE).read_bytes()
+            outcome = json.loads(report)["outcome"]
+            self.emit(
+                "report-outcome",
+                {
+                    "outcome": outcome,
+                    "reportpath": run_dir._rel(parts, run_dir.REPORT_FILE),
+                    "reportsha": events.short_hash(report),
+                },
+                state,
+                branch=branch,
+                attempt=b.last,
+            )
+            out.update(outcome=outcome, message=f"The report is valid and says {outcome}. Run next.")
+            return self.say(out)
+        failures = state.branches[branch].count("failed") + state.branches[branch].count("interrupted")
+        if failures < FAILURES_BEFORE_PARK:
+            model = retry_model([e for e in state.events if e["seq"] == state.seq])
+            self.rd("retry", "--branch", branch)
+            out["retry"] = {"attempt": b.last + 1, "model": model}
+            out["message"] = (
+                f"The report at step {state.step} failed its check ({reason}). The step starts again as attempt "
+                f"{b.last + 1}"
+                + (f" on the stronger model ({model})" if model != DEFAULT_MODEL else "")
+                + ". No record changed. Run next."
+            )
+            return self.say(out)
+        task = self.task(state)
+        recorded = self.block_task(task, reason) if task else False
+        out["blocked"] = {"task": task, "recorded": recorded}
+        if task and recorded:
+            changed = f"Task {task} is now blocked with the reason {reason}."
+        elif task:
+            changed = (
+                f"Task {task} could not be blocked, so no record changed; block it by hand with the reason {reason}."
+            )
+        else:
+            changed = "The run has no task, so no record changed."
+        out["message"] = (
+            f"The worker at step {state.step} failed its check twice (the second time: {reason}). {changed} "
+            "Tell the operator, read the reports under the run directory, then decide whether to restart the step."
+        )
+        return self.say(out)
+
+    def block_task(self, task: str, reason: str) -> bool:
+        runner = self.runner or events.lore_runner
+        try:
+            done = runner(
+                [
+                    "record",
+                    "update",
+                    f"task/{task}",
+                    "--status",
+                    "blocked",
+                    "--annotation",
+                    f"craft/blocked-reason={reason}",
+                ]
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return done.returncode == 0
+
+    # -- the operator's words ----------------------------------------------
+
+    def read_file(self, path: str) -> bytes:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            raise EngineRefusal(
+                "file-unreadable", f"cannot read {path[:60]!r}", "pass the path of a regular file"
+            ) from None
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise EngineRefusal(
+                    "file-unreadable", f"{path[:60]!r} is not a regular file", "pass the path of a regular file"
+                )
+            data = b""
+            while chunk := os.read(fd, 1 << 16):
+                data += chunk
+                if len(data) > MAX_INPUT_BYTES:
+                    raise EngineRefusal("too-large", f"{path[:60]!r} is over {MAX_INPUT_BYTES} bytes", "shorten it")
+            return data
+        finally:
+            os.close(fd)
+
+    def store(self, folder: str, name: str, raw: bytes) -> str:
+        directory = self.root / folder
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            pass
+        if directory.is_symlink() or not directory.is_dir():
+            raise EngineRefusal("symlink", f"{folder} under the run directory is not a plain folder")
+        n = 1
+        while True:
+            target = directory / f"{name}-{n}.txt"
+            try:
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                break
+            except FileExistsError:
+                n += 1
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        return f"{folder}/{target.name}"
+
+    def cmd_answer(self) -> int:
+        state = self.read()
+        sf = self.stepfile()
+        step = sf["steps"].get(state.step)
+        answered = any(_kind(e) == "operator-answer" and e["seq"] == state.seq for e in state.events)
+        if state.closed or step is None or step["kind"] != "ask" or answered:
+            raise EngineRefusal("no-ask-open", "no ask is waiting for an answer", "run next to see where the run is")
+        outcome = self.a.outcome or (self.a.kind if self.a.kind in step["outcomes"] else None)
+        if outcome is None and self.a.kind != "stop":
+            raise EngineRefusal(
+                "outcome-unknown",
+                f"answer kind {self.a.kind} names no outcome of step {step['name']}",
+                f"pass --outcome one of: {' '.join(step['outcomes'])}",
+            )
+        if outcome is not None and outcome not in step["outcomes"]:
+            raise EngineRefusal(
+                "outcome-unknown",
+                f"{outcome[:40]!r} is not an outcome of step {step['name']}",
+                f"pass --outcome one of: {' '.join(step['outcomes'])}",
+            )
+        raw = self.read_file(self.a.file)
+        rel = self.store("answers", f"{state.seq:04d}-{self.a.kind}", raw)
+        data = {"akind": self.a.kind, "answerpath": rel, "answersha": events.short_hash(raw)}
+        if outcome is not None:
+            data["outcome"] = outcome
+        self.emit("operator-answer", data, state, branch=ASK_BRANCH, attempt=1)
+        b = state.branches.get(ASK_BRANCH)
+        if b is not None and b.open:
+            self.emit(
+                "attempt-verdict", {"verdict": "valid", "reason": "answered"}, state, branch=ASK_BRANCH, attempt=b.last
+            )
+        return self.say(
+            {
+                "run": self.runid,
+                "answered": self.a.kind,
+                "outcome": outcome,
+                "stored": rel,
+                "message": "The answer is recorded. Run next.",
+            }
+        )
+
+    def cmd_decide(self) -> int:
+        state = self.read()
+        self.emit("decision", {"option": self.a.option, "basis": self.a.basis}, state, branch="run", attempt=0)
+        return self.say({"run": self.runid, "decided": self.a.option, "basis": self.a.basis})
+
+    def cmd_oneoff(self) -> int:
+        role = self.a.role
+        if not AGENT_RE.fullmatch(role):
+            raise EngineRefusal("usage", f"--role {role[:40]!r} is not a plain agent name")
+        state = self.read()
+        raw = self.read_file(self.a.file)
+        kind, model = "forked", None
+        dispatch = self.dispatch(role, "forked", None)
+        if dispatch is None:
+            kind, model = "ordinary", DEFAULT_MODEL
+            dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
+        if dispatch is None:
+            parked = _park("dispatch-refused", state.step, role=role)
+            return self.say({"run": self.runid, **parked, "message": describe(parked)})
+        rel = self.store("oneoff", f"{state.seq:04d}-brief", raw)
+        data = {"role": role, "wkind": kind, **({"model": model} if model else {})}
+        self.emit("worker-started", data, state, branch=ONEOFF_BRANCH, attempt=0, step=state.step or "oneoff")
+        return self.say(
+            {
+                "run": self.runid,
+                "action": "worker",
+                "step": state.step or "oneoff",
+                "agent": role,
+                "model": model,
+                "kind": kind,
+                "dispatch": dispatch,
+                "procedure": str(self.agents_dir / f"{role}.md"),
+                "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
+            }
+        )
+
+
+def _adopt_message(action: dict) -> str:
+    return (
+        f"{action['disagreement']}. No record changed. Use slice parent {action['parent']} instead of creating "
+        "another, then run next."
+    )
+
+
+def _last_json_line(text: str):
+    for line in reversed((text or "").splitlines()):
+        if line.strip():
+            try:
+                return json.loads(line)
+            except ValueError:
+                return None
+    return None
+
+
+def _unsafe_name_key(vault: Path, rel: str, line: int) -> str | None:
+    try:
+        obj = json.loads((vault / rel).read_text(encoding="utf-8", errors="replace").split("\n")[line - 1])
+    except (OSError, ValueError, RecursionError, IndexError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    for key, pattern in (
+        ("task", events.NAME_RE),
+        ("spec", events.NAME_RE),
+        ("step", events.NAME_RE),
+        ("branch", events.BRANCH_RE),
+    ):
+        value = obj.get(key)
+        if value is not None and not (isinstance(value, str) and pattern.fullmatch(value)):
+            return key
+    return None
+
+
+def render_ask(step: dict, state, root: Path, steps_file: str | None) -> str:
+    """The operator's message at an ask step: the decision the last worker reported, if any, then how to answer."""
+    lines = [f"# Decision needed at step {step['name']}", ""]
+    reported = [e for e in state.events if _kind(e) == "report-outcome" and "reportpath" in e["data"]]
+    decision = None
+    if reported:
+        try:
+            decision = json.loads((root / reported[-1]["data"]["reportpath"]).read_text(encoding="utf-8")).get(
+                "decision"
+            )
+        except (OSError, ValueError, AttributeError):
+            decision = None
+    if isinstance(decision, dict):
+        lines += [str(decision.get("question", "")), ""]
+        for n, option in enumerate(decision.get("options", [])):
+            lines.append(f"{n}. {option}")
+        lines += ["", f"Recommended: {decision.get('recommendation')}", ""]
+    lines.append("Answers this step accepts: " + ", ".join(step["outcomes"]) + ".")
+    lines.append("")
+    lines.append("Write the operator's words to a file, then run:")
+    lines.append(
+        f"    run_engine.py answer --steps {steps_file or '<step file>'} --kind {'|'.join(ANSWER_KINDS)} "
+        "--file <file> [--outcome <answer>]"
+    )
+    lines.append("The answer kind names the outcome unless --outcome says which one it is.")
+    return "\n".join(lines) + "\n"
+
+
+# -- entry ------------------------------------------------------------------
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in ("next", "returned", "answer", "decide", "oneoff"):
+        s = sub.add_parser(name, exit_on_error=False)
+        s.add_argument("--repo", default=".")
+        s.add_argument("--vault")
+        s.add_argument("--run")
+        s.add_argument("--steps")
+        s.add_argument("--session-id", default=SESSION_UNKNOWN)
+        if name == "next":
+            s.add_argument("--task")
+        if name == "returned":
+            s.add_argument("--branch", required=True)
+            s.add_argument("--worker-id", required=True)
+        if name == "answer":
+            s.add_argument("--kind", required=True, choices=ANSWER_KINDS)
+            s.add_argument("--file", required=True)
+            s.add_argument("--outcome")
+        if name == "decide":
+            s.add_argument("--option", required=True, type=int)
+            s.add_argument("--basis", required=True, choices=DECISION_BASES)
+        if name == "oneoff":
+            s.add_argument("--file", required=True)
+            s.add_argument("--role", default=DEFAULT_ONEOFF_ROLE)
+    return p
+
+
+def main(
+    argv=None,
+    *,
+    seams=None,
+    harness_reader=steps.read_harness_names,
+    agents_dir=steps.DEFAULT_AGENTS_DIR,
+    scripts_dir=SCRIPTS_DIR,
+    git=run_dir._git,
+    now=None,
+    env=None,
+    runner=None,
+    hostname=None,
+    token=None,
+) -> int:
+    try:
+        try:
+            a = _parser().parse_args(sys.argv[1:] if argv is None else argv)
+        except (argparse.ArgumentError, SystemExit):
+            raise EngineRefusal("usage", "bad arguments", "run with --help to see the arguments") from None
+        if not events.NAME_RE.fullmatch(a.session_id):
+            raise EngineRefusal("usage", "--session-id is not a safe name")
+        seams = seams or Seams(records=lambda spec: read_records(spec, runner), session_id=lambda: a.session_id)
+        engine = Engine(
+            a,
+            seams=seams,
+            harness_reader=harness_reader,
+            agents_dir=agents_dir,
+            scripts_dir=scripts_dir,
+            git=git,
+            now=now,
+            env=os.environ if env is None else env,
+            runner=runner,
+            hostname=hostname,
+            token=token,
+        )
+        return getattr(engine, f"cmd_{a.cmd}")()
+    except EngineRefusal as r:
+        _refuse(str(r), r.code, r.next_step)
+    except run_dir.Refusal as r:
+        _refuse(str(r), r.code, r.next_step)
+    except events.EventRefused as r:
+        _refuse(r.reason, r.code, "fix what the reason names; the command stopped and no step advanced")
+    return 2
+
+
+def _refuse(reason: str, code: str, next_step: str) -> None:
+    print(f"{PROG}: reason: {reason}", file=sys.stderr)
+    print(f"{PROG}: reason-code: {code}", file=sys.stderr)
+    print(f"{PROG}: next: {next_step}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
