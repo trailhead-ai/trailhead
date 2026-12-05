@@ -5,9 +5,10 @@ slice is proposed and reports which way the step goes. It writes no record but t
     slice_prepare.py --spec S --dir DIR [--run RUNID] [--vault V] [--after-check]
 
 The one write it makes is found_work.py's `reopen-abandoned` (its library entry, through the operator's lore
-session), run on each pass once the spec is ready and no slice is open, before the inputs are gathered, so an
-entry folded into a slice that was dropped or superseded is open in them again. A move it cannot make leaves the
-entry folded for the next pass; it never changes the outcome.
+session), run on each pass once the spec is ready, no slice is open and the ledger is certified, before the
+inputs are gathered, so an entry folded into a slice that was dropped or superseded is open in them again. A move
+it cannot make leaves the entry folded for the next pass and never changes the outcome; it adds the line `note:
+reopen-abandoned: <reason-code>` to the result for the operator to read.
 
 `S` is a bare spec name or `spec/<name>`; it must match the safe-name shape with no `..` segment and no leading
 `-` (give such a value as `--spec=<value>`). `DIR` is the run directory the files below land in. `--run` is this
@@ -122,7 +123,16 @@ def _write_check_files(runner, state: sp.Gathered, out_dir: Path) -> int:
     return len(json.loads((out_dir / ITEMS_FILE).read_text(encoding="utf-8")))
 
 
-def _decide(runner, args, out_dir: Path) -> _Outcome:
+def _reopen_note(runner, read) -> str | None:
+    """Reopen the entries of ended slices; None when it succeeded, else the note naming its reason-code."""
+    code, _, err = found_work.reopen_abandoned(f"spec/{read.name}", runner, None, vault=read.vault, phase="Slice")
+    if code == 0:
+        return None
+    reasons = [line.removeprefix("reason-code: ") for line in err if line.startswith("reason-code: ")]
+    return f"reopen-abandoned: {reasons[0] if reasons else 'unknown'}"
+
+
+def _decide(runner, args, out_dir: Path, notes: list[str] | None = None) -> _Outcome:
     try:
         name = sp.bare_spec(args.spec)
     except Refusal as r:
@@ -145,7 +155,10 @@ def _decide(runner, args, out_dir: Path) -> _Outcome:
             "open-slice",
             *(f"open-slice: task/{n} | {title} | {code}" for n, title, code in parents["blocking"]),
         )
-    found_work.reopen_abandoned(f"spec/{read.name}", runner, None, vault=read.vault, phase="Slice")
+    sp.gather_state(runner, read, parents)
+    note = _reopen_note(runner, read)
+    if note and notes is not None:
+        notes.append(note)
     read = sp.read_spec(runner, name, args.vault)
     state = sp.gather_state(runner, read, parents)
     tokens = state.tokens
@@ -204,8 +217,9 @@ def main(argv: list[str], runner=None) -> int:
         out_dir = Path(args.dir)
         if not out_dir.is_dir():
             raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
+        notes: list[str] = []
         try:
-            outcome = _decide(runner, args, out_dir)
+            outcome = _decide(runner, args, out_dir, notes)
         except Refusal as r:
             if r.exit_code == 2 and r.reason_code in ("invalid-arguments", "unsafe-output"):
                 raise
@@ -218,7 +232,7 @@ def main(argv: list[str], runner=None) -> int:
         print(f"{PROG}: reason-code: internal-error", file=sys.stderr)
         return 2
     print(f"outcome: {outcome.name}")
-    for line in outcome.lines:
+    for line in (*outcome.lines, *(f"note: {n}" for n in notes)):
         print(line)
     return 0
 

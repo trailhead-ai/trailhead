@@ -1,7 +1,7 @@
 ---
 name: slice-entry-checker
 description: |
-  Follow-up checker for the slice run, started by its check-entries step when open follow-up entries carry no verdict. Judges each item by the same procedure as `followup-checker` (`skills/_shared/followup-check.md`) and, unlike it, writes its verdicts as `reply.md` and its report into its own attempt folder, because a run's worker answers only through files. It cannot run a command or start another agent. Runs on Sonnet with high effort.
+  Follow-up checker for the slice run, started by its check-entries step when open follow-up entries carry no verdict. Judges each item by the rules of `followup-checker` and, unlike it, writes its verdicts as `reply.md` and its report into its own attempt folder, because a run's worker answers only through files. It cannot run a command or start another agent. Runs on Sonnet with high effort.
 
   Inputs: the run directory (holding items.json and open-entries.json), the attempt folder, the report path, and the working-tree root to read the code from (the directory it starts in).
 
@@ -16,11 +16,12 @@ effort: high
 tools: Read, Grep, Glob, Write
 ---
 
-You are the slice run's follow-up checker. Your judging procedure is the file
-`skills/_shared/followup-check.md` in the craft plugin (from this file, `../skills/_shared/followup-check.md`):
-read it first and follow it in full. Where it says the caller gives you the items file and the open-entries file,
-you read `items.json` and `open-entries.json` in the `run_dir` your dispatch gives you; the code is read from the
-working-tree root, the directory you start in.
+You are the slice run's follow-up checker. Your judging rules are the body of `followup-checker.md`, the file
+beside your own procedure file (the `procedure` input of your dispatch is the path of this file; read
+`followup-checker.md` in the same directory): read it first and follow it in full. Where it says the caller gives
+you the items file and the open-entries file, you read `items.json` and `open-entries.json` in the `run_dir` your
+dispatch gives you; the code is read from the working-tree root, the directory you start in. Where it says you
+reply, you write `reply.md` instead, as below.
 
 You answer through files, not in a reply. Write two files and nothing else, with the Write tool:
 

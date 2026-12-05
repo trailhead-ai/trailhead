@@ -306,7 +306,20 @@ def _plan(run: steps.Run, proposal: Path, runner) -> tuple[str, dict[str, list[s
     return first.removeprefix("outcome: "), steps._fields(out.getvalue())
 
 
+def with_notes(text: str, notes: list[str]) -> str:
+    """`text` with the prepare step's notes in a section ahead of the choices."""
+    if not notes:
+        return text
+    section = "\n".join(["## Notes", "", *(f"- {n}" for n in notes), "", "## Your choices"])
+    return text.replace("## Your choices", section, 1)
+
+
 def render_stop(step: str, run: steps.Run, spec: SpecView, runner) -> str:
+    text = _stop_message(step, run, spec, runner)
+    return with_notes(text, steps.read_result(run, "prepare")["fields"].get("note", []))
+
+
+def _stop_message(step: str, run: steps.Run, spec: SpecView, runner) -> str:
     if step == "stop":
         attempt = steps.latest_attempt(run, "propose")
         if attempt is None:

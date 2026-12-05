@@ -232,6 +232,47 @@ def test_an_entry_folded_into_a_dropped_slice_is_open_in_the_slice_inputs(lore, 
     assert [(e["id"]) for e in inputs["entries"]] == ["F1"]
 
 
+def test_a_failed_reopen_keeps_the_outcome_and_notes_its_reason_code(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=FOLDED))
+    seed_task(lore, "other slice", "**Value claim:** x.\n", "dropped", "the-spec")
+    lore.inject(["record", "update"], stderr="boom")
+    rc, fields, err, _ = run(lore, capsys, tmp_path, "--after-check")
+    assert (rc, fields["outcome"], fields["note"]) == (0, ["candidates"], ["reopen-abandoned: write-failed"]), err
+
+
+def test_a_reopen_that_succeeds_adds_no_note(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=FOLDED))
+    seed_task(lore, "other slice", "**Value claim:** x.\n", "dropped", "the-spec")
+    _, fields, _, _ = run(lore, capsys, tmp_path, "--after-check")
+    assert "note" not in fields
+
+
+def test_abandoned_entries_are_reopened_only_once_the_ledger_is_certified(lore, capsys, tmp_path):
+    ghost = "- **ghost** — never built. (`task/ghost`, closed 2026-01-02, covers AC1)"
+    seed_spec(lore, "the-spec", spec_body(ledger=[ghost], followups=FOLDED))
+    seed_task(lore, "other slice", "**Value claim:** x.\n", "dropped", "the-spec")
+    _, fields, _, _ = run(lore, capsys, tmp_path, "--after-check")
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["orphaned-ledger-entry"])
+    assert [argv for argv, _ in lore.calls if argv[:2] == ["record", "update"]] == []
+
+
+def test_an_entry_folded_into_a_done_slice_that_built_it_stays_closed_while_one_folded_into_a_dropped_slice_reopens(
+    lore, capsys, tmp_path
+):
+    built = ENTRY.replace("status: open", "status: folded into task/other-slice")
+    abandoned = ENTRY.replace("**F1.**", "**F2.**").replace("status: open", "status: folded into task/dropped-slice")
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=built + abandoned))
+    seed_done_slice(lore, "the-spec", title="other slice")
+    seed_task(lore, "dropped slice", "**Value claim:** x.\n", "dropped", "the-spec")
+    child = lore(["record", "create", "--kind", "task", "--title", "Build the helper", "--status", "done",
+                  "--parent", "other-slice"], "**Delivers:** Resolves spec/the-spec#F1: A deferred cleanup\n")
+    assert child.returncode == 0, child.stderr
+    rc, fields, err, out_dir = run(lore, capsys, tmp_path, "--after-check")
+    inputs = json.loads((out_dir / "slice-inputs.json").read_text())
+    assert (rc, fields["outcome"], "note" in fields) == (0, ["candidates"], False), (fields, err)
+    assert [e["id"] for e in inputs["entries"]] == ["F2"]
+
+
 def _unreadable_reading(entry):
     return None
 

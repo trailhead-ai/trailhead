@@ -172,6 +172,15 @@ def test_a_no_candidate_prepare_result_is_explained_from_its_fields():
     assert "entries-folded" in stuck and "F1" in detail[0]
 
 
+def test_a_prepare_note_is_shown_above_the_choices_at_every_stop():
+    notes = ["reopen-abandoned: write-failed"]
+    for text in (shown(), sr.render_result("waiting", "The reason.", []), sr.render_blocked(["It is blocked."])):
+        noted = sr.with_notes(text, notes)
+        head, _, choices = noted.partition("## Your choices")
+        assert "## Notes" in head and "- reopen-abandoned: write-failed" in head and choices == text.partition("## Your choices")[2]
+        assert sr.with_notes(text, []) == text
+
+
 def test_an_unreadable_render_exits_with_a_reason_code_and_prints_nothing(tmp_path, capsys):
     code = sr.main(["--repo", str(tmp_path), "--run", "nope", "--step", "stop", "--spec", "s"], env={})
     out = capsys.readouterr()

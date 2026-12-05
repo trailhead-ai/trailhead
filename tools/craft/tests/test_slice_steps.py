@@ -370,6 +370,21 @@ def test_stopping_at_a_no_proposal_writes_nothing(slice_world, lore):
     assert done["action"] == "end" and revisions(lore, [f"spec/{SPEC}"]) == before
 
 
+def test_a_failed_reopen_reaches_the_operator_in_the_proposal_message(slice_world, lore):
+    folded = ENTRY.replace("status: open", "status: folded into task/other-slice")
+    seed_spec(lore, SPEC, spec_body(ledger=[], followups=folded))
+    seed_task(lore, "other slice", "**Value claim:** x.\n", "dropped", SPEC)
+    lore.inject(["record", "update"], stderr="boom")
+    slice_world.open()
+    propose = slice_world.next().json
+    assert propose["step"] == "propose"
+
+    worker_returns(slice_world, propose, "proposed", {"proposal.json": proposal(lore), "statement.json": STATEMENT})
+    ask = slice_world.next().json
+
+    assert "reopen-abandoned: write-failed" in message_of(slice_world, ask)
+
+
 # -- the follow-up check ------------------------------------------------------------------------
 
 
@@ -423,6 +438,19 @@ def test_the_slice_step_file_loads_against_the_real_agents():
     propose = doc["steps"]["propose"]
     assert propose["tools"] == ["Read", "Write"] and propose["agent"] == "slice-proposer"
     assert steps.agent_tools(AGENTS / "slice-proposer.md") == ["Read", "Write"]
+
+
+def test_the_check_worker_is_handed_a_procedure_whose_directory_holds_the_judging_rules(slice_world, lore):
+    seed_needs_check(lore)
+    slice_world.open()
+
+    check = slice_world.next().json
+
+    procedure = Path(check["procedure"])
+    assert check["step"] == "check-entries" and procedure.is_file()
+    rules = procedure.parent / "followup-checker.md"
+    assert "## Method" in rules.read_text() and "_shared" not in rules.read_text()
+    assert "followup-checker.md" in procedure.read_text()
 
 
 def test_the_check_step_names_an_agent_that_can_write_its_reply_within_the_declared_cap():
