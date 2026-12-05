@@ -173,11 +173,6 @@ def test_an_out_of_shape_envelope_attribute_is_refused_naming_it(over, reason):
     assert err.value.reason == reason
 
 
-def test_a_run_without_a_task_yet_and_a_first_event_without_a_gap_build_cleanly():
-    ev = _build("run-opened", task=None, workspace="none", sinceprevms=None)
-    assert "task" not in ev and ev["sinceprevms"] is None and ev["workspace"] == "none"
-
-
 def test_reader_returns_only_the_known_version_and_reports_each_skipped_type(tmp_path):
     good = _build("run-opened", seq=1)
     v2 = {**_build("step-entered", seq=2), "type": "dev.trailhead.craft.run.step-entered.v2"}

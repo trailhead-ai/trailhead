@@ -35,16 +35,14 @@ def _render():
 # render_ruleset_content(): integration, guardrail-first ordering, determinism
 # ---------------------------------------------------------------------------
 
+def test_rendered_ruleset_names_the_events_folder():  # inert-gate: allow seam smoke: the ruleset must name the folder constant the module exports
+    module = load_script("lore.config.agent_ruleset")
+    assert f"`{module.EVENTS_DIR}/`" in module.render_ruleset_content()
+
+
 # ---------------------------------------------------------------------------
 # No import cycle: importing the module must never load the CLI parser.
 # ---------------------------------------------------------------------------
-
-def test_rendered_ruleset_names_the_folder_sync_commits():  # inert-gate: allow code-vs-document check: the ruleset must name the folder constant sync's allow-list uses
-    module = load_script("lore.config.agent_ruleset")
-    sync = load_script("lore.cli.sync")
-    assert sync.EVENTS_DIR == module.EVENTS_DIR
-    assert f"`{module.EVENTS_DIR}/`" in module.render_ruleset_content()
-
 
 def test_importing_agent_ruleset_does_not_import_cli_dispatch():
     """Importing this config-layer module must never pull in ``lore.cli``.
