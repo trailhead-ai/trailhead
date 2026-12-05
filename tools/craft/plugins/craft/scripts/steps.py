@@ -108,6 +108,8 @@ def agent_tools(path: Path) -> list[str]:
     except StopIteration:
         raise AgentDefinitionError("agent-unreadable", f"{path} has an unterminated frontmatter") from None
     front = lines[1:end]
+    if any(re.match(r"""^["']tools["']\s*:""", line) for line in front):
+        raise AgentDefinitionError("agent-tools-quoted-key", f"{path}: a quoted tools key is not read")
     found = [i for i, line in enumerate(front) if re.match(r"^tools:", line)]
     if not found:
         raise AgentDefinitionError("agent-tools-missing", f"{path} has no tools: line, so it inherits every tool")
@@ -117,9 +119,11 @@ def agent_tools(path: Path) -> list[str]:
     raw = front[i][len("tools:") :].strip()
     if "#" in raw:
         raise AgentDefinitionError("agent-tools-comment", f"{path}: the tools: line holds a #, which is not read")
-    following = front[i + 1] if i + 1 < len(front) else ""
-    if raw[:1] in ("|", ">") or (not raw and (following[:1] in (" ", "\t") or following.startswith("- "))):
+    following = next((line for line in front[i + 1 :] if line.strip()), "")
+    if raw[:1] in ("|", ">") or following[:1] in (" ", "\t") or following.startswith("- "):
         raise AgentDefinitionError("agent-tools-block", f"{path}: tools is a block list or scalar, not one line")
+    if raw.startswith("[") != raw.endswith("]"):
+        raise AgentDefinitionError("agent-tools-unclosed", f"{path}: the tools: flow list is not closed on its line")
     listed = [t.strip().strip("'\"") for t in raw.strip("[]").split(",") if t.strip()]
     if not listed:
         raise AgentDefinitionError("agent-tools-empty", f"{path}: the tools: line names no tool")
@@ -127,8 +131,9 @@ def agent_tools(path: Path) -> list[str]:
 
 
 def agent_can_start_agent(path: Path) -> bool:
-    """True when the agent file's `tools:` line lists `Agent`; refuses (AgentDefinitionError) when it cannot say."""
-    return any(t == "Agent" or t.startswith("Agent(") for t in agent_tools(path))
+    """True when the agent file's `tools:` line lists `Agent` or its older name `Task`; refuses
+    (AgentDefinitionError) when it cannot say."""
+    return any(t.split("(")[0] in ("Agent", "Task") for t in agent_tools(path))
 
 
 def _strings(value):

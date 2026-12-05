@@ -279,6 +279,16 @@ def test_the_shipped_agent_definitions_name_which_agents_can_start_another_agent
     assert steps.agent_can_start_agent(shipped / "builder.md") is True
 
 
+@pytest.mark.parametrize(
+    "tools,starts",
+    [("Read, Task", True), ("Task(worker)", True), ("Read, Agent(worker)", True), ("Read, Write", False)],
+)
+def test_an_agent_granted_task_or_agent_can_start_another_agent(tmp_path, tools, starts):
+    agents = _agent(tmp_path, "who", ["---", "name: who", f"tools: {tools}", "---", "body"])
+
+    assert steps.agent_can_start_agent(agents / "who.md") is starts
+
+
 def _cli(tmp_path, agents, doc, reader):
     p = tmp_path / "ritual.json"
     p.write_text(json.dumps(doc))
@@ -441,10 +451,18 @@ def test_a_files_field_that_is_not_names_for_success_outcomes_is_refused(tmp_pat
         (["tools: Agent # a comment"], "agent-tools-comment"),
         (["tools: Read, Write # Agent"], "agent-tools-comment"),
         (["tools: Read", "tools: Read, Agent"], "agent-tools-duplicate"),
+        (["tools: Read", "  - Agent"], "agent-tools-block"),
+        (["tools: Read, Write", "- Agent"], "agent-tools-block"),
+        (["tools: Read", "  Agent"], "agent-tools-block"),
+        (["tools: [Read, Agent"], "agent-tools-unclosed"),
+        (['"tools": Read, Agent'], "agent-tools-quoted-key"),
+        (["'tools': Read, Agent"], "agent-tools-quoted-key"),
     ],
     ids=[
         "empty", "empty-flow-list", "block-list", "unindented-block-list", "folded-scalar", "literal-scalar",
         "comment-hiding-agent", "comment-after-tools", "duplicate-key",
+        "indented-item-after-a-plain-line", "list-item-after-a-plain-line", "indented-continuation",
+        "unclosed-flow-list", "double-quoted-key", "single-quoted-key",
     ],
 )
 def test_a_tools_line_that_cannot_be_read_as_one_plain_list_is_refused_not_read_as_no_tools(
