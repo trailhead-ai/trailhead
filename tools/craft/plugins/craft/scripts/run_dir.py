@@ -6,7 +6,7 @@ step and attempt positions that come from the event log, never from the disk.
     run_dir.py begin  [--run R] --step NAME [--branches a,b] [--task T]
                       [--outcomes A,B] [--success A] [--require A=claim+claim ...]
     run_dir.py retry  [--run R] --branch B
-    run_dir.py put    [--run R] --branch B --attempt K --kind full [--text REPORT]
+    run_dir.py put    [--run R] --branch B --attempt K --kind full|report [--text BODY]
     run_dir.py check  [--run R] --branch B --context returned|resume
     run_dir.py status [--run R] [--json]
     run_dir.py close  [--run R] [--outcome completed|failed|abandoned]
@@ -63,9 +63,24 @@ workspace, or outside a workspace for this repository (run-opened records the
 first 16 hex digits of the SHA-256 of the repository root's real path).
 status without --run lists every open run with the time since its last event.
 
+Report. report.json is {outcome, summary, decision, files, evidence}: outcome is
+one of step.json's outcomes; summary is non-empty, at most three lines of at
+most 200 characters; decision is null or {question, options (two or more),
+recommendation (one of the options)}; files are paths inside the attempt
+folder that exist; evidence names claims out of committed, pushed and clean.
+put --kind report refuses a report that breaks the shape. The summary and
+decision are free text and stay in the run directory; an event carries only
+the report's path and hash.
+
 check --branch B --context returned|resume records the attempt's verdict: a
-report present is valid; a missing report is failed (returned) or interrupted
-(resume).
+missing report is failed (returned) or interrupted (resume); a report that
+breaks the shape is failed with the shape's reason-code. A success outcome must
+list every claim step.json requires for it, and each listed claim needs the
+file evidence.py wrote at <attempt>/evidence/<claim>.json with ok true; for
+committed and clean its head must equal the checkout's HEAD at check time.
+A missing or foreign file or an unlisted required claim is failed with
+evidence-missing; a file showing ok false or an older head is failed with
+evidence-contradicts-report. Otherwise the report is valid.
 
 close writes run-closed, removes a cache-placed directory whose run.json names
 the run, and leaves a workspace-placed one to go with its workspace.
@@ -75,7 +90,12 @@ stderr and exits 2. Codes: usage, unsafe-value, bad-kind, not-a-repo, unsafe-dir
 symlink, no-run-dir, outside-runs-root, not-run-holder, wrong-placement,
 unknown-run, no-open-run, ambiguous-run, run-closed, attempt-open,
 attempt-not-open, attempt-valid, unknown-branch, stale-attempt, log-gap,
-credential-shaped, folder-failed, bad-manifest, plus any event writer code.
+credential-shaped, folder-failed, bad-manifest, step-file-missing, report-not-json,
+report-shape, outcome-unknown, summary-empty, summary-too-long,
+summary-line-too-long, decision-shape, decision-options-few,
+recommendation-not-an-option, files-shape, file-outside-attempt, file-missing,
+evidence-shape, evidence-claim-unknown, evidence-missing,
+evidence-contradicts-report, plus any event writer code.
 """
 
 from __future__ import annotations
@@ -116,8 +136,17 @@ HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 CLOSE_OUTCOMES = ("completed", "failed", "abandoned")
 CONTEXTS = ("returned", "resume")
-PUT_KINDS = {"full": "full.md"}
+PUT_KINDS = {"full": "full.md", "report": "report.json"}
 REPORT_FILE = "report.json"
+STEP_FILE = "step.json"
+EVIDENCE_DIR = "evidence"
+CLAIMS = ("committed", "pushed", "clean")
+HEAD_CLAIMS = ("committed", "clean")
+EVIDENCE_KEYS = frozenset({"claim", "ok", "repo", "branch", "head", "base", "checked_at", "detail"})
+REPORT_KEYS = frozenset({"outcome", "summary", "decision", "files", "evidence"})
+SUMMARY_MAX_LINES = 3
+SUMMARY_MAX_LINE = 200
+EVIDENCE_MAX_BYTES = 1 << 16
 
 NEXT_STEP = {
     "usage": "run with --help to see the arguments",
@@ -140,6 +169,26 @@ NEXT_STEP = {
     "credential-shaped": "rename the field the reason names so the scrub leaves it unchanged",
     "folder-failed": "clear what blocks the folder, then run check --context resume and retry",
     "bad-manifest": "repair the workspace manifest",
+    "step-file-missing": "run check --context resume, then retry the branch to get a step folder",
+    "report-not-json": "write the report as one JSON object and put it again",
+    "report-shape": "write exactly the keys outcome, summary, decision, files and evidence, and put it again",
+    "outcome-unknown": "set outcome to one of the outcomes step.json lists and put it again",
+    "summary-empty": "write a summary of one to three lines and put it again",
+    "summary-too-long": "cut the summary to at most three lines and put it again",
+    "summary-line-too-long": "cut every summary line to at most 200 characters and put it again",
+    "decision-shape": "make decision null or {question, options, recommendation} and put it again",
+    "decision-options-few": "give a decision at least two options, or set decision to null, and put it again",
+    "recommendation-not-an-option": "make the recommendation one of the options and put it again",
+    "files-shape": "make files a list of paths relative to the attempt folder and put it again",
+    "file-outside-attempt": "list only files inside the attempt folder and put it again",
+    "file-missing": "write the listed file into the attempt folder, or drop it from files, and put it again",
+    "evidence-shape": "make evidence a list of claim names and put it again",
+    "evidence-claim-unknown": "name only committed, pushed or clean in evidence and put it again",
+    "evidence-missing": "run evidence.py for every claim the outcome requires into the attempt's evidence folder, list each in the report, then retry",
+    "evidence-contradicts-report": "make the claim true (commit, push or clean up), rerun evidence.py for it, and retry",
+}
+VERDICT_NEXT = {
+    "report-missing": "put the report, then check again; retry the branch if the attempt was lost",
 }
 
 
@@ -686,6 +735,8 @@ def _cmd_put(ctx: Ctx, a) -> int:
         if b is None or not b.open or b.last != a.attempt:
             raise Refusal(f"branch {branch} attempt {a.attempt} is not the open attempt", "stale-attempt")
         d = _mkdir_inside(root, _attempt_parts(state, branch, a.attempt))
+        if a.kind == "report":
+            _validate_report(data, _load_step(root, state), d)
         target = _atomic_write(d, PUT_KINDS[a.kind], data)
         print(f"{PROG}: wrote {target}")
         return 0
@@ -693,25 +744,129 @@ def _cmd_put(ctx: Ctx, a) -> int:
     return _with_run(ctx, a, run)
 
 
-def _judge_report(attempt_dir: Path, context: str) -> tuple[str, str, bytes | None]:
-    """Verdict, reason-code and report bytes for an attempt's report."""
-    path = attempt_dir / REPORT_FILE
+def _read_regular(path: Path, limit: int | None = None) -> bytes | None:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
-        fd = None
-    if fd is not None:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        chunks = []
+        size = 0
+        while chunk := os.read(fd, 1 << 20):
+            chunks.append(chunk)
+            size += len(chunk)
+            if limit is not None and size > limit:
+                return None
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _load_step(root: Path, state: RunState) -> dict | None:
+    raw = _read_regular(root.joinpath(STEPS_DIR, f"{state.seq:04d}-{state.step}", STEP_FILE), EVIDENCE_MAX_BYTES)
+    try:
+        info = json.loads(raw) if raw is not None else None
+    except ValueError:
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def _str_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _validate_report(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
+    """The parsed report, or a Refusal whose code says what is wrong with it."""
+    if step is None:
+        raise Refusal("the step folder holds no readable step.json", "step-file-missing")
+    try:
+        report = json.loads(raw)
+    except ValueError:
+        raise Refusal("the report is not JSON", "report-not-json") from None
+    if not isinstance(report, dict) or set(report) != REPORT_KEYS:
+        raise Refusal(f"the report must be an object with exactly the keys {' '.join(sorted(REPORT_KEYS))}", "report-shape")
+    if report["outcome"] not in step.get("outcomes", []):
+        raise Refusal(f"outcome {str(report['outcome'])[:40]!r} is not one of {' '.join(step.get('outcomes', []))}", "outcome-unknown")
+    summary = report["summary"]
+    if not isinstance(summary, str) or not summary.strip():
+        raise Refusal("the summary is empty", "summary-empty")
+    lines = summary.splitlines()
+    if len(lines) > SUMMARY_MAX_LINES:
+        raise Refusal(f"the summary has {len(lines)} lines; the limit is {SUMMARY_MAX_LINES}", "summary-too-long")
+    if any(len(ln) > SUMMARY_MAX_LINE for ln in lines):
+        raise Refusal(f"a summary line is over {SUMMARY_MAX_LINE} characters", "summary-line-too-long")
+    decision = report["decision"]
+    if decision is not None:
+        if not (isinstance(decision, dict) and set(decision) == {"question", "options", "recommendation"}
+                and isinstance(decision["question"], str) and decision["question"].strip()
+                and _str_list(decision["options"]) and isinstance(decision["recommendation"], str)):
+            raise Refusal("decision must be null or {question, options, recommendation}", "decision-shape")
+        if len(decision["options"]) < 2:
+            raise Refusal("a decision needs at least two options", "decision-options-few")
+        if decision["recommendation"] not in decision["options"]:
+            raise Refusal("the recommendation is not one of the options", "recommendation-not-an-option")
+    files = report["files"]
+    if not _str_list(files):
+        raise Refusal("files must be a list of paths", "files-shape")
+    real_dir = os.path.realpath(attempt_dir)
+    for f in files:
+        target = os.path.realpath(os.path.join(real_dir, f))
+        if os.path.isabs(f) or os.path.commonpath([real_dir, target]) != real_dir or target == real_dir:
+            raise Refusal(f"file {f[:60]!r} is not inside the attempt folder", "file-outside-attempt")
+        if not os.path.exists(target):
+            raise Refusal(f"file {f[:60]!r} does not exist in the attempt folder", "file-missing")
+    if not _str_list(report["evidence"]):
+        raise Refusal("evidence must be a list of claim names", "evidence-shape")
+    for claim in report["evidence"]:
+        if claim not in CLAIMS:
+            raise Refusal(f"evidence names {claim[:40]!r}; the claims are {' '.join(CLAIMS)}", "evidence-claim-unknown")
+    return report
+
+
+def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) -> None:
+    """Refuse unless a success outcome's claims all rest on evidence.py's files for this checkout."""
+    outcome = report["outcome"]
+    if outcome not in step.get("success_outcomes", []):
+        return
+    listed = report["evidence"]
+    required = step.get("evidence_required", {}).get(outcome, [])
+    absent = [c for c in required if c not in listed]
+    if absent:
+        raise Refusal(f"the report leaves out required claims: {' '.join(absent)}", "evidence-missing")
+    head = None
+    for claim in listed:
+        raw = _read_regular(attempt_dir / EVIDENCE_DIR / f"{claim}.json", EVIDENCE_MAX_BYTES)
         try:
-            if stat.S_ISREG(os.fstat(fd).st_mode):
-                chunks = []
-                while chunk := os.read(fd, 1 << 20):
-                    chunks.append(chunk)
-                return "valid", "report-present", b"".join(chunks)
-        finally:
-            os.close(fd)
-    if context == "resume":
-        return "interrupted", "report-missing", None
-    return "failed", "report-missing", None
+            ev = json.loads(raw) if raw is not None else None
+        except ValueError:
+            ev = None
+        if not (isinstance(ev, dict) and set(ev) == EVIDENCE_KEYS and ev["claim"] == claim and isinstance(ev["ok"], bool)):
+            raise Refusal(f"no evidence.py file for {claim}", "evidence-missing")
+        if not ev["ok"]:
+            raise Refusal(f"the evidence for {claim} shows it does not hold", "evidence-contradicts-report")
+        if claim in HEAD_CLAIMS:
+            if head is None:
+                r = ctx.git(["rev-parse", "HEAD"], _repo_top(ctx.git, a.repo))
+                head = r.stdout.strip() if r.returncode == 0 else ""
+            if ev["head"] != head:
+                raise Refusal(f"the {claim} evidence was taken at {str(ev['head'])[:12]}, the checkout is at {head[:12]}",
+                              "evidence-contradicts-report")
+
+
+def _judge_report(ctx: Ctx, a, root: Path, state: RunState, attempt_dir: Path, context: str) -> tuple[str, str, bytes | None]:
+    """Verdict, reason-code and report bytes for an attempt's report."""
+    raw = _read_regular(attempt_dir / REPORT_FILE)
+    if raw is None:
+        return ("interrupted" if context == "resume" else "failed"), "report-missing", None
+    step = _load_step(root, state)
+    try:
+        report = _validate_report(raw, step, attempt_dir)
+        _check_evidence(ctx, a, report, step, attempt_dir)
+    except Refusal as r:
+        return "failed", r.code, raw
+    return "valid", "report-present", raw
 
 
 def _cmd_check(ctx: Ctx, a) -> int:
@@ -731,7 +886,7 @@ def _cmd_check(ctx: Ctx, a) -> int:
         attempt_dir = root.joinpath(*parts)
         if any(os.path.islink(root.joinpath(*parts[: i + 1])) for i in range(len(parts))):
             raise Refusal(f"{attempt_dir} is or sits under a symlink", "symlink")
-        verdict, reason, report = _judge_report(attempt_dir, a.context)
+        verdict, reason, report = _judge_report(ctx, a, root, state, attempt_dir, a.context)
         data = {"verdict": verdict, "reason": reason}
         if report is not None:
             data["reportpath"] = _rel(parts, REPORT_FILE)
@@ -741,6 +896,8 @@ def _cmd_check(ctx: Ctx, a) -> int:
         print(f"branch: {branch} attempt: {b.last}")
         print(f"verdict: {verdict}")
         print(f"reason: {reason}")
+        if verdict != "valid":
+            print(f"next: {NEXT_STEP.get(reason) or VERDICT_NEXT.get(reason, 'retry the branch')}")
         return 0
 
     return _with_run(ctx, a, run)

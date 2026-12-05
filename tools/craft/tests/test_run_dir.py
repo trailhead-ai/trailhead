@@ -21,6 +21,7 @@ import pytest
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import events  # noqa: E402
+import evidence  # noqa: E402
 import run_dir  # noqa: E402
 
 SCRIPT = SCRIPTS / "run_dir.py"
@@ -135,9 +136,25 @@ def open_run(call, repo, **kw) -> str:
     return r.fields()["run"]
 
 
-def begin(call, repo, run, step="build", branches="a", **kw):
-    args = ["--run", run, "--step", step, "--branches", branches]
+def begin(call, repo, run, step="build", branches="a", require=None, **kw):
+    args = ["--run", run, "--step", step, "--branches", branches, "--outcomes", "DONE,BLOCKED", "--success", "DONE"]
+    if require:
+        args += ["--require", require]
     return call("begin", *args, repo=repo, **kw)
+
+
+def attempt_of(r: Out) -> Path:
+    return Path(r.out.split("dir: ")[1].split("\n")[0])
+
+
+def good_report(**over) -> dict:
+    base = {"outcome": "DONE", "summary": "Built it.\nTests pass.", "decision": None, "files": [], "evidence": []}
+    return {**base, **over}
+
+
+def put_report(call, repo, run, body, branch="a", attempt=1) -> Out:
+    return call("put", "--run", run, "--branch", branch, "--attempt", str(attempt), "--kind", "report",
+                stdin=json.dumps(body).encode(), repo=repo)
 
 
 def verdict(call, repo, run, branch, context="returned"):
@@ -259,8 +276,7 @@ class TestBranchesAndFencing:
         assert call("retry", "--run", run, "--branch", "a", repo=repo).reason == "attempt-open"
         assert call("put", "--run", run, "--branch", "b", "--attempt", "1", "--kind", "full",
                     "--text", "x", repo=repo).code == 0
-        report = next(Path(call("path", "--run", run, repo=repo).fields()["run-dir"]).glob("steps/*/b/attempt-1"))
-        (report / "report.json").write_text("{}")
+        assert put_report(call, repo, run, good_report(), branch="b").code == 0
         verdict(call, repo, run, "b")
         assert call("retry", "--run", run, "--branch", "b", repo=repo).reason == "attempt-valid"
 
@@ -292,14 +308,14 @@ class TestVerdicts:
         run = open_run(call, repo)
         r = begin(call, repo, run)
         if with_report:
-            (Path(r.out.split("dir: ")[1].split("\n")[0]) / "report.json").write_text('{"k": 1}')
+            assert put_report(call, repo, run, good_report()).code == 0
         got = verdict(call, repo, run, "a", context)
         assert (got.fields()["verdict"], got.fields()["reason"]) == expected
         ev = log(vault, "attempt-verdict")[-1]["data"]
         assert (ev["verdict"], ev["reason"]) == expected
         assert ("reportsha" in ev) is with_report
         if with_report:
-            assert ev["reportsha"] == events.short_hash(b'{"k": 1}')
+            assert ev["reportsha"] == events.short_hash((attempt_of(r) / "report.json").read_bytes())
             assert ev["reportpath"].endswith("attempt-1/report.json")
 
     def test_a_verdict_is_written_once_per_attempt(self, call, repo):
@@ -562,3 +578,134 @@ class TestPathSafety:
             assert f"the {other} " not in r.err
         assert "a" * 33 not in r.err
         assert not log(vault, "step-entered")
+
+
+class TestReportShape:
+    def test_a_valid_report_is_accepted_and_check_records_valid_with_the_files_hash(self, call, repo, vault):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        (d / "notes.md").write_text("n\n")
+        body = good_report(files=["notes.md"])
+        assert put_report(call, repo, run, body).code == 0
+        assert json.loads((d / "report.json").read_text()) == body
+        got = verdict(call, repo, run, "a")
+        data = log(vault, "attempt-verdict")[-1]["data"]
+        assert (got.fields()["verdict"], data["verdict"]) == ("valid", "valid")
+        assert data["reportsha"] == events.short_hash((d / "report.json").read_bytes())
+
+    @pytest.mark.parametrize(
+        "body, code",
+        [
+            (good_report(summary="a\nb\nc\nd"), "summary-too-long"),
+            (good_report(summary="x" * 201), "summary-line-too-long"),
+            (good_report(summary="  \n"), "summary-empty"),
+            (good_report(outcome="MAYBE"), "outcome-unknown"),
+            (good_report(decision={"question": "q", "options": ["a", "b"], "recommendation": "c"}),
+             "recommendation-not-an-option"),
+            (good_report(decision={"question": "q", "options": ["a"], "recommendation": "a"}), "decision-options-few"),
+            (good_report(files=["../leak.md"]), "file-outside-attempt"),
+            (good_report(files=["absent.md"]), "file-missing"),
+            (good_report(evidence=["tested"]), "evidence-claim-unknown"),
+        ],
+        ids=lambda v: v if isinstance(v, str) else "",
+    )
+    def test_an_invalid_report_is_refused_with_its_own_code_and_nothing_is_written(self, call, repo, body, code):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        (d.parent / "leak.md").write_text("l\n")
+        r = put_report(call, repo, run, body)
+        assert (r.code, r.reason) == (2, code)
+        assert "next:" in r.err
+        assert not (d / "report.json").exists()
+
+    def test_a_report_that_is_not_a_json_object_is_refused(self, call, repo):
+        run = open_run(call, repo)
+        begin(call, repo, run)
+        r = call("put", "--run", run, "--branch", "a", "--attempt", "1", "--kind", "report", "--text", "[1]", repo=repo)
+        assert (r.code, r.reason) == (2, "report-shape")
+
+    def test_the_limits_of_the_summary_are_accepted(self, call, repo):
+        run = open_run(call, repo)
+        begin(call, repo, run)
+        body = good_report(summary="\n".join(["y" * 200] * 3),
+                           decision={"question": "q", "options": ["a", "b"], "recommendation": "b"})
+        assert put_report(call, repo, run, body).code == 0
+
+    def test_a_report_written_past_put_that_breaks_the_shape_fails_the_attempt(self, call, repo, vault):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        (d / "report.json").write_text(json.dumps(good_report(outcome="MAYBE")))
+        got = verdict(call, repo, run, "a")
+        assert (got.fields()["verdict"], got.fields()["reason"]) == ("failed", "outcome-unknown")
+        assert "reportsha" in log(vault, "attempt-verdict")[-1]["data"]
+
+
+class TestEvidenceBacksSuccess:
+    def started(self, call, repo, require="DONE=committed+clean"):
+        """A step requiring committed and clean; returns (run, attempt dir, run root, base sha, new sha)."""
+        base = git(repo, "rev-parse", "HEAD")
+        (repo / "new.txt").write_text("n\n")
+        git(repo, "add", "new.txt")
+        git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "new")
+        sha = git(repo, "rev-parse", "HEAD")
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run, require=require))
+        return run, d, d.parents[3], base, sha
+
+    def claim(self, repo, root, d, name, *extra):
+        rc = evidence.main([name, "--repo", str(repo), "--branch", "work", "--run-dir", str(root),
+                            "--out", str(d / "evidence" / f"{name}.json"), *extra])
+        return rc
+
+    def both(self, repo, root, d, base, sha):
+        self.claim(repo, root, d, "committed", "--base", base, "--sha", sha)
+        self.claim(repo, root, d, "clean")
+
+    def judged(self, call, repo, vault, run, evidence_names=("committed", "clean"), **over):
+        assert put_report(call, repo, run, good_report(evidence=list(evidence_names), **over)).code == 0
+        got = verdict(call, repo, run, "a")
+        return got.fields()["verdict"], got.fields()["reason"]
+
+    def test_a_success_report_with_script_made_evidence_for_every_required_claim_is_valid(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo)
+        self.both(repo, root, d, base, sha)
+        assert self.judged(call, repo, vault, run)[0] == "valid"
+
+    def test_a_clean_claim_the_script_found_false_fails_the_attempt(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo)
+        (repo / "stray.txt").write_text("s\n")
+        self.both(repo, root, d, base, sha)
+        assert json.loads((d / "evidence" / "clean.json").read_text())["ok"] is False
+        assert self.judged(call, repo, vault, run) == ("failed", "evidence-contradicts-report")
+
+    def test_a_commit_made_after_the_evidence_fails_the_attempt(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo)
+        self.both(repo, root, d, base, sha)
+        (repo / "later.txt").write_text("l\n")
+        git(repo, "add", "later.txt")
+        git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "later")
+        assert self.judged(call, repo, vault, run) == ("failed", "evidence-contradicts-report")
+
+    def test_a_required_claim_left_out_of_the_report_fails_the_attempt(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo)
+        self.both(repo, root, d, base, sha)
+        assert self.judged(call, repo, vault, run, evidence_names=("committed",)) == ("failed", "evidence-missing")
+
+    def test_a_listed_claim_with_no_evidence_file_fails_the_attempt(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo)
+        self.claim(repo, root, d, "clean")
+        assert self.judged(call, repo, vault, run) == ("failed", "evidence-missing")
+
+    def test_an_evidence_file_the_script_did_not_write_fails_the_attempt(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo)
+        self.both(repo, root, d, base, sha)
+        (d / "evidence" / "clean.json").write_text('{"claim": "clean", "ok": true}')
+        assert self.judged(call, repo, vault, run) == ("failed", "evidence-missing")
+
+    def test_a_non_success_outcome_is_not_held_to_its_evidence(self, call, repo, vault):
+        run, d, root, base, sha = self.started(call, repo)
+        (repo / "stray.txt").write_text("s\n")
+        self.claim(repo, root, d, "clean")
+        assert json.loads((d / "evidence" / "clean.json").read_text())["ok"] is False
+        assert self.judged(call, repo, vault, run, evidence_names=("clean",), outcome="BLOCKED") == (
+            "valid", "report-present")
