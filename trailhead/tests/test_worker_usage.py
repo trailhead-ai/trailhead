@@ -261,7 +261,17 @@ def test_cli_usage_prints_the_sessions_own_totals(cli_env):
     cli_env.operator([_asst("o1", out=8)])
     code, out, _ = _cli(["worker", "usage", "--session", "--json"], None)
     assert code == 0
-    assert json.loads(out) == {"unreadable": False, "models": {"claude-sonnet-5-5": _tokens(out=8)}}
+    assert json.loads(out) == {
+        "unreadable": False,
+        "models": {"claude-sonnet-5-5": _tokens(out=8)},
+        "session_id": SESSION,
+    }
+
+
+def test_cli_usage_of_a_session_with_no_transcript_still_prints_its_id(cli_env):
+    code, out, _ = _cli(["worker", "usage", "--session", "--json"], None)
+    assert code == 0
+    assert json.loads(out) == {"unreadable": True, "reason": "session-transcript-missing", "session_id": SESSION}
 
 
 def test_cli_usage_of_a_missing_worker_prints_an_unreadable_marker_not_zero(cli_env):

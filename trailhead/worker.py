@@ -2,7 +2,8 @@
 
 Role, kind and model come from closed allowlists; a refusal is a `WorkerError` carrying a reason code and
 never a traceback. Everything harness-specific (the call that starts a worker, the transcript that holds its
-usage) is behind `Harness.worker_dispatch`, `worker_usage` and `session_usage`.
+usage) is behind `Harness.worker_dispatch`, `worker_usage` and `session_usage`. `worker usage --session` also prints
+`session_id`, the id of the session whose total it read, so the engine takes both from one call.
 """
 
 from __future__ import annotations
@@ -98,9 +99,11 @@ def cmd_usage(args, env: dict[str, str]) -> dict:
     if session_id is None:
         raise WorkerError("no-session-id", "this session's id is not in the environment")
     if args.session:
-        result = harness.session_usage(session_id, env=env)
-    else:
-        result = harness.worker_usage(session_id, args.worker, env=env)
+        return {**_usage_answer(harness.session_usage(session_id, env=env)), "session_id": session_id}
+    return _usage_answer(harness.worker_usage(session_id, args.worker, env=env))
+
+
+def _usage_answer(result) -> dict:
     if result is None:
         return {"unreadable": True, "reason": "unsupported-harness"}
     if hasattr(result, "reason"):

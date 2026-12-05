@@ -8,8 +8,9 @@
     run_engine.py oneoff   --file F [--role R]
 
 Every command takes --repo (default: the current directory), --vault (the vault root holding events/;
-default: the personal vault), --run (default: the one open run here) and --session-id (the operator
-session's id, stored with every event; default `unknown`). A session drives a run by calling these and
+default: the personal vault) and --run (default: the one open run here). The operator session's id, stored
+with every event, comes from the same `trailhead worker usage --session --json` call as its running total
+(`unknown` when that call gives none); there is no --session-id. A session drives a run by calling these and
 doing only what `next` says: the engine reads the run's log, runs every script step itself, and stops at the
 first action that needs the session or the operator. It never edits the log and never decides anything the
 step file does not.
@@ -108,6 +109,7 @@ HARNESS_TIMEOUT_SECONDS = 60
 SCRIPT_TIMEOUT_SECONDS = 600
 DEFAULT_ONEOFF_ROLE = "executor"
 SESSION_UNKNOWN = "unknown"
+SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
 
 
@@ -166,11 +168,23 @@ def _adopt(step: dict, records) -> dict | None:
     if step["name"] != "create" or step["kind"] != "script" or not parent:
         return None
     line = f"the log shows step create pending but the records show slice parent {parent} exists; going by the records"
-    return {"action": "adopt", "phase": None, "step": "create", "parent": parent, "disagreement": line}
+    return {
+        "action": "adopt",
+        "phase": None,
+        "step": "create",
+        "parent": parent,
+        "disagreement": line,
+        "created_here": bool((records or {}).get("created_here")),
+    }
+
+
+def _ran(events_: list[dict]) -> list[dict]:
+    """The preparation-step events of scripts that ran to an outcome: a logged failure is not one."""
+    return [e for e in events_ if _kind(e) == "preparation-step" and e["data"]["outcome"] != SCRIPT_FAILED]
 
 
 def _item_for(target: str, history: list[dict], stepfile: dict) -> str | None:
-    prep = [e for e in history if _kind(e) == "preparation-step"]
+    prep = _ran(history)
     if not prep or prep[-1]["data"]["outcome"] != "item":
         return None
     last = prep[-1]
@@ -289,17 +303,17 @@ def _after_worker(step, seq, here, history, stepfile, records) -> dict:
 
 def _item_count(history: list[dict], loop: str) -> int:
     count = 0
-    for e in history:
-        if _kind(e) == "preparation-step" and e["step"] == loop:
+    for e in _ran(history):
+        if e["step"] == loop:
             count = count + 1 if e["data"]["outcome"] == "item" else 0
     return count
 
 
 def _after_script(step, seq, here, history, stepfile, records) -> dict:
-    prepared = [e for e in here if _kind(e) == "preparation-step"]
+    prepared = _ran(here)
     if not prepared:
         adopt = _adopt(step, records)
-        if adopt:
+        if adopt and not adopt["created_here"]:
             return adopt
         return {
             "action": "script-run",
@@ -387,8 +401,10 @@ def real_script(path: Path, args: list[str]):
     )
 
 
-def read_records(spec: str, runner=None) -> dict:
-    """What the records say about a run's spec: `{"parent": <name of its slice parent task> or None}`."""
+def read_records(spec: str, runner=None, run_id: str | None = None) -> dict:
+    """What the records say about a run's spec: `{"parent": <name of its slice parent task> or None,
+    "created_here": <whether that parent carries the label craft/slice-run=<run_id>>}`. A parent this run
+    created is preferred over another one."""
     runner = runner or events.lore_runner
     if not events.NAME_RE.fullmatch(spec):
         raise EngineRefusal("unsafe-record-name", "the spec name is not a safe name")
@@ -409,18 +425,31 @@ def read_records(spec: str, runner=None) -> dict:
     for name in names:
         if not events.NAME_RE.fullmatch(name):
             raise EngineRefusal("unsafe-record-name", "a record the spec links to has a name that is not a safe name")
-    return {"parent": sorted(names)[0] if names else None}
+    names.sort()
+    mine = [n for n in names if run_id is not None and _slice_run(n, runner) == run_id]
+    chosen = (mine or names or [None])[0]
+    return {"parent": chosen, "created_here": bool(mine)}
+
+
+def _slice_run(name: str, runner) -> str | None:
+    try:
+        done = runner(["record", "show", f"task/{name}", "--json"])
+        labels = json.loads(done.stdout)["sidecar"]["labels"] if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        labels = None
+    if not isinstance(labels, dict):
+        raise EngineRefusal("records-unreadable", "lore could not read a slice parent's labels")
+    return labels.get("craft/slice-run")
 
 
 class Seams:
     """What the engine asks of the outside world; every field is a callable a test can replace."""
 
-    def __init__(self, dispatch=None, usage=None, records=None, script=None, session_id=None):
+    def __init__(self, dispatch=None, usage=None, records=None, script=None):
         self.dispatch = dispatch or real_dispatch
         self.usage = usage or real_usage
         self.records = records or read_records
         self.script = script or real_script
-        self.session_id = session_id or (lambda: SESSION_UNKNOWN)
 
 
 def normalize_usage(raw) -> dict:
@@ -547,6 +576,7 @@ class Engine:
         self._session = None
         self._records = None
         self.root = None
+        self.placement = None
 
     # -- run_dir -----------------------------------------------------------
 
@@ -585,25 +615,30 @@ class Engine:
         run_dir._assert_holder(self.ctx, pl, state.opened)
         self.runid = state.opened["runid"]
         self.root = root
+        self.placement = pl
         return state
 
     def emit(self, kind, data, state, *, branch, attempt, step=None, seq=None):
-        return self.ctx.emit(
-            kind,
-            data,
-            state.opened,
-            step=step or state.step or "run",
-            seq=state.seq if seq is None else seq,
-            branch=branch,
-            attempt=attempt,
-            task=state.task,
-        )
+        root = run_dir._ensure_root(self.ctx, self.placement, state.opened)
+        with run_dir._locked(root, self.ctx.host, self.ctx.now):
+            return self.ctx.emit(
+                kind,
+                data,
+                state.opened,
+                step=step or state.step or "run",
+                seq=state.seq if seq is None else seq,
+                branch=branch,
+                attempt=attempt,
+                task=state.task,
+            )
 
     # -- usage -------------------------------------------------------------
 
     def annotate(self, kind: str) -> dict:
         if self._session is None:
-            self._session = (self.seams.session_id(), normalize_usage(self.seams.usage(None)))
+            raw = self.seams.usage(None)
+            session = raw.get("session_id") if isinstance(raw, dict) else None
+            self._session = (_name_or(session, SESSION_UNKNOWN), normalize_usage(raw))
         session, total = self._session
         previous = None
         try:
@@ -649,7 +684,7 @@ class Engine:
         if "create" not in sf["steps"]:
             return None
         if self._records is None:
-            found = self.seams.records(state.opened["spec"])
+            found = self.seams.records(state.opened["spec"], state.opened["runid"])
             parent = found.get("parent")
             if parent is not None and not (isinstance(parent, str) and events.NAME_RE.fullmatch(parent)):
                 raise EngineRefusal(
@@ -704,6 +739,9 @@ class Engine:
 
     def perform(self, action: dict, sf: dict, state) -> dict | None:
         kind, phase = action["action"], action["phase"]
+        if kind == "adopt" and action["created_here"]:
+            self.begin(sf["steps"][action["step"]], SCRIPT_BRANCH, state)
+            return {**action, "message": _adopt_message(action)}
         if kind in ("park", "adopt"):
             return {**action, "message": describe(action) if kind == "park" else _adopt_message(action)}
         if kind == "end":
@@ -714,11 +752,13 @@ class Engine:
                     "attempt-verdict", {"verdict": "valid", "reason": "step-ended"}, state, branch=END_BRANCH, attempt=1
                 )
                 return None
+            if phase == "entered":
+                self.rd("close")
             return {
                 "action": "end",
                 "step": action["step"],
-                "closed": bool(action.get("closed")),
-                "message": "The ritual reached its end. Close the run with run_dir.py close when its work is done.",
+                "closed": True,
+                "message": "The ritual reached its end and the run is closed.",
             }
         if kind == "script-run":
             return self.perform_script(action, sf, state)
@@ -744,6 +784,7 @@ class Engine:
         if not (isinstance(outcome, str) and run_dir.OUTCOME_RE.fullmatch(outcome)) or (
             item is not None and not (isinstance(item, str) and events.NAME_RE.fullmatch(item))
         ):
+            self.emit("preparation-step", {"outcome": SCRIPT_FAILED}, state, branch=SCRIPT_BRANCH, attempt=1)
             parked = _park("script-failed", step["name"], script=step["script"])
             return {**parked, "message": describe(parked)}
         data = {"outcome": outcome, **({"item": item} if item is not None else {})}
@@ -1064,7 +1105,8 @@ class Engine:
 def _adopt_message(action: dict) -> str:
     return (
         f"{action['disagreement']}. No record changed. Use slice parent {action['parent']} instead of creating "
-        "another, then run next."
+        "another"
+        + (" (the create step runs next and adopts it)." if action.get("created_here") else ", then run next.")
     )
 
 
@@ -1137,7 +1179,6 @@ def _parser() -> argparse.ArgumentParser:
         s.add_argument("--vault")
         s.add_argument("--run")
         s.add_argument("--steps")
-        s.add_argument("--session-id", default=SESSION_UNKNOWN)
         if name == "next":
             s.add_argument("--task")
         if name == "returned":
@@ -1175,9 +1216,7 @@ def main(
             a = _parser().parse_args(sys.argv[1:] if argv is None else argv)
         except (argparse.ArgumentError, SystemExit):
             raise EngineRefusal("usage", "bad arguments", "run with --help to see the arguments") from None
-        if not events.NAME_RE.fullmatch(a.session_id):
-            raise EngineRefusal("usage", "--session-id is not a safe name")
-        seams = seams or Seams(records=lambda spec: read_records(spec, runner), session_id=lambda: a.session_id)
+        seams = seams or Seams(records=lambda spec, run_id=None: read_records(spec, runner, run_id))
         engine = Engine(
             a,
             seams=seams,

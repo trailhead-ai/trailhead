@@ -13,6 +13,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -360,6 +362,7 @@ class Stub:
         self.session = "sess-1"
         self.scripts = {}
         self.parent = None
+        self.created_here = False
 
     def dispatch(self, role, kind, model):
         self.dispatch_calls.append((role, kind, model))
@@ -384,13 +387,10 @@ class Stub:
         answer = self.session_usage[0]
         if len(self.session_usage) > 1:
             self.session_usage.pop(0)
-        return answer
+        return {**answer, "session_id": self.session}
 
-    def session_id(self):
-        return self.session
-
-    def records(self, spec):
-        return {"parent": self.parent}
+    def records(self, spec, run_id=None):
+        return {"parent": self.parent, "created_here": self.created_here}
 
     def script(self, path, args):
         name = Path(path).name
@@ -407,7 +407,6 @@ class Stub:
             usage=self.usage,
             records=self.records,
             script=self.script,
-            session_id=self.session_id,
         )
 
 
@@ -672,6 +671,19 @@ def test_a_second_failure_with_no_task_says_no_record_changed(world):
 # -- loops and caps ---------------------------------------------------------
 
 
+def test_reaching_end_closes_the_run_and_the_end_action_says_it_closed(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["step"] == "finish" and action["closed"] is True
+    assert "closed" in action["message"]
+    (closed,) = world.log("run-closed")
+    assert closed["data"]["outcome"] == "completed"
+
+
 def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_moves_on(world):
     world.use(LOOP)
     world.stub.scripts["lister.py"] = [
@@ -737,6 +749,32 @@ def test_a_script_that_fails_parks_and_leaves_the_step_to_run_again(world):
     assert world.next().json["action"] == "end"
 
 
+def test_a_script_that_fails_logs_a_preparation_step_with_the_failure_outcome_before_parking(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [1]
+    world.open()
+
+    world.next()
+
+    (prep,) = world.log("preparation-step")
+    assert prep["step"] == "create" and prep["data"]["outcome"] == "script-failed"
+    assert "item" not in prep["data"]
+
+
+def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(world):
+    world.use(SELF_LOOP)
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}] * 5 + [1]
+    world.open()
+
+    assert world.next().json["reason"] == "script-failed"
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
+    action = world.next().json
+
+    assert action["reason"] == "loop-cap"
+    items = [e for e in world.log("preparation-step") if e["data"]["outcome"] == "item"]
+    assert len(items) == run_engine.ITEM_CAP + 1
+
+
 # -- records over the log ---------------------------------------------------
 
 
@@ -750,6 +788,23 @@ def test_a_parent_existing_while_the_log_shows_create_pending_yields_adopt_with_
     assert action["action"] == "adopt" and action["parent"] == "the-slice-parent" and action["step"] == "create"
     assert "create" in action["disagreement"] and "the-slice-parent" in action["disagreement"]
     assert world.stub.script_calls == []
+
+
+def test_a_parent_this_run_created_is_reported_once_and_the_next_call_advances_into_create(world):
+    world.use(CREATE_FIRST)
+    world.stub.parent = "the-slice-parent"
+    world.stub.created_here = True
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+
+    first = world.next().json
+    second = world.next().json
+
+    assert first["action"] == "adopt" and first["parent"] == "the-slice-parent"
+    assert "create" in first["disagreement"] and "the-slice-parent" in first["disagreement"]
+    assert [e["step"] for e in world.log("step-entered")][:1] == ["create"]
+    assert second["action"] == "end"
+    assert [c[0] for c in world.stub.script_calls] == ["creator.py"]
 
 
 def test_without_a_parent_the_create_script_runs(world):
@@ -768,8 +823,20 @@ def test_the_default_records_reader_finds_the_slice_parent_linked_to_the_spec(lo
 
     found = run_engine.read_records(SPEC, runner=lore)
 
-    assert found == {"parent": "a-slice-parent"}
-    assert run_engine.read_records("another-spec", runner=lore) == {"parent": None}
+    assert found == {"parent": "a-slice-parent", "created_here": False}
+    assert run_engine.read_records("another-spec", runner=lore) == {"parent": None, "created_here": False}
+
+
+def test_the_default_records_reader_prefers_the_parent_carrying_this_runs_id(lore):
+    for title, run in (("A first parent", "20261205T100000Z-aaaaaa"), ("B second parent", RUNID)):
+        argv = ["record", "create", "--kind", "task", "--title", title, "--status", "in-progress"]
+        argv += ["--label", "craft/slice-parent=true", "--label", f"craft/slice-run={run}"]
+        assert lore(argv + ["--related", f"spec={SPEC}"], "body\n").returncode == 0
+
+    found = run_engine.read_records(SPEC, runner=lore, run_id=RUNID)
+
+    assert found == {"parent": "b-second-parent", "created_here": True}
+    assert run_engine.read_records(SPEC, runner=lore)["created_here"] is False
 
 
 @pytest.mark.parametrize("bad", ["bad name;rm", "../up", "x" * 300])
@@ -1053,6 +1120,18 @@ def test_a_changed_session_id_gives_the_whole_new_total_as_usage_since_the_previ
     assert finished["opusage"]["claude-sonnet-4-5"]["out"] == 30
 
 
+def test_every_event_carries_the_session_id_the_one_usage_call_returned(world):
+    world.stub.session = "sess-from-usage"
+    world.open()
+
+    world.next()
+
+    assert {e["data"]["opsession"] for e in world.log("step-entered") + world.log("worker-started")} == {
+        "sess-from-usage"
+    }
+    assert world.stub.usage_calls == [None]
+
+
 def test_an_unreadable_session_total_gives_events_that_say_unreadable_and_carry_no_number(world):
     world.stub.session_usage = [{"unreadable": True, "reason": "session-transcript-missing"}]
     world.open()
@@ -1107,6 +1186,38 @@ def test_an_event_write_made_to_fail_stops_decide_with_the_writers_reason_code_a
 
     assert r.code == 2 and r.reason == "unwritable"
     assert month_file.read_bytes() == before
+
+
+def test_the_engines_own_event_waits_for_the_run_lock_a_run_dir_command_holds(world):
+    world.open()
+    world.next()
+    root = world.run_root()
+    held, release = threading.Event(), threading.Event()
+    answered = []
+
+    def hold():
+        with run_dir._locked(root, "other-host", lambda: datetime.now(timezone.utc)):
+            held.set()
+            release.wait(30)
+
+    def decide():
+        answered.append(world.engine("decide", "--option", "0", "--basis", "session", steps=False))
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert held.wait(10)
+    writer = threading.Thread(target=decide)
+    writer.start()
+    writer.join(0.5)
+    waited = writer.is_alive()
+    decisions_while_held = len(world.log("decision"))
+    release.set()
+    writer.join(30)
+    holder.join(30)
+
+    assert waited and decisions_while_held == 0
+    assert answered[0].code == 0
+    assert len(world.log("decision")) == 1
 
 
 def test_a_dispatch_the_seam_refuses_stops_next_with_its_reason_code(world):
