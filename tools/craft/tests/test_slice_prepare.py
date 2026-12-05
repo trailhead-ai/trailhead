@@ -1,0 +1,241 @@
+"""slice_prepare.py: the slice step file's `prepare` step. One row per outcome, each over a seeded vault read
+through a real in-process lore, and every row proves no record's revision changed.
+
+The outcome is the `outcome:` line on stdout (exit 0); only a script that could not run exits 2.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from _lore_runner import LoreRunner, seam_env
+from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
+
+_SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+
+import slice_prepare as prep  # noqa: E402
+
+RUN = "20261205T101500Z-a1b2c3"
+OTHER_RUN = "20261205T101500Z-ffffff"
+ONE = {"AC1": "The only thing works. *Verified by: automated assertion.*"}
+MANUAL = {
+    "AC1": "First works. *Verified by: automated assertion.*",
+    "AC2": "The banner shows. *Verified by: manual check.*",
+}
+SET_ASIDE = "- **AC1.** set aside\n  - waits on: legal sign-off\n  - 2026-11-03 waiting: parked\n"
+FOLDED = ENTRY.replace("status: open", "status: folded into task/other-slice")
+STUCK_PARENT = (
+    "**Value claim:** you can close with a check waiting.\n\n**Covers:** AC2\n\n"
+    "## Criterion observations\n\n- **AC2** — manual-check — looked at the banner\n\n"
+    "## End Phases\n\n" + "".join(f"- [x] Phase {n} — step\n" for n in range(1, 6)) + "- [ ] Phase 6 — close\n"
+)
+
+
+@pytest.fixture
+def lore(tmp_path):
+    return LoreRunner(tmp_path / "lore")
+
+
+def run(lore, capsys, tmp_path, *argv, spec="--spec=the-spec"):
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(exist_ok=True)
+    rc = prep.main([spec, "--dir", str(out_dir), *argv], runner=lore)
+    captured = capsys.readouterr()
+    fields: dict[str, list[str]] = {}
+    for line in captured.out.splitlines():
+        key, _, value = line.partition(": ")
+        fields.setdefault(key, []).append(value)
+    return rc, fields, captured.err, out_dir
+
+
+def slice_parent(lore, status="in-progress", labels=("craft/slice-parent=",), body="**Value claim:** x.\n"):
+    return seed_task(lore, "open slice", body, status, "the-spec", labels=labels)
+
+
+# Each row seeds a vault and returns (the records it holds, the extra argv, the expected fields). A field's
+# expected list is compared whole; the ids of the records are compared before and after for revisions.
+def case_candidates(lore):
+    return [seed_spec(lore, "the-spec", spec_body(ledger=[]))], [], {
+        "outcome": ["candidates"], "candidates": ["AC1, AC2, AC3"], "basis": ["gate-certified"]}
+
+
+def case_draft(lore):
+    return [seed_spec(lore, "the-spec", spec_body(), status="draft")], [], {
+        "outcome": ["refused"], "reason-code": ["status-draft"]}
+
+
+def case_planned(lore):
+    return [seed_spec(lore, "the-spec", spec_body(), status="planned")], [], {
+        "outcome": ["refused"], "reason-code": ["status-planned"]}
+
+
+def case_complete_status(lore):
+    return [seed_spec(lore, "the-spec", spec_body(), status="complete")], [], {
+        "outcome": ["complete"], "ended": ["already-complete"]}
+
+
+def case_every_criterion_covered_by_a_done_slice(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ONE, ledger=[]))
+    return [spec, seed_done_slice(lore, "the-spec")], [], {"outcome": ["complete"], "ended": ["criteria-met"]}
+
+
+def case_everything_left_waits_on_a_check(lore):
+    return [seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], waiting=SET_ASIDE))], [], {
+        "outcome": ["waiting"], "waiting": ["AC1"]}
+
+
+def case_entries_folded_into_a_slice_that_ended(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], followups=FOLDED))
+    return [spec, seed_done_slice(lore, "the-spec")], [], {
+        "outcome": ["stopped"], "reason-code": ["entries-folded"], "entries-folded": ["F1"]}
+
+
+def case_a_done_slice_without_coverage_leaves_completion_uncertified(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ONE, ledger=[]))
+    first = seed_done_slice(lore, "the-spec")
+    second = seed_task(lore, "second slice", "**Value claim:** another.\n", "done", "the-spec")
+    return [spec, first, second], [], {
+        "outcome": ["stopped"], "reason-code": ["completion-not-certified"]}
+
+
+def case_open_slice_parent(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    return [spec, slice_parent(lore)], [], {
+        "outcome": ["open-slice"], "open-slice": ["task/open-slice | open slice | build-unfinished"]}
+
+
+def case_spec_linked_follow_up_is_not_an_open_slice(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    follow_up = seed_task(lore, "a follow-up", "left over\n", "open", "the-spec", labels=())
+    return [spec, follow_up], [], {"outcome": ["candidates"]}
+
+
+def case_parent_carrying_this_runs_id(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    parent = slice_parent(lore, labels=("craft/slice-parent=", f"craft/slice-run={RUN}"))
+    return [spec, parent], ["--run", RUN], {"outcome": ["adopt"], "adopt": ["task/open-slice"]}
+
+
+def case_parent_carrying_another_runs_id(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    parent = slice_parent(lore, labels=("craft/slice-parent=", f"craft/slice-run={OTHER_RUN}"))
+    return [spec, parent], ["--run", RUN], {"outcome": ["open-slice"]}
+
+
+def case_parent_stuck_only_on_its_manual_check(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(MANUAL, ledger=[]))
+    parent = slice_parent(lore, body=STUCK_PARENT)
+    return [spec, parent], [], {
+        "outcome": ["candidates"], "close-stuck": ["task/open-slice | AC2"]}
+
+
+def case_entries_without_a_verdict_after_a_build(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    return [spec, seed_done_slice(lore, "the-spec")], [], {
+        "outcome": ["needs-check"], "items": ["1"], "check-parent": ["task/first-slice"]}
+
+
+def case_entries_without_a_verdict_once_checked(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    return [spec, seed_done_slice(lore, "the-spec")], ["--after-check"], {"outcome": ["candidates"]}
+
+
+def case_entries_without_a_verdict_before_any_build(lore):
+    return [seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))], [], {
+        "outcome": ["candidates"]}
+
+
+def case_ledger_line_whose_parent_does_not_exist(lore):
+    ghost = "- **ghost** — never built. (`task/ghost`, closed 2026-01-02, covers AC1)"
+    return [seed_spec(lore, "the-spec", spec_body(ledger=[ghost]))], [], {
+        "outcome": ["refused"], "reason-code": ["orphaned-ledger-entry"]}
+
+
+CASES = [
+    case_candidates, case_draft, case_planned, case_complete_status,
+    case_every_criterion_covered_by_a_done_slice, case_everything_left_waits_on_a_check,
+    case_entries_folded_into_a_slice_that_ended, case_a_done_slice_without_coverage_leaves_completion_uncertified,
+    case_open_slice_parent,
+    case_spec_linked_follow_up_is_not_an_open_slice, case_parent_carrying_this_runs_id,
+    case_parent_carrying_another_runs_id, case_parent_stuck_only_on_its_manual_check,
+    case_entries_without_a_verdict_after_a_build, case_entries_without_a_verdict_once_checked,
+    case_entries_without_a_verdict_before_any_build, case_ledger_line_whose_parent_does_not_exist,
+]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c.__name__.removeprefix("case_") for c in CASES])
+def test_each_outcome_is_reported_and_no_record_changes(case, lore, capsys, tmp_path):
+    ids, argv, expected = case(lore)
+    before = revisions(lore, ids)
+    rc, fields, err, out_dir = run(lore, capsys, tmp_path, *argv)
+    assert rc == 0, err
+    for key, values in expected.items():
+        assert fields.get(key) == values, (key, fields)
+    assert revisions(lore, ids) == before
+
+
+def test_the_candidates_outcome_writes_the_inputs_file_holding_the_candidate_set(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    rc, fields, _, out_dir = run(lore, capsys, tmp_path)
+    inputs = json.loads((out_dir / "slice-inputs.json").read_text())
+    assert (rc, fields["inputs"], inputs["tokens"]["candidates"]) == (
+        0, [str(out_dir / "slice-inputs.json")], ["AC1", "AC2", "AC3"])
+
+
+def test_a_refusal_writes_no_inputs_file(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(), status="draft")
+    _, _, _, out_dir = run(lore, capsys, tmp_path)
+    assert list(out_dir.iterdir()) == []
+
+
+def test_needs_check_writes_the_items_of_entries_lacking_a_verdict(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    seed_done_slice(lore, "the-spec")
+    _, fields, _, out_dir = run(lore, capsys, tmp_path)
+    items = json.loads((out_dir / "items.json").read_text())
+    assert [i["id"] for i in items] == ["F1"]
+    assert fields["items-file"] == [str(out_dir / "items.json")]
+
+
+def test_a_spec_name_failing_the_safe_shape_is_refused_before_any_lore_call(lore, capsys, tmp_path):
+    rc, fields, _, _ = run(lore, capsys, tmp_path, spec="--spec=-flag")
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["invalid-name"])
+    assert lore.calls == []
+
+
+def test_a_spec_that_does_not_exist_is_refused(lore, capsys, tmp_path):
+    rc, fields, _, _ = run(lore, capsys, tmp_path, spec="--spec=no-such-spec")
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["spec-not-found"])
+
+
+def test_a_failed_search_is_a_refusal_not_an_absence_of_open_slices(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    lore.inject(["search"], returncode=1, stderr="boom")
+    rc, fields, _, _ = run(lore, capsys, tmp_path)
+    assert (rc, fields["outcome"]) == (0, ["refused"])
+
+
+def test_a_run_id_of_the_wrong_shape_is_a_usage_error(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    rc, fields, err, _ = run(lore, capsys, tmp_path, "--run", "../x")
+    assert (rc, fields, "invalid-arguments" in err) == (2, {}, True)
+
+
+@pytest.mark.seam_real
+def test_the_script_runs_as_a_process_against_the_real_lore_cli(lore, tmp_path):  # inert-gate: allow seam smoke
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    done = subprocess.run(
+        [sys.executable, str(_SCRIPTS / "slice_prepare.py"), "--spec=the-spec", "--dir", str(out_dir)],
+        env=seam_env(lore, tmp_path), capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[0] == "outcome: candidates"
