@@ -1166,7 +1166,7 @@ def test_any_event_carries_the_operator_sessions_id_total_and_usage_since_the_pr
     got, skips = events.read_events(tmp_path)
 
     assert skips == []
-    assert got[0]["data"]["optotal"] == session["optotal"]
+    assert {k: got[0]["data"].get(k) for k in session} == session
 
 
 def test_an_unreadable_session_total_is_recorded_as_unreadable_with_a_reason_and_no_number():
