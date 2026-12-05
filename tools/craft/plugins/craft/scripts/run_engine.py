@@ -1058,6 +1058,12 @@ class Engine:
                 "no one-off worker is waiting to be recorded as returned",
                 "run oneoff to start one first",
             )
+        if any(_kind(e) == "worker-finished" and e["data"].get("workerid") == worker_id for e in state.events):
+            raise EngineRefusal(
+                "worker-already-recorded",
+                "that worker id already has its usage recorded in this run",
+                "pass the id the harness gave the one-off worker",
+            )
         usage = normalize_usage(self.seams.usage(worker_id))
         self.emit(
             "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,

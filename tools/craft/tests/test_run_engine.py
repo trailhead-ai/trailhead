@@ -1205,6 +1205,36 @@ def test_a_oneoff_workers_usage_is_recorded_on_a_worker_finished_event_when_the_
     assert finished["data"]["usage"] == {"claude-sonnet-4-5": {"in": 7, "cache_write": 0, "cache_read": 0, "out": 21}}
 
 
+def test_a_oneoff_cannot_take_the_usage_of_a_worker_whose_return_was_already_recorded(world, tmp_path):
+    world.stub.worker_usage["w1"] = model_usage(input_tokens=10, output_tokens=40)
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w1", branch="oneoff")
+
+    assert r.code == 2 and r.reason == "worker-already-recorded"
+    assert [e["branch"] for e in world.log("worker-finished")] == ["worker"]
+
+
+def test_a_second_return_of_the_same_worker_id_for_a_second_oneoff_is_refused(world, tmp_path):
+    world.stub.worker_usage["w9"] = model_usage(input_tokens=7, output_tokens=21)
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+    assert world.returned(worker_id="w9", branch="oneoff").code == 0
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 2 and r.reason == "worker-already-recorded"
+    assert len(world.log("worker-finished")) == 1
+
+
 def test_returned_for_a_oneoff_that_was_never_started_is_refused_and_writes_nothing(world):
     world.open()
 
