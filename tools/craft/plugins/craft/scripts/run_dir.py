@@ -5,7 +5,7 @@ step and attempt positions that come from the event log, never from the disk.
     run_dir.py open   --spec S [--ritual R] [--session ID]
     run_dir.py begin  [--run R] --step NAME [--branches a,b] [--task T]
                       [--outcomes A,B] [--success A] [--require A=claim+claim ...]
-    run_dir.py retry  [--run R] --branch B
+    run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...]
     run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
     run_dir.py check  [--run R] --branch B --context returned|resume
     run_dir.py status [--run R] [--json]
@@ -164,7 +164,7 @@ NEXT_STEP = {
     "credential-shaped": "rename the field the reason names so the scrub leaves it unchanged",
     "folder-failed": "clear what blocks the folder, then run check --context resume and retry",
     "bad-manifest": "repair the workspace manifest",
-    "step-file-missing": "run check --context resume, then retry the branch to get a step folder",
+    "step-file-missing": "run check --context resume, then retry the branch again passing --outcomes, --success and --require as begin had them",
     "report-not-json": "write the report as one JSON object and put it again",
     "report-shape": "write exactly the keys outcome, summary, decision, files and evidence, and put it again",
     "outcome-unknown": "set outcome to one of the outcomes step.json lists and put it again",
@@ -626,7 +626,7 @@ def _parse_names(raw: str, pattern: re.Pattern, what: str) -> list[str]:
     return names
 
 
-def _step_info(a, step: str, seq: int, branches: list[str]) -> dict:
+def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) -> dict:
     outcomes = _parse_names(a.outcomes, OUTCOME_RE, "--outcomes")
     success = _parse_names(a.success, OUTCOME_RE, "--success")
     requires = {}
@@ -640,7 +640,7 @@ def _step_info(a, step: str, seq: int, branches: list[str]) -> dict:
     for name in requires:
         if name not in success:
             raise Refusal(f"--require names {name}, which is not a success outcome", "usage")
-    return {"seq": seq, "step": step, "task": a.task, "branches": branches, "outcomes": outcomes,
+    return {"seq": seq, "step": step, "task": task, "branches": branches, "outcomes": outcomes,
             "success_outcomes": success, "evidence_required": requires}
 
 
@@ -657,7 +657,7 @@ def _cmd_begin(ctx: Ctx, a) -> int:
         if open_branches:
             raise Refusal(f"branches with an open attempt: {' '.join(sorted(open_branches))}", "attempt-open")
         seq = state.seq + 1
-        info = _step_info(a, step, seq, branches)
+        info = _step_info(a, step, seq, branches, a.task)
         step_parts = [STEPS_DIR, f"{seq:04d}-{step}"]
         _scrub_clean(step, "step")
         for b in branches:
@@ -692,11 +692,18 @@ def _cmd_retry(ctx: Ctx, a) -> int:
             raise Refusal(f"branch {branch} attempt {b.last} is still open", "attempt-open")
         if b.verdicts[b.last]["data"]["verdict"] == "valid":
             raise Refusal(f"branch {branch} attempt {b.last} is valid", "attempt-valid")
+        info = None
+        if _load_step(root, state) is None:
+            if not a.outcomes:
+                raise Refusal("the step folder holds no readable step.json and retry was given no --outcomes", "step-file-missing")
+            info = _step_info(a, state.step, state.seq, list(state.branches), state.task)
         attempt = b.last + 1
         parts = _attempt_parts(state, branch, attempt)
         ctx.emit("attempt-started", {}, state.opened, step=state.step, seq=state.seq, branch=branch,
                  attempt=attempt, task=state.task)
         d = _mkdir_inside(root, parts)
+        if info is not None:
+            _atomic_write(d.parents[1], STEP_FILE, (json.dumps(info, indent=2) + "\n").encode())
         print(f"seq: {state.seq}")
         print(f"branch: {branch} attempt: {attempt} dir: {d}")
         return 0
@@ -1026,6 +1033,10 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--require", action="append", default=[])
         if name in ("retry", "put", "check"):
             s.add_argument("--branch", required=True)
+        if name == "retry":
+            s.add_argument("--outcomes", default="")
+            s.add_argument("--success", default="")
+            s.add_argument("--require", action="append", default=[])
         if name == "put":
             s.add_argument("--seq", required=True, type=int)
             s.add_argument("--attempt", required=True, type=int)

@@ -368,7 +368,14 @@ class TestLogFirst:
         got = verdict(call, repo, run, "a", "resume")
         assert got.fields()["verdict"] == "interrupted"
         (steps / "0001-build").unlink()
-        assert call("retry", "--run", run, "--branch", "a", repo=repo).code == 0
+        bare = call("retry", "--run", run, "--branch", "a", repo=repo)
+        assert (bare.code, bare.reason) == (2, "step-file-missing")
+        again = call("retry", "--run", run, "--branch", "a", "--outcomes", "DONE,BLOCKED", "--success", "DONE",
+                     "--require", "DONE=clean", repo=repo)
+        assert again.code == 0
+        assert put_report(call, repo, run, good_report(), attempt=2).code == 0
+        got = verdict(call, repo, run, "a")
+        assert (got.fields()["verdict"], got.fields()["reason"]) == ("failed", "evidence-missing")
 
     def test_a_torn_line_in_the_event_files_makes_begin_refuse_naming_file_and_line(self, call, repo, vault):
         run = open_run(call, repo)
