@@ -961,21 +961,12 @@ class Engine:
         }
 
     def answer_pointer(self, state) -> dict:
-        """`answer_file` and `answer_kind` when the step before this one (script steps between do not count) was
-        an ask the operator answered: the stored words a fresh worker follows or says why it cannot."""
-        steps_ = self.stepfile()["steps"]
-        before = sorted(
-            (e for e in state.events if _kind(e) == "step-entered" and e["seq"] < state.seq),
-            key=lambda e: e["seq"],
-            reverse=True,
-        )
-        asked = next((e for e in before if steps_.get(e["step"], {}).get("kind") != "script"), None)
-        if asked is None:
-            return {}
-        answers = [e for e in state.events if _kind(e) == "operator-answer" and e["seq"] == asked["seq"]]
+        """`answer_file` and `answer_kind` of the latest ask the operator answered before this step: the stored
+        words a fresh worker follows or says why it cannot. Steps between the ask and this one do not hide it."""
+        answers = [e for e in state.events if _kind(e) == "operator-answer" and e["seq"] < state.seq]
         if not answers:
             return {}
-        data = answers[-1]["data"]
+        data = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))["data"]
         return {"answer_file": str(self.root / data["answerpath"]), "answer_kind": data["akind"]}
 
     # -- returned ----------------------------------------------------------

@@ -284,6 +284,38 @@ def test_a_spec_that_changes_after_the_proposal_is_proposed_again_from_fresh_inp
     assert len(found["hits"]) == 1
 
 
+def test_the_operators_redirect_words_reach_the_proposer_and_the_create_step_after_a_follow_up_check_in_between(
+    slice_world, lore
+):
+    to_the_stop(slice_world, lore, snapshot="0" * 64)
+    slice_world.next()
+    answer(slice_world, "confirm")
+    assert slice_world.next().json["step"] == "stop-changed"
+    body = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+    rev = revisions(lore, [f"spec/{SPEC}"])[f"spec/{SPEC}"][0]
+    changed = body.rstrip("\n") + "\n\n## Follow-ups\n\n" + ENTRY
+    moved = lore(["record", "update", f"spec/{SPEC}", "--base", rev], changed)
+    assert moved.returncode == 0, moved.stderr
+    seed_done_slice(lore, SPEC)
+    answer(slice_world, "redirect", "look again, and keep it small")
+
+    check = slice_world.next().json
+    assert check["step"] == "check-entries"
+    worker_returns(slice_world, check, "checked", {"reply.md": REPLY})
+    again = slice_world.next().json
+
+    assert (again["action"], again["step"]) == ("worker", "propose")
+    assert Path(again["inputs"]["answer_file"]).read_text() == "look again, and keep it small"
+    worker_returns(
+        slice_world, again, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore), "statement.json": STATEMENT},
+    )
+    run = slice_steps.open_run(
+        str(slice_world.repo), slice_world.run, str(slice_world.vault), env=slice_world.env, runner=lore
+    )
+    assert slice_steps.recorded_answer_file(run).read_text() == "look again, and keep it small"
+
+
 def test_a_redirect_sends_the_operators_words_to_a_fresh_proposer(slice_world, lore):
     to_the_stop(slice_world, lore)
     slice_world.next()

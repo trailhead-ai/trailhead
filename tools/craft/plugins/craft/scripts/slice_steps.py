@@ -126,17 +126,16 @@ def latest_attempt(run: Run, step: str) -> tuple[Path, str] | None:
 
 
 def recorded_answer_file(run: Run) -> Path | None:
-    """The operator's answer the latest propose step was started on: the answer stored for the ask that came
-    before it (script steps aside), the same one the engine hands the proposer. None when there is none."""
-    entered = sorted((e for e in run.state.events if _kind(e) == "step-entered"), key=lambda e: e["seq"])
-    proposes = [i for i, e in enumerate(entered) if e["step"] == "propose"]
+    """The operator's answer the latest propose step was started on: the latest answer stored for an ask that
+    came before it, the same one the engine hands the proposer. None when there is none."""
+    proposes = [e["seq"] for e in run.state.events if _kind(e) == "step-entered" and e["step"] == "propose"]
     if not proposes:
         return None
-    asked = next((e for e in reversed(entered[: proposes[-1]]) if e["step"] not in STEPS), None)
-    answers = [e for e in run.state.events if _kind(e) == "operator-answer" and asked and e["seq"] == asked["seq"]]
+    answers = [e for e in run.state.events if _kind(e) == "operator-answer" and e["seq"] < max(proposes)]
     if not answers:
         return None
-    path = (run.root / str(answers[-1]["data"].get("answerpath", ""))).resolve()
+    latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
+    path = (run.root / str(latest["data"].get("answerpath", ""))).resolve()
     return path if path.is_file() and (run.root.resolve() / "answers") in path.parents else None
 
 
