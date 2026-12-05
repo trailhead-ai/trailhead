@@ -6,6 +6,7 @@ Transcripts are fixtures under tmp_path laid out the way Claude Code writes them
 
 import json
 import sys
+from pathlib import Path
 from io import StringIO
 
 import pytest
@@ -305,3 +306,22 @@ def test_cli_harnesses_without_json_is_refused_with_a_reason_code(cli_env):
     code, out, err = _cli(["worker", "harnesses"], None)
     assert code == 1 and err.startswith("trailhead: worker:") and "json-required" in err
     assert json.loads(out)["error"] == "json-required"
+
+
+def _shipped_worker_agents():
+    steps_files = sorted((Path(__file__).resolve().parents[2] / "tools/craft/plugins/craft/skills").glob("*/steps.json"))
+    pairs = [
+        (f.parent.name, step["agent"])
+        for f in steps_files
+        for step in json.loads(f.read_text())["steps"]
+        if step.get("kind") == "worker"
+    ]
+    assert pairs, "no shipped steps.json names a worker step"
+    return pairs
+
+
+@pytest.mark.parametrize("ritual,agent", _shipped_worker_agents())
+def test_cli_dispatch_accepts_every_agent_a_shipped_step_file_names(cli_env, ritual, agent):
+    code, out, err = _cli(["worker", "dispatch", "--role", agent, "--kind", "ordinary", "--json"], None)
+    assert (code, err) == (0, "")
+    assert json.loads(out)["dispatch"]["arguments"]["subagent_type"] == f"craft:{agent}"

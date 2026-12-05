@@ -35,6 +35,8 @@ ROLES = (
     "researcher",
     "security-auditor",
     "simplifier",
+    "slice-entry-checker",
+    "slice-proposer",
     "test-runner",
     "test-value-reviewer",
     "troubleshooter",
