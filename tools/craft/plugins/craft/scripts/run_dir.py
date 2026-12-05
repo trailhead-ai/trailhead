@@ -190,8 +190,12 @@ NEXT_STEP = {
     "evidence-missing": "run evidence.py for every claim the outcome requires into the attempt's evidence folder, list each in the report, then retry",
     "evidence-contradicts-report": "make the claim true (commit, push or clean up), rerun evidence.py for it, and retry",
 }
+RETRY_NEXT = "retry the branch to open a new attempt, then put a corrected report into it"
 VERDICT_NEXT = {
     "report-missing": "retry the branch to open a new attempt, then put the report into it",
+    "step-file-missing": "retry the branch passing --outcomes, --success and --require as begin had them",
+    "evidence-missing": "retry the branch to open a new attempt, run evidence.py for every claim into the new attempt's evidence folder, then put the report",
+    "evidence-contradicts-report": "retry the branch to open a new attempt, run evidence.py for every claim into the new attempt's evidence folder, then put the report",
 }
 
 
@@ -937,7 +941,7 @@ def _cmd_check(ctx: Ctx, a) -> int:
         print(f"verdict: {verdict}")
         print(f"reason: {reason}")
         if verdict != "valid":
-            print(f"next: {NEXT_STEP.get(reason) or VERDICT_NEXT.get(reason, 'retry the branch')}")
+            print(f"next: {VERDICT_NEXT.get(reason, RETRY_NEXT)}")
         return 0
 
     return _with_run(ctx, a, run)

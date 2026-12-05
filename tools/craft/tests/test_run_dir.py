@@ -356,6 +356,26 @@ class TestVerdicts:
             assert ev["reportsha"] == events.short_hash((attempt_of(r) / "report.json").read_bytes())
             assert ev["reportpath"].endswith("attempt-1/report.json")
 
+    @pytest.mark.parametrize(
+        "reason, mentions",
+        [("report-missing", "put the report"), ("report-shape", "corrected report"),
+         ("step-file-missing", "--outcomes"), ("evidence-missing", "evidence.py")],
+    )
+    def test_a_failed_verdict_tells_the_reader_to_retry_the_branch(self, call, repo, reason, mentions):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run, require="DONE=clean"))
+        if reason == "report-shape":
+            (d / "report.json").write_text(json.dumps({"outcome": "DONE"}))
+        elif reason == "step-file-missing":
+            (d.parents[1] / "step.json").unlink()
+            (d / "report.json").write_text(json.dumps(good_report()))
+        elif reason == "evidence-missing":
+            (d / "report.json").write_text(json.dumps(good_report()))
+        got = verdict(call, repo, run, "a")
+        assert (got.fields()["verdict"], got.fields()["reason"]) == ("failed", reason)
+        assert got.fields()["next"].startswith("retry the branch")
+        assert mentions in got.fields()["next"]
+
     def test_a_verdict_is_written_once_per_attempt(self, call, repo):
         run = open_run(call, repo)
         begin(call, repo, run)
