@@ -562,6 +562,27 @@ def test_a_symlinked_month_file_is_refused_and_its_target_is_untouched(lore_runn
     assert target.read_text() == "keep\n"
 
 
+def test_a_write_cut_short_by_a_file_size_limit_leaves_the_file_as_it_was(lore_runner):
+    import resource
+    import signal
+
+    _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+    path = _vault(lore_runner) / "events" / "hosta" / "2026-11.jsonl"
+    before = path.read_bytes()
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    previous = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (len(before) + 100, hard))
+    try:
+        with pytest.raises(events.EventRefused) as err:
+            _append(lore_runner, seq=2, at=T0 + timedelta(seconds=1))
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        signal.signal(signal.SIGXFSZ, previous)
+
+    assert err.value.code == "write-failed"
+    assert path.read_bytes() == before
+
+
 def test_a_shared_default_vault_is_refused_and_nothing_is_written(lore_runner, tmp_path):
     vault = _vault(lore_runner)
     lore_runner.inject(

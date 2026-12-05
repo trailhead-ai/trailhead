@@ -491,6 +491,7 @@ def _write_locked(path: Path, line: bytes) -> None:
         fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     except OSError:
         raise EventRefused("unwritable") from None
+    size = None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         size = os.fstat(fd).st_size
@@ -501,6 +502,11 @@ def _write_locked(path: Path, line: bytes) -> None:
             view = view[os.write(fd, view):]
         os.fsync(fd)
     except OSError:
+        if size is not None:
+            try:
+                os.ftruncate(fd, size)
+            except OSError:
+                pass
         raise EventRefused("write-failed") from None
     finally:
         os.close(fd)
