@@ -109,7 +109,6 @@ import os
 import re
 import secrets
 import shutil
-import socket
 import stat
 import subprocess
 import sys
@@ -119,6 +118,7 @@ from pathlib import Path
 
 import criterion_gate
 import events
+import evidence
 
 PROG = "run_dir.py"
 GIT_TIMEOUT_SECONDS = 30.0
@@ -127,12 +127,9 @@ WORKSPACE_RUNS_DIR = "craft-runs"
 STEPS_DIR = "steps"
 
 _GIT_ENV_STRIP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
-RUNID_RE = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
 STEP_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 CLAIM_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 OUTCOME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
-HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 CLOSE_OUTCOMES = ("completed", "failed", "abandoned")
 CONTEXTS = ("returned", "resume")
@@ -140,9 +137,7 @@ PUT_KINDS = {"full": "full.md", "report": "report.json"}
 REPORT_FILE = "report.json"
 STEP_FILE = "step.json"
 EVIDENCE_DIR = "evidence"
-CLAIMS = ("committed", "pushed", "clean")
 HEAD_CLAIMS = ("committed", "clean")
-EVIDENCE_KEYS = frozenset({"claim", "ok", "repo", "branch", "head", "base", "checked_at", "detail"})
 REPORT_KEYS = frozenset({"outcome", "summary", "decision", "files", "evidence"})
 SUMMARY_MAX_LINES = 3
 SUMMARY_MAX_LINE = 200
@@ -320,7 +315,7 @@ def _ensure_chain(base: Path, parts: list[str]) -> Path:
 
 
 def _run_root(pl: Placement, runid: str) -> Path:
-    return pl.runs_root / _check(runid, RUNID_RE, "runid")
+    return pl.runs_root / _check(runid, events.RUNID_RE, "runid")
 
 
 def _mkdir_inside(root: Path, parts: list[str]) -> Path:
@@ -353,7 +348,6 @@ def _atomic_write(directory: Path, name: str, data: bytes) -> Path:
         raise Refusal(f"{target.name} is a symlink or not a regular file", "symlink")
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".put-", suffix=".tmp")
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
@@ -470,12 +464,8 @@ class RunState:
         return max(e["time"] for e in pool)
 
 
-def _utc(value: str) -> datetime:
-    return datetime.fromisoformat(value[:-1] + "+00:00")
-
-
 def _since(ctx, value: str) -> int:
-    return max(0, int((ctx.now() - _utc(value)).total_seconds()))
+    return max(0, int((ctx.now() - events.parse_time(value)).total_seconds()))
 
 
 # -- context ----------------------------------------------------------------
@@ -533,7 +523,7 @@ def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
 
 def _choose(ctx: Ctx, pl: Placement, run_arg: str | None) -> RunState:
     if run_arg is not None:
-        runid = _check(run_arg, RUNID_RE, "--run")
+        runid = _check(run_arg, events.RUNID_RE, "--run")
         state = RunState(_read(ctx.vault, runid))
         if state.opened is None:
             raise Refusal(f"the event log shows no run {runid}", "unknown-run")
@@ -611,9 +601,9 @@ def _rel(parts: list[str], name: str) -> str:
 
 def _cmd_open(ctx: Ctx, a) -> int:
     pl = _place(ctx.git, a.repo, ctx.env)
-    _check(a.spec, NAME_RE, "--spec")
-    _check(a.ritual, NAME_RE, "--ritual")
-    _check(a.session, NAME_RE, "--session")
+    _check(a.spec, events.NAME_RE, "--spec")
+    _check(a.ritual, events.NAME_RE, "--ritual")
+    _check(a.session, events.NAME_RE, "--session")
     if pl.kind == "workspace":
         _assert_holder(ctx, pl, None)
     moment = ctx.now().astimezone(timezone.utc)
@@ -658,7 +648,7 @@ def _cmd_begin(ctx: Ctx, a) -> int:
     step = _check(a.step, STEP_RE, "--step")
     branches = _parse_names(a.branches, STEP_RE, "--branches") or ["worker"]
     if a.task is not None:
-        _check(a.task, NAME_RE, "--task")
+        _check(a.task, events.NAME_RE, "--task")
 
     def run(pl, root, state):
         if state.closed:
@@ -820,8 +810,8 @@ def _validate_report(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
     if not _str_list(report["evidence"]):
         raise Refusal("evidence must be a list of claim names", "evidence-shape")
     for claim in report["evidence"]:
-        if claim not in CLAIMS:
-            raise Refusal(f"evidence names {claim[:40]!r}; the claims are {' '.join(CLAIMS)}", "evidence-claim-unknown")
+        if claim not in evidence.CLAIMS:
+            raise Refusal(f"evidence names {claim[:40]!r}; the claims are {' '.join(evidence.CLAIMS)}", "evidence-claim-unknown")
     return report
 
 
@@ -842,7 +832,7 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
             ev = json.loads(raw) if raw is not None else None
         except ValueError:
             ev = None
-        if not (isinstance(ev, dict) and set(ev) == EVIDENCE_KEYS and ev["claim"] == claim and isinstance(ev["ok"], bool)):
+        if not (isinstance(ev, dict) and set(ev) == evidence.EVIDENCE_KEYS and ev["claim"] == claim and isinstance(ev["ok"], bool)):
             raise Refusal(f"no evidence.py file for {claim}", "evidence-missing")
         if not ev["ok"]:
             raise Refusal(f"the evidence for {claim} shows it does not hold", "evidence-contradicts-report")

@@ -246,9 +246,7 @@ def build_event(
         "id": id if id is not None else str(uuid.uuid4()),
         "source": f"craft/{host}",
         "type": f"{TYPE_PREFIX}{kind}.v{VERSION}",
-        "time": time
-        if time is not None
-        else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+        "time": time if time is not None else _utc_ms(datetime.now(timezone.utc)),
         "runid": runid,
         "workspace": workspace,
         "session": session,
@@ -271,7 +269,7 @@ def serialize(event: dict) -> str:
     return json.dumps(event, separators=(",", ":"), sort_keys=True)
 
 
-def _time_key(value: str) -> datetime:
+def parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value[:-1] + "+00:00")
 
 
@@ -318,7 +316,7 @@ def read_events(vault_root, run: str | None = None, since_month: str | None = No
             found.append(event)
     if run is not None:
         found = [e for e in found if e["runid"] == run]
-    found.sort(key=lambda e: (e["seq"], e["attempt"], _time_key(e["time"])))
+    found.sort(key=lambda e: (e["seq"], e["attempt"], parse_time(e["time"])))
     return found, skips
 
 
@@ -334,7 +332,7 @@ class EventRefused(Exception):
 
 
 _HOST_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
-_RUNID_RE = re.compile(r"^(\d{4})(\d{2})\d{2}T\d{6}Z-[0-9a-f]{6}$")
+RUNID_RE = re.compile(r"^(\d{4})(\d{2})\d{2}T\d{6}Z-[0-9a-f]{6}$")
 LORE_TIMEOUT_SECONDS = 60
 
 
@@ -487,7 +485,7 @@ def append_event(
     `vault_root` are injectable. Raises EventRefused on any refusal; nothing
     partial is left behind.
     """
-    match = _RUNID_RE.fullmatch(runid) if isinstance(runid, str) else None
+    match = RUNID_RE.fullmatch(runid) if isinstance(runid, str) else None
     if match is None:
         raise EventRefused("bad-runid")
     opened_month = f"{match.group(1)}-{match.group(2)}"
@@ -504,8 +502,8 @@ def append_event(
         raise EventRefused("read-failed") from None
     sinceprevms = None
     if prior:
-        latest = max(_time_key(e["time"]) for e in prior)
-        delta = _time_key(stamp) - latest
+        latest = max(parse_time(e["time"]) for e in prior)
+        delta = parse_time(stamp) - latest
         sinceprevms = max(0, int(delta.total_seconds() * 1000 + 0.5))
     try:
         event = build_event(

@@ -43,6 +43,9 @@ GIT_TIMEOUT_SECONDS = 30.0
 DEFAULT_ATTEMPTS = 3
 DEFAULT_RETRY_DELAY = 1.0
 MAX_ATTEMPTS = 10
+CLAIMS = ("committed", "pushed", "clean")
+#: The keys of every evidence file `_run` writes; run_dir.py accepts a file only with exactly these.
+EVIDENCE_KEYS = frozenset({"claim", "ok", "repo", "branch", "head", "base", "checked_at", "detail"})
 
 _SAFE_REF = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]*")
 _SAFE_SHA = re.compile(r"[0-9a-f]{7,64}")
@@ -103,7 +106,6 @@ def _write_atomic(target: Path, payload: dict, replace=os.replace) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".evidence-", suffix=".tmp")
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(payload, f, indent=2)
             f.write("\n")
@@ -194,7 +196,7 @@ def _check_clean(git, repo: Path, allow: list[str]):
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
-    p.add_argument("claim", choices=["committed", "pushed", "clean"])
+    p.add_argument("claim", choices=CLAIMS)
     p.add_argument("--repo", required=True)
     p.add_argument("--branch", required=True)
     p.add_argument("--run-dir", required=True)
