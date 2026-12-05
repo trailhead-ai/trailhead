@@ -162,6 +162,16 @@ def test_committed_unknown_sha_is_bad_ref(repo, run_dir):
     assert not (run_dir / "ev.json").exists()
 
 
+def test_a_missing_git_is_fail_closed_with_a_reason_code(repo, run_dir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
+    rc = evidence.main(
+        ["clean", "--repo", str(repo), "--branch", "work", "--run-dir", str(run_dir), "--out", str(run_dir / "ev.json")]
+    )
+    assert rc == 2
+    assert "reason-code: not-a-repo" in capsys.readouterr().err
+    assert not (run_dir / "ev.json").exists()
+
+
 def test_not_a_repo_is_fail_closed(tmp_path, run_dir):
     plain = tmp_path / "plain"
     plain.mkdir()

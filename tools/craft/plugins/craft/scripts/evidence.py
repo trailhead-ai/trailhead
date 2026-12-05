@@ -68,8 +68,8 @@ def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["git", *args], cwd=cwd, capture_output=True, text=True, env=env, timeout=GIT_TIMEOUT_SECONDS
         )
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(args, 124, "", "timed out")
+    except (subprocess.TimeoutExpired, OSError):
+        return subprocess.CompletedProcess(args, 124, "", "git unavailable")
 
 
 def _safe_ref(value: str, what: str) -> str:
