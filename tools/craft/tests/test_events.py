@@ -278,6 +278,19 @@ def _symlink_host_dir(path):
     path.symlink_to(path.parent / "h")
 
 
+def test_reader_reads_nothing_through_a_symlinked_events_folder_and_reports_it(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    _write_events(elsewhere / "h" / "a.jsonl", _build("run-opened", seq=1))
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "events").symlink_to(elsewhere)
+
+    got, skips = events.read_events(vault)
+
+    assert got == []
+    assert skips == [("events", 0, "unreadable-file")]
+
+
 @pytest.mark.parametrize(
     "bad, make",
     [
@@ -561,6 +574,31 @@ def test_a_symlinked_host_directory_is_refused_and_its_target_is_untouched(lore_
 
     with pytest.raises(events.EventRefused) as err:
         _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == "unwritable"
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_symlinked_events_folder_is_refused_and_nothing_is_created_behind_it(lore_runner, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (_vault(lore_runner) / "events").symlink_to(elsewhere)
+
+    with pytest.raises(events.EventRefused):
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_the_writer_checks_for_symlinks_before_creating_any_directory(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "events").symlink_to(elsewhere)
+
+    with pytest.raises(events.EventRefused) as err:
+        events._write_locked(vault / "events" / "hosta" / "2026-11.jsonl", b"{}\n")
 
     assert err.value.code == "unwritable"
     assert list(elsewhere.iterdir()) == []

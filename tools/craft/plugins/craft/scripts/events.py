@@ -27,7 +27,8 @@ reason-code) so a caller can fail closed. Reason codes: `unknown-version`,
 `unknown-kind`, `torn-line` (an unparseable last line with no newline),
 `malformed-line` (an unparseable line elsewhere), `invalid-event` (parses but
 breaks the format), `unreadable-file` (line 0: a month file that is not a regular
-file in a real directory, or is over `MAX_EVENT_FILE_BYTES`; it is never read). Events are ordered by seq, then attempt, then time.
+file in a real directory, or is over `MAX_EVENT_FILE_BYTES`, or the `events` folder itself when it is a symlink;
+it is never read). Events are ordered by seq, then attempt, then time.
 
 Writer contract: `append_event` appends one event to
 `<vault>/events/<host>/<YYYY-MM>.jsonl`, where the vault is lore's default
@@ -334,6 +335,8 @@ def read_events(vault_root, run: str | None = None, since_month: str | None = No
     root = Path(vault_root)
     found = []
     skips = []
+    if (root / "events").is_symlink():
+        return found, [("events", 0, "unreadable-file")]
     for path in sorted((root / "events").glob("*/*.jsonl")):
         if since_month is not None and not (
             MONTH_RE.fullmatch(path.stem) and path.stem >= since_month
@@ -509,10 +512,10 @@ def _vault_lock(root: Path):
 
 
 def _write_locked(path: Path, line: bytes) -> None:
+    if path.parent.is_symlink() or path.parent.parent.is_symlink():
+        raise EventRefused("unwritable")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.parent.is_symlink() or path.parent.parent.is_symlink():
-            raise EventRefused("unwritable")
         fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     except OSError:
         raise EventRefused("unwritable") from None
