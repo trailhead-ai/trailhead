@@ -235,6 +235,17 @@ def test_reader_reports_a_line_that_parses_but_breaks_the_format(tmp_path):
     assert skips == [("events/h/a.jsonl", 1, "invalid-event"), ("events/h/a.jsonl", 2, "invalid-event")]
 
 
+def test_reader_reports_a_line_nested_too_deeply_to_parse_and_keeps_the_events_after_it(tmp_path):
+    f = tmp_path / "events" / "h" / "a.jsonl"
+    f.parent.mkdir(parents=True)
+    f.write_text("[" * 100000 + "]" * 100000 + "\n" + events.serialize(_build("run-opened")) + "\n")
+
+    got, skips = events.read_events(tmp_path)
+
+    assert [e["type"] for e in got] == [_build("run-opened")["type"]]
+    assert skips == [("events/h/a.jsonl", 1, "malformed-line")]
+
+
 @pytest.mark.parametrize("stamp", ["2026-13-45T25:61:61Z", "2026-02-30T00:00:00Z"])
 def test_reader_skips_an_event_whose_time_is_shaped_right_but_is_not_a_moment(tmp_path, stamp):
     bad = {**_build("step-entered", seq=2), "time": stamp}

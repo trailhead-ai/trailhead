@@ -348,7 +348,7 @@ def read_events(vault_root, run: str | None = None, since_month: str | None = No
                 continue
             try:
                 event = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 last = number == len(lines) and torn_tail
                 skips.append((rel, number, "torn-line" if last else "malformed-line"))
                 continue
@@ -407,7 +407,7 @@ def resolve_vault(runner=None) -> Path:
     try:
         entries = json.loads(done.stdout)
         default = next((v for v in entries if v.get("scope") == "default"), None)
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, RecursionError, AttributeError, TypeError):
         raise EventRefused("lore-bad-output") from None
     if default is None:
         raise EventRefused("no-default-vault")
@@ -620,7 +620,7 @@ def main(argv=None, runner=None) -> int:
         if args.command == "append":
             try:
                 data = json.loads(args.data)
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise EventRefused("invalid-event", "data") from None
             event = append_event(
                 args.kind, data, runid=args.runid, workspace=args.workspace,

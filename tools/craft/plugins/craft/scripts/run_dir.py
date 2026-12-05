@@ -240,7 +240,7 @@ def find_workspace(top: Path) -> tuple[Path, dict] | None:
     ws = top.parent
     try:
         data = json.loads((ws / "manifest.json").read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     members = data.get("members") if isinstance(data, dict) else None
     if not isinstance(members, list):
@@ -406,7 +406,7 @@ def _skip_is_another_runs(vault: Path, rel: str, line: int, runid: str | None) -
     try:
         text = (vault / rel).read_text(encoding="utf-8", errors="replace").split("\n")
         obj = json.loads(text[line - 1])
-    except (OSError, ValueError, IndexError):
+    except (OSError, ValueError, RecursionError, IndexError):
         return False
     owner = obj.get("runid") if isinstance(obj, dict) else None
     if not isinstance(owner, str):
@@ -1007,7 +1007,7 @@ def _cache_dir_names_run(pl: Placement, root: Path, runid: str) -> bool:
         raise Refusal(f"{root} does not resolve to a run directory under {real_root}", "outside-runs-root")
     try:
         named = json.loads((root / "run.json").read_text()).get("runid")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, RecursionError, AttributeError):
         named = None
     if named != runid:
         raise Refusal(f"{root} holds run.json naming {str(named)[:40]!r}, not {runid}", "outside-runs-root")

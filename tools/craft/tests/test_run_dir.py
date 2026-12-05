@@ -205,6 +205,13 @@ class TestPlacement:
         r = call("open", "--spec", SPEC, repo=repo, env=e)
         assert run_root(r).is_relative_to(tmp_path / "home" / ".cache" / "craft" / "runs")
 
+    def test_a_manifest_nested_too_deeply_to_parse_is_not_a_workspace(self, call, ws):
+        root, member = ws
+        (root / "manifest.json").write_text("[" * 100000 + "]" * 100000)
+        r = call("open", "--spec", SPEC, repo=member)
+        assert r.code == 0, r.err
+        assert r.fields()["placement"] == "cache"
+
     def test_run_json_names_the_run_its_spec_and_placement(self, call, repo):
         r = call("open", "--spec", SPEC, repo=repo)
         meta = json.loads((run_root(r) / "run.json").read_text())
@@ -386,6 +393,15 @@ class TestLogFirst:
         assert (r.code, r.reason) == (2, "log-gap")
         assert f"{month.relative_to(vault).as_posix()}:2" in r.err
 
+    def test_a_line_nested_too_deeply_to_parse_makes_begin_refuse_naming_file_and_line(self, call, repo, vault):
+        run = open_run(call, repo)
+        month = next((vault / "events" / "hosta").glob("*.jsonl"))
+        with month.open("a") as f:
+            f.write("[" * 100000 + "]" * 100000 + "\n")
+        r = begin(call, repo, run)
+        assert (r.code, r.reason) == (2, "log-gap")
+        assert f"{month.relative_to(vault).as_posix()}:2" in r.err
+
     def test_another_runs_unreadable_event_is_not_a_gap_but_a_line_with_no_run_is(self, call, repo, vault):
         run = open_run(call, repo)
         month = next((vault / "events" / "hosta").glob("*.jsonl"))
@@ -498,6 +514,14 @@ class TestClose:
         meta = json.loads((root / "run.json").read_text())
         meta["runid"] = "20200101T000000Z-aaaaaa"
         (root / "run.json").write_text(json.dumps(meta))
+        r = call("close", "--run", run, repo=repo)
+        assert (r.code, r.reason) == (2, "outside-runs-root")
+        assert root.is_dir() and not log(vault, "run-closed")
+
+    def test_a_run_json_nested_too_deeply_to_parse_is_refused_and_not_removed(self, call, repo, vault):
+        run = open_run(call, repo)
+        root = run_root(call("path", "--run", run, repo=repo))
+        (root / "run.json").write_text("[" * 100000 + "]" * 100000)
         r = call("close", "--run", run, repo=repo)
         assert (r.code, r.reason) == (2, "outside-runs-root")
         assert root.is_dir() and not log(vault, "run-closed")
