@@ -116,6 +116,8 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("attempt-verdict", "reportpath", "../outside.md"),
         ("attempt-verdict", "reportpath", "reports/a b.md"),
         ("run-closed", "outcome", "done, mostly"),
+        ("step-entered", "stepsha", "0123456789abcdef0"),
+        ("step-entered", "stepsha", "0123456789ABCDEF"),
     ],
 )
 def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, field, value):
@@ -129,6 +131,11 @@ def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, fie
 def test_each_verdict_the_run_directory_names_is_accepted(verdict):
     event = _build("attempt-verdict", {**DATA_BY_KIND["attempt-verdict"], "verdict": verdict})
     assert event["data"]["verdict"] == verdict
+
+
+def test_a_step_entered_event_carries_the_hash_of_its_step_file():
+    event = _build("step-entered", {"stepsha": events.short_hash(b"step")})
+    assert event["data"] == {"stepsha": events.short_hash(b"step")}
 
 
 def test_an_attempt_verdict_without_a_reason_is_refused_naming_the_field():

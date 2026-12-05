@@ -370,7 +370,7 @@ class TestLogFirst:
         steps = tmp_path / "cache" / "craft" / "runs" / run / "steps"
         steps.mkdir()
         (steps / "0001-build").write_text("in the way")
-        assert begin(call, repo, run).code == 2
+        assert begin(call, repo, run, require="DONE=clean").code == 2
         assert begin(call, repo, run, step="gate").reason == "attempt-open"
         got = verdict(call, repo, run, "a", "resume")
         assert got.fields()["verdict"] == "interrupted"
@@ -383,6 +383,27 @@ class TestLogFirst:
         assert put_report(call, repo, run, good_report(), attempt=2).code == 0
         got = verdict(call, repo, run, "a")
         assert (got.fields()["verdict"], got.fields()["reason"]) == ("failed", "evidence-missing")
+
+    def test_retry_refuses_arguments_that_rebuild_a_different_step_file_and_accepts_the_same_ones(self, call, repo, vault):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run, require="DONE=clean"))
+        verdict(call, repo, run, "a")
+        step_file = d.parents[1] / "step.json"
+        recorded = log(vault, "step-entered")[-1]["data"]["stepsha"]
+        assert recorded == events.short_hash(
+            json.dumps(json.loads(step_file.read_text()), sort_keys=True, separators=(",", ":")).encode()
+        )
+        step_file.unlink()
+        started = len(log(vault, "attempt-started"))
+        wrong = call("retry", "--run", run, "--branch", "a", "--outcomes", "DONE,BLOCKED", "--success", "DONE",
+                     repo=repo)
+        assert (wrong.code, wrong.reason) == (2, "step-mismatch")
+        assert len(log(vault, "attempt-started")) == started
+        assert not (d.parent / "attempt-2").exists() and not step_file.exists()
+        same = call("retry", "--run", run, "--branch", "a", "--outcomes", "DONE,BLOCKED", "--success", "DONE",
+                    "--require", "DONE=clean", repo=repo)
+        assert same.code == 0
+        assert json.loads(step_file.read_text())["evidence_required"] == {"DONE": ["clean"]}
 
     def test_a_torn_line_in_the_event_files_makes_begin_refuse_naming_file_and_line(self, call, repo, vault):
         run = open_run(call, repo)

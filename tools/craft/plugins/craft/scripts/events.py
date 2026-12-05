@@ -8,7 +8,8 @@ reader skips and reports a type whose version or kind it does not know.
 
 Closed fields: `data` holds only the fields listed for its kind in
 `DATA_FIELDS`, each an enum, a name-shaped string, an integer, a relative
-run-directory path or a 16-hex hash. There is no free-text field, so neither
+run-directory path or a 16-hex hash (`step-entered` carries an optional `stepsha`, the hash of the step's
+canonical step.json). There is no free-text field, so neither
 operator nor worker text reaches an event.
 
 Scrub safety: `criterion_gate.scrub_credential_shaped` redacts any run of 40
@@ -112,6 +113,10 @@ def _path(v):
     )
 
 
+def _hash(v):
+    return isinstance(v, str) and HASH_RE.fullmatch(v) is not None
+
+
 def _enum(*values):
     return lambda v: isinstance(v, str) and v in values
 
@@ -119,13 +124,13 @@ def _enum(*values):
 # kind -> {field: (checker, required)}
 DATA_FIELDS = {
     "run-opened": {"repokey": (_name, True)},
-    "step-entered": {},
+    "step-entered": {"stepsha": (_hash, False)},
     "attempt-started": {},
     "attempt-verdict": {
         "verdict": (_enum("valid", "failed", "interrupted"), True),
         "reason": (_name, True),
         "reportpath": (_path, False),
-        "reportsha": (lambda v: isinstance(v, str) and HASH_RE.fullmatch(v) is not None, False),
+        "reportsha": (_hash, False),
     },
     "run-closed": {"outcome": (_enum("completed", "failed", "abandoned"), True)},
 }

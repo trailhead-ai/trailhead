@@ -93,7 +93,7 @@ stderr and exits 2. Codes: usage, unsafe-value, bad-kind, not-a-repo, unsafe-dir
 symlink, no-run-dir, outside-runs-root, not-run-holder, wrong-placement,
 unknown-run, no-open-run, ambiguous-run, run-closed, attempt-open,
 attempt-not-open, attempt-valid, unknown-branch, stale-attempt, log-gap,
-credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, report-not-json,
+credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, step-mismatch, report-not-json,
 report-shape, outcome-unknown, summary-empty, summary-too-long,
 summary-line-too-long, decision-shape, decision-options-few,
 recommendation-not-an-option, files-shape, file-outside-attempt, file-missing,
@@ -169,6 +169,7 @@ NEXT_STEP = {
     "credential-shaped": "rename the field the reason names so the scrub leaves it unchanged",
     "folder-failed": "clear what blocks the folder, then run check --context resume and retry",
     "bad-manifest": "repair the workspace manifest",
+    "step-mismatch": "pass --outcomes, --success and --require exactly as begin had them",
     "step-file-missing": "run check --context resume, then retry the branch again passing --outcomes, --success and --require as begin had them",
     "report-not-json": "write the report as one JSON object and put it again",
     "report-shape": "write exactly the keys outcome, summary, decision, files and evidence, and put it again",
@@ -649,6 +650,10 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
             "success_outcomes": success, "evidence_required": requires}
 
 
+def _step_hash(info: dict) -> str:
+    return events.short_hash(json.dumps(info, sort_keys=True, separators=(",", ":")).encode())
+
+
 def _cmd_begin(ctx: Ctx, a) -> int:
     step = _check(a.step, STEP_RE, "--step")
     branches = _parse_names(a.branches, STEP_RE, "--branches") or ["worker"]
@@ -669,7 +674,7 @@ def _cmd_begin(ctx: Ctx, a) -> int:
             _scrub_clean(b, "branch")
             _scrub_clean(_rel([*step_parts, b, "attempt-1"], REPORT_FILE), "path")
         opened = state.opened
-        ctx.emit("step-entered", {}, opened, step=step, seq=seq, branch="all", attempt=0, task=a.task)
+        ctx.emit("step-entered", {"stepsha": _step_hash(info)}, opened, step=step, seq=seq, branch="all", attempt=0, task=a.task)
         for b in branches:
             ctx.emit("attempt-started", {}, opened, step=step, seq=seq, branch=b, attempt=1, task=a.task)
         step_dir = _mkdir_inside(root, step_parts)
@@ -702,6 +707,9 @@ def _cmd_retry(ctx: Ctx, a) -> int:
             if not a.outcomes:
                 raise Refusal("the step folder holds no readable step.json and retry was given no --outcomes", "step-file-missing")
             info = _step_info(a, state.step, state.seq, list(state.branches), state.task)
+            recorded = state.entered["data"].get("stepsha")
+            if recorded is not None and recorded != _step_hash(info):
+                raise Refusal("the arguments rebuild a step.json that differs from the one begin recorded", "step-mismatch")
         attempt = b.last + 1
         parts = _attempt_parts(state, branch, attempt)
         ctx.emit("attempt-started", {}, state.opened, step=state.step, seq=state.seq, branch=branch,
