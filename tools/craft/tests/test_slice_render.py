@@ -58,6 +58,30 @@ def test_the_proposal_sections_come_in_the_order_the_operator_reads_them():
     assert text.index("## Your choices") > text.index("## Writes confirming will make")
 
 
+def section(text, heading):
+    body = text.partition(f"## {heading}\n")[2]
+    assert body, f"no section {heading!r}"
+    return body.partition("\n## ")[0].strip()
+
+
+@pytest.mark.parametrize("claim", ["you can save a note.", "you can share a note by link."])
+def test_the_claim_is_the_text_under_the_you_will_be_able_to_section(claim):
+    text = shown(proposal(claim=claim))
+    assert section(text, sr.HEAD_BE_ABLE) == claim
+
+
+@pytest.mark.parametrize("try_it", ["Save a note, then open it.", "Open the list and tap a note."])
+def test_the_try_it_text_is_the_text_under_the_try_it_section(try_it):
+    text = sr.render_proposal(proposal(), {**STATEMENT, "try_it": try_it}, sr.SpecView(SPEC_BODY), TOKENS, [])
+    assert section(text, sr.HEAD_TRY) == try_it
+
+
+@pytest.mark.parametrize("why", ["Saving is the base the rest stands on.", "The web page reaches the most people."])
+def test_the_why_text_is_the_text_under_the_why_this_slice_section(why):
+    text = sr.render_proposal(proposal(), {**STATEMENT, "why": why}, sr.SpecView(SPEC_BODY), TOKENS, [])
+    assert section(text, sr.HEAD_WHY) == why
+
+
 def test_a_covered_criterion_is_shown_in_the_specs_words_not_the_proposers():
     text = shown()
     assert "- AC1: A note can be saved." in text and "WORDS THE PROPOSER MADE UP" not in text
