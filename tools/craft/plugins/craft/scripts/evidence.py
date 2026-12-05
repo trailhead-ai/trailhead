@@ -113,7 +113,7 @@ def _contained_out(run_dir: str, out: str) -> tuple[Path, Path]:
 
 
 def _write_atomic(target: Path, payload: dict, replace=os.replace) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
+    os.makedirs(target.parent, mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".evidence-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:

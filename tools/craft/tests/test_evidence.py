@@ -328,6 +328,17 @@ def test_a_run_dir_that_is_not_a_run_root_is_refused_and_nothing_is_written(repo
     assert not (plain / "ev.json").exists()
 
 
+def test_the_evidence_folder_is_created_0700(repo, run_dir):
+    out = run_dir / "steps" / "0001-build" / "a" / "attempt-1" / "evidence" / "clean.json"
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "clean", "--repo", str(repo), "--branch", "work",
+         "--run-dir", str(run_dir), "--out", str(out)],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert stat.S_IMODE(os.stat(out.parent).st_mode) == 0o700
+
+
 def test_evidence_file_is_mode_0600(repo, run_dir):
     run("clean", repo, run_dir)
     assert stat.S_IMODE(os.stat(run_dir / "ev.json").st_mode) == 0o600
