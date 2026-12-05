@@ -99,7 +99,7 @@ def _contained_out(run_dir: str, out: str) -> tuple[Path, Path]:
     return root, target
 
 
-def _write_atomic(target: Path, payload: dict) -> None:
+def _write_atomic(target: Path, payload: dict, replace=os.replace) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".evidence-", suffix=".tmp")
     try:
@@ -109,7 +109,7 @@ def _write_atomic(target: Path, payload: dict) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, target)
+        replace(tmp, target)
     except BaseException:
         try:
             os.unlink(tmp)

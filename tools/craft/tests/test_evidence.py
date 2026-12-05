@@ -305,6 +305,25 @@ def test_evidence_file_is_mode_0600(repo, run_dir):
     assert stat.S_IMODE(os.stat(run_dir / "ev.json").st_mode) == 0o600
 
 
+@pytest.mark.parametrize("previous", [None, '{"old": true}\n'])
+def test_failed_rename_leaves_target_untouched_and_no_temp_file(tmp_path, previous):
+    target = tmp_path / "ev.json"
+    if previous is not None:
+        target.write_text(previous)
+
+    def failing_replace(src, dst):
+        raise OSError("rename refused")
+
+    with pytest.raises(OSError, match="rename refused"):
+        evidence._write_atomic(target, {"new": True}, replace=failing_replace)
+
+    if previous is None:
+        assert not target.exists()
+    else:
+        assert target.read_text() == previous
+    assert sorted(p.name for p in tmp_path.iterdir()) == ([] if previous is None else ["ev.json"])
+
+
 def test_out_outside_run_dir_is_refused_before_any_git_call(repo, run_dir, tmp_path):
     outside = tmp_path / "elsewhere.json"
     calls = []
