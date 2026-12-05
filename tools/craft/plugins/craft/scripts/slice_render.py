@@ -216,14 +216,19 @@ def render_proposal(proposal: dict, statement: dict, spec: SpecView, tokens: dic
 
 
 _CODE = re.compile(r"[A-Za-z0-9-]{1,60}")
+HELD_ANSWER_HINT = (
+    "Only your latest answer is kept. If this slice carries over your earlier answer on a held entry, "
+    "redirect with your words and give the held-entry answer again."
+)
 
 
 def render_refused(codes: list[str]) -> str:
     """The stop message for a proposal the plan refused: a fixed line, never the proposal's own words."""
     code = ", ".join(c for c in codes if _CODE.fullmatch(c)) or "unknown"
+    hint = [HELD_ANSWER_HINT, ""] if "operator-answer-not-recorded" in codes else []
     return "\n".join(["# The proposal cannot be applied", "", f"proposal refused: {code}", "",
-                      "Nothing was written. A fresh proposal reads the spec as it is now.", "", "## Your choices", "",
-                      *CHOICES_NO_CONFIRM]) + "\n"
+                      "Nothing was written. A fresh proposal reads the spec as it is now.", "", *hint,
+                      "## Your choices", "", *CHOICES_NO_CONFIRM]) + "\n"
 
 
 def render_decision(decision: dict, summary: str) -> str:

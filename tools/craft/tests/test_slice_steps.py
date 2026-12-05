@@ -435,6 +435,34 @@ def test_an_answer_file_changed_after_the_operator_gave_it_is_refused_and_the_sp
     assert revisions(lore, [f"spec/{SPEC}"]) == before
 
 
+def test_a_held_entry_answer_carried_over_a_later_redirect_is_refused_and_the_stop_says_to_give_it_again(
+    slice_world, lore
+):
+    to_the_decision(slice_world, lore)
+    answer(slice_world, "free", "keep all of them, they are real")
+    first = slice_world.next().json
+    move = awaiting_move(lore, "keep all of them, they are real")
+    worker_returns(
+        slice_world, first, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+    assert slice_world.next().json["step"] == "stop"
+    answer(slice_world, "redirect", "make it smaller please")
+    second = slice_world.next().json
+    worker_returns(
+        slice_world, second, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+
+    text = message_of(slice_world, slice_world.next().json)
+
+    assert "operator-answer-not-recorded" in text
+    assert "give the held-entry answer again" in text
+    answer(slice_world, "confirm", "ok")
+    changed = message_of(slice_world, slice_world.next().json)
+    assert "give the held-entry answer again" in changed
+
+
 def test_a_proposer_that_invents_an_operator_answer_is_refused_at_the_stop_and_nothing_is_written(slice_world, lore):
     to_the_decision(slice_world, lore)
     answer(slice_world, "free", "drop all of them")

@@ -136,7 +136,8 @@ _REMEDIES = {
     "close-not-stuck": "that slice is no longer stuck on its manual check alone; propose again",
     "adopted-parent-differs": "the slice this run already created differs from this proposal; settle that slice first",
     "operator-answer-tampered": "the stored answer changed after the operator gave it; ask them again",
-    "operator-answer-not-recorded": "an operator_answer must be the operator's own recorded answer; ask them again",
+    "operator-answer-not-recorded": "an operator_answer must be the operator's own latest recorded answer; the "
+    "words of an earlier answer are not kept once the operator answers again, so give the held-entry answer again",
     "fold-not-open": "fold only entries that are open and not awaiting the operator; propose again",
     "not-complete": "the spec cannot be certified complete; run prepare again",
     "reason-required": "give the reason the loop stopped in --reason-file",
