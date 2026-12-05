@@ -44,7 +44,8 @@
       "agent": "slice-proposer",
       "tools": ["Read", "Write"],
       "outcomes": {"proposed": "stop", "no-proposal": "stop-result", "needs-decision": "stop-decision"},
-      "success": ["proposed", "no-proposal", "needs-decision"]
+      "success": ["proposed", "no-proposal", "needs-decision"],
+      "files": {"proposed": ["proposal.json", "statement.json"]}
     },
     {
       "name": "stop",

@@ -7,8 +7,9 @@ The file is JSON: {"ritual": NAME (optional), "steps": [STEP, ...]}. The first s
 A step is an object with a `name`, a `kind` and the fields its kind takes:
 
     worker   agent (a craft agent name), outcomes, success (the outcomes that count as success), requires
-             (success outcome -> the evidence claims it needs; optional), tools (the most tools the agent may
-             hold; optional)
+             (success outcome -> the evidence claims it needs; optional), files (success outcome -> the file
+             names its report must leave in the attempt folder, each a regular file and, for a .json name, one
+             JSON object; optional), tools (the most tools the agent may hold; optional)
     script   script, outcomes
     ask      outcomes, render (a script that renders the ask's message; optional)
     end      nothing further
@@ -27,9 +28,11 @@ definition; the same fail-closed reading applies.
 
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
-     "steps": {name: {"name", "kind", "agent", "script", "render", "tools", "outcomes", "success", "requires"}}}
-in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes` and `requires`
-to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a file-level refusal.
+     "steps": {name: {"name", "kind", "agent", "script", "render", "tools", "outcomes", "success", "requires",
+                      "files"}}}
+in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes`, `requires` and
+`files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
+file-level refusal.
 
 Exit codes: 0 loaded; 1 the file is refused; 2 it could not be checked (usage, or the harness names could
 not be read). Every refusal prints `steps.py: reason-code: <code> (step S, field F)` on stderr.
@@ -49,7 +52,7 @@ DEFAULT_AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
 
 KINDS = ("worker", "script", "ask", "end")
 _KIND_FIELDS = {
-    "worker": {"agent", "outcomes", "success", "requires", "tools"},
+    "worker": {"agent", "outcomes", "success", "requires", "files", "tools"},
     "script": {"script", "outcomes"},
     "ask": {"outcomes", "render"},
     "end": set(),
@@ -66,6 +69,7 @@ _TOP_KEYS = {"ritual", "steps"}
 _EXPRESSION = re.compile(r"\$\{|\{\{|\$\(|\$[A-Za-z_]|==|!=|&&|\|\||>=|<=|=>")
 _AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _CLAIM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
@@ -180,6 +184,7 @@ def _check_step(raw, index, harness, agents_dir):
         "outcomes": {},
         "success": [],
         "requires": {},
+        "files": {},
     }
     for key in ("agent", "script", "render"):
         if key in raw:
@@ -218,6 +223,16 @@ def _check_step(raw, index, harness, agents_dir):
                 if not _CLAIM.match(c):
                     raise StepFileError("bad-type", name, "requires", f"claim {c!r} is not a plain claim name")
         step["requires"] = {k: list(v) for k, v in req.items()}
+        wanted = raw.get("files", {})
+        if not isinstance(wanted, dict) or not all(
+            isinstance(v, list) and v and all(isinstance(n, str) and _FILE_NAME.match(n) for n in v)
+            for v in wanted.values()
+        ):
+            raise StepFileError("bad-type", name, "files", "files must map a success outcome to a list of file names")
+        for outcome in wanted:
+            if outcome not in step["success"]:
+                raise StepFileError("unknown-outcome", name, "files", f"{outcome!r} is not a success outcome")
+        step["files"] = {k: list(v) for k, v in wanted.items()}
         agent = step["agent"]
         if not _AGENT_NAME.match(agent):
             raise StepFileError("bad-agent-name", name, "agent", f"{agent!r} is not a plain agent name")

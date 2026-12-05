@@ -4,9 +4,10 @@ step and attempt positions that come from the event log, never from the disk.
 
     run_dir.py open   --spec S [--ritual R] [--session ID]
     run_dir.py begin  [--run R] --step NAME [--branches a,b] [--task T]
-                      [--outcomes A,B] [--success A] [--require A=claim+claim ...] [--clean-allow PATH ...]
+                      [--outcomes A,B] [--success A] [--require A=claim+claim ...] [--require-file A=name+name ...]
+                      [--clean-allow PATH ...]
     run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...
-                      --clean-allow PATH ...]
+                      --require-file A=name+name ... --clean-allow PATH ...]
     run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
     run_dir.py check  [--run R] --branch B --context returned|resume
     run_dir.py acknowledge [--run R] --file F --line N
@@ -104,6 +105,10 @@ failed with clean-allow-too-wide, and a clean file with no allow list is
 evidence-missing. Otherwise the report is valid. check and retry refuse a
 symlink anywhere under the run root, the evidence folder included.
 
+A success outcome may also name files (begin's --require-file, kept in step.json as files_required): each must
+be a regular file in the attempt folder, listed or not, and a name ending in .json must hold one JSON object. A
+missing one is failed with file-missing, an unreadable one with file-malformed.
+
 close writes run-closed, removes a cache-placed directory whose run.json names
 the run, and leaves a workspace-placed one to go with its workspace.
 
@@ -115,7 +120,7 @@ attempt-not-open, attempt-valid, unknown-branch, stale-attempt, log-gap,
 credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, step-mismatch,
 report-not-json, report-shape, outcome-unknown, summary-empty, summary-too-long,
 summary-line-too-long, decision-shape, decision-options-few,
-recommendation-not-an-option, files-shape, file-outside-attempt, file-missing,
+recommendation-not-an-option, files-shape, file-outside-attempt, file-missing, file-malformed,
 evidence-shape, evidence-claim-unknown, evidence-missing,
 evidence-contradicts-report, not-a-gap, file-not-regular, clean-allow-too-wide,
 plus any event writer code.
@@ -153,6 +158,7 @@ STEPS_DIR = "steps"
 _GIT_ENV_STRIP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 STEP_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 CLAIM_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+REQUIRED_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 OUTCOME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 
 CLOSE_OUTCOMES = ("completed", "failed", "abandoned")
@@ -208,6 +214,7 @@ NEXT_STEP = {
     "file-outside-attempt": "list only files inside the attempt folder and put it again",
     "file-not-regular": "list only regular files, not folders, pipes or devices, and put it again",
     "file-missing": "write the listed file into the attempt folder, or drop it from files, and put it again",
+    "file-malformed": "write the required file as one JSON object into the attempt folder and put it again",
     "evidence-shape": "make evidence a list of claim names and put it again",
     "report-unreadable": (
         "write a report the parser can read: no NUL bytes, modest nesting and at most 1 MiB; "
@@ -773,6 +780,15 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
         if not listed:
             raise Refusal(f"--require {outcome} names no claims", "usage")
         requires[outcome] = [*requires.get(outcome, []), *(c for c in listed if c not in requires.get(outcome, []))]
+    files_required = {}
+    for item in a.require_file:
+        outcome, _, names = item.partition("=")
+        _check(outcome, OUTCOME_RE, "--require-file outcome")
+        listed = _parse_names(names.replace("+", ","), REQUIRED_FILE_RE, "--require-file name")
+        if not listed:
+            raise Refusal(f"--require-file {outcome} names no files", "usage")
+        have = files_required.get(outcome, [])
+        files_required[outcome] = [*have, *(n for n in listed if n not in have)]
     clean_allow = []
     for entry in a.clean_allow:
         if not entry or entry.startswith("-") or "\0" in entry or "\\" in entry or ".." in Path(entry).parts:
@@ -782,7 +798,7 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
     for name in success:
         if name not in outcomes:
             raise Refusal(f"success outcome {name} is not among --outcomes", "usage")
-    for name in requires:
+    for name in [*requires, *files_required]:
         if name not in success:
             raise Refusal(f"--require names {name}, which is not a success outcome", "usage")
     info = {
@@ -796,6 +812,8 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
     }
     if clean_allow:
         info["clean_allow"] = clean_allow
+    if files_required:
+        info["files_required"] = files_required
     return info
 
 
@@ -1009,6 +1027,20 @@ def _check_listed_file(attempt_dir: Path, f: str) -> None:
         raise Refusal(f"file {f[:60]!r} is not a regular file", "file-not-regular")
 
 
+def _check_required_file(attempt_dir: Path, name: str) -> None:
+    """Refuse unless the step's required file is in the attempt folder and, when it is JSON, holds an object."""
+    _check_listed_file(attempt_dir, name)
+    if not name.endswith(".json"):
+        return
+    try:
+        raw = _read_regular(attempt_dir / name, REPORT_MAX_BYTES)
+        ok = raw is not None and isinstance(json.loads(raw), dict)
+    except (_TooLarge, *_UNREADABLE):
+        ok = False
+    if not ok:
+        raise Refusal(f"required file {name[:60]!r} is not one JSON object", "file-malformed")
+
+
 def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
     if step is None:
         raise Refusal("the step folder holds no readable step.json", "step-file-missing")
@@ -1053,6 +1085,8 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
         raise Refusal("files must be a list of paths", "files-shape")
     for f in files:
         _check_listed_file(attempt_dir, f)
+    for name in step.get("files_required", {}).get(report["outcome"], []):
+        _check_required_file(attempt_dir, name)
     if not _str_list(report["evidence"]):
         raise Refusal("evidence must be a list of claim names", "evidence-shape")
     for claim in report["evidence"]:
@@ -1346,6 +1380,7 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--outcomes", default="")
             s.add_argument("--success", default="")
             s.add_argument("--require", action="append", default=[])
+            s.add_argument("--require-file", action="append", default=[])
             s.add_argument("--clean-allow", action="append", default=[])
         if name in ("retry", "put", "check"):
             s.add_argument("--branch", required=True)
@@ -1353,6 +1388,7 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--outcomes", default="")
             s.add_argument("--success", default="")
             s.add_argument("--require", action="append", default=[])
+            s.add_argument("--require-file", action="append", default=[])
             s.add_argument("--clean-allow", action="append", default=[])
         if name == "acknowledge":
             s.add_argument("--file", required=True)

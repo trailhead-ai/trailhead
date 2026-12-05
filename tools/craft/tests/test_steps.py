@@ -373,3 +373,25 @@ def test_an_ask_step_may_name_a_render_script_and_it_loads_with_it(tmp_path, age
 )
 def test_a_render_script_name_that_is_malformed_or_on_the_wrong_step_is_refused(tmp_path, agents, mutate, code):
     assert _refusal(tmp_path, agents, _doc(mutate)).code == code
+
+
+def test_a_worker_step_that_names_the_files_a_success_outcome_must_leave_loads_them(tmp_path, agents):
+    loaded = _load(tmp_path, agents, _doc(_set("draft", "files", {"done": ["out.json", "note.md"]})))
+
+    assert loaded["steps"]["draft"]["files"] == {"done": ["out.json", "note.md"]}
+
+
+@pytest.mark.parametrize(
+    "files,code",
+    [
+        ({"failed": ["out.json"]}, "unknown-outcome"),
+        ({"done": []}, "bad-type"),
+        ({"done": ["../out.json"]}, "bad-type"),
+        ({"done": "out.json"}, "bad-type"),
+    ],
+    ids=["not-a-success-outcome", "empty-list", "path-escape", "not-a-list"],
+)
+def test_a_files_field_that_is_not_names_for_success_outcomes_is_refused(tmp_path, agents, files, code):
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "files", files)))
+
+    assert (err.code, err.step, err.field) == (code, "draft", "files")

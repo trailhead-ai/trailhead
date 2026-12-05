@@ -387,6 +387,35 @@ def test_a_needs_decision_report_reaches_the_operator_as_numbered_options(slice_
     assert "1. the CLI" in text and "2. the web page" in text and "Recommended: 1. the CLI" in text
 
 
+MALFORMED_PROPOSED = {
+    "statement-missing": ({"proposal.json": "proposal"}, "file-missing"),
+    "statement-not-json": ({"proposal.json": "proposal", "statement.json": "{not json"}, "file-malformed"),
+    "proposal-missing": ({"statement.json": STATEMENT}, "file-missing"),
+    "proposal-not-json": ({"proposal.json": "[1,", "statement.json": STATEMENT}, "file-malformed"),
+}
+
+
+@pytest.mark.parametrize("name", MALFORMED_PROPOSED)
+def test_a_proposed_report_without_a_readable_proposal_and_statement_is_malformed_and_starts_the_worker_again(
+    name, slice_world, lore
+):
+    files, reason = MALFORMED_PROPOSED[name]
+    seed_candidates(lore)
+    files = {k: (proposal(lore) if v == "proposal" else v) for k, v in files.items()}
+    slice_world.open()
+    propose = slice_world.next().json
+    for fname, content in files.items():
+        (attempt_dir(propose) / fname).write_text(content if isinstance(content, str) else json.dumps(content))
+    report = {"outcome": "proposed", "summary": "Proposed.", "decision": None, "files": list(files), "evidence": []}
+    Path(propose["inputs"]["report_file"]).write_text(json.dumps(report))
+
+    got = slice_world.returned()
+
+    assert (got.json["verdict"], got.json["reason"]) == ("failed", reason)
+    again = slice_world.next().json
+    assert (again["action"], again["step"], again["attempt"]) == ("worker", "propose", 2)
+
+
 # -- no proposal and finish ---------------------------------------------------------------------
 
 

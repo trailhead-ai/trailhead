@@ -739,6 +739,8 @@ class Engine:
             args += ["--success", ",".join(step["success"])]
         for outcome, claims in step["requires"].items():
             args += ["--require", f"{outcome}={'+'.join(claims)}"]
+        for outcome, names in step["files"].items():
+            args += ["--require-file", f"{outcome}={'+'.join(names)}"]
         task = self.task(state)
         if task:
             args += ["--task", task]
