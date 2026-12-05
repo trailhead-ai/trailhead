@@ -36,8 +36,9 @@ Writer contract: `append_event` appends one event to
 camp-declared host name else the reduced short hostname, and the month is the
 event's own UTC month. It fills in `id`, `time`, `source` and `sinceprevms`
 (milliseconds since the run's latest event on any host, reading only months from
-the month before the run's opening month on). Under an exclusive `flock` on the vault's `.lore.lock` (the lock `lore sync` holds while it
-rebases) and then on the file itself it
+the month before the run's opening month on). Under an exclusive `flock` on the vault's `.lore.lock` (the lock `lore
+sync` holds
+while it rebases) and then on the file itself it
 writes a newline if the last byte is not one, then the event as one `O_APPEND`
 write, then fsyncs; a failed write is rolled back by truncating the file to the size it had
 under the lock, earlier lines are never rewritten, and no lock or temporary file is created under
@@ -108,11 +109,7 @@ def _int(v):
 
 
 def _path(v):
-    return (
-        isinstance(v, str)
-        and PATH_RE.fullmatch(v) is not None
-        and ".." not in v.split("/")
-    )
+    return isinstance(v, str) and PATH_RE.fullmatch(v) is not None and ".." not in v.split("/")
 
 
 def _hash(v):
@@ -303,6 +300,8 @@ def read_floor_month(runid: str) -> str:
     year, month = int(runid[:4]), int(runid[4:6])
     year, month = (year - 1, 12) if month == 1 else (year, month - 1)
     return f"{year:04d}-{month:02d}"
+
+
 MAX_EVENT_FILE_BYTES = 64 << 20
 
 
@@ -339,9 +338,7 @@ def read_events(vault_root, run: str | None = None, since_month: str | None = No
     if (root / "events").is_symlink():
         return found, [("events", 0, "unreadable-file")]
     for path in sorted((root / "events").glob("*/*.jsonl")):
-        if since_month is not None and not (
-            MONTH_RE.fullmatch(path.stem) and path.stem >= since_month
-        ):
+        if since_month is not None and not (MONTH_RE.fullmatch(path.stem) and path.stem >= since_month):
             continue
         rel = path.relative_to(root).as_posix()
         text = _read_month_file(path)
@@ -534,7 +531,7 @@ def _write_locked(path: Path, line: bytes) -> None:
             os.write(fd, b"\n")
         view = memoryview(line)
         while view:
-            view = view[os.write(fd, view):]
+            view = view[os.write(fd, view) :]
         os.fsync(fd)
     except OSError:
         if size is not None:
@@ -599,9 +596,21 @@ def append_event(
         sinceprevms = max(0, int(delta.total_seconds() * 1000 + 0.5))
     try:
         event = build_event(
-            kind, data, host=host, runid=runid, workspace=workspace, session=session,
-            ritual=ritual, step=step, seq=seq, branch=branch, attempt=attempt, spec=spec,
-            task=task, sinceprevms=sinceprevms, time=stamp,
+            kind,
+            data,
+            host=host,
+            runid=runid,
+            workspace=workspace,
+            session=session,
+            ritual=ritual,
+            step=step,
+            seq=seq,
+            branch=branch,
+            attempt=attempt,
+            spec=spec,
+            task=task,
+            sinceprevms=sinceprevms,
+            time=stamp,
         )
     except EventError as err:
         raise EventRefused("invalid-event", err.reason) from None
@@ -638,10 +647,21 @@ def main(argv=None, runner=None) -> int:
             except (ValueError, RecursionError):
                 raise EventRefused("invalid-event", "data") from None
             event = append_event(
-                args.kind, data, runid=args.runid, workspace=args.workspace,
-                session=args.session, ritual=args.ritual, step=args.step, seq=args.seq,
-                branch=args.branch, attempt=args.attempt, spec=args.spec, task=args.task,
-                runner=runner, host=args.host, vault_root=args.vault,
+                args.kind,
+                data,
+                runid=args.runid,
+                workspace=args.workspace,
+                session=args.session,
+                ritual=args.ritual,
+                step=args.step,
+                seq=args.seq,
+                branch=args.branch,
+                attempt=args.attempt,
+                spec=args.spec,
+                task=args.task,
+                runner=runner,
+                host=args.host,
+                vault_root=args.vault,
             )
             print(json.dumps(event))
             return 0

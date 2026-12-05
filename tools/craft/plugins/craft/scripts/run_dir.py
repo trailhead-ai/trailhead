@@ -95,8 +95,8 @@ stderr and exits 2. Codes: usage, unsafe-value, bad-kind, not-a-repo, unsafe-dir
 symlink, no-run-dir, outside-runs-root, not-run-holder, wrong-placement,
 unknown-run, no-open-run, ambiguous-run, run-closed, attempt-open,
 attempt-not-open, attempt-valid, unknown-branch, stale-attempt, log-gap,
-credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, step-mismatch, report-not-json,
-report-shape, outcome-unknown, summary-empty, summary-too-long,
+credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, step-mismatch,
+report-not-json, report-shape, outcome-unknown, summary-empty, summary-too-long,
 summary-line-too-long, decision-shape, decision-options-few,
 recommendation-not-an-option, files-shape, file-outside-attempt, file-missing,
 evidence-shape, evidence-claim-unknown, evidence-missing,
@@ -172,7 +172,10 @@ NEXT_STEP = {
     "folder-failed": "clear what blocks the folder, then run check --context resume and retry",
     "bad-manifest": "repair the workspace manifest",
     "step-mismatch": "pass --outcomes, --success and --require exactly as begin had them",
-    "step-file-missing": "run check --context resume, then retry the branch again passing --outcomes, --success and --require as begin had them",
+    "step-file-missing": (
+        "run check --context resume, then retry the branch again passing --outcomes, --success and --require "
+        "as begin had them"
+    ),
     "report-not-json": "write the report as one JSON object and put it again",
     "report-shape": "write exactly the keys outcome, summary, decision, files and evidence, and put it again",
     "outcome-unknown": "set outcome to one of the outcomes step.json lists and put it again",
@@ -186,18 +189,30 @@ NEXT_STEP = {
     "file-outside-attempt": "list only files inside the attempt folder and put it again",
     "file-missing": "write the listed file into the attempt folder, or drop it from files, and put it again",
     "evidence-shape": "make evidence a list of claim names and put it again",
-    "report-unreadable": "write a report the parser can read: no NUL bytes, modest nesting and at most 1 MiB; retry the branch if the attempt already failed",
+    "report-unreadable": (
+        "write a report the parser can read: no NUL bytes, modest nesting and at most 1 MiB; "
+        "retry the branch if the attempt already failed"
+    ),
     "too-large": "shorten what is put: a report is at most 1 MiB and a full report at most 16 MiB",
     "evidence-claim-unknown": "name only committed, pushed or clean in evidence and put it again",
-    "evidence-missing": "run evidence.py for every claim the outcome requires into the attempt's evidence folder, list each in the report, then retry",
-    "evidence-contradicts-report": "make the claim true (commit, push or clean up), rerun evidence.py for it, and retry",
+    "evidence-missing": (
+        "run evidence.py for every claim the outcome requires into the attempt's evidence folder, "
+        "list each in the report, then retry"
+    ),
+    "evidence-contradicts-report": (
+        "make the claim true (commit, push or clean up), rerun evidence.py for it, and retry"
+    ),
 }
 RETRY_NEXT = "retry the branch to open a new attempt, then put a corrected report into it"
+_RETRY_WITH_EVIDENCE = (
+    "retry the branch to open a new attempt, run evidence.py for every claim into the new attempt's "
+    "evidence folder, then put the report"
+)
 VERDICT_NEXT = {
     "report-missing": "retry the branch to open a new attempt, then put the report into it",
     "step-file-missing": "retry the branch passing --outcomes, --success and --require as begin had them",
-    "evidence-missing": "retry the branch to open a new attempt, run evidence.py for every claim into the new attempt's evidence folder, then put the report",
-    "evidence-contradicts-report": "retry the branch to open a new attempt, run evidence.py for every claim into the new attempt's evidence folder, then put the report",
+    "evidence-missing": _RETRY_WITH_EVIDENCE,
+    "evidence-contradicts-report": _RETRY_WITH_EVIDENCE,
 }
 
 
@@ -392,11 +407,17 @@ def _locked(run_root: Path, host: str, now):
     try:
         fd = os.open(run_root / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     except OSError as e:
-        raise Refusal(f"cannot take the run lock: {e.strerror}", "symlink" if e.errno == errno.ELOOP else "unsafe-dir") from None
+        raise Refusal(
+            f"cannot take the run lock: {e.strerror}", "symlink" if e.errno == errno.ELOOP else "unsafe-dir"
+        ) from None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        info = {"host": host, "pid": os.getpid(), "pid_start": _pid_start(os.getpid()),
-                "time": now().astimezone(timezone.utc).isoformat(timespec="seconds")}
+        info = {
+            "host": host,
+            "pid": os.getpid(),
+            "pid_start": _pid_start(os.getpid()),
+            "time": now().astimezone(timezone.utc).isoformat(timespec="seconds"),
+        }
         os.ftruncate(fd, 0)
         os.write(fd, json.dumps(info).encode())
         yield
@@ -430,7 +451,10 @@ def _read(vault: Path, runid: str | None):
         raise events.EventRefused("read-failed") from None
     for rel, line, code in skips:
         if not _skip_is_another_runs(vault, rel, line, runid):
-            raise Refusal(f"the event log has a line this run cannot account for: {events.printable(rel)}:{line} ({code})", "log-gap")
+            raise Refusal(
+                f"the event log has a line this run cannot account for: {events.printable(rel)}:{line} ({code})",
+                "log-gap",
+            )
     return found
 
 
@@ -509,10 +533,22 @@ class Ctx:
 
     def emit(self, kind, data, opened, *, step, seq, branch, attempt, task=None):
         return events.append_event(
-            kind, data, runid=opened["runid"], workspace=opened["workspace"],
-            session=opened["session"], ritual=opened["ritual"], step=step, seq=seq,
-            branch=branch, attempt=attempt, spec=opened["spec"], task=task,
-            host=self.host, now=self.now, vault_root=self.vault, env=self.env,
+            kind,
+            data,
+            runid=opened["runid"],
+            workspace=opened["workspace"],
+            session=opened["session"],
+            ritual=opened["ritual"],
+            step=step,
+            seq=seq,
+            branch=branch,
+            attempt=attempt,
+            spec=opened["spec"],
+            task=task,
+            host=self.host,
+            now=self.now,
+            vault_root=self.vault,
+            env=self.env,
         )
 
 
@@ -567,7 +603,7 @@ def _holder(ctx: Ctx, pl: Placement, opened: dict | None) -> str | None:
             return None
         owner = pl.manifest["owner"]
         return owner if isinstance(owner, str) and owner else "an unreadable owner"
-    return opened["source"][len("craft/"):]
+    return opened["source"][len("craft/") :]
 
 
 def _assert_holder(ctx: Ctx, pl: Placement, opened: dict | None) -> None:
@@ -589,8 +625,12 @@ def _ensure_root(ctx: Ctx, pl: Placement, opened: dict) -> Path:
     meta = root / "run.json"
     if not os.path.lexists(meta):
         info = {
-            "runid": runid, "spec": opened["spec"], "host": ctx.host, "workspace": pl.workspace,
-            "placement": pl.kind, "created_at": ctx.now().astimezone(timezone.utc).isoformat(timespec="seconds"),
+            "runid": runid,
+            "spec": opened["spec"],
+            "host": ctx.host,
+            "workspace": pl.workspace,
+            "placement": pl.kind,
+            "created_at": ctx.now().astimezone(timezone.utc).isoformat(timespec="seconds"),
         }
         _atomic_write(root, "run.json", (json.dumps(info, indent=2) + "\n").encode())
     return root
@@ -662,8 +702,15 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
     for name in requires:
         if name not in success:
             raise Refusal(f"--require names {name}, which is not a success outcome", "usage")
-    return {"seq": seq, "step": step, "task": task, "branches": branches, "outcomes": outcomes,
-            "success_outcomes": success, "evidence_required": requires}
+    return {
+        "seq": seq,
+        "step": step,
+        "task": task,
+        "branches": branches,
+        "outcomes": outcomes,
+        "success_outcomes": success,
+        "evidence_required": requires,
+    }
 
 
 def _step_hash(info: dict) -> str:
@@ -692,7 +739,16 @@ def _cmd_begin(ctx: Ctx, a) -> int:
         opened = state.opened
         landed = []
         try:
-            ctx.emit("step-entered", {"stepsha": _step_hash(info)}, opened, step=step, seq=seq, branch="all", attempt=0, task=a.task)
+            ctx.emit(
+                "step-entered",
+                {"stepsha": _step_hash(info)},
+                opened,
+                step=step,
+                seq=seq,
+                branch="all",
+                attempt=0,
+                task=a.task,
+            )
             landed.append(f"step-entered for seq {seq}")
             for b in branches:
                 ctx.emit("attempt-started", {}, opened, step=step, seq=seq, branch=b, attempt=1, task=a.task)
@@ -701,8 +757,10 @@ def _cmd_begin(ctx: Ctx, a) -> int:
             if not landed:
                 raise
             raise Refusal(
-                f"{e.reason}; the log already holds {', '.join(landed)}", e.code,
-                "run check --context resume for each branch named above, then begin the step again; it takes the next seq",
+                f"{e.reason}; the log already holds {', '.join(landed)}",
+                e.code,
+                "run check --context resume for each branch named above, "
+                "then begin the step again; it takes the next seq",
             ) from None
         step_dir = _mkdir_inside(root, step_parts)
         _atomic_write(step_dir, "step.json", (json.dumps(info, indent=2) + "\n").encode())
@@ -732,15 +790,27 @@ def _cmd_retry(ctx: Ctx, a) -> int:
         info = None
         if _load_step(root, state) is None:
             if not a.outcomes:
-                raise Refusal("the step folder holds no readable step.json and retry was given no --outcomes", "step-file-missing")
+                raise Refusal(
+                    "the step folder holds no readable step.json and retry was given no --outcomes", "step-file-missing"
+                )
             info = _step_info(a, state.step, state.seq, list(state.branches), state.task)
             recorded = state.entered["data"].get("stepsha")
             if recorded is not None and recorded != _step_hash(info):
-                raise Refusal("the arguments rebuild a step.json that differs from the one begin recorded", "step-mismatch")
+                raise Refusal(
+                    "the arguments rebuild a step.json that differs from the one begin recorded", "step-mismatch"
+                )
         attempt = b.last + 1
         parts = _attempt_parts(state, branch, attempt)
-        ctx.emit("attempt-started", {}, state.opened, step=state.step, seq=state.seq, branch=branch,
-                 attempt=attempt, task=state.task)
+        ctx.emit(
+            "attempt-started",
+            {},
+            state.opened,
+            step=state.step,
+            seq=state.seq,
+            branch=branch,
+            attempt=attempt,
+            task=state.task,
+        )
         d = _mkdir_inside(root, parts)
         if info is not None:
             _atomic_write(d.parents[1], STEP_FILE, (json.dumps(info, indent=2) + "\n").encode())
@@ -842,9 +912,14 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
     except ValueError:
         raise Refusal("the report is not JSON", "report-not-json") from None
     if not isinstance(report, dict) or set(report) != REPORT_KEYS:
-        raise Refusal(f"the report must be an object with exactly the keys {' '.join(sorted(REPORT_KEYS))}", "report-shape")
+        raise Refusal(
+            f"the report must be an object with exactly the keys {' '.join(sorted(REPORT_KEYS))}", "report-shape"
+        )
     if report["outcome"] not in step.get("outcomes", []):
-        raise Refusal(f"outcome {str(report['outcome'])[:40]!r} is not one of {' '.join(step.get('outcomes', []))}", "outcome-unknown")
+        raise Refusal(
+            f"outcome {str(report['outcome'])[:40]!r} is not one of {' '.join(step.get('outcomes', []))}",
+            "outcome-unknown",
+        )
     summary = report["summary"]
     if not isinstance(summary, str) or not summary.strip():
         raise Refusal("the summary is empty", "summary-empty")
@@ -855,9 +930,14 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
         raise Refusal(f"a summary line is over {SUMMARY_MAX_LINE} characters", "summary-line-too-long")
     decision = report["decision"]
     if decision is not None:
-        if not (isinstance(decision, dict) and set(decision) == {"question", "options", "recommendation"}
-                and isinstance(decision["question"], str) and decision["question"].strip()
-                and _str_list(decision["options"]) and isinstance(decision["recommendation"], str)):
+        if not (
+            isinstance(decision, dict)
+            and set(decision) == {"question", "options", "recommendation"}
+            and isinstance(decision["question"], str)
+            and decision["question"].strip()
+            and _str_list(decision["options"])
+            and isinstance(decision["recommendation"], str)
+        ):
             raise Refusal("decision must be null or {question, options, recommendation}", "decision-shape")
         if len(decision["options"]) < 2:
             raise Refusal("a decision needs at least two options", "decision-options-few")
@@ -877,12 +957,17 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
         raise Refusal("evidence must be a list of claim names", "evidence-shape")
     for claim in report["evidence"]:
         if claim not in evidence.CLAIMS:
-            raise Refusal(f"evidence names {claim[:40]!r}; the claims are {' '.join(evidence.CLAIMS)}", "evidence-claim-unknown")
+            raise Refusal(
+                f"evidence names {claim[:40]!r}; the claims are {' '.join(evidence.CLAIMS)}", "evidence-claim-unknown"
+            )
     return report
 
 
 def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) -> None:
-    """Refuse unless every claim the report lists rests on evidence.py's files for this checkout, and the report lists the claims step.json requires for its outcome (only success outcomes have any)."""
+    """Refuse unless every claim the report lists rests on evidence.py's files for this checkout.
+
+    The report must also list the claims step.json requires for its outcome (only success outcomes have any).
+    """
     outcome = report["outcome"]
     listed = report["evidence"]
     required = step.get("evidence_required", {}).get(outcome, [])
@@ -900,21 +985,32 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
             ev = json.loads(raw) if raw is not None else None
         except (_TooLarge, *_UNREADABLE):
             ev = None
-        if not (isinstance(ev, dict) and set(ev) == evidence.EVIDENCE_KEYS and ev["claim"] == claim and isinstance(ev["ok"], bool)):
+        if not (
+            isinstance(ev, dict)
+            and set(ev) == evidence.EVIDENCE_KEYS
+            and ev["claim"] == claim
+            and isinstance(ev["ok"], bool)
+        ):
             raise Refusal(f"no evidence.py file for {claim}", "evidence-missing")
         if not ev["ok"]:
             raise Refusal(f"the evidence for {claim} shows it does not hold", "evidence-contradicts-report")
         if not isinstance(ev["repo"], str) or os.path.realpath(ev["repo"]) != str(top):
             raise Refusal(f"the {claim} evidence was taken in another repository", "evidence-contradicts-report")
         if ev["branch"] != branch:
-            raise Refusal(f"the {claim} evidence names branch {str(ev['branch'])[:40]!r}, the checkout is on {branch[:40]!r}",
-                          "evidence-contradicts-report")
+            raise Refusal(
+                f"the {claim} evidence names branch {str(ev['branch'])[:40]!r}, the checkout is on {branch[:40]!r}",
+                "evidence-contradicts-report",
+            )
         if ev["head"] != head:
-            raise Refusal(f"the {claim} evidence was taken at {str(ev['head'])[:12]}, the checkout is at {head[:12]}",
-                          "evidence-contradicts-report")
+            raise Refusal(
+                f"the {claim} evidence was taken at {str(ev['head'])[:12]}, the checkout is at {head[:12]}",
+                "evidence-contradicts-report",
+            )
 
 
-def _judge_report(ctx: Ctx, a, root: Path, state: RunState, attempt_dir: Path, context: str) -> tuple[str, str, bytes | None]:
+def _judge_report(
+    ctx: Ctx, a, root: Path, state: RunState, attempt_dir: Path, context: str
+) -> tuple[str, str, bytes | None]:
     """Verdict, reason-code and report bytes for an attempt's report."""
     try:
         raw = _read_regular(attempt_dir / REPORT_FILE, REPORT_MAX_BYTES)
@@ -955,8 +1051,16 @@ def _cmd_check(ctx: Ctx, a) -> int:
         if report is not None:
             data["reportpath"] = _rel(parts, REPORT_FILE)
             data["reportsha"] = events.short_hash(report)
-        ctx.emit("attempt-verdict", data, state.opened, step=state.step, seq=state.seq, branch=branch,
-                 attempt=b.last, task=state.task)
+        ctx.emit(
+            "attempt-verdict",
+            data,
+            state.opened,
+            step=state.step,
+            seq=state.seq,
+            branch=branch,
+            attempt=b.last,
+            task=state.task,
+        )
         print(f"branch: {branch} attempt: {b.last}")
         print(f"verdict: {verdict}")
         print(f"reason: {reason}")
@@ -1006,13 +1110,24 @@ def _cmd_status(ctx: Ctx, a) -> int:
     present = root.is_dir() and not root.is_symlink()
     branches = _branch_report(ctx, state)
     if a.json:
-        print(json.dumps({
-            "run": runid, "spec": state.opened["spec"], "placement": pl.kind,
-            "state": "closed" if state.closed else "open", "seq": state.seq, "step": state.step,
-            "run_dir_present": present, "branches": branches,
-        }))
+        print(
+            json.dumps(
+                {
+                    "run": runid,
+                    "spec": state.opened["spec"],
+                    "placement": pl.kind,
+                    "state": "closed" if state.closed else "open",
+                    "seq": state.seq,
+                    "step": state.step,
+                    "run_dir_present": present,
+                    "branches": branches,
+                }
+            )
+        )
         return 0
-    print(f"run: {runid} spec: {state.opened['spec']} placement: {pl.kind} state: {'closed' if state.closed else 'open'}")
+    print(
+        f"run: {runid} spec: {state.opened['spec']} placement: {pl.kind} state: {'closed' if state.closed else 'open'}"
+    )
     print(f"seq: {state.seq} step: {state.step or 'none'}")
     for name, r in branches.items():
         print(
@@ -1060,21 +1175,33 @@ def _cmd_close(ctx: Ctx, a) -> int:
     runid = state.opened["runid"]
     root = _run_root(pl, runid)
     present = pl.kind == "cache" and _cache_dir_names_run(pl, root, runid)
-    lock = _locked(root, ctx.host, ctx.now) if os.path.isdir(root) and not root.is_symlink() else contextlib.nullcontext()
+    lock = (
+        _locked(root, ctx.host, ctx.now) if os.path.isdir(root) and not root.is_symlink() else contextlib.nullcontext()
+    )
     with lock:
         state = RunState(_read(ctx.vault, runid))
         if state.closed:
             raise Refusal("the run is already closed", "run-closed")
-        ctx.emit("run-closed", {"outcome": a.outcome}, state.opened, step=state.step or "close",
-                 seq=state.seq, branch="run", attempt=0, task=state.task)
+        ctx.emit(
+            "run-closed",
+            {"outcome": a.outcome},
+            state.opened,
+            step=state.step or "close",
+            seq=state.seq,
+            branch="run",
+            attempt=0,
+            task=state.task,
+        )
         removed = False
         if present:
             try:
                 shutil.rmtree(root)
             except OSError as e:
                 raise Refusal(
-                    f"the run is closed in the log, but its folder {root} could not be removed ({e.strerror}) and was left in place",
-                    "folder-failed", "nothing more is needed for the run; remove the folder by hand if it matters",
+                    f"the run is closed in the log, but its folder {root} could not be removed ({e.strerror}) "
+                    "and was left in place",
+                    "folder-failed",
+                    "nothing more is needed for the run; remove the folder by hand if it matters",
                 ) from None
             removed = True
     print(f"run: {runid} closed ({a.outcome})")
@@ -1126,8 +1253,14 @@ def _parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {
-    "open": _cmd_open, "begin": _cmd_begin, "retry": _cmd_retry, "put": _cmd_put,
-    "check": _cmd_check, "status": _cmd_status, "close": _cmd_close, "path": _cmd_path,
+    "open": _cmd_open,
+    "begin": _cmd_begin,
+    "retry": _cmd_retry,
+    "put": _cmd_put,
+    "check": _cmd_check,
+    "status": _cmd_status,
+    "close": _cmd_close,
+    "path": _cmd_path,
 }
 
 
@@ -1138,8 +1271,12 @@ def main(argv=None, *, git=_git, stdin=None, now=None, env=None, runner=None, ho
         except (argparse.ArgumentError, SystemExit):
             raise Refusal("bad arguments", "usage")
         ctx = Ctx(
-            a, git, os.environ if env is None else env,
-            now or (lambda: datetime.now(timezone.utc)), runner, hostname,
+            a,
+            git,
+            os.environ if env is None else env,
+            now or (lambda: datetime.now(timezone.utc)),
+            runner,
+            hostname,
             token or (lambda: secrets.token_hex(3)),
         )
         ctx.stdin = stdin or sys.stdin.buffer

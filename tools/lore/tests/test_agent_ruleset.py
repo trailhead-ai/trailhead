@@ -35,7 +35,7 @@ def _render():
 # render_ruleset_content(): integration, guardrail-first ordering, determinism
 # ---------------------------------------------------------------------------
 
-def test_rendered_ruleset_names_the_events_folder():  # inert-gate: allow seam smoke: the ruleset must name the folder constant the module exports
+def test_rendered_ruleset_names_the_events_folder():  # inert-gate: allow seam smoke: names the exported folder constant
     module = load_script("lore.config.agent_ruleset")
     assert f"`{module.EVENTS_DIR}/`" in module.render_ruleset_content()
 

@@ -85,9 +85,16 @@ def evidence_out(claim):
 
 def run(claim, repo, run_dir, *extra, out=None, branch="work"):
     cmd = [
-        sys.executable, str(SCRIPT), claim,
-        "--repo", str(repo), f"--branch={branch}",
-        "--run-dir", str(run_dir), "--out", str(run_dir / (out or evidence_out(claim))),
+        sys.executable,
+        str(SCRIPT),
+        claim,
+        "--repo",
+        str(repo),
+        f"--branch={branch}",
+        "--run-dir",
+        str(run_dir),
+        "--out",
+        str(run_dir / (out or evidence_out(claim))),
         *extra,
     ]
     return subprocess.run(cmd, capture_output=True, text=True)
@@ -174,8 +181,17 @@ def test_committed_unknown_sha_is_bad_ref(repo, run_dir):
 def test_a_missing_git_is_fail_closed_with_a_reason_code(repo, run_dir, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
     rc = evidence.main(
-        ["clean", "--repo", str(repo), "--branch", "work", "--run-dir", str(run_dir),
-         "--out", str(run_dir / evidence_out("clean"))]
+        [
+            "clean",
+            "--repo",
+            str(repo),
+            "--branch",
+            "work",
+            "--run-dir",
+            str(run_dir),
+            "--out",
+            str(run_dir / evidence_out("clean")),
+        ]
     )
     assert rc == 2
     assert "reason-code: not-a-repo" in capsys.readouterr().err
@@ -248,9 +264,21 @@ def _flaky(real, fail_first: int):
 
 def _main(repo, run_dir, git_fn, attempts):
     return evidence.main(
-        ["pushed", "--repo", str(repo), "--branch", "work",
-         "--run-dir", str(run_dir), "--out", str(run_dir / evidence_out("pushed")),
-         "--attempts", str(attempts), "--retry-delay", "0"],
+        [
+            "pushed",
+            "--repo",
+            str(repo),
+            "--branch",
+            "work",
+            "--run-dir",
+            str(run_dir),
+            "--out",
+            str(run_dir / evidence_out("pushed")),
+            "--attempts",
+            str(attempts),
+            "--retry-delay",
+            "0",
+        ],
         git=git_fn,
         sleep=lambda s: None,
     )
@@ -341,9 +369,21 @@ def test_a_run_dir_that_is_not_a_run_root_is_refused_and_nothing_is_written(repo
 def test_the_evidence_folder_is_created_0700(repo, run_dir):
     out = run_dir / "steps" / "0001-build" / "a" / "attempt-1" / "evidence" / "clean.json"
     r = subprocess.run(
-        [sys.executable, str(SCRIPT), "clean", "--repo", str(repo), "--branch", "work",
-         "--run-dir", str(run_dir), "--out", str(out)],
-        capture_output=True, text=True,
+        [
+            sys.executable,
+            str(SCRIPT),
+            "clean",
+            "--repo",
+            str(repo),
+            "--branch",
+            "work",
+            "--run-dir",
+            str(run_dir),
+            "--out",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
     )
     assert r.returncode == 0, r.stdout + r.stderr
     assert stat.S_IMODE(os.stat(out.parent).st_mode) == 0o700
@@ -383,8 +423,7 @@ def test_out_outside_run_dir_is_refused_before_any_git_call(repo, run_dir, tmp_p
         return subprocess.CompletedProcess(args, 0, "", "")
 
     rc = evidence.main(
-        ["clean", "--repo", str(repo), "--branch", "work",
-         "--run-dir", str(run_dir), "--out", str(outside)],
+        ["clean", "--repo", str(repo), "--branch", "work", "--run-dir", str(run_dir), "--out", str(outside)],
         git=spy_git,
     )
     assert rc == 2 and calls == [] and not outside.exists()
@@ -427,7 +466,11 @@ def test_out_must_be_the_claims_file_in_an_attempts_evidence_folder(repo, run_di
 
 @pytest.mark.parametrize("claim", ["clean", "committed"])
 def test_each_claim_is_written_to_its_own_file_in_the_attempts_evidence_folder(repo, run_dir, claim):
-    extra = ["--base", git(repo, "rev-parse", "HEAD"), "--sha", git(repo, "rev-parse", "HEAD")] if claim == "committed" else []
+    extra = (
+        ["--base", git(repo, "rev-parse", "HEAD"), "--sha", git(repo, "rev-parse", "HEAD")]
+        if claim == "committed"
+        else []
+    )
     r = run(claim, repo, run_dir, *extra)
     assert r.returncode in (0, 1), r.stderr
     assert [p.name for p in written(run_dir)] == [f"{claim}.json"]

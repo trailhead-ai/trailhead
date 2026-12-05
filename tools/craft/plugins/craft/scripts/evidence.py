@@ -75,12 +75,7 @@ def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
 
 
 def _safe_ref(value: str, what: str) -> str:
-    if (
-        not _SAFE_REF.fullmatch(value)
-        or ".." in value
-        or "//" in value
-        or value.endswith(("/", ".", ".lock"))
-    ):
+    if not _SAFE_REF.fullmatch(value) or ".." in value or "//" in value or value.endswith(("/", ".", ".lock")):
         raise Refusal(f"{what} {value[:60]!r} is not a safe ref name", "unsafe-value")
     return value
 

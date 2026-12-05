@@ -153,8 +153,21 @@ def good_report(**over) -> dict:
 
 
 def put_report(call, repo, run, body, branch="a", attempt=1, seq=1) -> Out:
-    return call("put", "--run", run, "--branch", branch, "--seq", str(seq), "--attempt", str(attempt), "--kind", "report",
-                stdin=json.dumps(body).encode(), repo=repo)
+    return call(
+        "put",
+        "--run",
+        run,
+        "--branch",
+        branch,
+        "--seq",
+        str(seq),
+        "--attempt",
+        str(attempt),
+        "--kind",
+        "report",
+        stdin=json.dumps(body).encode(),
+        repo=repo,
+    )
 
 
 def verdict(call, repo, run, branch, context="returned"):
@@ -216,7 +229,12 @@ class TestPlacement:
         r = call("open", "--spec", SPEC, repo=repo)
         meta = json.loads((run_root(r) / "run.json").read_text())
         assert (meta["runid"], meta["spec"], meta["placement"], meta["workspace"], meta["host"]) == (
-            r.fields()["run"], SPEC, "cache", "none", "hosta")
+            r.fields()["run"],
+            SPEC,
+            "cache",
+            "none",
+            "hosta",
+        )
 
 
 class TestAllocation:
@@ -248,19 +266,46 @@ class TestAllocation:
 
     def test_step_json_holds_the_outcomes_and_the_evidence_each_success_requires(self, call, repo):
         run = open_run(call, repo)
-        r = call("begin", "--run", run, "--step", "build", "--task", "t-one", "--outcomes", "DONE,BLOCKED",
-                 "--success", "DONE", "--require", "DONE=committed+clean", repo=repo)
+        r = call(
+            "begin",
+            "--run",
+            run,
+            "--step",
+            "build",
+            "--task",
+            "t-one",
+            "--outcomes",
+            "DONE,BLOCKED",
+            "--success",
+            "DONE",
+            "--require",
+            "DONE=committed+clean",
+            repo=repo,
+        )
         meta = json.loads((Path(r.out.split("dir: ")[1].split("\n")[0]).parents[1] / "step.json").read_text())
         assert meta["task"] == "t-one"
         assert meta["outcomes"] == ["DONE", "BLOCKED"]
         assert meta["success_outcomes"] == ["DONE"]
         assert meta["evidence_required"] == {"DONE": ["committed", "clean"]}
 
-
     def test_repeated_require_for_one_outcome_merges_its_claims(self, call, repo):
         run = open_run(call, repo)
-        r = call("begin", "--run", run, "--step", "build", "--outcomes", "DONE", "--success", "DONE",
-                 "--require", "DONE=committed", "--require", "DONE=clean+committed", repo=repo)
+        r = call(
+            "begin",
+            "--run",
+            run,
+            "--step",
+            "build",
+            "--outcomes",
+            "DONE",
+            "--success",
+            "DONE",
+            "--require",
+            "DONE=committed",
+            "--require",
+            "DONE=clean+committed",
+            repo=repo,
+        )
         meta = json.loads((attempt_of(r).parents[1] / "step.json").read_text())
         assert meta["evidence_required"] == {"DONE": ["committed", "clean"]}
 
@@ -296,8 +341,25 @@ class TestBranchesAndFencing:
         run = open_run(call, repo)
         begin(call, repo, run, branches="a,b")
         assert call("retry", "--run", run, "--branch", "a", repo=repo).reason == "attempt-open"
-        assert call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full",
-                    "--text", "x", repo=repo).code == 0
+        assert (
+            call(
+                "put",
+                "--run",
+                run,
+                "--branch",
+                "b",
+                "--seq",
+                "1",
+                "--attempt",
+                "1",
+                "--kind",
+                "full",
+                "--text",
+                "x",
+                repo=repo,
+            ).code
+            == 0
+        )
         assert put_report(call, repo, run, good_report(), branch="b").code == 0
         verdict(call, repo, run, "b")
         assert call("retry", "--run", run, "--branch", "b", repo=repo).reason == "attempt-valid"
@@ -307,16 +369,60 @@ class TestBranchesAndFencing:
         r = begin(call, repo, run, branches="b")
         d1 = Path(r.out.split("dir: ")[1].split("\n")[0])
         verdict(call, repo, run, "b")
-        closed = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "x", repo=repo)
+        closed = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "b",
+            "--seq",
+            "1",
+            "--attempt",
+            "1",
+            "--kind",
+            "full",
+            "--text",
+            "x",
+            repo=repo,
+        )
         assert (closed.code, closed.reason) == (2, "stale-attempt")
         call("retry", "--run", run, "--branch", "b", repo=repo)
-        put1 = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "old", repo=repo)
+        put1 = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "b",
+            "--seq",
+            "1",
+            "--attempt",
+            "1",
+            "--kind",
+            "full",
+            "--text",
+            "old",
+            repo=repo,
+        )
         assert (put1.code, put1.reason) == (2, "stale-attempt")
         assert not (d1 / "full.md").exists()
-        put2 = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "2", "--kind", "full", "--text", "new", repo=repo)
+        put2 = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "b",
+            "--seq",
+            "1",
+            "--attempt",
+            "2",
+            "--kind",
+            "full",
+            "--text",
+            "new",
+            repo=repo,
+        )
         assert put2.code == 0
         assert (d1.parent / "attempt-2" / "full.md").read_text() == "new\n"
-
 
     def test_put_from_an_earlier_step_into_the_same_branch_and_attempt_number_is_refused(self, call, repo):
         run = open_run(call, repo)
@@ -324,12 +430,40 @@ class TestBranchesAndFencing:
         verdict(call, repo, run, "worker")
         second = begin(call, repo, run, branches="worker")
         d2 = attempt_of(second)
-        late = call("put", "--run", run, "--branch", "worker", "--seq", "1", "--attempt", "1", "--kind", "full",
-                    "--text", "from step one", repo=repo)
+        late = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "worker",
+            "--seq",
+            "1",
+            "--attempt",
+            "1",
+            "--kind",
+            "full",
+            "--text",
+            "from step one",
+            repo=repo,
+        )
         assert (late.code, late.reason) == (2, "stale-attempt")
         assert not (d2 / "full.md").exists()
-        current = call("put", "--run", run, "--branch", "worker", "--seq", "2", "--attempt", "1", "--kind", "full",
-                       "--text", "from step two", repo=repo)
+        current = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "worker",
+            "--seq",
+            "2",
+            "--attempt",
+            "1",
+            "--kind",
+            "full",
+            "--text",
+            "from step two",
+            repo=repo,
+        )
         assert current.code == 0
         assert (d2 / "full.md").read_text() == "from step two\n"
 
@@ -337,10 +471,12 @@ class TestBranchesAndFencing:
 class TestVerdicts:
     @pytest.mark.parametrize(
         "context, with_report, expected",
-        [("returned", False, ("failed", "report-missing")),
-         ("resume", False, ("interrupted", "report-missing")),
-         ("returned", True, ("valid", "report-present")),
-         ("resume", True, ("valid", "report-present"))],
+        [
+            ("returned", False, ("failed", "report-missing")),
+            ("resume", False, ("interrupted", "report-missing")),
+            ("returned", True, ("valid", "report-present")),
+            ("resume", True, ("valid", "report-present")),
+        ],
     )
     def test_the_verdict_follows_the_report_and_the_context(self, call, repo, vault, context, with_report, expected):
         run = open_run(call, repo)
@@ -358,8 +494,12 @@ class TestVerdicts:
 
     @pytest.mark.parametrize(
         "reason, mentions",
-        [("report-missing", "put the report"), ("report-shape", "corrected report"),
-         ("step-file-missing", "--outcomes"), ("evidence-missing", "evidence.py")],
+        [
+            ("report-missing", "put the report"),
+            ("report-shape", "corrected report"),
+            ("step-file-missing", "--outcomes"),
+            ("evidence-missing", "evidence.py"),
+        ],
     )
     def test_a_failed_verdict_tells_the_reader_to_retry_the_branch(self, call, repo, reason, mentions):
         run = open_run(call, repo)
@@ -424,7 +564,9 @@ class TestLogFirst:
         assert "check --context resume" in r.err
         assert [(e["seq"], e["branch"]) for e in log(vault)[-2:]] == [(2, "all"), (2, "a")]
 
-    def test_a_planted_file_where_the_folder_goes_leaves_the_attempt_open_until_resume_check(self, call, repo, tmp_path):
+    def test_a_planted_file_where_the_folder_goes_leaves_the_attempt_open_until_resume_check(
+        self, call, repo, tmp_path
+    ):
         run = open_run(call, repo)
         steps = tmp_path / "cache" / "craft" / "runs" / run / "steps"
         steps.mkdir()
@@ -436,14 +578,28 @@ class TestLogFirst:
         (steps / "0001-build").unlink()
         bare = call("retry", "--run", run, "--branch", "a", repo=repo)
         assert (bare.code, bare.reason) == (2, "step-file-missing")
-        again = call("retry", "--run", run, "--branch", "a", "--outcomes", "DONE,BLOCKED", "--success", "DONE",
-                     "--require", "DONE=clean", repo=repo)
+        again = call(
+            "retry",
+            "--run",
+            run,
+            "--branch",
+            "a",
+            "--outcomes",
+            "DONE,BLOCKED",
+            "--success",
+            "DONE",
+            "--require",
+            "DONE=clean",
+            repo=repo,
+        )
         assert again.code == 0
         assert put_report(call, repo, run, good_report(), attempt=2).code == 0
         got = verdict(call, repo, run, "a")
         assert (got.fields()["verdict"], got.fields()["reason"]) == ("failed", "evidence-missing")
 
-    def test_retry_refuses_arguments_that_rebuild_a_different_step_file_and_accepts_the_same_ones(self, call, repo, vault):
+    def test_retry_refuses_arguments_that_rebuild_a_different_step_file_and_accepts_the_same_ones(
+        self, call, repo, vault
+    ):
         run = open_run(call, repo)
         d = attempt_of(begin(call, repo, run, require="DONE=clean"))
         verdict(call, repo, run, "a")
@@ -454,13 +610,26 @@ class TestLogFirst:
         )
         step_file.unlink()
         started = len(log(vault, "attempt-started"))
-        wrong = call("retry", "--run", run, "--branch", "a", "--outcomes", "DONE,BLOCKED", "--success", "DONE",
-                     repo=repo)
+        wrong = call(
+            "retry", "--run", run, "--branch", "a", "--outcomes", "DONE,BLOCKED", "--success", "DONE", repo=repo
+        )
         assert (wrong.code, wrong.reason) == (2, "step-mismatch")
         assert len(log(vault, "attempt-started")) == started
         assert not (d.parent / "attempt-2").exists() and not step_file.exists()
-        same = call("retry", "--run", run, "--branch", "a", "--outcomes", "DONE,BLOCKED", "--success", "DONE",
-                    "--require", "DONE=clean", repo=repo)
+        same = call(
+            "retry",
+            "--run",
+            run,
+            "--branch",
+            "a",
+            "--outcomes",
+            "DONE,BLOCKED",
+            "--success",
+            "DONE",
+            "--require",
+            "DONE=clean",
+            repo=repo,
+        )
         assert same.code == 0
         assert json.loads(step_file.read_text())["evidence_required"] == {"DONE": ["clean"]}
 
@@ -503,7 +672,9 @@ class TestLogFirst:
             f.write(json.dumps({"runid": "20200101T000000Z-aaaaaa", "type": "x"}) + "\n")
         assert begin(call, repo, run).code == 0
 
-    def test_a_month_file_that_is_not_a_plain_file_makes_begin_refuse_naming_the_file(self, call, repo, vault, tmp_path):
+    def test_a_month_file_that_is_not_a_plain_file_makes_begin_refuse_naming_the_file(
+        self, call, repo, vault, tmp_path
+    ):
         run = open_run(call, repo)
         other = tmp_path / "other.jsonl"
         other.write_text(json.dumps({"runid": "20200101T000000Z-aaaaaa", "type": "x"}))
@@ -519,9 +690,20 @@ class TestLogFirst:
         year, month = int(run[:4]), int(run[4:6])
         before = f"{year - (month == 1)}-{(month - 2) % 12 + 1:02d}"
         late = events.build_event(
-            "attempt-verdict", {"verdict": "failed", "reason": "report-missing"}, host="hostb", runid=run,
-            workspace="none", session="none", ritual="craft", step="build", seq=1, branch="a", attempt=1,
-            spec=SPEC, sinceprevms=None, time=f"{before}-28T23:59:59.000Z",
+            "attempt-verdict",
+            {"verdict": "failed", "reason": "report-missing"},
+            host="hostb",
+            runid=run,
+            workspace="none",
+            session="none",
+            ritual="craft",
+            step="build",
+            seq=1,
+            branch="a",
+            attempt=1,
+            spec=SPEC,
+            sinceprevms=None,
+            time=f"{before}-28T23:59:59.000Z",
         )
         path = vault / "events" / "hostb" / f"{before}.jsonl"
         path.parent.mkdir()
@@ -616,7 +798,9 @@ class TestClose:
         assert log(vault, "run-closed")[-1].get("task") == task
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
-    def test_a_folder_that_cannot_be_removed_is_a_refusal_saying_the_run_is_closed_and_the_folder_left(self, call, repo, vault):
+    def test_a_folder_that_cannot_be_removed_is_a_refusal_saying_the_run_is_closed_and_the_folder_left(
+        self, call, repo, vault
+    ):
         run = open_run(call, repo)
         root = run_root(call("path", "--run", run, repo=repo))
         stuck = root / "stuck"
@@ -655,7 +839,9 @@ class TestClose:
         [None, "not json", "[1]", '{"runid": 7}', "[" * 100000 + "]" * 100000],
         ids=["missing", "not-json", "not-an-object", "runid-not-a-string", "nested-too-deeply"],
     )
-    def test_a_cache_run_whose_run_json_is_missing_or_damaged_still_closes_and_is_removed(self, call, repo, vault, damage):
+    def test_a_cache_run_whose_run_json_is_missing_or_damaged_still_closes_and_is_removed(
+        self, call, repo, vault, damage
+    ):
         run = open_run(call, repo)
         root = run_root(call("path", "--run", run, repo=repo))
         if damage is None:
@@ -718,8 +904,9 @@ class TestHolder:
 
 class TestConcurrency:
     def _spawn(self, argv, env):
-        return subprocess.Popen([sys.executable, str(SCRIPT), *argv], env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
+        return subprocess.Popen(
+            [sys.executable, str(SCRIPT), *argv], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
 
     def test_two_processes_racing_begin_never_share_a_seq(self, call, repo, vault, env):
         run = open_run(call, repo)
@@ -753,7 +940,9 @@ class TestConcurrency:
 
 class TestPathSafety:
     @pytest.mark.parametrize("branch", ["../x", "a/b", "..", "A", "x" * 41])
-    def test_a_branch_that_is_not_a_plain_name_is_refused_and_nothing_is_written(self, call, repo, tmp_path, vault, branch):
+    def test_a_branch_that_is_not_a_plain_name_is_refused_and_nothing_is_written(
+        self, call, repo, tmp_path, vault, branch
+    ):
         run = open_run(call, repo)
         r = call("begin", "--run", run, "--step", "build", "--branches", branch, repo=repo)
         assert (r.code, r.reason) == (2, "unsafe-value")
@@ -771,7 +960,22 @@ class TestPathSafety:
         outside.mkdir()
         d1.rmdir()
         d1.symlink_to(outside)
-        put = call("put", "--run", run, "--branch", "b", "--seq", "1", "--attempt", "1", "--kind", "full", "--text", "x", repo=repo)
+        put = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "b",
+            "--seq",
+            "1",
+            "--attempt",
+            "1",
+            "--kind",
+            "full",
+            "--text",
+            "x",
+            repo=repo,
+        )
         assert (put.code, put.reason) == (2, "symlink")
         assert list(outside.iterdir()) == []
 
@@ -812,8 +1016,10 @@ class TestReportShape:
             (good_report(summary="x" * 201), "summary-line-too-long"),
             (good_report(summary="  \n"), "summary-empty"),
             (good_report(outcome="MAYBE"), "outcome-unknown"),
-            (good_report(decision={"question": "q", "options": ["a", "b"], "recommendation": "c"}),
-             "recommendation-not-an-option"),
+            (
+                good_report(decision={"question": "q", "options": ["a", "b"], "recommendation": "c"}),
+                "recommendation-not-an-option",
+            ),
             (good_report(decision={"question": "q", "options": ["a"], "recommendation": "a"}), "decision-options-few"),
             (good_report(files=["../leak.md"]), "file-outside-attempt"),
             (good_report(files=["absent.md"]), "file-missing"),
@@ -833,14 +1039,30 @@ class TestReportShape:
     def test_a_report_that_is_not_a_json_object_is_refused(self, call, repo):
         run = open_run(call, repo)
         begin(call, repo, run)
-        r = call("put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", "report", "--text", "[1]", repo=repo)
+        r = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "a",
+            "--seq",
+            "1",
+            "--attempt",
+            "1",
+            "--kind",
+            "report",
+            "--text",
+            "[1]",
+            repo=repo,
+        )
         assert (r.code, r.reason) == (2, "report-shape")
 
     def test_the_limits_of_the_summary_are_accepted(self, call, repo):
         run = open_run(call, repo)
         begin(call, repo, run)
-        body = good_report(summary="\n".join(["y" * 200] * 3),
-                           decision={"question": "q", "options": ["a", "b"], "recommendation": "b"})
+        body = good_report(
+            summary="\n".join(["y" * 200] * 3), decision={"question": "q", "options": ["a", "b"], "recommendation": "b"}
+        )
         assert put_report(call, repo, run, body).code == 0
 
     @pytest.mark.parametrize(
@@ -873,16 +1095,30 @@ class TestReportShape:
     def test_put_refuses_input_it_cannot_handle_and_writes_nothing(self, call, repo, kind, raw, code):
         run = open_run(call, repo)
         d = attempt_of(begin(call, repo, run))
-        r = call("put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", kind,
-                 stdin=raw, repo=repo)
+        r = call(
+            "put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", kind, stdin=raw, repo=repo
+        )
         assert (r.code, r.reason) == (2, code)
         assert list(d.iterdir()) == []
 
     def test_put_accepts_a_full_report_larger_than_a_report_may_be(self, call, repo):
         run = open_run(call, repo)
         d = attempt_of(begin(call, repo, run))
-        r = call("put", "--run", run, "--branch", "a", "--seq", "1", "--attempt", "1", "--kind", "full",
-                 stdin=b"x" * (run_dir.REPORT_MAX_BYTES + 1), repo=repo)
+        r = call(
+            "put",
+            "--run",
+            run,
+            "--branch",
+            "a",
+            "--seq",
+            "1",
+            "--attempt",
+            "1",
+            "--kind",
+            "full",
+            stdin=b"x" * (run_dir.REPORT_MAX_BYTES + 1),
+            repo=repo,
+        )
         assert r.code == 0
         assert (d / "full.md").stat().st_size == run_dir.REPORT_MAX_BYTES + 1
 
@@ -908,8 +1144,20 @@ class TestEvidenceBacksSuccess:
         return run, d, d.parents[3], base, sha
 
     def claim(self, repo, root, d, name, *extra):
-        rc = evidence.main([name, "--repo", str(repo), "--branch", "work", "--run-dir", str(root),
-                            "--out", str(d / "evidence" / f"{name}.json"), *extra])
+        rc = evidence.main(
+            [
+                name,
+                "--repo",
+                str(repo),
+                "--branch",
+                "work",
+                "--run-dir",
+                str(root),
+                "--out",
+                str(d / "evidence" / f"{name}.json"),
+                *extra,
+            ]
+        )
         return rc
 
     def both(self, repo, root, d, base, sha):
@@ -963,7 +1211,9 @@ class TestEvidenceBacksSuccess:
         self.claim(repo, root, d, "clean")
         assert json.loads((d / "evidence" / "clean.json").read_text())["ok"] is False
         assert self.judged(call, repo, vault, run, evidence_names=("clean",), outcome="BLOCKED") == (
-            "failed", "evidence-contradicts-report")
+            "failed",
+            "evidence-contradicts-report",
+        )
 
     @pytest.mark.parametrize("kind", ["repo", "branch"])
     def test_evidence_taken_for_another_repository_or_branch_fails_the_attempt(self, call, repo, vault, tmp_path, kind):
@@ -975,7 +1225,10 @@ class TestEvidenceBacksSuccess:
         else:
             self.claim(repo, root, d, "clean", "--branch", "elsewhere")
         assert json.loads((d / "evidence" / "clean.json").read_text())["ok"] is True
-        assert self.judged(call, repo, vault, run, evidence_names=("clean",)) == ("failed", "evidence-contradicts-report")
+        assert self.judged(call, repo, vault, run, evidence_names=("clean",)) == (
+            "failed",
+            "evidence-contradicts-report",
+        )
 
     def pushed_setup(self, call, repo, tmp_path):
         remote = tmp_path / "remote.git"
@@ -995,7 +1248,10 @@ class TestEvidenceBacksSuccess:
         (repo / "later.txt").write_text("l\n")
         git(repo, "add", "later.txt")
         git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "later")
-        assert self.judged(call, repo, vault, run, evidence_names=("pushed",)) == ("failed", "evidence-contradicts-report")
+        assert self.judged(call, repo, vault, run, evidence_names=("pushed",)) == (
+            "failed",
+            "evidence-contradicts-report",
+        )
 
     def test_an_evidence_file_with_a_value_the_checker_cannot_resolve_fails_the_attempt(self, call, repo, vault):
         run, d, root, base, sha = self.started(call, repo, require="DONE=clean")
