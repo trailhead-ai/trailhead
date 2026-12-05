@@ -242,6 +242,48 @@ def test_a_stale_proposal_routes_back_to_a_stop_that_offers_no_confirm(slice_wor
     assert found["hits"] == []
 
 
+def proposal_from_inputs(world, lore, **over):
+    """A proposal as the proposer would write it: the snapshot it was handed in slice-inputs.json."""
+    inputs = json.loads((world.run_root() / "slice-inputs.json").read_text())
+    return proposal(lore, snapshot=inputs["snapshot"], **over)
+
+
+def test_a_spec_that_changes_after_the_proposal_is_proposed_again_from_fresh_inputs_and_the_second_create_succeeds(
+    slice_world, lore
+):
+    seed_candidates(lore)
+    slice_world.open()
+    first = slice_world.next().json
+    worker_returns(
+        slice_world, first, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore), "statement.json": STATEMENT},
+    )
+    assert slice_world.next().json["step"] == "stop"
+    rev = revisions(lore, [f"spec/{SPEC}"])[f"spec/{SPEC}"][0]
+    body = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+    dropped = ENTRY.replace("status: open", "status: dropped: nowhere: not worth it")
+    changed = body.rstrip("\n") + "\n\n## Follow-ups\n\n" + dropped
+    moved = lore(["record", "update", f"spec/{SPEC}", "--base", rev], changed)
+    assert moved.returncode == 0, moved.stderr
+    answer(slice_world, "confirm")
+    assert slice_world.next().json["step"] == "stop-changed"
+    answer(slice_world, "redirect", "the spec moved, look again")
+
+    again = slice_world.next().json
+
+    assert (again["action"], again["step"]) == ("worker", "propose")
+    assert Path(again["inputs"]["answer_file"]).read_text() == "the spec moved, look again"
+    worker_returns(
+        slice_world, again, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore), "statement.json": STATEMENT},
+    )
+    assert slice_world.next().json["step"] == "stop"
+    answer(slice_world, "confirm")
+    assert slice_world.next().json["action"] == "end"
+    found = json.loads(lore(["search", f"kind:task related-spec:{SPEC} has:label.craft.slice-parent", "--json"]).stdout)
+    assert len(found["hits"]) == 1
+
+
 def test_a_redirect_sends_the_operators_words_to_a_fresh_proposer(slice_world, lore):
     to_the_stop(slice_world, lore)
     slice_world.next()

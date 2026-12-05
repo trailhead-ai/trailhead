@@ -45,8 +45,9 @@ An ask step may name a `render` script, run with the same argv; its whole stdout
 place of the generic message. A render that exits non-zero or prints nothing parks the run the same way
 (`script-failed`, logged as a `preparation-step`), asks nothing, and runs again at the next `next`.
 
-A worker started by the operator's answer (the step before it was an ask that has an answer) gets two more
-inputs: `answer_file`, the absolute path of the stored words, and `answer_kind`, the answer's kind.
+A worker started by the operator's answer (the step before it, script steps aside, was an ask that has an
+answer) gets two more inputs: `answer_file`, the absolute path of the stored words, and `answer_kind`, the
+answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
 `second-failure` (a worker's second attempt at a step failed), `loop-cap` (a loop script returned `item`
@@ -937,12 +938,18 @@ class Engine:
         }
 
     def answer_pointer(self, state) -> dict:
-        """`answer_file` and `answer_kind` when the step before this one was an ask the operator answered: the
-        stored words a fresh worker follows or says why it cannot."""
-        before = [e["seq"] for e in state.events if _kind(e) == "step-entered" and e["seq"] < state.seq]
-        if not before:
+        """`answer_file` and `answer_kind` when the step before this one (script steps between do not count) was
+        an ask the operator answered: the stored words a fresh worker follows or says why it cannot."""
+        steps_ = self.stepfile()["steps"]
+        before = sorted(
+            (e for e in state.events if _kind(e) == "step-entered" and e["seq"] < state.seq),
+            key=lambda e: e["seq"],
+            reverse=True,
+        )
+        asked = next((e for e in before if steps_.get(e["step"], {}).get("kind") != "script"), None)
+        if asked is None:
             return {}
-        answers = [e for e in state.events if _kind(e) == "operator-answer" and e["seq"] == max(before)]
+        answers = [e for e in state.events if _kind(e) == "operator-answer" and e["seq"] == asked["seq"]]
         if not answers:
             return {}
         data = answers[-1]["data"]

@@ -68,7 +68,7 @@
       "name": "stop-changed",
       "kind": "ask",
       "render": "slice_render.py",
-      "outcomes": {"redirect": "propose", "free": "propose", "stop": "end"}
+      "outcomes": {"redirect": "prepare", "free": "prepare", "stop": "end"}
     },
     {
       "name": "stop-blocked",

@@ -1515,7 +1515,8 @@ SLICE_ANSWER_ROUTES = [
     ("stop-decision", "stop", "end"),
     ("stop-result", "confirm", "finish"),
     ("stop-result", "stop", "end"),
-    ("stop-changed", "redirect", "propose"),
+    ("stop-changed", "redirect", "prepare"),
+    ("stop-changed", "free", "prepare"),
     ("stop-changed", "stop", "end"),
     ("stop-blocked", "stop", "end"),
 ]
