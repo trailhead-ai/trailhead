@@ -7,8 +7,7 @@ the exit-code contract, the anchor position, or the worked example directly out 
 two documents' own text, and then executes the real gate against it. A renamed script,
 a moved anchor, a wrong flag, a divergent exit code, or an edit that teaches a shape the
 gate refuses fails the corresponding test for the same reason the original defect would
-have — the pattern `test_slice_title_quoting_contract.py` already establishes for
-`slice/SKILL.md`.
+have.
 """
 
 from __future__ import annotations
@@ -93,8 +92,7 @@ def _documented_invocation() -> str:
 
 def _run_documented_invocation(spec_body: str, tmp_path: Path) -> subprocess.CompletedProcess:
     """Build and execute the exact invocation step 1 documents, with `lore` stubbed
-    to emit `spec_body` on stdout — the pattern `test_slice_title_quoting_contract.py`
-    establishes for `slice/SKILL.md`'s own documented invocation.
+    to emit `spec_body` on stdout.
     """
     spec_file = tmp_path / "spec_body.md"
     spec_file.write_text(spec_body, encoding="utf-8")

@@ -5,7 +5,7 @@ every repository the work touches, before grilling (step 2) begins — per
 These tests bind the skill's prose to something executable — the real
 `maturity_resolve.py` resolver run as a subprocess against real fixture
 agent-instruction bodies — never to a copy of the skill's own wording, mirroring
-`test_slice_candidate_set_contract.py`'s established pattern for this repo.
+`test_slice_prepare.py`'s established pattern for this repo.
 
 The second half of this module (below the "Write path" banner) covers
 brainstorm's spec-write step (step "6a. Write the Spec"): it fills the spec
