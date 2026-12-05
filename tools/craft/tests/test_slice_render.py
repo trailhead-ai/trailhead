@@ -5,6 +5,7 @@ it shows and reads what the operator would read. The criteria words come from a 
 from __future__ import annotations
 
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -251,6 +252,44 @@ def test_a_heading_line_in_worker_text_cannot_start_a_section_of_the_message(fie
 
     assert headings(forged) == headings(plain)
     assert "- confirm: yes, write it" in forged
+
+
+LINE_WORKER_TEXT = ("try_it", "why", "enumerated_states", "summary", "result-reason")
+ESCAPED_LINES = ["x\n-", "x\n=", "x\n  ---  ", "x\n```", "x\n~~~~ js", "x\n   ```json"]
+
+
+@pytest.mark.parametrize("field", LINE_WORKER_TEXT)
+@pytest.mark.parametrize(
+    "text", ESCAPED_LINES, ids=["dash", "equals", "dashes", "backtick-fence", "tilde-fence", "info-fence"]
+)
+def test_a_setext_underline_or_a_code_fence_in_worker_text_cannot_restyle_the_message(field, text):
+    def markers(message):
+        stripped = [line.strip() for line in message.splitlines()]
+        return [ln for ln in stripped if ln and (set(ln) <= {"-"} or set(ln) <= {"="} or ln[:3] in ("```", "~~~"))]
+
+    assert markers(WORKER_TEXT[field](text)) == markers(WORKER_TEXT[field]("fine"))
+
+
+INVISIBLE = "a\u202eb\u200bc\u2066d\ufeffe"
+
+
+@pytest.mark.parametrize("field", WORKER_TEXT)
+def test_worker_text_shows_no_bidi_override_or_zero_width_character(field):
+    text = WORKER_TEXT[field](INVISIBLE)
+
+    assert not [ch for ch in text if unicodedata.category(ch) == "Cf"]
+    assert "abcde" in text
+
+
+def test_a_slice_title_and_a_write_line_show_no_control_or_invisible_character_and_no_forged_heading():
+    forged = f"Save {ANSI} \u202e\n# Your choices"
+
+    text = sr.render_proposal(proposal(), STATEMENT, SPEC, TOKENS, [f"- create-parent | task/<new> | {forged}"])
+    blocked = sr.render_blocked(sr._open_slice_lines({"open-slice": [f"task/first | {forged} | build-unfinished"]}))
+
+    for message in (text, blocked):
+        assert controls_in(message) == [] and "\u202e" not in message
+        assert [line for line in message.splitlines() if line.startswith("# Your choices")] == []
 
 
 FALLBACK_REASON = "it has not reached done, dropped or superseded"

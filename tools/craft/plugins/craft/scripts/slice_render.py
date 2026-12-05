@@ -88,15 +88,16 @@ class RenderError(Exception):
     pass
 
 
-_HEADING_LINE = re.compile(r"^( {0,3})(#|=+\s*$|-{2,}\s*$)")
+_HEADING_LINE = re.compile(r"^( {0,3})(#|=+\s*$|-+\s*$|`{3,}|~{3,})")
 
 
 def plain(text, *, lines: bool = False) -> str:
-    """Worker text made safe to print: control characters (ESC and every other C0 or C1 one but newline) are
-    dropped, a line that would read as a heading in markdown (`#`, or a `===`/`---` underline) is escaped with a
-    backslash, and with `lines` false the text is one line (its newlines become spaces)."""
+    """Worker text made safe to print: control characters (ESC and every other C0 or C1 one but newline) and
+    format characters (bidi overrides, zero-width ones) are dropped, a line that would read as a heading, a
+    setext underline (`=` or `-` alone or repeated) or a code fence in markdown is escaped with a backslash, and
+    with `lines` false the text is one line (its newlines become spaces)."""
     text = str(text).replace("\u2028", "\n").replace("\u2029", "\n")
-    text = "".join(ch for ch in text if ch == "\n" or unicodedata.category(ch) != "Cc")
+    text = "".join(ch for ch in text if ch == "\n" or unicodedata.category(ch) not in ("Cc", "Cf"))
     if not lines:
         text = " ".join(text.split())
     return "\n".join(_HEADING_LINE.sub(lambda m: f"{m.group(1)}\\{m.group(2)}", ln) for ln in text.split("\n"))
@@ -209,7 +210,7 @@ def render_proposal(proposal: dict, statement: dict, spec: SpecView, tokens: dic
     if blocked:
         out += ["## The proposal cannot be applied as it stands", "", *blocked, ""]
     else:
-        out += ["## Writes confirming will make", "", *(writes or ["(none)"]), ""]
+        out += ["## Writes confirming will make", "", *([plain(w) for w in writes] or ["(none)"]), ""]
     out += ["## Your choices", "", *(CHOICES_NO_CONFIRM if blocked else CHOICES_PROPOSAL)]
     return "\n".join(out) + "\n"
 
@@ -286,7 +287,7 @@ def _open_slice_lines(fields: dict[str, list[str]]) -> list[str]:
         task, _, rest = raw.partition(" | ")
         title, _, code = rest.rpartition(" | ")
         why = _FOLLOWUP_CODES.get(code, "it has not reached done, dropped or superseded")
-        out.append(f"- {task}: {title or rest} ({why})")
+        out.append(f"- {plain(task)}: {plain(title or rest)} ({why})")
     return out
 
 
