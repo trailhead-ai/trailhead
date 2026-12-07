@@ -236,6 +236,15 @@ def _offending_spans(text: str) -> list[str]:
 # compound key name carrying more than 64 characters after the keyword is the
 # documented edge this pattern no longer matches; every realistic name
 # (AWS_SECRET_ACCESS_KEY, API_KEY_ID, SECRET_KEY) is far inside it.
+# `/` is in the base64 alphabet, so the high-entropy pattern also matches a long
+# file path such as tools/craft/plugins/craft/scripts/ (the match stops at the
+# first `.`, `-` or `_`). A match with at least two `/` whose parts are each
+# lowercase letters alone is a path and is left as it is: every secret format
+# this list covers has capitals or digits in it, and a random 32-byte
+# base64 token is all lowercase about once in 10^16 draws.
+_HIGH_ENTROPY_BASE64 = re.compile(r"\b[A-Za-z0-9+/]{32,}={0,2}\b")
+_LOWERCASE_PATH_RE = re.compile(r"/?[a-z]+(?:/[a-z]+){2,}/?")
+
 _CREDENTIAL_PATTERNS = [
     re.compile(
         r"(?i)(secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_-]{0,64}['\"]?"
@@ -263,7 +272,7 @@ _CREDENTIAL_PATTERNS = [
         r"(?i)(?<!-)--(?=[A-Za-z0-9_-]{0,255}?(?:secret|token|passwd|password|api[_-]?key))[A-Za-z0-9_-]{0,1024}+\s+\S+"
     ),
     re.compile(r"(?i)\b(password|passwd|passphrase)\s+(is|was)\s+\S+"),
-    re.compile(r"\b[A-Za-z0-9+/]{32,}={0,2}\b"),
+    _HIGH_ENTROPY_BASE64,
     re.compile(r"\b[A-Fa-f0-9]{40,}\b"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 ]
@@ -288,8 +297,12 @@ _ESCAPED_CONTROL_CHAR_RE = re.compile(
 
 def _apply_credential_patterns(text: str) -> str:
     for pattern in _CREDENTIAL_PATTERNS:
-        text = pattern.sub("[redacted]", text)
+        text = pattern.sub(_redacted_unless_a_path if pattern is _HIGH_ENTROPY_BASE64 else "[redacted]", text)
     return text
+
+
+def _redacted_unless_a_path(match: re.Match) -> str:
+    return match.group(0) if _LOWERCASE_PATH_RE.fullmatch(match.group(0)) else "[redacted]"
 
 
 def _scrub_credential_shaped(text: str) -> str:

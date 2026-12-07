@@ -867,13 +867,17 @@ def test_a_fold_reason_is_held_to_the_follow_up_reason_limit(length, outcome, lo
         ({"title": ""}, "invalid-proposal"),
         ({"fold_reason": "it touches a.py"}, "invalid-proposal"),
         ({"claim": "you can do it.\nand more"}, "unsafe-text"),
+        ({"folds": ["F1"], "fold_reason": "it touches tools/craft/plugins/craft/scripts/run_engine.py"}, None),
         (
             {"entry_moves": [{"transition": "keep", "parent": "task/t", "entries": ["F1"], "reason": "r",
                               "operator_answer": "keep it"}]},
             None,
         ),
     ],
-    ids=["well-formed", "blank-title", "fold-reason-without-folds", "claim-with-a-line-break", "with-an-answer"],
+    ids=[
+        "well-formed", "blank-title", "fold-reason-without-folds", "claim-with-a-line-break",
+        "fold-reason-naming-a-deep-path", "with-an-answer",
+    ],
 )
 def test_check_file_judges_the_proposals_shape_alone(over, code, lore, tmp_path):
     seed_spec(lore, "the-spec", spec_body(ledger=[]))

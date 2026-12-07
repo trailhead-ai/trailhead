@@ -128,7 +128,7 @@ _STATE_HEADING_RE = re.compile(r"^ {0,3}#{1,2}(?:[ \t]|\Z)")
 _STATE_FIELD_RE = re.compile(r"^ {0,3}(?:\*\*[^*\n]+:\*\*|-[ \t]+\*\*AC[0-9]+\*\*[ \t]*\u2014)")
 _LINE_BREAKS = "\n\r\x0b\x0c\x85  "
 _TRANSITIONS = ("drop", "restore", "keep")
-_REMEDIES = {
+REMEDIES = {
     "invalid-proposal": "the proposal does not have the shape slice_create.py reads; propose again",
     "unsafe-text": "reword the text in plain words, with no credential-like string and no line break",
     "criteria-not-quoted": "quote exactly the criteria the slice covers or partly covers, each with its own words",
@@ -784,7 +784,7 @@ _DETAILED = frozenset({"invalid-proposal"})
 
 
 def _refused(r: Refusal) -> Outcome:
-    lines = [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
+    lines = [f"reason-code: {r.reason_code}", f"remedy: {REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
     if r.reason_code in _DETAILED:
         lines.append(f"detail: {r}")
     return Outcome("refused", lines)
