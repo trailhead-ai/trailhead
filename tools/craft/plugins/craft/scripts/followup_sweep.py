@@ -12,7 +12,8 @@ Usage:
 `list` finds every ready spec in every configured lore vault (`lore search "kind:spec status:ready"`,
 paged with `--limit`/`--offset` until `offset + showing` reaches `total`; a hit's vault directory is
 matched to a vault name by exact match on the `path` of `lore vault ls --json`) and prints one JSON object
-per line for each spec that has open follow-up entries. Specs with no open entry are not printed, unless one is asked for with `--spec`.
+per line for each spec that has open follow-up entries. Specs with no open entry are not printed, unless one is asked
+for with `--spec`.
 
 A spec to check has the keys `spec` (`spec/<id>`), `vault`, `parent` (`task/<id>`, its most recently
 updated slice parent of any status, found with `kind:task related-spec:<id> has:label.craft.slice-parent`
@@ -49,13 +50,15 @@ that spec only.
 
 `apply` writes one spec's verdicts through found_work's public `apply_moves`, in process, as one `check`
 move pinned to the revision `found_work.py check-files` read. DIR is the spec's directory inside the sweep
-directory and its name is a number n written with ASCII digits only: it holds `read.json` (written by `check-files`) and `rows.json` (the
+directory and its name is a number n written with ASCII digits only: it holds `read.json` (written by `check-files`)
+and `rows.json` (the
 output of `found_work.py verdicts`, saved as it was printed: one JSON row per line). It refuses with exit 1 and
 `reason-code: malformed-input` (nothing read from lore, nothing written) when DIR or a file in it is a
 symlink or is not a regular file, when either file is unreadable, when `read.json` names another spec than
 `--spec`, or when a row or the revision is malformed; `--vault`, `--parent`, `--spec` and `--session-id`
 that are not plain names are refused `unsafe-id`. When the spec has moved since it was read (`stale-base`,
-whether refused before the capture or at write time, or an entry of it refused `entry-already-checked` or `entry-not-open`) it is re-read once, only the rows whose entries are still
+whether refused before the capture or at write time, or an entry of it refused `entry-already-checked` or
+`entry-not-open`) it is re-read once, only the rows whose entries are still
 open with no verdict and whose merge targets are still open are kept, and the write is tried once more against
 the new revision; if that is refused too, or the re-read fails, nothing is written and the spec is left
 unchecked. Exit codes are found_work's: 0 done, 1 refused, 2 the decision lines could not be captured or a
@@ -72,12 +75,14 @@ the exit is 3, the status is `written` and the block says the write was not conf
 Reasons are those found_work cleaned of control and invisible characters and scrubbed; a security entry shows
 only the location-only text. `--dry-run` prints the block from the rows (status `nothing-written`) without
 calling `check`. When the result file cannot be saved after the write, the block is still printed with a line saying
-so before its status line, and the exit is 2 unless found_work's was higher. The result is also written to `DIR/../result-<n>.json`
+so before its status line, and the exit is 2 unless found_work's was higher. The result is also written to
+`DIR/../result-<n>.json`
 with the keys spec, vault, status, reason_code, sent (rows), unchecked (rows that ended unchecked; every sent row when
 the spec ended left-unchecked, since nothing of it landed), run_ids (none for a dry run, which wrote nothing to
 restore) and block.
 
-`summary` matches results to the listing by vault and spec together. It reads every `result-<n>.json` of SWEEPDIR and, when present, `listing.jsonl` (the output of `list`),
+`summary` matches results to the listing by vault and spec together. It reads every `result-<n>.json` of SWEEPDIR
+and, when present, `listing.jsonl` (the output of `list`),
 and prints a `Warning:` line first when more than half the items sent came back unchecked, then each block,
 then every skipped or left-unchecked spec with its reason and next step, every spec of the listing to check that
 has no result file (its check or apply did not finish), then every checker run id. An
@@ -399,7 +404,9 @@ _STATUSES = frozenset({"written", "nothing-written", "left-unchecked"})
 _NEXT_STEPS = {
     "unsafe-id": "rename the record so its id uses only letters, digits, '.', '_' and '-'",
     "spec-unreadable": "run the sweep again; if it persists, read the spec with lore to see what is wrong with it",
-    "slice-parent-unreadable": "run the sweep again; if it persists, check that lore can search and show the spec's slice parent tasks",
+    "slice-parent-unreadable": (
+        "run the sweep again; if it persists, check that lore can search and show the spec's slice parent tasks"
+    ),
     "nothing-to-check": "nothing to do: every open entry already carries a verdict",
     "no-open-entries": "nothing to do: the spec has no open follow-up entry",
     "read-only-vault": "check it from a workspace whose vault you can write",
@@ -487,7 +494,11 @@ def _reread(runner, spec: str, vault: str) -> tuple[str, dict[str, followups.Ent
     try:
         done = runner(["record", "show", spec, "--json", f"--vault={vault}"])
         doc = json.loads(done.stdout) if done.returncode == 0 else None
-        if not isinstance(doc, dict) or not isinstance(doc.get("revision"), str) or not isinstance(doc.get("body"), str):
+        if (
+            not isinstance(doc, dict)
+            or not isinstance(doc.get("revision"), str)
+            or not isinstance(doc.get("body"), str)
+        ):
             return None
         return doc["revision"], {e.id: e for e in followups.parse_followups(doc["body"])}
     except (OSError, ValueError, subprocess.TimeoutExpired, followups.FollowupsError, followups.DuplicateHeadingError):
@@ -510,8 +521,8 @@ def _still_valid(moves, entries: dict[str, followups.Entry]) -> list:
 
 
 def _final_rows(moves, text: str) -> list[dict]:
-    """One dict per row as it ended: an unchecked row the checker script or the check turned from an unsafe merge carries
-    its shape."""
+    """One dict per row as it ended: an unchecked row the checker script or the check turned from an unsafe merge
+    carries its shape."""
     unsafe = dict(_UNSAFE_MERGE_RE.findall(text))
     rows = []
     for m in moves:
@@ -537,7 +548,10 @@ def _block(spec: str, rows: list[dict], status: str, code: str | None, dry_run: 
         )
     else:
         if code == _UNCONFIRMED:
-            lines.append("Written, but reading the spec back did not confirm it (readback-failed): read the spec to see what landed.")
+            lines.append(
+                "Written, but reading the spec back did not confirm it (readback-failed): "
+                "read the spec to see what landed."
+            )
         drops = [r for r in rows if r["kind"] in ("drop", "merge") and not r["held"]]
         awaiting = [r for r in rows if r["kind"] in ("drop", "merge") and r["held"]]
         unchecked = [r for r in rows if r["kind"] == "unchecked"]
@@ -627,7 +641,11 @@ def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[tuple[s
     if not sweep_dir.is_dir():
         raise Fail("malformed-input")
     results = []
-    for path in sorted(sweep_dir.glob("result-*.json"), key=lambda p: int(m.group(1)) if (m := _RESULT_NAME_RE.fullmatch(p.name)) else -1):
+    def result_number(p):
+        m = _RESULT_NAME_RE.fullmatch(p.name)
+        return int(m.group(1)) if m else -1
+
+    for path in sorted(sweep_dir.glob("result-*.json"), key=result_number):
         if not _RESULT_NAME_RE.fullmatch(path.name):
             continue
         try:
@@ -638,7 +656,8 @@ def _read_results(sweep_dir: Path) -> tuple[list[dict], list[dict], list[tuple[s
             isinstance(doc, dict) and isinstance(doc.get("spec"), str) and isinstance(doc.get("vault"), str)
             and doc.get("status") in _STATUSES
             and _is_count(doc.get("sent")) and _is_count(doc.get("unchecked")) and isinstance(doc.get("block"), str)
-            and isinstance(doc.get("run_ids"), list) and all(isinstance(r, str) and _RUN_RE.fullmatch(r) for r in doc["run_ids"])
+            and isinstance(doc.get("run_ids"), list)
+            and all(isinstance(r, str) and _RUN_RE.fullmatch(r) for r in doc["run_ids"])
             and isinstance(doc.get("reason_code"), (str, type(None)))
         )
         if not ok:
@@ -690,7 +709,8 @@ def summary_command(args) -> str:
     for vault, spec in to_check:
         if (vault, spec) not in written:
             not_done.append(
-                f"{sanitize_text(spec, 100)} in {sanitize_text(vault, 100)}: no result was written for it ({_NO_RESULT_STEP})"
+                f"{sanitize_text(spec, 100)} in {sanitize_text(vault, 100)}: "
+                f"no result was written for it ({_NO_RESULT_STEP})"
             )
     if not_done:
         lines += ["Not checked:", *not_done, ""]

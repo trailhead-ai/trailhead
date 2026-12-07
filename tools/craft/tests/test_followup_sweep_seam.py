@@ -27,7 +27,10 @@ def test_the_listing_prints_the_spec_to_check_with_its_parent_and_repository(tmp
     lore = LoreRunner(tmp_path / "lore")
     env = seam_env(lore, tmp_path)
     for argv, body in (
-        (["record", "create", "--kind", "spec", "--title", "seam-spec", "--status", "ready", "--vault", "default"], BODY),
+        (
+            ["record", "create", "--kind", "spec", "--title", "seam-spec", "--status", "ready", "--vault", "default"],
+            BODY,
+        ),
         (["record", "create", "--kind", "task", "--title", "seam-parent", "--status", "done", "--vault", "default",
           "--label", "craft/slice-parent=", "--related", "spec=seam-spec"], "# Parent\n"),
     ):

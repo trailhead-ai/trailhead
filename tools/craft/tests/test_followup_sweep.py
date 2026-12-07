@@ -294,7 +294,12 @@ def _search_reply(lore, **changes):
 @pytest.mark.parametrize(
     "changes",
     [{"total": 9}, {"showing": 5}, {"hits": []}, {"truncated": True}],
-    ids=["total-above-what-pages-return", "showing-disagrees-with-hits", "empty-page-before-total", "truncated-last-page"],
+    ids=[
+        "total-above-what-pages-return",
+        "showing-disagrees-with-hits",
+        "empty-page-before-total",
+        "truncated-last-page",
+    ],
 )
 def test_a_search_page_whose_counts_disagree_exits_with_a_reason_code_and_lists_nothing(
     lore, tmp_path, capsys, changes
@@ -347,7 +352,8 @@ def test_a_spec_whose_slice_parent_hit_is_not_a_task_in_its_vault_is_skipped_and
     add_spec(lore, "alpha", "fine", spec_body(entry_md(1)))
     add_parent(lore, "alpha", "bad", "broken")
     add_parent(lore, "alpha", "p", "fine")
-    reply = json.loads(setup(lore, ["search", "--json", "kind:task related-spec:broken has:label.craft.slice-parent"]).stdout)
+    query = "kind:task related-spec:broken has:label.craft.slice-parent"
+    reply = json.loads(setup(lore, ["search", "--json", query]).stdout)
     reply["hits"][0]["id"] = reply["hits"][0]["id"].replace("/task/", "/note/")
     lore.inject(lambda a, stdin: a[:1] == ["search"] and any("related-spec:broken" in x for x in a), returncode=0,
                 stdout=json.dumps(reply))
@@ -609,7 +615,9 @@ def test_a_spec_with_a_keep_a_drop_and_a_merge_is_written_in_one_update_with_all
     assert out.splitlines()[-1] == "status: written"
 
 
-def test_a_spec_changed_after_it_was_read_is_written_on_the_retry_with_only_the_rows_still_valid(lore, tmp_path, capsys):
+def test_a_spec_changed_after_it_was_read_is_written_on_the_retry_with_only_the_rows_still_valid(
+    lore, tmp_path, capsys
+):
     s = Sweep(lore, tmp_path, five())
     s.rows(row("F1", "drop", "obsolete"), row("F2", "drop", "stale"))
     body = spec_state(lore)["body"]
@@ -635,7 +643,8 @@ def test_a_retry_with_no_row_still_valid_writes_nothing_and_reports_none_of_the_
     s = Sweep(lore, tmp_path, five())
     s.rows(row("F1", "drop", "obsolete"), row("F2", "drop", "stale"))
     body = spec_state(lore)["body"]
-    edit_spec(lore, body.replace(entry_md(1), entry_md(1, verdict="keep")).replace(entry_md(2), entry_md(2, verdict="keep")))
+    kept = body.replace(entry_md(1), entry_md(1, verdict="keep")).replace(entry_md(2), entry_md(2, verdict="keep"))
+    edit_spec(lore, kept)
     lore.calls.clear()
 
     code, out, err = s.apply(capsys)
@@ -940,7 +949,11 @@ def test_an_input_that_is_a_symlink_or_names_another_spec_is_refused_and_nothing
     assert not list((tmp_path / "sweep").glob("result-*.json"))
 
 
-@pytest.mark.parametrize("name", [chr(0xB2), chr(0x663), "7x"], ids=["superscript-two", "arabic-indic-three", "digit-then-letter"])
+@pytest.mark.parametrize(
+    "name",
+    [chr(0xB2), chr(0x663), "7x"],
+    ids=["superscript-two", "arabic-indic-three", "digit-then-letter"],
+)
 def test_a_directory_not_named_by_ascii_digits_alone_is_refused_and_nothing_is_written(lore, tmp_path, capsys, name):
     s = Sweep(lore, tmp_path, five())
     s.rows(row("F1", "drop", "obsolete"))
@@ -993,7 +1006,8 @@ def write_result(
     sweep_dir, n, *, sent, unchecked, run_ids=(RUN,), status="written", reason_code=None, block="spec/s", vault="alpha"
 ):
     (sweep_dir / f"result-{n}.json").write_text(json.dumps({
-        "spec": f"spec/s{n}", "vault": vault, "status": status, "reason_code": reason_code, "sent": sent, "unchecked": unchecked,
+        "spec": f"spec/s{n}", "vault": vault, "status": status, "reason_code": reason_code,
+        "sent": sent, "unchecked": unchecked,
         "run_ids": list(run_ids), "block": block,
     }))
 
@@ -1039,12 +1053,12 @@ def test_the_summary_lists_each_skip_and_left_unchecked_spec_with_its_next_step_
 
     assert code == 0, err
     text = out.splitlines()
-    assert any(l.startswith("spec/lost-parent") and "slice parent" in l and "read the spec" not in l for l in text)
-    assert any(l.startswith("spec/elsewhere") and "run the sweep from the workspace that holds its repository" in l
-               for l in text)
-    assert any(l.startswith("spec/both") and "/ws/a" in l and "/ws/b" in l for l in text)
-    assert any(l.startswith("spec/bare") and "slice" in l for l in text)
-    assert any(l.startswith("spec/s2") and "stale-base" in l and "run the sweep again" in l for l in text)
+    assert any(ln.startswith("spec/lost-parent") and "slice parent" in ln and "read the spec" not in ln for ln in text)
+    assert any(ln.startswith("spec/elsewhere") and "run the sweep from the workspace that holds its repository" in ln
+               for ln in text)
+    assert any(ln.startswith("spec/both") and "/ws/a" in ln and "/ws/b" in ln for ln in text)
+    assert any(ln.startswith("spec/bare") and "slice" in ln for ln in text)
+    assert any(ln.startswith("spec/s2") and "stale-base" in ln and "run the sweep again" in ln for ln in text)
     assert "chk-00000001" in out and "chk-00000002" in out
     assert out.count("chk-00000001") == 1
 
@@ -1063,8 +1077,8 @@ def test_the_summary_names_a_spec_to_check_that_never_wrote_a_result_with_what_t
     assert code == 0, err
     lines = out.splitlines()
     assert "Not checked:" in lines
-    assert any(l.startswith("spec/lost") and "no result" in l and "run the sweep again" in l for l in lines)
-    assert not any(l.startswith("spec/s1") and "no result" in l for l in lines)
+    assert any(ln.startswith("spec/lost") and "no result" in ln and "run the sweep again" in ln for ln in lines)
+    assert not any(ln.startswith("spec/s1") and "no result" in ln for ln in lines)
 
 
 def test_the_summary_names_a_spec_with_no_result_when_a_same_named_spec_in_another_vault_has_one(tmp_path, capsys):
@@ -1079,7 +1093,7 @@ def test_the_summary_names_a_spec_with_no_result_when_a_same_named_spec_in_anoth
     code, out, err = run_summary(sweep_dir, capsys)
 
     assert code == 0, err
-    missing = [l for l in out.splitlines() if "no result" in l]
+    missing = [ln for ln in out.splitlines() if "no result" in ln]
     assert len(missing) == 1 and missing[0].startswith("spec/s1 in beta")
 
 

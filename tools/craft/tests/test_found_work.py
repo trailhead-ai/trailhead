@@ -5920,7 +5920,11 @@ AWAITING = entry_md(4, extra="  - verdict: drop: checker chk-0a1b2c3d: a duplica
     ),
     ([crow(1, "merge", merge_into="F3", reason="r")], {"F1": "not open"}, "a folded entry"),
     ([crow(1, "merge", merge_into="F9", reason="r")], {"F1": "not open"}, "an entry the spec does not have"),
-    ([crow(1, "merge", merge_into="F4", reason="r")], {"F1": "awaiting the operator"}, "an entry awaiting the operator"),
+    (
+        [crow(1, "merge", merge_into="F4", reason="r")],
+        {"F1": "awaiting the operator"},
+        "an entry awaiting the operator",
+    ),
 ])
 def test_a_merge_that_could_leave_no_copy_of_the_work_is_left_unchecked_and_the_other_rows_still_land(
     capsys, tmp_path, rows, offenders, why
