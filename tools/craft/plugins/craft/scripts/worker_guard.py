@@ -26,9 +26,12 @@ For a run worker the guard denies:
                           folder of the open run's current worker, or when that folder is or sits under a
                           symlink;
     no-open-run           any call when no run is open for the working directory's repository;
-    ambiguous-run         a call by a role that is the current worker of more than one open run of the
-                          working directory's repository, so the guard cannot tell which run it belongs to;
-                          the denial is recorded in each of those runs' denials files;
+    ambiguous-run         a write by a role that is the current worker of more than one open run of the
+                          working directory's repository when its target is inside none of those runs' open
+                          attempt folders, so the guard cannot tell which run it belongs to; the denial is
+                          recorded in each of those runs' denials files. A write inside one of them is judged
+                          against that run, and a read is judged by the read rules alone, which hold for
+                          every run alike;
     no-current-worker     a write when the run's current step is not one this role is the worker of, or its
                           worker branch has no open attempt (with several runs open, the run a worker belongs
                           to is the one whose current step it is the open worker of; none such is this rule);
@@ -89,10 +92,11 @@ DENIALS_TAIL_BYTES = 1 << 16
 
 
 class _Deny(Exception):
-    def __init__(self, rule: str, roots: list | None = None):
+    def __init__(self, rule: str, roots: list | None = None, candidates: list | None = None):
         super().__init__(rule)
         self.rule = rule
         self.roots = roots or []
+        self.candidates = candidates or []
 
 
 def _fold(path: str) -> str:
@@ -255,7 +259,8 @@ def _is_current_worker(state, role: str, steps: list[dict]) -> bool:
 
 def _open_run(role: str, cwd: str, env, lore: _Lore, now, steps: list[dict]):
     """(run root, state) of the run `role` is working for: the one open run, else the open run whose current
-    step has this role's worker branch open. More than one such run is ambiguous-run."""
+    step has this role's worker branch open. More than one such run is ambiguous-run, carrying each one's
+    (run root, state, gaps) as candidates for a write to be placed by its target."""
     ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
     try:
         pl = run_dir._place(ctx.git, cwd, env)
@@ -270,7 +275,7 @@ def _open_run(role: str, cwd: str, env, lore: _Lore, now, steps: list[dict]):
         if not reads:
             raise _Deny("no-current-worker")
         if len(reads) > 1:
-            raise _Deny("ambiguous-run", [r[1] for r in reads])
+            raise _Deny("ambiguous-run", [r[1] for r in reads], [r[1:] for r in reads])
     _, root, state, gaps = reads[0]
     if gaps:
         raise _Deny("unresolvable")
@@ -339,6 +344,7 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
     cwd = payload.get("cwd") if isinstance(payload, dict) else None
     root = state = run_rule = None
     record_roots: list = []
+    candidates: list = []
     try:
         if not (isinstance(cwd, str) and os.path.isabs(cwd) and "\x00" not in cwd):
             raise _Deny("unresolvable")
@@ -346,10 +352,10 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
             root, state = _open_run(role, cwd, env, lore, now, steps)
             record_roots = [root]
         except _Deny as e:
-            run_rule, record_roots = e.rule, e.roots
+            run_rule, record_roots, candidates = e.rule, e.roots, e.candidates
         except Exception:
             run_rule = "unresolvable"
-        rule = _judge(role, tool_name, tool_input, cwd, env, lore, steps, root, state, run_rule)
+        rule = _judge(role, tool_name, tool_input, cwd, env, lore, steps, root, state, run_rule, candidates)
     except _Deny as e:
         rule = e.rule
     except Exception:
@@ -401,7 +407,7 @@ def _reads_plugin(role: str, targets: list[str], steps: list[dict], env) -> bool
     return False
 
 
-def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule) -> str | None:
+def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule, candidates=()) -> str | None:
     if tool in READ_TOOLS:
         targets = _targets(tool, tool_input, cwd, env)
         vaults = _vault_roots(env, lore)
@@ -409,10 +415,15 @@ def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule)
             return "vault-read"
         if _reads_plugin(role, targets, steps, env):
             return "plugin-read"
-        return run_rule
+        return None if run_rule == "ambiguous-run" else run_rule
     if not isinstance(tool_input, dict):
         raise _Deny("unresolvable")
     _text(tool_input.get(WRITE_TOOLS[tool]))
+    if run_rule == "ambiguous-run":
+        placed = [c for c in candidates if _write_rule(role, tool, tool_input, cwd, env, c[0], c[1], steps) is None]
+        if len(placed) != 1:
+            return run_rule
+        return "unresolvable" if placed[0][2] else None
     if run_rule:
         return run_rule
     return _write_rule(role, tool, tool_input, cwd, env, root, state, steps)
