@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from _lore_runner import LoreRunner, seam_env
+from test_found_work import restored_followups
 from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
@@ -219,6 +220,16 @@ def test_needs_check_writes_the_items_of_entries_lacking_a_verdict(lore, capsys,
     items = json.loads((out_dir / "items.json").read_text())
     assert [i["id"] for i in items] == ["F1"]
     assert fields["items-file"] == [str(out_dir / "items.json")]
+
+
+@pytest.mark.parametrize("row_name", ["checker drop", "checker merge"])
+def test_a_restored_entry_is_not_an_item_so_no_check_is_needed(lore, capsys, tmp_path, row_name):
+    followups = restored_followups(tmp_path / "restore", capsys, row_name)
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=followups))
+    seed_done_slice(lore, "the-spec")
+    _, fields, _, out_dir = run(lore, capsys, tmp_path)
+    assert "items-file" not in fields
+    assert not (out_dir / "items.json").exists()
 
 
 def test_a_spec_name_failing_the_safe_shape_is_refused_before_any_lore_call(lore, capsys, tmp_path):

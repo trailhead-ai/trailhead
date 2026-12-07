@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from _lore_runner import LoreRunner
+from test_found_work import restored_followups
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
 if str(_SCRIPTS) not in sys.path:
@@ -149,6 +150,30 @@ def test_a_path_that_exists_only_for_an_entry_that_already_has_a_verdict_does_no
     _, lines, _ = run_list(lore, root, capsys)
 
     assert lines[0]["repository"] == str(root / "two")
+
+
+def test_a_restored_entry_is_not_something_to_check_so_its_path_does_not_pick_a_repository(
+    lore, tmp_path, capsys
+):
+    followups = restored_followups(tmp_path / "restore", capsys)
+    root = workspace(tmp_path, {"one": ["src/b.py", "src/c.py"], "two": ["unchecked.py"]})
+    add_spec(lore, "alpha", "s", spec_body(followups, entry_md(9, where=("unchecked.py",))))
+    add_parent(lore, "alpha", "p", "s")
+
+    _, lines, _ = run_list(lore, root, capsys)
+
+    assert lines[0]["repository"] == str(root / "two")
+
+
+def test_a_spec_whose_only_open_entry_is_a_restored_one_has_nothing_to_check(lore, tmp_path, capsys):
+    followups = restored_followups(tmp_path / "restore", capsys)
+    root = workspace(tmp_path, {"one": ["src/b.py", "src/c.py"]})
+    add_spec(lore, "alpha", "s", spec_body(followups))
+    add_parent(lore, "alpha", "p", "s")
+
+    _, lines, _ = run_list(lore, root, capsys)
+
+    assert lines == [{"spec": "spec/s", "vault": "alpha", "skip": "nothing-to-check"}]
 
 
 def test_a_spec_whose_paths_exist_in_two_repositories_is_skipped_naming_both(lore, tmp_path, capsys):

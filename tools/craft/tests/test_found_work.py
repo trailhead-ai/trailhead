@@ -4332,16 +4332,83 @@ def test_check_files_items_are_accepted_unchanged_by_verdicts(capsys, tmp_path):
         ("F1", "keep", False, False), ("F2", "keep", True, True)]
 
 
-def test_a_restored_entry_is_never_an_item_so_the_checker_cannot_drop_it_again(capsys, tmp_path):
-    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Dropped by checker", status="dropped: nowhere: checker")))
+_RESTORE_EXTRA = "  - severity: medium\n  - category: injection\n"
+_CHECKED_ENTRIES = (
+    entry_md(1, title="Original title", what="it is slow", where=("src/b.py", "src/c.py"), extra=_RESTORE_EXTRA),
+    entry_md(2, title="Merge target", extra="  - verdict: keep\n"),
+)
+_RESTORE_ROWS = {
+    "hand-written drop": (
+        spec_body(entry_md(1, title="Dropped by checker", status="dropped: nowhere: checker")), None, "F2"),
+    "checker drop": (spec_body(*_CHECKED_ENTRIES), crow(1, "drop", reason="the guard exists"), "F3"),
+    "checker merge": (
+        spec_body(*_CHECKED_ENTRIES), crow(1, "merge", reason="same work", merge_into="F2"), "F3"),
+}
+
+
+def checked_then_restored(tmp_path, capsys, row_name):
+    body, row, new_id = _RESTORE_ROWS[row_name]
+    lore = spec_lore(tmp_path, body)
+    if row is not None:
+        code, _, err = run_entry(cdoc(row), lore, capsys)
+        assert code == 0, err
+    before = spec_now(lore)
     code, _, err = run_entry(transition("restore", ("F1",), reason="needed after all"), lore, capsys)
     assert code == 0, err
+    return lore, before, new_id
+
+
+@pytest.mark.parametrize("row_name", list(_RESTORE_ROWS))
+def test_a_restored_entry_is_never_an_item_so_the_checker_cannot_drop_it_again(capsys, tmp_path, row_name):
+    lore, before, new_id = checked_then_restored(tmp_path, capsys, row_name)
     assert "  - verdict: restored by operator" in spec_now(lore)
+    restored = entries_of(lore)[new_id]
+    assert (restored.status_kind, restored.found, restored.verdicts) == (
+        "open", "restored from F1", (("restored by operator", None),))
+    if row_name != "hand-written drop":
+        assert (restored.title, restored.what, restored.where, restored.severity, restored.category) == (
+            "Original title", "it is slow", ("src/b.py", "src/c.py"), "medium", "injection")
+        original = entries_of(lore)["F1"]
+        assert original.status_kind == "dropped" and original.verdicts[0][0] in ("drop", "merge")
+        assert restored.verdicts != original.verdicts
+    if row_name == "checker merge":
+        assert entries_of(lore)["F2"].status_kind == "open"
+        assert entries_of(lore)["F2"].verdicts == (("keep", None),)
+        assert entry_block(before, "F2") == entry_block(spec_now(lore), "F2")
     code, out, err, d = run_check_files(lore, capsys, tmp_path)
     assert code == 0, err
     assert out.splitlines() == ["nothing to check"]
     assert read_json(d, "items.json") == []
-    assert "F2" in [e["id"] for e in read_json(d, "open-entries.json")]
+    assert new_id in [e["id"] for e in read_json(d, "open-entries.json")]
+
+
+def restored_followups(tmp_path, capsys, row_name="checker drop"):
+    """The Follow-ups section of a spec whose F1 the checker dropped or merged and the operator then restored, as
+    the real `check` and `restore` transitions left it."""
+    lore, _, _ = checked_then_restored(tmp_path, capsys, row_name)
+    text = spec_now(lore)
+    assert text.startswith(SPEC_BODY_HEAD)
+    return text[len(SPEC_BODY_HEAD):]
+
+
+def entry_block(text, entry_id):
+    block, taking = [], False
+    for line in text.split("\n"):
+        if line.startswith("- **"):
+            taking = line.startswith(f"- **{entry_id}.**")
+        if taking:
+            block.append(line)
+    return [l for l in block if l]
+
+
+@pytest.mark.parametrize("row_name", ["checker drop", "checker merge"])
+def test_a_check_naming_a_restored_entry_is_refused_as_already_checked_and_writes_nothing(capsys, tmp_path, row_name):
+    lore, _, new_id = checked_then_restored(tmp_path, capsys, row_name)
+    spec_before, writes_before = spec_now(lore), len(update_calls(lore))
+    n = int(new_id[1:])
+    code, out, err = run_entry(cdoc(crow(n, "drop", reason="nowhere: x")), lore, capsys)
+    assert code == 1 and reason_of(err) == "entry-already-checked"
+    assert spec_now(lore) == spec_before and len(update_calls(lore)) == writes_before
 
 
 def test_check_files_on_an_unreadable_spec_exits_2_and_writes_no_file(capsys, tmp_path):
