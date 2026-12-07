@@ -239,11 +239,14 @@ def _offending_spans(text: str) -> list[str]:
 # `/` is in the base64 alphabet, so the high-entropy pattern also matches a long
 # file path such as tools/craft/plugins/craft/scripts/ (the match stops at the
 # first `.`, `-` or `_`). A match with at least two `/` whose parts are each
-# lowercase letters alone is a path and is left as it is: every secret format
-# this list covers has capitals or digits in it, and a random 32-byte
-# base64 token is all lowercase about once in 10^16 draws.
+# lowercase letters alone, except that the last part may be letters of either
+# case (a file name such as SKILL.md or DashboardViewer.tsx), is a path and is
+# left as it is. Every secret format this list covers has digits, or capitals
+# spread through it; a random 32-byte base64 token puts its first two slashes
+# after runs of lowercase letters alone, and has no digit, `+` or `/` after
+# them, far too rarely to matter.
 _HIGH_ENTROPY_BASE64 = re.compile(r"\b[A-Za-z0-9+/]{32,}={0,2}\b")
-_LOWERCASE_PATH_RE = re.compile(r"/?[a-z]+(?:/[a-z]+){2,}/?")
+_LOWERCASE_PATH_RE = re.compile(r"/?[a-z]+(?:/[a-z]+)+/[A-Za-z]+/?")
 
 _CREDENTIAL_PATTERNS = [
     re.compile(

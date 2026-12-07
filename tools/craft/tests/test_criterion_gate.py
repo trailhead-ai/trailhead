@@ -635,6 +635,8 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ("found abcdefgh/Qr5tUvWxYz/ijklmnopqr/stuvw in a file", "Qr5tUvWxYz"),
         ("found abcdefghijklmnopqr/stuvwxyzabcdefghij here", "abcdefghijklmnopqr"),
         ("found abcdefghijklmnopqrstuvwxyzabcdefgh here", "abcdefghijklmnopqrstuvwxyzabcdefgh"),
+        ("found abcdefgh/QRSTUVWXYZ/ijklmnopqr/stuvw here", "QRSTUVWXYZ"),
+        ("found abcdefghij/klmnopqrst/uvwxYz5AbCdEf here", "uvwxYz5AbCdEf"),
     ],
     ids=[
         "url-userinfo",
@@ -662,6 +664,8 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         "slashed-run-with-a-mixed-case-part",
         "lowercase-run-with-one-slash",
         "lowercase-run-with-no-slash",
+        "slashed-run-with-a-capitals-part-before-the-last",
+        "slashed-run-whose-last-part-carries-a-digit",
     ],
 )
 def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
@@ -848,6 +852,8 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "the token -> v2 alias",
         "the slice changes tools/craft/plugins/craft/scripts/run_engine.py where F9 sits",
         "it touches apps/web/src/components/dashboard/viewer and its tests",
+        "the slice changes tools/docket/plugins/docket/skills/docket/SKILL.md where F10 sits",
+        "it touches apps/web/src/components/dashboard/DashboardViewer.tsx and its tests",
     ],
     ids=[
         "empty-export",
@@ -871,6 +877,8 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "arrow-value-too-short-to-be-a-credential",
         "repository-path",
         "lowercase-path-without-extension",
+        "path-ending-in-a-capitalised-file-name",
+        "path-ending-in-a-mixed-case-file-name",
     ],
 )
 def test_scrub_function_leaves_ordinary_prose_unchanged(text):

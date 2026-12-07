@@ -130,7 +130,8 @@ _LINE_BREAKS = "\n\r\x0b\x0c\x85  "
 _TRANSITIONS = ("drop", "restore", "keep")
 REMEDIES = {
     "invalid-proposal": "the proposal does not have the shape slice_create.py reads; propose again",
-    "unsafe-text": "reword the text in plain words, with no credential-like string and no line break",
+    "unsafe-text": "reword the text in plain words, with no credential-like string and no line break; a long "
+    "path reads as credential-like when a directory in it has capitals or digits, so name a shorter part of it",
     "criteria-not-quoted": "quote exactly the criteria the slice covers or partly covers, each with its own words",
     "criterion-not-found": "name only criteria the spec holds; propose again from the spec as it is now",
     "criterion-quoted-differently": "quote each criterion in the spec's own words; propose again",

@@ -53,9 +53,9 @@ capturing it:
   …"; narrowed to these three words so ordinary talk of tokens and secrets is left alone
 - **High-entropy literals** — `\b[A-Za-z0-9+/]{32,}={0,2}\b` (base64/hex-shaped secrets),
   `\b[A-Fa-f0-9]{40,}\b`. `/` is in the base64 alphabet, so the first also matches a long file path;
-  a match with at least two `/` whose parts are each lowercase letters alone
-  (tools/craft/plugins/craft/scripts) is a path and is left alone, since every secret format above
-  has capitals or digits in it
+  a match with at least two `/` whose parts are each lowercase letters alone, the last part
+  excepted, which may be letters of either case (tools/craft/plugins/craft/skills/slice/SKILL), is a
+  path and is left alone, since every secret format above has digits, or capitals spread through it
 - **PEM private-key blocks** — `-----BEGIN [A-Z ]*PRIVATE KEY-----` (the high-entropy pattern
   catches the body but not this header, so pin it separately)
 
