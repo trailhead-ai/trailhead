@@ -274,12 +274,6 @@
         "scripts/found_work.py"
       ]
     },
-    "slice-checks-unchecked-entries-before-choosing": {
-      "measures": [
-        "skills/slice/SKILL.md",
-        "scripts/found_work.py"
-      ]
-    },
     "slice-asks-about-an-entry-awaiting-the-operator": {
       "measures": [
         "skills/slice/SKILL.md",
