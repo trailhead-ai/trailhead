@@ -233,6 +233,17 @@ class TestPlacement:
         assert r.code == 0, r.err
         assert attempt_of(r).is_relative_to(Path(os.path.realpath(ws[0])) / "craft-runs" / run)
 
+    @pytest.mark.parametrize("evidence,verdict_is", [([], "valid"), (["clean"], "failed")])
+    def test_a_report_checked_from_the_workspace_root_needs_a_checkout_only_for_the_evidence_it_lists(
+        self, call, ws, evidence, verdict_is
+    ):
+        root, _member = ws
+        run = open_run(call, root)
+        assert begin(call, root, run).code == 0
+        assert put_report(call, root, run, good_report(evidence=evidence)).code == 0
+
+        assert verdict(call, root, run, "a").fields()["verdict"] == verdict_is
+
     def test_a_workspace_root_inside_another_git_checkout_still_lands_in_the_workspace(self, call, tmp_path):
         outer = make_repo(tmp_path / "outer")
         root = outer / "ws"
@@ -694,9 +705,7 @@ class TestLogFirst:
         assert (r.code, r.reason) == (2, "log-gap")
         assert f"{month.relative_to(vault).as_posix()}:2" in r.err
 
-    def test_an_acknowledged_damaged_line_stops_refusing_while_a_later_damaged_line_still_does(
-        self, call, repo, vault
-    ):
+    def test_an_acknowledged_damaged_line_stops_refusing_while_a_later_damaged_line_still_does(self, call, repo, vault):
         run = open_run(call, repo)
         month = next((vault / "events" / "hosta").glob("*.jsonl"))
         rel = month.relative_to(vault).as_posix()

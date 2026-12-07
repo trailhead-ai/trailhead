@@ -1146,6 +1146,7 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
     """Refuse unless every claim the report lists rests on evidence.py's files for this checkout.
 
     The report must also list the claims step.json requires for its outcome (only success outcomes have any).
+    A report that lists no claim needs no checkout, so it is judged the same from a camp workspace root.
     """
     outcome = report["outcome"]
     listed = report["evidence"]
@@ -1153,6 +1154,8 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
     absent = [c for c in required if c not in listed]
     if absent:
         raise Refusal(f"the report leaves out required claims: {' '.join(absent)}", "evidence-missing")
+    if not listed:
+        return
     top = _repo_top(ctx.git, a.repo)
     r = ctx.git(["rev-parse", "HEAD"], top)
     head = r.stdout.strip() if r.returncode == 0 else ""
