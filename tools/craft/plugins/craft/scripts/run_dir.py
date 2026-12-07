@@ -22,7 +22,10 @@ stamp the operator session's usage), and `read_run` is the read the run engine d
 
 Placement. Inside a camp workspace (the parent of the checkout's git top level
 holds a manifest.json whose members[].worktree_path real-paths to that top
-level) the directory is <workspace>/craft-runs/<runid>/, outside every member
+level), or from the workspace root itself (--repo holds a manifest.json listing
+a member worktree directly inside it, which is where a camp-workspace session
+starts; it is not a git checkout), the directory is
+<workspace>/craft-runs/<runid>/, outside every member
 worktree, so it goes with the workspace. Anywhere else it is
 <cache>/craft/runs/<runid>/ where <cache> is $XDG_CACHE_HOME (absolute) else
 ~/.cache. Directories are 0700 and files 0600; a symlink on any path is
@@ -179,7 +182,7 @@ FULL_MAX_BYTES = 16 << 20
 NEXT_STEP = {
     "usage": "run with --help to see the arguments",
     "unsafe-value": "use a name matching the pattern the reason shows",
-    "not-a-repo": "pass --repo naming a git checkout",
+    "not-a-repo": "pass --repo naming a git checkout or a camp workspace root",
     "unsafe-dir": "remove or fix the directory the reason names, then retry",
     "symlink": "remove the symlink the reason names, then retry",
     "not-a-gap": "pass --file and --line exactly as the log-gap refusal named them",
@@ -292,8 +295,8 @@ def _repo_top(git, repo: str) -> Path:
     return Path(os.path.realpath(r.stdout.strip()))
 
 
-def find_workspace(top: Path) -> tuple[Path, dict] | None:
-    ws = top.parent
+def _member_paths(ws: Path) -> tuple[dict, list[str]] | None:
+    """The manifest in ws and the real paths of the member worktrees it lists, or None when it has none."""
     try:
         data = json.loads((ws / "manifest.json").read_text())
     except (OSError, ValueError, RecursionError):
@@ -301,10 +304,24 @@ def find_workspace(top: Path) -> tuple[Path, dict] | None:
     members = data.get("members") if isinstance(data, dict) else None
     if not isinstance(members, list):
         return None
-    for m in members:
-        wp = m.get("worktree_path") if isinstance(m, dict) else None
-        if isinstance(wp, str) and wp and os.path.realpath(wp) == str(top):
-            return ws, data
+    paths = [m.get("worktree_path") if isinstance(m, dict) else None for m in members]
+    return data, [os.path.realpath(wp) for wp in paths if isinstance(wp, str) and wp]
+
+
+def find_workspace(top: Path) -> tuple[Path, dict] | None:
+    """The workspace holding the checkout whose git top level is top: its parent, listing top as a member."""
+    found = _member_paths(top.parent)
+    if found is not None and str(top) in found[1]:
+        return top.parent, found[0]
+    return None
+
+
+def workspace_root(repo: str) -> tuple[Path, dict] | None:
+    """The workspace repo is the root of: it holds a manifest listing a member worktree directly inside it."""
+    root = Path(os.path.realpath(repo))
+    found = _member_paths(root)
+    if found is not None and any(Path(p).parent == root for p in found[1]):
+        return root, found[0]
     return None
 
 
@@ -327,9 +344,13 @@ class Placement:
 
 
 def _place(git, repo: str, env) -> Placement:
-    top = _repo_top(git, repo)
+    found = workspace_root(repo)
+    if found is not None:
+        top = found[0]
+    else:
+        top = _repo_top(git, repo)
+        found = find_workspace(top)
     repokey = hashlib.sha256(str(top).encode()).hexdigest()[:16]
-    found = find_workspace(top)
     if found is not None:
         ws, manifest = found
         group, slug = manifest.get("group"), manifest.get("slug")

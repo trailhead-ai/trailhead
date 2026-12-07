@@ -218,6 +218,40 @@ class TestPlacement:
         r = call("open", "--spec", SPEC, repo=repo, env=e)
         assert run_root(r).is_relative_to(tmp_path / "home" / ".cache" / "craft" / "runs")
 
+    def test_a_run_opened_from_the_workspace_root_lands_in_the_workspace(self, call, ws):
+        root, _member = ws
+        r = call("open", "--spec", SPEC, repo=root)
+        assert r.code == 0, r.err
+        assert run_root(r) == Path(os.path.realpath(root)) / "craft-runs" / r.fields()["run"]
+        assert r.fields()["placement"] == "workspace"
+
+    @pytest.mark.parametrize("opened_at,used_at", [("root", "member"), ("member", "root")])
+    def test_the_workspace_root_and_a_member_reach_the_same_run(self, call, ws, opened_at, used_at):
+        where = dict(zip(("root", "member"), ws))
+        run = open_run(call, where[opened_at])
+        r = begin(call, where[used_at], run)
+        assert r.code == 0, r.err
+        assert attempt_of(r).is_relative_to(Path(os.path.realpath(ws[0])) / "craft-runs" / run)
+
+    def test_a_workspace_root_inside_another_git_checkout_still_lands_in_the_workspace(self, call, tmp_path):
+        outer = make_repo(tmp_path / "outer")
+        root = outer / "ws"
+        member = make_repo(root / "m")
+        (root / "manifest.json").write_text(
+            json.dumps({"group": "grp", "slug": "engine", "members": [{"worktree_path": str(member)}]})
+        )
+        r = call("open", "--spec", SPEC, repo=root)
+        assert r.code == 0, r.err
+        assert run_root(r) == Path(os.path.realpath(root)) / "craft-runs" / r.fields()["run"]
+
+    def test_a_directory_whose_manifest_names_no_member_under_it_is_not_a_repo(self, call, ws, tmp_path):
+        root, _member = ws
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "manifest.json").write_text((root / "manifest.json").read_text())
+        r = call("open", "--spec", SPEC, repo=elsewhere)
+        assert (r.code, r.reason) == (2, "not-a-repo")
+
     def test_a_manifest_nested_too_deeply_to_parse_is_not_a_workspace(self, call, ws):
         root, member = ws
         (root / "manifest.json").write_text("[" * 100000 + "]" * 100000)

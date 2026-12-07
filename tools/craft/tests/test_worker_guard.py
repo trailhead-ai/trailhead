@@ -467,6 +467,17 @@ class TestWrites:
             "write-outside-attempt",
         )
 
+    def test_a_proposer_started_at_a_camp_workspace_root_may_write_into_its_attempt_folder(self, world):
+        # A camp-workspace session is rooted at the workspace, which is not a git checkout; its workers start there.
+        root = world.tmp / "ws"
+        world.repo = make_repo(root / "member")
+        manifest = {"group": "grp", "slug": "engine", "members": [{"worktree_path": str(world.repo)}]}
+        (root / "manifest.json").write_text(json.dumps(manifest))
+        world.open_run()
+        attempt = world.begin_propose()
+
+        allowed(world.call(world.payload("Write", {"file_path": str(attempt / "proposal.json")}, cwd=root)))
+
     def test_a_proposer_write_with_no_open_run_is_denied(self, world):
         denied(world.call(world.payload("Write", {"file_path": str(world.tmp / "x.json")})), "Write", "no-open-run")
 
