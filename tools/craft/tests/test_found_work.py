@@ -4411,6 +4411,58 @@ def test_a_check_naming_a_restored_entry_is_refused_as_already_checked_and_write
     assert spec_now(lore) == spec_before and len(update_calls(lore)) == writes_before
 
 
+@pytest.mark.parametrize("bad", [["a.py:12"], ["a//b"], ["./x"]], ids=["line-suffix", "empty-segment", "dot-segment"])
+def test_a_restore_whose_where_the_entry_grammar_rejects_is_refused_before_anything_is_logged(capsys, tmp_path, bad):
+    lore = restore_lore(tmp_path)
+    code, out, err = run_entry(transition("restore", ("F2",), reason="narrower", where=bad), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "path-outside-repository"
+    assert bodies(lore, "found-work") == [] and bodies(lore, "found-work-result") == []
+    assert update_calls(lore) == [] and entries(lore) == []
+
+
+def test_a_restore_is_not_skipped_for_an_open_entry_that_only_claims_to_be_its_copy(capsys, tmp_path):
+    forged = entry_md(2, title="Forged", found="restored from F1")
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, status="dropped: nowhere: x"), forged))
+    code, out, err = run_entry(transition("restore", ("F1",), reason="again"), lore, capsys)
+    assert code == 0, err
+    new = entries_of(lore)["F3"]
+    assert (new.status_kind, new.found, new.verdicts) == (
+        "open", "restored from F1", (("restored by operator", None),))
+    assert "record: spec/s#F3" in out and len(update_calls(lore)) == 1
+
+
+def test_a_restore_batch_reads_back_only_the_entries_it_wrote(capsys, tmp_path):
+    earlier = entry_md(
+        3, title="Narrowed since", found="restored from F1", extra="  - verdict: restored by operator\n")
+    body = spec_body(
+        entry_md(1, status="dropped: nowhere: x"), entry_md(2, status="dropped: nowhere: y"), earlier)
+    lore = spec_lore(tmp_path, body)
+    code, out, err = run_entry(transition("restore", ("F1", "F2"), reason="again"), lore, capsys)
+    assert code == 0, err
+    assert "reason-code: readback-failed" not in out
+    assert entries_of(lore)["F4"].found == "restored from F2"
+    assert [ln.split("| reason-code: ")[1] for ln in out.splitlines()] == ["none", "none"]
+
+
+def test_a_checker_drop_of_an_entry_an_earlier_merge_moved_work_into_is_left_unchecked(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2), entry_md(3)))
+    code, _, err = run_entry(cdoc(crow(1, "merge", merge_into="F2", reason="same work")), lore, capsys)
+    assert code == 0, err
+    before, writes = spec_now(lore), len(update_calls(lore))
+    code, out, err = run_entry(
+        cdoc(crow(2, "drop", reason="nowhere: gone"), crow(3, "drop", reason="nowhere: other")), lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)
+    assert (got["F2"].status_kind, got["F2"].verdicts) == ("open", ())
+    assert got["F3"].status_kind == "dropped" and got["F1"].status_kind == "dropped"
+    assert len(update_calls(lore)) == writes + 1
+    (line,) = [ln for ln in out.splitlines() if "#F2 | " in ln]
+    assert " | check: unchecked bad-merge-target (holds merged work) | reason-code: none" in line
+    assert [d for d in bodies(lore, "found-work") if "#F2 | " in d][-1].endswith(
+        "bad-merge-target (holds merged work)")
+
+
 def test_check_files_on_an_unreadable_spec_exits_2_and_writes_no_file(capsys, tmp_path):
     code, out, err, d = run_check_files(spec_lore(tmp_path, spec_body(entry_md(1)), spec_rc=1), capsys, tmp_path)
     assert (code, reason_of(err)) == (2, "spec-unreadable")

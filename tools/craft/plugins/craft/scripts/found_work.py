@@ -1814,6 +1814,16 @@ def _restored_found(entry: followups.Entry) -> str:
     return f"{SECURITY_REPLACEMENT}; {note}" if _is_marked(entry) else note
 
 
+def _is_restored_copy(candidate: followups.Entry, source: followups.Entry) -> bool:
+    """Whether `candidate` is the open entry a restore of `source` appended: open, `found:` the restored-from note,
+    and the `restored by operator` verdict only a restore writes."""
+    return (
+        candidate.status_kind == "open"
+        and candidate.found == _restored_found(source)
+        and ("restored by operator", None) in candidate.verdicts
+    )
+
+
 _REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
 
 
@@ -2009,17 +2019,21 @@ def _compose(body: str, planned: list[Planned]) -> str:
             composed = _append_to_entry(composed, p.move.entry_id, _appended_lines(p.move))
     for p in planned:
         if p.changes and p.move.kind == "restore":
-            e = p.entry
-            title, what, where = p._restored
-            try:
-                text = followups.compose_entry(
-                    p.new_id, title, what, where, _restored_found(e),
-                    severity=e.severity, category=e.category, verdicts=(("restored by operator", None),),
-                )
-            except followups.FollowupsError as exc:
-                raise Refusal(f"{e.id} cannot be composed as a new entry", exc.reason_code)
-            composed = followups.append_entry(composed, text)
+            composed = followups.append_entry(composed, _restored_text(p))
     return composed
+
+
+def _restored_text(p: Planned) -> str:
+    """The entry text a restore appends, refused `Refusal` when the entry grammar rejects it."""
+    e = p.entry
+    title, what, where = p._restored
+    try:
+        return followups.compose_entry(
+            p.new_id, title, what, where, _restored_found(e),
+            severity=e.severity, category=e.category, verdicts=(("restored by operator", None),),
+        )
+    except followups.FollowupsError as exc:
+        raise Refusal(f"{e.id} cannot be composed as a new entry", exc.reason_code)
 
 
 def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -> None:
@@ -2089,6 +2103,15 @@ def _check_merge_target(
     )
 
 
+def _holds_merged_work(entry_id: str, by_id: dict[str, followups.Entry]) -> bool:
+    """Whether a dropped entry was merged into `entry_id`, so `entry_id` holds the only copy of that work."""
+    return any(
+        x.status_kind == "dropped"
+        and any(kind == "merge" and (detail or "").partition(":")[0] == entry_id for kind, detail in x.verdicts)
+        for x in by_id.values()
+    )
+
+
 def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> Move:
     """`m` with the lines, status and decision text its row calls for on entry `e`. A drop or merge of a held row, or
     of a security finding, only records the verdict as a drop and leaves the entry open for the operator; a security
@@ -2104,6 +2127,8 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
         return replace(m, why=why, verdicts=(("keep", None),), severity=row.severity)
     if row.kind == "merge" and (shape := _check_merge_target(row.merge_into, e, by_id, batch)):
         return replace(m, why=f"check: unchecked bad-merge-target ({shape})")
+    if row.kind == "drop" and not (row.held or marked) and _holds_merged_work(e.id, by_id):
+        return replace(m, why="check: unchecked bad-merge-target (holds merged work)")
     merged = f"merged into {row.merge_into}: " if row.kind == "merge" else ""
     label = f"checker {row.run}: {merged}"
     reason = _fit(label, reason)
@@ -2152,7 +2177,7 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
                     "a security finding needs a path:line location in where", "security-detail-without-location"
                 )
         if m.kind == "restore":
-            prior = [r.id for r in parsed if r.status_kind == "open" and r.found == _restored_found(e)]
+            prior = [r.id for r in parsed if _is_restored_copy(r, e)]
             if prior:
                 new_id, changes = prior[0], False
             else:
@@ -2161,6 +2186,8 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
         if changes and m.kind == "drop":
             _check_drop(m, e, runner, vault)
         planned.append(Planned(m, e, changes, new_id))
+        if changes and m.kind == "restore":
+            _restored_text(planned[-1])
     built = [p for p in planned if p.changes and p.move.kind == "done"]
     if built:
         if not (vault and _NAME_RE.fullmatch(vault)):
@@ -2180,7 +2207,7 @@ def _readback_ok(runner, spec: str, planned: list[Planned], vault: str | None) -
         landed = {e.id: e for e in followups.parse_followups(after[0]["body"])} if after else {}
     except (followups.FollowupsError, followups.DuplicateHeadingError):
         return False
-    return all(_landed_ok(landed, p) for p in planned)
+    return all(_landed_ok(landed, p) for p in planned if p.changes)
 
 
 def _landed_ok(landed: dict[str, followups.Entry], p: Planned) -> bool:
@@ -2470,7 +2497,9 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
 
 
 _ROW_KEYS = ("id", "kind", "reason", "reason_code", "merge_into", "severity", "run_id", "security", "held", "shape")
-_MERGE_SHAPES = frozenset({"itself", "not open", "awaiting the operator", "retired by another row"})
+_MERGE_SHAPES = frozenset(
+    {"itself", "not open", "awaiting the operator", "retired by another row", "holds merged work"}
+)
 
 
 def _read_row(raw: dict) -> tuple[str, _Row]:
