@@ -10,7 +10,7 @@ scripts/worker_guard.py. The entry's exit code and stderr are this hook's: exit 
 A payload with no agent_type is the operator's own session and exits 0 at once. When the entry cannot be
 run (no stamp, a stamp outside HOME, no entry file), a call by a run worker is denied (a hook that fails
 without exit 2 does not block in Claude Code) and every other call is allowed; when the guard rules
-themselves are missing, every craft agent's call is denied.
+themselves are missing, the same holds (a craft agent is denied only when a step file names it).
 """
 
 from __future__ import annotations
@@ -50,6 +50,19 @@ def _checkout(env) -> Path | None:
     return resolved
 
 
+def _worker_roles(plugin: Path) -> set[str] | None:
+    """The agents the shipped step files name as workers, read without the rules module; None when unreadable."""
+    try:
+        return {
+            step["agent"]
+            for path in plugin.glob("skills/*/steps.json")
+            for step in json.loads(path.read_text(encoding="utf-8"))["steps"]
+            if step.get("kind") == "worker"
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def _deny(line: str) -> int:
     print(f"trailhead pre-tool-use guard: {line}", file=sys.stderr)
     return 2
@@ -84,7 +97,12 @@ def main() -> int:
     except (ValueError, AttributeError):
         return _deny("the payload could not be read; rule=guard-unavailable")
     if not rules.is_file():
-        return _deny("the guard rules are missing; rule=guard-unavailable") if str(agent_type).startswith("craft:") else 0
+        if not str(agent_type).startswith("craft:"):
+            return 0
+        roles = _worker_roles(plugin)
+        if roles is not None and agent_type[len("craft:") :] not in roles:
+            return 0
+        return _deny("the guard rules are missing; rule=guard-unavailable")
     sys.path.insert(0, str(rules.parent))
     import worker_guard
 

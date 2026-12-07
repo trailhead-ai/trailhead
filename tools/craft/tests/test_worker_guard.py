@@ -573,6 +573,19 @@ class TestHookWithoutCheckout:
 
         assert hook(operator).returncode == 0
 
+    def test_with_the_rules_file_missing_only_run_workers_are_denied(self, world, hook, tmp_path):
+        (tmp_path / "composed" / "craft" / "scripts" / "worker_guard.py").unlink()
+        where = {"file_path": str(world.repo / "f.txt")}
+
+        worker = hook(world.payload("Read", where))
+        executor = hook(world.payload("Read", where, agent="craft:executor"))
+        operator = hook(json.loads(OPERATOR.read_text()))
+
+        assert worker.returncode == 2
+        assert "rule=guard-unavailable" in worker.stderr
+        assert executor.returncode == 0, executor.stderr
+        assert operator.returncode == 0, operator.stderr
+
     def test_the_hook_script_is_executable_in_the_composed_plugin(self, world, tmp_path):
         plugin = tmp_path / "composed" / "craft"
         _compose_craft(plugin)
