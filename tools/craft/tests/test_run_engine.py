@@ -787,6 +787,32 @@ def test_the_second_failure_park_message_names_the_latest_worker_guard_denial(wo
     assert "vault-read" not in second
 
 
+def test_the_second_failure_park_message_names_no_denial_of_an_earlier_role_or_one_that_only_logged(world):
+    root = _park_after_two_failures(world)
+    (root / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=checker tool=Read rule=vault-read\n"
+        "2026-12-06T10:01:00Z role=planner tool=Write rule=write-outside-attempt log-only\n"
+    )
+
+    message = world.next().json["message"]
+
+    assert "guard" not in message
+
+
+def test_the_second_failure_park_message_names_the_parked_roles_blocking_denial_past_later_lines_of_others(world):
+    root = _park_after_two_failures(world)
+    (root / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+        "2026-12-06T10:01:00Z role=checker tool=Write rule=no-current-worker\n"
+        "2026-12-06T10:02:00Z role=planner tool=Grep rule=plugin-read log-only\n"
+    )
+
+    message = world.next().json["message"]
+
+    assert "role=planner tool=Read rule=vault-read" in message
+    assert "checker" not in message and "plugin-read" not in message
+
+
 def test_the_second_failure_park_message_names_no_denial_when_the_guard_denied_nothing(world):
     _park_after_two_failures(world)
 
@@ -1194,7 +1220,7 @@ def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path
     action = r.json
     assert action["action"] == "worker" and action["dispatch"]["kind"] == "forked"
     assert Path(action["inputs"]["brief"]).read_text() == "look into this\n"
-    assert action["procedure"] == str(AGENTS / "executor.md")
+    assert action["procedure"] == [str(AGENTS / "executor.md")]
     assert world.stub.dispatch_calls == [("executor", "forked", None)]
     assert world.log("worker-started")[0]["data"]["wkind"] == "forked"
 

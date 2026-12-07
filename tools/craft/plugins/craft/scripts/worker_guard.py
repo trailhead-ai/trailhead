@@ -13,27 +13,37 @@ For a run worker the guard denies:
                           omitted) or glob pattern base is at, under or an ancestor of any lore vault root
                           (the vaults `lore vault ls --json` lists, the core vault included, and the roots
                           in LORE_VAULT_GUARD_ROOT, as lore's own vault write guard reads them);
-    plugin-read           a read at or under the craft plugin root (CLAUDE_PLUGIN_ROOT, else the directory
-                          above this script) other than the files the role's own steps declare as their
-                          `procedure` (the union when one role serves several steps);
+    plugin-read           a read at, under or above (a search that would reach it) the craft plugin root
+                          (CLAUDE_PLUGIN_ROOT, else the directory above this script), or the source copy of
+                          the plugin inside the install's stamped trailhead checkout
+                          (`<checkout>/tools/craft/plugins/craft`, the checkout read from
+                          `provenance.json` in the state directory), other than the files the role's own steps
+                          declare as their `procedure` (the union when one role serves several steps; the
+                          same relative paths under either root). When the guard cannot learn the checkout
+                          (no stamp) only the composed plugin root is protected: the source copy is then
+                          an unprotected gap;
     write-outside-attempt a Write, Edit, MultiEdit or NotebookEdit whose target is not inside the attempt
                           folder of the open run's current worker, or when that folder is or sits under a
                           symlink;
     no-open-run           any call when no run is open for the working directory's repository;
+    ambiguous-run         a call by a role that is the current worker of more than one open run of the
+                          working directory's repository, so the guard cannot tell which run it belongs to;
+                          the denial is recorded in each of those runs' denials files;
     no-current-worker     a write when the run's current step is not one this role is the worker of, or its
-                          worker branch has no open attempt;
+                          worker branch has no open attempt (with several runs open, the run a worker belongs
+                          to is the one whose current step it is the open worker of; none such is this rule);
     unresolvable          a call whose paths, working directory or run state cannot be resolved.
 
 Paths are resolved on every call: `~` and relative paths first (relative to the payload's `cwd`), then
-`os.path.realpath`, then casefolded, so a symlink, a case variant or a `..` cannot name a protected place
-another way. A write's real target is compared with the real attempt folder, which makes the comparison the
-real path of the target's nearest existing parent. The guard reads the run through run_dir.py's own reader
+`os.path.realpath`, so a symlink or a `..` cannot name a protected place another way. Read denials also
+casefold, so a case variant cannot either; a write's real target is compared with the real attempt folder
+exactly, so a case variant of the attempt folder on a case-sensitive filesystem is outside it. The guard reads the run through run_dir.py's own reader
 (the event log), so "open run" and "current worker" mean what the engine means; it never writes run state.
 
 A deny prints one line naming role, tool and rule (never a path or content) and appends
-`<UTC time> role=<role> tool=<tool> rule=<rule>` to `<run directory>/worker-denials.log` (DENIALS_FILE);
-`latest_denial` reads the last such line back, and the run engine names it when it parks a run after a
-worker's second failure. A denial with no open run has no file to go into and is only printed.
+`<UTC time> role=<role> tool=<tool> rule=<rule>` to `<run directory>/worker-denials.log` (DENIALS_FILE), with
+` log-only` appended to a line the off switch let through; `latest_denial(run, role)` reads the last blocking
+line of that role back, and the run engine names it when it parks a run after the worker's second failure. A denial with no open run has no file to go into and is only printed.
 
 Off switch. The operator sets CRAFT_WORKER_GUARD_LOG_ONLY=1 (also true, yes, on) in the harness's
 environment to make the guard log-only: a call that would be denied is allowed and its line is still
@@ -65,16 +75,22 @@ READ_TOOLS = ("Read", "Grep", "Glob")
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 ROLE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 TOOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
-DENIAL_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (role=[a-z0-9-]+ tool=[A-Za-z0-9_]+ rule=[a-z-]+)$")
+DENIAL_RE = re.compile(
+    r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (role=([a-z0-9-]+) tool=[A-Za-z0-9_]+ rule=[a-z-]+)( log-only)?$"
+)
+LOG_ONLY_MARK = " log-only"
+PROVENANCE_FILE = "provenance.json"
+PLUGIN_SOURCE = Path("tools") / "craft" / "plugins" / "craft"
 GLOB_CHARS = set("*?[{")
 LORE_TIMEOUT_SECONDS = 20
 DENIALS_TAIL_BYTES = 1 << 16
 
 
 class _Deny(Exception):
-    def __init__(self, rule: str):
+    def __init__(self, rule: str, roots: list | None = None):
         super().__init__(rule)
         self.rule = rule
+        self.roots = roots or []
 
 
 def _fold(path: str) -> str:
@@ -229,12 +245,30 @@ def _touches_a_vault(target: str, roots: list[str]) -> bool:
 # -- the open run -----------------------------------------------------------
 
 
-def _open_run(cwd: str, env, lore: _Lore, now):
+def _is_current_worker(state, role: str, steps: list[dict]) -> bool:
+    branch = state.branches.get(WORKER_BRANCH)
+    return bool(branch and branch.open and any(s["name"] == state.step and s["agent"] == role for s in steps))
+
+
+def _open_run(role: str, cwd: str, env, lore: _Lore, now, steps: list[dict]):
+    """(run root, state) of the run `role` is working for: the one open run, else the open run whose current
+    step has this role's worker branch open. More than one such run is ambiguous-run."""
     ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
     try:
-        _, root, state, gaps = run_dir.read_run(ctx, cwd, None)
+        pl = run_dir._place(ctx.git, cwd, env)
+        ids = [o["runid"] for o, _ in run_dir._open_runs(ctx, pl)]
+        if not ids:
+            raise run_dir.Refusal("no run is open here", "no-open-run")
+        reads = [run_dir.read_run(ctx, cwd, runid) for runid in ids]
     except run_dir.Refusal as refusal:
         raise _Deny("no-open-run" if refusal.code in ("no-open-run", "not-a-repo") else "unresolvable") from None
+    if len(reads) > 1:
+        reads = [r for r in reads if _is_current_worker(r[2], role, steps)]
+        if not reads:
+            raise _Deny("no-current-worker")
+        if len(reads) > 1:
+            raise _Deny("ambiguous-run", [r[1] for r in reads])
+    _, root, state, gaps = reads[0]
     if gaps:
         raise _Deny("unresolvable")
     return root, state
@@ -242,34 +276,34 @@ def _open_run(cwd: str, env, lore: _Lore, now):
 
 def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, state, steps: list[dict]) -> str | None:
     target = _absolute(_text(tool_input.get(WRITE_TOOLS[tool])), cwd, env)
-    branch = state.branches.get(WORKER_BRANCH)
-    if branch is None or not branch.open or not any(s["name"] == state.step and s["agent"] == role for s in steps):
+    if not _is_current_worker(state, role, steps):
         return "no-current-worker"
-    parts = run_dir._attempt_parts(state, WORKER_BRANCH, branch.last)
+    parts = run_dir._attempt_parts(state, WORKER_BRANCH, state.branches[WORKER_BRANCH].last)
     attempt = os.path.realpath(root.joinpath(*parts))
-    expected = os.path.join(os.path.realpath(root), *parts)
-    if attempt.casefold() != expected.casefold():
+    if attempt != os.path.join(os.path.realpath(root), *parts):
         return "write-outside-attempt"
-    return None if _within(_fold(target), attempt.casefold()) else "write-outside-attempt"
+    return None if _within(os.path.realpath(target), attempt) else "write-outside-attempt"
 
 
 # -- the decision -----------------------------------------------------------
 
 
-def _record(root: Path | None, role: str, tool: str, rule: str, now) -> None:
-    if root is None:
-        return
-    line = f"{now().astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} role={role} tool={tool} rule={rule}\n"
-    try:
-        fd = os.open(root / DENIALS_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(line)
-    except OSError:
-        pass
+def _record(roots: list, role: str, tool: str, rule: str, now, log_only: bool) -> None:
+    mark = LOG_ONLY_MARK if log_only else ""
+    line = f"{now().astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} role={role} tool={tool} rule={rule}{mark}\n"
+    for root in roots:
+        try:
+            fd = os.open(root / DENIALS_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(line)
+        except OSError:
+            pass
 
 
-def latest_denial(run_root) -> str | None:
-    """`role=<r> tool=<t> rule=<x>` of the last denial recorded in a run directory, or None."""
+def latest_denial(run_root, role: str) -> str | None:
+    """`role=<r> tool=<t> rule=<x>` of the last denial of `role` that blocked a call in a run directory, or None.
+
+    Another role's lines and the lines the off switch let through are not that role's blocking denials."""
     try:
         fd = os.open(Path(run_root) / DENIALS_FILE, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as f:
@@ -281,8 +315,9 @@ def latest_denial(run_root) -> str | None:
     for line in reversed(text.splitlines()):
         found = DENIAL_RE.match(line)
         if found:
-            return found.group(1)
-        if line.strip():
+            if found.group(2) == role and not found.group(3):
+                return found.group(1)
+        elif line.strip():
             return None
     return None
 
@@ -299,13 +334,15 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
     lore = _Lore(runner)
     cwd = payload.get("cwd") if isinstance(payload, dict) else None
     root = state = run_rule = None
+    record_roots: list = []
     try:
         if not (isinstance(cwd, str) and os.path.isabs(cwd) and "\x00" not in cwd):
             raise _Deny("unresolvable")
         try:
-            root, state = _open_run(cwd, env, lore, now)
+            root, state = _open_run(role, cwd, env, lore, now, steps)
+            record_roots = [root]
         except _Deny as e:
-            run_rule = e.rule
+            run_rule, record_roots = e.rule, e.roots
         except Exception:
             run_rule = "unresolvable"
         rule = _judge(role, tool_name, tool_input, cwd, env, lore, steps, root, state, run_rule)
@@ -316,13 +353,48 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
     if rule is None:
         return True, ""
     shown = tool_name if isinstance(tool_name, str) and TOOL_RE.fullmatch(tool_name) else "unknown"
-    _record(root, role, shown, rule, now)
-    if env.get(LOG_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on"):
+    log_only = env.get(LOG_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    _record(record_roots, role, shown, rule, now, log_only)
+    if log_only:
         return True, ""
     return False, (
         f"worker guard denied role={role} tool={shown} rule={rule}; "
         f"the operator can set {LOG_ONLY_ENV}=1 to log denials without blocking"
     )
+
+
+def _stamped_checkout(env) -> Path | None:
+    state = _state_dir(env)
+    if state is None:
+        return None
+    try:
+        data = json.loads((state / PROVENANCE_FILE).read_text(encoding="utf-8"))
+        checkout = data["checkout"]
+        return Path(checkout) if isinstance(checkout, str) and os.path.isabs(checkout) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _reads_plugin(role: str, targets: list[str], steps: list[dict], env) -> bool:
+    """Whether a read reaches, or could reach, an undeclared file of the composed plugin or its source copy."""
+    plugin = _plugin_root(env)
+    roots = [plugin]
+    checkout = _stamped_checkout(env)
+    if checkout is not None:
+        roots.append(checkout / PLUGIN_SOURCE)
+    for root in roots:
+        declared = {
+            _fold(str(root / rel))
+            for s in steps
+            if s["agent"] == role
+            for rel in (os.path.relpath(p, plugin) for p in s["procedure"])
+        }
+        folded = _fold(str(root))
+        for t in targets:
+            low = t.casefold()
+            if _within(folded, low) or (_within(low, folded) and low not in declared):
+                return True
+    return False
 
 
 def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule) -> str | None:
@@ -331,9 +403,7 @@ def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule)
         vaults = _vault_roots(env, lore)
         if any(_touches_a_vault(t, vaults) for t in targets):
             return "vault-read"
-        plugin = _fold(str(_plugin_root(env)))
-        declared = {_fold(p) for s in steps if s["agent"] == role for p in s["procedure"]}
-        if any(_within(t.casefold(), plugin) and t.casefold() not in declared for t in targets):
+        if _reads_plugin(role, targets, steps, env):
             return "plugin-read"
         return run_rule
     if not isinstance(tool_input, dict):

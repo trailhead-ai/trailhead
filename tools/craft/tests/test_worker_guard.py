@@ -11,6 +11,8 @@ with the temporary vaults.
 from __future__ import annotations
 
 import copy
+import importlib.util
+import io
 import json
 import os
 import re
@@ -45,7 +47,7 @@ PROPOSE_STEP_ARGS = [
     "--success",
     "proposed",
 ]
-DENIAL_LINE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ role=(\S+) tool=(\S+) rule=(\S+)$")
+DENIAL_LINE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ role=(\S+) tool=(\S+) rule=(\S+?)(?: log-only)?$")
 
 
 @pytest.fixture(autouse=True)
@@ -290,6 +292,52 @@ class TestPluginReads:
         denied(world.call(world.payload("Grep", {"pattern": "x", "path": str(PLUGIN)})), "Grep", "plugin-read")
         denied(world.call(world.payload("Glob", {"pattern": str(PLUGIN) + "/agents/*.md"})), "Glob", "plugin-read")
 
+    @pytest.mark.parametrize(
+        "tool,tool_input",
+        [
+            ("Grep", lambda p: {"pattern": "x", "path": str(p / "..")}),
+            ("Grep", lambda p: {"pattern": "x", "path": str(p.parent.parent)}),
+            ("Glob", lambda p: {"pattern": "**/*.md", "path": str(p.parent)}),
+            ("Glob", lambda p: {"pattern": str(p.parent) + "/**/*.md"}),
+            ("Grep", lambda p: {"pattern": "x", "glob": str(p.parent) + "/**/*.md"}),
+        ],
+        ids=["dotdot path", "grandparent path", "glob rooted above", "absolute glob above", "absolute grep glob above"],
+    )
+    def test_a_proposer_search_rooted_above_the_plugin_root_is_denied(self, world, attempt, tool, tool_input):
+        denied(world.call(world.payload(tool, tool_input(PLUGIN))), tool, "plugin-read")
+
+    def test_a_proposer_search_in_a_working_tree_that_does_not_hold_the_plugin_is_allowed(self, world, attempt):
+        allowed(world.call(world.payload("Grep", {"pattern": "x", "path": str(world.repo)})))
+        allowed(world.call(world.payload("Glob", {"pattern": str(world.repo) + "/**/*.txt"})))
+
+    def test_a_proposer_search_from_a_working_tree_that_holds_the_plugin_is_denied(self, world, attempt):
+        denied(world.call(world.payload("Grep", {"pattern": "x"}, cwd=PLUGIN.parent)), "Grep", "plugin-read")
+
+    @pytest.fixture
+    def source_copy(self, world, tmp_path):
+        """A stamped checkout holding a source copy of the craft plugin; its plugin root."""
+        checkout = world.home / "checkout"
+        source = checkout / "tools" / "craft" / "plugins" / "craft"
+        for rel in ("skills/slice/steps/propose.md", "skills/slice/steps/check-entries.md", "agents/slice-proposer.md"):
+            (source / rel).parent.mkdir(parents=True, exist_ok=True)
+            (source / rel).write_text("text\n")
+        state = Path(world.env["TRAILHEAD_STATE_DIR"])
+        state.mkdir(exist_ok=True)
+        (state / "provenance.json").write_text(json.dumps({"checkout": str(checkout)}))
+        return source
+
+    def test_a_proposer_read_of_an_undeclared_file_in_the_stamped_checkouts_source_copy_is_denied(
+        self, world, attempt, source_copy
+    ):
+        for rel in ("skills/slice/steps/check-entries.md", "agents/slice-proposer.md"):
+            denied(world.call(read(world, source_copy / rel)), "Read", "plugin-read")
+
+    def test_a_proposer_read_of_its_declared_procedure_in_the_source_copy_is_allowed(self, world, attempt, source_copy):
+        allowed(world.call(read(world, source_copy / "skills/slice/steps/propose.md")))
+
+    def test_a_proposer_search_rooted_above_the_source_copy_is_denied(self, world, attempt, source_copy):
+        denied(world.call(world.payload("Grep", {"pattern": "x", "path": str(source_copy.parents[3])})), "Grep", "plugin-read")
+
     def test_the_slice_entry_checker_may_read_the_two_files_its_own_step_declares(self, world, attempt):
         for rel in ("skills/slice/steps/check-entries.md", "agents/followup-checker.md"):
             allowed(world.call(world.payload("Read", {"file_path": str(PLUGIN / rel)}, agent="craft:slice-entry-checker")))
@@ -394,6 +442,13 @@ class TestWrites:
             "write-outside-attempt",
         )
 
+    def test_a_proposer_write_to_a_case_variant_of_its_attempt_folder_is_denied(self, world, attempt):
+        variant = Path(str(attempt).replace("attempt-1", "ATTEMPT-1"))
+        if variant.exists():
+            pytest.skip("case-insensitive filesystem: a case variant names the same folder")
+
+        denied(world.call(world.payload("Write", {"file_path": str(variant / "proposal.json")})), "Write", "write-outside-attempt")
+
     def test_a_proposer_write_with_no_open_run_is_denied(self, world):
         denied(world.call(world.payload("Write", {"file_path": str(world.tmp / "x.json")})), "Write", "no-open-run")
 
@@ -404,6 +459,51 @@ class TestWrites:
         payload = world.payload("Write", {"file_path": str(attempt / "report.json")}, agent="craft:slice-entry-checker")
 
         denied(world.call(payload), "Write", "no-current-worker", role="slice-entry-checker")
+
+
+# -- several open runs in one placement --------------------------------------
+
+
+class TestSeveralOpenRuns:
+    @pytest.fixture
+    def two(self, world, attempt):
+        """The first run holds the open propose attempt; a second run is open beside it with no step begun."""
+        first_root, first_attempt = world.root, attempt
+        world.open_run()
+        return first_root, first_attempt
+
+    def test_the_worker_of_the_one_run_whose_current_step_is_its_own_may_write_its_attempt(self, world, two):
+        _, first_attempt = two
+
+        allowed(world.call(world.payload("Write", {"file_path": str(first_attempt / "proposal.json")})))
+
+    def test_the_worker_of_the_one_run_whose_current_step_is_its_own_may_read_its_working_tree(self, world, two):
+        allowed(world.call(read(world, world.repo / "f.txt")))
+
+    def test_that_worker_still_cannot_read_a_vault_record(self, world, two):
+        denied(world.call(read(world, world.vault / RECORD)), "Read", "vault-read")
+
+    def test_a_write_outside_the_attempt_of_that_run_is_denied(self, world, two):
+        denied(world.call(world.payload("Write", {"file_path": str(world.repo / "x")})), "Write", "write-outside-attempt")
+
+    def test_a_worker_no_open_runs_current_step_names_is_denied_for_a_write(self, world, two):
+        _, first_attempt = two
+        payload = world.payload("Write", {"file_path": str(first_attempt / "r.json")}, agent="craft:slice-entry-checker")
+
+        denied(world.call(payload), "Write", "no-current-worker", role="slice-entry-checker")
+
+    def test_when_two_runs_both_have_this_worker_current_its_write_is_denied_as_ambiguous_in_each_runs_denials_file(
+        self, world, two
+    ):
+        first_root, first_attempt = two
+        world.begin_propose()
+        second_root = world.root
+
+        denied(world.call(world.payload("Write", {"file_path": str(first_attempt / "p.json")})), "Write", "ambiguous-run")
+
+        for root in (first_root, second_root):
+            (line,) = (root / worker_guard.DENIALS_FILE).read_text().splitlines()
+            assert DENIAL_LINE.match(line).groups() == ("slice-proposer", "Write", "ambiguous-run")
 
 
 # -- whose calls the guard judges ------------------------------------------
@@ -491,10 +591,37 @@ class TestOffSwitchAndDenialsFile:
         world.call(read(world, world.vault / RECORD))
         world.call(world.payload("Write", {"file_path": str(world.repo / "x")}))
 
-        assert worker_guard.latest_denial(world.root) == "role=slice-proposer tool=Write rule=write-outside-attempt"
+        assert worker_guard.latest_denial(world.root, "slice-proposer") == (
+            "role=slice-proposer tool=Write rule=write-outside-attempt"
+        )
 
     def test_a_run_with_no_denials_has_no_latest_denial(self, world, attempt):
-        assert worker_guard.latest_denial(world.root) is None
+        assert worker_guard.latest_denial(world.root, "slice-proposer") is None
+
+    def test_a_log_only_denial_is_written_marked_and_is_not_a_latest_denial(self, world, attempt):
+        world.call(read(world, world.vault / RECORD), {worker_guard.LOG_ONLY_ENV: "1"})
+
+        (line,) = world.denials()
+        assert line.endswith("rule=vault-read log-only")
+        assert worker_guard.latest_denial(world.root, "slice-proposer") is None
+
+    def test_a_blocking_denial_is_written_unmarked(self, world, attempt):
+        world.call(read(world, world.vault / RECORD))
+
+        (line,) = world.denials()
+        assert line.endswith("rule=vault-read")
+
+    def test_the_latest_denial_of_a_role_skips_the_later_lines_of_other_roles_and_log_only_lines(self, world, attempt):
+        world.call(read(world, world.vault / RECORD))
+        world.call(
+            world.payload("Write", {"file_path": str(attempt / "r.json")}, agent="craft:slice-entry-checker")
+        )
+        world.call(world.payload("Write", {"file_path": str(world.repo / "x")}), {worker_guard.LOG_ONLY_ENV: "1"})
+
+        assert worker_guard.latest_denial(world.root, "slice-proposer") == "role=slice-proposer tool=Read rule=vault-read"
+        assert worker_guard.latest_denial(world.root, "slice-entry-checker") == (
+            "role=slice-entry-checker tool=Write rule=no-current-worker"
+        )
 
 
 # -- the composed craft plugin ----------------------------------------------
@@ -593,6 +720,8 @@ class TestHookStampedEntry:
             "import os, sys\n"
             "sys.stdin.read()\n"
             "print('rules=' + os.environ.get('TRAILHEAD_GUARD_RULES', ''), file=sys.stderr)\n"
+            "if os.environ.get('ENTRY_BAD_BYTES'):\n"
+            "    sys.stderr.buffer.write(b'\\xff\\xfe')\n"
             "sys.exit(int(os.environ['ENTRY_EXIT']))\n"
         )
         state = tmp_path / "state"
@@ -600,9 +729,12 @@ class TestHookStampedEntry:
         (state / "provenance.json").write_text(json.dumps({"checkout": str(world.home / "checkout")}))
         env = {k: v for k, v in world.env.items() if k != "TRAILHEAD_GUARD_RULES"}
         command = _hook_command(plugin)
-        return plugin, lambda code: _run_hook(
-            command, world.payload("Read", {"file_path": "x"}), {**env, "ENTRY_EXIT": str(code)}, plugin
-        )
+
+        def run(code, agent="craft:slice-proposer", extra=None):
+            payload = world.payload("Read", {"file_path": "x"}, agent=agent)
+            return _run_hook(command, payload, {**env, "ENTRY_EXIT": str(code), **(extra or {})}, plugin)
+
+        return plugin, run
 
     def test_the_entry_is_handed_the_composed_plugins_own_rules(self, stand_in):
         plugin, run = stand_in
@@ -612,8 +744,206 @@ class TestHookStampedEntry:
         assert done.returncode == 0
         assert f"rules={plugin / 'scripts' / 'worker_guard.py'}" in done.stderr
 
+    def test_the_entry_is_handed_the_composed_plugins_rules_whatever_a_stale_variable_names(self, stand_in, tmp_path):
+        plugin, run = stand_in
+
+        done = run(0, extra={"TRAILHEAD_GUARD_RULES": str(tmp_path / "gone" / "worker_guard.py")})
+
+        assert f"rules={plugin / 'scripts' / 'worker_guard.py'}" in done.stderr
+
     @pytest.mark.parametrize("code,blocks", [(0, False), (2, True), (1, True), (137, True)])
     def test_only_an_entry_that_allows_lets_the_call_through(self, stand_in, code, blocks):
         _, run = stand_in
 
         assert (run(code).returncode == 2) is blocks
+
+    @pytest.mark.parametrize("agent", ["otherplugin:helper", "probe:prober"])
+    @pytest.mark.parametrize("code", [1, 2, 137])
+    def test_another_plugins_agent_is_allowed_whatever_the_entry_does(self, stand_in, agent, code):
+        _, run = stand_in
+
+        assert run(code, agent=agent).returncode == 0
+
+    def test_an_entry_whose_stderr_cannot_be_decoded_is_a_block_naming_the_rule(self, stand_in):
+        _, run = stand_in
+
+        done = run(0, extra={"ENTRY_BAD_BYTES": "1"})
+
+        assert done.returncode == 2
+        assert "rule=guard-unavailable" in done.stderr
+        assert "Traceback" not in done.stderr
+
+    def test_a_crashed_entry_is_a_block_whose_line_names_the_off_switch(self, stand_in):
+        _, run = stand_in
+
+        done = run(137)
+
+        assert done.returncode == 2
+        assert "rule=guard-unavailable" in done.stderr
+        assert worker_guard.LOG_ONLY_ENV in done.stderr
+
+    def test_with_the_off_switch_set_a_crashed_entry_is_allowed_and_its_line_is_still_printed(self, stand_in):
+        _, run = stand_in
+
+        done = run(137, extra={worker_guard.LOG_ONLY_ENV: "1"})
+
+        assert done.returncode == 0
+        assert "rule=guard-unavailable" in done.stderr
+
+    def test_with_the_off_switch_set_an_entry_whose_stderr_cannot_be_decoded_is_allowed(self, stand_in):
+        _, run = stand_in
+
+        done = run(0, extra={"ENTRY_BAD_BYTES": "1", worker_guard.LOG_ONLY_ENV: "1"})
+
+        assert done.returncode == 0
+        assert "rule=guard-unavailable" in done.stderr
+
+    def test_an_entrys_own_deny_is_not_turned_into_an_allow_by_the_off_switch(self, stand_in):
+        _, run = stand_in
+
+        assert run(2, extra={worker_guard.LOG_ONLY_ENV: "1"}).returncode == 2
+
+
+class TestHookWithBrokenGuard:
+    @pytest.fixture
+    def hook(self, world, tmp_path):
+        plugin = tmp_path / "composed" / "craft"
+        _compose_craft(plugin)
+        env = {k: v for k, v in world.env.items() if k != "TRAILHEAD_GUARD_RULES"}
+        env["TRAILHEAD_STATE_DIR"] = str(tmp_path / "no-state")
+        command = _hook_command(plugin)
+        return plugin, lambda payload, extra=None: _run_hook(command, payload, {**env, **(extra or {})}, plugin)
+
+    @pytest.mark.parametrize("broken", ["worker_guard.py", "events.py"])
+    def test_a_run_workers_call_is_blocked_when_the_rules_module_cannot_be_imported(self, world, hook, broken):
+        plugin, run = hook
+        (plugin / "scripts" / broken).write_text("raise RuntimeError('broken')\n")
+
+        done = run(world.payload("Read", {"file_path": str(world.repo / "f.txt")}))
+
+        assert done.returncode == 2
+        assert "rule=guard-unavailable" in done.stderr
+        assert "Traceback" not in done.stderr
+
+    def test_another_plugins_agent_is_allowed_when_the_rules_module_cannot_be_imported(self, world, hook):
+        plugin, run = hook
+        (plugin / "scripts" / "events.py").write_text("raise RuntimeError('broken')\n")
+
+        done = run(world.payload("Read", {"file_path": "x"}, agent="otherplugin:helper"))
+
+        assert done.returncode == 0
+
+    def test_the_block_names_the_off_switch_and_the_switch_allows_the_call_with_the_line_still_printed(self, world, hook):
+        _, run = hook
+        payload = world.payload("Read", {"file_path": str(world.repo / "f.txt")})
+
+        blocked = run(payload)
+        switched = run(payload, {worker_guard.LOG_ONLY_ENV: "1"})
+
+        assert blocked.returncode == 2 and worker_guard.LOG_ONLY_ENV in blocked.stderr
+        assert switched.returncode == 0 and "rule=guard-unavailable" in switched.stderr
+
+    @pytest.mark.parametrize("rules_present", [True, False])
+    def test_every_craft_agent_is_blocked_when_a_step_file_cannot_be_read(self, world, hook, rules_present):
+        plugin, run = hook
+        (plugin / "skills" / "slice" / "steps.json").write_text("not json")
+        if not rules_present:
+            (plugin / "scripts" / "worker_guard.py").unlink()
+        where = {"file_path": str(world.repo / "f.txt")}
+
+        executor = run(world.payload("Read", where, agent="craft:executor"))
+        other = run(world.payload("Read", where, agent="otherplugin:helper"))
+
+        assert executor.returncode == 2 and "rule=guard-unavailable" in executor.stderr
+        assert other.returncode == 0
+
+
+class TestHookStampOutsideHome:
+    def test_a_run_workers_call_is_blocked_and_the_entry_is_not_run(self, world, tmp_path):
+        plugin = tmp_path / "composed" / "craft"
+        _compose_craft(plugin)
+        checkout = tmp_path / "outside" / "checkout"
+        entry = checkout / "trailhead" / "harness" / "claude_code_pre_tool_use.py"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("import sys\nsys.stdin.read()\nsys.exit(0)\n")
+        state = tmp_path / "state"
+        state.mkdir()
+        (state / "provenance.json").write_text(json.dumps({"checkout": str(checkout)}))
+        env = {k: v for k, v in world.env.items() if k != "TRAILHEAD_GUARD_RULES"}
+
+        done = _run_hook(_hook_command(plugin), world.payload("Read", {"file_path": "x"}), env, plugin)
+
+        assert done.returncode == 2
+        assert "rule=guard-unavailable" in done.stderr
+
+
+def _load_hook():
+    spec = importlib.util.spec_from_file_location("craft_pre_tool_use_hook", PLUGIN / "hooks" / "pre_tool_use.py")
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
+class TestHookEntryFailures:
+    @pytest.fixture
+    def stamped(self, world, tmp_path, monkeypatch):
+        """In-process hook over a stamped checkout whose entry is `entry_source`; returns main()'s exit code and stderr."""
+        plugin = tmp_path / "composed" / "craft"
+        _compose_craft(plugin)
+        entry = world.home / "checkout" / "trailhead" / "harness" / "claude_code_pre_tool_use.py"
+        entry.parent.mkdir(parents=True)
+        state = tmp_path / "state"
+        state.mkdir()
+        (state / "provenance.json").write_text(json.dumps({"checkout": str(world.home / "checkout")}))
+        for key, value in {**world.env, "CLAUDE_PLUGIN_ROOT": str(plugin)}.items():
+            monkeypatch.setenv(key, value)
+        monkeypatch.delenv("TRAILHEAD_GUARD_RULES")
+        hook = _load_hook()
+        monkeypatch.setattr(hook, "ENTRY_TIMEOUT_SECONDS", 1)
+
+        def run(entry_source, capsys):
+            entry.write_text(entry_source)
+            monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(world.payload("Read", {"file_path": "x"}))))
+            code = hook.main()
+            return code, capsys.readouterr().err
+
+        return run
+
+    def test_an_entry_that_runs_past_the_timeout_is_a_block_naming_the_rule_and_the_off_switch(self, stamped, capsys):
+        code, err = stamped("import time\ntime.sleep(60)\n", capsys)
+
+        assert code == 2
+        assert "TimeoutExpired" in err and "rule=guard-unavailable" in err and worker_guard.LOG_ONLY_ENV in err
+
+    def test_with_the_off_switch_set_an_entry_that_runs_past_the_timeout_is_allowed_and_the_line_printed(
+        self, stamped, capsys, monkeypatch
+    ):
+        monkeypatch.setenv(worker_guard.LOG_ONLY_ENV, "1")
+
+        code, err = stamped("import time\ntime.sleep(60)\n", capsys)
+
+        assert code == 0
+        assert "rule=guard-unavailable" in err
+
+    def test_an_entry_that_cannot_be_started_is_a_block(self, stamped, capsys, monkeypatch):
+        monkeypatch.setenv("TOO_BIG_FOR_ONE_ARGUMENT", "x" * 300_000)
+
+        code, err = stamped("import sys\nsys.exit(0)\n", capsys)
+
+        assert code == 2
+        assert "OSError" in err and "rule=guard-unavailable" in err
+
+
+def test_a_stale_guard_rules_variable_does_not_let_a_run_worker_read_a_vault_record(world, tmp_path):
+    plugin = tmp_path / "composed" / "craft"
+    _compose_craft(plugin)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "provenance.json").write_text(json.dumps({"checkout": str(REPO_ROOT)}))
+    env = {**world.env, "HOME": str(REPO_ROOT.parent), "TRAILHEAD_GUARD_RULES": str(tmp_path / "gone" / "worker_guard.py")}
+    worker = world.payload("Read", {"file_path": str(world.vault / RECORD)})
+
+    done = _run_hook(_hook_command(plugin), worker, env, plugin)
+
+    assert done.returncode == 2, done.stderr
+    assert "role=slice-proposer tool=Read rule=vault-read" in done.stderr

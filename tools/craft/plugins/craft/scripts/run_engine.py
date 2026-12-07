@@ -54,8 +54,8 @@ Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ord
 more than ITEM_CAP times), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times already),
 `script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
 step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
-event of its own. The `second-failure` message also names the latest denial the worker guard recorded in the
-run directory (`worker_guard.latest_denial`), when there is one.
+event of its own. The `second-failure` message also names the latest denial that blocked a call of the parked
+role, as the worker guard recorded it in the run directory (`worker_guard.latest_denial`), when there is one.
 
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
@@ -788,7 +788,11 @@ class Engine:
             self.begin(sf["steps"][action["step"]], SCRIPT_BRANCH, state)
             return {**action, "message": _adopt_message(action)}
         if kind in ("park", "adopt"):
-            message = describe(action, worker_guard.latest_denial(self.root)) if kind == "park" else _adopt_message(action)
+            if kind == "park":
+                role = sf["steps"].get(action["step"], {}).get("agent")
+                message = describe(action, worker_guard.latest_denial(self.root, role) if role else None)
+            else:
+                message = _adopt_message(action)
             return {**action, "message": message}
         if kind == "end":
             if phase == "begin":
@@ -1227,7 +1231,7 @@ class Engine:
                 "model": model,
                 "kind": kind,
                 "dispatch": dispatch,
-                "procedure": str(self.agents_dir / f"{role}.md"),
+                "procedure": [str(self.agents_dir / f"{role}.md")],
                 "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
             }
         )
