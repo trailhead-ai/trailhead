@@ -217,7 +217,13 @@ REFUSALS = [
         "draft",
         "procedure",
     ),
-    ("script-step-with-procedure", _set("each", "procedure", ["procedures/draft.md"]), "field-not-for-kind", "each", "procedure"),
+    (
+        "script-step-with-procedure",
+        _set("each", "procedure", ["procedures/draft.md"]),
+        "field-not-for-kind",
+        "each",
+        "procedure",
+    ),
     ("script-step-with-agent", _set("each", "agent", "safe"), "field-not-for-kind", "each", "agent"),
     ("outcomes-on-end-step", _set("stop", "outcomes", {"x": "stop"}), "field-not-for-kind", "stop", "outcomes"),
     (

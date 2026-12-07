@@ -30,7 +30,8 @@ def _stage(tmp_path_factory):
     work.mkdir(parents=True)
     # An XDG_STATE_HOME the harness may pass on points elsewhere: the stamp must be found regardless.
     base = {"HOME": str(home), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(home / "elsewhere")}
-    subprocess.run(["bash", str(CASE / "fixtures" / "scaffold.sh")], cwd=work, env=base, check=True, capture_output=True)
+    scaffold = CASE / "fixtures" / "scaffold.sh"
+    subprocess.run(["bash", str(scaffold)], cwd=work, env=base, check=True, capture_output=True)
     # The harness hands the hook no project settings, only its own environment; the operator's `lore` on PATH
     # stands in here as the wrapper the seeded vault wrote, which reads the same config in the temporary home.
     env = {**base, "PATH": f"{work}{os.pathsep}{base['PATH']}", "CLAUDE_PLUGIN_ROOT": str(PLUGIN)}

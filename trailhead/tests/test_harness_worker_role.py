@@ -148,7 +148,9 @@ class TestPreToolUseEntry:
         assert json.loads(seen.read_text()) == ["slice-proposer", "Read", sub["tool_input"], sub["agent_id"]]
 
     def test_a_denied_call_exits_2_with_the_reason(self, tmp_path):
-        rules = _rules(tmp_path, "def decide(role, tool_name, tool_input, payload):\n    return False, 'not your file'\n")
+        rules = _rules(
+            tmp_path, "def decide(role, tool_name, tool_input, payload):\n    return False, 'not your file'\n"
+        )
         done = _run_entry(_subagent("craft:slice-proposer"), rules, tmp_path)
         assert done.returncode == 2
         assert GUARD_PREFIX in done.stderr and "not your file" in done.stderr

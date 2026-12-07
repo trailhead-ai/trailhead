@@ -16,7 +16,8 @@ Handoff to the guard rules (craft's worker_guard.py implements it):
                     <repo>/tools/craft/plugins/craft/scripts/worker_guard.py
     call          : decide(role: str, tool_name: str, tool_input: dict, payload: dict) -> (allow: bool, reason: str)
     allow         : exit 0.  deny: reason on stderr, exit 2.
-    absent file   : there are no rules to apply, so the call is allowed (the plugin's hook checks the file first).  A file that exists and
+    absent file   : there are no rules to apply, so the call is allowed (the plugin's hook checks the file first).
+                    A file that exists and
                     raises (at import or in decide) exits 2.
 """
 

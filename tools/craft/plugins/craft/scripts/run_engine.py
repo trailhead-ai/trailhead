@@ -24,7 +24,8 @@ starting a retry), then prints one JSON object, the first action the session mus
     worker  {"action": "worker", "run", "step", "seq", "branch", "attempt", "agent", "model", "retry",
              "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <the abs paths of
              the files the step's `procedure` names, in order>, "inputs": {"run_dir", "attempt_dir",
-             "step_file", "report_file", "full_report", "item" (a loop body only), "answer_file" and "answer_kind" (after an answer)},
+             "step_file", "report_file", "full_report", "item" (a loop body only), "answer_file" and
+             "answer_kind" (after an answer)},
              "outcomes", "success", "requires", "resumed"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [...]}

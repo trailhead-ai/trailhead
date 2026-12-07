@@ -657,7 +657,8 @@ def test_the_checker_reply_is_applied_before_the_prepare_step_runs_again(slice_w
     seed_needs_check(lore)
     slice_world.open()
     check = slice_world.next().json
-    assert check["step"] == "check-entries" and [Path(p).name for p in check["procedure"]] == ["check-entries.md", "followup-checker.md"]
+    procedure_names = [Path(p).name for p in check["procedure"]]
+    assert check["step"] == "check-entries" and procedure_names == ["check-entries.md", "followup-checker.md"]
     before = revisions(lore, [f"spec/{SPEC}"])
 
     worker_returns(slice_world, check, "checked", {"reply.md": REPLY})

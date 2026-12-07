@@ -37,13 +37,15 @@ For a run worker the guard denies:
 Paths are resolved on every call: `~` and relative paths first (relative to the payload's `cwd`), then
 `os.path.realpath`, so a symlink or a `..` cannot name a protected place another way. Read denials also
 casefold, so a case variant cannot either; a write's real target is compared with the real attempt folder
-exactly, so a case variant of the attempt folder on a case-sensitive filesystem is outside it. The guard reads the run through run_dir.py's own reader
+exactly, so a case variant of the attempt folder on a case-sensitive filesystem is outside it. The guard reads
+the run through run_dir.py's own reader
 (the event log), so "open run" and "current worker" mean what the engine means; it never writes run state.
 
 A deny prints one line naming role, tool and rule (never a path or content) and appends
 `<UTC time> role=<role> tool=<tool> rule=<rule>` to `<run directory>/worker-denials.log` (DENIALS_FILE), with
 ` log-only` appended to a line the off switch let through; `latest_denial(run, role)` reads the last blocking
-line of that role back, and the run engine names it when it parks a run after the worker's second failure. A denial with no open run has no file to go into and is only printed.
+line of that role back, and the run engine names it when it parks a run after the worker's second failure. A
+denial with no open run has no file to go into and is only printed.
 
 Off switch. The operator sets CRAFT_WORKER_GUARD_LOG_ONLY=1 (also true, yes, on) in the harness's
 environment to make the guard log-only: a call that would be denied is allowed and its line is still
@@ -226,7 +228,8 @@ def _vault_roots(env, lore: _Lore) -> list[str]:
     try:
         done = lore(["vault", "ls", "--json"])
         if done.returncode == 0:
-            roots += [v["path"] for v in json.loads(done.stdout) if isinstance(v.get("path"), str) and os.path.isabs(v["path"])]
+            listed = json.loads(done.stdout)
+            roots += [v["path"] for v in listed if isinstance(v.get("path"), str) and os.path.isabs(v["path"])]
     except Exception:
         pass
     state = _state_dir(env)
@@ -290,7 +293,8 @@ def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, sta
 
 def _record(roots: list, role: str, tool: str, rule: str, now, log_only: bool) -> None:
     mark = LOG_ONLY_MARK if log_only else ""
-    line = f"{now().astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} role={role} tool={tool} rule={rule}{mark}\n"
+    stamp = now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = f"{stamp} role={role} tool={tool} rule={rule}{mark}\n"
     for root in roots:
         try:
             fd = os.open(root / DENIALS_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
