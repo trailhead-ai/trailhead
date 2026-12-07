@@ -1308,6 +1308,71 @@ def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_
     assert world.next().json["step"] == "propose"
 
 
+PLAN_KINDS = ["approve", "answer", "override", "change", "disposition", "council"]
+
+
+def plan_ask_doc(*outcomes):
+    return {
+        "steps": [
+            {"name": "review", "kind": "ask", "outcomes": {**{o: "finish" for o in outcomes}, "stop": "finish"}},
+            {"name": "finish", "kind": "end"},
+        ]
+    }
+
+
+@pytest.mark.parametrize("kind", PLAN_KINDS)
+def test_an_answer_kind_the_step_routes_is_stored_and_its_event_carries_the_kind(world, tmp_path, kind):
+    world.use(plan_ask_doc(*PLAN_KINDS))
+    world.open()
+    assert world.next().json["action"] == "ask"
+    words = tmp_path / "w.txt"
+    words.write_bytes(b"my words\n")
+
+    r = world.engine("answer", "--kind", kind, "--file", str(words))
+
+    assert r.code == 0, r.err
+    (event,) = world.log("operator-answer")
+    assert event["data"]["akind"] == kind and event["data"]["outcome"] == kind
+    assert (world.run_root() / event["data"]["answerpath"]).read_bytes() == b"my words\n"
+    assert world.next().json["step"] == "finish"
+
+
+@pytest.mark.parametrize("kind", PLAN_KINDS)
+def test_an_answer_kind_the_step_does_not_route_is_refused_and_stores_nothing(world, tmp_path, kind):
+    world.use(plan_ask_doc("confirm"))
+    world.open()
+    assert world.next().json["action"] == "ask"
+    words = tmp_path / "w.txt"
+    words.write_text("hi\n")
+
+    r = world.engine("answer", "--kind", kind, "--file", str(words))
+
+    assert r.code == 2 and r.reason == "outcome-unknown"
+    assert world.log("operator-answer") == []
+    assert not (world.run_root() / "answers").exists() or not list((world.run_root() / "answers").rglob("*.txt"))
+
+
+def test_an_ask_lists_as_answer_kinds_only_the_outcomes_it_routes_that_are_answer_kinds_plus_stop(world):
+    world.use(plan_ask_doc("approve", "change"))
+    world.open()
+
+    action = world.next().json
+
+    assert action["answer_kinds"] == ["stop", "approve", "change"]
+
+
+def test_an_ask_with_no_stop_outcome_still_offers_stop_as_an_answer_kind():
+    step = {"name": "review", "kind": "ask", "outcomes": {"approve": "finish"}}
+
+    assert run_engine.answer_kinds(step) == ["stop", "approve"]
+
+
+def test_the_slice_stop_ask_lists_exactly_its_own_five_answer_kinds():
+    doc = steps.load_steps(SLICE_STEPS, agents_dir=AGENTS, harness_names=[])
+
+    assert run_engine.answer_kinds(doc["steps"]["stop"]) == ["confirm", "redirect", "stop", "choose", "free"]
+
+
 def test_answer_with_no_ask_open_is_refused(world, tmp_path):
     world.open()
     world.next()
@@ -1896,11 +1961,13 @@ def _printed_action_kinds() -> set[str]:
 
 
 # inert-gate: allow code-vs-document consistency check
-def test_the_slice_skill_names_every_action_kind_and_answer_kind_the_engine_emits():
+def test_the_slice_skill_names_every_action_kind_the_engine_emits_and_every_answer_kind_its_asks_accept():
     text = SLICE_SKILL.read_text(encoding="utf-8")
-    wanted = _printed_action_kinds() | set(run_engine.ANSWER_KINDS)
+    doc = steps.load_steps(SLICE_STEPS, agents_dir=AGENTS, harness_names=[])
+    slice_answer_kinds = {k for s in doc["steps"].values() if s["kind"] == "ask" for k in run_engine.answer_kinds(s)}
+    wanted = _printed_action_kinds() | slice_answer_kinds
 
-    assert wanted >= {"worker", "ask", "park", "end", "adopt", "confirm", "stop"}
+    assert wanted >= {"worker", "ask", "park", "end", "adopt", "confirm", "stop", "choose", "free", "redirect"}
     missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
     assert not missing, f"slice/SKILL.md never names {missing}"
 

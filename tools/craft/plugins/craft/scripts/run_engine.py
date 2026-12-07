@@ -3,7 +3,7 @@
 
     run_engine.py next     --steps FILE [--task T]
     run_engine.py returned --steps FILE --branch B --worker-id ID     (--branch oneoff: records usage only)
-    run_engine.py answer   --steps FILE --kind confirm|redirect|stop|choose|free --file F [--outcome O]
+    run_engine.py answer   --steps FILE --kind KIND --file F [--outcome O]     (KIND: one of ANSWER_KINDS)
     run_engine.py decide   --option N --basis operator|recommendation|session
     run_engine.py oneoff   --file F [--role R]
 
@@ -32,7 +32,7 @@ starting a retry), then prints one JSON object, the first action the session mus
              the step's declared order: "branch", "attempt", "agent", "model", "retry", "resumed", "dispatch",
              "procedure", "inputs" (as for `worker`)], "outcomes", "success", "requires"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
-             "outcomes": [...], "answer_kinds": [...]}
+             "outcomes": [...], "answer_kinds": [the outcome names that are answer kinds, and `stop`]}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
     end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "message"}; `parent` and
              `closed_stuck` come from the `<step>-result.json` the last script step left in the run directory
@@ -129,7 +129,19 @@ STEP_VISIT_CAP = 3
 FAILURES_BEFORE_PARK = 2
 DEFAULT_MODEL = "sonnet"
 STRONGER_MODEL = "opus"
-ANSWER_KINDS = ("confirm", "redirect", "stop", "choose", "free")
+ANSWER_KINDS = (
+    "confirm",
+    "redirect",
+    "stop",
+    "choose",
+    "free",
+    "approve",
+    "answer",
+    "override",
+    "change",
+    "disposition",
+    "council",
+)
 DECISION_BASES = ("operator", "recommendation", "session")
 WORKER_BRANCH, SCRIPT_BRANCH, ASK_BRANCH, END_BRANCH, ONEOFF_BRANCH = "worker", "script", "ask", "end", "oneoff"
 WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -143,6 +155,11 @@ DEFAULT_ONEOFF_ROLE = "executor"
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
+
+
+def answer_kinds(step) -> list[str]:
+    """The answer kinds an ask step accepts: its outcome names that are answer kinds, and always `stop`."""
+    return [k for k in ANSWER_KINDS if k == "stop" or k in step["outcomes"]]
 
 
 class EngineRefusal(Exception):
@@ -1034,7 +1051,7 @@ class Engine:
             "seq": state.seq,
             "message_file": str(message),
             "outcomes": list(step["outcomes"]),
-            "answer_kinds": list(ANSWER_KINDS),
+            "answer_kinds": answer_kinds(step),
         }
 
     def dispatch(self, role: str, kind: str, model: str | None):
