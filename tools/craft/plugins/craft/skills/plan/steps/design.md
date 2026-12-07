@@ -112,10 +112,12 @@ names.
 - `plan.json`: one JSON object with exactly these keys and no others.
   - `goal`, `delta_design`, `reviewability`: one string each. `axioms` and `unknowns`: lists of
     strings.
-  - `narrowing`: null, or a string.
+  - `narrowing`: null, or exactly one line in the form `dropped AC<n>[, AC<m> ...] — <reason>`: the
+    dropped ids separated by `, `, then ` — `, then the reason. Any other form fails your attempt.
   - `tasks`: a non-empty list of `{title, delivers, test_contract, files, depends_on, resolves}`. A
-    title is one line of at most 120 characters. `files`, `depends_on` (other tasks' titles) and
-    `resolves` (`F<n>` ids) are lists of strings.
+    title is at most 120 characters, starts with a letter or digit and holds only letters, digits,
+    spaces and `,.:;()/+_-` (no `..`, no quote, no `$`). `files`, `depends_on` (other tasks' titles)
+    and `resolves` (`F<n>` ids) are lists of strings.
   - `decisions`: a list of `{id, question, choice, reasoning}` with ids `D1`, `D2`, ... in order.
   - `questions`: a list of `{id, question, options, recommendation}` with ids `Q1`, `Q2`, ... in
     order, each option `{option, cost}`.

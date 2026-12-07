@@ -8,8 +8,10 @@ the slice parent's task name, which the engine hands every script step as `--spe
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
+import re
 import shutil
 import stat
 import subprocess
@@ -18,16 +20,21 @@ from pathlib import Path
 
 import pytest
 from _lore_runner import LoreRunner
-from test_run_dir import env_for, make_repo
+from test_run_dir import env_for, git, make_repo
 from test_run_engine import AGENTS, Stub, World, hermetic  # noqa: F401
-from test_plan_shape import GOOD
+from test_plan_shape import GOOD, task
+from test_slice_create import Crash, CrashingRunner
+from trailhead.tests._git_support import hermetic_git_env  # noqa: F401  (fixture)
 from test_spec_parts import ENTRY, revisions, seed_spec, seed_task, spec_body
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+import followups  # noqa: E402
+import found_work  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_steps  # noqa: E402
+import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import steps  # noqa: E402
 
@@ -473,6 +480,7 @@ class RealScripts(Stub):
         self.lore, self.env, self.root = lore, env, root
         self.argvs: list[tuple[str, list[str]]] = []
         self.results: list[dict] = []
+        self.written: list[dict] = []
 
     def script(self, path, args):
         name = Path(path).name
@@ -481,6 +489,7 @@ class RealScripts(Stub):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = {"plan_steps.py": plan_steps.main}[name](list(args), runner=self.lore, env=self.env)
         self.results += [json.loads(p.read_text()) for p in self.root.rglob("prepare-result.json")]
+        self.written = [json.loads(p.read_text()) for p in self.root.rglob("write-result.json")] or self.written
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
 
@@ -593,7 +602,7 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
     assert set(adapter_steps) <= set(plan_steps.OUTCOMES), "a step the adapter does not know"
     for name, step in adapter_steps.items():
         assert set(plan_steps.OUTCOMES[name]) <= set(step["outcomes"]), f"{name} prints an outcome it does not route"
-    assert {"prepare", "gather"} <= set(adapter_steps)
+    assert {"prepare", "gather", "write"} <= set(adapter_steps)
     for step in loaded.values():
         assert set(step["outcomes"].values()) <= set(loaded), f"{step['name']} routes to a step the file lacks"
 
@@ -722,3 +731,605 @@ def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_r
         load_shipped(root)
 
     assert refused.value.code == code and refused.value.field == "agent"
+
+
+# -- the write step: a designer's plan applied to the records ---------------------------------------------------
+
+WRITE_RUN = "20261207T120000Z-abc123"
+ENTRY_F2 = ENTRY.replace("F1.", "F2.").replace("A deferred cleanup", "A second cleanup")
+TWO_ENTRIES = ENTRY + "\n" + ENTRY_F2
+RUN_BLOCK = "## Unattended run\n\n**Format:** 1\n\n**Outcome:** stuck task/plan-the-first-thing parked=0\n"
+STATES = "## Enumerated states\n\n- the idle state\n- the busy state\n"
+TWO_CRITERIA_PARENT = f"**Value claim:** {CLAIM}\n\n**Covers:** AC1, AC2\n\n**Partially covers:** AC3\n"
+
+
+def fields_of(out: str) -> dict[str, list[str]]:
+    fields: dict[str, list[str]] = {}
+    for line in out.splitlines():
+        key, _, value = line.partition(": ")
+        fields.setdefault(key, []).append(value)
+    return fields
+
+
+def shown(lore, record_id):
+    return json.loads(lore(["record", "show", "--json", record_id]).stdout)
+
+
+def three_task_plan(**over):
+    doc = copy.deepcopy(GOOD)
+    doc.update(
+        tasks=[task("First task"), task("Second task", depends_on=["First task"]),
+               task("Third task", depends_on=["First task", "Second task"])],
+        give_backs=[], prior_art=[],
+    )
+    doc.update(over)
+    return doc
+
+
+def prepared(lore, capsys, tmp_path):
+    rc, fields, err, out_dir = gathered(lore, capsys, tmp_path)
+    assert fields["outcome"] == ["gathered"], err
+    plan_write.snapshot_parent(lore, PARENT, out_dir)
+    return out_dir
+
+
+def apply_plan(lore, capsys, out_dir, doc, *, repo, runner=None, attachments=None, run=WRITE_RUN):
+    attempt = out_dir / "steps" / "0003-design" / "worker" / "attempt-1"
+    attempt.mkdir(parents=True, exist_ok=True)
+    path = attempt / "plan.json"
+    path.write_text(json.dumps(doc))
+    for name, text in (attachments or {}).items():
+        (attempt / name).write_text(text)
+    argv = ["--parent", PARENT, "--plan", str(path), "--dir", str(out_dir), "--run", run, "--repo", str(repo)]
+    rc = plan_write.main(argv, runner=runner or lore)
+    out = capsys.readouterr()
+    return rc, fields_of(out.out), out.err
+
+
+def children_by_title(lore) -> dict[str, tuple[str, dict]]:
+    listing = json.loads(lore(["task", "list", "--vault=default", "--json"]).stdout)
+    kids = {t["name"]: t for t in listing if t["parent"] == PARENT}
+    return {shown(lore, f"task/{n}")["sidecar"]["title"]: (n, t) for n, t in kids.items()}
+
+
+def decision_titles(lore) -> list[str]:
+    hits = json.loads(lore(["search", "kind:decision", "--json", "--limit", "50"]).stdout)["hits"]
+    return sorted(h["title"] for h in hits)
+
+
+def vault_state(lore):
+    parent = shown(lore, f"task/{PARENT}")
+    return (sorted(children_by_title(lore)), parent["body"], parent["revision"], decision_titles(lore))
+
+
+def code_of(err: str) -> str:
+    return re.findall(r"reason-code: (\S+)", err)[-1]
+
+
+@pytest.fixture
+def target(tmp_path):
+    return make_repo(tmp_path / "repo")
+
+
+def test_a_plan_with_three_tasks_creates_three_ready_children_with_the_plans_depends_on_edges(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    kids = children_by_title(lore)
+    first, second = kids["First task"][0], kids["Second task"][0]
+    assert {title: (t["status"], sorted(t["depends-on"])) for title, (_, t) in kids.items()} == {
+        "First task": ("ready", []),
+        "Second task": ("ready", [first]),
+        "Third task": ("ready", sorted([first, second])),
+    }
+
+
+def test_the_parent_body_keeps_its_claim_states_and_run_block_byte_for_byte_and_gains_the_plan_sections(
+    lore, capsys, tmp_path, target
+):
+    old = BODY + "\n" + STATES + "\n" + RUN_BLOCK
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore, body=old)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    body = shown(lore, f"task/{PARENT}")["body"]
+    assert rc == 0, err
+    assert body.startswith(old)
+    plan = body[len(old):]
+    assert plan.lstrip("\n").startswith("## Plan\n")
+    for line in ("**Goal:** Ship the thing.", "**Delta design:** One script and one step.",
+                 "**Reviewability:** Small: two tasks, one surface.", "- The engine starts one worker per step.",
+                 "- [ ] Whether the worker writes usable contracts."):
+        assert line in plan.splitlines()
+
+
+def test_the_calls_made_alone_and_the_parked_questions_read_back_from_the_parent_body(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    decisions, questions = plan_write.read_plan_calls(shown(lore, f"task/{PARENT}")["body"])
+    assert (decisions, questions) == (GOOD["decisions"], GOOD["questions"])
+
+
+def test_a_pipe_or_line_break_in_a_call_cannot_split_it_into_other_fields(lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    decision = {"id": "D1", "question": "Which store | or none?\nSecond line", "choice": "The file | local",
+                "reasoning": "It is local."}
+
+    apply_plan(lore, capsys, out_dir, three_task_plan(decisions=[decision]), repo=target)
+
+    decisions, _ = plan_write.read_plan_calls(shown(lore, f"task/{PARENT}")["body"])
+    assert decisions == [{"id": "D1", "question": "Which store / or none? Second line", "choice": "The file / local",
+                          "reasoning": "It is local."}]
+
+
+# -- the narrowing ----------------------------------------------------------------------------------------------
+
+
+def seed_two_criteria(lore):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore, body=TWO_CRITERIA_PARENT)
+
+
+def test_a_narrowing_the_covers_gate_certifies_writes_the_narrowed_line_and_removes_the_dropped_ids_from_covers(
+    lore, capsys, tmp_path, target
+):
+    seed_two_criteria(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, _, err = apply_plan(
+        lore, capsys, out_dir, three_task_plan(narrowing="dropped AC2 — the second can ship later"), repo=target)
+
+    lines = shown(lore, f"task/{PARENT}")["body"].splitlines()
+    assert rc == 0, err
+    assert lines[:7] == [f"**Value claim:** {CLAIM}", "", "**Covers:** AC1", "", "**Partially covers:** AC3", "",
+                         "**Narrowed:** dropped AC2 — the second can ship later"]
+
+
+def test_a_narrowing_whose_kept_list_the_covers_gate_refuses_writes_nothing(lore, capsys, tmp_path, target):
+    seed_two_criteria(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    kept_without_ac1 = {"AC2": "Second thing works.", "AC3": "Third thing works."}
+    done = lore(["record", "amend", f"spec/{SPEC}", "--reason", "drop AC1", "--initiated-by", "operator",
+                 "--base", shown(lore, f"spec/{SPEC}")["revision"]], spec_body(criteria=kept_without_ac1))
+    assert done.returncode == 0, done.stderr
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(
+        lore, capsys, out_dir, three_task_plan(narrowing="dropped AC2 — the second can ship later"), repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["covers-refused"]), err
+    assert vault_state(lore) == before
+
+
+@pytest.mark.parametrize(
+    "narrowing, code",
+    [("dropped AC7 — it is not on this parent", "narrowing-not-on-coverage"),
+     ("keep the slice small", "bad-narrowing"),
+     ("dropped AC1, AC2, AC3 — all of it", "narrowing-drops-everything")],
+    ids=["id-not-on-coverage", "unreadable", "drops-everything"],
+)
+def test_a_narrowing_that_cannot_be_applied_as_written_is_refused_and_writes_nothing(
+    narrowing, code, lore, capsys, tmp_path, target
+):
+    seed_two_criteria(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(narrowing=narrowing), repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
+    assert vault_state(lore) == before
+
+
+# -- folded entries ---------------------------------------------------------------------------------------------
+
+
+def seed_two_folded(lore):
+    seed_spec(lore, SPEC, spec_body(followups=TWO_ENTRIES))
+    seed_parent(lore, body=BODY + f"\n**Folds:** spec/{SPEC}#F1, spec/{SPEC}#F2\n")
+
+
+def fold_plan():
+    tasks = [task("First task"), task("Second task", depends_on=["First task"], resolves=["F1"])]
+    return three_task_plan(tasks=tasks, give_backs=[{"entry": "F2", "reason": "its work would balloon the slice"}])
+
+
+def test_a_folded_entry_with_a_resolves_line_is_named_by_its_child(lore, capsys, tmp_path, target):
+    seed_two_folded(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, fold_plan(), repo=target)
+
+    second = children_by_title(lore)["Second task"][0]
+    listed = found_work.list_entries(f"spec/{SPEC}", lore, folded_into=f"task/{PARENT}", vault="default")
+    assert rc == 0, err
+    assert f"named-by: task/{second} (ready)" in listed.split("F1\n", 1)[1]
+
+
+def test_a_given_back_entry_is_reopened_and_gone_from_the_parents_folds_line(lore, capsys, tmp_path, target):
+    seed_two_folded(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, fold_plan(), repo=target)
+
+    statuses = {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(spec_followups(lore))}
+    body = shown(lore, f"task/{PARENT}")["body"]
+    assert rc == 0, err
+    assert statuses == {"F1": ("folded", f"task/{PARENT}"), "F2": ("open", None)}
+    assert f"**Folds:** spec/{SPEC}#F1\n" in body and "F2" not in body.split("## Plan")[0]
+
+
+@pytest.mark.parametrize("status", ["dropped: nowhere: gone", "open", "folded into task/another-parent"],
+                         ids=["dropped", "open", "folded-elsewhere"])
+def test_a_plan_giving_back_an_entry_that_is_not_folded_here_is_refused_before_any_write(
+    status, lore, capsys, tmp_path, target
+):
+    seed_two_folded(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    head, _, tail = spec_followups(lore).rpartition(f"status: folded into task/{PARENT}")
+    done = lore(["record", "update", f"spec/{SPEC}", "--base", shown(lore, f"spec/{SPEC}")["revision"]],
+                head + f"status: {status}" + tail)
+    assert done.returncode == 0, done.stderr
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, fold_plan(), repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["entry-not-folded-here"]), err
+    assert vault_state(lore) == before
+
+
+# -- stale, replay and the order of the writes ------------------------------------------------------------------
+
+
+def test_a_parent_changed_after_preparation_is_stale_and_nothing_is_written(lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    body = shown(lore, f"task/{PARENT}")["body"]
+    assert lore(["record", "update", f"task/{PARENT}"], body + "\nA note added by someone else.\n").returncode == 0
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["stale"]), err
+    assert fields["changed"] and vault_state(lore) == before
+
+
+def test_the_awaiting_approval_mark_is_set_only_after_every_child_exists(lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    lore.inject(lambda argv, stdin: argv[:2] == ["record", "create"] and any("Third task" in a for a in argv))
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    labels = shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
+    assert rc == 2 and sorted(children_by_title(lore)) == ["First task", "Second task"], err
+    assert "craft/plan-awaiting-approval" not in labels
+    assert "3 write(s) landed before this refusal" in err
+
+    lore._injections.clear()
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    labels = shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
+    assert "craft/plan-awaiting-approval" in labels
+
+
+@pytest.mark.parametrize(
+    "nth, when, created",
+    [(3, "after", ["Third task"]), (4, "before", ["Third task"]), (4, "after", [])],
+    ids=["killed-between-the-second-and-third-child", "killed-before-the-third-child",
+         "killed-after-the-third-child-landed"],
+)
+def test_a_run_killed_around_the_third_child_resumes_and_creates_only_the_children_still_missing(
+    nth, when, created, lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    with pytest.raises(Crash):
+        apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target, runner=CrashingRunner(lore, nth, when))
+    capsys.readouterr()
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    made = [line.split(" | ")[2].split(";")[0] for line in fields["write"] if line.startswith("create-child")]
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    assert made == created
+    assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
+    assert "craft/plan-awaiting-approval" in shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
+
+
+def test_a_second_run_over_a_finished_plan_writes_nothing_more(lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"], fields.get("write")) == (0, ["written"], None), err
+    assert len(before[0]) == 3 and vault_state(lore) == before
+
+
+# -- worker-written fields that reach a command or a path -------------------------------------------------------
+
+HOSTILE = ["../x", "/etc/x", "-rf", 'a"b', "$(x)"]
+
+
+def with_title(doc, value):
+    doc["tasks"][0]["title"] = value
+    for later in doc["tasks"][1:]:
+        later["depends_on"] = [d for d in later["depends_on"] if d != "First task"]
+
+
+def with_dependency(doc, value):
+    doc["tasks"][1]["depends_on"] = [value]
+
+
+def with_file(doc, value):
+    doc["tasks"][0]["files"] = [value]
+
+
+def with_design_doc(doc, value):
+    doc["design_doc"] = value
+
+
+def with_resolves(doc, value):
+    doc["tasks"][0]["resolves"] = [value]
+
+
+def with_give_back(doc, value):
+    doc["give_backs"] = [{"entry": value, "reason": "too big"}]
+
+
+FIELDS = [with_title, with_dependency, with_file, with_design_doc, with_resolves, with_give_back]
+
+
+@pytest.mark.parametrize("value", HOSTILE, ids=["dotdot", "absolute", "dash", "quote", "subshell"])
+@pytest.mark.parametrize("change", FIELDS, ids=[f.__name__.removeprefix("with_") for f in FIELDS])
+def test_a_plan_with_a_hostile_field_is_refused_as_unsafe_and_no_record_is_written(
+    change, value, lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    change(doc, value)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["unsafe-plan-field"]), err
+    assert vault_state(lore) == before
+
+
+def test_a_files_entry_that_resolves_outside_the_target_repository_is_refused_and_no_record_is_written(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    (target / "link").symlink_to(tmp_path / "elsewhere")
+    doc = three_task_plan()
+    doc["tasks"][0]["files"] = ["link/thing.py"]
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["unsafe-plan-field"]), err
+    assert vault_state(lore) == before
+
+
+@pytest.mark.parametrize(
+    "change, code",
+    [(lambda d: d["tasks"][0].update(test_contract="- no extends line."), "no-extends-line"),
+     (lambda d: d["tasks"][0].update(delivers="token: abcdef123456"), "unsafe-text")],
+    ids=["no-extends-line", "credential-like-text"],
+)
+def test_a_plan_the_shape_check_refuses_is_refused_with_its_code_and_no_record_is_written(
+    change, code, lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    change(doc)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
+    assert vault_state(lore) == before
+
+
+# -- the prior-art decision records -----------------------------------------------------------------------------
+
+
+def test_each_prior_art_candidate_becomes_a_labelled_decision_record_linked_to_its_siblings(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    candidates = [{"name": "Kestra", "what": "pause tasks", "fit": "confirms the shape"},
+                  {"name": 'Ax"on $(x)', "what": "workflows", "fit": "too heavy"}]
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, three_task_plan(prior_art=candidates), repo=target)
+
+    assert rc == 0, err
+    assert decision_titles(lore) == [f"{TITLE}: Axon x", f"{TITLE}: Kestra"]
+    kestra = shown(lore, "decision/plan-the-first-thing-kestra")
+    assert kestra["sidecar"]["labels"]["craft/prior-art"] == "plan-the-first-thing"
+    assert kestra["sidecar"]["related"]["decision"] == ["plan-the-first-thing-axon-x"]
+    assert "**Fit:** confirms the shape" in kestra["body"].splitlines()
+
+
+# -- the design doc ---------------------------------------------------------------------------------------------
+
+DOC_TEXT = "## State — idle\n\nThe idle state shows the empty list.\n"
+
+
+def doc_plan():
+    return three_task_plan(design_doc="states.md")
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_design_doc_is_committed_alone_on_a_branch_that_is_not_the_default_and_recorded_on_the_parent(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    (target / "staged.txt").write_text("other work\n")
+    git(target, "add", "staged.txt")
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert rc == 0, err
+    assert git(target, "show", "--name-only", "--format=%s", "HEAD").splitlines() == [
+        f"docs({target.name}): design doc for {PARENT}", "", "docs/design/states.md"]
+    assert (target / "docs/design/states.md").read_text() == DOC_TEXT
+    assert git(target, "diff", "--cached", "--name-only") == "staged.txt"
+    assert shown(lore, f"task/{PARENT}")["sidecar"]["labels"]["craft/design-doc"] == "docs/design/states.md"
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_design_doc_has_credential_shaped_text_redacted_before_it_is_committed(lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target,
+                            attachments={"states.md": DOC_TEXT + "key AKIAABCDEFGHIJKLMNOP here\n"})
+
+    committed = git(target, "show", "HEAD:docs/design/states.md")
+    assert rc == 0, err
+    assert "AKIAABCDEFGHIJKLMNOP" not in committed and "key [redacted] here" in committed
+
+
+def on_branch(name):
+    def setup(repo):
+        git(repo, "branch", "-m", name)
+    return setup
+
+
+def trunk_by_origin(repo):
+    git(repo, "branch", "-m", "trunk")
+    git(repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+
+
+def detached(repo):
+    git(repo, "checkout", "-q", "--detach")
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+@pytest.mark.parametrize(
+    "setup, code",
+    [(on_branch("main"), "design-doc-on-default-branch"), (on_branch("master"), "design-doc-on-default-branch"),
+     (trunk_by_origin, "design-doc-on-default-branch"), (detached, "design-doc-detached-head")],
+    ids=["main", "master", "origin-head", "detached"],
+)
+def test_a_design_doc_on_the_default_branch_or_a_detached_head_is_refused_and_nothing_is_written(
+    setup, code, lore, capsys, tmp_path, target
+):
+    setup(target)
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    before, head = vault_state(lore), git(target, "rev-parse", "HEAD")
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
+    assert vault_state(lore) == before
+    assert git(target, "rev-parse", "HEAD") == head and not (target / "docs").exists()
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_branch_other_than_the_one_origin_names_is_not_the_default_branch(lore, capsys, tmp_path, target):
+    git(target, "branch", "-m", "main")
+    git(target, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+    git(target, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    assert git(target, "show", "HEAD:docs/design/states.md") == DOC_TEXT.strip()
+
+
+def an_absent_doc(attempt):
+    return None
+
+
+def a_symlinked_doc(attempt):
+    (attempt.parent / "secret.txt").write_text("not a design doc\n")
+    (attempt / "states.md").symlink_to(attempt.parent / "secret.txt")
+
+
+def an_oversize_doc(attempt):
+    (attempt / "states.md").write_text("x" * (plan_write.MAX_DOC_BYTES + 1))
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+@pytest.mark.parametrize("make", [an_absent_doc, a_symlinked_doc, an_oversize_doc],
+                         ids=["absent", "symlink", "oversize"])
+def test_a_design_doc_the_attempt_never_wrote_is_refused_and_nothing_is_written(make, lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    attempt = out_dir / "steps" / "0003-design" / "worker" / "attempt-1"
+    attempt.mkdir(parents=True)
+    make(attempt)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["design-doc-missing"]), err
+    assert vault_state(lore) == before
+
+
+# -- the write step on the engine -------------------------------------------------------------------------------
+
+
+def designed_run(plan_world, lore, plan):
+    seed_design(lore)
+    open_plan_run(plan_world)
+    worker_returns(plan_world, plan_world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designer = plan_world.next().json
+    stray = attempt_dir(designer).parent / "attempt-0"
+    stray.mkdir(parents=True, exist_ok=True)
+    (stray / "plan.json").write_text(json.dumps({**GOOD, "tasks": [task("A decoy")]}))
+    worker_returns(plan_world, designer, "designed", {"plan.json": plan})
+
+
+def test_the_write_step_applies_the_latest_design_attempts_plan_and_never_a_file_a_worker_names(plan_world, lore):
+    plan = {**GOOD, "give_backs": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    designed_run(plan_world, lore, plan)
+
+    assert plan_world.next().json["action"] == "end"
+
+    stored = plan_world.stub.written[0]
+    assert (stored["step"], stored["outcome"]) == ("write", "written")
+    assert sorted(children_by_title(lore)) == ["Read the inputs", "Write the result"]
+    assert "craft/plan-awaiting-approval" in shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
+
+
+def test_the_write_step_ends_the_run_stale_when_the_parent_changed_after_the_gather_step(plan_world, lore):
+    plan = {**GOOD, "give_backs": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    designed_run(plan_world, lore, plan)
+    body = shown(lore, f"task/{PARENT}")["body"]
+    assert lore(["record", "update", f"task/{PARENT}"], body + "\nChanged meanwhile.\n").returncode == 0
+
+    assert plan_world.next().json["action"] == "end"
+
+    assert plan_world.stub.written[0]["outcome"] == "stale"
+    assert children_by_title(lore) == {}

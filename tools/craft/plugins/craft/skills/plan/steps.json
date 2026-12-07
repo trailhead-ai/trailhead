@@ -29,10 +29,16 @@
       "agent": "plan-designer",
       "procedure": ["skills/plan/steps/design.md", "skills/_shared/slice.md"],
       "tools": ["Read", "Grep", "Glob", "Write"],
-      "outcomes": {"designed": "end"},
+      "outcomes": {"designed": "write"},
       "success": ["designed"],
       "files": {"designed": ["plan.json"]},
       "file_checks": {"plan.json": "plan_shape"}
+    },
+    {
+      "name": "write",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {"written": "end", "stale": "end", "refused": "end"}
     },
     {"name": "end", "kind": "end"}
   ]

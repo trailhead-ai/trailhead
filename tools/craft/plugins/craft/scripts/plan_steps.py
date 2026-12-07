@@ -15,6 +15,9 @@ find the run and is never passed on.
     gather    runs plan_prepare.py with `--gather`, after the scout: writes the designer's inputs file
               (`plan-inputs.json`). Outcomes: gathered, refused.
 
+    write     runs plan_write.py over the plan the latest accepted design attempt wrote (found through the run's log,
+              never a path a worker names). Outcomes: written, stale, refused. Writes `write-result.json`.
+
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them. A step
 that gains an outcome or a script is added to OUTCOMES, and the shipped step file's routing test reads it.
 
@@ -38,6 +41,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import found_work  # noqa: E402
 import plan_prepare  # noqa: E402
+import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -45,8 +49,14 @@ from gate_plumbing import Refusal  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
 
 PROG = "plan_steps.py"
-OUTCOMES = {"prepare": ("design", "stop", "pending", "refused"), "gather": ("gathered", "refused")}
-RESULT_FILES = {"prepare": "prepare-result.json", "gather": "gather-result.json"}
+OUTCOMES = {
+    "prepare": ("design", "stop", "pending", "refused"),
+    "gather": ("gathered", "refused"),
+    "write": ("written", "stale", "refused"),
+}
+RESULT_FILES = {"prepare": "prepare-result.json", "gather": "gather-result.json", "write": "write-result.json"}
+DESIGN_STEP = "design"
+PLAN_FILE = "plan.json"
 
 
 def _prepare(run: slice_steps.Run, repo: str, runner, env, step: str) -> str:
@@ -60,10 +70,24 @@ def _prepare(run: slice_steps.Run, repo: str, runner, env, step: str) -> str:
     outcome = first.removeprefix("outcome: ") if first.startswith("outcome: ") else ""
     if outcome not in OUTCOMES[step]:
         raise StepFailed("outcome-not-routed", f"plan_prepare.py said {outcome[:40]!r}, which this step does not route")
-    sp.write_json_atomically(
-        str(run.root / RESULT_FILES[step]),
-        {"step": step, "outcome": outcome, "fields": slice_steps._fields(out)},
-    )
+    if step == "gather" and outcome == "gathered":
+        plan_write.snapshot_parent(runner, run.spec, run.root)
+    _store(run, step, outcome, slice_steps._fields(out))
+    return outcome
+
+
+def _store(run: slice_steps.Run, step: str, outcome: str, fields: dict) -> None:
+    sp.write_json_atomically(str(run.root / RESULT_FILES[step]), {"step": step, "outcome": outcome, "fields": fields})
+
+
+def _write(run: slice_steps.Run, repo: str, runner, step: str) -> str:
+    attempt = slice_steps.latest_attempt(run, DESIGN_STEP)
+    if attempt is None:
+        raise StepFailed("no-design-attempt", "the run holds no accepted design attempt")
+    argv = ["--parent", run.spec, "--plan", str(attempt[0] / PLAN_FILE), "--dir", str(run.root), "--run", run.runid,
+            "--repo", repo]
+    outcome, fields = slice_steps._run_script(plan_write.main, argv, OUTCOMES[step], runner, "plan_write.py")
+    _store(run, step, outcome, fields)
     return outcome
 
 
@@ -91,7 +115,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         if run.spec != a.spec.removeprefix("task/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different parent")
         try:
-            outcome = _prepare(run, a.repo, runner, env, a.step)
+            outcome = (_write(run, a.repo, runner, a.step) if a.step == "write"
+                       else _prepare(run, a.repo, runner, env, a.step))
         except Refusal as r:
             raise StepFailed(r.reason_code, "a plan script refused") from None
     except StepFailed as failed:

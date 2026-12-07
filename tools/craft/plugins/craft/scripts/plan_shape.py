@@ -11,9 +11,13 @@ is written. The file is one JSON object of at most MAX_PLAN_BYTES with exactly t
     axioms          list[str]   ground truth the plan rests on
     unknowns        list[str]   what is not yet known
     reviewability   str   the size claim
-    narrowing       null | str   the cut made to fit the review norms, null when none
+    narrowing       null | str   the cut made to fit the review norms, null when none; else exactly one line,
+                                 `dropped AC<n>[, AC<m> ...] — <reason>` (ids separated by `, `, an em dash
+                                 between the ids and a non-empty reason); see parse_narrowing
     tasks           non-empty list of objects with exactly the keys
-                      title        str   one line, at most 120 characters, no control character or line break
+                      title        str   one line of at most 120 characters that is valid_title: it starts with a
+                                         letter or digit and holds only letters, digits, spaces and `,.:;()/+_-`, with
+                                         no `..` and no credential-like text
                       delivers     str   what the task makes true
                       test_contract str  its FIRST line is `Extends: <the test to extend, or none — why>`
                       files        list[str]   relative paths, none with a `..` segment, a leading `-` or `/`
@@ -33,7 +37,7 @@ be one of them, an id is not both resolved and given back, and, once that file i
 placed (resolved by a task or given back); a plan that places any entry with no such file is refused.
 
 Reason-codes: plan-not-readable, plan-keys, bad-type, unsafe-title, no-extends-line, unknown-dependency,
-dependency-cycle, duplicate-title, resolve-not-folded, entry-unplaced, entry-placed-twice, inputs-missing, bad-id, too-much-prior-art, bad-design-doc,
+dependency-cycle, duplicate-title, bad-narrowing, resolve-not-folded, entry-unplaced, entry-placed-twice, inputs-missing, bad-id, too-much-prior-art, bad-design-doc,
 unsafe-path, unsafe-text.
 """
 
@@ -54,6 +58,8 @@ PROG = "plan_shape.py"
 MAX_PLAN_BYTES = 256 * 1024
 MAX_PRIOR_ART = 3
 MAX_TITLE = 120
+TITLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ,.:;()/+_-]*")
+_NARROWING = re.compile(r"dropped (AC[1-9][0-9]*(?:, AC[1-9][0-9]*)*) — (\S[^\n\r]*)")
 INPUTS_FILE = "plan-inputs.json"
 KEYS = (
     "goal", "delta_design", "axioms", "unknowns", "reviewability", "narrowing", "tasks", "decisions", "questions",
@@ -102,10 +108,27 @@ def _strings(value, where: str) -> list[str]:
     return [_text(v, f"{where} item") for v in _list(value, where)]
 
 
+def valid_title(value) -> bool:
+    """The one rule for a task title (and a `depends_on` name): at most MAX_TITLE characters, starting with a letter or
+    digit, holding only letters, digits, spaces and `,.:;()/+_-`, with no `..`, no outer space and no credential-like
+    text. A title that passes is safe to hand a command as one argument and to write on one line of a record."""
+    return (isinstance(value, str) and len(value) <= MAX_TITLE and TITLE_RE.fullmatch(value) is not None
+            and value == value.strip() and ".." not in value and safe(value) == value)
+
+
+def parse_narrowing(text: str) -> tuple[list[str], str] | None:
+    """The dropped criterion ids (sorted by number, once each) and the reason of a narrowing line, or None when the
+    line is not exactly `dropped AC<n>[, AC<m> ...] — <reason>` on one line."""
+    match = _NARROWING.fullmatch(text)
+    if match is None or match.group(2) != match.group(2).strip():
+        return None
+    ids = sorted(set(match.group(1).split(", ")), key=lambda i: int(i[2:]))
+    return ids, match.group(2)
+
+
 def _title(value) -> str:
-    ok = isinstance(value, str) and value.strip() and value == value.strip() and len(value) <= MAX_TITLE
-    if not ok or safe(value) != value or any(ord(c) < 32 for c in value) or value.startswith("-"):
-        raise _Bad("unsafe-title", f"a task title must be one line of at most {MAX_TITLE} characters, safe to use")
+    if not valid_title(value):
+        raise _Bad("unsafe-title", f"a task title must be at most {MAX_TITLE} characters of the kind valid_title allows")
     return value
 
 
@@ -220,7 +243,8 @@ def _judge(path: Path) -> None:
     _strings(doc["axioms"], "axioms")
     _strings(doc["unknowns"], "unknowns")
     if doc["narrowing"] is not None:
-        _text(doc["narrowing"], "narrowing")
+        if parse_narrowing(_text(doc["narrowing"], "narrowing")) is None:
+            raise _Bad("bad-narrowing", "narrowing must be one line: `dropped AC<n>[, AC<m> ...] — <reason>`")
     resolved = _check_tasks(_list(doc["tasks"], "tasks"))
     decisions = [_exact(d, ("id", "question", "choice", "reasoning"), "a decision") for d in _list(doc["decisions"], "decisions")]
     _ids(decisions, "D", "decisions")

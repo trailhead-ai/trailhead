@@ -122,6 +122,33 @@ def title_with_a_credential(doc):
     doc["tasks"][1]["depends_on"] = [doc["tasks"][0]["title"]]
 
 
+def title_with_a_quote(doc):
+    doc["tasks"][0]["title"] = 'Read "the" inputs'
+    doc["tasks"][1]["depends_on"] = ['Read "the" inputs']
+
+
+def title_with_a_subshell(doc):
+    doc["tasks"][0]["title"] = "Read $(the) inputs"
+    doc["tasks"][1]["depends_on"] = ["Read $(the) inputs"]
+
+
+def title_with_a_parent_segment(doc):
+    doc["tasks"][0]["title"] = "Read ../the inputs"
+    doc["tasks"][1]["depends_on"] = ["Read ../the inputs"]
+
+
+def narrowing_without_ids(doc):
+    doc["narrowing"] = "Cut the paging."
+
+
+def narrowing_with_a_line_break(doc):
+    doc["narrowing"] = "dropped AC2 — cut\nthe paging"
+
+
+def narrowing_without_a_reason(doc):
+    doc["narrowing"] = "dropped AC2 — "
+
+
 def title_opening_with_a_dash(doc):
     doc["tasks"][0]["title"] = "-Read the inputs"
     doc["tasks"][1]["depends_on"] = ["-Read the inputs"]
@@ -190,6 +217,12 @@ VARIANTS = [
     (title_over_the_length_limit, "unsafe-title"),
     (title_with_a_credential, "unsafe-title"),
     (title_opening_with_a_dash, "unsafe-title"),
+    (title_with_a_quote, "unsafe-title"),
+    (title_with_a_subshell, "unsafe-title"),
+    (title_with_a_parent_segment, "unsafe-title"),
+    (narrowing_without_ids, "bad-narrowing"),
+    (narrowing_with_a_line_break, "bad-narrowing"),
+    (narrowing_without_a_reason, "bad-narrowing"),
     (goal_with_a_control_character, "unsafe-text"),
     (duplicate_title, "duplicate-title"),
     (no_tasks, "bad-type"),
@@ -216,11 +249,21 @@ def test_a_plan_with_the_most_prior_art_candidates_passes(tmp_path):
 
 
 def test_a_plan_with_a_narrowing_a_design_doc_and_no_folds_passes(tmp_path):
-    doc = variant(lambda d: d.update(narrowing="Cut the paging.", design_doc="design.md"))
+    doc = variant(lambda d: d.update(narrowing="dropped AC2 — cut the paging", design_doc="design.md"))
     doc["tasks"][1]["resolves"] = []
     doc["give_backs"] = []
 
     assert plan_shape.check_file(write(tmp_path, doc, folded="no entries are folded into task/parent")) is None
+
+
+@pytest.mark.parametrize(
+    "text, dropped, reason",
+    [("dropped AC2 — cut the paging", ["AC2"], "cut the paging"),
+     ("dropped AC3, AC10, AC2 — they can ship later", ["AC2", "AC3", "AC10"], "they can ship later")],
+    ids=["one-id", "several-ids-in-numeric-order"],
+)
+def test_a_narrowing_line_reads_back_as_its_dropped_ids_and_reason(text, dropped, reason):
+    assert plan_shape.parse_narrowing(text) == (dropped, reason)
 
 
 @pytest.mark.parametrize("change, code", VARIANTS, ids=[f"{c.__name__}-{k}" for c, k in VARIANTS])
