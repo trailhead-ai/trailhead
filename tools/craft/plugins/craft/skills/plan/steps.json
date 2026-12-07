@@ -1,0 +1,12 @@
+{
+  "ritual": "plan",
+  "steps": [
+    {
+      "name": "prepare",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {"design": "end", "stop": "end", "pending": "end", "refused": "end"}
+    },
+    {"name": "end", "kind": "end"}
+  ]
+}
