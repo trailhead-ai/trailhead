@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import stat
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import pytest
 from _lore_runner import LoreRunner
 from test_run_dir import env_for, make_repo
 from test_run_engine import AGENTS, Stub, World, hermetic  # noqa: F401
+from test_plan_shape import GOOD
 from test_spec_parts import ENTRY, revisions, seed_spec, seed_task, spec_body
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
@@ -55,10 +57,12 @@ def seed_child(lore, title):
     return done.stdout.splitlines()[0]
 
 
-def prepare(lore, capsys, tmp_path, *, parent=PARENT, repo=None):
+def prepare(lore, capsys, tmp_path, *, parent=PARENT, repo=None, gather=False):
     out_dir = tmp_path / "out"
     out_dir.mkdir(exist_ok=True)
     argv = [f"--parent={parent}", "--dir", str(out_dir)]
+    if gather:
+        argv.append("--gather")
     if repo:
         argv += ["--repo", str(repo)]
     rc = plan_prepare.main(argv, runner=lore)
@@ -68,6 +72,12 @@ def prepare(lore, capsys, tmp_path, *, parent=PARENT, repo=None):
         key, _, value = line.partition(": ")
         fields.setdefault(key, []).append(value)
     return rc, fields, captured.err, out_dir
+
+
+def gathered(lore, capsys, tmp_path):
+    """What the run does on the design route: prepare, then (after the scout) gather. Returns gather's result."""
+    prepare(lore, capsys, tmp_path)
+    return prepare(lore, capsys, tmp_path, gather=True)
 
 
 def inputs_of(out_dir) -> dict:
@@ -180,10 +190,10 @@ def test_the_inputs_file_holds_the_covered_criteria_in_their_own_words_for_exact
     seed_spec(lore, SPEC, spec_body())
     seed_parent(lore, body=f"**Value claim:** {CLAIM}\n\n**Covers:** {covers}\n")
 
-    rc, fields, err, out_dir = prepare(lore, capsys, tmp_path)
+    rc, fields, err, out_dir = gathered(lore, capsys, tmp_path)
 
     doc = inputs_of(out_dir)
-    assert (rc, fields["outcome"], fields["inputs"]) == (0, ["design"], [str(out_dir / "plan-inputs.json")]), err
+    assert (rc, fields["outcome"], fields["inputs"]) == (0, ["gathered"], [str(out_dir / "plan-inputs.json")]), err
     assert doc["criteria"] == expected
     assert doc["covers"] == list(expected)
 
@@ -194,7 +204,7 @@ def test_the_inputs_file_carries_the_parents_claim_coverage_states_and_the_specs
     seed_spec(lore, SPEC, spec_body(questions="- Which store holds it?"))
     seed_parent(lore, body=BODY + "\n## Enumerated states\n\n- empty\n- full\n")
 
-    _, _, err, out_dir = prepare(lore, capsys, tmp_path)
+    _, _, err, out_dir = gathered(lore, capsys, tmp_path)
 
     doc = inputs_of(out_dir)
     assert (doc["parent"], doc["title"], doc["spec"], doc["value_claim"]) == (PARENT, TITLE, SPEC, CLAIM), err
@@ -207,7 +217,7 @@ def test_the_inputs_file_is_private_and_holds_only_the_documented_keys(lore, cap
     seed_spec(lore, SPEC, spec_body())
     seed_parent(lore)
 
-    _, _, _, out_dir = prepare(lore, capsys, tmp_path)
+    _, _, _, out_dir = gathered(lore, capsys, tmp_path)
 
     path = out_dir / "plan-inputs.json"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -218,9 +228,42 @@ def test_the_spec_body_itself_is_never_copied_into_the_inputs_file(lore, capsys,
     seed_spec(lore, SPEC, spec_body() + "\n## Non-Goals\n\nUNIQUE-NON-GOAL-WORDS\n")
     seed_parent(lore)
 
-    _, _, _, out_dir = prepare(lore, capsys, tmp_path)
+    _, _, _, out_dir = gathered(lore, capsys, tmp_path)
 
     assert "UNIQUE-NON-GOAL-WORDS" not in (out_dir / "plan-inputs.json").read_text()
+
+
+def test_the_design_route_writes_only_the_scouts_inputs_holding_the_title_and_value_claim(lore, capsys, tmp_path):
+    seed_spec(lore, SPEC, spec_body(questions="- Which store holds it?"))
+    seed_parent(lore, body=BODY + "\n## Enumerated states\n\n- empty\n")
+
+    rc, fields, err, out_dir = prepare(lore, capsys, tmp_path)
+
+    path = out_dir / "prior-art-inputs.json"
+    assert (rc, fields["outcome"], fields["inputs"]) == (0, ["design"], [str(path)]), err
+    assert sorted(p.name for p in out_dir.iterdir()) == ["prior-art-inputs.json"]
+    assert json.loads(path.read_text()) == {"title": TITLE, "value_claim": CLAIM}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("mark", ["craft/plan-awaiting-approval=", "craft/plan-council-pending="])
+def test_a_resumed_route_runs_no_scout_so_it_writes_the_inputs_file_and_no_scout_file(mark, lore, capsys, tmp_path):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore, body=BODY + PLAN_SECTIONS, labels=("craft/slice-parent=", mark))
+
+    _, _, _, out_dir = prepare(lore, capsys, tmp_path)
+
+    assert sorted(p.name for p in out_dir.iterdir()) == ["plan-inputs.json"]
+
+
+def test_gather_refuses_a_parent_that_cannot_be_planned_and_writes_nothing(lore, capsys, tmp_path):
+    seed_spec(lore, SPEC, spec_body(), status="draft")
+    seed_parent(lore)
+
+    rc, fields, _, out_dir = prepare(lore, capsys, tmp_path, gather=True)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["spec-not-ready"])
+    assert list(out_dir.iterdir()) == []
 
 
 # -- the migration bar and the maturity calibration -------------------------------------------------------------
@@ -238,7 +281,7 @@ def test_the_migration_bar_is_carried_as_suppressed_only_when_its_whole_token_sa
     seed_spec(lore, SPEC, spec_body() + stamp)
     seed_parent(lore)
 
-    _, _, err, out_dir = prepare(lore, capsys, tmp_path)
+    _, _, err, out_dir = gathered(lore, capsys, tmp_path)
 
     bar = inputs_of(out_dir)["migration_bar"]
     assert (bar["level"], bar["suppressed"]) == (level, suppressed), err
@@ -249,7 +292,7 @@ def test_the_maturity_calibration_block_is_the_one_maturity_bars_renders_for_the
     seed_spec(lore, SPEC, spec_body() + "\n## Maturity\n\n- trailhead: prototype\n")
     seed_parent(lore)
 
-    _, _, err, out_dir = prepare(lore, capsys, tmp_path)
+    _, _, err, out_dir = gathered(lore, capsys, tmp_path)
 
     block = inputs_of(out_dir)["maturity"]
     assert (block["level"], block["basis"]) == ("prototype", "stamp"), err
@@ -280,7 +323,7 @@ def test_lesson_decision_and_dropped_task_hits_for_the_titles_terms_are_listed_a
         done = lore(["record", "create", "--kind", kind, "--title", title, "--status", status], "body\n")
         assert done.returncode == 0, done.stderr
 
-    _, _, err, out_dir = prepare(lore, capsys, tmp_path)
+    _, _, err, out_dir = gathered(lore, capsys, tmp_path)
 
     hits = inputs_of(out_dir)["hits"]
     assert {k: sorted(h["id"] for h in v) for k, v in hits.items()} == {
@@ -313,6 +356,7 @@ def test_an_open_entry_the_parent_names_on_its_folds_line_is_folded_into_the_par
 
     assert (rc, fields["outcome"], fields["folded"]) == (0, ["design"], ["F1"]), err
     assert f"status: folded into task/{PARENT}" in spec_followups(lore)
+    prepare(lore, capsys, tmp_path, gather=True)
     assert "A deferred cleanup" in inputs_of(out_dir)["folded_entries"]
 
 
@@ -326,6 +370,7 @@ def test_an_entry_already_folded_into_the_parent_is_left_alone(lore, capsys, tmp
     assert (rc, fields["outcome"], "folded" in fields, "fold-failed" in fields) == (0, ["design"], False, False), err
     assert revisions(lore, [f"spec/{SPEC}"]) == before
     assert [a for a, _ in lore.calls if a[:2] == ["record", "update"]] == []
+    prepare(lore, capsys, tmp_path, gather=True)
     assert "A deferred cleanup" in inputs_of(out_dir)["folded_entries"]
 
 
@@ -350,7 +395,7 @@ def test_a_failed_fold_is_reported_and_preparation_still_finishes(lore, capsys, 
     assert (rc, fields["outcome"], "folded" in fields) == (0, ["design"], False), err
     assert fields["fold-failed"] == ["write-failed"]
     assert fields["fold-entries"] == ["F1"]
-    assert (out_dir / "plan-inputs.json").is_file()
+    assert (out_dir / "prior-art-inputs.json").is_file()
 
 
 # -- the marks, and a parent that is already planned ------------------------------------------------------------
@@ -548,6 +593,132 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
     assert set(adapter_steps) <= set(plan_steps.OUTCOMES), "a step the adapter does not know"
     for name, step in adapter_steps.items():
         assert set(plan_steps.OUTCOMES[name]) <= set(step["outcomes"]), f"{name} prints an outcome it does not route"
-    assert {"prepare"} <= set(adapter_steps)
+    assert {"prepare", "gather"} <= set(adapter_steps)
     for step in loaded.values():
         assert set(step["outcomes"].values()) <= set(loaded), f"{step['name']} routes to a step the file lacks"
+
+
+# -- the design route on the engine: scout, gather, designer ----------------------------------------------------
+
+PLUGIN = AGENTS.parent
+
+
+def attempt_dir(action) -> Path:
+    return Path(action["inputs"]["attempt_dir"])
+
+
+def worker_returns(world, action, outcome, files):
+    for name, content in files.items():
+        (attempt_dir(action) / name).write_text(content if isinstance(content, str) else json.dumps(content))
+    world.put_report(action, outcome=outcome, files=list(files))
+    got = world.returned()
+    assert got.code == 0, got.err
+    return got
+
+
+SCOUT_FILE = {"candidates": [{"name": "Kestra", "what": "pause tasks", "fit": "confirms the shape"}]}
+
+
+def test_the_scout_runs_before_the_inputs_file_exists_and_the_designer_runs_after_it(plan_world, lore):
+    seed_design(lore)
+    open_plan_run(plan_world)
+
+    scout = plan_world.next().json
+    root = Path(scout["inputs"]["run_dir"])
+    assert scout["step"] == "prior-art" and scout["agent"] == "prior-art-scout"
+    assert {p.name for p in root.iterdir() if p.is_file()} >= {"prior-art-inputs.json"}
+    assert not (root / "plan-inputs.json").exists()
+
+    worker_returns(plan_world, scout, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designer = plan_world.next().json
+
+    assert designer["step"] == "design" and designer["agent"] == "plan-designer"
+    assert set(json.loads((root / "plan-inputs.json").read_text())) == set(plan_prepare.INPUT_KEYS)
+    assert [Path(p).name for p in designer["procedure"]] == ["design.md", "slice.md"]
+
+
+def test_a_designer_that_writes_a_valid_plan_ends_the_design_step(plan_world, lore):
+    seed_design(lore)
+    open_plan_run(plan_world)
+    worker_returns(plan_world, plan_world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designer = plan_world.next().json
+    plan = {**GOOD, "give_backs": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+
+    worker_returns(plan_world, designer, "designed", {"plan.json": plan})
+
+    assert plan_world.next().json["action"] == "end"
+
+
+def test_a_plan_with_a_task_lacking_an_extends_line_is_refused_at_the_report_with_the_shape_checks_code(
+    plan_world, lore, capsys
+):
+    seed_design(lore)
+    open_plan_run(plan_world)
+    worker_returns(plan_world, plan_world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designer = plan_world.next().json
+    tasks = [{**t, "resolves": []} for t in GOOD["tasks"]]
+    tasks[0]["test_contract"] = "- checked."
+    attempt_dir(designer).joinpath("plan.json").write_text(json.dumps({**GOOD, "give_backs": [], "tasks": tasks}))
+    report = {"outcome": "designed", "summary": "Did it.", "decision": None, "files": ["plan.json"], "evidence": []}
+
+    code = run_dir.main(
+        ["put", "--repo", str(plan_world.repo), "--vault", str(plan_world.vault), "--run", plan_world.run,
+         "--branch", designer["branch"], "--seq", str(designer["seq"]), "--attempt", str(designer["attempt"]),
+         "--kind", "report"],
+        stdin=io.BytesIO(json.dumps(report).encode()), env=plan_world.env,
+    )
+
+    err = capsys.readouterr().err
+    assert code != 0 and "reason-code: no-extends-line" in err
+    assert not (attempt_dir(designer) / "report.json").exists()
+
+
+# -- the shipped step file's two new workers ---------------------------------------------------------------------
+
+
+def shipped_plugin_with(tmp_path, agent, tools):
+    """A copy of the plugin's agents and plan procedure files whose `agent` definition holds `tools`."""
+    root = tmp_path / "plugin"
+    shutil.copytree(PLUGIN / "agents", root / "agents")
+    shutil.copytree(PLUGIN / "skills" / "plan" / "steps", root / "skills" / "plan" / "steps")
+    (root / "skills" / "_shared").mkdir()
+    shutil.copy(PLUGIN / "skills" / "_shared" / "slice.md", root / "skills" / "_shared" / "slice.md")
+    path = root / "agents" / f"{agent}.md"
+    text = path.read_text()
+    path.write_text(text.replace(f"tools: {steps.agent_tools(path) and ', '.join(steps.agent_tools(path))}",
+                                 f"tools: {tools}", 1))
+    return root
+
+
+def load_shipped(root):
+    return steps.load_steps(STEP_FILE, agents_dir=root / "agents", harness_names=set())
+
+
+def test_the_design_and_prior_art_steps_load_with_their_agents_and_declared_tools():
+    loaded = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]
+
+    assert (loaded["design"]["agent"], loaded["design"]["tools"]) == ("plan-designer", ["Read", "Grep", "Glob", "Write"])
+    assert (loaded["prior-art"]["agent"], loaded["prior-art"]["tools"]) == (
+        "prior-art-scout", ["Read", "WebSearch", "Write"])
+    assert steps.agent_tools(AGENTS / "plan-designer.md") == loaded["design"]["tools"]
+    assert steps.agent_tools(AGENTS / "prior-art-scout.md") == loaded["prior-art"]["tools"]
+    assert loaded["design"]["file_checks"] == {"plan.json": "plan_shape"}
+    assert [loaded[n]["outcomes"][o] for n, o in (("prepare", "design"), ("prior-art", "surveyed"),
+                                                  ("gather", "gathered"))] == ["prior-art", "gather", "design"]
+
+
+@pytest.mark.parametrize(
+    "agent, added, code",
+    [("plan-designer", "Agent", "agent-can-start-agent"), ("plan-designer", "WebSearch", "agent-tool-not-declared"),
+     ("plan-designer", "WebFetch", "agent-tool-not-declared"), ("plan-designer", "Bash", "agent-tool-not-declared"),
+     ("prior-art-scout", "WebFetch", "agent-tool-not-declared"), ("prior-art-scout", "Grep", "agent-tool-not-declared")],
+    ids=["designer-agent", "designer-websearch", "designer-webfetch", "designer-bash", "scout-webfetch", "scout-grep"],
+)
+def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_refused(agent, added, code, tmp_path):
+    current = ", ".join(steps.agent_tools(AGENTS / f"{agent}.md"))
+    root = shipped_plugin_with(tmp_path, agent, f"{current}, {added}")
+
+    with pytest.raises(steps.StepFileError) as refused:
+        load_shipped(root)
+
+    assert refused.value.code == code and refused.value.field == "agent"

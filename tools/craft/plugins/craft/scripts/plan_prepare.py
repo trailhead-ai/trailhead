@@ -3,7 +3,7 @@
 brings in the follow-up entries the parent folds, gathers what a plan is designed from into one file, and reports
 which way the step goes.
 
-    plan_prepare.py --parent P --dir DIR [--repo R] [--vault V]
+    plan_prepare.py --parent P --dir DIR [--repo R] [--vault V] [--gather]
 
 `P` is the slice parent's task name, bare or `task/<name>`; it must match the safe-name shape with no `..` segment
 and no leading `-` (give such a value as `--parent=<value>`). `DIR` is the run directory the inputs file lands in.
@@ -26,8 +26,13 @@ decides:
     pending   the parent carries `craft/plan-council-pending` (this decides before the approval mark).
     stop      the parent carries `craft/plan-awaiting-approval`.
     design    neither mark, and nothing planned yet.
+    gathered  `--gather` only: the checks above passed and the inputs file was written (see below).
 
-The outcomes pending, stop and design all write the inputs file, so a run resumed in a new run directory has it.
+The outcomes pending and stop write the inputs file, so a run resumed in a new run directory has it. The outcome
+design writes only `prior-art-inputs.json` (PRIOR_ART_KEYS: `title` and `value_claim`, atomically, mode 0600) and no
+`plan-inputs.json`: a worker may read any file in its run directory, so the prior-art scout, which holds a web tool,
+must find no vault text there. The run's `gather` step runs this script again with `--gather`, after the scout, and
+that run writes `plan-inputs.json` (and prints `outcome: gathered`); every check above still applies to it.
 Before it is written, each open entry the parent's `**Folds:**` line names (`spec/<spec>#F<n>`; an id of another
 spec or one that is not `F<n>` is skipped) is folded into the parent through found_work.py `entry`. A fold that
 fails never changes the outcome: stdout then carries `fold-failed: <reason-code>` and `fold-entries: F1, ...`, and
@@ -85,6 +90,8 @@ from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
 
 PROG = "plan_prepare.py"
 INPUTS_FILE = "plan-inputs.json"
+PRIOR_ART_FILE = "prior-art-inputs.json"
+PRIOR_ART_KEYS = ("title", "value_claim")
 INPUT_KEYS = (
     "parent", "title", "spec", "value_claim", "covers", "partial_covers", "enumerated_states", "criteria",
     "open_questions", "folded_entries", "migration_bar", "maturity", "hits",
@@ -330,8 +337,13 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
         "folded_entries": _folded_text(runner, spec, name, vault), "migration_bar": bar, "maturity": maturity,
         "hits": hits,
     }
-    path = out_dir / INPUTS_FILE
-    sp.write_json_atomically(str(path), inputs)
+    if outcome == "design" and not args.gather:
+        path = out_dir / PRIOR_ART_FILE
+        sp.write_json_atomically(str(path), {key: inputs[key] for key in PRIOR_ART_KEYS})
+    else:
+        path = out_dir / INPUTS_FILE
+        sp.write_json_atomically(str(path), inputs)
+        outcome = "gathered" if args.gather else outcome
     lines = [f"inputs: {path}"]
     if folded:
         lines.append(f"folded: {', '.join(folded)}")
@@ -346,6 +358,7 @@ def _parse(argv: list[str]):
     ap.add_argument("--dir", required=True)
     ap.add_argument("--repo")
     ap.add_argument("--vault")
+    ap.add_argument("--gather", action="store_true")
     return ap.parse_args(argv)
 
 

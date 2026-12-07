@@ -1390,6 +1390,14 @@
         "scripts/found_work.py",
         "scripts/followup_sweep.py"
       ]
+    },
+    "plan-designer-writes-a-phase-ordered-plan-and-parks-a-spec-change": {
+      "measures": [
+        "skills/plan/steps/design.md",
+        "skills/_shared/slice.md",
+        "agents/plan-designer.md",
+        "evals/_lib/stage_designer_inputs.py"
+      ]
     }
   }
 }
