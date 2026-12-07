@@ -525,16 +525,44 @@ class TestSeveralOpenRuns:
 
         denied(world.call(payload), "Write", "no-current-worker", role="slice-entry-checker")
 
-    def test_when_two_runs_both_have_this_worker_current_its_write_is_denied_as_ambiguous_in_each_runs_denials_file(
-        self, world, two
-    ):
+    @pytest.fixture
+    def both(self, world, two):
+        """Two open runs, each with the propose step's worker attempt open: (first root, first attempt, second
+        root, second attempt)."""
         first_root, first_attempt = two
-        world.begin_propose()
-        second_root = world.root
+        second_attempt = world.begin_propose()
+        return first_root, first_attempt, world.root, second_attempt
 
-        denied(
-            world.call(world.payload("Write", {"file_path": str(first_attempt / "p.json")})), "Write", "ambiguous-run"
-        )
+    @pytest.mark.parametrize("which", [1, 3])
+    def test_when_two_runs_both_have_this_worker_current_it_may_write_either_runs_open_attempt(
+        self, world, both, which
+    ):
+        allowed(world.call(world.payload("Write", {"file_path": str(both[which] / "proposal.json")})))
+
+    def test_when_two_runs_both_have_this_worker_current_a_write_placed_in_a_run_whose_log_has_a_gap_is_unresolvable(
+        self, world, both
+    ):
+        (log,) = (world.vault / "events").rglob("*.jsonl")
+        with log.open("a") as f:
+            f.write("not an event\n")
+
+        done = world.call(world.payload("Write", {"file_path": str(both[1] / "p.json")}))
+
+        assert done.returncode == 2
+        assert "role=slice-proposer tool=Write rule=unresolvable" in done.stderr.splitlines()[-1]
+
+    def test_when_two_runs_both_have_this_worker_current_it_may_read_its_working_tree(self, world, both):
+        allowed(world.call(read(world, world.repo / "f.txt")))
+
+    def test_when_two_runs_both_have_this_worker_current_it_still_cannot_read_a_vault_record(self, world, both):
+        denied(world.call(read(world, world.vault / RECORD)), "Read", "vault-read")
+
+    def test_when_two_runs_both_have_this_worker_current_a_write_in_neither_attempt_is_denied_as_ambiguous_in_each_runs_denials_file(  # noqa: E501
+        self, world, both
+    ):
+        first_root, _, second_root, _ = both
+
+        denied(world.call(world.payload("Write", {"file_path": str(world.repo / "p.json")})), "Write", "ambiguous-run")
 
         for root in (first_root, second_root):
             (line,) = (root / worker_guard.DENIALS_FILE).read_text().splitlines()
@@ -652,9 +680,7 @@ class TestOffSwitchAndDenialsFile:
 
     def test_the_latest_denial_of_a_role_skips_the_later_lines_of_other_roles_and_log_only_lines(self, world, attempt):
         world.call(read(world, world.vault / RECORD))
-        world.call(
-            world.payload("Write", {"file_path": str(attempt / "r.json")}, agent="craft:slice-entry-checker")
-        )
+        world.call(world.payload("Write", {"file_path": str(attempt / "r.json")}, agent="craft:slice-entry-checker"))
         world.call(world.payload("Write", {"file_path": str(world.repo / "x")}), {worker_guard.LOG_ONLY_ENV: "1"})
 
         denial = worker_guard.latest_denial(world.root, "slice-proposer")
