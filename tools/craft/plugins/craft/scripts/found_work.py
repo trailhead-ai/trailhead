@@ -224,7 +224,7 @@ reads ONE JSON document on stdin:
     {"transition": "fold"|"done"|"reopen"|"drop"|"restore", "parent": "task/<id>", "spec": "spec/<id>",
      "entries": ["F2", ...], "reason": "<why>", "operator_answer": "<the operator's reply, in their words>"}
 
-`operator_answer` (optional string, read by `drop` only) is what the operator said when asked whether to drop an
+`operator_answer` (optional string, read by `drop` and `restore`) is what the operator said when asked whether to drop an
 urgent entry. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
 the answer in each drop's decision line is how the operator, and a reviewer, can see what was recorded. A document
 that carries one names exactly one entry, else it is refused `answered-drop-names-several-entries`: send one document
@@ -256,6 +256,13 @@ An entry already `dropped` with the same reason is a no-op. `restore` needs a `d
 title, `what` and `where`, with `found: restored from F<n>`; the dropped entry is left as it is. Its decision and
 result lines name the new entry's id, and a re-run while that new entry is still `open` appends nothing more.
 Both need a reason.
+A `restore` of an entry the checker dropped or merged (`dropped: nowhere: checker chk-<8 hex>: ...`) needs
+`operator_answer` too, else it is refused `restore-needs-operator` with nothing captured or written; one answer covers
+every entry the document names, since the operator confirmed the listed set. It is cleaned as a drop's is and ends the
+`entry-restored` decision line's `why` as ` (operator answered: "<answer>")`, never the entry. A restore of an
+operator-dropped entry takes no answer and ignores one. A checker-dropped entry that already has a restored copy
+(`_is_restored_copy`: `found: restored from F<n>` and the `restored by operator` verdict, at any status) whose status is
+not open is refused `already-restored`, naming the copy's id; a copy still open is the no-op above.
 Allowed moves: `fold` needs `open`; `done` and `reopen` need `folded into` this parent; `done` also needs a
 child of this parent at `done` whose `**Delivers:**` names the entry (`names_entry`), else `entry-not-built`.
 An entry already in the target state (`folded into` this parent for `fold`, `done by` this parent for
@@ -448,6 +455,8 @@ REASON_CODES = frozenset(
         "entry-already-checked",
         "entry-not-awaiting-operator",
         "keep-needs-operator",
+        "restore-needs-operator",
+        "already-restored",
         "bad-merge-target",
         "entry-not-built",
         "entry-not-dropped",
@@ -1815,13 +1824,18 @@ def _restored_found(entry: followups.Entry) -> str:
 
 
 def _is_restored_copy(candidate: followups.Entry, source: followups.Entry) -> bool:
-    """Whether `candidate` is the open entry a restore of `source` appended: open, `found:` the restored-from note,
-    and the `restored by operator` verdict only a restore writes."""
-    return (
-        candidate.status_kind == "open"
-        and candidate.found == _restored_found(source)
-        and ("restored by operator", None) in candidate.verdicts
-    )
+    """Whether `candidate` is an entry a restore of `source` appended, at any status: `found:` the restored-from note
+    (behind the security marker when `source` is marked), and the `restored by operator` verdict only a restore
+    writes. A forged `found:` line without the verdict is not a copy."""
+    return candidate.found == _restored_found(source) and ("restored by operator", None) in candidate.verdicts
+
+
+_CHECKER_DROP_RE = re.compile(r"nowhere: checker chk-[0-9a-f]{8}: ")
+
+
+def _is_checker_drop(entry: followups.Entry) -> bool:
+    """Whether `entry` is dropped or merged by the checker (`dropped: nowhere: checker chk-<8 hex>: ...`)."""
+    return entry.status_kind == "dropped" and _CHECKER_DROP_RE.match(entry.status_detail or "") is not None
 
 
 _REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
@@ -2177,9 +2191,24 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
                     "a security finding needs a path:line location in where", "security-detail-without-location"
                 )
         if m.kind == "restore":
-            prior = [r.id for r in parsed if _is_restored_copy(r, e)]
-            if prior:
-                new_id, changes = prior[0], False
+            copies = [r for r in parsed if _is_restored_copy(r, e)]
+            checker = _is_checker_drop(e)
+            if not checker:
+                m = replace(m, answer=None)
+            open_copies = [r.id for r in copies if r.status_kind == "open"]
+            if open_copies:
+                new_id, changes = open_copies[0], False
+            elif checker and copies:
+                raise Refusal(
+                    f"{e.id} was already restored as {copies[0].id}; that copy is not open, so it is not restored again",
+                    "already-restored",
+                )
+            elif checker and m.answer is None:
+                raise Refusal(
+                    f"{e.id} was dropped by the checker; ask the operator whether to restore it, then put their "
+                    'reply in the document as "operator_answer"',
+                    "restore-needs-operator",
+                )
             else:
                 next_id += 1
                 new_id = f"F{next_id}"
@@ -2467,13 +2496,13 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     ids = doc.get("entries")
     if not (isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids)):
         raise Refusal("entries must be a non-empty list of F<n>", "malformed-input")
-    answer = _operator_answer(doc.get("operator_answer")) if kind in ("drop", "keep") else None
+    answer = _operator_answer(doc.get("operator_answer")) if kind in ("drop", "keep", "restore") else None
     if kind == "keep" and answer is None:
         raise Refusal(
             "keeping an entry the checker dropped needs the operator's reply, in their words, as \"operator_answer\"",
             "keep-needs-operator",
         )
-    if answer is not None and len(ids) > 1:
+    if answer is not None and len(ids) > 1 and kind != "restore":
         raise Refusal(
             "an operator_answer is about one entry: send one document per entry, each with the answer the operator "
             "gave about that entry",
