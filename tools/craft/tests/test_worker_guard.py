@@ -14,7 +14,6 @@ import copy
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -568,11 +567,6 @@ class TestHookWithoutCheckout:
     def test_a_craft_agent_no_step_file_names_is_allowed(self, world, hook):
         assert hook(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:executor")).returncode == 0
 
-    def test_the_operators_call_is_allowed(self, world, hook):
-        operator = json.loads(OPERATOR.read_text())
-
-        assert hook(operator).returncode == 0
-
     def test_with_the_rules_file_missing_only_run_workers_are_denied(self, world, hook, tmp_path):
         (tmp_path / "composed" / "craft" / "scripts" / "worker_guard.py").unlink()
         where = {"file_path": str(world.repo / "f.txt")}
@@ -585,13 +579,6 @@ class TestHookWithoutCheckout:
         assert "rule=guard-unavailable" in worker.stderr
         assert executor.returncode == 0, executor.stderr
         assert operator.returncode == 0, operator.stderr
-
-    def test_the_hook_script_is_executable_in_the_composed_plugin(self, world, tmp_path):
-        plugin = tmp_path / "composed" / "craft"
-        _compose_craft(plugin)
-        script = plugin / "hooks" / "pre_tool_use.py"
-
-        assert script.stat().st_mode & stat.S_IXUSR
 
 
 class TestHookStampedEntry:

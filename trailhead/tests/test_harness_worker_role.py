@@ -97,10 +97,6 @@ def _rules(tmp_path, body):
 
 
 class TestPreToolUseEntry:
-    def test_operator_payload_exits_0_without_importing_the_rules(self, tmp_path):
-        done = _run_entry(_load("operator_session.json"), tmp_path / "missing_rules.py", tmp_path)
-        assert done.returncode == 0, done.stderr
-
     def test_operator_payload_imports_nothing_from_trailhead(self, tmp_path):
         done = _run_entry(_load("operator_session.json"), tmp_path / "missing_rules.py", tmp_path, "-X", "importtime")
         assert done.returncode == 0, done.stderr
