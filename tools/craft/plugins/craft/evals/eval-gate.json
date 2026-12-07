@@ -1317,6 +1317,9 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/steps/propose.md",
+        "agents/slice-proposer.md",
+        "agents/slice-entry-checker.md",
+        "skills/slice/steps/check-entries.md",
         "evals/_lib/stage_proposer_inputs.py"
       ]
     },
@@ -1324,6 +1327,9 @@
       "measures": [
         "skills/_shared/slice.md",
         "skills/slice/steps/propose.md",
+        "agents/slice-proposer.md",
+        "agents/slice-entry-checker.md",
+        "skills/slice/steps/check-entries.md",
         "evals/_lib/stage_proposer_inputs.py",
         "scripts/candidate_set.py",
         "evals/_lib/extract_step.sh"

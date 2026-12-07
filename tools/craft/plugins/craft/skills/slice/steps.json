@@ -20,7 +20,7 @@
       "name": "check-entries",
       "kind": "worker",
       "agent": "slice-entry-checker",
-      "procedure": ["agents/slice-entry-checker.md"],
+      "procedure": ["skills/slice/steps/check-entries.md", "agents/followup-checker.md"],
       "tools": ["Read", "Grep", "Glob", "Write"],
       "outcomes": {"checked": "recheck", "unchecked": "recheck"},
       "success": ["checked"]
@@ -43,7 +43,7 @@
       "name": "propose",
       "kind": "worker",
       "agent": "slice-proposer",
-      "procedure": ["skills/slice/steps/propose.md"],
+      "procedure": ["skills/slice/steps/propose.md", "skills/_shared/slice.md"],
       "tools": ["Read", "Write"],
       "outcomes": {"proposed": "stop", "no-proposal": "stop-result", "needs-decision": "stop-decision"},
       "success": ["proposed", "no-proposal", "needs-decision"],
