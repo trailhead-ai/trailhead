@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Claude Code pre-tool-use entry: confines craft's subagents through craft's guard rules.
 
-Registered by craft's hooks.json as ``python3 <repo>/trailhead/harness/claude_code_pre_tool_use.py``.
+Registered by craft's hooks.json through the plugin's hooks/pre_tool_use.py, which finds this checkout
+through the install's provenance stamp and runs ``python3 <repo>/trailhead/harness/claude_code_pre_tool_use.py``
+with $TRAILHEAD_GUARD_RULES set to the composed plugin's own scripts/worker_guard.py.
 Reads the hook payload on stdin. A payload with no ``agent_type`` key is the operator's own session:
 exit 0 at once, importing nothing from trailhead. A payload that names a subagent is resolved to a
 craft worker role by ``ClaudeCodeHarness.worker_role``; another plugin's agent (role None) is allowed.
 Otherwise the entry calls the guard rules, and from then on ANY exception exits 2 (Claude Code treats
 a hook that errors with another code as non-blocking, so a failure must be a block).
 
-Handoff to the guard rules (the guard task implements it):
+Handoff to the guard rules (craft's worker_guard.py implements it):
 
     rules module  : the Python file named by $TRAILHEAD_GUARD_RULES, default
-                    <repo>/tools/craft/plugins/craft/scripts/guard_rules.py
+                    <repo>/tools/craft/plugins/craft/scripts/worker_guard.py
     call          : decide(role: str, tool_name: str, tool_input: dict, payload: dict) -> (allow: bool, reason: str)
     allow         : exit 0.  deny: reason on stderr, exit 2.
-    absent file   : the rules do not exist yet, so the call is allowed.  A file that exists and
+    absent file   : there are no rules to apply, so the call is allowed (the plugin's hook checks the file first).  A file that exists and
                     raises (at import or in decide) exits 2.
 """
 
@@ -28,7 +30,7 @@ from pathlib import Path
 
 _RULES_ENV = "TRAILHEAD_GUARD_RULES"
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_DEFAULT_RULES = _REPO_ROOT / "tools" / "craft" / "plugins" / "craft" / "scripts" / "guard_rules.py"
+_DEFAULT_RULES = _REPO_ROOT / "tools" / "craft" / "plugins" / "craft" / "scripts" / "worker_guard.py"
 _PREFIX = "trailhead pre-tool-use guard:"
 
 

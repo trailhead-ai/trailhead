@@ -52,3 +52,4 @@
 name = "craft"
 base = ["skills/_shared", "templates", "scripts"]
 ruleset = "rules.md"
+hooks_json = "hooks/hooks.json"

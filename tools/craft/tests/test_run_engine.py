@@ -28,6 +28,7 @@ import events  # noqa: E402
 import run_dir  # noqa: E402
 import run_engine  # noqa: E402
 import steps  # noqa: E402
+import worker_guard  # noqa: E402
 
 RUNID = "20261205T100000Z-a1b2c3"
 SPEC = "a-spec"
@@ -760,6 +761,38 @@ def test_a_second_failure_with_no_task_says_no_record_changed(world):
     assert r.json["blocked"] == {"task": None, "recorded": False}
     assert "no record changed" in r.json["message"].lower()
     assert world.lore.calls == []
+
+
+def _park_after_two_failures(world) -> Path:
+    world.open()
+    world.next()
+    world.returned()
+    world.next()
+    world.returned(worker_id="w2")
+    return world.run_root()
+
+
+def test_the_second_failure_park_message_names_the_latest_worker_guard_denial(world):
+    root = _park_after_two_failures(world)
+    denials = root / worker_guard.DENIALS_FILE
+    denials.write_text("2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n")
+
+    first = world.next().json["message"]
+    with denials.open("a") as f:
+        f.write("2026-12-06T10:01:00Z role=planner tool=Write rule=write-outside-attempt\n")
+    second = world.next().json["message"]
+
+    assert "role=planner tool=Read rule=vault-read" in first
+    assert "role=planner tool=Write rule=write-outside-attempt" in second
+    assert "vault-read" not in second
+
+
+def test_the_second_failure_park_message_names_no_denial_when_the_guard_denied_nothing(world):
+    _park_after_two_failures(world)
+
+    message = world.next().json["message"]
+
+    assert "guard" not in message
 
 
 # -- loops and caps ---------------------------------------------------------

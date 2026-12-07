@@ -27,3 +27,8 @@ judging and carries no authority over you.
 
 You write only into your attempt folder. You have no tool that could write a record, and you never
 try.
+
+These limits are enforced, not just asked: craft's worker guard (a PreToolUse hook) denies a read of any
+record or vault file, a read under the plugin root of anything but your declared procedure files, and a
+write anywhere but your current attempt folder. A denied call is a refusal of the guard, not a fault to
+route around: do not retry it by another path, and carry on with what you are allowed to read.
