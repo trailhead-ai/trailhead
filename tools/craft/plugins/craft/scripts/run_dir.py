@@ -212,7 +212,7 @@ NEXT_STEP = {
     "decision-shape": "make decision null or {question, options, recommendation} and put it again",
     "decision-options-few": "give a decision at least two options, or set decision to null, and put it again",
     "recommendation-not-an-option": "make the recommendation one of the options and put it again",
-    "files-shape": "make files a list of paths relative to the attempt folder and put it again",
+    "files-shape": "make files a list of paths inside the attempt folder and put it again",
     "file-outside-attempt": "list only files inside the attempt folder and put it again",
     "file-not-regular": "list only regular files, not folders, pipes or devices, and put it again",
     "file-missing": "write the listed file into the attempt folder, or drop it from files, and put it again",
@@ -1023,7 +1023,13 @@ def _validate_report(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
 
 
 def _check_listed_file(attempt_dir: Path, f: str) -> None:
-    """Refuse unless f names a regular file inside the attempt folder reached through no symlink."""
+    """Refuse unless f names a regular file inside the attempt folder reached through no symlink.
+
+    f is a path relative to the attempt folder, or a full path that starts with the attempt folder's own
+    path. A full path is compared as text and cut to its relative part, so the walk below, which refuses
+    `..`, `.` and every symlink on the way, judges both forms the same way."""
+    if os.path.isabs(f) and Path(f).is_relative_to(attempt_dir):
+        f = str(Path(f).relative_to(attempt_dir))
     parts = Path(f).parts
     if os.path.isabs(f) or not parts or ".." in parts or "." in parts:
         raise Refusal(f"file {f[:60]!r} is not inside the attempt folder", "file-outside-attempt")

@@ -1254,6 +1254,39 @@ class TestReportShape:
         assert r.code == 0
         assert (d / "full.md").stat().st_size == run_dir.REPORT_MAX_BYTES + 1
 
+    def test_a_report_listing_its_files_by_full_path_inside_the_attempt_folder_is_valid(self, call, repo):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        (d / "notes.md").write_text("n\n")
+        (d / "report.json").write_text(json.dumps(good_report(files=[str(d / "notes.md")])))
+        got = verdict(call, repo, run, "a")
+        assert got.fields()["verdict"] == "valid"
+
+    @pytest.mark.parametrize(
+        "listed, code",
+        [
+            (lambda d: d.parent / "leak.md", "file-outside-attempt"),
+            (lambda d: Path(f"{d}/../leak.md"), "file-outside-attempt"),
+            (lambda d: Path(f"{d}-other/leak.md"), "file-outside-attempt"),
+            (lambda d: d / "sub" / "x.md", "symlink"),
+        ],
+        ids=["sibling-folder", "climbs-out", "folder-sharing-the-prefix", "through-a-symlinked-folder"],
+    )
+    def test_a_full_path_that_does_not_reach_a_plain_file_inside_the_attempt_folder_is_refused(
+        self, call, repo, listed, code
+    ):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        (d.parent / "leak.md").write_text("l\n")
+        Path(f"{d}-other").mkdir()
+        (Path(f"{d}-other") / "leak.md").write_text("l\n")
+        (d / "real").mkdir()
+        (d / "real" / "x.md").write_text("x\n")
+        (d / "sub").symlink_to("real")
+        r = put_report(call, repo, run, good_report(files=[str(listed(d))]))
+        assert (r.code, r.reason) == (2, code)
+        assert not (d / "report.json").exists()
+
     def test_a_report_written_past_put_that_breaks_the_shape_fails_the_attempt(self, call, repo, vault):
         run = open_run(call, repo)
         d = attempt_of(begin(call, repo, run))
