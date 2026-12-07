@@ -222,9 +222,12 @@ HELD_ANSWER_HINT = (
 )
 
 
-def render_refused(codes: list[str]) -> str:
-    """The stop message for a proposal the plan refused: a fixed line, never the proposal's own words."""
+def render_refused(codes: list[str], details: list[str] | None = None) -> str:
+    """The stop message for a proposal the plan refused: a fixed line, and the plan's `detail` lines, which only a
+    refusal whose words are all the code's own carries; never the proposal's own words."""
     code = ", ".join(c for c in codes if _CODE.fullmatch(c)) or "unknown"
+    said = [plain(d) for d in details or []]
+    code = "\n\n".join([code, *said]) if said else code
     hint = [HELD_ANSWER_HINT, ""] if "operator-answer-not-recorded" in codes else []
     return "\n".join(["# The proposal cannot be applied", "", f"proposal refused: {code}", "",
                       "Nothing was written. A fresh proposal reads the spec as it is now.", "", *hint,
@@ -372,7 +375,7 @@ def _stop_message(step: str, run: steps.Run, spec: SpecView, runner) -> str:
             writes = [f"- {w}" for w in fields.get("write", [])]
             blocked = None
             if outcome == "refused":
-                return render_refused(fields.get("reason-code", []))
+                return render_refused(fields.get("reason-code", []), fields.get("detail", []))
             if outcome != "plan":
                 blocked = [f"- {c}" for c in fields.get("changed", [])]
             return render_proposal(proposal, statement, spec, tokens, writes, blocked)

@@ -12,7 +12,10 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              (success outcome -> the evidence claims it needs; optional), files (success outcome -> the file
              names its report must leave in the attempt folder, each a regular file and, for a .json name, one
              JSON object; optional), file_keys (a .json file name -> the keys it must hold as non-empty strings;
-             the file must be named in `files`; optional), tools (the most tools the agent may hold; optional)
+             the file must be named in `files`; optional), file_checks (a .json file name -> the name of a module
+             in the scripts directory whose `check_file(path)` judges the file: None when it holds, or
+             (reason-code, reason) when it does not; the file must be named in `files`; optional), tools (the
+             most tools the agent may hold; optional)
     script   script, outcomes
     ask      outcomes, render (a script that renders the ask's message; optional)
     end      nothing further
@@ -35,7 +38,7 @@ definition; the same fail-closed reading applies.
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
      "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "outcomes", "success",
-                      "requires", "files", "file_keys"}}}
+                      "requires", "files", "file_keys", "file_checks"}}}
 in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
 file-level refusal.
@@ -55,10 +58,12 @@ from pathlib import Path, PureWindowsPath
 
 PROG = "steps.py"
 DEFAULT_AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
+SCRIPTS_DIR = Path(__file__).resolve().parent
+_CHECK_MODULE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 KINDS = ("worker", "script", "ask", "end")
 _KIND_FIELDS = {
-    "worker": {"agent", "procedure", "outcomes", "success", "requires", "files", "file_keys", "tools"},
+    "worker": {"agent", "procedure", "outcomes", "success", "requires", "files", "file_keys", "file_checks", "tools"},
     "script": {"script", "outcomes"},
     "ask": {"outcomes", "render"},
     "end": set(),
@@ -77,6 +82,16 @@ _AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _CLAIM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+def _defines_check_file(path: Path) -> bool:
+    """Whether `path` is a regular script file that defines a top-level `check_file`, read as text, never run."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        return re.search(r"^def check_file\(", path.read_text(encoding="utf-8"), re.M) is not None
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 class StepFileError(Exception):
@@ -230,6 +245,7 @@ def _check_step(raw, index, harness, agents_dir):
         "requires": {},
         "files": {},
         "file_keys": {},
+        "file_checks": {},
     }
     for key in ("agent", "script", "render"):
         if key in raw:
@@ -289,6 +305,21 @@ def _check_step(raw, index, harness, agents_dir):
             if fname not in named or not fname.endswith(".json"):
                 raise StepFileError("unknown-file", name, "file_keys", f"{fname!r} is not a .json file in files")
         step["file_keys"] = {k: list(v) for k, v in keyed.items()}
+        checks = raw.get("file_checks", {})
+        if not isinstance(checks, dict) or not all(
+            isinstance(v, str) and _CHECK_MODULE.fullmatch(v) for v in checks.values()
+        ):
+            raise StepFileError(
+                "bad-type", name, "file_checks", "file_checks must map a file name to a script module name"
+            )
+        for fname, module in checks.items():
+            if fname not in named or not fname.endswith(".json"):
+                raise StepFileError("unknown-file", name, "file_checks", f"{fname!r} is not a .json file in files")
+            if not _defines_check_file(SCRIPTS_DIR / f"{module}.py"):
+                raise StepFileError(
+                    "unknown-check", name, "file_checks", f"{module!r} is not a script that defines check_file"
+                )
+        step["file_checks"] = dict(checks)
         step["procedure"] = _check_procedure(raw.get("procedure"), name, Path(agents_dir).parent)
         agent = step["agent"]
         if not _AGENT_NAME.match(agent):

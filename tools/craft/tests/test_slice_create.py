@@ -25,6 +25,7 @@ if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
 import events  # noqa: E402
+import followups  # noqa: E402
 import slice_create as sc  # noqa: E402
 import slice_prepare as prep  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -841,3 +842,63 @@ def test_an_operator_answer_equal_to_the_stored_one_lifts_the_hold_and_the_plan_
     rc, fields, err = run(lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra)
     assert (rc, fields["outcome"]) == (0, ["created"]), err
     assert "verdict: kept by operator" in shown(lore, SPEC)["body"]
+
+
+@pytest.mark.parametrize(
+    "length,outcome",
+    [(372, "plan"), (followups.REASON_MAX, "plan"), (followups.REASON_MAX + 1, "refused")],
+    ids=["a-long-real-reason", "at-the-limit", "over-the-limit"],
+)
+def test_a_fold_reason_is_held_to_the_follow_up_reason_limit(length, outcome, lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=TWO_ENTRIES))
+    over = {"folds": ["F1"], "fold_reason": ("both touch the shared module a.py " * 20)[: length - 1] + "."}
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal_for(lore, tmp_path, **over))
+
+    assert (rc, fields["outcome"]) == (0, [outcome]), (fields, err)
+    if outcome == "refused":
+        assert fields["reason-code"] == ["invalid-proposal"]
+
+
+@pytest.mark.parametrize(
+    "over,code",
+    [
+        ({}, None),
+        ({"title": ""}, "invalid-proposal"),
+        ({"fold_reason": "it touches a.py"}, "invalid-proposal"),
+        ({"claim": "you can do it.\nand more"}, "unsafe-text"),
+        (
+            {"entry_moves": [{"transition": "keep", "parent": "task/t", "entries": ["F1"], "reason": "r",
+                              "operator_answer": "keep it"}]},
+            None,
+        ),
+    ],
+    ids=["well-formed", "blank-title", "fold-reason-without-folds", "claim-with-a-line-break", "with-an-answer"],
+)
+def test_check_file_judges_the_proposals_shape_alone(over, code, lore, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    path = tmp_path / "proposal.json"
+    path.write_text(json.dumps(proposal_for(lore, tmp_path, **over)), encoding="utf-8")
+
+    found = sc.check_file(path)
+
+    assert (found[0] if found else None) == code
+
+
+@pytest.mark.parametrize(
+    "over,detail",
+    [
+        ({"title": ""}, ["the proposal is not usable: title must be a non-empty string of at most"]),
+        ({"claim": "you can do it.\nand more"}, []),
+    ],
+    ids=["invalid-proposal-says-what-is-wrong", "unsafe-text-repeats-none-of-the-text"],
+)
+def test_a_refused_plan_names_what_is_wrong_with_the_proposal_in_the_codes_own_words(
+    over, detail, lore, capsys, tmp_path
+):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal_for(lore, tmp_path, **over))
+
+    assert (rc, fields["outcome"]) == (0, ["refused"]), err
+    assert [d[: len(detail[0])] for d in fields.get("detail", [])] == detail

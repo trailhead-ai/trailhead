@@ -3,7 +3,8 @@ the harness worker seam.
 
 Role, kind and model come from closed allowlists; a refusal is a `WorkerError` carrying a reason code and
 never a traceback. Everything harness-specific (the call that starts a worker, the transcript that holds its
-usage) is behind `Harness.worker_dispatch`, `worker_usage` and `session_usage`. `worker usage --session` also prints
+usage, whether it still runs) is behind `Harness.worker_dispatch`, `worker_usage`, `worker_running` and
+`session_usage`. `worker usage --session` also prints
 `session_id`, the id of the session whose total it read, so the engine takes both from one call.
 """
 
@@ -116,6 +117,14 @@ def _usage_answer(result) -> dict:
     return {"unreadable": False, "models": result}
 
 
+def cmd_running(args, env: dict[str, str]) -> dict:
+    harness = _harness(env)
+    session_id = harness.current_session_id(env)
+    if session_id is None:
+        raise WorkerError("no-session-id", "this session's id is not in the environment")
+    return {"running": harness.worker_running(session_id, args.worker, env=env)}
+
+
 def cmd_harnesses(args, env: dict[str, str]) -> dict:
     return {"harnesses": known_harness_names(), "aliases": sorted(_ALIASES)}
 
@@ -126,7 +135,8 @@ def run(args) -> int:
     try:
         if not args.json:
             raise WorkerError("json-required", f"{args.worker_command} prints JSON; pass --json")
-        verb = {"dispatch": cmd_dispatch, "usage": cmd_usage, "harnesses": cmd_harnesses}[args.worker_command]
+        verbs = {"dispatch": cmd_dispatch, "usage": cmd_usage, "running": cmd_running, "harnesses": cmd_harnesses}
+        verb = verbs[args.worker_command]
         answer = verb(args, env)
     except WorkerError as exc:
         print(json.dumps({"error": exc.code, "message": exc.message}))

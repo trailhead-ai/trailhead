@@ -25,6 +25,7 @@ from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_t
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import events  # noqa: E402
+import followups  # noqa: E402
 import slice_render  # noqa: E402
 import slice_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -208,8 +209,12 @@ def test_the_adapter_prints_the_outcome_as_the_last_stdout_line(slice_world, lor
 # -- propose, confirm and create ---------------------------------------------------------------
 
 
-def to_the_stop(world, lore, **over):
+def to_the_stop(world, lore, stale=False, **over):
+    """Run to the stop with a proposal; a `stale` one carries a well-formed snapshot of a spec revision that is
+    not the spec's current one."""
     seed_candidates(lore)
+    if stale:
+        over["snapshot"] = {**snapshot(lore), "spec_revision": "0" * 64}
     world.open()
     propose = world.next().json
     assert propose["step"] == "propose"
@@ -238,7 +243,7 @@ def test_a_proposal_reaches_the_stop_as_a_rendered_message_and_confirming_writes
 
 
 def test_a_stale_proposal_routes_back_to_a_stop_that_offers_no_confirm(slice_world, lore):
-    to_the_stop(slice_world, lore, snapshot="0" * 64)
+    to_the_stop(slice_world, lore, stale=True)
     ask = slice_world.next().json
     assert ask["step"] == "stop"
     assert "confirm:" not in message_of(slice_world, ask)
@@ -297,7 +302,7 @@ def test_a_spec_that_changes_after_the_proposal_is_proposed_again_from_fresh_inp
 def test_the_operators_redirect_words_reach_the_proposer_and_the_create_step_after_a_follow_up_check_in_between(
     slice_world, lore
 ):
-    to_the_stop(slice_world, lore, snapshot="0" * 64)
+    to_the_stop(slice_world, lore, stale=True)
     slice_world.next()
     answer(slice_world, "confirm")
     assert slice_world.next().json["step"] == "stop-changed"
@@ -521,6 +526,12 @@ MALFORMED_PROPOSED = {
     "statement-not-json": ({"proposal.json": "proposal", "statement.json": "{not json"}, "file-malformed"),
     "proposal-missing": ({"statement.json": STATEMENT}, "file-missing"),
     "proposal-not-json": ({"proposal.json": "[1,", "statement.json": STATEMENT}, "file-malformed"),
+    "proposal-of-the-wrong-shape": (
+        {"proposal.json": "proposal-without-a-title", "statement.json": STATEMENT}, "invalid-proposal"
+    ),
+    "proposal-with-a-fold-reason-over-its-limit": (
+        {"proposal.json": "proposal-with-a-long-fold-reason", "statement.json": STATEMENT}, "invalid-proposal"
+    ),
     "statement-without-why": (
         {"proposal.json": "proposal", "statement.json": {"try_it": "Open it."}}, "file-malformed"
     ),
@@ -539,7 +550,14 @@ def test_a_proposed_report_without_a_readable_proposal_and_statement_is_malforme
 ):
     files, reason = MALFORMED_PROPOSED[name]
     seed_candidates(lore)
-    files = {k: (proposal(lore) if v == "proposal" else v) for k, v in files.items()}
+    shaped = {
+        "proposal": lambda: proposal(lore),
+        "proposal-without-a-title": lambda: {k: v for k, v in proposal(lore).items() if k != "title"},
+        "proposal-with-a-long-fold-reason": lambda: proposal(
+            lore, folds=["F1"], fold_reason=("both touch a.py " * 40)[: followups.REASON_MAX] + "."
+        ),
+    }
+    files = {k: (shaped[v]() if isinstance(v, str) and v in shaped else v) for k, v in files.items()}
     slice_world.open()
     propose = slice_world.next().json
     for fname, content in files.items():
@@ -727,3 +745,19 @@ def test_the_check_step_declares_exactly_the_tools_its_agent_definition_grants()
     check = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])["steps"]["check-entries"]
 
     assert check["tools"] == steps.agent_tools(AGENTS / f"{check['agent']}.md")
+
+
+def test_a_proposal_for_another_spec_reaches_the_stop_saying_what_is_wrong_with_it(slice_world, lore):
+    seed_candidates(lore)
+    other = {**snapshot(lore), "spec": "some-other-spec"}
+    slice_world.open()
+    propose = slice_world.next().json
+    worker_returns(
+        slice_world, propose, "proposed",
+        {"proposal.json": proposal(lore, spec="some-other-spec", snapshot=other), "statement.json": STATEMENT},
+    )
+
+    text = message_of(slice_world, slice_world.next().json)
+
+    assert "proposal refused: invalid-proposal" in text
+    assert "the proposal is for another spec" in text

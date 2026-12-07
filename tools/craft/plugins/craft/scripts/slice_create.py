@@ -27,7 +27,8 @@ failure after a write began (the message then says how many writes had landed; a
               before anything is written: invalid-proposal, invalid-name, unsafe-text, criteria-not-quoted,
               criterion-not-found, criterion-quoted-differently, set-aside-also-covered, close-not-stuck,
               adopted-parent-differs, fold-not-open, plus the covers gate's, the ledger and candidate-set gates', and
-              the writers' own codes (a refusal here has written nothing).
+              the writers' own codes (a refusal here has written nothing). An invalid-proposal refusal adds a
+              `detail:` line saying what is wrong with the proposal, in words that are all the code's own.
     finish    `outcome: finished`, `result: <r>` and the `write:` lines. `complete` writes the label
               `craft/slice-loop=complete` and refuses `not-complete` unless slice_prepare.py would say the spec is
               complete (a spec whose status is already complete is not written); `waiting` writes nothing; `stopped`
@@ -65,7 +66,8 @@ The proposal file is one JSON object with exactly these keys (an unknown or a mi
                          `spec_parts.py criteria` prints them; exactly the ids of covers and partial_covers
     covers, partial_covers   lists of `ACn`, no repeats, no id in both
     folds                list of `F<n>` the slice folds
-    fold_reason          null when folds is empty, else one line naming the overlapping path (at most 300)
+    fold_reason          null when folds is empty, else one line naming the overlapping path (at most
+                         followups.REASON_MAX characters, the follow-ups format's limit on a reason)
     entry_moves          [{transition, parent, entries, reason, operator_answer}]: transition `drop`, `restore` or
                          `keep`; parent `task/<name>`; entries a list of `F<n>`; operator_answer null or a string
                          that equals (whitespace aside) the operator's answer the run stored, read from the file
@@ -242,7 +244,18 @@ def _same_words(a: str, b: str) -> bool:
     return " ".join(a.split()) == " ".join(b.split())
 
 
-def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
+def check_file(path: Path) -> tuple[str, str] | None:
+    """The proposal file's shape, as the run's report check asks for it: None when `load_proposal` reads it, or
+    (reason-code, reason) when it refuses. Only the shape is judged: an `operator_answer` is checked against the
+    run's stored answer by `plan`, and the spec is not read."""
+    try:
+        load_proposal(str(path), check_answer=False)
+    except Refusal as r:
+        return r.reason_code, str(r)
+    return None
+
+
+def load_proposal(path: str, recorded_answer: str | None = None, *, check_answer: bool = True) -> Proposal:
     try:
         raw_bytes = Path(path).read_bytes()
         if len(raw_bytes) > MAX_PROPOSAL_BYTES:
@@ -292,7 +305,7 @@ def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
     if bool(folds) != (fold_reason is not None):
         raise _bad("fold_reason is required with folds and null without")
     if fold_reason is not None:
-        _text(fold_reason, "fold_reason", 300)
+        _text(fold_reason, "fold_reason", followups.REASON_MAX)
     moves = []
     for item in _list(raw["entry_moves"], "entry_moves"):
         item = _exact(item, ("transition", "parent", "entries", "reason", "operator_answer"), "an entry move")
@@ -301,7 +314,7 @@ def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
         _text(item["reason"], "an entry move's reason", MAX_REASON_CHARS)
         if item["operator_answer"] is not None and not isinstance(item["operator_answer"], str):
             raise _bad("operator_answer must be null or a string")
-        if item["operator_answer"] is not None and (
+        if check_answer and item["operator_answer"] is not None and (
             recorded_answer is None or not _same_words(item["operator_answer"], recorded_answer)
         ):
             raise Refusal(
@@ -317,7 +330,7 @@ def load_proposal(path: str, recorded_answer: str | None = None) -> Proposal:
         if doc["entries"] is None:
             raise _bad("an entry move names at least one entry")
         if item["operator_answer"] is not None:
-            doc["operator_answer"] = recorded_answer
+            doc["operator_answer"] = recorded_answer if check_answer else item["operator_answer"]
         try:
             found_work.build_moves(json.dumps(doc))
         except found_work.Refusal as r:
@@ -767,11 +780,14 @@ class Outcome:
     lines: list[str]
 
 
+_DETAILED = frozenset({"invalid-proposal"})
+
+
 def _refused(r: Refusal) -> Outcome:
-    return Outcome(
-        "refused",
-        [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"],
-    )
+    lines = [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
+    if r.reason_code in _DETAILED:
+        lines.append(f"detail: {r}")
+    return Outcome("refused", lines)
 
 
 class _Wrote(Exception):

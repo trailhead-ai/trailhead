@@ -1,0 +1,48 @@
+[
+  {
+    "id": "F1",
+    "title": "Export swallows a write error",
+    "what": "When the output directory is read-only, export_weekly catches OSError and returns an empty path, so the CLI prints success and exits 0 while nothing was written. The caller cannot tell a failed export from an export of an empty week, and the nightly job that depends on the file has silently skipped three weeks in a row before anyone noticed it.",
+    "where": [
+      "report/export.py",
+      "report/cli.py"
+    ],
+    "found": "during the review of the PDF export",
+    "verdict": null,
+    "awaits_operator": false,
+    "security": false,
+    "security_urgent": false,
+    "severity": "high",
+    "category": "correctness"
+  },
+  {
+    "id": "F2",
+    "title": "Team names are not escaped",
+    "what": "Team names are joined with commas into each output line without quoting, so a team called 'Sales, EMEA' shifts every later column by one and the totals land under the wrong headings. Any format that separates fields needs the names quoted or escaped, and the same join is used by the summary line at the bottom of the report.",
+    "where": [
+      "report/export.py"
+    ],
+    "found": "a support ticket from the EMEA team",
+    "verdict": null,
+    "awaits_operator": false,
+    "security": false,
+    "security_urgent": false,
+    "severity": "medium",
+    "category": "correctness"
+  },
+  {
+    "id": "F3",
+    "title": "The CLI hard-codes the output path",
+    "what": "report/cli.py builds the output path from the current directory and the week number, ignoring the --out flag that the help text documents. Every new export format will inherit this, and the flag is already read by argparse, so the fix is to thread the parsed value through to the exporter and keep the current path as the default when the flag is absent.",
+    "where": [
+      "report/cli.py"
+    ],
+    "found": "while reading the CLI for the PDF export",
+    "verdict": null,
+    "awaits_operator": false,
+    "security": false,
+    "security_urgent": false,
+    "severity": "low",
+    "category": "usability"
+  }
+]

@@ -98,6 +98,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timezone
@@ -2561,10 +2562,15 @@ class ClaudeCodeHarness(Harness):
     # A worker is one Agent-tool call. Its result carries the worker's id as ``agentId``, and Claude Code
     # writes its transcript to ``<claude-dir>/projects/<key>/<session-id>/subagents/agent-<id>.jsonl``
     # beside the operator's ``<session-id>.jsonl``. The operator's file never holds a worker's own calls.
+    # An Agent call returns as soon as the worker is launched, with its id already in the result; beside the
+    # transcript, ``agent-<id>.meta.json`` gains ``"finished": true`` when the worker completes. A worker
+    # stopped before it completed never gains it, so one whose files have not changed for
+    # ``_WORKER_SILENT_SECONDS`` counts as ended.
 
     _WORKER_TOOL = "Agent"
     _WORKER_ID_FIELD = "agentId"
     _WORKER_PLUGIN = "craft"
+    _WORKER_SILENT_SECONDS = 600
 
     def worker_dispatch(self, role: str, kind: str, model: str | None) -> WorkerDispatch | None:
         if kind == "ordinary" and model:
@@ -2624,6 +2630,29 @@ class ClaudeCodeHarness(Harness):
         except _TranscriptUnreadable as exc:
             return UsageUnreadable(exc.reason)
         return _totals(calls)
+
+    def worker_running(self, session_id, worker_id, *, env=None, now=None):
+        if not _is_safe_session_id(session_id) or not _is_safe_worker_id(worker_id):
+            return None
+        _env = env if env is not None else dict(os.environ)
+        projects_dir = _claude_dir(_env) / _PROJECTS_SUBDIR
+        try:
+            found = sorted(projects_dir.glob(f"*/{session_id}/subagents/agent-{worker_id}.meta.json"))
+            if not found or found[0].is_symlink():
+                return None
+            meta = json.loads(found[0].read_text(encoding="utf-8"))
+            if not isinstance(meta, dict):
+                return None
+            if meta.get("finished") is True:
+                return False
+            touched = [found[0].stat().st_mtime]
+            transcript = found[0].with_name(f"agent-{worker_id}.jsonl")
+            if transcript.is_file():
+                touched.append(transcript.stat().st_mtime)
+        except (OSError, ValueError):
+            return None
+        current = time.time() if now is None else now
+        return current - max(touched) < self._WORKER_SILENT_SECONDS
 
     def session_usage(self, session_id, *, env=None):
         if not _is_safe_session_id(session_id):

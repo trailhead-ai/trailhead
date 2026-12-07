@@ -824,6 +824,13 @@ def _build_parser() -> argparse.ArgumentParser:
     wusage_group.add_argument("--worker", metavar="ID", help="The worker's id, as its Agent result names it.")
     wusage_group.add_argument("--session", action="store_true", default=False, help="This session's own transcript.")
     wusage_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
+    wrunning_p = worker_sub.add_parser(
+        "running", help="Print whether a worker is still running (true, false, or null when the harness cannot tell)."
+    )
+    wrunning_p.add_argument(
+        "--worker", required=True, metavar="ID", help="The worker's id, as its Agent result names it."
+    )
+    wrunning_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
     wharnesses_p = worker_sub.add_parser(
         "harnesses", help="Print the harness names and aliases a ritual file may not name."
     )

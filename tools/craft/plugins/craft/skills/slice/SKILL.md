@@ -72,11 +72,14 @@ operator's words included. If the `inputs` carry an `answer_file`, the operator'
 being acted on: before you start the worker, say in one line that you are re-proposing from their
 words.
 
-When the worker finishes, take its id from the result field `dispatch.worker_id_field` names and run
+Starting the worker is not its finish: the call that starts it can hand back the worker's id at once
+while the worker runs on. Wait until the harness says the worker has finished, then take its id from
+the result field `dispatch.worker_id_field` names and run
 `${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py returned --steps <steps file> --branch <the action's
-branch> --worker-id <that id>`. It prints whether the report was valid. A failed first attempt is
-started again by the next `next`, on the stronger model if the engine says so; a second failure
-parks the run. Then run `next`.
+branch> --worker-id <that id>`. It prints whether the report was valid. When it answers the verdict
+`running`, the worker has not finished and nothing was recorded: wait for its finish, then run the
+same `returned` again. A failed first attempt is started again by the next `next`, on the stronger
+model if the engine says so; a second failure parks the run. Then run `next`.
 
 ### `ask`
 

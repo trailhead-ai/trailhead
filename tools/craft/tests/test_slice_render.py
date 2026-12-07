@@ -334,3 +334,15 @@ def test_an_open_slice_blocked_for_a_code_the_detector_does_not_emit_gets_the_ge
 # inert-gate: allow code-vs-document consistency check
 def test_the_open_slice_reasons_the_stop_explains_are_codes_the_stuck_detector_emits():
     assert set(sr._FOLLOWUP_CODES) <= {*pending_check.STUCK_REASON_CODES, "unread"}
+
+
+@pytest.mark.parametrize(
+    "details,shown",
+    [([], None), (["the proposal is not usable: criteria repeats an id"], "criteria repeats an id")],
+    ids=["no-detail", "with-detail"],
+)
+def test_a_refused_proposal_shows_the_refusals_own_reason_when_it_has_one(details, shown):
+    text = sr.render_refused(["invalid-proposal"], details)
+
+    assert "proposal refused: invalid-proposal" in text
+    assert ("criteria repeats an id" in text) == (shown is not None)

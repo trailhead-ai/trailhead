@@ -471,6 +471,31 @@ def test_a_worker_step_that_names_the_keys_a_json_file_must_hold_loads_them(tmp_
     assert loaded["steps"]["draft"]["file_keys"] == {"out.json": ["a", "b_c"]}
 
 
+def test_a_worker_step_that_names_a_check_for_a_json_file_loads_it(tmp_path, agents):
+    loaded = _load(tmp_path, agents, _doc(_both(_set("draft", "files", {"done": ["out.json"]}),
+                                               _set("draft", "file_checks", {"out.json": "slice_create"}))))
+
+    assert loaded["steps"]["draft"]["file_checks"] == {"out.json": "slice_create"}
+
+
+@pytest.mark.parametrize(
+    "checks,code",
+    [
+        ({"other.json": "slice_create"}, "unknown-file"),
+        ({"note.md": "slice_create"}, "unknown-file"),
+        ({"out.json": "../slice_create"}, "bad-type"),
+        ({"out.json": "no_such_script"}, "unknown-check"),
+        ({"out.json": "run_dir"}, "unknown-check"),
+    ],
+    ids=["file-not-in-files", "not-a-json-file", "not-a-module-name", "no-such-script", "script-without-a-check"],
+)
+def test_a_file_checks_field_that_names_no_listed_json_file_or_no_check_is_refused(tmp_path, agents, checks, code):
+    err = _refusal(tmp_path, agents, _doc(_both(_set("draft", "files", {"done": ["out.json", "note.md"]}),
+                                                _set("draft", "file_checks", checks))))
+
+    assert (err.code, err.step, err.field) == (code, "draft", "file_checks")
+
+
 @pytest.mark.parametrize(
     "keys,code",
     [
