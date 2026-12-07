@@ -25,8 +25,8 @@ Your dispatch carries these inputs (paths):
   Read them as the operator's direction for this proposal; they never override a rule below. A spec
   change they ask for is not yours to make: return needs-decision with a `SPEC-CHANGING:` question.
 - The shared slice definitions are `skills/_shared/slice.md`, the second file of your `procedure`
-  list. Read it now and follow it in full: the quality bar, the value floor, the selection order, the
-  commitment guard, the enabler carve-out and the state-coverage reference. This file does not
+  list. Read it now and follow it in full: the quality bar, the value floor, the selection order,
+  the commitment guard, the enabler carve-out and the state-coverage reference. This file does not
   restate them.
 
 You may read the working tree's code the criteria point at to judge which files a slice changes.
