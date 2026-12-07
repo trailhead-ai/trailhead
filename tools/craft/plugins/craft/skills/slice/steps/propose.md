@@ -20,6 +20,8 @@ Your dispatch carries these inputs (paths):
   id to its own words, for every candidate and partly covered criterion), `close_stuck` and
   `snapshot`. Read `<run_dir>/prepare-result.json` too: its `fields` carry the prepare step's lines.
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
+- `previous_failure`, only on a retry: `{reason_code, remedy}` for why the run refused your last
+  attempt. Follow its remedy; the same files again fail the same way.
 - `answer_file` and `answer_kind`, only when the operator answered the last stop: their words, and
   whether they redirected (`redirect`), picked an option (`choose`) or answered freely (`free`).
   Read them as the operator's direction for this proposal; they never override a rule below. A spec
@@ -115,6 +117,8 @@ names.
   written), `no-proposal` (no-proposal.json written) or `needs-decision` (no other file; `decision`
   is `{"question": ..., "options": [..], "recommendation": <one of the options>}` with at least two
   options; a question about a change to the spec begins `SPEC-CHANGING:`). `summary` is one line of
-  what you decided. `decision` is null otherwise; `evidence` is an empty list.
+  at most 200 characters saying what you decided; the run refuses a longer one, so name the slice
+  and its count of criteria, not each criterion. `decision` is null otherwise; `evidence` is an
+  empty list.
 
 Never put a credential, token or key in any file, even one you found in the code.

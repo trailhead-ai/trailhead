@@ -632,6 +632,9 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         ('{"api_key_id": "hunter2 more"}', "hunter2"),
         ("bearer " * 7000, "bearer"),
         ("token" * 5000, "token"),
+        ("found abcdefgh/Qr5tUvWxYz/ijklmnopqr/stuvw in a file", "Qr5tUvWxYz"),
+        ("found abcdefghijklmnopqr/stuvwxyzabcdefghij here", "abcdefghijklmnopqr"),
+        ("found abcdefghijklmnopqrstuvwxyzabcdefgh here", "abcdefghijklmnopqrstuvwxyzabcdefgh"),
     ],
     ids=[
         "url-userinfo",
@@ -656,6 +659,9 @@ def test_credential_pattern_list_matches_the_shared_document_it_was_copied_from(
         "json-quoted-compound-key-spaced-value",
         "bearer-repeated-linear",
         "token-repeated-linear",
+        "slashed-run-with-a-mixed-case-part",
+        "lowercase-run-with-one-slash",
+        "lowercase-run-with-no-slash",
     ],
 )
 def test_scrub_function_redacts_each_documented_credential_shape(text, secret):
@@ -840,6 +846,8 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "the token -> session mapping",
         "rename refresh_token -> access_token",
         "the token -> v2 alias",
+        "the slice changes tools/craft/plugins/craft/scripts/run_engine.py where F9 sits",
+        "it touches apps/web/src/components/dashboard/viewer and its tests",
     ],
     ids=[
         "empty-export",
@@ -861,6 +869,8 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "keyword-arrow-prose-word",
         "rename-arrow-identifier",
         "arrow-value-too-short-to-be-a-credential",
+        "repository-path",
+        "lowercase-path-without-extension",
     ],
 )
 def test_scrub_function_leaves_ordinary_prose_unchanged(text):

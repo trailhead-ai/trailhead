@@ -25,7 +25,8 @@ starting a retry), then prints one JSON object, the first action the session mus
              "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <the abs paths of
              the files the step's `procedure` names, in order>, "inputs": {"run_dir", "attempt_dir",
              "step_file", "report_file", "full_report", "item" (a loop body only), "answer_file" and
-             "answer_kind" (after an answer)},
+             "answer_kind" (after an answer), "previous_failure" (a retry after a failed attempt:
+             {"reason_code", "remedy"}, the remedy from run_dir.remedy_for, or null)},
              "outcomes", "success", "requires", "resumed"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [...]}
@@ -959,7 +960,7 @@ class Engine:
 
     def worker_output(self, step, state, attempt, model, dispatch, *, resumed, item=None):
         attempt_dir = self.attempt_dir(state, WORKER_BRANCH, attempt)
-        inputs = {
+        inputs: dict = {
             "run_dir": str(self.root),
             "attempt_dir": str(attempt_dir),
             "step_file": str(attempt_dir.parents[1] / run_dir.STEP_FILE),
@@ -971,6 +972,9 @@ class Engine:
         if item is not None:
             inputs["item"] = item
         inputs.update(self.answer_pointer(state))
+        failure = self.previous_failure(step, state, attempt)
+        if failure is not None:
+            inputs["previous_failure"] = failure
         return {
             "action": "worker",
             "step": step["name"],
@@ -988,6 +992,19 @@ class Engine:
             "success": list(step["success"]),
             "requires": {k: list(v) for k, v in step["requires"].items()},
         }
+
+    def previous_failure(self, step, state, attempt) -> dict | None:
+        """The reason-code of the attempt before this one, when it failed, and what to change: a retry is otherwise
+        handed exactly what the failed attempt had, and repeats its mistake."""
+        failed = [
+            e for e in state.events
+            if _kind(e) == "attempt-verdict" and e["seq"] == state.seq and e["branch"] == WORKER_BRANCH
+            and e["attempt"] == attempt - 1 and e["data"]["verdict"] == "failed"
+        ]
+        if not failed:
+            return None
+        code = failed[-1]["data"]["reason"]
+        return {"reason_code": code, "remedy": run_dir.remedy_for(code, step["file_checks"].values())}
 
     def answer_pointer(self, state) -> dict:
         """`answer_file` and `answer_kind` of the latest ask the operator answered before this step: the stored

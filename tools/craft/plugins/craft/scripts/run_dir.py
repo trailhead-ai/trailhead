@@ -112,7 +112,8 @@ A success outcome may also name files (begin's --require-file, kept in step.json
 be a regular file in the attempt folder, listed or not, and a name ending in .json must hold one JSON object. A
 `--require-key FILE=key+key` (kept as file_keys) also needs each key to hold a non-empty string in that object.
 A `--check-file FILE=module` (kept as file_checks) hands the file to `check_file(path)` of that module in the
-scripts directory: None passes, and (reason-code, reason) fails the report with that reason-code.
+scripts directory: None passes, and (reason-code, reason) fails the report with that reason-code. Such a module
+may also hold `REMEDIES`, reason-code to what to change, which `remedy_for` hands a retrying worker.
 A missing file is failed with file-missing, an unreadable one or one without its keys with file-malformed.
 
 close writes run-closed, removes a cache-placed directory whose run.json names
@@ -211,6 +212,7 @@ NEXT_STEP = {
         "run check --context resume, then retry the branch again passing --outcomes, --success and --require "
         "as begin had them"
     ),
+    "report-missing": "write the report at report_file before you finish",
     "report-not-json": "write the report as one JSON object and put it again",
     "report-shape": "write exactly the keys outcome, summary, decision, files and evidence, and put it again",
     "outcome-unknown": "set outcome to one of the outcomes step.json lists and put it again",
@@ -1078,6 +1080,24 @@ def _check_listed_file(attempt_dir: Path, f: str) -> None:
             raise Refusal(f"file {f[:60]!r} is or sits under a symlink", "symlink")
     if not stat.S_ISREG(st.st_mode):
         raise Refusal(f"file {f[:60]!r} is not a regular file", "file-not-regular")
+
+
+def remedy_for(code: str, check_modules=()) -> str | None:
+    """What to change after an attempt failed with `code`: this module's own next step for a report it refused, else
+    the `REMEDIES` entry of the step's file-check module that refused the file, else None. Every value is the code's
+    own words, never text read from the attempt."""
+    if code in NEXT_STEP:
+        return NEXT_STEP[code]
+    for module in check_modules:
+        if not CHECK_MODULE_RE.fullmatch(module):
+            continue
+        try:
+            remedies = getattr(importlib.import_module(module), "REMEDIES", {})
+        except ImportError:
+            continue
+        if isinstance(remedies.get(code), str):
+            return remedies[code]
+    return None
 
 
 def _run_file_check(path: Path, module: str) -> None:

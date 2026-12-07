@@ -1098,7 +1098,7 @@ class TestPathSafety:
 
     @pytest.mark.parametrize(
         "step, branches, field",
-        [("build", "a" * 33, "branch"), ("a" * 33, "w", "step"), ("a" * 15, "b" * 15, "path")],
+        [("build", "a" * 33, "branch"), ("a" * 33, "w", "step"), ("a" * 14 + "1", "b" * 15, "path")],
     )
     def test_a_name_or_path_the_scrub_would_rewrite_is_refused_at_begin_naming_the_field(
         self, call, repo, vault, step, branches, field

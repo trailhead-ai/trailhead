@@ -27,6 +27,7 @@ sys.path.insert(0, str(SCRIPTS))
 import events  # noqa: E402
 import run_dir  # noqa: E402
 import run_engine  # noqa: E402
+import slice_create  # noqa: E402
 import steps  # noqa: E402
 import worker_guard  # noqa: E402
 
@@ -721,6 +722,48 @@ def test_a_first_failed_report_starts_the_same_branch_again(world):
     again = world.next().json
     assert (again["action"], again["step"], again["attempt"], again["retry"]) == ("worker", "propose", 2, True)
     assert again["procedure"] == [str(AGENTS / "planner.md")]
+
+
+def _write_report(action, **over):
+    body = {"outcome": "DONE", "summary": "Did it.", "decision": None, "files": [], "evidence": []}
+    Path(action["inputs"]["report_file"]).write_text(json.dumps({**body, **over}), encoding="utf-8")
+
+
+def _no_report(action):
+    pass
+
+
+def _summary_line_over_the_cap(action):
+    _write_report(action, summary="x" * (run_dir.SUMMARY_MAX_LINE + 1))
+
+
+def _proposal_the_check_refuses(action):
+    Path(action["inputs"]["attempt_dir"], "proposal.json").write_text("{}", encoding="utf-8")
+    _write_report(action, files=["proposal.json"])
+
+
+@pytest.mark.parametrize(
+    "fail,code,remedies",
+    [
+        (_no_report, "report-missing", run_dir.NEXT_STEP),
+        (_summary_line_over_the_cap, "summary-line-too-long", run_dir.NEXT_STEP),
+        (_proposal_the_check_refuses, "invalid-proposal", slice_create.REMEDIES),
+    ],
+    ids=["no-report", "summary-line-over-the-cap", "file-check-refusal"],
+)
+def test_a_retry_is_told_why_its_previous_attempt_failed_and_what_to_change(world, fail, code, remedies):
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["files"] = {"DONE": ["proposal.json"]}
+    doc["steps"][0]["file_checks"] = {"proposal.json": "slice_create"}
+    world.use(doc).open()
+    first = world.next().json
+    fail(first)
+    assert world.returned().json["reason"] == code
+
+    retry = world.next().json
+
+    assert "previous_failure" not in first["inputs"]
+    assert retry["inputs"]["previous_failure"] == {"reason_code": code, "remedy": remedies[code]}
 
 
 def test_a_failed_sonnet_attempt_makes_the_retry_request_the_stronger_model(world):
