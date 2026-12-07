@@ -48,7 +48,8 @@
       "outcomes": {"proposed": "stop", "no-proposal": "stop-result", "needs-decision": "stop-decision"},
       "success": ["proposed", "no-proposal", "needs-decision"],
       "files": {"proposed": ["proposal.json", "statement.json"]},
-      "file_keys": {"statement.json": ["try_it", "why"]}
+      "file_keys": {"statement.json": ["try_it", "why"]},
+      "file_checks": {"proposal.json": "slice_create"}
     },
     {
       "name": "stop",

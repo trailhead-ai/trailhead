@@ -93,9 +93,13 @@ names.
   `slice-inputs.json`), `title` (one line, at most 120 characters), `claim`, `enumerated_states`,
   `criteria` (`[{id, text}]`, each covered or partly covered criterion with its words copied exactly
   from `left`), `covers`, `partial_covers`, `folds`, `fold_reason`, `entry_moves`, `set_asides`
-  (`[{criterion, waits_on}]`) and `close_stuck`. `claim` is one line of at most 500 characters in
-  your own words, beginning "you can" (the run shows it after "You will be able to"); never a copy
-  of the spec's prose. A slice covering nothing and partly covering nothing says so by empty lists.
+  (`[{criterion, waits_on}]`) and `close_stuck`. `fold_reason` is null when `folds` is empty, else
+  one line of at most 500 characters naming the overlapping paths and nothing else; why each entry
+  rides with the slice belongs in `statement.json`. Each entry move's `reason` is one line of at
+  most 500 characters. A proposal over either limit is refused and your attempt fails. `claim` is
+  one line of at most 500 characters in your own words, beginning "you can" (the run shows it after
+  "You will be able to"); never a copy of the spec's prose. A slice covering nothing and partly
+  covering nothing says so by empty lists.
 - `statement.json`: `{"try_it": <one concrete way to try the result once built, in the future tense;
   on an enabler, that there is nothing to try until the next slice lands>, "why": <why this surface
   over the other surfaces, naming each surface not chosen and how many criteria it leaves, and which

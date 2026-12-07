@@ -5,7 +5,7 @@ step and attempt positions that come from the event log, never from the disk.
     run_dir.py open   --spec S [--ritual R] [--session ID]
     run_dir.py begin  [--run R] --step NAME [--branches a,b] [--task T]
                       [--outcomes A,B] [--success A] [--require A=claim+claim ...] [--require-file A=name+name ...]
-                      [--require-key FILE=key+key ...] [--clean-allow PATH ...]
+                      [--require-key FILE=key+key ...] [--check-file FILE=module ...] [--clean-allow PATH ...]
     run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...
                       --require-file A=name+name ... --clean-allow PATH ...]
     run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
@@ -111,6 +111,8 @@ symlink anywhere under the run root, the evidence folder included.
 A success outcome may also name files (begin's --require-file, kept in step.json as files_required): each must
 be a regular file in the attempt folder, listed or not, and a name ending in .json must hold one JSON object. A
 `--require-key FILE=key+key` (kept as file_keys) also needs each key to hold a non-empty string in that object.
+A `--check-file FILE=module` (kept as file_checks) hands the file to `check_file(path)` of that module in the
+scripts directory: None passes, and (reason-code, reason) fails the report with that reason-code.
 A missing file is failed with file-missing, an unreadable one or one without its keys with file-malformed.
 
 close writes run-closed, removes a cache-placed directory whose run.json names
@@ -137,6 +139,7 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -164,6 +167,8 @@ STEP_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 CLAIM_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
 REQUIRED_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
+CHECK_MODULE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+CHECK_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 OUTCOME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 
 CLOSE_OUTCOMES = ("completed", "failed", "abandoned")
@@ -821,6 +826,12 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
             raise Refusal(f"--require-key {fname} names no keys", "usage")
         have = file_keys.get(fname, [])
         file_keys[fname] = [*have, *(k for k in listed if k not in have)]
+    file_checks = {}
+    for item in a.check_file:
+        fname, _, module = item.partition("=")
+        _check(fname, REQUIRED_FILE_RE, "--check-file file")
+        _check(module, CHECK_MODULE_RE, "--check-file module")
+        file_checks[fname] = module
     clean_allow = []
     for entry in a.clean_allow:
         if not entry or entry.startswith("-") or "\0" in entry or "\\" in entry or ".." in Path(entry).parts:
@@ -848,6 +859,8 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
         info["files_required"] = files_required
     if file_keys:
         info["file_keys"] = file_keys
+    if file_checks:
+        info["file_checks"] = file_checks
     return info
 
 
@@ -1067,6 +1080,22 @@ def _check_listed_file(attempt_dir: Path, f: str) -> None:
         raise Refusal(f"file {f[:60]!r} is not a regular file", "file-not-regular")
 
 
+def _run_file_check(path: Path, module: str) -> None:
+    """Refuse with the check's own reason-code when the scripts-directory module `module`'s `check_file` says the
+    file does not hold; a code that is not code-shaped is reported as file-check-failed."""
+    if not CHECK_MODULE_RE.fullmatch(module):
+        raise Refusal(f"the file check {module[:40]!r} is not a module name", "unsafe-value")
+    try:
+        found = importlib.import_module(module).check_file(path)
+    except (ImportError, AttributeError):
+        raise Refusal(f"the file check {module} could not be loaded", "file-check-unavailable") from None
+    if found is None:
+        return
+    code, reason = found
+    code = code if isinstance(code, str) and CHECK_CODE_RE.fullmatch(code) else "file-check-failed"
+    raise Refusal(f"{path.name} does not hold: {str(reason)[:300]}", code)
+
+
 def _check_required_file(attempt_dir: Path, name: str, keys: list[str] = ()) -> None:
     """Refuse unless the step's required file is in the attempt folder and, when it is JSON, holds an object
     whose `keys` are each a non-empty string."""
@@ -1132,6 +1161,9 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
         _check_listed_file(attempt_dir, f)
     for name in step.get("files_required", {}).get(report["outcome"], []):
         _check_required_file(attempt_dir, name, step.get("file_keys", {}).get(name, []))
+        module = step.get("file_checks", {}).get(name)
+        if module is not None:
+            _run_file_check(attempt_dir / name, module)
     if not _str_list(report["evidence"]):
         raise Refusal("evidence must be a list of claim names", "evidence-shape")
     for claim in report["evidence"]:
@@ -1430,6 +1462,7 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--require", action="append", default=[])
             s.add_argument("--require-file", action="append", default=[])
             s.add_argument("--require-key", action="append", default=[])
+            s.add_argument("--check-file", action="append", default=[])
             s.add_argument("--clean-allow", action="append", default=[])
         if name in ("retry", "put", "check"):
             s.add_argument("--branch", required=True)
@@ -1439,6 +1472,7 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--require", action="append", default=[])
             s.add_argument("--require-file", action="append", default=[])
             s.add_argument("--require-key", action="append", default=[])
+            s.add_argument("--check-file", action="append", default=[])
             s.add_argument("--clean-allow", action="append", default=[])
         if name == "acknowledge":
             s.add_argument("--file", required=True)
