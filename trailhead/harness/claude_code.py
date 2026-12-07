@@ -190,6 +190,7 @@ _MAX_COUNT = 2**53
 _META_MAX_BYTES = 1 << 20
 MAX_LINE_BYTES = 64 << 20
 _SYNTHETIC_MODEL = "<synthetic>"
+_ROLE_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
@@ -2581,6 +2582,17 @@ class ClaudeCodeHarness(Harness):
             arguments=arguments,
             worker_id_field=self._WORKER_ID_FIELD,
         )
+
+    def worker_role(self, payload: object) -> str | None:
+        # A subagent's hook payload carries ``agent_type`` as "<plugin>:<agent>"; the operator's has no such key.
+        if not isinstance(payload, dict):
+            return None
+        agent_type = payload.get("agent_type")
+        prefix = f"{self._WORKER_PLUGIN}:"
+        if not isinstance(agent_type, str) or not agent_type.startswith(prefix):
+            return None
+        role = agent_type[len(prefix) :]
+        return role if _ROLE_RE.fullmatch(role) else None
 
     def current_session_id(self, env: dict[str, str]) -> str | None:
         value = env.get("CLAUDE_CODE_SESSION_ID")

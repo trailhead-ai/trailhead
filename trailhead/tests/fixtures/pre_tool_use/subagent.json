@@ -1,0 +1,18 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/claude-dir/projects/probe-work/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/mnt/fast/cs-1000/I0ms3lB7/claude-1000/probe-plugin/work",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "auto",
+  "agent_id": "aPLACEHOLDER0000000",
+  "agent_type": "probe:prober",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "/mnt/fast/cs-1000/I0ms3lB7/claude-1000/probe-plugin/work/DENYME.txt"
+  },
+  "tool_use_id": "toolu_PLACEHOLDER"
+}

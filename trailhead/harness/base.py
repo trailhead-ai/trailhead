@@ -499,6 +499,14 @@ class Harness(ABC):
         """
         return None
 
+    def worker_role(self, payload: object) -> str | None:
+        """The craft worker role that made the tool call a hook payload describes, or None.
+
+        None when this harness cannot tell, the call is the operator's own, another plugin's agent
+        made it, or the payload is unreadable. Never raises.
+        """
+        return None
+
     def worker_usage(
         self, session_id: str, worker_id: str, *, env: dict[str, str] | None = None
     ) -> ModelTokens | UsageUnreadable | None:
