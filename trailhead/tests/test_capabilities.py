@@ -167,7 +167,9 @@ class TestCraftInventory:
         # bounded window that dispatch-time retrieval reads from.
         # tidy-followups presents a finished spec's recorded follow-ups as a
         # reasoned shortlist, read-only. checks prints the check list of
-        # waiting entries across every vault, read-only.
+        # waiting entries across every vault, read-only. sweep-followups runs
+        # the slice pass's checking step over every ready spec's unchecked
+        # follow-ups.
         m = load_manifest(_CRAFT_MANIFEST)
         assert set(m.skills) == {
             "polish",
@@ -185,6 +187,7 @@ class TestCraftInventory:
             "consolidate",
             "tidy-followups",
             "checks",
+            "sweep-followups",
         }
 
     def test_shared_not_selectable(self):

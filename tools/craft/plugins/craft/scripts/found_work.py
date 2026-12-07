@@ -282,9 +282,12 @@ appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appen
 verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held, or
 whose entry is a security finding, appends only `verdict: drop: checker <run>: ...` (a merge's reason prefixed
 `merged into F<n>: `) and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
-nothing and is only logged. A merge target must be another open entry, not one awaiting the operator,
-that no other row drops or merges
-(`bad-merge-target`). A `severity` is written only on a security entry that has none, else `malformed-input`. A
+nothing and is only logged. A merge row whose target is the entry itself, is not an open entry, awaits the
+operator, or is dropped or merged by another row (`unsafe_merge_shape`, the predicate `verdicts` shares) becomes an
+`unchecked` row with code `bad-merge-target` instead of refusing the batch: nothing is written for that entry, it stays
+open with no verdict for a later pass, and the batch's other rows land in the one write; an `unchecked` row
+`verdicts` printed with a `shape` keeps it in the logged result line. A `severity` is written only on a security
+entry that has none, else `malformed-input`. A
 reason is scrubbed and neutralized before it is judged; a row that is not a security row may not carry the reserved
 security prefix (`reserved-security-prefix`), and a security row's reason is the replacement text exactly or none.
 `keep` reads `{"transition": "keep", "parent", "spec", "entries", "reason", "operator_answer"}` and appends
@@ -359,7 +362,9 @@ unchecked item. `severity` is the checker's rating, carried only for an item wit
 severity and only when it is one of `followups.URGENT_SEVERITIES`: the checker can raise an unrated security finding's
 severity but never lower it, so a `low` or `informational` rating is dropped and the finding stays unrated and urgent.
 Otherwise `null`. `merge_into` is set for a merge only. An item with no
-verdict, two verdicts, an unrecognised kind, a bad reason or a bad merge target is `unchecked` with `reason_code`
+verdict, two verdicts, an unrecognised kind, a bad reason or a bad merge target (one that is the item itself, not an
+open entry, or dropped or merged by another verdict, the row
+then carrying `shape` naming which) is `unchecked` with `reason_code`
 one of `UNCHECKED_CODES` (no-verdict, duplicate-verdict, unreadable-verdict, bad-reason, bad-merge-target); a reply
 that is empty, has no json block, has more than one, or is not `{"verdicts": [...]}` makes every item unchecked
 (empty-reply, no-json-block, multiple-json-blocks, unreadable-reply). A verdict for an id not given adds no line.
@@ -1214,11 +1219,11 @@ def decision_line(d: Decision, record: str) -> str:
     return line
 
 
-def result_line(d: Decision, record: str, reason_code: str | None) -> str:
+def result_line(d: Decision, record: str, reason_code: str | None, check: str | None = None) -> str:
     status = "failed" if reason_code else "written"
     return (
         f"found-work-result: {status} | parent: {d.parent} | finding: {d.title}"
-        f" | record: {record} | reason-code: {reason_code or 'none'}"
+        f" | record: {record}{f' | check: {check}' if check else ''} | reason-code: {reason_code or 'none'}"
     )
 
 
@@ -1314,7 +1319,8 @@ def parse_log(body: str) -> list[Logged]:
             elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
                 detailed.what = "" if line == WHAT_PREFIX + "-" else line[len(WHAT_PREFIX):]
         elif kind == "found-work-result":
-            f = _fields(line, "found-work-result: ", ["parent", "finding", "record", "reason-code"])
+            f = _fields(re.sub(r" \| check: unchecked [^|]*(?= \| reason-code: )", "", line),
+                        "found-work-result: ", ["parent", "finding", "record", "reason-code"])
             if not (f and f[0] in ("written", "failed") and _ID_RE.fullmatch(f[1])):
                 continue
             if not (_RECORD_RE.fullmatch(f[3]) and _CODE_RE.fullmatch(f[4])):
@@ -1417,7 +1423,7 @@ _FAILURE_DEFAULT = (
 
 _CHECK_WHY_RE = re.compile(
     rf"check: (?:keep(?: {_RUN_RE.pattern})?(?:: (?P<keep>.*?))?|drop {_RUN_RE.pattern}: (?P<drop>.*?)"
-    r"|unchecked (?P<code>[a-z-]+)|(?P<operator>kept by operator))(?:; (?P<rest>.*))?",
+    r"|unchecked (?P<code>[a-z-]+)(?: \((?P<shape>[a-z ]+)\))?|(?P<operator>kept by operator))(?:; (?P<rest>.*))?",
     re.S,
 )
 
@@ -1474,7 +1480,7 @@ _CHECKER_WHY_RE = re.compile(
     rf"nowhere: checker (?P<run>{_RUN_RE.pattern}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S
 )
 _HELD_DROP_RE = re.compile(rf"check: drop (?P<run>{_RUN_RE.pattern}): (?P<reason>.*?)(?:; (?P<rest>.*))?", re.S)
-_UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?:;|$)")
+_UNCHECKED_RE = re.compile(r"check: unchecked (?P<code>[a-z-]+)(?: \((?P<shape>[a-z ]+)\))?(?:;|$)")
 _CHECKED_PREFIXES = ("check: keep", "check: drop ", "check: unchecked ")
 
 
@@ -1763,6 +1769,7 @@ class _Row:
     code: str | None  # unchecked only: why the checker gave no verdict
     security: bool
     held: bool
+    shape: str | None = None  # a bad-merge-target row only: the unsafe shape `verdicts` found
 
 
 @dataclass(frozen=True)
@@ -2052,20 +2059,34 @@ def _check_targets(reason: str, runner, vault: str | None) -> None:
             raise Refusal(f"{task} is {sidecar['status']}, so work moved there is not tracked", "drop-target-closed")
 
 
-def _check_merge_target(target: str, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> None:
-    """Refuse (bad-merge-target) a merge whose target is the entry itself, is not an open entry of the spec, awaits
-    the operator's answer on its own drop, or is dropped or merged by another row of the batch, so no batch can
-    retire every copy of a piece of work."""
-    others = {m.entry_id: m.row.kind for m in batch if m.kind == "check" and m.entry_id != e.id}
-    found = by_id.get(target)
-    if (
-        found is None
-        or found.id == e.id
-        or found.status_kind != "open"
-        or found.awaits_operator
-        or others.get(target) in ("drop", "merge")
-    ):
-        raise Refusal(f"{e.id} cannot be merged into {target}", "bad-merge-target")
+def unsafe_merge_shape(
+    entry_id: str, target: str, open_ids: set[str], awaiting_ids: set[str], retiring_ids: set[str]
+) -> str | None:
+    """Why a merge of `entry_id` into `target` could leave no copy of the work, or None when it is safe: the target
+    is the entry itself, is not an open entry, awaits the operator's answer on its own drop, or is dropped or merged
+    by another row of the same batch. `verdicts` and `check` both judge a merge row with this."""
+    if target == entry_id:
+        return "itself"
+    if target not in open_ids:
+        return "not open"
+    if target in awaiting_ids:
+        return "awaiting the operator"
+    if target in retiring_ids:
+        return "retired by another row"
+    return None
+
+
+def _check_merge_target(
+    target: str, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]
+) -> str | None:
+    """The unsafe shape of a merge of `e` into `target` (see `unsafe_merge_shape`), or None."""
+    return unsafe_merge_shape(
+        e.id,
+        target,
+        {i for i, x in by_id.items() if x.status_kind == "open"},
+        {i for i, x in by_id.items() if x.awaits_operator},
+        {m.entry_id for m in batch if m.kind == "check" and m.entry_id != e.id and m.row.kind in ("drop", "merge")},
+    )
 
 
 def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> Move:
@@ -2076,13 +2097,13 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
     if row.severity is not None and (not marked or e.severity is not None):
         raise Refusal(f"{e.id} takes no checker severity: only an unrated security finding does", "malformed-input")
     if row.kind == "unchecked":
-        return replace(m, why=f"check: unchecked {row.code}")
+        return replace(m, why=f"check: unchecked {row.code}" + (f" ({row.shape})" if row.shape else ""))
     reason = SECURITY_REPLACEMENT if (row.security or marked) and row.reason else row.reason
     if row.kind == "keep":
         why = f"check: keep {row.run}" + (f": {_joinable(reason)}" if reason else "")
         return replace(m, why=why, verdicts=(("keep", None),), severity=row.severity)
-    if row.kind == "merge":
-        _check_merge_target(row.merge_into, e, by_id, batch)
+    if row.kind == "merge" and (shape := _check_merge_target(row.merge_into, e, by_id, batch)):
+        return replace(m, why=f"check: unchecked bad-merge-target ({shape})")
     merged = f"merged into {row.merge_into}: " if row.kind == "merge" else ""
     label = f"checker {row.run}: {merged}"
     reason = _fit(label, reason)
@@ -2193,17 +2214,22 @@ def _recheck_drop_targets(changing: list[Planned], runner, vault: str | None) ->
 
 def apply_moves(
     spec: str, moves: list[Move], runner, session_id: str | None, *, vault: str | None = None,
-    retry_command: str | None = None, phase: str = "Build",
+    retry_command: str | None = None, phase: str = "Build", base_revision: str | None = None,
 ) -> tuple[int, str]:
-    """The whole `entry` pipeline over `moves` (any parents, one spec): plan against the spec read, capture
+    """The whole `entry` pipeline over `moves` (any parents, one spec): plan against the spec read (refused
+    `stale-base`, before anything is captured, when `base_revision` is given and the spec has another revision), capture
     one decision line per entry that changes, then compose one body, certify it, write it once and read it
     back, then capture one result line per entry. Returns (exit code, stdout text). Refusals raise `Refusal`."""
     planned, doc, doc_json = _plan(spec, moves, runner, vault)
+    if base_revision is not None and doc["revision"] != base_revision:
+        raise Refusal(f"{spec} changed after it was read", "stale-base")
     changing = [p for p in planned if p.changes]
     results: dict[str, str] = {}
 
     def line_for(p: Planned, code: str | None) -> str:
-        return result_line(p.decision, f"{spec}#{p.record_id}", code)
+        why = p.move.why
+        unchecked = why.removeprefix("check: ") if why.startswith("check: unchecked bad-merge-target (") else None
+        return result_line(p.decision, f"{spec}#{p.record_id}", code, unchecked)
 
     for p in planned:
         if not p.changes:
@@ -2443,7 +2469,8 @@ def build_moves(raw: str) -> tuple[str, list[Move], dict]:
     return spec, moves, retry_doc
 
 
-_ROW_KEYS = ("id", "kind", "reason", "reason_code", "merge_into", "severity", "run_id", "security", "held")
+_ROW_KEYS = ("id", "kind", "reason", "reason_code", "merge_into", "severity", "run_id", "security", "held", "shape")
+_MERGE_SHAPES = frozenset({"itself", "not open", "awaiting the operator", "retired by another row"})
 
 
 def _read_row(raw: dict) -> tuple[str, _Row]:
@@ -2492,7 +2519,15 @@ def _read_row(raw: dict) -> tuple[str, _Row]:
         reason = _defanged_line(reason, CHECKER_REASON_CAP)
     if kind in ("drop", "merge") and followups.reason_is_blank(reason):
         raise Refusal(f"a {kind} row needs a reason", "malformed-input")
-    return entry_id, _Row(kind, run, reason, target, severity, code if kind == "unchecked" else None, **flags)
+    shape = raw.get("shape")
+    if shape is not None and not (kind == "unchecked" and code == "bad-merge-target" and shape in _MERGE_SHAPES):
+        raise Refusal(
+            "a shape belongs only to an unchecked bad-merge-target row and is one of "
+            f"{', '.join(sorted(_MERGE_SHAPES))}",
+            "malformed-input",
+        )
+    row_code = code if kind == "unchecked" else None
+    return entry_id, _Row(kind, run, reason, target, severity, row_code, shape=shape, **flags)
 
 
 def _check_moves(doc: dict, parent: str, spec: str) -> tuple[list[Move], dict]:
@@ -2511,7 +2546,13 @@ def _check_moves(doc: dict, parent: str, spec: str) -> tuple[list[Move], dict]:
         replay.append(kept)
     if len({m.row.run for m in moves if m.row.run}) > 1:
         raise Refusal("every row of a check names the same checker run", "malformed-input")
-    return moves, {"transition": "check", "parent": parent, "spec": spec, "verdicts": replay}
+    retry_doc = {"transition": "check", "parent": parent, "spec": spec, "verdicts": replay}
+    if "revision" in doc:
+        revision = doc["revision"]
+        if not (isinstance(revision, str) and _REVISION_RE.fullmatch(revision)):
+            raise Refusal("revision must be the 64-character revision check-files read", "malformed-input")
+        retry_doc["revision"] = revision
+    return moves, retry_doc
 
 
 def _restore_text(doc: dict, kind: str, count: int) -> dict:
@@ -2558,9 +2599,11 @@ def retry_command_for(doc: dict, session_id: str | None, vault: str | None, sess
 def _entry_command(args, raw: str, runner, env) -> int:
     spec, moves, doc = build_moves(raw)
     vault = args.vault
-    retry = retry_command_for(doc, args.session_id, vault, args.session)
+    revision = doc.get("revision")
+    retry = None if revision else retry_command_for(doc, args.session_id, vault, args.session)
     code, text = apply_moves(
         spec, moves, runner, args.session_id, vault=vault, retry_command=retry, phase=PHASE_OF[args.session],
+        base_revision=revision,
     )
     print(text)
     if code == EXIT_CAPTURE_FAILED:
@@ -2643,7 +2686,7 @@ def _read_verdict(raw: dict, item: dict, open_ids: set[str]) -> tuple[dict | Non
     target = None
     if kind == "merge":
         target = raw.get("merge_into")
-        if not isinstance(target, str) or target not in open_ids:
+        if not isinstance(target, str) or not target:
             return None, "bad-merge-target"
     severity = None
     given = raw.get("severity")
@@ -2676,12 +2719,18 @@ def read_verdicts(items: list[dict], open_ids: set[str], reply: str, run_id: str
     """One normalized verdict per item, in item order: a keep, drop or merge the reply gave, or `unchecked` with the
     code that says why not."""
     verdicts, why_not = _verdict_blocks(reply)
+    items_by_id = {item["id"]: item for item in items}
     by_id: dict[str, list[dict]] = {}
     for raw in verdicts or []:
         rid = raw.get("id") if isinstance(raw, dict) else None
         if isinstance(rid, str):
             by_id.setdefault(rid, []).append(raw)
     lines = []
+    retiring = {
+        i for i, given in by_id.items()
+        if len(given) == 1 and _read_verdict(given[0], items_by_id.get(i, {}), open_ids)[0]
+        and given[0].get("verdict") in ("drop", "merge")
+    }
     for item in items:
         row = {"id": item["id"], "kind": "unchecked", "reason": None, "reason_code": None, "merge_into": None,
                "severity": None, "run_id": run_id, "security": item.get("security") is True,
@@ -2699,6 +2748,13 @@ def read_verdicts(items: list[dict], open_ids: set[str], reply: str, run_id: str
                 row["reason_code"] = code
             else:
                 row.update(read)
+                shape = (
+                    unsafe_merge_shape(item["id"], read["merge_into"], open_ids, set(), retiring - {item["id"]})
+                    if read["kind"] == "merge" else None
+                )
+                if shape:
+                    row.update(kind="unchecked", reason=None, reason_code="bad-merge-target", merge_into=None,
+                               severity=None, shape=shape)
         lines.append(row)
     return lines
 
@@ -2737,7 +2793,8 @@ def _check_item(e: followups.Entry, held: set[str]) -> dict:
     return item
 
 
-_CHECK_FILE_NAMES = ("items.json", "open-entries.json")
+_CHECK_FILE_NAMES = ("items.json", "open-entries.json", "read.json")
+_REVISION_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def _write_files_atomically(out_dir: Path, docs: dict) -> None:
@@ -2760,7 +2817,9 @@ def _write_files_atomically(out_dir: Path, docs: dict) -> None:
 
 def check_files_command(args, runner) -> int:
     """Write the checker's input for `args.spec`'s open entries that carry no verdict line: `items.json` and
-    `open-entries.json` in `args.dir`. The directory and both targets are validated (an existing directory; no
+    `open-entries.json` in `args.dir`, and `read.json` (`{"spec", "revision"}`) naming the spec revision they were
+    read from, which a `check` document may carry as `"revision"` to pin its write to that read. The directory and
+both targets are validated (an existing directory; no
     target that is a symlink or anything but a regular file) before the spec is read, and each file is written to a
     temporary file beside it and renamed into place, so a failure leaves no truncated file."""
     if not _SPEC_RECORD_RE.fullmatch(args.spec):
@@ -2775,7 +2834,7 @@ def check_files_command(args, runner) -> int:
     held = set(args.held.split(",")) if args.held else set()
     if not all(_ENTRY_ID_RE.fullmatch(h) for h in held):
         raise Refusal("--held takes comma-separated ids like F3", "malformed-input")
-    entries, _, _ = _read_entries(runner, args.spec, args.vault)
+    entries, read_doc, _ = _read_entries(runner, args.spec, args.vault)
     open_entries = [e for e in entries if e.status_kind == "open"]
     unchecked = [e for e in open_entries if not e.verdicts]
     unknown = held - {e.id for e in open_entries}
@@ -2784,7 +2843,11 @@ def check_files_command(args, runner) -> int:
     items = [_check_item(e, held) for e in unchecked]
     targets = [_merge_target(e) for e in open_entries]
     try:
-        _write_files_atomically(out_dir, dict(zip(_CHECK_FILE_NAMES, (items, targets))))
+        _write_files_atomically(out_dir, {
+            "items.json": items,
+            "open-entries.json": targets,
+            "read.json": {"spec": args.spec, "revision": read_doc["revision"]},
+        })
     except OSError as e:
         raise Refusal(f"the files could not be written: {type(e).__name__}", "malformed-input")
     print(f"check-files: {len(items)} items" if items else "nothing to check")

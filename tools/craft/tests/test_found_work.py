@@ -1390,6 +1390,14 @@ def run_check_files(lore, capsys, tmp_path, *args, spec="spec/s", made=True):
     return code, out.out, out.err, d
 
 
+def spec_revision(lore):
+    return json.loads(_setup(lore, ["record", "show", "spec/s", "--json", f"--vault={VAULT}"]).stdout)["revision"]
+
+
+def edit_spec(lore, body):
+    _setup(lore, ["record", "update", "spec/s", "--base", spec_revision(lore), "--vault", VAULT], body)
+
+
 def read_json(d, name):
     return json.loads((d / name).read_text(encoding="utf-8"))
 
@@ -2031,6 +2039,61 @@ def test_a_spec_changed_between_read_and_write_is_refused_stale_base_with_a_retr
     assert bodies(lore, "found-work-result") == [lines[0]]
     (retry,) = [ln for ln in lines if ln.startswith("retry: ")]
     assert "found_work.py entry --session-id " + SID + " --vault v" in retry
+
+
+def _read_revision(lore, capsys, tmp_path):
+    _, _, _, d = run_check_files(lore, capsys, tmp_path)
+    return read_json(d, "read.json")["revision"]
+
+
+def test_a_check_carrying_the_revision_of_the_current_spec_writes(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    revision = _read_revision(lore, capsys, tmp_path)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert code == 0, err
+    assert [e for e in statuses(spec_now(lore)) if e == "F1"] == ["F1"]
+    assert len(update_calls(lore)) == 1
+    assert len(bodies(lore, "found-work")) == 1
+
+
+def test_a_check_carrying_an_older_revision_is_refused_stale_base_and_captures_and_writes_nothing(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    revision = _read_revision(lore, capsys, tmp_path)
+    edit_spec(lore, two_open().replace("Bystander", "Bystander again"))
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert (code, reason_of(err)) == (1, "stale-base")
+    assert "retry:" not in out + err
+    assert spec_now(lore) == before
+    assert bodies(lore, "found-work") == [] and bodies(lore, "found-work-result") == []
+    assert update_calls(lore) == []
+
+
+def test_a_revision_pinned_check_whose_write_loses_a_race_offers_no_retry(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open(), update_mode="stale")
+    revision = _read_revision(lore, capsys, tmp_path)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert code == 3
+    assert "reason-code: stale-base" in out
+    assert "retry:" not in out
+
+
+def test_a_check_with_no_revision_writes_against_a_spec_changed_since_it_was_read(capsys, tmp_path):
+    lore = spec_lore(tmp_path, two_open())
+    _read_revision(lore, capsys, tmp_path)
+    edit_spec(lore, two_open().replace("Bystander", "Bystander again"))
+    code, out, err = run_entry(cdoc(crow(1)), lore, capsys)
+    assert code == 0, err
+    assert "verdict: keep" in spec_now(lore)
+
+
+@pytest.mark.parametrize("revision", [None, 7, "", "abc", "a" * 63, "A" * 64, ["a" * 64]])
+def test_a_check_with_a_malformed_revision_is_refused_before_anything_is_captured(capsys, tmp_path, revision):
+    lore = spec_lore(tmp_path, two_open())
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(crow(1), revision=revision), lore, capsys)
+    assert (code, reason_of(err)) == (1, "malformed-input")
+    assert spec_now(lore) == before and bodies(lore, "found-work") == []
 
 
 def test_the_printed_retry_command_runs_as_pasted_and_completes_the_transition(capsys, tmp_path):
@@ -4186,6 +4249,19 @@ def test_check_files_writes_only_the_unchecked_open_entry_as_an_item_and_every_o
     assert [e["id"] for e in read_json(d, "open-entries.json")] == ["F1", "F2", "F3", "F7", "F8"]
     assert read_json(d, "open-entries.json")[0] == {
         "id": "F1", "title": "Unchecked", "what": "it is slow", "where": ["src/a.py", "src/b.py"]}
+    assert read_json(d, "read.json") == {"spec": "spec/s", "revision": spec_revision(lore)}
+    assert sorted(p.name for p in d.iterdir()) == ["items.json", "open-entries.json", "read.json"]
+
+
+def test_check_files_reads_the_revision_the_spec_has_now(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    _, _, _, d = run_check_files(lore, capsys, tmp_path)
+    first = read_json(d, "read.json")["revision"]
+    edit_spec(lore, spec_body(entry_md(1), entry_md(2)))
+    code, _, err, d = run_check_files(lore, capsys, tmp_path)
+    assert code == 0, err
+    assert read_json(d, "read.json") == {"spec": "spec/s", "revision": spec_revision(lore)}
+    assert read_json(d, "read.json")["revision"] != first
 
 
 def test_check_files_leaves_an_entry_the_operator_kept_out_of_the_items(capsys, tmp_path):
@@ -5829,26 +5905,119 @@ def test_a_checker_severity_is_written_only_on_an_unrated_security_entry(capsys,
         assert entries(lore) == [] and update_calls(lore) == []
 
 
-@pytest.mark.parametrize("rows,why", [
-    ([crow(1, "merge", merge_into="F1", reason="r")], "itself"),
-    ([crow(1, "merge", merge_into="F2", reason="r"), crow(2, "drop", reason="r")], "an entry another row drops"),
-    ([crow(1, "merge", merge_into="F2", reason="r"), crow(2, "merge", merge_into="F1", reason="r")], "a cycle"),
-    ([crow(1, "merge", merge_into="F3", reason="r")], "a folded entry"),
-    ([crow(1, "merge", merge_into="F9", reason="r")], "an entry the spec does not have"),
+AWAITING = entry_md(4, extra="  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n")
+
+
+@pytest.mark.parametrize("rows,offenders,why", [
+    ([crow(1, "merge", merge_into="F1", reason="r")], {"F1": "itself"}, "itself"),
+    (
+        [crow(1, "merge", merge_into="F2", reason="r"), crow(2, "drop", reason="r")],
+        {"F1": "retired by another row"}, "an entry another row drops",
+    ),
+    (
+        [crow(1, "merge", merge_into="F2", reason="r"), crow(2, "merge", merge_into="F1", reason="r")],
+        {"F1": "retired by another row", "F2": "retired by another row"}, "a cycle",
+    ),
+    ([crow(1, "merge", merge_into="F3", reason="r")], {"F1": "not open"}, "a folded entry"),
+    ([crow(1, "merge", merge_into="F9", reason="r")], {"F1": "not open"}, "an entry the spec does not have"),
+    (
+        [crow(1, "merge", merge_into="F4", reason="r")],
+        {"F1": "awaiting the operator"},
+        "an entry awaiting the operator",
+    ),
 ])
-def test_a_merge_that_could_leave_no_copy_of_the_work_is_refused_and_writes_nothing(capsys, tmp_path, rows, why):
-    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2), entry_md(3, status="folded into task/OTHER")))
-    code, out, err = run_entry(cdoc(*rows), lore, capsys)
-    assert code == 1 and reason_of(err) == "bad-merge-target", why
-    assert entries(lore) == [] and update_calls(lore) == []
+def test_a_merge_that_could_leave_no_copy_of_the_work_is_left_unchecked_and_the_other_rows_still_land(
+    capsys, tmp_path, rows, offenders, why
+):
+    body = spec_body(entry_md(1), entry_md(2), entry_md(3, status="folded into task/OTHER"), AWAITING, entry_md(5))
+    lore = spec_lore(tmp_path, body)
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(*rows, crow(5, "keep")), lore, capsys)
+    assert code == 0, (why, err)
+    got = entries_of(lore)
+    for entry_id in offenders:
+        assert (got[entry_id].status_kind, got[entry_id].verdicts) == ("open", ()), why
+    assert list(got["F5"].verdicts) == [("keep", None)]
+    assert len(update_calls(lore)) == 1
+    added, _ = spec_diff(before, spec_now(lore))
+    assert "  - verdict: keep" in added
+    decisions = bodies(lore, "found-work")
+    unchecked = [d for d in decisions if " | why: check: unchecked bad-merge-target" in d]
+    for entry_id, shape in offenders.items():
+        assert [d for d in unchecked if f"#{entry_id} | " in d and d.endswith(f"bad-merge-target ({shape})")], why
+    assert len(unchecked) == len(offenders), why
+    assert [ln.split("| reason-code: ")[1] for ln in out.splitlines()] == ["none"] * len(out.splitlines())
+    for entry_id, shape in offenders.items():
+        (line,) = [ln for ln in out.splitlines() if f"#{entry_id} | " in ln]
+        assert f" | check: unchecked bad-merge-target ({shape}) | reason-code: none" in line, why
 
 
-def test_a_merge_into_an_entry_awaiting_the_operator_is_refused_and_writes_nothing(capsys, tmp_path):
-    awaiting = entry_md(2, extra="  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n")
-    lore = spec_lore(tmp_path, spec_body(entry_md(1), awaiting))
-    code, out, err = run_entry(cdoc(crow(1, "merge", merge_into="F2", reason="r")), lore, capsys)
-    assert code == 1 and reason_of(err) == "bad-merge-target"
-    assert entries(lore) == [] and update_calls(lore) == []
+def test_the_logged_result_of_an_unsafe_merge_reads_back_as_written_with_its_shape(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    code, out, err = run_entry(cdoc(crow(1, "merge", merge_into="F1", reason="r")), lore, capsys)
+    assert code == 0, err
+    (logged,) = fw.parse_log(log_text(lore))
+    assert (logged.result_status, logged.result_code) == ("written", "none")
+    assert " | check: unchecked bad-merge-target (itself) | " in logged.result_line
+
+
+def test_an_unchecked_row_that_verdicts_printed_for_an_unsafe_merge_is_logged_with_its_shape(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    row = crow(1, "unchecked", reason_code="bad-merge-target", shape="retired by another row")
+    code, out, err = run_entry(cdoc(row, crow(2, "keep")), lore, capsys)
+    assert code == 0, err
+    assert " | check: unchecked bad-merge-target (retired by another row) | " in out
+
+
+def test_the_retry_document_of_a_check_keeps_the_shape_of_an_unsafe_merge_row():
+    row = crow(1, "unchecked", reason_code="bad-merge-target", shape="itself")
+    _, _, retry = fw.build_moves(json.dumps(cdoc(row)))
+    assert retry["verdicts"][0]["shape"] == "itself"
+
+
+@pytest.mark.parametrize("row", [
+    crow(1, "keep", reason_code="bad-merge-target", shape="itself"),
+    crow(1, "unchecked", reason_code="no-verdict", shape="itself"),
+    crow(1, "unchecked", reason_code="bad-merge-target", shape="somewhere else"),
+], ids=["on-a-keep-row", "on-another-unchecked-code", "outside-the-known-shapes"])
+def test_a_shape_that_does_not_belong_to_an_unsafe_merge_row_is_refused_and_nothing_is_written(capsys, tmp_path, row):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, out, err = run_entry(cdoc(row), lore, capsys)
+    assert code == 1 and reason_of(err) == "malformed-input"
+    assert update_calls(lore) == []
+
+
+def test_a_batch_whose_only_row_is_an_unsafe_merge_writes_nothing_and_exits_as_a_no_op(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
+    before = spec_now(lore)
+    code, out, err = run_entry(cdoc(crow(1, "merge", merge_into="F1", reason="r")), lore, capsys)
+    assert code == 0, err
+    assert update_calls(lore) == [] and spec_now(lore) == before
+
+
+def fkeep(n, verdict, **over):
+    return {"id": f"F{n}", "verdict": verdict, **over}
+
+
+@pytest.mark.parametrize("reply_rows,open_entries,shapes", [
+    ([fkeep(1, "merge", merge_into="F2", reason="same"), fkeep(2, "drop", reason="gone")], ["F1", "F2"],
+     {"F1": "retired by another row"}),
+    ([fkeep(1, "merge", merge_into="F1", reason="same")], ["F1"], {"F1": "itself"}),
+    ([fkeep(1, "merge", merge_into="F9", reason="same")], ["F1", "F2"], {"F1": "not open"}),
+])
+def test_verdicts_leaves_an_unsafe_merge_unchecked_and_names_its_shape(
+    capsys, tmp_path, reply_rows, open_entries, shapes
+):
+    items = [check_item(1, id="F1"), check_item(2, id="F2")]
+    code, lines, err = run_verdicts(tmp_path, capsys, items, fenced(reply_rows), open_entries=open_entries)
+    assert code == 0, err
+    by_id = {ln["id"]: ln for ln in lines}
+    for item_id, shape in shapes.items():
+        assert (by_id[item_id]["kind"], by_id[item_id]["reason_code"], by_id[item_id]["shape"]) == (
+            "unchecked", "bad-merge-target", shape
+        )
+    if len(reply_rows) == 2:
+        assert by_id["F2"]["kind"] == "drop"
 
 
 def test_a_hostile_reason_is_written_as_one_neutralized_scrubbed_line(capsys, tmp_path):
