@@ -431,6 +431,8 @@ class Stub:
         self.script_calls = []
         self.no_dispatch = set()
         self.worker_usage = {}
+        self.running = {}
+        self.running_calls = []
         self.session_usage = [model_usage(output_tokens=100)]
         self.session = "sess-1"
         self.scripts = {}
@@ -463,6 +465,10 @@ class Stub:
             self.session_usage.pop(0)
         return {**answer, "session_id": self.session}
 
+    def worker_running(self, worker_id):
+        self.running_calls.append(worker_id)
+        return self.running.get(worker_id)
+
     def records(self, spec, run_id=None):
         return {"parent": self.parent, "created_here": self.created_here}
 
@@ -486,6 +492,7 @@ class Stub:
         return run_engine.Seams(
             dispatch=self.dispatch,
             usage=self.usage,
+            running=self.worker_running,
             records=self.records,
             script=self.script,
         )
@@ -1752,3 +1759,53 @@ def test_the_slice_skill_names_every_action_kind_and_answer_kind_the_engine_emit
     assert wanted >= {"worker", "ask", "park", "end", "adopt", "confirm", "stop"}
     missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
     assert not missing, f"slice/SKILL.md never names {missing}"
+
+
+# -- returned while the worker still runs -----------------------------------
+
+
+@pytest.mark.parametrize("running,verdict", [(True, "running"), (False, "failed"), (None, "failed")])
+def test_returned_before_the_worker_has_finished_waits_and_spends_no_attempt(world, running, verdict):
+    world.stub.running["w1"] = running
+    world.open()
+    world.next()
+    before = world.log()
+
+    r = world.returned()
+
+    assert r.code == 0, r.err
+    assert r.json["verdict"] == verdict
+    if running:
+        assert world.log() == before
+        assert "returned again" in r.json["message"]
+        again = world.next().json
+        assert (again["action"], again["attempt"], again["retry"]) == ("worker", 1, False)
+    else:
+        assert r.json["retry"]["attempt"] == 2
+
+
+def test_a_worker_returned_once_it_has_finished_is_checked_as_usual(world):
+    world.stub.running["w1"] = True
+    world.open()
+    action = world.next().json
+    world.returned()
+    world.put_report(action)
+    world.stub.running["w1"] = False
+
+    r = world.returned()
+
+    assert r.json["verdict"] == "valid" and r.json["attempt"] == 1
+    assert len(world.log("worker-finished")) == 1
+
+
+def test_a_oneoff_returned_while_it_still_runs_records_no_usage(world, tmp_path):
+    world.stub.running["w9"] = True
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 0 and r.json["verdict"] == "running"
+    assert world.log("worker-finished") == []

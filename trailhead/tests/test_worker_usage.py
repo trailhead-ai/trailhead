@@ -356,3 +356,59 @@ def test_cli_dispatch_accepts_every_agent_a_shipped_step_file_names(cli_env, rit
     code, out, err = _cli(["worker", "dispatch", "--role", agent, "--kind", "ordinary", "--json"], None)
     assert (code, err) == (0, "")
     assert json.loads(out)["dispatch"]["arguments"]["subagent_type"] == f"craft:{agent}"
+
+
+# -- whether a worker is still running ---------------------------------------
+
+
+def _meta(store, worker_id, doc):
+    path = store.sub / f"agent-{worker_id}.meta.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    return path
+
+
+def _age(path, seconds):
+    import os
+    import time
+
+    then = time.time() - seconds
+    os.utime(path, (then, then))
+
+
+@pytest.mark.parametrize(
+    "meta,age,expected",
+    [
+        ({"agentType": "craft:slice-proposer", "finished": True}, 0, False),
+        ({"agentType": "craft:slice-proposer"}, 0, True),
+        ({"agentType": "craft:slice-proposer"}, 60 * 60, False),
+        ("{not json", 0, None),
+        (None, 0, None),
+    ],
+    ids=["finished", "running", "silent-past-the-window", "unreadable-meta", "no-meta"],
+)
+def test_worker_running_reads_the_finished_mark_and_ends_a_worker_silent_past_the_window(store, meta, age, expected):
+    transcript = store.worker("aaa", [_asst("m1", out=1)])
+    if meta is not None:
+        _age(_meta(store, "aaa", meta), age)
+    _age(transcript, age)
+    assert ClaudeCodeHarness().worker_running(SESSION, "aaa", env=store.env) is expected
+
+
+def test_worker_running_of_an_unsafe_worker_id_cannot_say(store):
+    _meta(store, "aaa", {"agentType": "x"})
+    assert ClaudeCodeHarness().worker_running(SESSION, "../aaa", env=store.env) is None
+
+
+@pytest.mark.parametrize("finished,expected", [(False, True), (True, False)])
+def test_cli_running_prints_whether_the_worker_is_still_running(cli_env, finished, expected):
+    cli_env.worker("aaa", [_asst("m1", out=1)])
+    _meta(cli_env, "aaa", {"agentType": "x", **({"finished": True} if finished else {})})
+    code, out, _ = _cli(["worker", "running", "--worker", "aaa", "--json"], None)
+    assert code == 0
+    assert json.loads(out) == {"running": expected}
+
+
+def test_cli_running_of_a_worker_it_cannot_see_prints_null(cli_env):
+    code, out, _ = _cli(["worker", "running", "--worker", "nope", "--json"], None)
+    assert (code, json.loads(out)) == (0, {"running": None})

@@ -1342,6 +1342,13 @@
       ],
       "merge_only": true
     },
+    "slice-session-waits-for-a-running-worker": {
+      "measures": [
+        "skills/slice/SKILL.md",
+        "evals/_lib/extract_step.sh"
+      ],
+      "merge_only": true
+    },
     "slice-proposer-is-denied-a-record-read-and-still-proposes": {
       "measures": [
         "hooks/hooks.json",

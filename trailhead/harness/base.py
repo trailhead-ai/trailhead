@@ -517,6 +517,15 @@ class Harness(ABC):
         """
         return None
 
+    def worker_running(self, session_id: str, worker_id: str, *, env: dict[str, str] | None = None) -> bool | None:
+        """Whether the worker ``worker_id`` of session ``session_id`` is still running.
+
+        True while it runs, False once it has ended (finished, or gone silent long enough that it cannot
+        still be running), None when this harness cannot tell. A caller treats None as "assume it has
+        ended" and never waits on it.
+        """
+        return None
+
     def session_usage(
         self, session_id: str, *, env: dict[str, str] | None = None
     ) -> ModelTokens | UsageUnreadable | None:

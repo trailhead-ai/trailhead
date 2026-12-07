@@ -62,11 +62,13 @@ Records over the log. When the step to run is named `create` and the records sho
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
 records.
 
-Retry and block. `returned` stores the worker's id with its attempt, reads its token usage by that id, runs
-`run_dir.py check`, and records the report's outcome when it is valid. A first failed attempt is retried at
-once through `run_dir.py retry`, asking for the stronger model when the failed attempt was Sonnet. A second
-failure blocks the run's task (when the run has one) with the reason and tells the operator, in plain
-words, what happened, whether any record changed and what to run next.
+Retry and block. `returned` first asks the harness whether the worker still runs (`trailhead worker running`);
+while it does, `returned` records nothing, spends no attempt and answers verdict `running`, and the session
+calls it again once the worker has finished. Otherwise it stores the worker's id with its attempt, reads its
+token usage by that id, runs `run_dir.py check`, and records the report's outcome when it is valid. A first
+failed attempt is retried at once through `run_dir.py retry`, asking for the stronger model when the failed
+attempt was Sonnet. A second failure blocks the run's task (when the run has one) with the reason and tells
+the operator, in plain words, what happened, whether any record changed and what to run next.
 
 Usage. Every event the engine writes, or has run_dir.py write for it, carries `opsession`, `optotal` (the
 operator session's running total per model) and `opusage` (that total minus the one on the run's previous
@@ -427,6 +429,17 @@ def real_usage(worker_id: str | None) -> dict:
     return doc
 
 
+def real_running(worker_id: str):
+    """Whether the worker is still running, per `trailhead worker running`: True, False, or None when the harness
+    cannot tell or the call fails; never raises."""
+    try:
+        doc = json.loads(_trailhead(["worker", "running", "--worker", worker_id, "--json"]).stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    running = doc.get("running") if isinstance(doc, dict) else None
+    return running if isinstance(running, bool) else None
+
+
 def real_script(path: Path, args: list[str]):
     return subprocess.run(
         [sys.executable, str(path), *args], capture_output=True, text=True, timeout=SCRIPT_TIMEOUT_SECONDS
@@ -480,9 +493,10 @@ def _slice_run(name: str, runner) -> str | None:
 class Seams:
     """What the engine asks of the outside world; every field is a callable a test can replace."""
 
-    def __init__(self, dispatch=None, usage=None, records=None, script=None):
+    def __init__(self, dispatch=None, usage=None, records=None, script=None, running=None):
         self.dispatch = dispatch or real_dispatch
         self.usage = usage or real_usage
+        self.running = running or real_running
         self.records = records or read_records
         self.script = script or real_script
 
@@ -1007,6 +1021,8 @@ class Engine:
                 f"branch {branch} has no open attempt at the current step",
                 "run next to see where the run is",
             )
+        if self.seams.running(worker_id) is True:
+            return self.still_running(branch, b.last)
         usage = normalize_usage(self.seams.usage(worker_id))
         self.emit("worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=branch, attempt=b.last)
         fields = self.rd("check", "--branch", branch, "--context", "returned")
@@ -1059,6 +1075,22 @@ class Engine:
         )
         return self.say(out)
 
+    def still_running(self, branch: str, attempt: int) -> int:
+        """The answer to a `returned` that came while the harness says the worker still runs: nothing is
+        recorded and no attempt is spent, so the same call made once the worker has finished is checked as usual."""
+        return self.say(
+            {
+                "run": self.runid,
+                "verdict": "running",
+                "branch": branch,
+                "attempt": attempt,
+                "message": (
+                    "The worker is still running; its launch is not its finish. Nothing was recorded. Wait for the "
+                    "harness to say it has finished, then run returned again with the same worker id."
+                ),
+            }
+        )
+
     def oneoff_returned(self, worker_id: str, state) -> int:
         """Record the usage of a one-off worker the session started: a `worker-finished` event on the oneoff
         branch, nothing else (a one-off has no report to check and no step to route)."""
@@ -1075,6 +1107,8 @@ class Engine:
                 "that worker id already has its usage recorded in this run",
                 "pass the id the harness gave the one-off worker",
             )
+        if self.seams.running(worker_id) is True:
+            return self.still_running(ONEOFF_BRANCH, 0)
         usage = normalize_usage(self.seams.usage(worker_id))
         self.emit(
             "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
