@@ -173,6 +173,25 @@ RENDERED_REVIEW = {
     ],
 }
 
+COUNCIL_BRANCHES = ["north", "south", "east", "west"]
+COUNCIL = {
+    "steps": [
+        {
+            "name": "council",
+            "kind": "worker",
+            "branches": [
+                {"name": n, "agent": "executor", "procedure": ["agents/executor.md"]} for n in COUNCIL_BRANCHES
+            ],
+            "outcomes": {"DONE": "finish", "CONCERNS": "recheck", "BLOCKED": "stopped", "STUCK": "stuck"},
+            "success": ["DONE", "CONCERNS"],
+        },
+        {"name": "finish", "kind": "end"},
+        {"name": "recheck", "kind": "end"},
+        {"name": "stopped", "kind": "end"},
+        {"name": "stuck", "kind": "end"},
+    ],
+}
+
 
 def load(doc):
     return steps.validate_steps(doc, agents_dir=AGENTS, harness_names=[])
@@ -214,13 +233,13 @@ class Hist:
         self.add("step-entered", step=step, seq=seq, branch="all")
         return self.add("attempt-started", step=step, seq=seq, branch=branch, attempt=1)
 
-    def started(self, step, seq, attempt, model="sonnet"):
+    def started(self, step, seq, attempt, model="sonnet", branch="worker"):
         return self.add(
             "worker-started",
             {"role": "executor", "model": model, "wkind": "ordinary"},
             step=step,
             seq=seq,
-            branch="worker",
+            branch=branch,
             attempt=attempt,
         )
 
@@ -234,11 +253,11 @@ class Hist:
             attempt=attempt,
         )
 
-    def retried(self, step, seq, attempt):
-        return self.add("attempt-started", step=step, seq=seq, branch="worker", attempt=attempt)
+    def retried(self, step, seq, attempt, branch="worker"):
+        return self.add("attempt-started", step=step, seq=seq, branch=branch, attempt=attempt)
 
-    def outcome(self, step, seq, attempt, outcome):
-        return self.add("report-outcome", {"outcome": outcome}, step=step, seq=seq, branch="worker", attempt=attempt)
+    def outcome(self, step, seq, attempt, outcome, branch="worker"):
+        return self.add("report-outcome", {"outcome": outcome}, step=step, seq=seq, branch=branch, attempt=attempt)
 
 
 def shape_fresh(w, a, o1, o2):
@@ -398,6 +417,88 @@ def test_an_operator_answer_routes_by_the_outcome_it_picked():
     assert run_engine.next_action(hist.evs, doc)["step"] == "build"
     hist.evs[-1]["data"]["outcome"] = "redirect"
     assert run_engine.next_action(hist.evs, doc)["step"] == "propose"
+
+
+# -- a step that starts several workers at once ------------------------------
+
+
+def council_history(reports, *, failed=()):
+    """The council step entered with every branch started; `reports` maps a branch to the outcome of its valid
+    first attempt, `failed` lists branches whose first attempt failed."""
+    hist = Hist().opened().add("step-entered", step="council", seq=1, branch="all")
+    for b in COUNCIL_BRANCHES:
+        hist.add("attempt-started", step="council", seq=1, branch=b, attempt=1)
+        hist.started("council", 1, 1, branch=b)
+    for b, out in reports.items():
+        hist.verdict("council", 1, 1, "valid", "report-present", branch=b).outcome("council", 1, 1, out, branch=b)
+    for b in failed:
+        hist.verdict("council", 1, 1, "failed", "report-missing", branch=b)
+    return hist
+
+
+def test_next_action_for_a_group_step_not_yet_entered_lists_every_branch_in_declared_order():
+    action = run_engine.next_action(Hist().opened().evs, load(COUNCIL))
+
+    assert (action["action"], action["phase"], action["step"]) == ("workers", "begin", "council")
+    assert [(b["branch"], b["attempt"], b["agent"], b["model"]) for b in action["branches"]] == [
+        (n, 1, "executor", "sonnet") for n in COUNCIL_BRANCHES
+    ]
+
+
+def test_next_action_names_only_the_branches_still_open_and_does_not_route_before_all_are_valid():
+    hist = council_history({"north": "DONE", "south": "DONE"})
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    assert (action["action"], action["phase"], action["step"]) == ("workers", "resume", "council")
+    assert [b["branch"] for b in action["branches"]] == ["east", "west"]
+
+
+GROUP_OUTCOMES = [
+    ({"north": "DONE", "south": "DONE", "east": "DONE", "west": "DONE"}, "finish"),
+    ({"north": "CONCERNS", "south": "DONE", "east": "CONCERNS", "west": "DONE"}, "finish"),
+    ({"north": "CONCERNS", "south": "CONCERNS", "east": "CONCERNS", "west": "CONCERNS"}, "recheck"),
+    ({"north": "DONE", "south": "DONE", "east": "BLOCKED", "west": "DONE"}, "stopped"),
+    ({"north": "STUCK", "south": "CONCERNS", "east": "BLOCKED", "west": "DONE"}, "stopped"),
+    ({"north": "STUCK", "south": "DONE", "east": "DONE", "west": "DONE"}, "stuck"),
+]
+
+
+@pytest.mark.parametrize("reports, leads_to", GROUP_OUTCOMES)
+def test_a_group_step_with_every_branch_valid_leads_where_the_group_outcome_says(reports, leads_to):
+    action = run_engine.next_action(council_history(reports).evs, load(COUNCIL))
+
+    assert (action["action"], action["step"]) == ("end", leads_to)
+
+
+def test_a_branch_failing_once_is_retried_on_its_own_on_the_stronger_model():
+    hist = council_history({"north": "DONE", "east": "DONE", "west": "DONE"}, failed=["south"])
+    doc = load(COUNCIL)
+
+    action = run_engine.next_action(hist.evs, doc)
+
+    assert (action["action"], action["phase"]) == ("workers", "retry")
+    assert [(b["branch"], b["attempt"], b["model"], b["retry"]) for b in action["branches"]] == [
+        ("south", 2, "opus", True)
+    ]
+    assert run_engine.retry_model(hist.evs, "council", "north") == "sonnet"
+    assert run_engine.retry_model(hist.evs, "council", "south") == "opus"
+
+
+def test_a_branch_failing_twice_parks_naming_that_branch_while_the_others_reports_stand():
+    hist = council_history({"north": "DONE", "east": "DONE", "west": "DONE"}, failed=["south"])
+    hist.retried("council", 1, 2, branch="south").started("council", 1, 2, model="opus", branch="south")
+    hist.verdict("council", 1, 2, "failed", "report-shape", branch="south")
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    assert (action["action"], action["reason"], action["step"], action["branch"]) == (
+        "park",
+        "second-failure",
+        "council",
+        "south",
+    )
+    assert action["reason_code"] == "report-shape"
 
 
 # -- the commands -----------------------------------------------------------
@@ -1852,3 +1953,88 @@ def test_a_oneoff_returned_while_it_still_runs_records_no_usage(world, tmp_path)
 
     assert r.code == 0 and r.json["verdict"] == "running"
     assert world.log("worker-finished") == []
+
+
+# -- a step that starts several workers at once: the commands ----------------
+
+
+def council_actions(world):
+    action = world.next().json
+    return action, {b["branch"]: b for b in action["branches"]}
+
+
+def test_next_on_a_group_step_prints_one_workers_action_naming_every_branch_with_its_own_pointers(world):
+    world.use(COUNCIL).open()
+
+    action, by_branch = council_actions(world)
+
+    assert (action["action"], action["step"], action["seq"]) == ("workers", "council", 1)
+    assert list(by_branch) == COUNCIL_BRANCHES
+    assert action["outcomes"] == ["DONE", "CONCERNS", "BLOCKED", "STUCK"] and action["success"] == ["DONE", "CONCERNS"]
+    for n, b in by_branch.items():
+        attempt_dir = Path(b["inputs"]["attempt_dir"])
+        assert attempt_dir.is_dir() and (attempt_dir.parent.name, attempt_dir.name) == (n, "attempt-1")
+    for b in by_branch.values():
+        assert b["dispatch"]["arguments"] == {"subagent_type": "craft:executor", "model": "sonnet"}
+        assert b["procedure"] == [str(AGENTS / "executor.md")]
+        assert Path(b["inputs"]["report_file"]).parent == Path(b["inputs"]["attempt_dir"])
+    assert len(world.log("step-entered")) == 1
+    assert [e["branch"] for e in world.log("attempt-started")] == COUNCIL_BRANCHES
+    assert [e["branch"] for e in world.log("worker-started")] == COUNCIL_BRANCHES
+
+
+def test_a_group_step_waits_for_every_branch_then_follows_the_group_outcome(world):
+    world.use(COUNCIL).open()
+    _, by_branch = council_actions(world)
+    for n in ("north", "south"):
+        world.put_report({**by_branch[n], "seq": 1}, "DONE")
+        assert world.returned(f"w-{n}", n).json["verdict"] == "valid"
+
+    waiting = world.next().json
+
+    assert waiting["action"] == "workers"
+    assert [b["branch"] for b in waiting["branches"]] == ["east", "west"]
+    assert all(b["resumed"] is True for b in waiting["branches"])
+    assert len(world.log("step-entered")) == 1
+
+    world.put_report({**by_branch["east"], "seq": 1}, "DONE")
+    world.returned("w-east", "east")
+    world.put_report({**by_branch["west"], "seq": 1}, "BLOCKED")
+    world.returned("w-west", "west")
+
+    done = world.next().json
+
+    assert (done["action"], done["step"]) == ("end", "stopped")
+
+
+def test_one_branch_failing_its_first_attempt_is_retried_alone_and_a_second_failure_parks_naming_it(world):
+    world.use(COUNCIL).open()
+    _, by_branch = council_actions(world)
+    for n in ("north", "east", "west"):
+        world.put_report({**by_branch[n], "seq": 1}, "DONE")
+        world.returned(f"w-{n}", n)
+
+    first = world.returned("w-south", "south").json
+
+    assert first["verdict"] == "failed" and first["branch"] == "south" and first["retry"] == {"attempt": 2, "model": "opus"}
+    again = world.next().json
+    assert [(b["branch"], b["attempt"], b["model"], b["retry"]) for b in again["branches"]] == [
+        ("south", 2, "opus", True)
+    ]
+    second = world.returned("w-south-2", "south").json
+    assert second["verdict"] == "failed" and "blocked" in second and "(branch south)" in second["message"]
+    parked = world.next().json
+    assert (parked["action"], parked["reason"], parked["branch"]) == ("park", "second-failure", "south")
+    assert "branch south" in parked["message"]
+    valid = [e["branch"] for e in world.log("attempt-verdict") if e["data"]["verdict"] == "valid"]
+    assert sorted(valid) == ["east", "north", "west"]
+
+
+def test_a_group_step_whose_agent_is_not_offered_a_dispatch_parks_and_starts_no_branch(world):
+    world.stub.no_dispatch.add(("executor", "ordinary"))
+    world.use(COUNCIL).open()
+
+    action = world.next().json
+
+    assert (action["action"], action["reason"], action["role"]) == ("park", "dispatch-refused", "executor")
+    assert world.log("attempt-started") == []

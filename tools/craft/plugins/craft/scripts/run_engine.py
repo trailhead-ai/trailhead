@@ -28,6 +28,9 @@ starting a retry), then prints one JSON object, the first action the session mus
              "answer_kind" (after an answer), "previous_failure" (a retry after a failed attempt:
              {"reason_code", "remedy"}, the remedy from run_dir.remedy_for, or null)},
              "outcomes", "success", "requires", "resumed"}
+    workers {"action": "workers", "run", "step", "seq", "branches": [one object per branch still to be run, in
+             the step's declared order: "branch", "attempt", "agent", "model", "retry", "resumed", "dispatch",
+             "procedure", "inputs" (as for `worker`)], "outcomes", "success", "requires"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [...]}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
@@ -36,6 +39,17 @@ starting a retry), then prints one JSON object, the first action the session mus
              (read before the run closes): the created or adopted parent, or null, and the parents it closed
              because only a manual check kept them open
     adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
+
+A worker step that declares `branches` (see steps.py) is a group. `next` enters it once, with every branch
+started (`run_dir.py begin --branches`), and prints one `workers` action; the session starts every branch's worker
+from it in one message and then calls `returned --branch B --worker-id ID` once per branch, each checked alone. While
+some branch is still open `next` prints a `workers` action naming only the branches still open (`resumed`), and the
+step has no outcome. A branch whose first attempt fails is retried on its own (on the stronger model when that
+attempt ran on Sonnet) and a second failure parks the run with `second-failure` and `branch` naming it, while the
+other branches' reports stand. Once every branch has a valid report the step's outcome is the first outcome in the
+step's declared order that some branch reported and that is not a success outcome, else the first success outcome in
+declared order that some branch reported. The worker guard is keyed on the agent: branches sharing one agent may
+write into each other's open attempt folders (see worker_guard.py).
 
 `script-run` is never printed: the engine runs the step's script itself. A script is a file in the scripts
 directory named `<name>.py`; it is run as `python <script> --repo R --run RUN --step S --spec SPEC
@@ -52,7 +66,7 @@ answer) gets two more inputs: `answer_file`, the absolute path of the stored wor
 answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
-`second-failure` (a worker's second attempt at a step failed), `loop-cap` (a loop script returned `item`
+`second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `loop-cap` (a loop script returned `item`
 more than ITEM_CAP times), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times already),
 `script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
 step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
@@ -222,8 +236,15 @@ def _route(target: str, history: list[dict], stepfile: dict, records) -> dict:
         return _park("step-visit-cap", target)
     kind = step["kind"]
     if kind == "worker":
-        model = retry_model(history, target)
-        action = _worker_action(step, phase="begin", seq=None, attempt=1, model=model, retry=False)
+        if step["branches"]:
+            entries = [
+                _entry(b["name"], b["agent"], "begin", 1, retry_model(history, target, b["name"]), False)
+                for b in step["branches"]
+            ]
+            action = _workers_action(step, phase="begin", seq=None, entries=entries)
+        else:
+            model = retry_model(history, target)
+            action = _worker_action(step, phase="begin", seq=None, attempt=1, model=model, retry=False)
         item = _item_for(target, history, stepfile)
         if item is not None:
             action["item"] = item
@@ -258,20 +279,57 @@ def _worker_action(step: dict, *, phase: str, seq, attempt: int, model: str, ret
     }
 
 
-def retry_model(history: list[dict], step: str) -> str:
-    """The stronger model once an attempt at `step`, in any visit of it in this run, ran on Sonnet and failed (an
-    interrupted attempt is not a failure), else the default."""
+def _branch_specs(step: dict) -> list[dict]:
+    """The worker branches a worker step starts: the branches it declares, else the one `worker` branch."""
+    if step["branches"]:
+        return [dict(b) for b in step["branches"]]
+    return [{"name": WORKER_BRANCH, "agent": step["agent"], "procedure": step["procedure"], "tools": step["tools"]}]
+
+
+def _entry(branch: str, agent: str, phase: str, attempt: int, model: str, retry: bool) -> dict:
+    return {"branch": branch, "agent": agent, "phase": phase, "attempt": attempt, "model": model, "retry": retry}
+
+
+def _workers_action(step: dict, *, phase: str, seq, entries: list[dict]) -> dict:
+    return {
+        "action": "workers",
+        "phase": phase,
+        "step": step["name"],
+        "seq": seq,
+        "branches": entries,
+        "outcomes": list(step["outcomes"]),
+        "success": list(step["success"]),
+        "requires": {k: list(v) for k, v in step["requires"].items()},
+    }
+
+
+def group_outcome(step: dict, reported: list[str]) -> str | None:
+    """The outcome of a group step whose branches reported `reported`: the first outcome in the step's declared
+    order that some branch reported and that is not a success outcome, else the first success outcome in declared
+    order that some branch reported."""
+    named = set(reported)
+    declared = list(step["outcomes"])
+    for wanted in ([o for o in declared if o not in step["success"]], [o for o in declared if o in step["success"]]):
+        found = next((o for o in wanted if o in named), None)
+        if found is not None:
+            return found
+    return None
+
+
+def retry_model(history: list[dict], step: str, branch: str = WORKER_BRANCH) -> str:
+    """The stronger model once an attempt of `branch` at `step`, in any visit of it in this run, ran on Sonnet and
+    failed (an interrupted attempt is not a failure), else the default."""
     failed = {
         (e["seq"], e["attempt"])
         for e in history
         if _kind(e) == "attempt-verdict"
-        and e["branch"] == WORKER_BRANCH
+        and e["branch"] == branch
         and e["step"] == step
         and e["data"]["verdict"] == "failed"
     }
     ran = any(
         _kind(e) == "worker-started"
-        and e["branch"] == WORKER_BRANCH
+        and e["branch"] == branch
         and e["step"] == step
         and e["data"].get("model") == DEFAULT_MODEL
         and (e["seq"], e["attempt"]) in failed
@@ -309,7 +367,55 @@ def next_action(history: list[dict], stepfile: dict, records=None) -> dict:
     return {"action": "end", "phase": "entered", "step": step["name"], "seq": cur["seq"]}
 
 
+def _after_group(step, seq, here, history, stepfile, records) -> dict:
+    """Where a group step stands: parked when a branch failed twice, a retry for each branch whose attempt failed
+    once, the branches still open, and, once every branch has a valid report, the route of the group outcome."""
+    pending, retries, reported = [], [], []
+    for spec in step["branches"]:
+        name = spec["name"]
+        started = _of_branch(here, "attempt-started", name)
+        if not started:
+            continue
+        verdicts = _of_branch(here, "attempt-verdict", name)
+        dispatched = _of_branch(here, "worker-started", name)
+        last = max(started)
+        if last not in verdicts:
+            phase = "resume" if last in dispatched else "dispatch"
+            model = dispatched[last]["data"].get("model") if last in dispatched else None
+            if model is None:
+                model = retry_model(history, step["name"], name) if last > 1 else DEFAULT_MODEL
+            pending.append(_entry(name, spec["agent"], phase, last, model, last > 1))
+        elif verdicts[last]["data"]["verdict"] == "valid":
+            outcome = _of_branch(here, "report-outcome", name).get(last)
+            reported.append(outcome["data"]["outcome"] if outcome else None)
+        elif sum(1 for v in verdicts.values() if v["data"]["verdict"] != "valid") >= FAILURES_BEFORE_PARK:
+            return _park(
+                "second-failure", step["name"], branch=name, reason_code=verdicts[last]["data"]["reason"]
+            )
+        else:
+            model = retry_model(history, step["name"], name)
+            retries.append(_entry(name, spec["agent"], "retry", last + 1, model, True))
+    if not any(_of_branch(here, "attempt-started", b["name"]) for b in step["branches"]):
+        entries = [
+            _entry(b["name"], b["agent"], "begin", 1, retry_model(history, step["name"], b["name"]), False)
+            for b in step["branches"]
+        ]
+        return _workers_action(step, phase="begin", seq=seq, entries=entries)
+    if retries:
+        return _workers_action(step, phase="retry", seq=seq, entries=retries)
+    if pending:
+        phase = "dispatch" if any(e["phase"] == "dispatch" for e in pending) else "resume"
+        return _workers_action(step, phase=phase, seq=seq, entries=pending)
+    outcome = None if None in reported else group_outcome(step, reported)
+    target = step["outcomes"].get(outcome) if outcome else None
+    if target is None:
+        return _park("no-route", step["name"])
+    return _route(target, history, stepfile, records)
+
+
 def _after_worker(step, seq, here, history, stepfile, records) -> dict:
+    if step["branches"]:
+        return _after_group(step, seq, here, history, stepfile, records)
     started = _of_branch(here, "attempt-started", WORKER_BRANCH)
     verdicts = _of_branch(here, "attempt-verdict", WORKER_BRANCH)
     dispatched = _of_branch(here, "worker-started", WORKER_BRANCH)
@@ -581,6 +687,8 @@ def describe(action: dict, denial: str | None = None) -> str:
     message = PARK_MESSAGES.get(action.get("reason"), "The run is parked. No record changed.").format(
         role=action.get("role"), step=action.get("step"), reason_code=action.get("reason_code")
     )
+    if action.get("reason") == "second-failure" and action.get("branch"):
+        message += f" It was branch {action['branch']} that failed."
     if denial and action.get("reason") == "second-failure":
         message += f" The worker guard's latest denial in this run: {denial}."
     return message
@@ -774,9 +882,10 @@ class Engine:
     def task(self, state) -> str | None:
         return getattr(self.a, "task", None) or state.task
 
-    def begin(self, step: dict, branch: str, state) -> None:
+    def begin(self, step: dict, branches: str, state) -> None:
+        """Enter `step` with `branches` (comma-separated branch names)."""
         self.settle(state)
-        args = ["--step", step["name"], "--branches", branch, "--outcomes", ",".join(step["outcomes"])]
+        args = ["--step", step["name"], "--branches", branches, "--outcomes", ",".join(step["outcomes"])]
         if step["success"]:
             args += ["--success", ",".join(step["success"])]
         for outcome, claims in step["requires"].items():
@@ -807,7 +916,10 @@ class Engine:
             return {**action, "message": _adopt_message(action)}
         if kind in ("park", "adopt"):
             if kind == "park":
-                role = sf["steps"].get(action["step"], {}).get("agent")
+                parked = sf["steps"].get(action["step"])
+                specs = _branch_specs(parked) if parked and parked["kind"] == "worker" else []
+                named = [b for b in specs if b["name"] == action.get("branch", WORKER_BRANCH)]
+                role = (named or specs or [{"agent": None}])[0]["agent"]
                 message = describe(action, worker_guard.latest_denial(self.root, role) if role else None)
             else:
                 message = _adopt_message(action)
@@ -835,6 +947,8 @@ class Engine:
             return self.perform_script(action, sf, state)
         if kind == "ask":
             return self.perform_ask(action, sf, state)
+        if kind == "workers":
+            return self.perform_workers(action, sf, state)
         return self.perform_worker(action, sf, state)
 
     def last_result(self, state) -> tuple[str | None, list[str]]:
@@ -934,7 +1048,7 @@ class Engine:
             return None
         dispatch = self.dispatch(step["agent"], "ordinary", action["model"])
         if dispatch is None:
-            return self.refused(step)
+            return self.refused(step, step["agent"])
         if phase == "begin":
             self.begin(step, WORKER_BRANCH, state)
             state = self.read()
@@ -943,24 +1057,67 @@ class Engine:
             return self.start_worker(step, state, action["attempt"], dispatch, action.get("item"))
         return self.worker_output(step, state, action["attempt"], action["model"], dispatch, resumed=True)
 
-    def refused(self, step: dict) -> dict:
-        parked = _park("dispatch-refused", step["name"], role=step["agent"])
+    def perform_workers(self, action, sf, state):
+        """A group step: every branch is dispatched before any is recorded, so a refused role starts none of them."""
+        step = sf["steps"][action["step"]]
+        entries, phase = action["branches"], action["phase"]
+        if phase == "retry":
+            for entry in entries:
+                self.rd("retry", "--branch", entry["branch"])
+            return None
+        dispatches = {}
+        for entry in entries:
+            dispatches[entry["branch"]] = self.dispatch(entry["agent"], "ordinary", entry["model"])
+            if dispatches[entry["branch"]] is None:
+                return self.refused(step, entry["agent"])
+        if phase == "begin":
+            self.begin(step, ",".join(e["branch"] for e in entries), state)
+            state = self.read()
+        specs = {b["name"]: b for b in step["branches"]}
+        listed = []
+        for entry in entries:
+            name, dispatch = entry["branch"], dispatches[entry["branch"]]
+            resumed = entry["phase"] == "resume"
+            model = entry["model"] if resumed else self.emit_started(specs[name], state, entry["attempt"], dispatch)
+            listed.append(
+                self.branch_output(
+                    step, specs[name], state, entry["attempt"], model, dispatch, resumed=resumed
+                )
+            )
+        return {
+            "action": "workers",
+            "step": step["name"],
+            "seq": state.seq,
+            "branches": listed,
+            "outcomes": list(step["outcomes"]),
+            "success": list(step["success"]),
+            "requires": {k: list(v) for k, v in step["requires"].items()},
+        }
+
+    def refused(self, step: dict, role: str) -> dict:
+        parked = _park("dispatch-refused", step["name"], role=role)
         return {**parked, "message": describe(parked)}
 
-    def start_worker(self, step, state, attempt, dispatch, item):
+    def emit_started(self, spec: dict, state, attempt: int, dispatch) -> str:
+        """Record that the branch's worker was started; the model it runs on."""
         model = dispatch["model"] or DEFAULT_MODEL
         self.emit(
             "worker-started",
-            {"role": step["agent"], "model": model, "wkind": "ordinary"},
+            {"role": spec["agent"], "model": model, "wkind": "ordinary"},
             state,
-            branch=WORKER_BRANCH,
+            branch=spec["name"],
             attempt=attempt,
         )
+        return model
+
+    def start_worker(self, step, state, attempt, dispatch, item):
+        model = self.emit_started(_branch_specs(step)[0], state, attempt, dispatch)
         return self.worker_output(step, state, attempt, model, dispatch, resumed=False, item=item)
 
-    def worker_output(self, step, state, attempt, model, dispatch, *, resumed, item=None):
-        attempt_dir = self.attempt_dir(state, WORKER_BRANCH, attempt)
-        inputs: dict = {
+    def branch_output(self, step, spec, state, attempt, model, dispatch, *, resumed, item=None) -> dict:
+        """What the session needs to start one branch's worker."""
+        attempt_dir = self.attempt_dir(state, spec["name"], attempt)
+        inputs = {
             "run_dir": str(self.root),
             "attempt_dir": str(attempt_dir),
             "step_file": str(attempt_dir.parents[1] / run_dir.STEP_FILE),
@@ -972,33 +1129,38 @@ class Engine:
         if item is not None:
             inputs["item"] = item
         inputs.update(self.answer_pointer(state))
-        failure = self.previous_failure(step, state, attempt)
+        failure = self.previous_failure(step, state, attempt, spec["name"])
         if failure is not None:
             inputs["previous_failure"] = failure
         return {
-            "action": "worker",
-            "step": step["name"],
-            "seq": state.seq,
-            "branch": WORKER_BRANCH,
+            "branch": spec["name"],
             "attempt": attempt,
-            "agent": step["agent"],
+            "agent": spec["agent"],
             "model": model,
             "retry": attempt > 1,
             "resumed": resumed,
             "dispatch": dispatch,
-            "procedure": [str(self.agents_dir.parent / rel) for rel in step["procedure"]],
+            "procedure": [str(self.agents_dir.parent / rel) for rel in spec["procedure"]],
             "inputs": inputs,
+        }
+
+    def worker_output(self, step, state, attempt, model, dispatch, *, resumed, item=None):
+        return {
+            "action": "worker",
+            "step": step["name"],
+            "seq": state.seq,
+            **self.branch_output(step, _branch_specs(step)[0], state, attempt, model, dispatch, resumed=resumed, item=item),
             "outcomes": list(step["outcomes"]),
             "success": list(step["success"]),
             "requires": {k: list(v) for k, v in step["requires"].items()},
         }
 
-    def previous_failure(self, step, state, attempt) -> dict | None:
+    def previous_failure(self, step, state, attempt, branch=WORKER_BRANCH) -> dict | None:
         """The reason-code of the attempt before this one, when it failed, and what to change: a retry is otherwise
         handed exactly what the failed attempt had, and repeats its mistake."""
         failed = [
             e for e in state.events
-            if _kind(e) == "attempt-verdict" and e["seq"] == state.seq and e["branch"] == WORKER_BRANCH
+            if _kind(e) == "attempt-verdict" and e["seq"] == state.seq and e["branch"] == branch
             and e["attempt"] == attempt - 1 and e["data"]["verdict"] == "failed"
         ]
         if not failed:
@@ -1065,13 +1227,14 @@ class Engine:
             )
             out.update(outcome=outcome, message=f"The report is valid and says {outcome}. Run next.")
             return self.say(out)
+        label = f" (branch {branch})" if branch != WORKER_BRANCH else ""
         failures = state.branches[branch].count("failed") + state.branches[branch].count("interrupted")
         if failures < FAILURES_BEFORE_PARK:
-            model = retry_model(state.events, state.step)
+            model = retry_model(state.events, state.step, branch)
             self.rd("retry", "--branch", branch)
             out["retry"] = {"attempt": b.last + 1, "model": model}
             out["message"] = (
-                f"The report at step {state.step} failed its check ({reason}). The step starts again as attempt "
+                f"The report at step {state.step}{label} failed its check ({reason}). The step starts again as attempt "
                 f"{b.last + 1}"
                 + (f" on the stronger model ({model})" if model != DEFAULT_MODEL else "")
                 + ". No record changed. Run next."
@@ -1089,7 +1252,7 @@ class Engine:
         else:
             changed = "The run has no task, so no record changed."
         out["message"] = (
-            f"The worker at step {state.step} failed its check twice (the second time: {reason}). {changed} "
+            f"The worker at step {state.step}{label} failed its check twice (the second time: {reason}). {changed} "
             "Tell the operator, read the reports under the run directory, then decide whether to restart the step."
         )
         return self.say(out)

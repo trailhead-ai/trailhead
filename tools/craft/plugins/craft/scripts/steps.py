@@ -16,6 +16,14 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              in the scripts directory whose `check_file(path)` judges the file: None when it holds, or
              (reason-code, reason) when it does not; the file must be named in `files`; optional), tools (the
              most tools the agent may hold; optional)
+             A worker step may instead be a group: `branches`, a non-empty list of {name, agent, procedure,
+             tools (optional)} objects, in place of the step-level agent, procedure and tools (a step giving
+             both is refused `branches-with-step-worker-field`). The engine starts one worker per branch in one
+             action and the step ends when every branch has a valid report. Outcomes, success, requires, files,
+             file_keys and file_checks are the step's and apply to every branch alike. A branch name is
+             `[a-z][a-z0-9-]{0,39}` (`bad-branch-name`), not one the engine uses itself (`branch-name-reserved`:
+             all, run, script, ask, end, oneoff) and unique in the step (`duplicate-branch`); each branch's agent
+             and procedure pass the same checks as a single worker's. Several branches may name one agent.
     script   script, outcomes
     ask      outcomes, render (a script that renders the ask's message; optional)
     end      nothing further
@@ -37,9 +45,11 @@ definition; the same fail-closed reading applies.
 
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
-     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "outcomes", "success",
-                      "requires", "files", "file_keys", "file_checks"}}}
-in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes`, `requires` and
+     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "branches", "outcomes",
+                      "success", "requires", "files", "file_keys", "file_checks"}}}
+in file order (`branches` is a list of {"name", "agent", "procedure", "tools"} for a group step, with the step's
+own agent, procedure and tools None, and None for any other step), with a field a kind does not take (or a step
+leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
 file-level refusal.
 
@@ -63,13 +73,24 @@ _CHECK_MODULE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 KINDS = ("worker", "script", "ask", "end")
 _KIND_FIELDS = {
-    "worker": {"agent", "procedure", "outcomes", "success", "requires", "files", "file_keys", "file_checks", "tools"},
+    "worker": {
+        "agent",
+        "procedure",
+        "outcomes",
+        "success",
+        "requires",
+        "files",
+        "file_keys",
+        "file_checks",
+        "tools",
+        "branches",
+    },
     "script": {"script", "outcomes"},
     "ask": {"outcomes", "render"},
     "end": set(),
 }
 _REQUIRED = {
-    "worker": ("agent", "outcomes", "success"),
+    "worker": ("outcomes", "success"),
     "script": ("script", "outcomes"),
     "ask": ("outcomes",),
     "end": (),
@@ -82,6 +103,9 @@ _AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _CLAIM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+_BRANCH_NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+RESERVED_BRANCH_NAMES = ("all", "run", "script", "ask", "end", "oneoff")
+_BRANCH_KEYS = {"name", "agent", "procedure", "tools"}
 
 
 def _defines_check_file(path: Path) -> bool:
@@ -208,6 +232,66 @@ def _check_procedure(value, step, plugin_root):
     return list(value)
 
 
+def _check_worker_agent(agent, raw, step, field, agents_dir):
+    """Refuse an agent a worker may not name; the tools it declared (a list or None) when it passes. `raw` is the
+    object holding the optional `tools` declaration."""
+    if not _AGENT_NAME.match(agent):
+        raise StepFileError("bad-agent-name", step, field, f"{agent!r} is not a plain agent name")
+    declared = raw.get("tools")
+    if "tools" in raw and (
+        not isinstance(declared, list)
+        or not declared
+        or not all(isinstance(t, str) and _TOOL_NAME.match(t) for t in declared)
+    ):
+        raise StepFileError("bad-type", step, "tools", "tools must list tool names")
+    try:
+        granted = agent_tools(Path(agents_dir) / f"{agent}.md")
+    except AgentDefinitionError as exc:
+        raise StepFileError(exc.code, step, field, exc.message) from None
+    if any(t == "Agent" or t.startswith("Agent(") for t in granted):
+        raise StepFileError("agent-can-start-agent", step, field, f"agent {agent!r} can start another agent")
+    if declared is not None:
+        extra = [t for t in granted if t not in declared]
+        if extra:
+            raise StepFileError(
+                "agent-tool-not-declared",
+                step,
+                field,
+                f"agent {agent!r} grants {', '.join(extra)}, outside the step's declared tools",
+            )
+    return list(declared) if declared is not None else None
+
+
+def _check_branches(value, step, plugin_root, agents_dir):
+    if not isinstance(value, list) or not value:
+        raise StepFileError("bad-type", step, "branches", "branches must be a non-empty list of branch objects")
+    found, seen = [], set()
+    for entry in value:
+        if not isinstance(entry, dict):
+            raise StepFileError("bad-type", step, "branches", "each branch must be an object")
+        for key in entry:
+            if key not in _BRANCH_KEYS:
+                raise StepFileError("unknown-key", step, "branches", f"unknown branch key {key!r}")
+        for key in ("name", "agent", "procedure"):
+            if key not in entry:
+                raise StepFileError("missing-field", step, "branches", f"a branch needs {key!r}")
+        for key in ("name", "agent"):
+            _need_str(entry[key], step, f"branches.{key}")
+        bname = entry["name"]
+        field = f"branches.{bname}.name"
+        if not _BRANCH_NAME.match(bname):
+            raise StepFileError("bad-branch-name", step, field, f"{bname!r} is not a plain branch name")
+        if bname in RESERVED_BRANCH_NAMES:
+            raise StepFileError("branch-name-reserved", step, field, f"{bname!r} is a name the engine uses itself")
+        if bname in seen:
+            raise StepFileError("duplicate-branch", step, field, f"branch {bname!r} appears twice")
+        seen.add(bname)
+        procedure = _check_procedure(entry["procedure"], step, plugin_root)
+        tools = _check_worker_agent(entry["agent"], entry, step, f"branches.{bname}.agent", agents_dir)
+        found.append({"name": bname, "agent": entry["agent"], "procedure": procedure, "tools": tools})
+    return found
+
+
 def _check_step(raw, index, harness, agents_dir):
     if not isinstance(raw, dict):
         raise StepFileError("bad-type", None, f"steps[{index}]", f"step {index} must be an object")
@@ -232,6 +316,18 @@ def _check_step(raw, index, harness, agents_dir):
     for key in _REQUIRED[kind]:
         if key not in raw:
             raise StepFileError("missing-field", name, key, f"a {kind} step needs {key!r}")
+    if kind == "worker":
+        if "branches" in raw:
+            for key in ("agent", "procedure", "tools"):
+                if key in raw:
+                    raise StepFileError(
+                        "branches-with-step-worker-field",
+                        name,
+                        key,
+                        f"a step with branches takes its {key!r} from each branch, not the step",
+                    )
+        elif "agent" not in raw:
+            raise StepFileError("missing-field", name, "agent", "a worker step needs 'agent' or 'branches'")
     step = {
         "name": name,
         "kind": kind,
@@ -240,6 +336,7 @@ def _check_step(raw, index, harness, agents_dir):
         "script": None,
         "render": None,
         "tools": None,
+        "branches": None,
         "outcomes": {},
         "success": [],
         "requires": {},
@@ -320,34 +417,12 @@ def _check_step(raw, index, harness, agents_dir):
                     "unknown-check", name, "file_checks", f"{module!r} is not a script that defines check_file"
                 )
         step["file_checks"] = dict(checks)
-        step["procedure"] = _check_procedure(raw.get("procedure"), name, Path(agents_dir).parent)
-        agent = step["agent"]
-        if not _AGENT_NAME.match(agent):
-            raise StepFileError("bad-agent-name", name, "agent", f"{agent!r} is not a plain agent name")
-        declared = raw.get("tools")
-        if "tools" in raw:
-            if (
-                not isinstance(declared, list)
-                or not declared
-                or not all(isinstance(t, str) and _TOOL_NAME.match(t) for t in declared)
-            ):
-                raise StepFileError("bad-type", name, "tools", "tools must list tool names")
-            step["tools"] = list(declared)
-        try:
-            granted = agent_tools(Path(agents_dir) / f"{agent}.md")
-        except AgentDefinitionError as exc:
-            raise StepFileError(exc.code, name, "agent", exc.message) from None
-        if any(t == "Agent" or t.startswith("Agent(") for t in granted):
-            raise StepFileError("agent-can-start-agent", name, "agent", f"agent {agent!r} can start another agent")
-        if declared is not None:
-            extra = [t for t in granted if t not in declared]
-            if extra:
-                raise StepFileError(
-                    "agent-tool-not-declared",
-                    name,
-                    "agent",
-                    f"agent {agent!r} grants {', '.join(extra)}, outside the step's declared tools",
-                )
+        plugin_root = Path(agents_dir).parent
+        if "branches" in raw:
+            step["branches"] = _check_branches(raw["branches"], name, plugin_root, agents_dir)
+        else:
+            step["procedure"] = _check_procedure(raw.get("procedure"), name, plugin_root)
+            step["tools"] = _check_worker_agent(step["agent"], raw, name, "agent", agents_dir)
     return step
 
 

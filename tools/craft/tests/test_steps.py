@@ -563,3 +563,85 @@ def test_a_tools_line_that_cannot_be_read_as_one_plain_list_is_refused_not_read_
     err = _refusal(tmp_path, agents, _doc(_set("draft", "agent", "odd")))
 
     assert (err.code, err.step, err.field) == (code, "draft", "agent")
+
+
+# -- a step that starts several workers at once ------------------------------
+
+
+def _group(*branches):
+    """Turn the `draft` worker step into a group: the step-level agent and procedure go, the branches come."""
+
+    def f(doc):
+        draft = _step(doc, "draft")
+        del draft["agent"], draft["procedure"]
+        draft["branches"] = [
+            {"name": n, "agent": a, "procedure": ["procedures/draft.md"], **extra} for n, a, extra in branches
+        ]
+
+    return f
+
+
+def test_a_group_step_loads_with_each_branch_holding_its_own_agent_procedure_and_tools(tmp_path, agents):
+    doc = _doc(
+        _group(
+            ("north", "safe", {}),
+            ("south", "writer", {"procedure": ["procedures/more/judging.md"], "tools": ["Read", "Write"]}),
+        )
+    )
+
+    draft = _load(tmp_path, agents, doc)["steps"]["draft"]
+
+    assert (draft["agent"], draft["procedure"], draft["tools"]) == (None, None, None)
+    assert draft["branches"] == [
+        {"name": "north", "agent": "safe", "procedure": ["procedures/draft.md"], "tools": None},
+        {"name": "south", "agent": "writer", "procedure": ["procedures/more/judging.md"], "tools": ["Read", "Write"]},
+    ]
+    assert (draft["success"], draft["requires"]) == (["done"], {"done": ["tests-run", "diff-reviewed"]})
+
+
+@pytest.mark.parametrize(
+    "branches,code,field",
+    [
+        ([("a", "safe", {}), ("a", "reader", {})], "duplicate-branch", "branches.a.name"),
+        ([("a", "safe", {}), ("b", "spawner", {})], "agent-can-start-agent", "branches.b.agent"),
+        (
+            [("a", "safe", {}), ("b", "shell-writer", {"tools": ["Read", "Write"]})],
+            "agent-tool-not-declared",
+            "branches.b.agent",
+        ),
+        ([("a", "safe", {}), ("b", "no-tools", {})], "agent-tools-missing", "branches.b.agent"),
+        ([("a", "safe", {}), ("oneoff", "reader", {})], "branch-name-reserved", "branches.oneoff.name"),
+        ([("a", "safe", {}), ("Not Ok", "reader", {})], "bad-branch-name", "branches.Not Ok.name"),
+        ([("a", "safe", {"procedure": ["procedures/missing.md"]})], "procedure-not-a-file", "procedure"),
+    ],
+    ids=["repeated-name", "agent-starts-agents", "tool-not-declared", "no-tools-line", "reserved", "bad-name",
+         "missing-procedure"],
+)
+def test_a_group_step_with_a_bad_branch_is_refused_before_a_run_starts(tmp_path, agents, branches, code, field):
+    err = _refusal(tmp_path, agents, _doc(_group(*branches)))
+
+    assert (err.code, err.step, err.field) == (code, "draft", field)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [("agent", "safe"), ("procedure", ["procedures/draft.md"]), ("tools", ["Read"])],
+)
+def test_a_group_step_that_also_names_a_step_level_worker_field_is_refused(tmp_path, agents, key, value):
+    doc = _doc(_both(_group(("a", "safe", {}), ("b", "reader", {})), _set("draft", key, value)))
+
+    err = _refusal(tmp_path, agents, doc)
+
+    assert (err.code, err.step, err.field) == ("branches-with-step-worker-field", "draft", key)
+
+
+@pytest.mark.parametrize("branches", [[], "north", [{"name": "a"}], ["a"]], ids=["empty", "string", "no-agent", "bare"])
+def test_a_group_step_whose_branches_are_not_a_list_of_complete_objects_is_refused(tmp_path, agents, branches):
+    def f(doc):
+        draft = _step(doc, "draft")
+        del draft["agent"], draft["procedure"]
+        draft["branches"] = branches
+
+    err = _refusal(tmp_path, agents, _doc(f))
+
+    assert (err.code in ("bad-type", "missing-field"), err.step) == (True, "draft")
