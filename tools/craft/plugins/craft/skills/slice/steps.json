@@ -1,0 +1,95 @@
+{
+  "ritual": "slice",
+  "steps": [
+    {
+      "name": "prepare",
+      "kind": "script",
+      "script": "slice_steps.py",
+      "outcomes": {
+        "candidates": "propose",
+        "needs-check": "check-entries",
+        "adopt": "create",
+        "complete": "stop-result",
+        "waiting": "stop-result",
+        "stopped": "stop-result",
+        "open-slice": "stop-blocked",
+        "refused": "stop-blocked"
+      }
+    },
+    {
+      "name": "check-entries",
+      "kind": "worker",
+      "agent": "slice-entry-checker",
+      "tools": ["Read", "Grep", "Glob", "Write"],
+      "outcomes": {"checked": "recheck", "unchecked": "recheck"},
+      "success": ["checked"]
+    },
+    {
+      "name": "recheck",
+      "kind": "script",
+      "script": "slice_steps.py",
+      "outcomes": {
+        "candidates": "propose",
+        "adopt": "create",
+        "complete": "stop-result",
+        "waiting": "stop-result",
+        "stopped": "stop-result",
+        "open-slice": "stop-blocked",
+        "refused": "stop-blocked"
+      }
+    },
+    {
+      "name": "propose",
+      "kind": "worker",
+      "agent": "slice-proposer",
+      "tools": ["Read", "Write"],
+      "outcomes": {"proposed": "stop", "no-proposal": "stop-result", "needs-decision": "stop-decision"},
+      "success": ["proposed", "no-proposal", "needs-decision"],
+      "files": {"proposed": ["proposal.json", "statement.json"]},
+      "file_keys": {"statement.json": ["try_it", "why"]}
+    },
+    {
+      "name": "stop",
+      "kind": "ask",
+      "render": "slice_render.py",
+      "outcomes": {"confirm": "create", "redirect": "propose", "choose": "propose", "free": "propose", "stop": "end"}
+    },
+    {
+      "name": "stop-decision",
+      "kind": "ask",
+      "render": "slice_render.py",
+      "outcomes": {"choose": "propose", "free": "propose", "redirect": "propose", "stop": "end"}
+    },
+    {
+      "name": "stop-result",
+      "kind": "ask",
+      "render": "slice_render.py",
+      "outcomes": {"confirm": "finish", "stop": "end"}
+    },
+    {
+      "name": "stop-changed",
+      "kind": "ask",
+      "render": "slice_render.py",
+      "outcomes": {"redirect": "prepare", "free": "prepare", "stop": "end"}
+    },
+    {
+      "name": "stop-blocked",
+      "kind": "ask",
+      "render": "slice_render.py",
+      "outcomes": {"stop": "end"}
+    },
+    {
+      "name": "create",
+      "kind": "script",
+      "script": "slice_steps.py",
+      "outcomes": {"created": "end", "adopted": "end", "stale": "stop-changed", "refused": "stop-changed"}
+    },
+    {
+      "name": "finish",
+      "kind": "script",
+      "script": "slice_steps.py",
+      "outcomes": {"finished": "end", "refused": "stop-blocked"}
+    },
+    {"name": "end", "kind": "end"}
+  ]
+}

@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Slice render: the message the operator reads at each stop of the slice step file. It writes nothing.
+
+    slice_render.py --repo R --run RUNID --step stop|stop-decision|stop-result|stop-changed|stop-blocked
+                    --spec S [--vault V]
+
+The run engine runs it as the `render` script of an ask step (the argv above, the vault being the vault root the
+run's events live in) and shows its whole stdout as the ask's message. The step name says which stop it is:
+
+    stop           a proposal. Sections, in this order: `You will be able to` (the claim), `Try it`, `What is
+                   left of the spec`, `Criteria this slice covers` (each criterion in the spec's own words with
+                   its number, grouped under the spec's own `###` headings, partly covered ones marked), `Why this
+                   slice over the other surfaces`; then the visual-surface call, every write `slice_create.py
+                   plan` says confirming would make, and the choices: confirm, redirect in your own words, stop.
+                   The words of a criterion are read from the spec by its number; the words a proposal quotes are
+                   never shown. When the plan says the proposal is stale, the writes section gives the reason
+                   instead and confirm is not offered; when it says refused, the message is the fixed line
+                   `proposal refused: <reason-code>` and none of the proposal's words.
+    stop-decision  a needs-decision report: its question, numbered options and recommendation (a question that
+                   begins `SPEC-CHANGING:` says choosing changes the spec), with replies `choose` (the option's
+                   words), `free` (the operator's own words) and `stop`.
+    stop-result    a no-proposal end (the proposer's, or the prepare step's complete, waiting or stopped) as that
+                   result, what confirming records, and the choices confirm or stop.
+    stop-changed   a create that came back stale or refused: what changed or why, and the choices redirect (a
+                   fresh proposal from the operator's words) or stop.
+    stop-blocked   a prepare or finish that cannot go on (an open slice, a refusal): the reason, and stop as the
+                   only choice.
+
+The proposer's files in its attempt folder are `proposal.json` (slice_create.py's proposal shape), `statement.json`
+(`{"try_it": str, "why": str}`) and, for no-proposal, `no-proposal.json` (`{"result": complete|waiting|stopped,
+"reason": str}`); `report.json` carries a needs-decision. A file that is missing or malformed fails the render
+(exit 2), so a stop never shows a proposal without its statement.
+
+Pure renderers (`render_proposal`, `render_decision`, `render_result`, `render_changed`, `render_blocked`) take
+what they show as arguments; `main` gathers it from the run, the spec and `slice_create.py plan`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import checklist_gather  # noqa: E402
+import found_work  # noqa: E402
+import markdown_section  # noqa: E402
+import run_dir  # noqa: E402
+import slice_create  # noqa: E402
+import slice_steps as steps  # noqa: E402
+import spec_parts as sp  # noqa: E402
+
+PROG = "slice_render.py"
+STOP_STEPS = ("stop", "stop-decision", "stop-result", "stop-changed", "stop-blocked")
+HEAD_BE_ABLE = "You will be able to"
+HEAD_TRY = "Try it"
+HEAD_LEFT = "What is left of the spec"
+HEAD_CRITERIA = "Criteria this slice covers"
+HEAD_WHY = "Why this slice over the other surfaces"
+SECTION_ORDER = (HEAD_BE_ABLE, HEAD_TRY, HEAD_LEFT, HEAD_CRITERIA, HEAD_WHY)
+SPEC_CHANGING = "SPEC-CHANGING:"
+UNGROUPED = "Acceptance Criteria"
+_CRITERION_LINE = re.compile(r"^- \*\*(AC[1-9][0-9]*)\.\*\*")
+_FOLLOWUP_CODES = {
+    "build-unfinished": "its build is not finished (a child task is not done, or an end phase before the close "
+    "is not ticked)",
+    "close-gap-not-a-manual-check": "a criterion it covers has no evidence and is not a manual check",
+    "push-failed": "its last push failed and needs settling by hand",
+    "lore-too-old": "this install is too old to close it; run trailhead update and slice again",
+    "parent-blocked": "it is blocked, and a slice pass never closes a blocked slice; set it back to in progress "
+    "or run execute on it",
+    "not-a-slice-parent": "it is not an in-progress slice parent related to this spec, so a slice pass cannot "
+    "close it",
+    "no-unconfirmed-manual-check": "no criterion it covers is an unconfirmed manual check, so there is nothing "
+    "to move to pending checks",
+    "unread": "its state could not be read",
+}
+
+
+class RenderError(Exception):
+    pass
+
+
+_HEADING_LINE = re.compile(r"^( {0,3})(#|=+\s*$|-+\s*$|`{3,}|~{3,})")
+
+
+def plain(text, *, lines: bool = False) -> str:
+    """Worker text made safe to print: control characters (ESC and every other C0 or C1 one but newline) and
+    format characters (bidi overrides, zero-width ones) are dropped, a line that would read as a heading, a
+    setext underline (`=` or `-` alone or repeated) or a code fence in markdown is escaped with a backslash, and
+    with `lines` false the text is one line (its newlines become spaces)."""
+    text = str(text).replace("\u2028", "\n").replace("\u2029", "\n")
+    text = "".join(ch for ch in text if ch == "\n" or unicodedata.category(ch) not in ("Cc", "Cf"))
+    if not lines:
+        text = " ".join(text.split())
+    return "\n".join(_HEADING_LINE.sub(lambda m: f"{m.group(1)}\\{m.group(2)}", ln) for ln in text.split("\n"))
+
+
+class SpecView:
+    """The spec's criteria by number and the headings they sit under, read from its body."""
+
+    def __init__(self, body: str):
+        try:
+            self.words = {c: checklist_gather._clean(w) for c, w in checklist_gather._criteria(body).items()}
+        except Exception:
+            raise RenderError("the spec's criteria could not be read") from None
+        self.groups: list[tuple[str, list[str]]] = []
+        lines, masked = markdown_section.split_body(body)
+        inside, heading = False, UNGROUPED
+        for line, hidden in zip(lines, masked):
+            if hidden:
+                continue
+            if line.startswith("## "):
+                inside = line[3:].strip().lower() == "acceptance criteria"
+                heading = UNGROUPED
+            elif inside and line.startswith("### "):
+                heading = line[4:].strip() or UNGROUPED
+            elif inside:
+                m = _CRITERION_LINE.match(line)
+                if m and m.group(1) in self.words:
+                    if not self.groups or self.groups[-1][0] != heading:
+                        self.groups.append((heading, []))
+                    self.groups[-1][1].append(m.group(1))
+
+    def say(self, criterion: str) -> str:
+        if criterion not in self.words:
+            raise RenderError(f"the spec holds no criterion {criterion}")
+        return self.words[criterion]
+
+
+def _bullets(spec: SpecView, ids: list[str], suffix: dict[str, str] | None = None) -> list[str]:
+    return [f"- {c}{(suffix or {}).get(c, '')}: {spec.say(c)}" for c in ids]
+
+
+def _left(spec: SpecView, proposal: dict, tokens: dict | None) -> list[str]:
+    if tokens is None:
+        return ["This spec has no numbered criteria, so there is nothing to count; the slice is stated in prose."]
+    aside = [s["criterion"] for s in proposal["set_asides"]]
+    left = [c for c in [*tokens["candidates"], *tokens["partial"]]
+            if c not in proposal["covers"] and c not in aside]
+    left = list(dict.fromkeys(left))
+    lines = []
+    for heading, ids in spec.groups:
+        n = sum(1 for c in ids if c in left)
+        lines.append(f"- {heading}: {n} of {len(ids)} left")
+    if not lines:
+        lines.append(f"- {len(left)} criteria left")
+    still_partial = [c for c in dict.fromkeys([*tokens["partial"], *proposal["partial_covers"]])
+                     if c not in proposal["covers"]]
+    if still_partial:
+        lines += ["", "Partly covered, still open after this slice:", *_bullets(spec, still_partial)]
+    if tokens["waiting"]:
+        lines += ["", "Waiting on a check, not counted above:", *_bullets(spec, tokens["waiting"])]
+    if aside:
+        lines += ["", "Set aside by this slice (it waits on something from outside), not counted above:",
+                  *(f"- {s['criterion']}: {spec.say(s['criterion'])} (waits on: {plain(s['waits_on'])})"
+                    for s in proposal["set_asides"])]
+    return lines
+
+
+def _criteria(spec: SpecView, proposal: dict) -> list[str]:
+    chosen = [*proposal["covers"], *proposal["partial_covers"]]
+    if not chosen:
+        lines = ["This slice makes no criterion green and none partly green."]
+        if proposal["folds"]:
+            lines.append(f"It carries the follow-up entries {', '.join(proposal['folds'])}.")
+        return lines
+    partly = {c: " (partly)" for c in proposal["partial_covers"]}
+    placed: set[str] = set()
+    lines: list[str] = []
+    for heading, ids in spec.groups:
+        mine = [c for c in ids if c in chosen]
+        if mine:
+            lines += [f"### {heading}", "", *_bullets(spec, mine, partly), ""]
+            placed.update(mine)
+    stray = [c for c in chosen if c not in placed]
+    if stray:
+        lines += [f"### {UNGROUPED}", "", *_bullets(spec, stray, partly), ""]
+    return lines[:-1] if lines and lines[-1] == "" else lines
+
+
+CHOICES_PROPOSAL = (
+    "- confirm: write the slice as listed above (answer kind `confirm`)",
+    "- redirect: tell me what to change, in your own words, and I will propose again (answer kind `redirect`)",
+    "- stop: end the run here and write nothing (answer kind `stop`)",
+)
+CHOICES_NO_CONFIRM = (
+    "- redirect: tell me what to change, in your own words, and I will propose again (answer kind `redirect`)",
+    "- stop: end the run here and write nothing (answer kind `stop`)",
+)
+
+
+def render_proposal(proposal: dict, statement: dict, spec: SpecView, tokens: dict | None, writes: list[str],
+                    blocked: list[str] | None = None) -> str:
+    """The stop message for a proposal. `blocked` holds the plan's reason lines when confirming cannot go on."""
+    out = [f"# Slice proposal: {plain(proposal['title'])}", "", f"## {HEAD_BE_ABLE}", "", plain(proposal["claim"]), "",
+           f"## {HEAD_TRY}", "", plain(statement["try_it"], lines=True), "", f"## {HEAD_LEFT}", "",
+           *_left(spec, proposal, tokens), "", f"## {HEAD_CRITERIA}", "", *_criteria(spec, proposal), "",
+           f"## {HEAD_WHY}", "", plain(statement["why"], lines=True), ""]
+    states = proposal["enumerated_states"]
+    out += ["## Visual surface", "", plain(states, lines=True) if states else "This slice touches no visual surface.",
+            ""]
+    if blocked:
+        out += ["## The proposal cannot be applied as it stands", "", *blocked, ""]
+    else:
+        out += ["## Writes confirming will make", "", *([plain(w) for w in writes] or ["(none)"]), ""]
+    out += ["## Your choices", "", *(CHOICES_NO_CONFIRM if blocked else CHOICES_PROPOSAL)]
+    return "\n".join(out) + "\n"
+
+
+_CODE = re.compile(r"[A-Za-z0-9-]{1,60}")
+HELD_ANSWER_HINT = (
+    "Only your latest answer is kept. If this slice carries over your earlier answer on a held entry, "
+    "redirect with your words and give the held-entry answer again."
+)
+
+
+def render_refused(codes: list[str]) -> str:
+    """The stop message for a proposal the plan refused: a fixed line, never the proposal's own words."""
+    code = ", ".join(c for c in codes if _CODE.fullmatch(c)) or "unknown"
+    hint = [HELD_ANSWER_HINT, ""] if "operator-answer-not-recorded" in codes else []
+    return "\n".join(["# The proposal cannot be applied", "", f"proposal refused: {code}", "",
+                      "Nothing was written. A fresh proposal reads the spec as it is now.", "", *hint,
+                      "## Your choices", "", *CHOICES_NO_CONFIRM]) + "\n"
+
+
+def render_decision(decision: dict, summary: str) -> str:
+    question = plain(decision["question"])
+    spec_changing = question.startswith(SPEC_CHANGING)
+    out = ["# A decision is needed before a slice can be proposed", "", plain(summary, lines=True).strip(), "",
+           question.removeprefix(SPEC_CHANGING).strip(), ""]
+    if spec_changing:
+        out += ["Choosing here changes the spec itself. It is made as an amend of the spec with your reason, not "
+                "by this run.", ""]
+    out += ["## Options", ""]
+    out += [f"{n}. {plain(option)}" for n, option in enumerate(decision["options"], 1)]
+    n = decision["options"].index(decision["recommendation"]) + 1
+    out += ["", f"Recommended: {n}. {plain(decision['recommendation'])}", "", "## Your choices", "",
+            "- choose: reply with the option you pick, in the option's own words (answer kind `choose`)",
+            "- free: reply in your own words (answer kind `free`)",
+            "- stop: end the run here and write nothing (answer kind `stop`)"]
+    return "\n".join(out) + "\n"
+
+
+_RESULT_WRITES = {
+    "complete": "Confirming sets the spec's label craft/slice-loop=complete.",
+    "waiting": "Confirming writes nothing: the loop is waiting, not stopped.",
+    "stopped": "Confirming sets the spec's label craft/slice-loop=stopped and adds a note under Slice Notes.",
+}
+_RESULT_HEAD = {"complete": "the spec is complete", "waiting": "nothing can be built yet, criteria are waiting",
+                "stopped": "the loop stops here"}
+
+
+def render_result(result: str, reason: str, detail: list[str]) -> str:
+    out = [f"# Nothing to slice: {_RESULT_HEAD[result]}", "", plain(reason, lines=True).strip(), "", *detail]
+    if detail:
+        out.append("")
+    out += ["## What confirming does", "", _RESULT_WRITES[result], "", "## Your choices", "",
+            "- confirm: record this result (answer kind `confirm`)",
+            "- stop: end the run here and write nothing (answer kind `stop`)"]
+    return "\n".join(out) + "\n"
+
+
+def render_changed(outcome: str, fields: dict[str, list[str]]) -> str:
+    out = ["# The slice was not written", ""]
+    if outcome == "stale":
+        out += ["The spec or its open slices changed since the proposal was made:", "",
+                *(f"- {c}" for c in fields.get("changed", []))]
+    else:
+        out += [f"The proposal was refused ({', '.join(fields.get('reason-code', ['no reason given']))}).", ""]
+    out += ["", f"Remedy: {', '.join(fields.get('remedy', ['propose again from the spec as it is now']))}.", "",
+            "Nothing was written. A fresh proposal reads the spec as it is now.", "", "## Your choices", "",
+            *CHOICES_NO_CONFIRM]
+    return "\n".join(out) + "\n"
+
+
+def render_blocked(lines: list[str]) -> str:
+    return "\n".join(["# The slice step cannot go on", "", *lines, "", "## Your choices", "",
+                      "- stop: end the run here and write nothing (answer kind `stop`)"]) + "\n"
+
+
+def _open_slice_lines(fields: dict[str, list[str]]) -> list[str]:
+    out = ["A slice is already open on this spec. Resume it with plan or execute, or drop it, then slice again:", ""]
+    for raw in fields.get("open-slice", []):
+        task, _, rest = raw.partition(" | ")
+        title, _, code = rest.rpartition(" | ")
+        why = _FOLLOWUP_CODES.get(code, "it has not reached done, dropped or superseded")
+        out.append(f"- {plain(task)}: {plain(title or rest)} ({why})")
+    return out
+
+
+def _refused_lines(fields: dict[str, list[str]]) -> list[str]:
+    code = ", ".join(fields.get("reason-code", ["no reason given"]))
+    remedy = ", ".join(fields.get("remedy", []))
+    return [f"The step was refused ({code}).", *([f"Remedy: {remedy}."] if remedy else [])]
+
+
+def _no_candidate_detail(spec: SpecView, fields: dict[str, list[str]]) -> tuple[str, list[str]]:
+    waiting = [c.strip() for c in ", ".join(fields.get("waiting", [])).split(",") if c.strip()]
+    if waiting:
+        return (f"{len(waiting)} criteria are waiting on a manual check or set aside, so nothing is buildable yet.",
+                ["Waiting criteria:", *_bullets(spec, waiting)])
+    if "ended" in fields:
+        return ("Every acceptance criterion is covered and the ledger certifies it "
+                f"({fields['ended'][0]}).", [])
+    code = ", ".join(fields.get("reason-code", ["no reason given"]))
+    folded = ", ".join(fields.get("entries-folded", []))
+    return (f"The spec cannot be certified complete and no candidate is left ({code}).",
+            [f"Entries folded into a slice that has not settled them: {folded}."] if folded else [])
+
+
+# -- gathering ----------------------------------------------------------------
+
+
+def _json(path: Path, what: str):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise RenderError(f"{what} is missing or is not JSON") from None
+
+
+def _need(doc, keys: tuple[str, ...], what: str):
+    if not isinstance(doc, dict) or any(not isinstance(doc.get(k), str) or not doc[k].strip() for k in keys):
+        raise RenderError(f"{what} needs {', '.join(keys)}")
+    return doc
+
+
+def _plan(run: steps.Run, proposal: Path, runner) -> tuple[str, dict[str, list[str]]]:
+    argv = ["plan", f"--spec={run.spec}", "--proposal", str(proposal), "--dir", str(run.root), "--run", run.runid,
+            *steps.answer_argv(run)]
+    code, out, _ = steps._call(slice_create.main, argv, runner=runner)
+    if code != 0 or not out.startswith("outcome: "):
+        raise RenderError("slice_create.py plan could not run")
+    first, _, _ = out.partition("\n")
+    return first.removeprefix("outcome: "), steps._fields(out)
+
+
+def with_notes(text: str, notes: list[str]) -> str:
+    """`text` with the prepare step's notes in a section ahead of the choices."""
+    if not notes:
+        return text
+    section = "\n".join(["## Notes", "", *(f"- {n}" for n in notes), "", "## Your choices"])
+    return text.replace("## Your choices", section, 1)
+
+
+def render_stop(step: str, run: steps.Run, spec: SpecView, runner) -> str:
+    text = _stop_message(step, run, spec, runner)
+    return with_notes(text, steps.read_result(run, "prepare")["fields"].get("note", []))
+
+
+def _stop_message(step: str, run: steps.Run, spec: SpecView, runner) -> str:
+    if step == "stop":
+        attempt = steps.latest_attempt(run, "propose")
+        if attempt is None:
+            raise RenderError("the log shows no accepted propose attempt")
+        folder = attempt[0]
+        proposal = _json(folder / steps.PROPOSAL_FILE, "proposal.json")
+        statement = _need(_json(folder / "statement.json", "statement.json"), ("try_it", "why"), "statement.json")
+        try:
+            tokens = _json(run.root / "slice-inputs.json", "slice-inputs.json")["tokens"]
+        except (RenderError, KeyError):
+            tokens = None
+        try:
+            outcome, fields = _plan(run, folder / steps.PROPOSAL_FILE, runner)
+            writes = [f"- {w}" for w in fields.get("write", [])]
+            blocked = None
+            if outcome == "refused":
+                return render_refused(fields.get("reason-code", []))
+            if outcome != "plan":
+                blocked = [f"- {c}" for c in fields.get("changed", [])]
+            return render_proposal(proposal, statement, spec, tokens, writes, blocked)
+        except (KeyError, TypeError) as exc:
+            raise RenderError(f"proposal.json is not a proposal ({exc})") from None
+    if step == "stop-decision":
+        attempt = steps.latest_attempt(run, "propose")
+        if attempt is None:
+            raise RenderError("the log shows no accepted propose attempt")
+        report = _json(attempt[0] / run_dir.REPORT_FILE, "report.json")
+        decision = report.get("decision")
+        if not isinstance(decision, dict):
+            raise RenderError("the report holds no decision")
+        return render_decision(decision, str(report.get("summary", "")))
+    if step == "stop-result":
+        came = steps.last_entered(run, ("prepare", "recheck", "propose"))
+        if came == "propose":
+            result, reason = steps.finish_source(run)
+            return render_result(result, reason, [])
+        prepared = steps.read_result(run, came or "prepare")
+        reason, detail = _no_candidate_detail(spec, prepared["fields"])
+        return render_result(prepared["outcome"], reason, detail)
+    if step == "stop-changed":
+        created = steps.read_result(run, "create")
+        return render_changed(created["outcome"], created["fields"])
+    came = steps.last_entered(run, ("prepare", "recheck", "finish"))
+    done = steps.read_result(run, came or "prepare")
+    if done["outcome"] == "open-slice":
+        return render_blocked(_open_slice_lines(done["fields"]))
+    return render_blocked(_refused_lines(done["fields"]))
+
+
+def _parse(argv: list[str]):
+    class _P(argparse.ArgumentParser):
+        def error(self, message):
+            raise RenderError(message)
+
+    ap = _P(prog=PROG, description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--step", required=True, choices=STOP_STEPS)
+    ap.add_argument("--spec", required=True)
+    ap.add_argument("--vault")
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None) -> int:
+    runner = runner or found_work.lore_runner
+    env = os.environ if env is None else env
+    try:
+        a = _parse(argv)
+        run = steps.open_run(a.repo, a.run, a.vault, env=env, git=git, now=now, runner=runner, hostname=hostname)
+        if run.spec != a.spec.removeprefix("spec/"):
+            raise RenderError("the run was opened for a different spec")
+        try:
+            spec = SpecView(sp.read_spec(runner, run.spec).body)
+        except Exception as exc:
+            if isinstance(exc, RenderError):
+                raise
+            raise RenderError("the spec could not be read") from None
+        text = render_stop(a.step, run, spec, runner)
+    except (RenderError, steps.StepFailed) as failed:
+        print(f"{PROG}: reason: {failed}", file=sys.stderr)
+        print(f"{PROG}: reason-code: render-failed", file=sys.stderr)
+        return 2
+    sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -5964,3 +5964,14 @@ def test_keep_without_the_operators_answer_is_refused_and_writes_nothing(capsys,
     code, out, err = run_entry(doc, lore, capsys)
     assert code == 1 and reason_of(err) == "keep-needs-operator"
     assert entries(lore) == [] and update_calls(lore) == []
+
+
+def test_a_drop_in_the_slice_session_without_a_session_id_lands_the_dropped_status(capsys, tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    lore = spec_lore(tmp_path, two_open())
+    doc = transition("drop", ("F1",), reason="nowhere: another service")
+    code = fw.main(["entry", "--session", "slice", "--vault", "v"], stdin=json.dumps(doc), runner=lore)
+    capsys.readouterr()
+    assert code == 0
+    assert statuses(spec_now(lore))["F1"][0] == "dropped"
+    assert statuses(spec_now(lore))["F2"] == ("open", None)

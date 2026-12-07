@@ -10,7 +10,14 @@ Closed fields: `data` holds only the fields listed for its kind in
 `DATA_FIELDS`, each an enum, a name-shaped string, an integer, a relative
 run-directory path or a 16-hex hash (`step-entered` carries an optional `stepsha`, the hash of the step's
 canonical step.json). There is no free-text field, so neither
-operator nor worker text reaches an event.
+operator nor worker text reaches an event. The run engine's kinds: `worker-started` (role, model, `wkind`
+ordinary or forked), `worker-finished` (`workerid`, the worker's whole `usage`), `report-outcome` (the
+outcome the engine routes on, with the report's path and hash), `decision` (the option index chosen and its
+basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer),
+`preparation-step` (a script step's outcome and, for a loop, its item) and `ask` (the rendered message's path
+and hash). Every kind may also carry `opsession` (the operator session's id), `optotal` (its running usage
+per model) and `opusage` (what it used since the run's previous event); a usage value is `{model: {"in",
+"out", "cache_write", "cache_read"}}` or `{"unreadable": <reason-code>}`, never both.
 
 Scrub safety: `criterion_gate.scrub_credential_shaped` redacts any run of 40
 or more hex characters and any run of 32 or more of letters, digits, `+` and
@@ -20,6 +27,10 @@ or undashed long token, no key containing one of those words, and links
 artifacts by a path relative to the run directory plus `reportsha`, the first
 `HASH_LEN` hex characters of the artifact's SHA-256. Token usage is reserved
 as `"usage": {"in": n, "out": n}`.
+
+`line-acknowledged` records that the holder has seen a skipped line: `file` is the
+skip's vault-relative path and `line` its 1-based number. The log is never edited; run_dir.py reads
+the acknowledgement and stops refusing for that line.
 
 Reader contract: `read_events(vault_root, run=None)` returns `(events, skips)`.
 `skips` is a list of (file relative to the vault root, 1-based line,
@@ -47,7 +58,8 @@ under the lock, earlier lines are never rewritten, and no lock or temporary file
 anything. Every refusal raises `EventRefused` carrying a reason code and leaves
 no partial line. Codes: `invalid-event`, `credential-shaped`, `bad-host`,
 `bad-runid`, `host-identity-malformed`, `lore-unavailable`, `lore-failed`,
-`lore-bad-output`, `no-default-vault`, `vault-shared`, `vault-missing`,
+`lore-bad-output`, `no-default-vault`, `vault-shared`, `vault-shared-unknown`
+(lore did not report `shared` as an explicit false), `vault-missing` (no absolute path to a directory),
 `read-failed`, `unwritable`, `write-failed`. The refusal names a field, never
 its value.
 
@@ -120,8 +132,35 @@ def _enum(*values):
     return lambda v: isinstance(v, str) and v in values
 
 
+USAGE_KEYS = ("in", "out", "cache_write", "cache_read")
+
+
+def _usage(v):
+    """Token counts per model, `{model: {"in": n, "out": n, ...}}`, or `{"unreadable": <reason-code>}`."""
+    if not isinstance(v, dict):
+        return False
+    if "unreadable" in v:
+        return set(v) == {"unreadable"} and _name(v["unreadable"])
+    return all(
+        _name(model)
+        and isinstance(counts, dict)
+        and counts
+        and set(counts) <= set(USAGE_KEYS)
+        and all(_int(n) for n in counts.values())
+        for model, counts in v.items()
+    )
+
+
+# The operator session a run engine event was written from: its id, its running total, and what it used
+# since the run's previous event. Optional on every kind.
+SESSION_FIELDS = {
+    "opsession": (_name, False),
+    "optotal": (_usage, False),
+    "opusage": (_usage, False),
+}
+
 # kind -> {field: (checker, required)}
-DATA_FIELDS = {
+_KIND_FIELDS = {
     "run-opened": {"repokey": (_name, True)},
     "step-entered": {"stepsha": (_hash, False)},
     "attempt-started": {},
@@ -132,7 +171,25 @@ DATA_FIELDS = {
         "reportsha": (_hash, False),
     },
     "run-closed": {"outcome": (_enum("completed", "failed", "abandoned"), True)},
+    "line-acknowledged": {"file": (_path, True), "line": (_int, True)},
+    "worker-started": {
+        "role": (_name, True),
+        "model": (_enum("sonnet", "opus"), False),
+        "wkind": (_enum("ordinary", "forked"), True),
+    },
+    "worker-finished": {"workerid": (_name, True), "usage": (_usage, True)},
+    "report-outcome": {"outcome": (_name, True), "reportpath": (_path, False), "reportsha": (_hash, False)},
+    "decision": {"option": (_int, True), "basis": (_enum("operator", "recommendation", "session"), True)},
+    "operator-answer": {
+        "akind": (_enum("confirm", "redirect", "stop", "choose", "free"), True),
+        "outcome": (_name, False),
+        "answerpath": (_path, True),
+        "answersha": (_hash, True),
+    },
+    "preparation-step": {"outcome": (_name, True), "item": (_name, False)},
+    "ask": {"messagepath": (_path, True), "messagesha": (_hash, True)},
 }
+DATA_FIELDS = {kind: {**fields, **SESSION_FIELDS} for kind, fields in _KIND_FIELDS.items()}
 
 ENVELOPE_CHECKS = {
     "specversion": lambda v: v == "1.0",
@@ -412,8 +469,10 @@ def resolve_vault(runner=None) -> Path:
     runner = runner or lore_runner
     try:
         done = runner(["vault", "ls", "--json"])
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired):
         raise EventRefused("lore-unavailable") from None
+    except UnicodeDecodeError:
+        raise EventRefused("lore-bad-output") from None
     if done.returncode != 0:
         raise EventRefused("lore-failed")
     try:
@@ -423,10 +482,13 @@ def resolve_vault(runner=None) -> Path:
         raise EventRefused("lore-bad-output") from None
     if default is None:
         raise EventRefused("no-default-vault")
-    if default.get("shared"):
+    shared = default.get("shared")
+    if shared is True:
         raise EventRefused("vault-shared")
+    if shared is not False:
+        raise EventRefused("vault-shared-unknown")
     path = default.get("path")
-    if not isinstance(path, str) or not Path(path).is_dir():
+    if not isinstance(path, str) or not os.path.isabs(path) or not Path(path).is_dir():
         raise EventRefused("vault-missing")
     return Path(path)
 

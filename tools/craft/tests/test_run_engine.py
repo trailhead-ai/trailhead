@@ -1,0 +1,1673 @@
+"""Tests for run_engine.py: the engine that names a ritual's next action and records every step.
+
+`next_action` is pure and is tested over hand-built histories. The commands are driven through
+`run_engine.main` against a real run directory and event log under tmp_path, with a stub for the harness
+seam (worker dispatch, token usage), the script runner and the records reader; lore is the in-process
+LoreRunner.
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from _lore_runner import LoreRunner
+from test_run_dir import env_for, make_repo
+
+SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import events  # noqa: E402
+import run_dir  # noqa: E402
+import run_engine  # noqa: E402
+import steps  # noqa: E402
+
+RUNID = "20261205T100000Z-a1b2c3"
+SPEC = "a-spec"
+AGENTS = SCRIPTS.parent / "agents"
+
+
+@pytest.fixture(autouse=True)
+def hermetic(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-global-config"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "T")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "t@example.com")
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "T")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "t@example.com")
+
+
+# -- step files -------------------------------------------------------------
+
+PROPOSE_CONFIRM_BUILD = {
+    "ritual": "alpha",
+    "steps": [
+        {
+            "name": "propose",
+            "kind": "worker",
+            "agent": "planner",
+            "outcomes": {"DONE": "confirm", "BLOCKED": "finish"},
+            "success": ["DONE"],
+        },
+        {"name": "confirm", "kind": "ask", "outcomes": {"confirm": "build", "redirect": "propose", "stop": "finish"}},
+        {
+            "name": "build",
+            "kind": "worker",
+            "agent": "executor",
+            "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
+            "success": ["DONE"],
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+DRAFT_CHECK_SHIP = {
+    "ritual": "beta",
+    "steps": [
+        {
+            "name": "draft",
+            "kind": "worker",
+            "agent": "executor",
+            "outcomes": {"READY": "review", "STUCK": "done"},
+            "success": ["READY"],
+        },
+        {"name": "review", "kind": "ask", "outcomes": {"confirm": "ship", "redirect": "draft", "stop": "done"}},
+        {
+            "name": "ship",
+            "kind": "worker",
+            "agent": "planner",
+            "outcomes": {"READY": "done", "STUCK": "done"},
+            "success": ["READY"],
+        },
+        {"name": "done", "kind": "end"},
+    ],
+}
+LOOP = {
+    "steps": [
+        {"name": "each", "kind": "script", "script": "lister.py", "outcomes": {"item": "body", "none": "wrap"}},
+        {
+            "name": "body",
+            "kind": "worker",
+            "agent": "executor",
+            "outcomes": {"DONE": "each", "BLOCKED": "wrap"},
+            "success": ["DONE"],
+        },
+        {"name": "wrap", "kind": "end"},
+    ],
+}
+SELF_LOOP = {
+    "steps": [
+        {"name": "each", "kind": "script", "script": "lister.py", "outcomes": {"item": "each", "none": "wrap"}},
+        {"name": "wrap", "kind": "end"},
+    ],
+}
+STALE_CYCLE = {
+    "steps": [
+        {"name": "propose", "kind": "script", "script": "proposer.py", "outcomes": {"proposed": "check"}},
+        {
+            "name": "check",
+            "kind": "script",
+            "script": "checker.py",
+            "outcomes": {"stale": "propose", "fresh": "finish"},
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+CREATE_FIRST = {
+    "steps": [
+        {"name": "create", "kind": "script", "script": "creator.py", "outcomes": {"created": "finish"}},
+        {"name": "finish", "kind": "end"},
+    ],
+}
+ONE_WORKER = {
+    "steps": [
+        {
+            "name": "build",
+            "kind": "worker",
+            "agent": "executor",
+            "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
+            "success": ["DONE"],
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+ASK_ONLY = {
+    "steps": [
+        {"name": "confirm", "kind": "ask", "outcomes": {"confirm": "finish", "redirect": "confirm", "stop": "finish"}},
+        {"name": "finish", "kind": "end"},
+    ],
+}
+
+
+RENDERED_REVIEW = {
+    "steps": [
+        {
+            "name": "propose",
+            "kind": "worker",
+            "agent": "executor",
+            "outcomes": {"DONE": "review"},
+            "success": ["DONE"],
+        },
+        {
+            "name": "review",
+            "kind": "ask",
+            "render": "shower.py",
+            "outcomes": {"confirm": "finish", "redirect": "propose", "stop": "finish"},
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+
+
+def load(doc):
+    return steps.validate_steps(doc, agents_dir=AGENTS, harness_names=[])
+
+
+# -- hand-built histories ---------------------------------------------------
+
+
+class Hist:
+    def __init__(self):
+        self.evs = []
+
+    def add(self, kind, data=None, *, step="x", seq=0, branch="run", attempt=0, task=None):
+        self.evs.append(
+            events.build_event(
+                kind,
+                data or {},
+                host="h",
+                runid=RUNID,
+                workspace="none",
+                session="s",
+                ritual="r",
+                step=step,
+                seq=seq,
+                branch=branch,
+                attempt=attempt,
+                spec=SPEC,
+                sinceprevms=None,
+                task=task,
+                time=f"2026-12-05T10:00:{len(self.evs):02d}.000Z",
+            )
+        )
+        return self
+
+    def opened(self):
+        return self.add("run-opened", {"repokey": "k"})
+
+    def entered(self, step, seq, branch):
+        self.add("step-entered", step=step, seq=seq, branch="all")
+        return self.add("attempt-started", step=step, seq=seq, branch=branch, attempt=1)
+
+    def started(self, step, seq, attempt, model="sonnet"):
+        return self.add(
+            "worker-started",
+            {"role": "executor", "model": model, "wkind": "ordinary"},
+            step=step,
+            seq=seq,
+            branch="worker",
+            attempt=attempt,
+        )
+
+    def verdict(self, step, seq, attempt, verdict, reason, branch="worker"):
+        return self.add(
+            "attempt-verdict",
+            {"verdict": verdict, "reason": reason},
+            step=step,
+            seq=seq,
+            branch=branch,
+            attempt=attempt,
+        )
+
+    def retried(self, step, seq, attempt):
+        return self.add("attempt-started", step=step, seq=seq, branch="worker", attempt=attempt)
+
+    def outcome(self, step, seq, attempt, outcome):
+        return self.add("report-outcome", {"outcome": outcome}, step=step, seq=seq, branch="worker", attempt=attempt)
+
+
+def shape_fresh(w, a, o1, o2):
+    return Hist().opened()
+
+
+def shape_worker_started(w, a, o1, o2):
+    return shape_fresh(w, a, o1, o2).entered(w, 1, "worker")
+
+
+def shape_worker_running(w, a, o1, o2):
+    return shape_worker_started(w, a, o1, o2).started(w, 1, 1)
+
+
+def shape_worker_returned_valid(w, a, o1, o2):
+    return shape_worker_running(w, a, o1, o2).verdict(w, 1, 1, "valid", "report-present").outcome(w, 1, 1, o1)
+
+
+def shape_failed_once(w, a, o1, o2):
+    return shape_worker_running(w, a, o1, o2).verdict(w, 1, 1, "failed", "report-missing")
+
+
+def shape_failed_once_and_retried(w, a, o1, o2):
+    return shape_failed_once(w, a, o1, o2).retried(w, 1, 2)
+
+
+def shape_failed_twice(w, a, o1, o2):
+    return (
+        shape_failed_once_and_retried(w, a, o1, o2)
+        .started(w, 1, 2, model="opus")
+        .verdict(w, 1, 2, "failed", "report-shape")
+    )
+
+
+def shape_waiting_on_answer(w, a, o1, o2):
+    return (
+        shape_worker_returned_valid(w, a, o1, o2)
+        .entered(a, 2, "ask")
+        .add(
+            "ask",
+            {"messagepath": f"steps/0002-{a}/ask.md", "messagesha": "0123456789abcdef"},
+            step=a,
+            seq=2,
+            branch="ask",
+        )
+    )
+
+
+def shape_answered(w, a, o1, o2):
+    return shape_waiting_on_answer(w, a, o1, o2).add(
+        "operator-answer",
+        {"akind": "confirm", "outcome": "confirm", "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
+        step=a,
+        seq=2,
+        branch="ask",
+    )
+
+
+FILES = [
+    (PROPOSE_CONFIRM_BUILD, "propose", "confirm", "DONE", "BLOCKED"),
+    (DRAFT_CHECK_SHIP, "draft", "review", "READY", "STUCK"),
+]
+SHAPES = [
+    (shape_fresh, "worker", "begin"),
+    (shape_worker_started, "worker", "dispatch"),
+    (shape_worker_running, "worker", "resume"),
+    (shape_worker_returned_valid, "ask", "begin"),
+    (shape_failed_once, "worker", "retry"),
+    (shape_failed_once_and_retried, "worker", "dispatch"),
+    (shape_failed_twice, "park", None),
+    (shape_waiting_on_answer, "ask", "waiting"),
+    (shape_answered, "worker", "begin"),
+]
+
+
+@pytest.mark.parametrize("shape, kind, phase", SHAPES, ids=lambda v: getattr(v, "__name__", v))
+@pytest.mark.parametrize("doc, worker, ask, ok, other", FILES, ids=["alpha", "beta"])
+def test_next_action_names_the_same_action_kind_at_one_history_shape_for_every_step_file(
+    doc, worker, ask, ok, other, shape, kind, phase
+):
+    action = run_engine.next_action(shape(worker, ask, ok, other).evs, load(doc))
+
+    assert action["action"] == kind
+    assert action.get("phase") == phase
+
+
+def test_a_retry_after_a_failed_sonnet_attempt_asks_for_the_stronger_model():
+    for doc, worker, ask, ok, other in FILES:
+        first = run_engine.next_action(shape_failed_once_and_retried(worker, ask, ok, other).evs, load(doc))
+        assert first["model"] == "opus"
+        plain = run_engine.next_action(shape_worker_started(worker, ask, ok, other).evs, load(doc))
+        assert plain["model"] == "sonnet"
+
+
+def redirected_after(first_attempts):
+    """propose runs (attempts as `first_attempts` lists them), the operator redirects at confirm, and the
+    run goes back to propose."""
+    hist = Hist().opened().entered("propose", 1, "worker")
+    for n, (model, verdict) in enumerate(first_attempts, 1):
+        if n > 1:
+            hist.retried("propose", 1, n)
+        hist.started("propose", 1, n, model=model).verdict(
+            "propose", 1, n, verdict, "report-present" if verdict == "valid" else "report-missing"
+        )
+    hist.outcome("propose", 1, len(first_attempts), "DONE").entered("confirm", 2, "ask")
+    hist.add("ask", {"messagepath": "steps/0002-confirm/ask.md", "messagesha": "0123456789abcdef"},
+             step="confirm", seq=2, branch="ask")
+    return hist.add(
+        "operator-answer",
+        {"akind": "redirect", "outcome": "redirect", "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
+        step="confirm", seq=2, branch="ask",
+    )
+
+
+def test_a_step_reached_again_after_a_redirect_starts_on_the_stronger_model_when_sonnet_failed_there_before():
+    hist = redirected_after([("sonnet", "failed"), ("opus", "valid")])
+
+    again = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    assert (again["step"], again["phase"], again["attempt"], again["model"]) == ("propose", "begin", 1, "opus")
+
+
+def test_a_step_reached_again_after_a_redirect_stays_on_sonnet_when_sonnet_did_not_fail_there():
+    hist = redirected_after([("sonnet", "valid")])
+
+    again = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    assert (again["step"], again["phase"], again["model"]) == ("propose", "begin", "sonnet")
+
+
+def test_a_step_reached_again_stays_on_sonnet_when_the_sonnet_attempt_was_interrupted_not_failed():
+    hist = redirected_after([("sonnet", "interrupted"), ("sonnet", "valid")])
+
+    again = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    assert (again["step"], again["phase"], again["model"]) == ("propose", "begin", "sonnet")
+
+
+def test_a_second_failure_parks_with_its_reason_code_and_names_the_step():
+    action = run_engine.next_action(
+        shape_failed_twice("propose", "confirm", "DONE", "BLOCKED").evs, load(PROPOSE_CONFIRM_BUILD)
+    )
+    assert (action["action"], action["reason"], action["step"]) == ("park", "second-failure", "propose")
+
+
+def test_a_valid_report_routes_to_the_step_its_outcome_names():
+    doc = load(PROPOSE_CONFIRM_BUILD)
+    done = run_engine.next_action(shape_worker_returned_valid("propose", "confirm", "DONE", "BLOCKED").evs, doc)
+    blocked = run_engine.next_action(shape_worker_returned_valid("propose", "confirm", "BLOCKED", "DONE").evs, doc)
+    assert (done["action"], done["step"]) == ("ask", "confirm")
+    assert (blocked["action"], blocked["step"]) == ("end", "finish")
+
+
+def test_an_operator_answer_routes_by_the_outcome_it_picked():
+    doc = load(PROPOSE_CONFIRM_BUILD)
+    hist = shape_answered("propose", "confirm", "DONE", "BLOCKED")
+    assert run_engine.next_action(hist.evs, doc)["step"] == "build"
+    hist.evs[-1]["data"]["outcome"] = "redirect"
+    assert run_engine.next_action(hist.evs, doc)["step"] == "propose"
+
+
+# -- the commands -----------------------------------------------------------
+
+
+class Out:
+    def __init__(self, code, out, err):
+        self.code, self.out, self.err = code, out, err
+
+    @property
+    def json(self):
+        return json.loads(self.out)
+
+    @property
+    def reason(self) -> str:
+        lines = [ln for ln in self.err.splitlines() if "reason-code:" in ln]
+        assert lines, f"no reason-code in {self.err!r}"
+        return lines[-1].split("reason-code:")[1].strip()
+
+
+def model_usage(**counts):
+    base = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}
+    return {"unreadable": False, "models": {"claude-sonnet-4-5": {**base, **counts}}}
+
+
+class Stub:
+    """The harness seam, the script runner and the records reader, answering from what a test sets."""
+
+    def __init__(self):
+        self.dispatch_calls = []
+        self.usage_calls = []
+        self.script_calls = []
+        self.no_dispatch = set()
+        self.worker_usage = {}
+        self.session_usage = [model_usage(output_tokens=100)]
+        self.session = "sess-1"
+        self.scripts = {}
+        self.renders = {}
+        self.parent = None
+        self.created_here = False
+
+    def dispatch(self, role, kind, model):
+        self.dispatch_calls.append((role, kind, model))
+        if (role, kind) in self.no_dispatch:
+            return None
+        arguments = (
+            {"subagent_type": "fork"} if kind == "forked" else {"subagent_type": f"craft:{role}", "model": model}
+        )
+        return {
+            "kind": kind,
+            "role": role,
+            "model": None if kind == "forked" else model,
+            "tool": "Agent",
+            "arguments": arguments,
+            "worker_id_field": "agentId",
+        }
+
+    def usage(self, worker_id=None):
+        self.usage_calls.append(worker_id)
+        if worker_id is not None:
+            return self.worker_usage.get(worker_id, {"unreadable": True, "reason": "worker-transcript-missing"})
+        answer = self.session_usage[0]
+        if len(self.session_usage) > 1:
+            self.session_usage.pop(0)
+        return {**answer, "session_id": self.session}
+
+    def records(self, spec, run_id=None):
+        return {"parent": self.parent, "created_here": self.created_here}
+
+    def script(self, path, args):
+        name = Path(path).name
+        self.script_calls.append((name, args))
+        if name in self.renders:
+            shown = self.renders[name]
+            if isinstance(shown, tuple):
+                return subprocess.CompletedProcess([str(path)], shown[0], shown[1], "boom")
+            if isinstance(shown, int):
+                return subprocess.CompletedProcess([str(path)], shown, "", "boom")
+            return subprocess.CompletedProcess([str(path)], 0, shown, "")
+        queue = self.scripts.get(name, [{"outcome": "none"}])
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, int):
+            return subprocess.CompletedProcess([str(path)], answer, "", "boom")
+        return subprocess.CompletedProcess([str(path)], 0, "noise\n" + json.dumps(answer) + "\n", "")
+
+    def seams(self):
+        return run_engine.Seams(
+            dispatch=self.dispatch,
+            usage=self.usage,
+            records=self.records,
+            script=self.script,
+        )
+
+
+@pytest.fixture
+def stub():
+    return Stub()
+
+
+@pytest.fixture
+def vault(tmp_path) -> Path:
+    v = tmp_path / "vault"
+    v.mkdir()
+    return v
+
+
+@pytest.fixture
+def repo(tmp_path) -> Path:
+    return make_repo(tmp_path / "repo")
+
+
+@pytest.fixture
+def env(tmp_path):
+    return env_for(tmp_path)
+
+
+@pytest.fixture
+def lore(tmp_path):
+    return LoreRunner(tmp_path / "lore-root")
+
+
+class World:
+    def __init__(self, tmp_path, capsys, vault, repo, env, stub, lore):
+        self.tmp_path, self.capsys, self.vault, self.repo, self.env, self.stub, self.lore = (
+            tmp_path,
+            capsys,
+            vault,
+            repo,
+            env,
+            stub,
+            lore,
+        )
+        self.doc = PROPOSE_CONFIRM_BUILD
+        self.run = None
+
+    def use(self, doc):
+        self.doc = doc
+        return self
+
+    @property
+    def stepfile(self) -> Path:
+        path = self.tmp_path / "steps.json"
+        path.write_text(json.dumps(self.doc))
+        return path
+
+    def open(self):
+        code = run_dir.main(
+            ["open", "--repo", str(self.repo), "--vault", str(self.vault), "--spec", SPEC, "--ritual", "alpha"],
+            env=self.env,
+        )
+        out = self.capsys.readouterr().out
+        assert code == 0
+        self.run = next(ln.split(": ", 1)[1] for ln in out.splitlines() if ln.startswith("run: "))
+        return self.run
+
+    def engine(self, cmd, *args, steps=True, **kw) -> Out:
+        argv = [cmd, "--repo", str(self.repo), "--vault", str(self.vault)]
+        if self.run:
+            argv += ["--run", self.run]
+        if steps:
+            argv += ["--steps", str(self.stepfile)]
+        argv += list(args)
+        kw.setdefault("seams", self.stub.seams())
+        code = run_engine.main(argv, harness_reader=lambda: [], agents_dir=AGENTS, env=self.env, runner=self.lore, **kw)
+        c = self.capsys.readouterr()
+        return Out(code, c.out, c.err)
+
+    def next(self, *args, **kw) -> Out:
+        r = self.engine("next", *args, **kw)
+        assert r.code == 0, r.err
+        return r
+
+    def log(self, kind=None) -> list[dict]:
+        found, skips = events.read_events(self.vault)
+        assert not skips
+        return [e for e in found if kind is None or e["type"].endswith(f".{kind}.v1")]
+
+    def put_report(self, action, outcome="DONE", **over):
+        body = {"outcome": outcome, "summary": "Did it.", "decision": None, "files": [], "evidence": []}
+        code = run_dir.main(
+            [
+                "put",
+                "--repo",
+                str(self.repo),
+                "--vault",
+                str(self.vault),
+                "--run",
+                self.run,
+                "--branch",
+                action["branch"],
+                "--seq",
+                str(action["seq"]),
+                "--attempt",
+                str(action["attempt"]),
+                "--kind",
+                "report",
+            ],
+            stdin=io.BytesIO(json.dumps({**body, **over}).encode()),
+            env=self.env,
+        )
+        assert code == 0, self.capsys.readouterr().err
+        self.capsys.readouterr()
+
+    def returned(self, worker_id="w1", branch="worker") -> Out:
+        return self.engine("returned", "--branch", branch, "--worker-id", worker_id)
+
+    def run_root(self) -> Path:
+        code = run_dir.main(
+            ["path", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run], env=self.env
+        )
+        out = self.capsys.readouterr().out
+        assert code == 0
+        return Path(next(ln.split(": ", 1)[1] for ln in out.splitlines() if ln.startswith("run-dir: ")))
+
+
+@pytest.fixture
+def world(tmp_path, capsys, vault, repo, env, stub, lore):
+    w = World(tmp_path, capsys, vault, repo, env, stub, lore)
+    return w
+
+
+def kinds(world):
+    return [e["type"].split(".")[-2] for e in world.log()]
+
+
+# -- next: workers ----------------------------------------------------------
+
+
+def test_next_on_a_fresh_run_enters_the_first_step_and_prints_a_worker_action_with_its_pointers(world):
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "worker"
+    assert (action["step"], action["seq"], action["branch"], action["attempt"]) == ("propose", 1, "worker", 1)
+    assert action["agent"] == "planner" and action["model"] == "sonnet" and action["retry"] is False
+    assert action["dispatch"]["arguments"] == {"subagent_type": "craft:planner", "model": "sonnet"}
+    assert Path(action["procedure"]) == AGENTS / "planner.md"
+    attempt_dir = Path(action["inputs"]["attempt_dir"])
+    assert attempt_dir.is_absolute() and attempt_dir.is_dir()
+    assert Path(action["inputs"]["step_file"]).name == "step.json"
+    assert action["outcomes"] == ["DONE", "BLOCKED"] and action["success"] == ["DONE"]
+    assert world.stub.dispatch_calls == [("planner", "ordinary", "sonnet")]
+    started = world.log("worker-started")[0]
+    assert started["data"] == {**started["data"], "role": "planner", "model": "sonnet", "wkind": "ordinary"}
+    assert started["attempt"] == 1
+
+
+def test_next_asks_again_for_the_same_worker_without_writing_when_it_has_not_returned(world):
+    world.open()
+    first = world.next().json
+    before = world.log()
+
+    again = world.next().json
+
+    assert again["action"] == "worker" and again["attempt"] == first["attempt"]
+    assert world.log() == before
+    assert again["resumed"] is True and again["dispatch"] == first["dispatch"]
+    assert len(world.log("worker-started")) == 1
+
+
+def test_returned_with_a_valid_report_records_its_outcome_and_next_follows_it_to_the_ask(world):
+    world.open()
+    action = world.next().json
+    world.put_report(action)
+
+    r = world.returned()
+
+    assert r.code == 0, r.err
+    assert r.json["verdict"] == "valid" and r.json["outcome"] == "DONE"
+    outcome = world.log("report-outcome")[0]
+    assert outcome["data"]["outcome"] == "DONE" and outcome["data"]["reportpath"].endswith("attempt-1/report.json")
+    ask = world.next().json
+    assert ask["action"] == "ask" and ask["step"] == "confirm"
+
+
+def test_dispatch_answering_none_for_an_ordinary_worker_parks_naming_the_role_and_writes_no_attempt(world):
+    world.stub.no_dispatch.add(("planner", "ordinary"))
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "dispatch-refused" and action["role"] == "planner"
+    assert "planner" in action["message"] and "no record" in action["message"].lower()
+    assert "attempt-started" not in kinds(world) and "step-entered" not in kinds(world)
+
+
+# -- retry and block --------------------------------------------------------
+
+
+def test_a_first_failed_report_starts_the_same_branch_again(world):
+    world.open()
+    world.next()
+
+    r = world.returned()
+
+    assert r.code == 0, r.err
+    assert r.json["verdict"] == "failed" and r.json["reason"] == "report-missing"
+    assert r.json["retry"] == {"attempt": 2, "model": "opus"}
+    started = [e for e in world.log("attempt-started") if e["branch"] == "worker"]
+    assert [e["attempt"] for e in started] == [1, 2]
+    again = world.next().json
+    assert (again["action"], again["step"], again["attempt"], again["retry"]) == ("worker", "propose", 2, True)
+
+
+def test_a_failed_sonnet_attempt_makes_the_retry_request_the_stronger_model(world):
+    world.open()
+    world.next()
+    world.returned()
+
+    retry = world.next().json
+
+    assert retry["model"] == "opus"
+    assert world.stub.dispatch_calls == [("planner", "ordinary", "sonnet"), ("planner", "ordinary", "opus")]
+    assert [e["data"]["model"] for e in world.log("worker-started")] == ["sonnet", "opus"]
+
+
+def test_a_second_failure_blocks_the_runs_task_with_its_reason_and_the_output_names_it(world):
+    done = world.lore(
+        ["record", "create", "--kind", "task", "--title", "The run task", "--status", "in-progress"], "body\n"
+    )
+    assert done.returncode == 0, done.stderr
+    world.open()
+    world.next("--task", "the-run-task")
+    world.returned()
+    world.next()
+
+    r = world.returned(worker_id="w2")
+
+    assert r.code == 0, r.err
+    out = r.json
+    assert out["verdict"] == "failed" and out["blocked"] == {"task": "the-run-task", "recorded": True}
+    assert "report-missing" in out["message"] and "the-run-task" in out["message"]
+    shown = json.loads(world.lore(["record", "show", "--json", "task/the-run-task"]).stdout)
+    assert shown["sidecar"]["status"] == "blocked"
+    assert shown["sidecar"]["annotations"]["craft/blocked-reason"] == "report-missing"
+    assert world.next().json["reason"] == "second-failure"
+
+
+def test_a_second_failure_with_no_task_says_no_record_changed(world):
+    world.open()
+    world.next()
+    world.returned()
+    world.next()
+
+    r = world.returned(worker_id="w2")
+
+    assert r.json["blocked"] == {"task": None, "recorded": False}
+    assert "no record changed" in r.json["message"].lower()
+    assert world.lore.calls == []
+
+
+# -- loops and caps ---------------------------------------------------------
+
+
+def test_reaching_end_closes_the_run_and_the_end_action_says_it_closed(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["step"] == "finish" and action["closed"] is True
+    assert "closed" in action["message"]
+    (closed,) = world.log("run-closed")
+    assert closed["data"]["outcome"] == "completed"
+
+
+def _leave_result(world, name, outcome, fields):
+    (world.run_root() / name).write_text(json.dumps({"step": name.split("-")[0], "outcome": outcome, "fields": fields}))
+
+
+def test_the_end_action_after_a_create_names_the_parent_and_the_parents_it_closed_stuck(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(
+        world,
+        "create-result.json",
+        "created",
+        {
+            "parent": ["task/the-new-slice"],
+            "write": [
+                "close-stuck | task/an-older-slice | AC3 move to pending checks",
+                "task | task/the-new-slice | x",
+            ],
+        },
+    )
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["closed"] is True
+    assert action["parent"] == "task/the-new-slice"
+    assert action["closed_stuck"] == ["task/an-older-slice"]
+
+
+def test_the_end_action_names_no_parent_when_the_last_script_step_created_nothing(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "stale", {"parent": ["task/not-this-one"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["parent"] is None and action["closed_stuck"] == []
+
+
+def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_moves_on(world):
+    world.use(LOOP)
+    world.stub.scripts["lister.py"] = [
+        {"outcome": "item", "item": "ac1"},
+        {"outcome": "item", "item": "ac2"},
+        {"outcome": "none"},
+    ]
+    world.open()
+    bodies = []
+
+    action = world.next().json
+    while action["action"] == "worker":
+        bodies.append(action["inputs"]["item"])
+        world.put_report(action)
+        assert world.returned(worker_id=f"w{len(bodies)}").json["verdict"] == "valid"
+        action = world.next().json
+
+    assert bodies == ["ac1", "ac2"]
+    assert action["action"] == "end" and action["step"] == "wrap"
+    assert [c[0] for c in world.stub.script_calls] == ["lister.py"] * 3
+    prep = world.log("preparation-step")
+    assert [(e["data"]["outcome"], e["data"].get("item")) for e in prep] == [
+        ("item", "ac1"),
+        ("item", "ac2"),
+        ("none", None),
+    ]
+
+
+def test_a_loop_script_that_never_returns_none_parks_at_the_item_cap(world):
+    world.use(SELF_LOOP)
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "loop-cap" and action["step"] == "each"
+    items = [e for e in world.log("preparation-step") if e["data"]["outcome"] == "item"]
+    assert len(items) == run_engine.ITEM_CAP + 1
+
+
+def test_a_propose_stale_cycle_parks_at_the_step_visit_cap(world):
+    world.use(STALE_CYCLE)
+    world.stub.scripts["proposer.py"] = [{"outcome": "proposed"}]
+    world.stub.scripts["checker.py"] = [{"outcome": "stale"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "step-visit-cap" and action["step"] == "propose"
+    entered = [e for e in world.log("step-entered") if e["step"] == "propose"]
+    assert len(entered) == run_engine.STEP_VISIT_CAP
+
+
+def test_a_script_that_fails_parks_and_leaves_the_step_to_run_again(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [1]
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "create"
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    assert world.next().json["action"] == "end"
+
+
+def test_a_script_that_fails_logs_a_preparation_step_with_the_failure_outcome_before_parking(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [1]
+    world.open()
+
+    world.next()
+
+    (prep,) = world.log("preparation-step")
+    assert prep["step"] == "create" and prep["data"]["outcome"] == "script-failed"
+    assert "item" not in prep["data"]
+
+
+def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(world):
+    world.use(SELF_LOOP)
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}] * 5 + [1]
+    world.open()
+
+    assert world.next().json["reason"] == "script-failed"
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
+    action = world.next().json
+
+    assert action["reason"] == "loop-cap"
+    items = [e for e in world.log("preparation-step") if e["data"]["outcome"] == "item"]
+    assert len(items) == run_engine.ITEM_CAP + 1
+
+
+# -- records over the log ---------------------------------------------------
+
+
+def test_a_parent_another_run_created_does_not_pre_empt_the_create_step(world):
+    world.use(CREATE_FIRST)
+    world.stub.parent = "the-slice-parent"
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+
+    first = world.next().json
+    second = world.next().json
+
+    assert first["action"] == "end" and second["action"] == "end"
+    assert [c[0] for c in world.stub.script_calls] == ["creator.py"]
+
+
+def test_a_parent_this_run_created_is_reported_once_and_the_next_call_advances_into_create(world):
+    world.use(CREATE_FIRST)
+    world.stub.parent = "the-slice-parent"
+    world.stub.created_here = True
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+
+    first = world.next().json
+    second = world.next().json
+
+    assert first["action"] == "adopt" and first["parent"] == "the-slice-parent"
+    assert "create" in first["disagreement"] and "the-slice-parent" in first["disagreement"]
+    assert [e["step"] for e in world.log("step-entered")][:1] == ["create"]
+    assert second["action"] == "end"
+    assert [c[0] for c in world.stub.script_calls] == ["creator.py"]
+
+
+def test_without_a_parent_the_create_script_runs(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+
+    assert world.next().json["action"] == "end"
+    assert [c[0] for c in world.stub.script_calls] == ["creator.py"]
+
+
+def test_the_default_records_reader_finds_the_slice_parent_linked_to_the_spec(lore):
+    for title, label in (("A slice parent", "craft/slice-parent=true"), ("Plain task", "craft/other=true")):
+        argv = ["record", "create", "--kind", "task", "--title", title, "--status", "in-progress", "--label", label]
+        assert lore(argv + ["--related", f"spec={SPEC}"], "body\n").returncode == 0
+
+    found = run_engine.read_records(SPEC, runner=lore)
+
+    assert found == {"parent": "a-slice-parent", "created_here": False}
+    assert run_engine.read_records("another-spec", runner=lore) == {"parent": None, "created_here": False}
+
+
+@pytest.mark.parametrize("status", ["done", "dropped"])
+def test_the_default_records_reader_ignores_a_slice_parent_that_is_no_longer_open(lore, status):
+    argv = ["record", "create", "--kind", "task", "--title", "Old parent", "--status", status]
+    argv += ["--label", "craft/slice-parent=true", "--label", f"craft/slice-run={RUNID}"]
+    assert lore(argv + ["--related", f"spec={SPEC}"], "body\n").returncode == 0
+
+    assert run_engine.read_records(SPEC, runner=lore, run_id=RUNID) == {"parent": None, "created_here": False}
+
+
+def test_the_default_records_reader_prefers_the_parent_carrying_this_runs_id(lore):
+    for title, run in (("A first parent", "20261205T100000Z-aaaaaa"), ("B second parent", RUNID)):
+        argv = ["record", "create", "--kind", "task", "--title", title, "--status", "in-progress"]
+        argv += ["--label", "craft/slice-parent=true", "--label", f"craft/slice-run={run}"]
+        assert lore(argv + ["--related", f"spec={SPEC}"], "body\n").returncode == 0
+
+    found = run_engine.read_records(SPEC, runner=lore, run_id=RUNID)
+
+    assert found == {"parent": "b-second-parent", "created_here": True}
+    assert run_engine.read_records(SPEC, runner=lore)["created_here"] is False
+
+
+@pytest.mark.parametrize("bad", ["bad name;rm", "../up", "x" * 300])
+def test_a_record_name_that_is_not_safe_stops_the_run_before_any_command(world, bad):
+    world.use(CREATE_FIRST)
+    world.stub.parent = bad
+    world.open()
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "unsafe-record-name"
+    assert world.stub.script_calls == [] and world.stub.dispatch_calls == [] and world.stub.usage_calls == []
+    assert "step-entered" not in kinds(world)
+
+
+def test_an_unsafe_task_name_in_the_log_stops_the_run_before_any_command(world):
+    world.open()
+    path = next((world.vault / "events").glob("*/*.jsonl"))
+    opened = json.loads(path.read_text().splitlines()[0])
+    planted = {
+        **opened,
+        "id": "0f6c0a9e-5a47-4d0e-9b6a-2c1d7e8f9a0b",
+        "type": opened["type"].replace("run-opened", "step-entered"),
+        "data": {},
+        "seq": 1,
+        "step": "propose",
+        "task": "x; rm -rf",
+    }
+    with path.open("a") as f:
+        f.write(json.dumps(planted) + "\n")
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "unsafe-record-name"
+    assert world.stub.dispatch_calls == [] and world.stub.script_calls == [] and world.stub.usage_calls == []
+
+
+def test_a_skipped_line_the_run_cannot_account_for_stops_it_with_log_gap(world):
+    world.open()
+    path = next((world.vault / "events").glob("*/*.jsonl"))
+    with path.open("a") as f:
+        f.write("{not json}\n")
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "log-gap"
+
+
+# -- the operator's words ---------------------------------------------------
+
+
+def reach_the_ask(world):
+    world.open()
+    action = world.next().json
+    world.put_report(action)
+    world.returned()
+    return world.next().json
+
+
+def test_next_renders_the_ask_message_and_writes_an_ask_event_linking_it(world):
+    action = reach_the_ask(world)
+
+    assert action["action"] == "ask" and action["step"] == "confirm"
+    message = Path(action["message_file"])
+    assert message.is_absolute() and message.read_text().strip()
+    assert "run_engine.py answer" in message.read_text()
+    ask = world.log("ask")[0]
+    assert ask["data"]["messagesha"] == events.short_hash(message.read_bytes())
+    assert action["outcomes"] == ["confirm", "redirect", "stop"]
+
+
+def test_the_ask_message_shows_the_decision_the_worker_reported(world):
+    world.open()
+    action = world.next().json
+    decision = {"question": "Which flavour?", "options": ["plain", "spicy"], "recommendation": "plain"}
+    world.put_report(action, decision=decision)
+    world.returned()
+
+    message = Path(world.next().json["message_file"]).read_text()
+
+    assert "Which flavour?" in message and "spicy" in message
+
+
+SECRET = "ghp_" + "A1b2C3d4" * 4 + "wxyz"
+
+
+def test_answer_stores_the_exact_bytes_and_the_event_holds_only_its_path_and_hash(world, tmp_path):
+    reach_the_ask(world)
+    words = tmp_path / "words.txt"
+    raw = f"go ahead\r\ntoken: {SECRET}\né\x00".encode()
+    words.write_bytes(raw)
+
+    r = world.engine("answer", "--kind", "confirm", "--file", str(words))
+
+    assert r.code == 0, r.err
+    event = world.log("operator-answer")[0]
+    stored = world.run_root() / event["data"]["answerpath"]
+    assert stored.read_bytes() == raw
+    assert event["data"]["answersha"] == events.short_hash(raw)
+    assert event["data"]["akind"] == "confirm" and event["data"]["outcome"] == "confirm"
+    assert SECRET not in "".join(p.read_text() for p in world.vault.rglob("*.jsonl"))
+    assert world.next().json["step"] == "build"
+
+
+def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_offer(world, tmp_path):
+    reach_the_ask(world)
+    words = tmp_path / "w.txt"
+    words.write_text("no, again\n")
+
+    bad = world.engine("answer", "--kind", "choose", "--outcome", "nowhere", "--file", str(words))
+    assert bad.code == 2 and bad.reason == "outcome-unknown"
+    assert world.log("operator-answer") == []
+
+    ok = world.engine("answer", "--kind", "redirect", "--file", str(words))
+    assert ok.code == 0, ok.err
+    assert world.next().json["step"] == "propose"
+
+
+def test_answer_with_no_ask_open_is_refused(world, tmp_path):
+    world.open()
+    world.next()
+    words = tmp_path / "w.txt"
+    words.write_text("hi\n")
+
+    r = world.engine("answer", "--kind", "confirm", "--file", str(words))
+
+    assert r.code == 2 and r.reason == "no-ask-open"
+
+
+def test_answer_that_stops_with_no_stop_outcome_parks_the_run(world, tmp_path):
+    world.use(
+        {
+            "steps": [
+                {"name": "confirm", "kind": "ask", "outcomes": {"confirm": "finish"}},
+                {"name": "finish", "kind": "end"},
+            ]
+        }
+    )
+    world.open()
+    assert world.next().json["action"] == "ask"
+    words = tmp_path / "w.txt"
+    words.write_text("stop\n")
+
+    assert world.engine("answer", "--kind", "stop", "--file", str(words)).code == 0
+
+    action = world.next().json
+    assert action["action"] == "park" and action["reason"] == "operator-stopped"
+
+
+def test_a_decision_event_is_written_before_decide_returns(world):
+    world.open()
+    world.next()
+
+    r = world.engine("decide", "--option", "1", "--basis", "operator", steps=False)
+
+    assert r.code == 0, r.err
+    decision = world.log("decision")
+    assert [e["data"]["option"] for e in decision] == [1] and decision[0]["data"]["basis"] == "operator"
+    assert decision[0]["step"] == "propose"
+
+
+def test_decide_refuses_a_basis_outside_the_closed_set(world):
+    world.open()
+
+    r = world.engine("decide", "--option", "1", "--basis", "whim", steps=False)
+
+    assert r.code == 2 and r.reason == "usage"
+    assert world.log("decision") == []
+
+
+def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), steps=False)
+
+    assert r.code == 0, r.err
+    action = r.json
+    assert action["action"] == "worker" and action["dispatch"]["kind"] == "forked"
+    assert Path(action["inputs"]["brief"]).read_text() == "look into this\n"
+    assert world.stub.dispatch_calls == [("executor", "forked", None)]
+    assert world.log("worker-started")[0]["data"]["wkind"] == "forked"
+
+
+def test_oneoff_starts_an_ordinary_worker_when_dispatch_offers_no_fork(world, tmp_path):
+    world.stub.no_dispatch.add(("executor", "forked"))
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), steps=False)
+
+    assert r.json["dispatch"]["kind"] == "ordinary"
+    assert world.stub.dispatch_calls == [("executor", "forked", None), ("executor", "ordinary", "sonnet")]
+    assert world.log("worker-started")[0]["data"] == {
+        **world.log("worker-started")[0]["data"],
+        "wkind": "ordinary",
+        "model": "sonnet",
+    }
+
+
+@pytest.mark.parametrize("role", ["builder", "advocate", "breaker", "researcher"])
+def test_oneoff_refuses_a_role_whose_definition_can_start_another_agent(role, world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", role, steps=False)
+
+    assert r.code == 2 and r.reason == "agent-can-start-agent"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+def test_oneoff_refuses_a_role_that_has_no_agent_definition(world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "no-such-agent", steps=False)
+
+    assert r.code == 2 and r.reason == "unknown-agent"
+    assert world.stub.dispatch_calls == []
+
+
+def test_oneoff_parks_when_dispatch_offers_neither_kind(world, tmp_path):
+    world.stub.no_dispatch.update({("executor", "forked"), ("executor", "ordinary")})
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), steps=False)
+
+    assert r.json["action"] == "park" and r.json["reason"] == "dispatch-refused" and r.json["role"] == "executor"
+    assert world.log("worker-started") == []
+
+
+def test_a_oneoff_workers_usage_is_recorded_on_a_worker_finished_event_when_the_session_reports_it_returned(
+    world, tmp_path
+):
+    world.stub.worker_usage["w9"] = model_usage(input_tokens=7, output_tokens=21)
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 0, r.err
+    (finished,) = world.log("worker-finished")
+    assert finished["branch"] == "oneoff" and finished["data"]["workerid"] == "w9"
+    assert finished["data"]["usage"] == {"claude-sonnet-4-5": {"in": 7, "cache_write": 0, "cache_read": 0, "out": 21}}
+
+
+def test_a_oneoff_cannot_take_the_usage_of_a_worker_whose_return_was_already_recorded(world, tmp_path):
+    world.stub.worker_usage["w1"] = model_usage(input_tokens=10, output_tokens=40)
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w1", branch="oneoff")
+
+    assert r.code == 2 and r.reason == "worker-already-recorded"
+    assert [e["branch"] for e in world.log("worker-finished")] == ["worker"]
+
+
+def test_a_second_return_of_the_same_worker_id_for_a_second_oneoff_is_refused(world, tmp_path):
+    world.stub.worker_usage["w9"] = model_usage(input_tokens=7, output_tokens=21)
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+    assert world.returned(worker_id="w9", branch="oneoff").code == 0
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 2 and r.reason == "worker-already-recorded"
+    assert len(world.log("worker-finished")) == 1
+
+
+def test_returned_for_a_oneoff_that_was_never_started_is_refused_and_writes_nothing(world):
+    world.open()
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 2 and r.reason == "no-open-attempt"
+    assert world.log("worker-finished") == []
+
+
+# -- usage ------------------------------------------------------------------
+
+
+def test_the_worker_finished_event_carries_the_workers_whole_usage_per_model(world):
+    world.stub.worker_usage["w1"] = model_usage(
+        input_tokens=10, cache_creation_input_tokens=2, cache_read_input_tokens=3, output_tokens=40
+    )
+    world.open()
+    action = world.next().json
+    world.put_report(action)
+
+    world.returned()
+
+    (finished,) = world.log("worker-finished")
+    assert finished["data"]["workerid"] == "w1"
+    assert finished["data"]["usage"] == {"claude-sonnet-4-5": {"in": 10, "cache_write": 2, "cache_read": 3, "out": 40}}
+    assert finished["attempt"] == 1 and finished["branch"] == "worker"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"unreadable": True, "reason": "worker-transcript-missing"},
+        {**model_usage(output_tokens=9), "unreadable": True, "reason": "worker-transcript-missing"},
+    ],
+    ids=["no-numbers", "contradicting-numbers"],
+)
+def test_an_unreadable_worker_usage_is_recorded_as_unreadable_with_no_number(world, answer):
+    world.stub.worker_usage["w1"] = answer
+    world.open()
+    action = world.next().json
+    world.put_report(action)
+
+    world.returned()
+
+    assert world.log("worker-finished")[0]["data"]["usage"] == {"unreadable": "worker-transcript-missing"}
+
+
+def test_session_running_totals_of_100_then_150_give_a_second_event_carrying_50(world):
+    world.stub.session_usage = [model_usage(output_tokens=100)]
+    world.open()
+    world.next()
+    world.stub.session_usage = [model_usage(output_tokens=150)]
+
+    world.returned()
+
+    entered = world.log("step-entered")[0]["data"]
+    finished = world.log("worker-finished")[0]["data"]
+    assert entered["optotal"]["claude-sonnet-4-5"]["out"] == 100
+    assert entered["opusage"]["claude-sonnet-4-5"]["out"] == 100
+    assert finished["optotal"]["claude-sonnet-4-5"]["out"] == 150
+    assert finished["opusage"]["claude-sonnet-4-5"]["out"] == 50
+
+
+def test_a_changed_session_id_gives_the_whole_new_total_as_usage_since_the_previous_event(world):
+    world.stub.session_usage = [model_usage(output_tokens=100)]
+    world.open()
+    world.next()
+    world.stub.session = "sess-2"
+    world.stub.session_usage = [model_usage(output_tokens=30)]
+
+    world.returned()
+
+    finished = world.log("worker-finished")[0]["data"]
+    assert finished["opsession"] == "sess-2"
+    assert finished["optotal"]["claude-sonnet-4-5"]["out"] == 30
+    assert finished["opusage"]["claude-sonnet-4-5"]["out"] == 30
+
+
+def test_every_event_carries_the_session_id_the_one_usage_call_returned(world):
+    world.stub.session = "sess-from-usage"
+    world.open()
+
+    world.next()
+
+    assert {e["data"]["opsession"] for e in world.log("step-entered") + world.log("worker-started")} == {
+        "sess-from-usage"
+    }
+    assert world.stub.usage_calls == [None]
+
+
+def test_an_unreadable_session_total_gives_events_that_say_unreadable_and_carry_no_number(world):
+    world.stub.session_usage = [{"unreadable": True, "reason": "session-transcript-missing"}]
+    world.open()
+
+    world.next()
+
+    for event in world.log("step-entered") + world.log("worker-started"):
+        assert event["data"]["optotal"] == {"unreadable": "session-transcript-missing"}
+        assert event["data"]["opusage"] == {"unreadable": "session-transcript-missing"}
+
+
+@pytest.mark.parametrize("bad", ["../etc", "a/b", "w..1", "", "a b"])
+def test_a_worker_id_that_is_not_a_safe_name_is_refused_before_any_read(world, bad):
+    world.open()
+    world.next()
+    before = world.log()
+    world.stub.usage_calls.clear()
+
+    r = world.returned(worker_id=bad)
+
+    assert r.code == 2 and r.reason == "unsafe-worker-id"
+    assert world.stub.usage_calls == []
+    assert world.log() == before
+
+
+# -- a failed event write ---------------------------------------------------
+
+
+def test_an_event_write_made_to_fail_stops_next_with_the_writers_reason_code_and_no_step_advances(world):
+    world.open()
+    month_file = next((world.vault / "events").glob("*/*.jsonl"))
+    month_file.chmod(0o400)
+    try:
+        r = world.engine("next")
+    finally:
+        month_file.chmod(0o600)
+
+    assert r.code == 2 and r.reason == "unwritable"
+    assert kinds(world) == ["run-opened"]
+    assert world.stub.dispatch_calls == [("planner", "ordinary", "sonnet")]
+
+
+def test_an_event_write_made_to_fail_stops_decide_with_the_writers_reason_code_and_records_nothing(world):
+    world.open()
+    month_file = next((world.vault / "events").glob("*/*.jsonl"))
+    before = month_file.read_bytes()
+    month_file.chmod(0o400)
+    try:
+        r = world.engine("decide", "--option", "0", "--basis", "session", steps=False)
+    finally:
+        month_file.chmod(0o600)
+
+    assert r.code == 2 and r.reason == "unwritable"
+    assert month_file.read_bytes() == before
+
+
+def test_the_engines_own_event_waits_for_the_run_lock_a_run_dir_command_holds(world):
+    world.open()
+    world.next()
+    root = world.run_root()
+    held, release = threading.Event(), threading.Event()
+    answered = []
+
+    def hold():
+        with run_dir._locked(root, "other-host", lambda: datetime.now(timezone.utc)):
+            held.set()
+            release.wait(30)
+
+    def decide():
+        answered.append(world.engine("decide", "--option", "0", "--basis", "session", steps=False))
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert held.wait(10)
+    writer = threading.Thread(target=decide)
+    writer.start()
+    writer.join(0.5)
+    waited = writer.is_alive()
+    decisions_while_held = len(world.log("decision"))
+    release.set()
+    writer.join(30)
+    holder.join(30)
+
+    assert waited and decisions_while_held == 0
+    assert answered[0].code == 0
+    assert len(world.log("decision")) == 1
+
+
+def test_a_dispatch_the_seam_refuses_stops_next_with_its_reason_code(world):
+    def refuse(role, kind, model):
+        raise run_engine.EngineRefusal("unknown-role", "the role is not one of craft's agents")
+
+    world.stub.dispatch = refuse
+    world.open()
+
+    r = world.engine("next", seams=world.stub.seams())
+
+    assert r.code == 2 and r.reason == "unknown-role"
+    assert "step-entered" not in kinds(world)
+
+
+# -- arguments --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["Bad Name", "UPPER", "x" * 60])
+def test_a_step_file_name_that_is_not_a_safe_step_name_is_refused_with_its_reason(world, name):
+    world.use({"steps": [{"name": name, "kind": "end"}]})
+    world.open()
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "unsafe-value"
+
+
+def test_a_malformed_step_file_is_refused_with_the_step_file_reason_code(world):
+    world.use({"steps": []})
+    world.open()
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "no-steps"
+
+
+def test_a_script_name_that_could_leave_the_scripts_directory_is_refused(world):
+    world.use(
+        {
+            "steps": [
+                {"name": "make", "kind": "script", "script": "../evil.py", "outcomes": {"ok": "finish"}},
+                {"name": "finish", "kind": "end"},
+            ]
+        }
+    )
+    world.open()
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "unsafe-value"
+    assert world.stub.script_calls == []
+
+
+def test_the_command_line_runs_next_through_a_real_process_with_the_real_run_directory(tmp_path, world):
+    world.open()
+    script = SCRIPTS / "run_engine.py"
+    stepfile = world.stepfile
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    (shim / "trailhead").write_text(
+        "#!/bin/sh\n"
+        'case "$2" in\n'
+        '  harnesses) echo \'{"harnesses": [], "aliases": []}\' ;;\n'
+        "  dispatch) echo '{\"dispatch\": null}' ;;\n"
+        "esac\n"
+    )
+    (shim / "trailhead").chmod(0o755)
+    env = {**world.env, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}
+
+    done = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "next",
+            "--repo",
+            str(world.repo),
+            "--vault",
+            str(world.vault),
+            "--run",
+            world.run,
+            "--steps",
+            str(stepfile),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["reason"] == "dispatch-refused"
+
+
+# -- an ask that renders its own message --------------------------------------
+
+
+@pytest.mark.parametrize("shown", ["# The slice\n\nYou will be able to export.\n", "Nothing to slice: waiting.\n"])
+def test_an_ask_with_a_render_script_shows_the_scripts_stdout_as_its_message(world, shown):
+    world.use(RENDERED_REVIEW)
+    world.stub.renders["shower.py"] = shown
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["step"] == "review"
+    assert Path(action["message_file"]).read_text() == shown
+    name, args = world.stub.script_calls[-1]
+    assert name == "shower.py"
+    assert args[args.index("--step") + 1] == "review" and args[args.index("--spec") + 1] == SPEC
+    ask = world.log("ask")[0]
+    assert ask["data"]["messagesha"] == events.short_hash(shown.encode())
+
+
+@pytest.mark.parametrize(
+    "failure", [3, "", (3, "half a message\n")], ids=["exit-code", "no-output", "exit-code-after-output"]
+)
+def test_an_ask_whose_render_script_fails_parks_with_script_failed_and_asks_nothing(world, failure):
+    world.use(RENDERED_REVIEW)
+    world.stub.renders["shower.py"] = failure
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "review"
+    assert world.log("ask") == []
+    (prep,) = world.log("preparation-step")
+    assert prep["step"] == "review" and prep["data"]["outcome"] == "script-failed"
+    world.stub.renders["shower.py"] = "now it works\n"
+    assert Path(world.next().json["message_file"]).read_text() == "now it works\n"
+
+
+def test_a_render_script_name_that_could_leave_the_scripts_directory_is_refused(world):
+    world.use(
+        {
+            "steps": [
+                {"name": "review", "kind": "ask", "render": "../evil.py", "outcomes": {"stop": "finish"}},
+                {"name": "finish", "kind": "end"},
+            ]
+        }
+    )
+    world.open()
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "unsafe-value"
+    assert world.stub.script_calls == []
+
+
+@pytest.mark.parametrize("words", ["make it smaller\n", "split by surface\r\n"])
+def test_a_worker_started_by_an_answer_is_pointed_at_the_operators_words(world, tmp_path, words):
+    world.use(RENDERED_REVIEW)
+    world.stub.renders["shower.py"] = "look\n"
+    world.open()
+    first = world.next().json
+    assert "answer_file" not in first["inputs"]
+    world.put_report(first)
+    world.returned()
+    world.next()
+    file = tmp_path / "w.txt"
+    file.write_bytes(words.encode())
+    assert world.engine("answer", "--kind", "redirect", "--file", str(file)).code == 0
+
+    again = world.next().json
+
+    assert again["step"] == "propose" and again["attempt"] == 1
+    pointed = Path(again["inputs"]["answer_file"])
+    assert pointed.is_absolute() and pointed.read_bytes() == words.encode()
+    assert again["inputs"]["answer_kind"] == "redirect"
+    world.put_report(again)
+    world.returned()
+    world.next()
+    assert world.engine("answer", "--kind", "confirm", "--file", str(file)).code == 0
+    assert world.next().json["action"] == "end"
+
+
+# -- the slice session's answers and the document that names them ------------
+
+SLICE_STEPS = SCRIPTS.parent / "skills" / "slice" / "steps.json"
+SLICE_SKILL = SCRIPTS.parent / "skills" / "slice" / "SKILL.md"
+
+
+def slice_steps():
+    return steps.load_steps(SLICE_STEPS, agents_dir=AGENTS, harness_names=[])
+
+
+def answered_at(step, kind):
+    hist = Hist().opened().entered(step, 1, "ask")
+    hist.add(
+        "ask",
+        {"messagepath": f"steps/0001-{step}/ask.md", "messagesha": "0123456789abcdef"},
+        step=step,
+        seq=1,
+        branch="ask",
+    )
+    hist.add(
+        "operator-answer",
+        {"akind": kind, "outcome": kind, "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
+        step=step,
+        seq=1,
+        branch="ask",
+    )
+    return hist
+
+
+SLICE_ANSWER_ROUTES = [
+    ("stop", "confirm", "create"),
+    ("stop", "redirect", "propose"),
+    ("stop", "choose", "propose"),
+    ("stop", "free", "propose"),
+    ("stop", "stop", "end"),
+    ("stop-decision", "choose", "propose"),
+    ("stop-decision", "free", "propose"),
+    ("stop-decision", "stop", "end"),
+    ("stop-result", "confirm", "finish"),
+    ("stop-result", "stop", "end"),
+    ("stop-changed", "redirect", "prepare"),
+    ("stop-changed", "free", "prepare"),
+    ("stop-changed", "stop", "end"),
+    ("stop-blocked", "stop", "end"),
+]
+
+
+@pytest.mark.parametrize("step, kind, target", SLICE_ANSWER_ROUTES, ids=lambda v: str(v))
+def test_each_answer_kind_the_session_passes_moves_the_slice_run_to_the_step_its_route_names(step, kind, target):
+    action = run_engine.next_action(answered_at(step, kind).evs, slice_steps())
+
+    assert action["step"] == target
+
+
+def _printed_action_kinds() -> set[str]:
+    tree = ast.parse((SCRIPTS / "run_engine.py").read_text(encoding="utf-8"))
+    kinds = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant) and key.value == "action" and isinstance(value, ast.Constant):
+                    kinds.add(value.value)
+    return kinds - {"script-run"}
+
+
+# inert-gate: allow code-vs-document consistency check
+def test_the_slice_skill_names_every_action_kind_and_answer_kind_the_engine_emits():
+    text = SLICE_SKILL.read_text(encoding="utf-8")
+    wanted = _printed_action_kinds() | set(run_engine.ANSWER_KINDS)
+
+    assert wanted >= {"worker", "ask", "park", "end", "adopt", "confirm", "stop"}
+    missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
+    assert not missing, f"slice/SKILL.md never names {missing}"

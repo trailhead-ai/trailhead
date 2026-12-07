@@ -230,6 +230,36 @@ class SessionStart:
     setup_sandbox: dict[str, list[str]] | None = None
 
 
+@dataclass(frozen=True)
+class WorkerDispatch:
+    """How a session starts one worker, as data it follows; the seam never executes it.
+
+    ``arguments`` is the harness's call minus the brief (the session adds its own prompt);
+    ``worker_id_field`` names the field of the call's result that carries the worker's id, which the
+    session passes to ``worker_usage``. ``model`` is None for a forked worker, which always runs on
+    the operator's model.
+    """
+
+    kind: str
+    role: str
+    model: str | None
+    tool: str
+    arguments: dict[str, str]
+    worker_id_field: str
+
+
+@dataclass(frozen=True)
+class UsageUnreadable:
+    """A usage read that could not be answered: never zero, never an estimate. ``reason`` is a code."""
+
+    reason: str
+
+
+#: Token totals per model name: ``{model: {"input_tokens": n, "cache_creation_input_tokens": n,
+#: "cache_read_input_tokens": n, "output_tokens": n}}``.
+ModelTokens = dict[str, dict[str, int]]
+
+
 class Harness(ABC):
     """Abstract installer for one AI code harness.
 
@@ -454,6 +484,42 @@ class Harness(ABC):
         ``env`` overrides the process environment (hermetic tests, and callers
         that already carry an injected env); ``None`` means ``os.environ``.
         """
+        return None
+
+    # -- workers ----------------------------------------------------------------
+    #
+    # Defaults degrade to ``None`` ("this harness cannot tell you / cannot do that"); a caller
+    # treats None as unavailable or unknown and never fills it in itself.
+
+    def worker_dispatch(self, role: str, kind: str, model: str | None) -> WorkerDispatch | None:
+        """How to start a worker of ``kind`` ("ordinary" or "forked") in ``role``, or None.
+
+        None when this harness cannot start that kind; it never substitutes the other kind.
+        ``model`` is a tier alias for an ordinary worker and None for a forked one.
+        """
+        return None
+
+    def worker_usage(
+        self, session_id: str, worker_id: str, *, env: dict[str, str] | None = None
+    ) -> ModelTokens | UsageUnreadable | None:
+        """One worker's tokens per model over its whole transcript.
+
+        None means this harness cannot say; a ``UsageUnreadable`` means it can but the transcript is
+        missing, cut off or refused. Never an estimate.
+        """
+        return None
+
+    def session_usage(
+        self, session_id: str, *, env: dict[str, str] | None = None
+    ) -> ModelTokens | UsageUnreadable | None:
+        """The operator session's running tokens per model, its own transcript only (never its workers').
+
+        None means this harness cannot say. Never an estimate.
+        """
+        return None
+
+    def current_session_id(self, env: dict[str, str]) -> str | None:
+        """The id of the session ``env`` belongs to, or None when this harness does not name one."""
         return None
 
     def session_transcript_stored_under(

@@ -114,6 +114,8 @@ from trailhead.harness.base import (
     SessionRecord,
     SessionStart,
     SessionTranscript,
+    UsageUnreadable,
+    WorkerDispatch,
 )
 from trailhead.paths import state_dir as _state_dir
 from trailhead.launch_profile import (
@@ -174,6 +176,180 @@ def _projects_key(resolved: Path) -> str:
     projects-dir path calls through here rather than re-deriving it.
     """
     return str(resolved).replace("/", "-").replace(".", "-")
+
+
+# -- transcript reading core ------------------------------------------------
+#
+# One reader for Claude Code's JSONL transcripts, shared by worker/session token usage here and by
+# ``scripts/preamble-report``. It opens only regular files, bounds every line, and leaves a message
+# counted once to its callers (a streamed API call is written as several rows sharing one id).
+
+USAGE_CONTEXT_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+USAGE_KEYS = (*USAGE_CONTEXT_KEYS, "output_tokens")
+_MAX_COUNT = 2**53
+_META_MAX_BYTES = 1 << 20
+MAX_LINE_BYTES = 64 << 20
+_SYNTHETIC_MODEL = "<synthetic>"
+_WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def usage_count(v) -> int:
+    """A usage field as a count: an int within 2**53, else 0."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and abs(v) <= _MAX_COUNT else 0
+
+
+def open_regular(path: Path):
+    """Open ``path`` for binary reading only if the descriptor itself is a regular file.
+
+    O_NOFOLLOW refuses a symlink and O_NONBLOCK keeps a FIFO from blocking the open, so a file swapped
+    for either after a walk listed it cannot redirect or hang the read.
+    """
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def meta_agent_type(meta_path: Path) -> str | None:
+    """The ``agentType`` a worker's ``.meta.json`` names, or None when it is missing or unreadable."""
+    try:
+        with open_regular(meta_path) as f:
+            raw = f.read(_META_MAX_BYTES)
+        value = json.loads(raw.decode("utf-8")).get("agentType")
+    except (OSError, ValueError, RecursionError, AttributeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
+def bounded_lines(f):
+    """Yield each line of ``f`` as bytes, or None for a line longer than MAX_LINE_BYTES.
+
+    No more than MAX_LINE_BYTES + 1 bytes of a line are ever buffered; the rest of an over-long line is
+    read and thrown away in chunks of that size.
+    """
+    while True:
+        raw = f.readline(MAX_LINE_BYTES + 1)
+        if not raw:
+            return
+        if len(raw) > MAX_LINE_BYTES and not raw.endswith(b"\n"):
+            while raw and not raw.endswith(b"\n"):
+                raw = f.readline(MAX_LINE_BYTES + 1)
+            yield None
+        else:
+            yield raw
+
+
+def transcript_rows(path: Path):
+    """Stream a transcript as ``(row, line)`` pairs, skipping blank lines.
+
+    ``row`` is None, with ``line`` empty or unparsed, for a line that is over-long or not a JSON object.
+    Raises OSError when the file cannot be opened as a regular file.
+    """
+    with open_regular(path) as f:
+        for raw in bounded_lines(f):
+            if raw is None:
+                yield None, ""
+                continue
+            line = raw.decode("utf-8", errors="replace")
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
+                yield None, line
+                continue
+            yield (row, line) if isinstance(row, dict) else (None, line)
+
+
+class _TranscriptUnreadable(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _message_usage(row: dict):
+    """``(message id or None, model, usage dict)`` of an assistant row with nonzero usage, else None."""
+    if row.get("type") != "assistant":
+        return None
+    msg = row.get("message")
+    if not isinstance(msg, dict):
+        return None
+    usage = msg.get("usage")
+    if not isinstance(usage, dict) or not any(usage_count(usage.get(k)) for k in USAGE_KEYS):
+        return None
+    mid = msg.get("id")
+    model = msg.get("model")
+    return (mid if isinstance(mid, str) else None), (model if isinstance(model, str) else "unknown"), usage
+
+
+def _read_message_usage(path: Path, unreadable: str):
+    """``(calls, fork_parent)`` of one transcript: each message id once, in file order.
+
+    ``calls`` is a list of ``(id or None, model, usage)``. ``fork_parent`` is the ``parentSessionId`` of a
+    leading ``fork-context-ref`` row, else None. A line that cannot be read as a JSON object makes the
+    whole transcript unreadable, so a cut-off file never reads as a short total.
+    """
+    calls: list = []
+    seen: set[str] = set()
+    parent = None
+    first = True
+    try:
+        for row, _line in transcript_rows(path):
+            if row is None:
+                raise _TranscriptUnreadable("malformed-line")
+            if first:
+                first = False
+                if row.get("type") == "fork-context-ref" and isinstance(row.get("parentSessionId"), str):
+                    parent = row["parentSessionId"]
+            found = _message_usage(row)
+            if found is None:
+                continue
+            mid = found[0]
+            if mid is not None:
+                if mid in seen:
+                    continue
+                seen.add(mid)
+            calls.append(found)
+    except OSError:
+        raise _TranscriptUnreadable(unreadable) from None
+    return calls, parent
+
+
+def _assistant_ids(path: Path) -> set[str]:
+    ids: set[str] = set()
+    try:
+        for row, _line in transcript_rows(path):
+            if row is None:
+                raise _TranscriptUnreadable("fork-parent-unreadable")
+            msg = row.get("message")
+            if row.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("id"), str):
+                ids.add(msg["id"])
+    except OSError:
+        raise _TranscriptUnreadable("fork-parent-unreadable") from None
+    return ids
+
+
+def _totals(calls) -> dict[str, dict[str, int]]:
+    totals: dict[str, dict[str, int]] = {}
+    for _mid, model, usage in calls:
+        if model == _SYNTHETIC_MODEL:
+            continue
+        slot = totals.setdefault(model, dict.fromkeys(USAGE_KEYS, 0))
+        for key in USAGE_KEYS:
+            slot[key] += usage_count(usage.get(key))
+    return totals
+
+
+def _is_safe_session_id(session_id) -> bool:
+    return _is_session_id(session_id) and ".." not in session_id
+
+
+def _is_safe_worker_id(worker_id) -> bool:
+    return isinstance(worker_id, str) and _WORKER_ID_RE.match(worker_id) is not None
 
 
 def _directories_munging_to(key: str) -> list[Path]:
@@ -2378,6 +2554,81 @@ class ClaudeCodeHarness(Harness):
             else:
                 return True
         return False
+
+    # -- workers ----------------------------------------------------------------
+    #
+    # A worker is one Agent-tool call. Its result carries the worker's id as ``agentId``, and Claude Code
+    # writes its transcript to ``<claude-dir>/projects/<key>/<session-id>/subagents/agent-<id>.jsonl``
+    # beside the operator's ``<session-id>.jsonl``. The operator's file never holds a worker's own calls.
+
+    _WORKER_TOOL = "Agent"
+    _WORKER_ID_FIELD = "agentId"
+    _WORKER_PLUGIN = "craft"
+
+    def worker_dispatch(self, role: str, kind: str, model: str | None) -> WorkerDispatch | None:
+        if kind == "ordinary" and model:
+            arguments = {"subagent_type": f"{self._WORKER_PLUGIN}:{role}", "model": model}
+        elif kind == "forked" and model is None:
+            # A fork ignores a per-call model and runs on the operator's model, so none is rendered.
+            arguments = {"subagent_type": "fork"}
+        else:
+            return None
+        return WorkerDispatch(
+            kind=kind,
+            role=role,
+            model=model,
+            tool=self._WORKER_TOOL,
+            arguments=arguments,
+            worker_id_field=self._WORKER_ID_FIELD,
+        )
+
+    def current_session_id(self, env: dict[str, str]) -> str | None:
+        value = env.get("CLAUDE_CODE_SESSION_ID")
+        return value or None
+
+    def worker_usage(self, session_id, worker_id, *, env=None):
+        if not _is_safe_session_id(session_id):
+            return UsageUnreadable("invalid-session-id")
+        if not _is_safe_worker_id(worker_id):
+            return UsageUnreadable("invalid-worker-id")
+        _env = env if env is not None else dict(os.environ)
+        projects_dir = _claude_dir(_env) / _PROJECTS_SUBDIR
+        pattern = f"*/{session_id}/subagents/agent-{worker_id}.jsonl"
+        try:
+            found = sorted(projects_dir.glob(pattern))
+        except OSError:
+            return UsageUnreadable("worker-transcript-unreadable")
+        if not found:
+            return UsageUnreadable("worker-transcript-missing")
+        path = found[0]
+        try:
+            calls, parent = _read_message_usage(path, "worker-transcript-unreadable")
+            if parent is not None:
+                if not _is_safe_session_id(parent):
+                    raise _TranscriptUnreadable("fork-parent-unreadable")
+                # A fork's file replays the operator's spawning message with the operator's own usage.
+                replayed = _assistant_ids(path.parent.parent.parent / f"{parent}.jsonl")
+                calls = [c for c in calls if c[0] is None or c[0] not in replayed]
+        except _TranscriptUnreadable as exc:
+            return UsageUnreadable(exc.reason)
+        return _totals(calls)
+
+    def session_usage(self, session_id, *, env=None):
+        if not _is_safe_session_id(session_id):
+            return UsageUnreadable("invalid-session-id")
+        _env = env if env is not None else dict(os.environ)
+        projects_dir = _claude_dir(_env) / _PROJECTS_SUBDIR
+        try:
+            found = sorted(projects_dir.glob(f"*/{session_id}.jsonl"))
+        except OSError:
+            return UsageUnreadable("session-transcript-unreadable")
+        if not found:
+            return UsageUnreadable("session-transcript-missing")
+        try:
+            calls, _parent = _read_message_usage(found[0], "session-transcript-unreadable")
+        except _TranscriptUnreadable as exc:
+            return UsageUnreadable(exc.reason)
+        return _totals(calls)
 
     # -- session transcript destination ----------------------------------------
     #

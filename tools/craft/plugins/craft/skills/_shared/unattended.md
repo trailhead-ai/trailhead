@@ -4,9 +4,10 @@ An **unattended run** is a ritual session that asks the operator nothing: it dec
 call on its own recommendation and logs it, parks a call that would change the spec as a question
 for the operator to answer later, and ends with one typed outcome line a caller can read. This file
 is the single place that defines the request, the decision rule, the `## Unattended run` section on
-the run's task record, the outcome line and the no-next-command rule. `slice/SKILL.md`,
-`plan/SKILL.md` and execute's procedure each state their own unattended branch at each of their own
-stops and point here for the shapes; none restates them.
+the run's task record, the outcome line and the no-next-command rule. `plan/SKILL.md` and execute's
+procedure each state their own unattended branch at each of their own stops and point here for the
+shapes; none restates them. `slice/SKILL.md` has none in this release: it refuses `--unattended` and
+`--then-plan`, and unattended slicing returns in a later one.
 
 <!-- toc:start -->
 **Contents**
@@ -55,6 +56,10 @@ that fails is refused, never quoted or escaped in.
 the invocation only, on the same terms as `--unattended`. It states that the earlier run on the
 record is over. It means nothing without `--unattended`, and the shape checks above apply to it as
 to every other unattended argument. Resume below says what it does.
+
+`/craft:slice` does not run unattended in this release (it refuses `--unattended` and `--then-plan`,
+and unattended slicing returns in a later one); what follows about slice describes the shapes that
+return with it.
 
 `/craft:slice` also takes `--then-plan`. It is the caller's explicit statement that `/craft:plan`
 follows in this same session, so slice is not the session's last ritual. It means nothing without

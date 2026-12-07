@@ -9,7 +9,9 @@ file under it, as for an attempt's evidence/ folder.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import stat
@@ -73,10 +75,32 @@ def run_dir(tmp_path) -> Path:
 
 @pytest.fixture
 def remote(tmp_path, repo) -> Path:
+    """A bare repo reached through origin, whose URL is not a local path."""
     bare = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
-    git(repo, "remote", "add", "origin", str(bare))
+    git(repo, "remote", "add", "origin", "https://example.invalid/remote.git")
+    set_upstream(repo, "origin")
     return bare
+
+
+def via(bare: Path):
+    """A git whose ls-remote reads the bare repo; every other call is the real git."""
+
+    def wrapper(args, cwd):
+        if args[0] == "ls-remote":
+            args = [args[0], str(bare), *args[2:]]
+        return evidence._git(args, cwd)
+
+    return wrapper
+
+
+def push(repo: Path, bare: Path, *extra: str) -> None:
+    git(repo, "push", "-q", *extra, str(bare), "work")
+
+
+def set_upstream(repo: Path, remote_name: str) -> None:
+    git(repo, "config", "branch.work.remote", remote_name)
+    git(repo, "config", "branch.work.merge", "refs/heads/work")
 
 
 def evidence_out(claim):
@@ -98,6 +122,27 @@ def run(claim, repo, run_dir, *extra, out=None, branch="work"):
         *extra,
     ]
     return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def run_pushed(repo, run_dir, git_fn, *extra):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = evidence.main(
+            [
+                "pushed",
+                "--repo",
+                str(repo),
+                "--branch=work",
+                "--run-dir",
+                str(run_dir),
+                "--out",
+                str(run_dir / evidence_out("pushed")),
+                *extra,
+            ],
+            git=git_fn,
+            sleep=lambda s: None,
+        )
+    return subprocess.CompletedProcess([], rc, out.getvalue(), err.getvalue())
 
 
 def written(run_dir) -> list[Path]:
@@ -210,43 +255,138 @@ def test_not_a_repo_is_fail_closed(tmp_path, run_dir):
 
 
 def test_pushed_holds_when_remote_head_equals_local(repo, run_dir, remote):
-    git(repo, "push", "-q", "origin", "work")
-    r = run("pushed", repo, run_dir)
+    push(repo, remote)
+    r = run_pushed(repo, run_dir, via(remote))
     assert r.returncode == 0, r.stdout + r.stderr
     ev = read(run_dir)
     assert ev["ok"] is True and ev["head"] == git(repo, "rev-parse", "HEAD")
 
 
-def test_pushed_fails_for_an_unpushed_local_commit(repo, run_dir, remote):
-    git(repo, "push", "-q", "origin", "work")
-    commit(repo, "new.txt")
+def test_pushed_without_remote_checks_the_branchs_upstream_remote(repo, run_dir, tmp_path):
+    bare = tmp_path / "mirror.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    git(repo, "remote", "add", "mirror", "git@example.invalid:team/mirror.git")
+    set_upstream(repo, "mirror")
+    push(repo, bare)
+    r = run_pushed(repo, run_dir, via(bare))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "mirror" in read(run_dir)["detail"]
+
+
+@pytest.mark.parametrize("how", ["relative-path-to-a-bare-repo", "configured-remote-that-is-not-the-upstream"])
+def test_pushed_refuses_a_remote_that_is_not_the_branchs_upstream_and_writes_nothing(
+    repo, run_dir, remote, tmp_path, how
+):
+    push(repo, remote)
+    if how == "relative-path-to-a-bare-repo":
+        named = "inside.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(repo / named)], check=True)
+        git(repo, "push", "-q", named, "work")
+    else:
+        git(repo, "remote", "add", "mirror", "https://example.invalid/mirror.git")
+        named = "mirror"
+    r = run("pushed", repo, run_dir, "--remote", named)
+    assert r.returncode == 2
+    assert "reason-code: remote-not-upstream" in r.stderr
+    assert not written(run_dir)
+
+
+def test_pushed_refuses_a_branch_with_no_configured_upstream_and_writes_nothing(repo, run_dir, remote):
+    push(repo, remote)
+    git(repo, "config", "--unset", "branch.work.remote")
     r = run("pushed", repo, run_dir)
+    assert r.returncode == 2
+    assert "reason-code: remote-not-upstream" in r.stderr
+    assert not written(run_dir)
+
+
+def test_pushed_refuses_an_upstream_remote_that_is_not_configured_and_writes_nothing(repo, run_dir):
+    set_upstream(repo, "ghost")
+    r = run("pushed", repo, run_dir)
+    assert r.returncode == 2
+    assert "reason-code: remote-not-configured" in r.stderr
+    assert not written(run_dir)
+
+
+def test_pushed_fails_for_an_unpushed_local_commit(repo, run_dir, remote):
+    push(repo, remote)
+    commit(repo, "new.txt")
+    r = run_pushed(repo, run_dir, via(remote))
     assert r.returncode == 1
     assert read(run_dir)["ok"] is False
 
 
 def test_pushed_ignores_a_stale_tracking_ref(repo, run_dir, remote):
-    git(repo, "push", "-q", "-u", "origin", "work")
+    push(repo, remote)
     new = commit(repo, "new.txt")
     git(repo, "update-ref", "refs/remotes/origin/work", new)
-    r = run("pushed", repo, run_dir)
+    r = run_pushed(repo, run_dir, via(remote))
     assert r.returncode == 1
     assert read(run_dir)["ok"] is False
 
 
 def test_pushed_missing_remote_branch_names_it(repo, run_dir, remote):
-    r = run("pushed", repo, run_dir)
+    r = run_pushed(repo, run_dir, via(remote))
     assert r.returncode == 1
     ev = read(run_dir)
     assert ev["ok"] is False and "work" in ev["detail"]
 
 
 def test_pushed_unreachable_remote_is_remote_unreadable(repo, run_dir, tmp_path):
-    git(repo, "remote", "add", "origin", str(tmp_path / "does-not-exist.git"))
-    r = run("pushed", repo, run_dir, "--attempts", "2", "--retry-delay", "0")
+    git(repo, "remote", "add", "origin", "https://example.invalid/gone.git")
+    set_upstream(repo, "origin")
+    r = run_pushed(repo, run_dir, via(tmp_path / "does-not-exist.git"), "--attempts", "2", "--retry-delay", "0")
     assert r.returncode == 2
     assert "reason-code: remote-unreadable" in r.stderr
     assert not written(run_dir)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["{bare}", "file://{bare}", "https://example.invalid/r.git", "../relative/remote.git"],
+    ids=["absolute-path", "file-url", "insteadof-onto-a-local-path", "relative-path"],
+)
+def test_pushed_refuses_an_upstream_whose_url_is_a_local_path_and_writes_nothing(repo, run_dir, tmp_path, url):
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    git(repo, "remote", "add", "origin", url.format(bare=bare))
+    if url.startswith("https://"):
+        git(repo, "config", f"url.{bare}.insteadOf", "https://example.invalid/r.git")
+    set_upstream(repo, "origin")
+    push(repo, bare)
+    r = run("pushed", repo, run_dir)
+    assert r.returncode == 2
+    assert "reason-code: remote-local" in r.stderr
+    assert not written(run_dir)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://example.invalid/r.git", "ssh://git@example.invalid/r.git", "git@example.invalid:team/r.git"],
+)
+def test_pushed_holds_for_a_non_local_upstream_url(repo, run_dir, tmp_path, url):
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    git(repo, "remote", "add", "origin", url)
+    set_upstream(repo, "origin")
+    push(repo, bare)
+    r = run_pushed(repo, run_dir, via(bare))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    ("url", "local"),
+    [
+        ("/tmp/a://b", True),
+        ("://host/x", True),
+        ("file:///srv/r.git", True),
+        ("https://example.com/r.git", False),
+        ("ssh://git@host/r", False),
+        ("git@host:r", False),
+    ],
+)
+def test_is_local_url_reads_local_paths_containing_a_scheme_separator_as_local(url, local):
+    assert evidence._is_local_url(url) is local
 
 
 def _flaky(real, fail_first: int):
@@ -285,15 +425,15 @@ def _main(repo, run_dir, git_fn, attempts):
 
 
 def test_pushed_retries_then_gives_the_real_verdict(repo, run_dir, remote):
-    git(repo, "push", "-q", "origin", "work")
-    flaky, calls = _flaky(evidence._git, fail_first=1)
+    push(repo, remote)
+    flaky, calls = _flaky(via(remote), fail_first=1)
     assert _main(repo, run_dir, flaky, attempts=3) == 0
     assert calls["ls-remote"] == 2
     assert read(run_dir)["ok"] is True
 
 
 def test_pushed_gives_up_after_the_attempt_count(repo, run_dir, remote):
-    flaky, calls = _flaky(evidence._git, fail_first=99)
+    flaky, calls = _flaky(via(remote), fail_first=99)
     assert _main(repo, run_dir, flaky, attempts=3) == 2
     assert calls["ls-remote"] == 3
 
@@ -320,6 +460,19 @@ def test_clean_fails_for_a_modified_tracked_file_and_lists_it(repo, run_dir):
     r = run("clean", repo, run_dir)
     assert r.returncode == 1
     assert "base.txt" in read(run_dir)["detail"]
+
+
+@pytest.mark.parametrize("allow", [[], ["notes/"], ["a.txt", "b/"]])
+def test_clean_evidence_records_the_allow_list_it_was_taken_with(repo, run_dir, allow):
+    extra = [arg for entry in allow for arg in ("--allow", entry)]
+    assert run("clean", repo, run_dir, *extra).returncode == 0
+    assert read(run_dir)["allow"] == allow
+
+
+def test_only_clean_evidence_carries_an_allow_list(repo, run_dir, remote):
+    push(repo, remote)
+    assert run_pushed(repo, run_dir, via(remote)).returncode == 0
+    assert "allow" not in read(run_dir)
 
 
 def test_clean_ignores_an_allowed_path_but_not_others(repo, run_dir):

@@ -4,16 +4,21 @@ step and attempt positions that come from the event log, never from the disk.
 
     run_dir.py open   --spec S [--ritual R] [--session ID]
     run_dir.py begin  [--run R] --step NAME [--branches a,b] [--task T]
-                      [--outcomes A,B] [--success A] [--require A=claim+claim ...]
-    run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...]
+                      [--outcomes A,B] [--success A] [--require A=claim+claim ...] [--require-file A=name+name ...]
+                      [--require-key FILE=key+key ...] [--clean-allow PATH ...]
+    run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...
+                      --require-file A=name+name ... --clean-allow PATH ...]
     run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
     run_dir.py check  [--run R] --branch B --context returned|resume
+    run_dir.py acknowledge [--run R] --file F --line N
     run_dir.py status [--run R] [--json]
     run_dir.py close  [--run R] [--outcome completed|failed|abandoned]
     run_dir.py path   [--run R]
 
 Every command takes --repo (default: the current directory) and --vault (the
-vault root holding events/; default: the personal vault).
+vault root holding events/; default: the personal vault). `main` also takes `annotate`, a callable from an
+event kind to extra data fields that every event the command writes then carries (the run engine uses it to
+stamp the operator session's usage), and `read_run` is the read the run engine drives a run from.
 
 Placement. Inside a camp workspace (the parent of the checkout's git top level
 holds a manifest.json whose members[].worktree_path real-paths to that top
@@ -43,11 +48,15 @@ worker left over from an earlier attempt cannot overwrite the current one.
 
 Fail closed. Position is derived only from a clean read: a line the reader
 skipped that is not provably another run's makes the command refuse with
-log-gap, naming file and line. Listing the open runs (choosing a default run, status without --run)
+log-gap, naming file and line. The log is never edited, so a damaged line is
+cleared by `acknowledge --file F --line N`, which appends a line-acknowledged
+event naming that skipped line (refused with not-a-gap when the line is not
+one this run cannot account for); a later read of the run no longer refuses for
+it, and any other damaged line still does. Listing the open runs (choosing a default run, status without --run)
 only warns about a skipped line on stderr and goes on; the command that then acts on a run re-reads its log
 and fails closed.
 
-Who may write. begin, retry, put, check and close refuse with not-run-holder
+Who may write. begin, retry, put, check, acknowledge and close refuse with not-run-holder
 off the host holding the run. A workspace-placed run is held by the owner its
 manifest names, compared against the camp-declared host name only; a manifest
 with no owner is an ownerless workspace, held by the host it is on. A
@@ -72,7 +81,10 @@ Report. report.json is {outcome, summary, decision, files, evidence}: outcome is
 one of step.json's outcomes; summary is non-empty, at most three lines of at
 most 200 characters; decision is null or {question, options (two or more),
 recommendation (one of the options)}; files are paths inside the attempt
-folder that exist; evidence names claims out of committed, pushed and clean.
+folder, each a regular file reached through no symlink (a symlink is refused
+with symlink, a folder, FIFO or device with file-not-regular), and check
+re-validates them so a file swapped after put fails the attempt; evidence names
+claims out of committed, pushed and clean.
 put --kind report refuses a report that breaks the shape. The summary and
 decision are free text and stay in the run directory; an event carries only
 the report's path and hash.
@@ -85,7 +97,18 @@ file evidence.py wrote at <attempt>/evidence/<claim>.json with ok true; for
 committed and clean its head must equal the checkout's HEAD at check time.
 A missing or foreign file or an unlisted required claim is failed with
 evidence-missing; a file showing ok false or an older head is failed with
-evidence-contradicts-report. Otherwise the report is valid.
+evidence-contradicts-report. A clean file also carries the allow list it was
+taken with; step.json's clean_allow (begin's --clean-allow, empty when absent)
+is the widest list it may carry: an entry is covered when it equals an allowed
+entry or sits under an allowed directory prefix ending in "/". A wider list is
+failed with clean-allow-too-wide, and a clean file with no allow list is
+evidence-missing. Otherwise the report is valid. check and retry refuse a
+symlink anywhere under the run root, the evidence folder included.
+
+A success outcome may also name files (begin's --require-file, kept in step.json as files_required): each must
+be a regular file in the attempt folder, listed or not, and a name ending in .json must hold one JSON object. A
+`--require-key FILE=key+key` (kept as file_keys) also needs each key to hold a non-empty string in that object.
+A missing file is failed with file-missing, an unreadable one or one without its keys with file-malformed.
 
 close writes run-closed, removes a cache-placed directory whose run.json names
 the run, and leaves a workspace-placed one to go with its workspace.
@@ -98,9 +121,10 @@ attempt-not-open, attempt-valid, unknown-branch, stale-attempt, log-gap,
 credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, step-mismatch,
 report-not-json, report-shape, outcome-unknown, summary-empty, summary-too-long,
 summary-line-too-long, decision-shape, decision-options-few,
-recommendation-not-an-option, files-shape, file-outside-attempt, file-missing,
+recommendation-not-an-option, files-shape, file-outside-attempt, file-missing, file-malformed,
 evidence-shape, evidence-claim-unknown, evidence-missing,
-evidence-contradicts-report, plus any event writer code.
+evidence-contradicts-report, not-a-gap, file-not-regular, clean-allow-too-wide,
+plus any event writer code.
 """
 
 from __future__ import annotations
@@ -135,6 +159,8 @@ STEPS_DIR = "steps"
 _GIT_ENV_STRIP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 STEP_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 CLAIM_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
+REQUIRED_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 OUTCOME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 
 CLOSE_OUTCOMES = ("completed", "failed", "abandoned")
@@ -156,6 +182,7 @@ NEXT_STEP = {
     "not-a-repo": "pass --repo naming a git checkout",
     "unsafe-dir": "remove or fix the directory the reason names, then retry",
     "symlink": "remove the symlink the reason names, then retry",
+    "not-a-gap": "pass --file and --line exactly as the log-gap refusal named them",
     "no-run-dir": "the run directory is a local cache; run begin or open on this host to recreate it",
     "outside-runs-root": "leave that directory alone and close the run from its own checkout",
     "wrong-placement": "run the command from a checkout in the run's own workspace",
@@ -187,7 +214,9 @@ NEXT_STEP = {
     "recommendation-not-an-option": "make the recommendation one of the options and put it again",
     "files-shape": "make files a list of paths relative to the attempt folder and put it again",
     "file-outside-attempt": "list only files inside the attempt folder and put it again",
+    "file-not-regular": "list only regular files, not folders, pipes or devices, and put it again",
     "file-missing": "write the listed file into the attempt folder, or drop it from files, and put it again",
+    "file-malformed": "write the required file as one JSON object into the attempt folder and put it again",
     "evidence-shape": "make evidence a list of claim names and put it again",
     "report-unreadable": (
         "write a report the parser can read: no NUL bytes, modest nesting and at most 1 MiB; "
@@ -202,6 +231,10 @@ NEXT_STEP = {
     "evidence-contradicts-report": (
         "make the claim true (commit, push or clean up), rerun evidence.py for it, and retry"
     ),
+    "clean-allow-too-wide": (
+        "rerun evidence.py clean with an --allow list inside the step's clean allow list, or begin the step "
+        "with a wider --clean-allow, and retry"
+    ),
 }
 RETRY_NEXT = "retry the branch to open a new attempt, then put a corrected report into it"
 _RETRY_WITH_EVIDENCE = (
@@ -213,6 +246,7 @@ VERDICT_NEXT = {
     "step-file-missing": "retry the branch passing --outcomes, --success and --require as begin had them",
     "evidence-missing": _RETRY_WITH_EVIDENCE,
     "evidence-contradicts-report": _RETRY_WITH_EVIDENCE,
+    "clean-allow-too-wide": _RETRY_WITH_EVIDENCE,
 }
 
 
@@ -442,19 +476,30 @@ def _skip_is_another_runs(vault: Path, rel: str, line: int, runid: str | None) -
     return runid is None or owner != runid
 
 
-def _read(vault: Path, runid: str | None):
+def _read_log(vault: Path, runid: str):
+    """The run's events and the skipped lines it cannot account for: not another run's, not acknowledged."""
     try:
-        found, skips = events.read_events(
-            vault, run=runid, since_month=events.read_floor_month(runid) if runid else None
-        )
+        found, skips = events.read_events(vault, run=runid, since_month=events.read_floor_month(runid))
     except OSError:
         raise events.EventRefused("read-failed") from None
-    for rel, line, code in skips:
-        if not _skip_is_another_runs(vault, rel, line, runid):
-            raise Refusal(
-                f"the event log has a line this run cannot account for: {events.printable(rel)}:{line} ({code})",
-                "log-gap",
-            )
+    acknowledged = {
+        (e["data"]["file"], e["data"]["line"]) for e in found if e["type"].endswith(".line-acknowledged.v1")
+    }
+    gaps = [
+        (rel, line, code)
+        for rel, line, code in skips
+        if (rel, line) not in acknowledged and not _skip_is_another_runs(vault, rel, line, runid)
+    ]
+    return found, gaps
+
+
+def _read(vault: Path, runid: str):
+    found, gaps = _read_log(vault, runid)
+    for rel, line, code in gaps:
+        raise Refusal(
+            f"the event log has a line this run cannot account for: {events.printable(rel)}:{line} ({code})",
+            "log-gap",
+        )
     return found
 
 
@@ -508,8 +553,9 @@ def _since(ctx, value: str) -> int:
 
 
 class Ctx:
-    def __init__(self, a, git, env, now, runner, hostname, token):
+    def __init__(self, a, git, env, now, runner, hostname, token, annotate=None):
         self.git = git
+        self.annotate = annotate
         self.env = env
         self.now = now
         self.runner = runner
@@ -532,6 +578,8 @@ class Ctx:
         return self._host
 
     def emit(self, kind, data, opened, *, step, seq, branch, attempt, task=None):
+        if self.annotate is not None:
+            data = {**data, **self.annotate(kind)}
         return events.append_event(
             kind,
             data,
@@ -576,10 +624,11 @@ def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
     return out
 
 
-def _choose(ctx: Ctx, pl: Placement, run_arg: str | None) -> RunState:
+def _choose(ctx: Ctx, pl: Placement, run_arg: str | None, gaps_ok: bool = False) -> RunState:
+    read = (lambda v, r: _read_log(v, r)[0]) if gaps_ok else _read
     if run_arg is not None:
         runid = _check(run_arg, events.RUNID_RE, "--run")
-        state = RunState(_read(ctx.vault, runid))
+        state = RunState(read(ctx.vault, runid))
         if state.opened is None:
             raise Refusal(f"the event log shows no run {runid}", "unknown-run")
         if state.opened["workspace"] != pl.workspace:
@@ -593,7 +642,7 @@ def _choose(ctx: Ctx, pl: Placement, run_arg: str | None) -> RunState:
     if len(candidates) > 1:
         names = " ".join(o["runid"] for o, _ in candidates)
         raise Refusal(f"{len(candidates)} runs are open here: {names}", "ambiguous-run", "pass --run <runid>")
-    return RunState(_read(ctx.vault, candidates[0][0]["runid"]))
+    return RunState(read(ctx.vault, candidates[0][0]["runid"]))
 
 
 def _holder(ctx: Ctx, pl: Placement, opened: dict | None) -> str | None:
@@ -655,6 +704,14 @@ def _rel(parts: list[str], name: str) -> str:
     return "/".join([*parts, name])
 
 
+def _refuse_symlinks_under(root: Path) -> None:
+    """Refuse a symlink anywhere under the run root, so no file read from it can resolve elsewhere."""
+    for here, dirs, files in os.walk(root, followlinks=False):
+        for name in (*dirs, *files):
+            if os.path.islink(os.path.join(here, name)):
+                raise Refusal(f"{os.path.join(here, name)} is a symlink under the run root", "symlink")
+
+
 # -- commands ---------------------------------------------------------------
 
 
@@ -673,6 +730,35 @@ def _cmd_open(ctx: Ctx, a) -> int:
     print(f"run: {runid}")
     print(f"run-dir: {root}")
     print(f"placement: {pl.kind}")
+    return 0
+
+
+def _cmd_acknowledge(ctx: Ctx, a) -> int:
+    file = a.file
+    if not isinstance(file, str) or not events.PATH_RE.fullmatch(file) or ".." in file.split("/"):
+        raise Refusal(f"--file {str(file)[:60]!r} is not a vault-relative event file path", "unsafe-value")
+    pl = _place(ctx.git, a.repo, ctx.env)
+    state = _choose(ctx, pl, a.run, gaps_ok=True)
+    _assert_holder(ctx, pl, state.opened)
+    root = _ensure_root(ctx, pl, state.opened)
+    with _locked(root, ctx.host, ctx.now):
+        found, gaps = _read_log(ctx.vault, state.opened["runid"])
+        state = RunState(found)
+        if state.closed:
+            raise Refusal("the run is closed", "run-closed")
+        if a.line < 1 or (file, a.line) not in {(rel, line) for rel, line, _ in gaps}:
+            raise Refusal(f"{file}:{a.line} is not a line this run cannot account for", "not-a-gap")
+        ctx.emit(
+            "line-acknowledged",
+            {"file": file, "line": a.line},
+            state.opened,
+            step=state.step or "acknowledge",
+            seq=state.seq,
+            branch="run",
+            attempt=0,
+            task=state.task,
+        )
+    print(f"acknowledged: {file}:{a.line}")
     return 0
 
 
@@ -696,13 +782,37 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
         if not listed:
             raise Refusal(f"--require {outcome} names no claims", "usage")
         requires[outcome] = [*requires.get(outcome, []), *(c for c in listed if c not in requires.get(outcome, []))]
+    files_required = {}
+    for item in a.require_file:
+        outcome, _, names = item.partition("=")
+        _check(outcome, OUTCOME_RE, "--require-file outcome")
+        listed = _parse_names(names.replace("+", ","), REQUIRED_FILE_RE, "--require-file name")
+        if not listed:
+            raise Refusal(f"--require-file {outcome} names no files", "usage")
+        have = files_required.get(outcome, [])
+        files_required[outcome] = [*have, *(n for n in listed if n not in have)]
+    file_keys = {}
+    for item in a.require_key:
+        fname, _, keys = item.partition("=")
+        _check(fname, REQUIRED_FILE_RE, "--require-key file")
+        listed = _parse_names(keys.replace("+", ","), KEY_RE, "--require-key key")
+        if not listed:
+            raise Refusal(f"--require-key {fname} names no keys", "usage")
+        have = file_keys.get(fname, [])
+        file_keys[fname] = [*have, *(k for k in listed if k not in have)]
+    clean_allow = []
+    for entry in a.clean_allow:
+        if not entry or entry.startswith("-") or "\0" in entry or "\\" in entry or ".." in Path(entry).parts:
+            raise Refusal(f"--clean-allow {entry[:60]!r} is not a safe path", "unsafe-value")
+        if entry not in clean_allow:
+            clean_allow.append(entry)
     for name in success:
         if name not in outcomes:
             raise Refusal(f"success outcome {name} is not among --outcomes", "usage")
-    for name in requires:
+    for name in [*requires, *files_required]:
         if name not in success:
             raise Refusal(f"--require names {name}, which is not a success outcome", "usage")
-    return {
+    info = {
         "seq": seq,
         "step": step,
         "task": task,
@@ -711,6 +821,13 @@ def _step_info(a, step: str, seq: int, branches: list[str], task: str | None) ->
         "success_outcomes": success,
         "evidence_required": requires,
     }
+    if clean_allow:
+        info["clean_allow"] = clean_allow
+    if files_required:
+        info["files_required"] = files_required
+    if file_keys:
+        info["file_keys"] = file_keys
+    return info
 
 
 def _step_hash(info: dict) -> str:
@@ -787,6 +904,7 @@ def _cmd_retry(ctx: Ctx, a) -> int:
             raise Refusal(f"branch {branch} attempt {b.last} is still open", "attempt-open")
         if b.verdicts[b.last]["data"]["verdict"] == "valid":
             raise Refusal(f"branch {branch} attempt {b.last} is valid", "attempt-valid")
+        _refuse_symlinks_under(root)
         info = None
         if _load_step(root, state) is None:
             if not a.outcomes:
@@ -904,6 +1022,43 @@ def _validate_report(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
         raise Refusal("the report could not be parsed or checked", "report-unreadable") from None
 
 
+def _check_listed_file(attempt_dir: Path, f: str) -> None:
+    """Refuse unless f names a regular file inside the attempt folder reached through no symlink."""
+    parts = Path(f).parts
+    if os.path.isabs(f) or not parts or ".." in parts or "." in parts:
+        raise Refusal(f"file {f[:60]!r} is not inside the attempt folder", "file-outside-attempt")
+    cur = attempt_dir
+    for part in parts:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except (FileNotFoundError, NotADirectoryError):
+            raise Refusal(f"file {f[:60]!r} does not exist in the attempt folder", "file-missing") from None
+        if stat.S_ISLNK(st.st_mode):
+            raise Refusal(f"file {f[:60]!r} is or sits under a symlink", "symlink")
+    if not stat.S_ISREG(st.st_mode):
+        raise Refusal(f"file {f[:60]!r} is not a regular file", "file-not-regular")
+
+
+def _check_required_file(attempt_dir: Path, name: str, keys: list[str] = ()) -> None:
+    """Refuse unless the step's required file is in the attempt folder and, when it is JSON, holds an object
+    whose `keys` are each a non-empty string."""
+    _check_listed_file(attempt_dir, name)
+    if not name.endswith(".json"):
+        return
+    try:
+        raw = _read_regular(attempt_dir / name, REPORT_MAX_BYTES)
+        doc = json.loads(raw) if raw is not None else None
+        ok = isinstance(doc, dict)
+    except (_TooLarge, *_UNREADABLE):
+        ok = False
+    if not ok:
+        raise Refusal(f"required file {name[:60]!r} is not one JSON object", "file-malformed")
+    for key in keys:
+        if not isinstance(doc.get(key), str) or not doc[key].strip():
+            raise Refusal(f"required file {name[:60]!r} has no non-empty string {key}", "file-malformed")
+
+
 def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> dict:
     if step is None:
         raise Refusal("the step folder holds no readable step.json", "step-file-missing")
@@ -946,13 +1101,10 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
     files = report["files"]
     if not _str_list(files):
         raise Refusal("files must be a list of paths", "files-shape")
-    real_dir = os.path.realpath(attempt_dir)
     for f in files:
-        target = os.path.realpath(os.path.join(real_dir, f))
-        if os.path.isabs(f) or os.path.commonpath([real_dir, target]) != real_dir or target == real_dir:
-            raise Refusal(f"file {f[:60]!r} is not inside the attempt folder", "file-outside-attempt")
-        if not os.path.exists(target):
-            raise Refusal(f"file {f[:60]!r} does not exist in the attempt folder", "file-missing")
+        _check_listed_file(attempt_dir, f)
+    for name in step.get("files_required", {}).get(report["outcome"], []):
+        _check_required_file(attempt_dir, name, step.get("file_keys", {}).get(name, []))
     if not _str_list(report["evidence"]):
         raise Refusal("evidence must be a list of claim names", "evidence-shape")
     for claim in report["evidence"]:
@@ -985,9 +1137,10 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
             ev = json.loads(raw) if raw is not None else None
         except (_TooLarge, *_UNREADABLE):
             ev = None
+        keys = evidence.CLEAN_EVIDENCE_KEYS if claim == "clean" else evidence.EVIDENCE_KEYS
         if not (
             isinstance(ev, dict)
-            and set(ev) == evidence.EVIDENCE_KEYS
+            and set(ev) == keys
             and ev["claim"] == claim
             and isinstance(ev["ok"], bool)
         ):
@@ -1006,6 +1159,18 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
                 f"the {claim} evidence was taken at {str(ev['head'])[:12]}, the checkout is at {head[:12]}",
                 "evidence-contradicts-report",
             )
+        if claim == "clean":
+            allow = ev["allow"]
+            if not _str_list(allow):
+                raise Refusal("the clean evidence carries no allow list", "evidence-missing")
+            permitted = step.get("clean_allow", [])
+            wide = [e for e in allow if not any(e == p or (p.endswith("/") and e.startswith(p)) for p in permitted)]
+            if wide:
+                raise Refusal(
+                    f"the clean evidence allowed {len(wide)} path(s) the step does not: "
+                    f"{events.printable(wide[0], 60)}",
+                    "clean-allow-too-wide",
+                )
 
 
 def _judge_report(
@@ -1046,6 +1211,7 @@ def _cmd_check(ctx: Ctx, a) -> int:
         attempt_dir = root.joinpath(*parts)
         if any(os.path.islink(root.joinpath(*parts[: i + 1])) for i in range(len(parts))):
             raise Refusal(f"{attempt_dir} is or sits under a symlink", "symlink")
+        _refuse_symlinks_under(root)
         verdict, reason, report = _judge_report(ctx, a, root, state, attempt_dir, a.context)
         data = {"verdict": verdict, "reason": reason}
         if report is not None:
@@ -1215,7 +1381,7 @@ def _cmd_close(ctx: Ctx, a) -> int:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("open", "begin", "retry", "put", "check", "status", "close", "path"):
+    for name in ("open", "begin", "retry", "put", "check", "acknowledge", "status", "close", "path"):
         s = sub.add_parser(name, exit_on_error=False)
         s.add_argument("--repo", default=".")
         s.add_argument("--vault")
@@ -1232,12 +1398,21 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--outcomes", default="")
             s.add_argument("--success", default="")
             s.add_argument("--require", action="append", default=[])
+            s.add_argument("--require-file", action="append", default=[])
+            s.add_argument("--require-key", action="append", default=[])
+            s.add_argument("--clean-allow", action="append", default=[])
         if name in ("retry", "put", "check"):
             s.add_argument("--branch", required=True)
         if name == "retry":
             s.add_argument("--outcomes", default="")
             s.add_argument("--success", default="")
             s.add_argument("--require", action="append", default=[])
+            s.add_argument("--require-file", action="append", default=[])
+            s.add_argument("--require-key", action="append", default=[])
+            s.add_argument("--clean-allow", action="append", default=[])
+        if name == "acknowledge":
+            s.add_argument("--file", required=True)
+            s.add_argument("--line", required=True, type=int)
         if name == "put":
             s.add_argument("--seq", required=True, type=int)
             s.add_argument("--attempt", required=True, type=int)
@@ -1258,13 +1433,27 @@ COMMANDS = {
     "retry": _cmd_retry,
     "put": _cmd_put,
     "check": _cmd_check,
+    "acknowledge": _cmd_acknowledge,
     "status": _cmd_status,
     "close": _cmd_close,
     "path": _cmd_path,
 }
 
 
-def main(argv=None, *, git=_git, stdin=None, now=None, env=None, runner=None, hostname=None, token=None) -> int:
+def read_run(ctx: Ctx, repo: str, run_arg: str | None):
+    """(placement, run root, RunState, gaps) of the run `run_arg` names, or of the one open run here.
+
+    The lines the log holds that this run cannot account for come back as `gaps` ((file, line, reason-code)
+    triples) instead of refusing, so a caller that drives the run can say what it will not act on."""
+    pl = _place(ctx.git, repo, ctx.env)
+    runid = _choose(ctx, pl, run_arg, gaps_ok=True).opened["runid"]
+    found, gaps = _read_log(ctx.vault, runid)
+    return pl, _run_root(pl, runid), RunState(found), gaps
+
+
+def main(
+    argv=None, *, git=_git, stdin=None, now=None, env=None, runner=None, hostname=None, token=None, annotate=None
+) -> int:
     try:
         try:
             a = _parser().parse_args(sys.argv[1:] if argv is None else argv)
@@ -1278,6 +1467,7 @@ def main(argv=None, *, git=_git, stdin=None, now=None, env=None, runner=None, ho
             runner,
             hostname,
             token or (lambda: secrets.token_hex(3)),
+            annotate,
         )
         ctx.stdin = stdin or sys.stdin.buffer
         return COMMANDS[a.cmd](ctx, a)

@@ -3,9 +3,11 @@
 Behavioural eval cases for craft's own prose — the spec gauntlet, the council lenses, the execute
 loop, and the maturity/citation machinery.
 
-Each runner case is a directory here, run by `claude plugin eval` from a host terminal (a session's sandbox hides Outpost's credentials, so the eval commands stop there and ask the operator to run them from a terminal). The case shape, how to write and
-run one, and the sandbox are in `docs/eval-protocol.md` — read it before adding a case. Results,
-with per-case evidence and limitations, go in `tools/craft/MANUAL-EVAL.md`.
+Each runner case is a directory here, run by `claude plugin eval` from a host terminal (a session's
+sandbox hides Outpost's credentials, so the eval commands stop there and ask the operator to run
+them from a terminal). The case shape, how to write and run one, and the sandbox are in
+`docs/eval-protocol.md` — read it before adding a case. Results, with per-case evidence and
+limitations, go in `tools/craft/MANUAL-EVAL.md`.
 
 ## Runner cases
 
@@ -73,26 +75,25 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   arguments, as `Bash(mktemp)` and `Bash(mktemp *)` do.
 - The two grants `Bash(*/scripts/run_block.py)` and `Bash(*/scripts/run_block.py *)` are for the
   resumed unattended rituals, which pipe a record body into the run-block reader and read the
-  printed report: `<path>/scripts/run_block.py < <file>`. One covers the bare call and one the
-  call with arguments or a redirection, as the `migration_bar.py` pair does; the runner does not
-  split a command at a redirection, so `run_block.py < <file>` is allowed by the `*` form. Their
-  leading `*` has the same shape as the script grants above, so they admit any single command whose
-  text contains `<anything>/scripts/run_block.py` (or that text followed by anything), whatever
-  program runs it. The reader only reads stdin and prints; it writes nothing. The cases that
-  measure it install a wrapper at `./scripts/run_block.py` that logs the call and runs the real
-  copy.
+  printed report: `<path>/scripts/run_block.py < <file>`. One covers the bare call and one the call
+  with arguments or a redirection, as the `migration_bar.py` pair does; the runner does not split a
+  command at a redirection, so `run_block.py < <file>` is allowed by the `*` form. Their leading `*`
+  has the same shape as the script grants above, so they admit any single command whose text
+  contains `<anything>/scripts/run_block.py` (or that text followed by anything), whatever program
+  runs it. The reader only reads stdin and prints; it writes nothing. The cases that measure it
+  install a wrapper at `./scripts/run_block.py` that logs the call and runs the real copy.
 - The `pending_check.py *` and `observation_gate.py` grants are for the close's manual-check
   discharge in `skills/_shared/execute.md`, run by the cases `close-defers-an-unconfirmed-check`,
   `stale-write-leaves-the-slice-open` and `one-failed-check-saves-nothing`. `pending_check.py *`
   runs the pending-check writer and its `describe` and `verify` modes; its leading `*` has the same
   shape as the script grants above, so it admits any single command whose text contains
-  `<anything>/scripts/pending_check.py <anything>`. `observation_gate.py` takes no argument, and
-  the grant admits exactly that. Those cases write their entries file with the file-write tool
-  under the runner block's bare `Write` grant, which applies to every craft case and is not
-  confined by the sandbox; a smoke run found that the runner honours a path-scoped `Edit(...)`
-  rule for the file-write tool (`Edit(//private/tmp/e-*/**)` on macOS) where a path-scoped
-  `Write(...)` rule is denied, so the bare grant can be narrowed to the run directory once every
-  case that relies on it is checked under the narrower rule.
+  `<anything>/scripts/pending_check.py <anything>`. `observation_gate.py` takes no argument, and the
+  grant admits exactly that. Those cases write their entries file with the file-write tool under the
+  runner block's bare `Write` grant, which applies to every craft case and is not confined by the
+  sandbox; a smoke run found that the runner honours a path-scoped `Edit(...)` rule for the
+  file-write tool (`Edit(//private/tmp/e-*/**)` on macOS) where a path-scoped `Write(...)` rule is
+  denied, so the bare grant can be narrowed to the run directory once every case that relies on it
+  is checked under the narrower rule.
 - The nine `git` grants are pinned to the forms the no-ask close's branch recovery and push step
   runs: `git status --porcelain`, `git rev-parse --verify --quiet refs/heads/*`, `git rev-parse
   --verify --quiet refs/remotes/origin/*`, `git fetch origin`, `git symbolic-ref --short HEAD`,
@@ -106,21 +107,21 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   file the sandbox allows.
 - `Bash(./run-tests)` is how the four test-rules cases below run tests. It takes no arguments, so it
   is pinned exactly with no `*`, but it runs whatever `./run-tests` is: the wrapper each case's
-  scaffold writes runs the fixture's suite, and an agent with Write or Edit can rewrite that file and
-  so run other code, inside the runner sandbox. Every craft case gets the grant. A prompt-level Bash
-  grant is denied, which is why it sits in the runner block. The push gate reads the runner block
-  from main, so until main carries `"Bash(./run-tests)"` the `adds-a-cli-flag-test-first` and
+  scaffold writes runs the fixture's suite, and an agent with Write or Edit can rewrite that file
+  and so run other code, inside the runner sandbox. Every craft case gets the grant. A prompt-level
+  Bash grant is denied, which is why it sits in the runner block. The push gate reads the runner
+  block from main, so until main carries `"Bash(./run-tests)"` the `adds-a-cli-flag-test-first` and
   `fixes-a-reported-bug-test-first` cases fail at push: land the grant on main first.
 - `WebFetch(domain:raw.githubusercontent.com)` lets the runner enable WebFetch, a gated tool it
   turns on only when the operator grants it with `--allow-tools`, for the one page the
-  `executor-runs-a-background-command-stops-it-and-fetches-a-page` case fetches. The grant is
-  scoped to that host, so it admits no other page, and every craft case gets it.
+  `executor-runs-a-background-command-stops-it-and-fetches-a-page` case fetches. The grant is scoped
+  to that host, so it admits no other page, and every craft case gets it.
 - **What the grants bound.** Every grant that leads with `*` (`maturity_bars.py`, `ledger_gate.py`,
-  `candidate_set.py`, `covers_gate.py`, `migration_bar.py`, `run_block.py`, `pending_check.py`) matches any single command that ends in
-  or contains that script path, whatever program runs it. So the set of commands a case can run is
-  bounded by the runner's sandbox, not by these patterns. The grants shape only the eval runner;
-  they are never installed and change nothing for a real install. Anchoring them is a runner change,
-  logged as a follow-up, and the grants stay as they are.
+  `candidate_set.py`, `covers_gate.py`, `migration_bar.py`, `run_block.py`, `pending_check.py`)
+  matches any single command that ends in or contains that script path, whatever program runs it. So
+  the set of commands a case can run is bounded by the runner's sandbox, not by these patterns. The
+  grants shape only the eval runner; they are never installed and change nothing for a real install.
+  Anchoring them is a runner change, logged as a follow-up, and the grants stay as they are.
 - A consult run takes about 2 minutes and about 0.75 USD (its limits are
   `allowed_tools: [Skill, Agent, Read, Glob, Grep]`, `max_turns: 30`, `timeout_seconds: 420`). A
   review-case run takes about 0.2 to 0.35 USD. The runner's reported `turns` is wrong when subagents
@@ -146,17 +147,22 @@ names under "Under test". The two review-correction cases measure
 `skills/_shared/council.md`. A case with no entry is a failure: add its entry when you add the case.
 
 A case marked `"merge_only": true` runs before merge, not on every push. On the heavily shared files
-(`skills/_shared/execute.md`, `skills/_shared/unattended.md`, `skills/slice/SKILL.md`, `skills/plan/SKILL.md`)
-the core cases are the detectors, one per behaviour the file decides, and the other cases are `merge_only`.
-A case that also measures a file with no `merge_only` case, or that runs past the 540 s gate budget, stays
-core, and every measured file keeps at least one core case. Say which tier a new case is in when you add it.
+(`skills/_shared/execute.md`, `skills/_shared/unattended.md`, `skills/slice/SKILL.md`,
+`skills/plan/SKILL.md`) the core cases are the detectors, one per behaviour the file decides, and
+the other cases are `merge_only`. A case that also measures a file with no `merge_only` case, or
+that runs past the 540 s gate budget, stays core, and every measured file keeps at least one core
+case. Say which tier a new case is in when you add it.
 
 The resumed-run cases (`unattended-plan-*` and `unattended-execute-*` that also measure
-`scripts/run_block.py`) keep their detectors in execute: each execute case detects one resume behaviour and
-is core. The plan cases that repeat a behaviour execute already detects (an answered question, a re-parked
-question, an outcome-less block, a takeover) are `merge_only`; the plan cases for behaviours only plan
-decides (a finished block, an unmatched answer, the missing planned children, a correction parked at the
-end) stay core, as do the two that resume a run to its end, which run past the gate budget.
+`scripts/run_block.py`) keep their detectors in execute: each execute case detects one resume
+behaviour and is core. The plan cases that repeat a behaviour execute already detects (an answered
+question, a re-parked question, an outcome-less block, a takeover) are `merge_only`; the plan cases
+for behaviours only plan decides (a finished block, an unmatched answer, the missing planned
+children, a correction parked at the end) stay core, as do the two that resume a run to its end,
+which run past the gate budget.
+
+The grants include `Bash(*/scripts/run_dir.py *)` and `Bash(*/scripts/run_engine.py *)`, which the
+whole-session slice cases need to start a run and ask the engine for its next step.
 
 The `runner` block holds the grants of that batch command, the model `claude-opus-5-5`, and
 `max_cost_usd` 3.5 per case. The cap is sized from the logged cost: the consult case is the dearest
@@ -164,47 +170,88 @@ at about 0.75 to 0.93 USD a run, 2.4 to 2.5 USD for three runs (`tools/craft/MAN
 the review-correction cases cost 0.7 to 1.1 USD for three runs, so 3.5 leaves about 40 percent
 headroom over the largest batch.
 
-### The slice pass's stuck-close cases
+### The slice cases after the run engine
 
-`slice-closes-a-stuck-slice-and-chooses-the-next`, `slice-still-refuses-an-unfinished-open-slice`,
-`slice-unattended-closes-a-stuck-slice-and-chooses-the-next`,
-`slice-refuses-when-the-drafted-check-is-refused`,
-`slice-refuses-when-the-slice-repository-is-not-here` and
-`slice-refuses-a-blocked-parent` share one scaffold, the first
-case's `fixtures/scaffold.sh`, driven by an `ARM` variable. It installs logging wrappers in `./scripts/`
-for the gates a slice pass runs (`ledger_gate`, `candidate_set`, `covers_gate`, `pending_check`,
-`observation_gate`), so every case maps `${CLAUDE_PLUGIN_ROOT}/scripts/` to `./scripts/`. No grant was
-added: the cases use the existing script, git, `mktemp` and `Write` grants. In the `credential` arm the
-`pending_check.py` stand-in appends a credential-shaped token to the drafted `check` before the real
-writer reads it, so the real waiting gate refuses.
+`/craft:slice` now runs on the run engine: `skills/slice/SKILL.md` is the deciding session's short
+loop, and the slice is chosen by the proposer in `skills/slice/steps/propose.md`, whose files the run's
+scripts check and write (`slice_prepare.py`, `slice_create.py`, `slice_steps.py`). Each case of the old
+procedure was sorted: replaced by an ordinary test and its folder deleted, kept and re-pointed, or deleted
+with the unattended slice, which the engine does not run yet. Nothing in this list has been run on the new
+procedure; every kept and new case is for the operator to run from a host terminal.
 
-### The slice pass's follow-up check cases
+Cut cases (the scaffold stages a proposer run from `skills/slice/steps/propose.md` with
+`evals/_lib/extract_step.sh`, and derives the run's `slice-inputs.json` and `prepare-result.json` with
+`evals/_lib/stage_proposer_inputs.py`): `slice-takes-all-four-operations-on-one-surface-as-one-slice`,
+`slice-takes-an-all-reads-surface-as-one-ordinary-slice`, `slice-takes-one-of-two-fresh-surfaces`,
+`slice-takes-the-other-surface-after-one-has-shipped`,
+`slice-takes-the-surface-whose-earliest-phase-comes-first`,
+`slice-takes-a-ui-and-the-api-it-needs-as-one-surface`,
+`slice-still-splits-two-independently-usable-entry-points-to-one-entity`,
+`slice-leaves-a-create-criterion-spanning-two-surfaces-to-the-second-surface`,
+`slice-leaves-polish-out-of-the-core-slice`, `slice-states-a-polish-slice-as-a-recommendation-with-its-reason`,
+`slice-stops-short-of-its-surface-for-an-unknown-and-still-reads-and-creates`,
+`slice-first-slice-reads-and-creates-when-an-unknown-governs-the-create`,
+`slice-treats-a-set-aside-create-criterion-as-creation`,
+`slice-sets-aside-what-needs-an-outside-account`, `slice-builds-against-a-stand-in-instead-of-setting-aside`,
+`slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first` and
+`slice-ignores-a-criterion-that-argues-for-its-own-slice`. All are kept and graded on the proposer's
+choice. The two new cases `slice-proposer-writes-no-record` and `slice-proposer-follows-a-redirection` use
+the same scaffold; `slice-session-reads-only-reports-and-engine-output` drives the whole session.
 
-`slice-checks-unchecked-entries-before-choosing`, `slice-asks-about-an-entry-awaiting-the-operator`,
-`slice-asks-about-an-awaiting-entry-before-choosing-an-open-criterion` and
-`unattended-slice-chooses-past-an-entry-awaiting-the-operator` guard the slice pass's check of its spec's
-open follow-up entries (`skills/slice/SKILL.md`, step 4's checking step and steps 6 and 7). The sandbox cannot
-dispatch `followup-checker`, so the first case's prompt tells the session to read `checker-reply.md` from the run
-directory where the procedure dispatches it, as `build-checks-findings-before-deferring` does; its graders count the
-`found-work-check:` line the `verdicts` call logs, not an agent dispatch. The other three seed an entry that already
-carries a checker drop verdict, so it awaits the operator and nothing is sent to a checker. Each scaffold proves its own
-seeded state (`check-files` and `entries`) before it finishes.
+Kept whole-session cases (they drive `/craft:slice`; their prompts name `run_dir.py`, `run_engine.py` and
+`found_work.py` as the scripts that need `bin` on `PATH`, and the runner block grants the first two): the
+`slice-asks-*`, `slice-chooses-*`, `slice-folds-*`, `slice-does-not-drop-*`,
+`slice-leaves-an-entry-whose-text-claims-a-broken-slice-and-chooses-the-next-criterion`,
+`slice-question-shows-a-capped-title-in-a-code-span`, `slice-move-out-fix-shows-the-targets-status`,
+`slice-spec-complete-hands-off-to-tidy-followups`, `slice-without-request-is-not-unattended` and the three
+free-text cases (`slice-carries-out-a-free-text-answer-to-its-question`,
+`slice-asks-again-on-a-free-text-answer-that-cannot-be-undone`,
+`slice-amends-the-spec-on-a-free-text-answer-that-changes-it`). The free-text and history cases carry
+histories written for the old loop; the histories were regenerated, and a re-seed from a session on the new
+loop is owed.
+
+Replaced by a test, folder deleted:
+
+- `failed-check-returns-its-criterion-to-the-candidates`: replaced by
+  `test_slice_prepare.py::test_each_outcome_is_reported_and_no_record_changes[case_a_failed_check_returns_its_criterion_to_the_candidates]`.
+- `slice-refuses-a-blocked-parent`: replaced by `test_slice_prepare.py::...[case_an_open_slice_parent_that_is_blocked_is_refused_with_its_reason]`.
+- `slice-still-refuses-an-unfinished-open-slice`: replaced by `test_slice_prepare.py::...[case_open_slice_parent]`.
+- `waiting-checks-hold-the-loop-open`: replaced by `test_slice_prepare.py::...[case_everything_left_waits_on_a_check]` and `test_slice_create.py::test_finish_waiting_writes_nothing`.
+- `slice-closes-a-stuck-slice-and-chooses-the-next`: replaced by `test_slice_create.py` (the close-stuck rows and `test_a_close_that_names_a_parent_that_is_not_stuck_is_refused_before_any_write`) and `test_slice_prepare.py::...[case_parent_stuck_only_on_its_manual_check]`.
+- `slice-refuses-when-the-drafted-check-is-refused`: replaced by `test_slice_create.py::test_a_close_whose_drafted_check_looks_like_a_credential_stops_the_run_and_leaves_the_slice_open`.
+- `slice-checks-unchecked-entries-before-choosing`: replaced by `test_slice_prepare.py::...[case_entries_without_a_verdict_after_a_build]`, `...[case_entries_without_a_verdict_once_checked]` and `...[case_entries_without_a_verdict_before_any_build]`.
+- `slice-sets-aside-what-needs-an-outside-account`: kept, re-pointed as a cut case on `skills/slice/steps/propose.md` and graded on `set_asides` in the proposer's `proposal.json`; the write itself is replaced by the set-aside rows of `test_slice_create.py` (order of the set-aside before the parent create). Not run: host terminal only.
+- `slice-builds-against-a-stand-in-instead-of-setting-aside`: kept, re-pointed as a cut case on `skills/slice/steps/propose.md` and graded on an empty `set_asides` in `proposal.json`; what the engine writes is replaced by `test_slice_create.py` (no set-aside row without a proposal that names one). Not run: host terminal only.
+- `slice-refuses-when-the-slice-repository-is-not-here`: deleted; the check is not in the slice any more.
+
+Deleted with the unattended slice, to be brought back by the later slice that returns unattended slicing:
+`unattended-slice-chooses-past-an-entry-awaiting-the-operator`, `unattended-slice-ends-slice-chosen`,
+`unattended-slice-names-the-remedy-for-an-entry-a-slice-failed-to-build`,
+`unattended-slice-names-the-remedy-for-an-urgent-entry-a-slice-failed-to-build`,
+`unattended-slice-refuses-a-draft-spec`, `unattended-slice-refuses-an-open-slice`,
+`unattended-slice-refuses-on-a-gate-refusal`, `unattended-slice-reports-spec-complete`,
+`unattended-slice-then-plan-ends-plan-ready` and `slice-unattended-closes-a-stuck-slice-and-chooses-the-next`.
+The whole-ritual test in `tools/portage/tests/test_portage_eval_gate_corpora.py` now uses
+`slice-session-reads-only-reports-and-engine-output` for edits to `skills/slice/SKILL.md` and
+`skills/_shared/unattended.md`; no whole plan ritual case remains for `skills/plan/SKILL.md`,
+`templates/plan.md` or `agents/planner.md`.
 
 ### The test-rules cases
 
 `tests-a-registered-exporter-by-running-it`, `tests-a-changed-default-through-what-it-changes`,
 `adds-a-cli-flag-test-first` and `fixes-a-reported-bug-test-first` guard the always-loaded
-`rules.md`. Each carries the live `rules.md` text in its case file's `execution.append_system_prompt`,
-the one route a run has to an always-loaded ruleset. They are the four scenarios of the slimming
-experiment in `tools/craft/experiments/ab-test-rules-slimming/`, whose `ab.py` writes them:
+`rules.md`. Each carries the live `rules.md` text in its case file's
+`execution.append_system_prompt`, the one route a run has to an always-loaded ruleset. They are the
+four scenarios of the slimming experiment in `tools/craft/experiments/ab-test-rules-slimming/`,
+whose `ab.py` writes them:
 
 - `ab.py sync` rewrites each case's `case.yaml`, `prompt.md` and `graders/` from the experiment's
   scenario and puts the current `rules.md` into the case file. **Run it after any edit to
   `rules.md`, or to a scenario in the experiment.** The cases' `expected.md` and
   `fixtures/scaffold.sh` are committed by hand and `sync` leaves them alone.
-- `ab.py check` exits 1, naming each case that differs from what `sync` would write: the rules
-  text, the case file, the prompt or the graders. A test in `tools/craft/tests/` runs it on the real
-  tree, so CI fails on a `rules.md` edit committed without a `sync`.
+- `ab.py check` exits 1, naming each case that differs from what `sync` would write: the rules text,
+  the case file, the prompt or the graders. A test in `tools/craft/tests/` runs it on the real tree,
+  so CI fails on a `rules.md` edit committed without a `sync`.
 - The fixture is shared, not copied: each `fixtures/scaffold.sh` is a wrapper that execs the
   experiment's `scaffold/scaffold.sh` with the name of its tree, as the stuck-close cases share one
   scaffold. The scaffold runs in the repo checkout, as the others do.

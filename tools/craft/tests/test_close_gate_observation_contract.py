@@ -2,9 +2,8 @@
 Phase 5 producer contract that feeds it.
 
 These tests are behavioural, never prose-presence: each one either executes the
-invocation the document shows (the pattern `test_slice_title_quoting_contract.py`
-establishes — build the real command from the document's own text and run it
-through `bash -c`), or derives a set/shape from the document's own heading
+invocation the document shows (build the real command from the document's own
+text and run it through `bash -c`), or derives a set/shape from the document's own heading
 structure and compares it against the gate's real behaviour. None of them merely
 checks that a phrase appears in the file.
 """

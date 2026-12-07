@@ -968,3 +968,12 @@ def test_the_declared_codes_are_the_ones_the_writer_can_emit(world, entries_file
     _, _, err = run(fake, entries_file([item("AC2", "ab " * sa.MAX_WAITS_ON_CHARS)]), capsys)
     emitted.add(code_of(err))
     assert emitted <= sa.REASON_CODES
+
+
+def test_waits_on_with_non_ascii_text_reads_back_unchanged_from_the_waiting_entry(world, entries_file, capsys):
+    fake = world()
+    waits_on = "the café vendor ships the API — “soon”"
+    rc, _, err = run(fake, entries_file([item("AC2", waits_on)]), capsys)
+    assert rc == 0, err
+    [entry] = waiting.parse_waiting(fake.body())
+    assert entry.waits_on == waits_on

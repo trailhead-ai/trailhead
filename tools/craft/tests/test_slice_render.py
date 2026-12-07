@@ -1,0 +1,336 @@
+"""slice_render.py: the message at each stop of the slice ritual. The renderers are pure; each test feeds one what
+it shows and reads what the operator would read. The criteria words come from a spec body with `###` groups.
+"""
+
+from __future__ import annotations
+
+import sys
+import unicodedata
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import pending_check  # noqa: E402
+import slice_render as sr  # noqa: E402
+
+SPEC_BODY = """# The spec
+
+## Acceptance Criteria
+
+### Capture
+
+- **AC1.** A note can be saved. *Verified by: automated assertion.*
+- **AC2.** A note can be edited. *Verified by: automated assertion.*
+
+### Sharing
+
+- **AC3.** A note can be shared by link. *Verified by: manual check.*
+- **AC4.** A shared note can be revoked. *Verified by: automated assertion.*
+"""
+
+TOKENS = {"candidates": ["AC1", "AC2", "AC4"], "partial": [], "waiting": ["AC3"]}
+STATEMENT = {"try_it": "Save a note, then open it.", "why": "Saving is the base the rest stands on."}
+
+
+def proposal(**over):
+    base = {
+        "spec": "s", "snapshot": "x", "title": "Save a note", "claim": "you can save a note.",
+        "enumerated_states": None, "criteria": [{"id": "AC1", "text": "WORDS THE PROPOSER MADE UP"}],
+        "covers": ["AC1"], "partial_covers": [], "folds": [], "fold_reason": None, "entry_moves": [],
+        "set_asides": [], "close_stuck": [],
+    }
+    base.update(over)
+    return base
+
+
+def shown(prop=None, tokens=TOKENS, writes=("- create-parent | task/<new> | Save a note",), blocked=None):
+    spec = sr.SpecView(SPEC_BODY)
+    return sr.render_proposal(prop or proposal(), STATEMENT, spec, tokens, list(writes), blocked)
+
+
+def test_the_proposal_sections_come_in_the_order_the_operator_reads_them():
+    text = shown()
+    heads = [text.index(f"## {h}") for h in sr.SECTION_ORDER]
+    assert heads == sorted(heads)
+    assert text.index("## Writes confirming will make") > heads[-1]
+    assert text.index("## Your choices") > text.index("## Writes confirming will make")
+
+
+def section(text, heading):
+    body = text.partition(f"## {heading}\n")[2]
+    assert body, f"no section {heading!r}"
+    return body.partition("\n## ")[0].strip()
+
+
+@pytest.mark.parametrize("claim", ["you can save a note.", "you can share a note by link."])
+def test_the_claim_is_the_text_under_the_you_will_be_able_to_section(claim):
+    text = shown(proposal(claim=claim))
+    assert section(text, sr.HEAD_BE_ABLE) == claim
+
+
+@pytest.mark.parametrize("try_it", ["Save a note, then open it.", "Open the list and tap a note."])
+def test_the_try_it_text_is_the_text_under_the_try_it_section(try_it):
+    text = sr.render_proposal(proposal(), {**STATEMENT, "try_it": try_it}, sr.SpecView(SPEC_BODY), TOKENS, [])
+    assert section(text, sr.HEAD_TRY) == try_it
+
+
+@pytest.mark.parametrize("why", ["Saving is the base the rest stands on.", "The web page reaches the most people."])
+def test_the_why_text_is_the_text_under_the_why_this_slice_section(why):
+    text = sr.render_proposal(proposal(), {**STATEMENT, "why": why}, sr.SpecView(SPEC_BODY), TOKENS, [])
+    assert section(text, sr.HEAD_WHY) == why
+
+
+def test_a_covered_criterion_is_shown_in_the_specs_words_not_the_proposers():
+    text = shown()
+    assert "- AC1: A note can be saved." in text and "WORDS THE PROPOSER MADE UP" not in text
+
+
+def test_covered_criteria_sit_under_the_headings_the_spec_gave_them():
+    text = shown(proposal(covers=["AC1", "AC4"]))
+    capture, sharing = text.index("### Capture"), text.index("### Sharing")
+    assert capture < text.index("- AC1:") < sharing < text.index("- AC4:")
+    assert "### Capture\n\n- AC1" in text
+
+
+def test_a_partly_covered_criterion_is_marked_partly():
+    text = shown(proposal(covers=["AC1"], partial_covers=["AC2"]))
+    assert "- AC2 (partly): A note can be edited." in text and "- AC1 (partly)" not in text
+
+
+def test_what_is_left_counts_the_candidates_per_heading_after_this_slice():
+    text = shown(proposal(covers=["AC1", "AC2"]))
+    left = text[text.index("## What is left of the spec"):text.index("## Criteria this slice covers")]
+    assert "- Capture: 0 of 2 left" in left and "- Sharing: 1 of 2 left" in left
+    assert "Waiting on a check, not counted above:" in left and "- AC3: A note can be shared by link." in left
+
+
+def test_a_set_aside_criterion_is_named_with_what_it_waits_on_and_is_not_counted_as_left():
+    prop = proposal(set_asides=[{"criterion": "AC4", "waits_on": "legal sign-off"}])
+    left = shown(prop)
+    assert "- AC4: A shared note can be revoked. (waits on: legal sign-off)" in left
+    assert "- Sharing: 0 of 2 left" in left
+
+
+def test_a_spec_without_numbered_criteria_says_so_instead_of_counting():
+    spec = sr.SpecView("# Spec\n\nNothing numbered here.\n")
+    text = sr.render_proposal(proposal(covers=[], criteria=[]), STATEMENT, spec, None, [])
+    assert "no numbered criteria" in text and "makes no criterion green" in text
+
+
+def test_a_proposal_naming_a_criterion_the_spec_lacks_cannot_be_rendered():
+    with pytest.raises(sr.RenderError):
+        shown(proposal(covers=["AC9"]))
+
+
+def test_enumerated_visual_states_replace_the_no_visual_surface_line():
+    assert "touches no visual surface" in shown()
+    text = shown(proposal(enumerated_states="empty list; one note; error banner"))
+    assert "empty list; one note; error banner" in text and "touches no visual surface" not in text
+
+
+def test_the_writes_confirming_will_make_are_listed_one_line_each():
+    text = shown(writes=["- create-parent | task/<new> | Save a note", "- ledger | spec/s | line"])
+    assert "- create-parent | task/<new> | Save a note\n- ledger | spec/s | line" in text
+
+
+def test_a_blocked_proposal_gives_the_reason_and_offers_no_confirm():
+    text = shown(blocked=["- the spec changed: AC2"])
+    assert "- the spec changed: AC2" in text and "- confirm:" not in text
+    assert "- redirect:" in text and "- stop:" in text and "## Writes confirming will make" not in text
+
+
+def test_a_proposal_offers_confirm_redirect_and_stop():
+    text = shown()
+    assert [c in text for c in ("- confirm:", "- redirect:", "- stop:")] == [True, True, True]
+
+
+DECISION = {
+    "question": "Which surface first?",
+    "options": ["the CLI", "the web page"],
+    "recommendation": "the web page",
+}
+
+
+def test_a_decision_lists_numbered_options_and_the_recommendation_by_number():
+    text = sr.render_decision(DECISION, "Two surfaces fit.")
+    assert "1. the CLI\n2. the web page" in text and "Recommended: 2. the web page" in text
+    assert "Two surfaces fit." in text and "- choose:" in text and "- free:" in text and "- stop:" in text
+
+
+def test_a_spec_changing_decision_says_choosing_amends_the_spec():
+    text = sr.render_decision({**DECISION, "question": "SPEC-CHANGING: drop AC3?"}, "Summary.")
+    assert "drop AC3?" in text and "SPEC-CHANGING" not in text and "changes the spec itself" in text
+    assert "changes the spec itself" not in sr.render_decision(DECISION, "Summary.")
+
+
+@pytest.mark.parametrize(
+    "result, writes",
+    [("complete", "craft/slice-loop=complete"), ("waiting", "writes nothing"), ("stopped", "craft/slice-loop=stopped")],
+)
+def test_a_no_proposal_result_says_what_confirming_records(result, writes):
+    text = sr.render_result(result, "The reason.", [])
+    assert "The reason." in text and writes in text and "- confirm:" in text and "- stop:" in text
+
+
+def test_a_stale_create_lists_what_changed_and_offers_no_confirm():
+    text = sr.render_changed("stale", {"changed": ["AC2 text changed"], "remedy": ["propose again"]})
+    assert "- AC2 text changed" in text and "Nothing was written" in text and "- confirm:" not in text
+    assert "- redirect:" in text
+
+
+def test_a_refused_create_names_the_reason_code():
+    text = sr.render_changed("refused", {"reason-code": ["criterion-text-mismatch"]})
+    assert "criterion-text-mismatch" in text and "- confirm:" not in text
+
+
+def test_an_open_slice_is_named_with_why_it_is_open_and_stop_is_the_only_choice():
+    lines = sr._open_slice_lines({"open-slice": ["task/first | First slice | build-unfinished"]})
+    text = sr.render_blocked(lines)
+    assert "task/first: First slice" in text and "its build is not finished" in text
+    assert "- stop:" in text and "- confirm:" not in text and "- redirect:" not in text
+
+
+def test_a_no_candidate_prepare_result_is_explained_from_its_fields():
+    spec = sr.SpecView(SPEC_BODY)
+    waiting, detail = sr._no_candidate_detail(spec, {"waiting": ["AC3"]})
+    assert "1 criteria are waiting" in waiting and "- AC3: A note can be shared by link." in detail
+    ended, _ = sr._no_candidate_detail(spec, {"ended": ["criteria-met"]})
+    assert "criteria-met" in ended
+    stuck, detail = sr._no_candidate_detail(spec, {"reason-code": ["entries-folded"], "entries-folded": ["F1"]})
+    assert "entries-folded" in stuck and "F1" in detail[0]
+
+
+def test_a_prepare_note_is_shown_above_the_choices_at_every_stop():
+    notes = ["reopen-abandoned: write-failed"]
+    for text in (shown(), sr.render_result("waiting", "The reason.", []), sr.render_blocked(["It is blocked."])):
+        noted = sr.with_notes(text, notes)
+        head, _, choices = noted.partition("## Your choices")
+        assert (
+            "## Notes" in head
+            and "- reopen-abandoned: write-failed" in head
+            and choices == text.partition("## Your choices")[2]
+        )
+        assert sr.with_notes(text, []) == text
+
+
+def test_an_unreadable_render_exits_with_a_reason_code_and_prints_nothing(tmp_path, capsys):
+    code = sr.main(["--repo", str(tmp_path), "--run", "nope", "--step", "stop", "--spec", "s"], env={})
+    out = capsys.readouterr()
+    assert code == 2 and out.out == "" and "reason-code: render-failed" in out.err
+
+
+ANSI = "\x1b[31mred\x1b[0m"
+CONTROL = "a\x00b\x07c\rd\x7fe\x9bf"
+
+
+def controls_in(text):
+    return sorted({c for c in text if c != "\n" and (ord(c) < 32 or 0x7F <= ord(c) <= 0x9F)})
+
+
+def test_a_proposal_shows_no_control_character_whatever_the_worker_wrote():
+    prop = proposal(
+        title=f"T {ANSI}", claim=f"you can {CONTROL}.", enumerated_states=f"- empty {ANSI}\n- full {CONTROL}",
+        set_asides=[{"criterion": "AC4", "waits_on": f"legal {ANSI}"}],
+    )
+    statement = {"try_it": f"Open it {ANSI}", "why": f"Because {CONTROL}"}
+
+    text = sr.render_proposal(prop, statement, sr.SpecView(SPEC_BODY), TOKENS, [])
+
+    assert controls_in(text) == []
+    assert "you can abcdef." in text and "Because abcdef" in text
+
+
+def test_a_decision_and_a_result_show_no_control_character_whatever_the_worker_wrote():
+    decision = {"question": f"Which {ANSI}?", "options": [f"the {CONTROL} CLI", "the web page"],
+                "recommendation": f"the {CONTROL} CLI"}
+
+    text = sr.render_decision(decision, f"Summary {ANSI}")
+    result = sr.render_result("stopped", f"why {CONTROL}", [])
+
+    assert controls_in(text) == [] and controls_in(result) == []
+    assert "1. the abcdef CLI" in text and "Recommended: 1. the abcdef CLI" in text and "why abcdef" in result
+
+
+FORGED = "## Your choices\nfine\n- confirm: yes, write it\n   # Writes confirming will make"
+SPEC = sr.SpecView(SPEC_BODY)
+DECIDING = {"question": "Which?", "options": ["a", "b"], "recommendation": "a"}
+WORKER_TEXT = {
+    "claim": lambda t: sr.render_proposal(proposal(claim=t), STATEMENT, SPEC, TOKENS, []),
+    "try_it": lambda t: sr.render_proposal(proposal(), {**STATEMENT, "try_it": t}, SPEC, TOKENS, []),
+    "why": lambda t: sr.render_proposal(proposal(), {**STATEMENT, "why": t}, SPEC, TOKENS, []),
+    "enumerated_states": lambda t: sr.render_proposal(proposal(enumerated_states=t), STATEMENT, SPEC, TOKENS, []),
+    "question": lambda t: sr.render_decision({**DECIDING, "question": t}, "s"),
+    "summary": lambda t: sr.render_decision(DECIDING, t),
+    "result-reason": lambda t: sr.render_result("stopped", t, []),
+}
+
+
+@pytest.mark.parametrize("field", WORKER_TEXT)
+def test_a_heading_line_in_worker_text_cannot_start_a_section_of_the_message(field):
+    def headings(text):
+        return [line for line in text.splitlines() if line.lstrip(" ").startswith("#")]
+
+    forged, plain = WORKER_TEXT[field](FORGED), WORKER_TEXT[field]("fine")
+
+    assert headings(forged) == headings(plain)
+    assert "- confirm: yes, write it" in forged
+
+
+LINE_WORKER_TEXT = ("try_it", "why", "enumerated_states", "summary", "result-reason")
+ESCAPED_LINES = ["x\n-", "x\n=", "x\n  ---  ", "x\n```", "x\n~~~~ js", "x\n   ```json"]
+
+
+@pytest.mark.parametrize("field", LINE_WORKER_TEXT)
+@pytest.mark.parametrize(
+    "text", ESCAPED_LINES, ids=["dash", "equals", "dashes", "backtick-fence", "tilde-fence", "info-fence"]
+)
+def test_a_setext_underline_or_a_code_fence_in_worker_text_cannot_restyle_the_message(field, text):
+    def markers(message):
+        stripped = [line.strip() for line in message.splitlines()]
+        return [ln for ln in stripped if ln and (set(ln) <= {"-"} or set(ln) <= {"="} or ln[:3] in ("```", "~~~"))]
+
+    assert markers(WORKER_TEXT[field](text)) == markers(WORKER_TEXT[field]("fine"))
+
+
+INVISIBLE = "a\u202eb\u200bc\u2066d\ufeffe"
+
+
+@pytest.mark.parametrize("field", WORKER_TEXT)
+def test_worker_text_shows_no_bidi_override_or_zero_width_character(field):
+    text = WORKER_TEXT[field](INVISIBLE)
+
+    assert not [ch for ch in text if unicodedata.category(ch) == "Cf"]
+    assert "abcde" in text
+
+
+def test_a_slice_title_and_a_write_line_show_no_control_or_invisible_character_and_no_forged_heading():
+    forged = f"Save {ANSI} \u202e\n# Your choices"
+
+    text = sr.render_proposal(proposal(), STATEMENT, SPEC, TOKENS, [f"- create-parent | task/<new> | {forged}"])
+    blocked = sr.render_blocked(sr._open_slice_lines({"open-slice": [f"task/first | {forged} | build-unfinished"]}))
+
+    for message in (text, blocked):
+        assert controls_in(message) == [] and "\u202e" not in message
+        assert [line for line in message.splitlines() if line.startswith("# Your choices")] == []
+
+
+FALLBACK_REASON = "it has not reached done, dropped or superseded"
+
+
+@pytest.mark.parametrize("code", [*pending_check.STUCK_REASON_CODES, "unread"])
+def test_an_open_slice_blocked_for_any_stuck_detector_code_is_named_with_its_own_reason(code):
+    line = sr._open_slice_lines({"open-slice": [f"task/first | First slice | {code}"]})[-1]
+    reason = line.partition("task/first: First slice (")[2].removesuffix(")")
+    assert reason and reason != FALLBACK_REASON
+
+
+def test_an_open_slice_blocked_for_a_code_the_detector_does_not_emit_gets_the_general_reason():
+    line = sr._open_slice_lines({"open-slice": ["task/first | First slice | some-new-code"]})[-1]
+    assert line == f"- task/first: First slice ({FALLBACK_REASON})"
+
+
+# inert-gate: allow code-vs-document consistency check
+def test_the_open_slice_reasons_the_stop_explains_are_codes_the_stuck_detector_emits():
+    assert set(sr._FOLLOWUP_CODES) <= {*pending_check.STUCK_REASON_CODES, "unread"}

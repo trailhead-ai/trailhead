@@ -44,6 +44,26 @@ DATA_BY_KIND = {
         "reportsha": events.short_hash(b"a full report body"),
     },
     "run-closed": {"outcome": "completed"},
+    "line-acknowledged": {"file": "events/hosta/2026-11.jsonl", "line": 2},
+    "worker-started": {"role": "executor", "model": "sonnet", "wkind": "ordinary"},
+    "worker-finished": {
+        "workerid": "a1b2c3d4e5f6a7b8c",
+        "usage": {"claude-sonnet-4-5": {"in": 12, "out": 340, "cache_write": 5, "cache_read": 9000}},
+    },
+    "report-outcome": {
+        "outcome": "DONE",
+        "reportpath": "steps/0001-build/worker/attempt-1/report.json",
+        "reportsha": events.short_hash(b"a report"),
+    },
+    "decision": {"option": 1, "basis": "operator"},
+    "operator-answer": {
+        "akind": "choose",
+        "outcome": "confirm",
+        "answerpath": "answers/0002-confirm-1.txt",
+        "answersha": events.short_hash(b"yes, go ahead"),
+    },
+    "preparation-step": {"outcome": "item", "item": "ac7"},
+    "ask": {"messagepath": "steps/0002-confirm/ask.md", "messagesha": events.short_hash(b"the question")},
 }
 
 
@@ -115,8 +135,28 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("attempt-verdict", "reportpath", "../outside.md"),
         ("attempt-verdict", "reportpath", "reports/a b.md"),
         ("run-closed", "outcome", "done, mostly"),
+        ("line-acknowledged", "file", "/etc/passwd"),
+        ("line-acknowledged", "file", "events/../x.jsonl"),
+        ("line-acknowledged", "line", 0.5),
+        ("line-acknowledged", "line", "2"),
         ("step-entered", "stepsha", "0123456789abcdef0"),
         ("step-entered", "stepsha", "0123456789ABCDEF"),
+        ("worker-started", "model", "gpt"),
+        ("worker-started", "wkind", "background"),
+        ("worker-started", "role", "the executor agent"),
+        ("worker-finished", "workerid", "../escape"),
+        ("worker-finished", "usage", {"claude-sonnet-4-5": {"in": "12"}}),
+        ("worker-finished", "usage", {"claude-sonnet-4-5": {"words": 12}}),
+        ("worker-finished", "usage", {"unreadable": "the transcript was missing"}),
+        ("worker-finished", "usage", 12),
+        ("report-outcome", "outcome", "all done, mostly"),
+        ("decision", "basis", "the operator shrugged"),
+        ("decision", "option", -1),
+        ("operator-answer", "akind", "shout"),
+        ("operator-answer", "answerpath", "/home/me/answer.txt"),
+        ("operator-answer", "answersha", "yes, go ahead"),
+        ("preparation-step", "item", "an item with spaces"),
+        ("ask", "messagepath", "../ask.md"),
     ],
 )
 def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, field, value):
@@ -738,6 +778,8 @@ def test_an_unreadable_month_from_the_opening_month_on_is_refused(lore_runner):
         ({"raises": subprocess.TimeoutExpired("lore", 1)}, "lore-unavailable"),
         ({"returncode": 0, "stdout": "not json"}, "lore-bad-output"),
         ({"returncode": 0, "stdout": "[]"}, "no-default-vault"),
+        ({"raises": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")}, "lore-bad-output"),
+        ({"raises": PermissionError("lore")}, "lore-unavailable"),
     ],
 )
 def test_a_lore_failure_is_refused_with_its_own_reason_code(lore_runner, injection, code):
@@ -748,6 +790,34 @@ def test_a_lore_failure_is_refused_with_its_own_reason_code(lore_runner, injecti
 
     assert err.value.code == code
     assert not (_vault(lore_runner) / "events").exists()
+
+
+@pytest.mark.parametrize(
+    "listing, code",
+    [
+        ({"scope": "default", "path": "VAULT"}, "vault-shared-unknown"),
+        ({"scope": "default", "shared": "false", "path": "VAULT"}, "vault-shared-unknown"),
+        ({"scope": "default", "shared": None, "path": "VAULT"}, "vault-shared-unknown"),
+        ({"scope": "default", "shared": True, "path": "VAULT"}, "vault-shared"),
+        ({"scope": "default", "shared": False, "path": "relative/vault"}, "vault-missing"),
+    ],
+    ids=["no-shared-key", "shared-as-string", "shared-null", "shared-true", "relative-path"],
+)
+def test_a_vault_listing_that_does_not_prove_it_is_private_and_absolute_is_refused(
+    lore_runner, tmp_path, monkeypatch, listing, code
+):
+    vault = _vault(lore_runner)
+    relative = tmp_path / "relative" / "vault"
+    relative.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    entry = {k: (str(vault) if v == "VAULT" else v) for k, v in listing.items()}
+    lore_runner.inject(VAULT_LS, returncode=0, stdout=json.dumps([entry]))
+
+    with pytest.raises(events.EventRefused) as err:
+        _append(lore_runner, "run-opened", {"repokey": "0123456789abcdef"})
+
+    assert err.value.code == code
+    assert not (vault / "events").exists()
 
 
 def test_a_vault_path_that_is_not_a_directory_is_refused(lore_runner, tmp_path):
@@ -1059,3 +1129,55 @@ def test_cli_read_without_vault_refuses_when_lore_cannot_name_one(lore_runner, c
 
     assert code == 2
     assert capsys.readouterr().err.strip() == "refused: lore-failed"
+
+
+NEW_KINDS = [
+    "worker-started",
+    "worker-finished",
+    "report-outcome",
+    "decision",
+    "operator-answer",
+    "preparation-step",
+    "ask",
+]
+
+
+@pytest.mark.parametrize("kind", NEW_KINDS)
+def test_a_run_engine_event_round_trips_through_the_reader(tmp_path, kind):
+    ev = _build(kind)
+    _write_events(tmp_path / "events" / "h" / "a.jsonl", ev)
+
+    got, skips = events.read_events(tmp_path)
+
+    assert skips == []
+    assert got == [ev]
+
+
+@pytest.mark.parametrize("kind", NEW_KINDS + ["step-entered", "attempt-verdict"])
+def test_any_event_carries_the_operator_sessions_id_total_and_usage_since_the_previous_event(tmp_path, kind):
+    session = {
+        "opsession": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "optotal": {"claude-opus-4-5": {"in": 100, "out": 50}},
+        "opusage": {"claude-opus-4-5": {"in": 100, "out": 50}},
+    }
+    ev = _build(kind, {**DATA_BY_KIND[kind], **session})
+    _write_events(tmp_path / "events" / "h" / "a.jsonl", ev)
+
+    got, skips = events.read_events(tmp_path)
+
+    assert skips == []
+    assert {k: got[0]["data"].get(k) for k in session} == session
+
+
+def test_an_unreadable_session_total_is_recorded_as_unreadable_with_a_reason_and_no_number():
+    ev = _build("ask", {**DATA_BY_KIND["ask"], "optotal": {"unreadable": "session-transcript-missing"}})
+    assert ev["data"]["optotal"] == {"unreadable": "session-transcript-missing"}
+
+
+@pytest.mark.parametrize(
+    "total", [{"unreadable": "x", "claude-opus-4-5": {"in": 1}}, {"claude-opus-4-5": {"in": -1}}, {"a b": {"in": 1}}]
+)
+def test_a_session_total_that_mixes_unreadable_with_numbers_or_breaks_the_shape_is_refused(total):
+    with pytest.raises(events.EventError) as err:
+        _build("ask", {**DATA_BY_KIND["ask"], "optotal": total})
+    assert err.value.reason == "bad-value:optotal"

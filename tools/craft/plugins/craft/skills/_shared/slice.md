@@ -111,9 +111,9 @@ size, under its own rule in `plan`'s step 7. Each cut still has to pass the stop
 - **The work would cross a surface.** A criterion spanning two surfaces belongs to whichever surface
   ships second, so the surface shipping first ends before it.
 
-A criterion the slice skill's set-aside rule sets aside (an outside account or real-world event a
-stand-in cannot replace) leaves the candidate set rather than being cut from the surface. A slice
-that leaves it out has not ended short, and names no one of these reasons for it.
+A criterion the set-aside rule in `slice/steps/propose.md` sets aside (an outside account or
+real-world event a stand-in cannot replace) leaves the candidate set rather than being cut from the
+surface. A slice that leaves it out has not ended short, and names no one of these reasons for it.
 
 ### The first slice on a surface
 
@@ -125,13 +125,13 @@ mutate criteria, but none of them moves the surface's own create criterion out o
 create criterion spanning two surfaces is not the first-shipping surface's own: by the cross-surface
 reason it belongs to the surface that ships second.
 
-A create criterion the slice skill's set-aside rule sets aside still counts as creation for this
-rule and for the all-reads rule below: setting it aside takes it off the candidate set, not off the
-surface. A surface whose only create criterion is set aside is therefore not all-reads. Its reads
-ship only as an enabler whose written justification names the set-aside create criterion, by its
-identifier (`AC<n>`), as what it unblocks, or the chooser takes another surface. The set-aside
-create criterion counts as the slice that enabler unblocks: it ships once it is released, so the
-chooser writes the enabler slice instead of stopping for want of a consuming slice.
+A create criterion the set-aside rule in `slice/steps/propose.md` sets aside still counts as
+creation for this rule and for the all-reads rule below: setting it aside takes it off the candidate
+set, not off the surface. A surface whose only create criterion is set aside is therefore not
+all-reads. Its reads ship only as an enabler whose written justification names the set-aside create
+criterion, by its identifier (`AC<n>`), as what it unblocks, or the chooser takes another surface.
+The set-aside create criterion counts as the slice that enabler unblocks: it ships once it is
+released, so the chooser writes the enabler slice instead of stopping for want of a consuming slice.
 
 A surface with no create criterion at all, open or set aside, whose remaining criteria are all reads
 has no creation to wait for: it is an ordinary slice with a value claim, covering every core read,

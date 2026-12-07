@@ -38,7 +38,7 @@
   ],
   "skills/consolidate/SKILL.md": [
     "skills/_shared/refine.md",
-    "skills/slice/SKILL.md"
+    "skills/slice/steps/propose.md"
   ],
   "skills/consult/SKILL.md": [
     "skills/plan/SKILL.md"
@@ -47,9 +47,6 @@
     "skills/_shared/security.md",
     "skills/plan/SKILL.md",
     "skills/slice/SKILL.md"
-  ],
-  "skills/drive/SKILL.md": [
-    "skills/execute/SKILL.md"
   ],
   "skills/gauntlet/SKILL.md": [
     "skills/_shared/refine.md",
