@@ -4078,6 +4078,237 @@ def test_the_open_listing_shows_the_governing_verdicts_reason_and_merge_target_i
     assert [ln for ln in block(out, "F2") if "verdict-reason" in ln] == []
 
 
+RUN_A = "chk-0a1b2c3d"
+RUN_B = "chk-4e5f6a7b"
+SECURITY_LOCATION_ONLY = "security finding — see location"
+
+
+def drop_md(n, run=RUN_A, reason="the guard exists", **fields):
+    status = f"dropped: nowhere: checker {run}: {reason}"
+    return entry_md(n, status=status, extra=f"  - verdict: drop: nowhere: checker {run}: {reason}\n", **fields)
+
+
+def merge_md(n, target, run=RUN_A, reason="same work", **fields):
+    named = f"checker {run}: merged into F{target}: {reason}"
+    return entry_md(n, status=f"dropped: nowhere: {named}", extra=f"  - verdict: merge into F{target}: {reason}\n",
+                    **fields)
+
+
+def add_slice_parent(lore, name, stamp=None, status="done"):
+    _setup(lore, ["record", "create", "--kind", "task", "--title", name, "--status", status, "--vault", VAULT,
+                  "--label", "craft/slice-parent=", "--related", "spec=s"], "# Parent\n")
+    if stamp:
+        shown = json.loads(_setup(lore, ["record", "show", f"task/{name}", "--vault", VAULT, "--json"]).stdout)
+        shown["sidecar"]["updated-at"] = stamp
+        lore.inject(lambda a, s: _is(a, "record", "show", f"task/{name}"), returncode=0, stdout=json.dumps(shown))
+
+
+def restorable_lore(tmp_path, *entries, parents=("p",)):
+    lore = spec_lore(tmp_path, spec_body(*entries))
+    for name in parents:
+        add_slice_parent(lore, name)
+    del lore.calls[:]
+    return lore
+
+
+def run_restorable(lore, capsys, *args, spec="spec/s"):
+    code = fw.main(["restorable", "--spec", spec, "--vault", VAULT, *args], runner=lore)
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_restorable_with_a_run_lists_exactly_that_runs_drops_and_merges(capsys, tmp_path):
+    lore = restorable_lore(
+        tmp_path,
+        drop_md(1, title="Dropped by A"),
+        merge_md(2, 3, title="Merged by A"),
+        entry_md(3, title="Merge target"),
+        drop_md(4, run=RUN_B, title="Dropped by B"),
+        entry_md(5, title="Operator drop", status="dropped: nowhere: not needed"),
+    )
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 2"
+    assert entry_ids(out) == ["F1", "F2"]
+    assert f"  run: {RUN_A}" in block(out, "F1") and "  outcome: dropped" in block(out, "F1")
+    assert "  outcome: merged into F3 (open)" in block(out, "F2")
+    assert not [ln for ln in out.splitlines() if ln.startswith("not restorable")]
+
+
+def test_restorable_shows_the_checkers_reason_and_title_inside_the_data_fence(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1, title="Tidy it", reason="the guard exists"))
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    lines, o, c = fence_span(out, "F1")
+    assert lines[o + 1:c] == ["  title: Tidy it", "  reason: the guard exists"]
+    assert [ln for ln in lines[:o] + lines[c + 1:] if "Tidy it" in ln or "the guard exists" in ln] == []
+
+
+def test_restorable_with_entries_lists_checker_drops_and_gives_each_other_entry_its_code(capsys, tmp_path):
+    lore = restorable_lore(
+        tmp_path,
+        drop_md(1),
+        merge_md(2, 3),
+        entry_md(3),
+        entry_md(4, status="dropped: nowhere: not needed"),
+    )
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1,F2,F3,F4,F9")
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 2"
+    assert entry_ids(out) == ["F1", "F2"]
+    assert [ln for ln in out.splitlines() if ln.startswith("not restorable:")] == [
+        "not restorable: F3 not-a-checker-drop",
+        "not restorable: F4 not-a-checker-drop",
+        "not restorable: F9 unknown-entry",
+    ]
+
+
+@pytest.mark.parametrize("copy_status", ["open", "folded into task/x", "done by task/x"])
+@pytest.mark.parametrize("row_name", ["checker drop", "checker merge"])
+def test_an_entry_whose_restored_copy_exists_at_any_status_is_already_restored(capsys, tmp_path, row_name, copy_status):
+    section = restored_followups(tmp_path / "built", capsys, row_name)
+    head, copy = section.split("- **F3.**")
+    copy = copy.replace("  - status: open", f"  - status: {copy_status}", 1)
+    lore = spec_lore(tmp_path / "read", SPEC_BODY_HEAD + head + "- **F3.**" + copy)
+    add_slice_parent(lore, "p")
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1")
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 0"
+    assert [ln for ln in out.splitlines() if ln.startswith("not restorable:")] == [
+        "not restorable: F1 already-restored F3"]
+
+
+def test_a_run_lists_its_already_restored_entry_as_not_restorable_and_does_not_count_it(capsys, tmp_path):
+    section = restored_followups(tmp_path / "built", capsys, "checker drop")
+    lore = spec_lore(tmp_path / "read", SPEC_BODY_HEAD + section)
+    add_slice_parent(lore, "p")
+    code, out, err = run_restorable(lore, capsys, "--run", RUN)
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 0"
+    assert "not restorable: F1 already-restored F3" in out.splitlines()
+
+
+def test_the_header_names_the_most_recently_updated_slice_parent_of_any_status(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(drop_md(1)))
+    add_slice_parent(lore, "old", "2026-01-01T00:00:00Z")
+    add_slice_parent(lore, "live", "2026-03-01T00:00:00Z", status="in-progress")
+    add_slice_parent(lore, "dropped", "2026-02-01T00:00:00Z", status="dropped")
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/live | 1"
+
+
+def test_a_spec_with_no_slice_parent_is_refused_and_prints_nothing(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1), parents=())
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert (code, out, reason_of(err)) == (1, "", "no-slice-parent")
+
+
+def test_a_run_that_matches_no_entry_prints_count_zero_and_says_build_drops_were_never_written(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1, run=RUN_B), entry_md(2))
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    assert out.splitlines() == [
+        "restorable: spec/s | parent: task/p | 0",
+        f"no entry of {RUN_A} is in spec/s: a build's checker drops of a run were never written to the spec and "
+        "cannot be restored here",
+    ]
+
+
+@pytest.mark.parametrize(
+    "args,spec,code",
+    [
+        (("--run", RUN_A), "spec/a b", "unsafe-id"),
+        (("--run", RUN_A), "spec/..", "unsafe-id"),
+        (("--run", RUN_A), "task/x", "unsafe-id"),
+        (("--run", "chk-0A1B2C3D"), "spec/s", "malformed-input"),
+        (("--run", "chk-0a1b2c3"), "spec/s", "malformed-input"),
+        (("--run", "chk-0a1b2c3d0"), "spec/s", "malformed-input"),
+        (("--entries", "F0"), "spec/s", "malformed-input"),
+        (("--entries", "F1,f2"), "spec/s", "malformed-input"),
+        (("--entries", "F1x"), "spec/s", "malformed-input"),
+        (("--entries", "F1,,F2"), "spec/s", "malformed-input"),
+        (("--entries", "F1", "--run", RUN_A), "spec/s", "malformed-input"),
+        ((), "spec/s", "malformed-input"),
+    ],
+    ids=["spec-with-space", "spec-dot-dot", "not-a-spec", "run-uppercase", "run-short", "run-long",
+         "entry-zero", "entry-lowercase", "entry-trailing-text", "entry-empty-item", "both-selectors",
+         "neither-selector"],
+)
+def test_restorable_refuses_an_unsafe_spec_or_a_malformed_selector_and_prints_nothing(
+    capsys, tmp_path, args, spec, code
+):
+    lore = restorable_lore(tmp_path, drop_md(1))
+    got, out, err = run_restorable(lore, capsys, *args, spec=spec)
+    assert (got, out, reason_of(err)) == (1, "", code)
+    assert argvs(lore) == []
+
+
+def test_an_unreadable_spec_exits_2_with_nothing_printed(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1))
+    lore.inject(lambda a, s: _is(a, "record", "show", "spec/s"), stderr="boom")
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert (code, out, reason_of(err)) == (2, "", "spec-unreadable")
+
+
+def test_a_failed_slice_parent_lookup_exits_2_as_lookup_failed(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1))
+    lore.inject(["search"], stderr="boom")
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert (code, out, reason_of(err)) == (2, "", "lookup-failed")
+
+
+def test_a_vault_listing_that_cannot_be_read_exits_2_as_lookup_failed(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1))
+    lore.inject(["vault", "ls"], stderr="boom")
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert (code, out, reason_of(err)) == (2, "", "lookup-failed")
+
+
+def test_a_slice_parent_whose_name_is_unsafe_is_refused_unsafe_id(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1))
+    query = "kind:task related-spec:s has:label.craft.slice-parent"
+    reply = json.loads(_setup(lore, ["search", "--json", query]).stdout)
+    reply["hits"][0]["id"] += " x"
+    lore.inject(lambda a, s: a[:1] == ["search"], returncode=0, stdout=json.dumps(reply))
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert (code, out, reason_of(err)) == (1, "", "unsafe-id")
+
+
+def test_a_credential_in_the_title_prints_redacted(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, drop_md(1, title=f"Rotate {SECRET} now"))
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    assert SECRET not in out
+    lines, o, c = fence_span(out, "F1")
+    assert lines[o + 1].startswith("  title: Rotate ") and lines[o + 1].endswith(" now")
+
+
+def test_an_operator_dropped_security_entry_is_not_a_checker_drop(capsys, tmp_path):
+    lore = restorable_lore(
+        tmp_path,
+        entry_md(1, title="Security finding at src/a.py", status=f"dropped: nowhere: {SECURITY_LOCATION_ONLY}",
+                 what=SECURITY_LOCATION_ONLY, found=SECURITY_LOCATION_ONLY),
+    )
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1")
+    assert code == 0, err
+    assert "not restorable: F1 not-a-checker-drop" in out.splitlines()
+    assert entry_ids(out) == []
+
+
+def test_a_security_marked_checker_drop_shows_its_location_only(capsys, tmp_path):
+    lore = restorable_lore(
+        tmp_path,
+        drop_md(1, title="PLANTED-TITLE exploit detail", what="PLANTED-WHAT", reason="PLANTED-REASON",
+                found=SECURITY_LOCATION_ONLY, where=("src/a.py",)),
+    )
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    assert entry_ids(out) == ["F1"]
+    assert "  where: src/a.py" in block(out, "F1") and "  security: yes" in block(out, "F1")
+    assert not any(bad in out for bad in ("PLANTED-TITLE", "PLANTED-WHAT", "PLANTED-REASON"))
+
+
 def test_the_listed_verdict_reason_is_defanged_and_capped(capsys, tmp_path):
     reason = HOSTILE_REASON + " " + "word " * 70
     body = spec_body(entry_md(1, extra=f"  - verdict: drop: nowhere: {reason}\n"))
