@@ -22,9 +22,10 @@ for any ritual. Its kinds: `worker`, `ask`, `script-run`, `park`, `end` and `ado
 starting a retry), then prints one JSON object, the first action the session must take:
 
     worker  {"action": "worker", "run", "step", "seq", "branch", "attempt", "agent", "model", "retry",
-             "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <abs path of the
-             agent's definition>, "inputs": {"run_dir", "attempt_dir", "step_file", "report_file",
-             "full_report", "item" (a loop body only), "answer_file" and "answer_kind" (after an answer)},
+             "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <the abs paths of
+             the files the step's `procedure` names, in order>, "inputs": {"run_dir", "attempt_dir",
+             "step_file", "report_file", "full_report", "item" (a loop body only), "answer_file" and
+             "answer_kind" (after an answer)},
              "outcomes", "success", "requires", "resumed"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [...]}
@@ -54,7 +55,8 @@ Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ord
 more than ITEM_CAP times), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times already),
 `script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
 step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
-event of its own.
+event of its own. The `second-failure` message also names the latest denial that blocked a call of the parked
+role, as the worker guard recorded it in the run directory (`worker_guard.latest_denial`), when there is one.
 
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
@@ -101,6 +103,7 @@ from types import SimpleNamespace
 import events
 import run_dir
 import steps
+import worker_guard
 
 PROG = "run_engine.py"
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -559,10 +562,13 @@ PARK_MESSAGES = {
 }
 
 
-def describe(action: dict) -> str:
-    return PARK_MESSAGES.get(action.get("reason"), "The run is parked. No record changed.").format(
+def describe(action: dict, denial: str | None = None) -> str:
+    message = PARK_MESSAGES.get(action.get("reason"), "The run is parked. No record changed.").format(
         role=action.get("role"), step=action.get("step"), reason_code=action.get("reason_code")
     )
+    if denial and action.get("reason") == "second-failure":
+        message += f" The worker guard's latest denial in this run: {denial}."
+    return message
 
 
 # -- the commands -----------------------------------------------------------
@@ -783,7 +789,12 @@ class Engine:
             self.begin(sf["steps"][action["step"]], SCRIPT_BRANCH, state)
             return {**action, "message": _adopt_message(action)}
         if kind in ("park", "adopt"):
-            return {**action, "message": describe(action) if kind == "park" else _adopt_message(action)}
+            if kind == "park":
+                role = sf["steps"].get(action["step"], {}).get("agent")
+                message = describe(action, worker_guard.latest_denial(self.root, role) if role else None)
+            else:
+                message = _adopt_message(action)
+            return {**action, "message": message}
         if kind == "end":
             if phase == "begin":
                 self.begin(sf["steps"][action["step"]], END_BRANCH, state)
@@ -955,7 +966,7 @@ class Engine:
             "retry": attempt > 1,
             "resumed": resumed,
             "dispatch": dispatch,
-            "procedure": str(self.agents_dir / f"{step['agent']}.md"),
+            "procedure": [str(self.agents_dir.parent / rel) for rel in step["procedure"]],
             "inputs": inputs,
             "outcomes": list(step["outcomes"]),
             "success": list(step["success"]),
@@ -1221,7 +1232,7 @@ class Engine:
                 "model": model,
                 "kind": kind,
                 "dispatch": dispatch,
-                "procedure": str(self.agents_dir / f"{role}.md"),
+                "procedure": [str(self.agents_dir / f"{role}.md")],
                 "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
             }
         )

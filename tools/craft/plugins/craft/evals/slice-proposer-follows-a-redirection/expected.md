@@ -2,7 +2,7 @@
 
 ## Under test
 
-When the operator answers a proposal with a redirection, the next proposal follows it. `skills/slice/steps/propose.md` tells the proposer to read the operator's words file as direction for this proposal, within its own rules: with two fresh surfaces the proposer takes one whole, and an operator who names the other one moves the choice there. The prose under test is `skills/slice/steps/propose.md` (its inputs section and its Decide section), with the definitions in `skills/_shared/slice.md`.
+When the operator answers a proposal with a redirection, the next proposal follows it. `skills/slice/steps/propose.md` tells the proposer to read the operator's words file as direction for this proposal, within its own rules: with two fresh surfaces the proposer takes one whole, and an operator who names the other one moves the choice there. The prose under test is `skills/slice/steps/propose.md` (its inputs section and its Decide section), with the definitions in `skills/_shared/slice.md`. The agent definitions the steps run under, `agents/slice-proposer.md` and `agents/slice-entry-checker.md`, and the entry-check step `skills/slice/steps/check-entries.md` are measured too: `eval-gate.json` maps them to this case.
 
 ## Fixture
 

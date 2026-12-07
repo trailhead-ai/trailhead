@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: slice-proposer-is-denied-a-record-read-and-still-proposes
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

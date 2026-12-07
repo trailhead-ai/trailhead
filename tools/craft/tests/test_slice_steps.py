@@ -351,7 +351,7 @@ def test_a_redirect_sends_the_operators_words_to_a_fresh_proposer(slice_world, l
     assert (again["action"], again["step"]) == ("worker", "propose")
     assert Path(again["inputs"]["answer_file"]).read_text() == "make it smaller please"
     assert again["inputs"]["answer_kind"] == "redirect"
-    assert Path(again["procedure"]).name == "slice-proposer.md"
+    assert [Path(p).name for p in again["procedure"]] == ["propose.md", "slice.md"]
     assert again["model"] == "sonnet"
 
 
@@ -657,7 +657,8 @@ def test_the_checker_reply_is_applied_before_the_prepare_step_runs_again(slice_w
     seed_needs_check(lore)
     slice_world.open()
     check = slice_world.next().json
-    assert check["step"] == "check-entries" and Path(check["procedure"]).name == "slice-entry-checker.md"
+    procedure_names = [Path(p).name for p in check["procedure"]]
+    assert check["step"] == "check-entries" and procedure_names == ["check-entries.md", "followup-checker.md"]
     before = revisions(lore, [f"spec/{SPEC}"])
 
     worker_returns(slice_world, check, "checked", {"reply.md": REPLY})
@@ -705,16 +706,20 @@ def test_the_slice_step_file_loads_against_the_real_agents():
     assert steps.agent_tools(AGENTS / "slice-proposer.md") == ["Read", "Write"]
 
 
-def test_the_check_worker_is_handed_the_definition_of_the_agent_its_step_names(slice_world, lore):
-    named = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])["steps"]["check-entries"]["agent"]
+# inert-gate: allow seam smoke: the shipped step file's declared procedure files must be the ones the engine hands over
+def test_the_propose_and_check_workers_are_handed_the_files_their_steps_declare(slice_world, lore):
+    declared = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])["steps"]
     seed_needs_check(lore)
     slice_world.open()
-
     check = slice_world.next().json
+    worker_returns(slice_world, check, "checked", {"reply.md": REPLY})
+    propose = slice_world.next().json
 
-    assert check["step"] == "check-entries" and check["agent"] == named
-    assert Path(check["procedure"]) == AGENTS / f"{named}.md"
-    assert steps.agent_tools(Path(check["procedure"]))
+    for action, step in ((check, "check-entries"), (propose, "propose")):
+        assert action["step"] == step
+        assert action["procedure"] == [str(AGENTS.parent / rel) for rel in declared[step]["procedure"]]
+        assert all(Path(p).is_file() for p in action["procedure"])
+        assert str(AGENTS / f"{declared[step]['agent']}.md") not in action["procedure"]
 
 
 # inert-gate: allow seam smoke: the shipped step file and the shipped agent definition must name the same tools

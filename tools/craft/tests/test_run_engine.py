@@ -28,6 +28,7 @@ import events  # noqa: E402
 import run_dir  # noqa: E402
 import run_engine  # noqa: E402
 import steps  # noqa: E402
+import worker_guard  # noqa: E402
 
 RUNID = "20261205T100000Z-a1b2c3"
 SPEC = "a-spec"
@@ -53,6 +54,7 @@ PROPOSE_CONFIRM_BUILD = {
             "name": "propose",
             "kind": "worker",
             "agent": "planner",
+            "procedure": ["agents/planner.md"],
             "outcomes": {"DONE": "confirm", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -61,6 +63,7 @@ PROPOSE_CONFIRM_BUILD = {
             "name": "build",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -74,6 +77,7 @@ DRAFT_CHECK_SHIP = {
             "name": "draft",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"READY": "review", "STUCK": "done"},
             "success": ["READY"],
         },
@@ -82,6 +86,7 @@ DRAFT_CHECK_SHIP = {
             "name": "ship",
             "kind": "worker",
             "agent": "planner",
+            "procedure": ["agents/planner.md"],
             "outcomes": {"READY": "done", "STUCK": "done"},
             "success": ["READY"],
         },
@@ -95,6 +100,7 @@ LOOP = {
             "name": "body",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "each", "BLOCKED": "wrap"},
             "success": ["DONE"],
         },
@@ -131,6 +137,7 @@ ONE_WORKER = {
             "name": "build",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -151,6 +158,7 @@ RENDERED_REVIEW = {
             "name": "propose",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "review"},
             "success": ["DONE"],
         },
@@ -626,7 +634,7 @@ def test_next_on_a_fresh_run_enters_the_first_step_and_prints_a_worker_action_wi
     assert (action["step"], action["seq"], action["branch"], action["attempt"]) == ("propose", 1, "worker", 1)
     assert action["agent"] == "planner" and action["model"] == "sonnet" and action["retry"] is False
     assert action["dispatch"]["arguments"] == {"subagent_type": "craft:planner", "model": "sonnet"}
-    assert Path(action["procedure"]) == AGENTS / "planner.md"
+    assert action["procedure"] == [str(AGENTS / "planner.md")]
     attempt_dir = Path(action["inputs"]["attempt_dir"])
     assert attempt_dir.is_absolute() and attempt_dir.is_dir()
     assert Path(action["inputs"]["step_file"]).name == "step.json"
@@ -635,6 +643,18 @@ def test_next_on_a_fresh_run_enters_the_first_step_and_prints_a_worker_action_wi
     started = world.log("worker-started")[0]
     assert started["data"] == {**started["data"], "role": "planner", "model": "sonnet", "wkind": "ordinary"}
     assert started["attempt"] == 1
+
+
+def test_the_worker_action_carries_exactly_the_files_its_step_names_as_absolute_paths(world):
+    named = ["agents/planner.md", "agents/executor.md", "skills/slice/steps/propose.md"]
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["procedure"] = named
+    world.use(doc).open()
+
+    action = world.next().json
+
+    assert action["procedure"] == [str(AGENTS.parent / rel) for rel in named]
+    assert all(Path(p).is_absolute() and Path(p).is_file() for p in action["procedure"])
 
 
 def test_next_asks_again_for_the_same_worker_without_writing_when_it_has_not_returned(world):
@@ -647,6 +667,7 @@ def test_next_asks_again_for_the_same_worker_without_writing_when_it_has_not_ret
     assert again["action"] == "worker" and again["attempt"] == first["attempt"]
     assert world.log() == before
     assert again["resumed"] is True and again["dispatch"] == first["dispatch"]
+    assert again["procedure"] == first["procedure"] == [str(AGENTS / "planner.md")]
     assert len(world.log("worker-started")) == 1
 
 
@@ -692,6 +713,7 @@ def test_a_first_failed_report_starts_the_same_branch_again(world):
     assert [e["attempt"] for e in started] == [1, 2]
     again = world.next().json
     assert (again["action"], again["step"], again["attempt"], again["retry"]) == ("worker", "propose", 2, True)
+    assert again["procedure"] == [str(AGENTS / "planner.md")]
 
 
 def test_a_failed_sonnet_attempt_makes_the_retry_request_the_stronger_model(world):
@@ -739,6 +761,64 @@ def test_a_second_failure_with_no_task_says_no_record_changed(world):
     assert r.json["blocked"] == {"task": None, "recorded": False}
     assert "no record changed" in r.json["message"].lower()
     assert world.lore.calls == []
+
+
+def _park_after_two_failures(world) -> Path:
+    world.open()
+    world.next()
+    world.returned()
+    world.next()
+    world.returned(worker_id="w2")
+    return world.run_root()
+
+
+def test_the_second_failure_park_message_names_the_latest_worker_guard_denial(world):
+    root = _park_after_two_failures(world)
+    denials = root / worker_guard.DENIALS_FILE
+    denials.write_text("2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n")
+
+    first = world.next().json["message"]
+    with denials.open("a") as f:
+        f.write("2026-12-06T10:01:00Z role=planner tool=Write rule=write-outside-attempt\n")
+    second = world.next().json["message"]
+
+    assert "role=planner tool=Read rule=vault-read" in first
+    assert "role=planner tool=Write rule=write-outside-attempt" in second
+    assert "vault-read" not in second
+
+
+def test_the_second_failure_park_message_names_no_denial_of_an_earlier_role_or_one_that_only_logged(world):
+    root = _park_after_two_failures(world)
+    (root / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=checker tool=Read rule=vault-read\n"
+        "2026-12-06T10:01:00Z role=planner tool=Write rule=write-outside-attempt log-only\n"
+    )
+
+    message = world.next().json["message"]
+
+    assert "guard" not in message
+
+
+def test_the_second_failure_park_message_names_the_parked_roles_blocking_denial_past_later_lines_of_others(world):
+    root = _park_after_two_failures(world)
+    (root / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+        "2026-12-06T10:01:00Z role=checker tool=Write rule=no-current-worker\n"
+        "2026-12-06T10:02:00Z role=planner tool=Grep rule=plugin-read log-only\n"
+    )
+
+    message = world.next().json["message"]
+
+    assert "role=planner tool=Read rule=vault-read" in message
+    assert "checker" not in message and "plugin-read" not in message
+
+
+def test_the_second_failure_park_message_names_no_denial_when_the_guard_denied_nothing(world):
+    _park_after_two_failures(world)
+
+    message = world.next().json["message"]
+
+    assert "guard" not in message
 
 
 # -- loops and caps ---------------------------------------------------------
@@ -1140,6 +1220,7 @@ def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path
     action = r.json
     assert action["action"] == "worker" and action["dispatch"]["kind"] == "forked"
     assert Path(action["inputs"]["brief"]).read_text() == "look into this\n"
+    assert action["procedure"] == [str(AGENTS / "executor.md")]
     assert world.stub.dispatch_calls == [("executor", "forked", None)]
     assert world.log("worker-started")[0]["data"]["wkind"] == "forked"
 

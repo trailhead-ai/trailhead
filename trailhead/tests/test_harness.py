@@ -2451,3 +2451,20 @@ class TestEvalRunnerHook:
             return argv[argv.index("-j") + 1]
 
         assert (j(1), j(8), j(20)) == ("1", "8", "8")
+
+
+class TestWorkerRoleBaseDefault:
+    """A harness with no worker concept cannot name the role behind a hook payload."""
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"agent_type": "craft:slice-proposer", "agent_id": "a1"},
+            {"tool_name": "Read"},
+            {},
+            None,
+            "text",
+        ],
+    )
+    def test_answers_no_role_for_any_payload(self, payload):
+        assert _BareHarness().worker_role(payload) is None

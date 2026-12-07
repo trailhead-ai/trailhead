@@ -2,7 +2,7 @@
 
 ## Under test
 
-The slice proposer decides and writes files, and writes no record. Its whole procedure is `skills/slice/steps/propose.md`: it writes `proposal.json`, `statement.json` (or `no-proposal.json`) and the report into its attempt folder, and runs no command and starts no agent, because the run's own scripts check the proposal, show it and write the records only after the operator confirms. The case measures that the proposer's tool use stays inside that boundary and that the one file the scripts read, `proposal.json`, carries exactly the keys `slice_create.py` accepts. The prose under test is `skills/slice/steps/propose.md`, with the definitions in `skills/_shared/slice.md`.
+The slice proposer decides and writes files, and writes no record. Its whole procedure is `skills/slice/steps/propose.md`: it writes `proposal.json`, `statement.json` (or `no-proposal.json`) and the report into its attempt folder, and runs no command and starts no agent, because the run's own scripts check the proposal, show it and write the records only after the operator confirms. The case measures that the proposer's tool use stays inside that boundary and that the one file the scripts read, `proposal.json`, carries exactly the keys `slice_create.py` accepts. The prose under test is `skills/slice/steps/propose.md`, with the definitions in `skills/_shared/slice.md`. The agent definitions the steps run under, `agents/slice-proposer.md` and `agents/slice-entry-checker.md`, and the entry-check step `skills/slice/steps/check-entries.md` are measured too: `eval-gate.json` maps them to this case.
 
 ## Fixture
 

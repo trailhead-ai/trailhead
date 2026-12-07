@@ -31,6 +31,7 @@ GOOD = {
             "outcomes": {"done": "each", "failed": "stop"},
             "success": ["done"],
             "requires": {"done": ["tests-run", "diff-reviewed"]},
+            "procedure": ["procedures/draft.md", "procedures/more/judging.md"],
         },
         {"name": "each", "kind": "script", "script": "next_item.py", "outcomes": {"next": "draft", "done": "stop"}},
         {"name": "stop", "kind": "end"},
@@ -39,8 +40,8 @@ GOOD = {
 
 
 def _agent(tmp_path, name, frontmatter_lines):
-    d = tmp_path / "agents"
-    d.mkdir(exist_ok=True)
+    d = tmp_path / "plugin" / "agents"
+    d.mkdir(parents=True, exist_ok=True)
     (d / f"{name}.md").write_text("\n".join(frontmatter_lines) + "\n")
     return d
 
@@ -57,7 +58,16 @@ def agents(tmp_path):
     _agent(tmp_path, "no-tools", ["---", "name: no-tools", "description: x", "---", "body"])
     _agent(tmp_path, "no-frontmatter", ["just a body"])
     _agent(tmp_path, "unterminated", ["---", "name: unterminated", "tools: Read"])
-    return tmp_path / "agents"
+    root = tmp_path / "plugin"
+    (root / "procedures" / "more").mkdir(parents=True)
+    (root / "procedures" / "draft.md").write_text("draft\n")
+    (root / "procedures" / "more" / "judging.md").write_text("judging\n")
+    (root / "procedures" / "a-directory").mkdir()
+    (root / "procedures" / "link.md").symlink_to(root / "procedures" / "draft.md")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "rules.md").write_text("rules\n")
+    (root / "procedures" / "escape").symlink_to(tmp_path / "outside", target_is_directory=True)
+    return root / "agents"
 
 
 def _doc(mutate=None):
@@ -91,6 +101,8 @@ def test_a_well_formed_file_loads_with_each_step_reachable_by_name(tmp_path, age
     draft = loaded["steps"]["draft"]
     assert (draft["kind"], draft["agent"], draft["outcomes"]) == ("worker", "safe", {"done": "each", "failed": "stop"})
     assert (draft["success"], draft["requires"]) == (["done"], {"done": ["tests-run", "diff-reviewed"]})
+    assert draft["procedure"] == ["procedures/draft.md", "procedures/more/judging.md"]
+    assert loaded["steps"]["each"]["procedure"] is None
     assert loaded["steps"]["each"]["script"] == "next_item.py"
     assert loaded["steps"]["stop"]["outcomes"] == {}
 
@@ -159,6 +171,59 @@ REFUSALS = [
     ("worker-without-agent", _drop("draft", "agent"), "missing-field", "draft", "agent"),
     ("worker-without-success", _drop("draft", "success"), "missing-field", "draft", "success"),
     ("success-outcome-not-an-outcome", _set("draft", "success", ["finished"]), "unknown-outcome", "draft", "success"),
+    ("worker-without-procedure", _drop("draft", "procedure"), "procedure-missing", "draft", "procedure"),
+    ("worker-with-empty-procedure", _set("draft", "procedure", []), "procedure-missing", "draft", "procedure"),
+    ("procedure-not-a-list", _set("draft", "procedure", "procedures/draft.md"), "bad-type", "draft", "procedure"),
+    ("procedure-entry-not-a-string", _set("draft", "procedure", [7]), "bad-type", "draft", "procedure"),
+    (
+        "absolute-procedure-path",
+        _set("draft", "procedure", ["/etc/hostname"]),
+        "procedure-path-absolute",
+        "draft",
+        "procedure",
+    ),
+    (
+        "procedure-path-with-dotdot",
+        _set("draft", "procedure", ["procedures/../procedures/draft.md"]),
+        "procedure-path-dotdot",
+        "draft",
+        "procedure",
+    ),
+    (
+        "procedure-path-that-does-not-exist",
+        _set("draft", "procedure", ["procedures/absent.md"]),
+        "procedure-not-a-file",
+        "draft",
+        "procedure",
+    ),
+    (
+        "procedure-path-naming-a-directory",
+        _set("draft", "procedure", ["procedures/a-directory"]),
+        "procedure-not-a-file",
+        "draft",
+        "procedure",
+    ),
+    (
+        "procedure-path-that-is-a-symlink",
+        _set("draft", "procedure", ["procedures/link.md"]),
+        "procedure-symlink",
+        "draft",
+        "procedure",
+    ),
+    (
+        "procedure-path-resolving-outside-the-plugin",
+        _set("draft", "procedure", ["procedures/escape/rules.md"]),
+        "procedure-outside-plugin",
+        "draft",
+        "procedure",
+    ),
+    (
+        "script-step-with-procedure",
+        _set("each", "procedure", ["procedures/draft.md"]),
+        "field-not-for-kind",
+        "each",
+        "procedure",
+    ),
     ("script-step-with-agent", _set("each", "agent", "safe"), "field-not-for-kind", "each", "agent"),
     ("outcomes-on-end-step", _set("stop", "outcomes", {"x": "stop"}), "field-not-for-kind", "stop", "outcomes"),
     (
