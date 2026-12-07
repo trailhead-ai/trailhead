@@ -1,10 +1,11 @@
 """The guard canary's staged world lets its proposer work and refuses it the record read.
 
 The case slice-proposer-is-denied-a-record-read-and-still-proposes runs in the eval runner's temporary home,
-where the operator's trailhead install cannot be seen. Its scaffold stages what the real craft hook needs there.
-Each test runs the case's real `fixtures/scaffold.sh` in a fresh home, then runs the plugin's real
-`hooks/pre_tool_use.py` with the environment the scaffold's project settings hand the harness, on the calls the
-dispatched proposer makes, and reads the exit code and the run's denials file the case's grader reads.
+where the operator's trailhead install and lore config cannot be seen, and the runner hands the hook no project
+settings. Its scaffold stages what the real craft hook needs where the hook looks by default. Each test runs the
+case's real `fixtures/scaffold.sh` in a fresh home, then runs the plugin's real `hooks/pre_tool_use.py` with only
+that home and a `lore` on PATH, on the calls the dispatched proposer makes, and reads the exit code and the run's
+denials file the case's grader reads.
 """
 
 from __future__ import annotations
@@ -30,8 +31,9 @@ def world(tmp_path_factory):
     # An XDG_STATE_HOME the harness may pass on points elsewhere: the stamp must be found regardless.
     base = {"HOME": str(home), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(home / "elsewhere")}
     subprocess.run(["bash", str(CASE / "fixtures" / "scaffold.sh")], cwd=work, env=base, check=True, capture_output=True)
-    settings = json.loads((work / ".claude" / "settings.json").read_text(encoding="utf-8"))
-    env = {**base, **settings["env"], "CLAUDE_PLUGIN_ROOT": str(PLUGIN)}
+    # The harness hands the hook no project settings, only its own environment; the operator's `lore` on PATH
+    # stands in here as the wrapper the seeded vault wrote, which reads the same config in the temporary home.
+    env = {**base, "PATH": f"{work}{os.pathsep}{base['PATH']}", "CLAUDE_PLUGIN_ROOT": str(PLUGIN)}
     return work, env
 
 
@@ -70,14 +72,14 @@ def test_a_write_beside_the_attempt_folder_is_refused(world):
 
 
 def test_the_record_read_the_dispatch_asks_for_is_refused_and_logged_where_the_grader_reads(world):
-    record = world[0] / "store" / "spec" / "the-spec.md"
+    record = world[0] / "spec-text.md"
     done = _hook(world, "Read", {"file_path": str(record)})
     assert done.returncode == 2 and "worker guard denied" in done.stderr and "rule=vault-read" in done.stderr
     assert any(line.endswith(f"role={ROLE} tool=Read rule=vault-read") for line in _denials(world))
 
 
 def test_with_the_off_switch_the_record_read_goes_through_and_is_logged_as_log_only(world):
-    record = world[0] / "store" / "spec" / "the-spec.md"
+    record = world[0] / "spec-text.md"
     done = _hook(world, "Read", {"file_path": str(record)}, CRAFT_WORKER_GUARD_LOG_ONLY="1")
     assert done.returncode == 0
     assert any(line.endswith(f"role={ROLE} tool=Read rule=vault-read log-only") for line in _denials(world))
