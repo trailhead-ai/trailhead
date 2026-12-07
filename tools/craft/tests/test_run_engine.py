@@ -53,6 +53,7 @@ PROPOSE_CONFIRM_BUILD = {
             "name": "propose",
             "kind": "worker",
             "agent": "planner",
+            "procedure": ["agents/planner.md"],
             "outcomes": {"DONE": "confirm", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -61,6 +62,7 @@ PROPOSE_CONFIRM_BUILD = {
             "name": "build",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -74,6 +76,7 @@ DRAFT_CHECK_SHIP = {
             "name": "draft",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"READY": "review", "STUCK": "done"},
             "success": ["READY"],
         },
@@ -82,6 +85,7 @@ DRAFT_CHECK_SHIP = {
             "name": "ship",
             "kind": "worker",
             "agent": "planner",
+            "procedure": ["agents/planner.md"],
             "outcomes": {"READY": "done", "STUCK": "done"},
             "success": ["READY"],
         },
@@ -95,6 +99,7 @@ LOOP = {
             "name": "body",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "each", "BLOCKED": "wrap"},
             "success": ["DONE"],
         },
@@ -131,6 +136,7 @@ ONE_WORKER = {
             "name": "build",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -151,6 +157,7 @@ RENDERED_REVIEW = {
             "name": "propose",
             "kind": "worker",
             "agent": "executor",
+            "procedure": ["agents/executor.md"],
             "outcomes": {"DONE": "review"},
             "success": ["DONE"],
         },
@@ -626,7 +633,7 @@ def test_next_on_a_fresh_run_enters_the_first_step_and_prints_a_worker_action_wi
     assert (action["step"], action["seq"], action["branch"], action["attempt"]) == ("propose", 1, "worker", 1)
     assert action["agent"] == "planner" and action["model"] == "sonnet" and action["retry"] is False
     assert action["dispatch"]["arguments"] == {"subagent_type": "craft:planner", "model": "sonnet"}
-    assert Path(action["procedure"]) == AGENTS / "planner.md"
+    assert action["procedure"] == [str(AGENTS / "planner.md")]
     attempt_dir = Path(action["inputs"]["attempt_dir"])
     assert attempt_dir.is_absolute() and attempt_dir.is_dir()
     assert Path(action["inputs"]["step_file"]).name == "step.json"
@@ -635,6 +642,18 @@ def test_next_on_a_fresh_run_enters_the_first_step_and_prints_a_worker_action_wi
     started = world.log("worker-started")[0]
     assert started["data"] == {**started["data"], "role": "planner", "model": "sonnet", "wkind": "ordinary"}
     assert started["attempt"] == 1
+
+
+def test_the_worker_action_carries_exactly_the_files_its_step_names_as_absolute_paths(world):
+    named = ["agents/planner.md", "agents/executor.md", "skills/slice/steps/propose.md"]
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["procedure"] = named
+    world.use(doc).open()
+
+    action = world.next().json
+
+    assert action["procedure"] == [str(AGENTS.parent / rel) for rel in named]
+    assert all(Path(p).is_absolute() and Path(p).is_file() for p in action["procedure"])
 
 
 def test_next_asks_again_for_the_same_worker_without_writing_when_it_has_not_returned(world):
@@ -647,6 +666,7 @@ def test_next_asks_again_for_the_same_worker_without_writing_when_it_has_not_ret
     assert again["action"] == "worker" and again["attempt"] == first["attempt"]
     assert world.log() == before
     assert again["resumed"] is True and again["dispatch"] == first["dispatch"]
+    assert again["procedure"] == first["procedure"] == [str(AGENTS / "planner.md")]
     assert len(world.log("worker-started")) == 1
 
 
@@ -692,6 +712,7 @@ def test_a_first_failed_report_starts_the_same_branch_again(world):
     assert [e["attempt"] for e in started] == [1, 2]
     again = world.next().json
     assert (again["action"], again["step"], again["attempt"], again["retry"]) == ("worker", "propose", 2, True)
+    assert again["procedure"] == [str(AGENTS / "planner.md")]
 
 
 def test_a_failed_sonnet_attempt_makes_the_retry_request_the_stronger_model(world):
@@ -1140,6 +1161,7 @@ def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path
     action = r.json
     assert action["action"] == "worker" and action["dispatch"]["kind"] == "forked"
     assert Path(action["inputs"]["brief"]).read_text() == "look into this\n"
+    assert action["procedure"] == str(AGENTS / "executor.md")
     assert world.stub.dispatch_calls == [("executor", "forked", None)]
     assert world.log("worker-started")[0]["data"]["wkind"] == "forked"
 

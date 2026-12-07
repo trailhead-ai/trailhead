@@ -351,7 +351,7 @@ def test_a_redirect_sends_the_operators_words_to_a_fresh_proposer(slice_world, l
     assert (again["action"], again["step"]) == ("worker", "propose")
     assert Path(again["inputs"]["answer_file"]).read_text() == "make it smaller please"
     assert again["inputs"]["answer_kind"] == "redirect"
-    assert Path(again["procedure"]).name == "slice-proposer.md"
+    assert [Path(p).name for p in again["procedure"]] == ["propose.md"]
     assert again["model"] == "sonnet"
 
 
@@ -657,7 +657,7 @@ def test_the_checker_reply_is_applied_before_the_prepare_step_runs_again(slice_w
     seed_needs_check(lore)
     slice_world.open()
     check = slice_world.next().json
-    assert check["step"] == "check-entries" and Path(check["procedure"]).name == "slice-entry-checker.md"
+    assert check["step"] == "check-entries" and [Path(p).name for p in check["procedure"]] == ["slice-entry-checker.md"]
     before = revisions(lore, [f"spec/{SPEC}"])
 
     worker_returns(slice_world, check, "checked", {"reply.md": REPLY})
@@ -713,8 +713,8 @@ def test_the_check_worker_is_handed_the_definition_of_the_agent_its_step_names(s
     check = slice_world.next().json
 
     assert check["step"] == "check-entries" and check["agent"] == named
-    assert Path(check["procedure"]) == AGENTS / f"{named}.md"
-    assert steps.agent_tools(Path(check["procedure"]))
+    assert check["procedure"] == [str(AGENTS / f"{named}.md")]
+    assert steps.agent_tools(Path(check["procedure"][0]))
 
 
 # inert-gate: allow seam smoke: the shipped step file and the shipped agent definition must name the same tools

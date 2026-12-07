@@ -6,7 +6,9 @@
 The file is JSON: {"ritual": NAME (optional), "steps": [STEP, ...]}. The first step is where a run starts.
 A step is an object with a `name`, a `kind` and the fields its kind takes:
 
-    worker   agent (a craft agent name), outcomes, success (the outcomes that count as success), requires
+    worker   agent (a craft agent name), procedure (the plugin-relative paths of the files the worker is handed
+             to follow: each a relative path, no `..`, a regular file that is not a symlink and stays inside
+             the plugin root; at least one), outcomes, success (the outcomes that count as success), requires
              (success outcome -> the evidence claims it needs; optional), files (success outcome -> the file
              names its report must leave in the attempt folder, each a regular file and, for a .json name, one
              JSON object; optional), file_keys (a .json file name -> the keys it must hold as non-empty strings;
@@ -32,8 +34,8 @@ definition; the same fail-closed reading applies.
 
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
-     "steps": {name: {"name", "kind", "agent", "script", "render", "tools", "outcomes", "success", "requires",
-                      "files", "file_keys"}}}
+     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "outcomes", "success",
+                      "requires", "files", "file_keys"}}}
 in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
 file-level refusal.
@@ -49,14 +51,14 @@ import json
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 PROG = "steps.py"
 DEFAULT_AGENTS_DIR = Path(__file__).resolve().parent.parent / "agents"
 
 KINDS = ("worker", "script", "ask", "end")
 _KIND_FIELDS = {
-    "worker": {"agent", "outcomes", "success", "requires", "files", "file_keys", "tools"},
+    "worker": {"agent", "procedure", "outcomes", "success", "requires", "files", "file_keys", "tools"},
     "script": {"script", "outcomes"},
     "ask": {"outcomes", "render"},
     "end": set(),
@@ -170,6 +172,27 @@ def _need_str(value, step, field):
         raise StepFileError("bad-type", step, field, f"{field} must be a non-empty string")
 
 
+def _check_procedure(value, step, plugin_root):
+    if value is None or value == []:
+        raise StepFileError("procedure-missing", step, "procedure", "a worker step names the files it is handed")
+    if not isinstance(value, list) or not all(isinstance(p, str) and p for p in value):
+        raise StepFileError("bad-type", step, "procedure", "procedure must list plugin-relative file paths")
+    root = plugin_root.resolve()
+    for rel in value:
+        if rel.startswith("/") or PureWindowsPath(rel).is_absolute():
+            raise StepFileError("procedure-path-absolute", step, "procedure", f"{rel!r} is not plugin-relative")
+        if ".." in rel.replace("\\", "/").split("/"):
+            raise StepFileError("procedure-path-dotdot", step, "procedure", f"{rel!r} holds a '..' segment")
+        path = plugin_root / rel
+        if path.is_symlink():
+            raise StepFileError("procedure-symlink", step, "procedure", f"{rel!r} is a symlink")
+        if not path.resolve().is_relative_to(root):
+            raise StepFileError("procedure-outside-plugin", step, "procedure", f"{rel!r} leaves the plugin root")
+        if not path.is_file():
+            raise StepFileError("procedure-not-a-file", step, "procedure", f"{rel!r} is not a regular file")
+    return list(value)
+
+
 def _check_step(raw, index, harness, agents_dir):
     if not isinstance(raw, dict):
         raise StepFileError("bad-type", None, f"steps[{index}]", f"step {index} must be an object")
@@ -198,6 +221,7 @@ def _check_step(raw, index, harness, agents_dir):
         "name": name,
         "kind": kind,
         "agent": None,
+        "procedure": None,
         "script": None,
         "render": None,
         "tools": None,
@@ -265,6 +289,7 @@ def _check_step(raw, index, harness, agents_dir):
             if fname not in named or not fname.endswith(".json"):
                 raise StepFileError("unknown-file", name, "file_keys", f"{fname!r} is not a .json file in files")
         step["file_keys"] = {k: list(v) for k, v in keyed.items()}
+        step["procedure"] = _check_procedure(raw.get("procedure"), name, Path(agents_dir).parent)
         agent = step["agent"]
         if not _AGENT_NAME.match(agent):
             raise StepFileError("bad-agent-name", name, "agent", f"{agent!r} is not a plain agent name")

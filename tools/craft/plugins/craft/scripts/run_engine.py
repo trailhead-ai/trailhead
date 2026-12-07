@@ -22,9 +22,9 @@ for any ritual. Its kinds: `worker`, `ask`, `script-run`, `park`, `end` and `ado
 starting a retry), then prints one JSON object, the first action the session must take:
 
     worker  {"action": "worker", "run", "step", "seq", "branch", "attempt", "agent", "model", "retry",
-             "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <abs path of the
-             agent's definition>, "inputs": {"run_dir", "attempt_dir", "step_file", "report_file",
-             "full_report", "item" (a loop body only), "answer_file" and "answer_kind" (after an answer)},
+             "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <the abs paths of
+             the files the step's `procedure` names, in order>, "inputs": {"run_dir", "attempt_dir",
+             "step_file", "report_file", "full_report", "item" (a loop body only), "answer_file" and "answer_kind" (after an answer)},
              "outcomes", "success", "requires", "resumed"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [...]}
@@ -955,7 +955,7 @@ class Engine:
             "retry": attempt > 1,
             "resumed": resumed,
             "dispatch": dispatch,
-            "procedure": str(self.agents_dir / f"{step['agent']}.md"),
+            "procedure": [str(self.agents_dir.parent / rel) for rel in step["procedure"]],
             "inputs": inputs,
             "outcomes": list(step["outcomes"]),
             "success": list(step["success"]),

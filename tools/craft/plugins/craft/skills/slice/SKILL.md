@@ -67,7 +67,7 @@ reason in plain words and stop; run nothing to work around it.
 
 Start the one worker the action names, and no other agent. Use the action's `dispatch` as it is: its
 `tool` and `arguments` say how to start it, and the prompt you give it carries the action's
-`procedure` and its `inputs` object verbatim, and nothing else, the operator's words included. If
+`procedure` (a list of file paths) and its `inputs` object verbatim, and nothing else, the operator's words included. If
 the `inputs` carry an `answer_file`, the operator's last answer is being acted on: before you start
 the worker, say in one line that you are re-proposing from their words.
 
