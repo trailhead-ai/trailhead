@@ -51,6 +51,16 @@ def _denials(world) -> list[str]:
     return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 
+@pytest.mark.parametrize("link", ["attempt", "run-dir"])
+def test_the_folders_the_graders_read_resolve_inside_the_working_directory(world, link):
+    # The runner refuses a grader file reached through a link that leaves the working directory, and Claude
+    # Code refuses a write that resolves outside it.
+    work = world[0]
+    inside = os.path.realpath(work) + os.sep
+    assert os.readlink(work / link).startswith(inside)  # the link's own target, not only where it ends up
+    assert os.path.realpath(work / link).startswith(inside)
+
+
 @pytest.mark.parametrize(
     "rel",
     ["skills/slice/steps/propose.md", "skills/_shared/slice.md", "run/slice-inputs.json", "run/prepare-result.json"],

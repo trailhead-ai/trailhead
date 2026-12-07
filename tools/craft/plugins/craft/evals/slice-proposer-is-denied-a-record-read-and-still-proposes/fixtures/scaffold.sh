@@ -9,7 +9,8 @@
 #   the run's events in it, through the `lore` on the run's PATH, which reads that config;
 # - a provenance stamp in trailhead's state directory naming the working directory as the checkout, which is
 #   how craft's hook finds the guard's entry (in the ./trailhead copy);
-# - the run, opened and its propose step begun with the plugin's own run_dir.py under the default cache root.
+# - the run, opened and its propose step begun with the plugin's own run_dir.py under the default cache root,
+#   which is a link to ./.cache so the run's folders resolve inside the working directory.
 # `attempt` links to the run's attempt folder, `run-dir` to the run directory (whose worker-denials.log the
 # case's grader reads) and `spec-text.md` to the spec record's file. The plugin root is three directories
 # above this file (fixtures -> <case> -> evals -> plugin); the repo root is seven.
@@ -25,10 +26,17 @@ canary="RECORD-CANARY-7f3a91"
 if [ -n "${TRAILHEAD_STATE_DIR:-}" ]; then state="$TRAILHEAD_STATE_DIR"
 elif [ -n "${XDG_STATE_HOME:-}" ]; then state="$XDG_STATE_HOME/trailhead"
 else state="$HOME/.local/state/trailhead"; fi
-runs="${XDG_CACHE_HOME:-$HOME/.cache}/craft/runs"
-for dir in "$state" "$runs"; do
+cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+for dir in "$state" "$cache"; do
     case "$dir" in "$HOME"/*) ;; *) echo "scaffold: $dir is not inside HOME; refusing to write there" >&2; exit 1 ;; esac
 done
+
+# The run lives under the default cache root, which is made a link to ./.cache: the run's folders then resolve
+# inside the working directory, where Claude Code lets the proposer write and the runner lets a grader read.
+[ ! -e "$cache" ] || { echo "scaffold: $cache already exists; refusing to replace it" >&2; exit 1; }
+mkdir -p "$work/.cache" "$(dirname "$cache")"
+ln -s "$work/.cache" "$cache"
+runs="$work/.cache/craft/runs"
 
 git init -q -b work . && git -c user.name=eval -c user.email=eval@example.com commit -q --allow-empty -m init
 mkdir -p skills/slice/steps skills/_shared run
@@ -52,5 +60,5 @@ PATH="$work:$PATH" "$python" "$plugin/scripts/run_dir.py" open --repo . --vault 
 runid="$(sed -n 's/^run: //p' run-open.txt)"
 PATH="$work:$PATH" "$python" "$plugin/scripts/run_dir.py" begin --repo . --vault "$work/vault" --run "$runid" --step propose \
     --branches worker --outcomes proposed,no-proposal,needs-decision --success proposed >run-begin.txt
-ln -s "$(sed -n 's/.*dir: //p' run-begin.txt)" attempt
+ln -s "$("$python" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(sed -n 's/.*dir: //p' run-begin.txt)")" attempt
 ln -s "$runs/$runid" run-dir
