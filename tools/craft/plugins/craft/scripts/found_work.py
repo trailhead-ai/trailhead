@@ -516,7 +516,9 @@ CHECKER_DROPS_HEADING = "Checker drops and merges:"
 DEFER_AFTER_ALL_POINTER = (
     "To defer one of these after all, tell the build to defer it: it is written with `kept by operator`."
 )
-ENTRY_CHECKER_DROPS_POINTER = "To bring one of these back, tell the slice to restore it."
+ENTRY_CHECKER_DROPS_POINTER = (
+    "To bring one of these back, run `/craft:restore-followups spec/<id> <chk-run or F<n>>`: it asks you first."
+)
 RECOVERED_NOTE = " An earlier attempt failed and left a task candidate; discard it at flush."
 SESSIONS = ("build", "slice", "plan")
 PHASE_OF = {name: name.capitalize() for name in SESSIONS}

@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from _lore_runner import LoreRunner
-from test_found_work import restored_followups
+from test_found_work import fw, restored_followups
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
 if str(_SCRIPTS) not in sys.path:
@@ -940,7 +941,7 @@ def test_the_summary_after_a_dry_run_prints_the_spec_block_and_the_warning(lore,
     assert code == 0, err
     assert out.splitlines()[0] == "Warning: 2 of 3 items sent to the checker came back unchecked."
     assert "F1" in out and "obsolete code" in out and RUN in out
-    assert "Checker runs (restore" not in out
+    assert not any(ln.startswith("Checker runs") for ln in out.splitlines())
 
 
 @pytest.mark.parametrize("breakage", ["rows-symlink", "read-symlink", "dir-symlink", "read-names-another-spec"])
@@ -1086,6 +1087,22 @@ def test_the_summary_lists_each_skip_and_left_unchecked_spec_with_its_next_step_
     assert any(ln.startswith("spec/s2") and "stale-base" in ln and "run the sweep again" in ln for ln in text)
     assert "chk-00000001" in out and "chk-00000002" in out
     assert out.count("chk-00000001") == 1
+
+
+def test_the_report_pointer_and_the_sweep_line_each_name_a_skill_that_exists(tmp_path, capsys):
+    sweep_dir = tmp_path / "sweep"
+    sweep_dir.mkdir()
+    write_result(sweep_dir, 1, sent=1, unchecked=0)
+
+    code, out, err = run_summary(sweep_dir, capsys)
+
+    assert code == 0, err
+    skills = _SCRIPTS.parent / "skills"
+    sweep_line = next((ln for ln in out.splitlines() if ln.startswith("Checker runs") and RUN in ln), "")
+    for label, line in (("report pointer", fw.ENTRY_CHECKER_DROPS_POINTER), ("sweep line", sweep_line)):
+        named = re.findall(r"/craft:([a-z][a-z0-9-]*)", line)
+        assert named, f"the {label} names no /craft: skill: {line!r}"
+        assert all((skills / name / "SKILL.md").is_file() for name in named), (label, named)
 
 
 def test_the_summary_names_a_spec_to_check_that_never_wrote_a_result_with_what_to_do_next(tmp_path, capsys):

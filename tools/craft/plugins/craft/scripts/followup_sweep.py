@@ -596,7 +596,10 @@ def summary_command(args) -> str:
         lines += ["Not checked:", *not_done, ""]
     runs = sorted({run for r in results for run in r["run_ids"]})
     if runs:
-        lines += ["Checker runs (restore one run at a time): " + ", ".join(runs)]
+        lines += [
+            "Checker runs (to bring back a drop or merge, run `/craft:restore-followups spec/<id> <run>`): "
+            + ", ".join(runs)
+        ]
     return "\n".join(lines).rstrip("\n")
 
 
