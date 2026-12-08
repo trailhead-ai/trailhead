@@ -1481,26 +1481,33 @@ def answer_kinds_for(step: dict) -> list[str]:
 def validate_answers(raw: bytes, questions: list[dict]) -> None:
     """Refuses with the first broken rule of a reply to `questions`, naming the question id and, for a choice
     that is not offered, the options; the engine checks shape and membership only."""
-    class Twice(Exception):
-        pass
+    class Repeats(dict):
+        key = ""
 
     def pairs(items):
         seen: set[str] = set()
-        for key, _ in items:
-            if key in seen:
-                raise Twice(key)
+        out = Repeats()
+        for key, value in items:
+            if key in seen and not out.key:
+                out.key = key
             seen.add(key)
-        return dict(items)
+            out[key] = value
+        return out
 
     fix = "write one JSON object keyed by question id, each value {\"choice\": an option or null, \"words\": text}"
     try:
         reply = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
-    except Twice as twice:
-        raise EngineRefusal("answers-malformed", f"the reply answers {str(twice)[:40]!r} more than once", fix) from None
     except ValueError:
         raise EngineRefusal("answers-malformed", "the reply is not a JSON object", fix) from None
     if not isinstance(reply, dict):
         raise EngineRefusal("answers-malformed", "the reply is not a JSON object", fix)
+    if reply.key:
+        raise EngineRefusal("answers-malformed", f"the reply answers {reply.key[:40]!r} more than once", fix)
+    for qid, entry in reply.items():
+        if isinstance(entry, Repeats) and entry.key:
+            raise EngineRefusal(
+                "answers-malformed", f"the answer to question {qid[:40]!r} repeats the field {entry.key[:40]!r}", fix
+            )
     by_id = {q["id"]: q for q in questions}
     for qid in reply:
         if qid not in by_id:

@@ -1983,6 +1983,8 @@ ANSWER_REFUSALS = [
     ("a-list", b"[]", "answers-malformed", None),
     ("duplicate-id", b'{"flavour": {"choice": "plain", "words": ""}, "flavour": {"choice": "plain", "words": ""}}',
      "answers-malformed", "flavour"),
+    ("duplicate-field-in-entry", b'{"flavour": {"choice": "plain", "choice": "spicy", "words": ""}, "size.1": '
+     b'{"choice": null, "words": "x"}}', "answers-malformed", "flavour"),
     ("entry-not-an-object", _with(flavour="plain"), "answers-malformed", "flavour"),
     ("entry-extra-key", _with(flavour={"choice": "plain", "words": "", "x": 1}), "answers-malformed", "flavour"),
     ("choice-not-a-string", _with(flavour={"choice": 1, "words": ""}), "answers-malformed", "flavour"),
