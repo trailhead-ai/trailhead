@@ -1357,12 +1357,42 @@ def detached(repo):
     git(repo, "checkout", "-q", "--detach")
 
 
+def origin_without_head(branch):
+    def setup(repo):
+        git(repo, "branch", "-m", branch)
+        git(repo, "remote", "add", "origin", "https://example.invalid/repo.git")
+    return setup
+
+
+def detached_with_origin(repo):
+    git(repo, "remote", "add", "origin", "https://example.invalid/repo.git")
+    git(repo, "checkout", "-q", "--detach")
+
+
+def no_origin_default_is(name):
+    def setup(repo):
+        git(repo, "config", "init.defaultBranch", name)
+        git(repo, "branch", "-m", name)
+    return setup
+
+
+def unborn_main(repo):
+    git(repo, "branch", "-m", "elsewhere")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+
+
 @pytest.mark.usefixtures("hermetic_git_env")
 @pytest.mark.parametrize(
     "setup, code",
     [(on_branch("main"), "design-doc-on-default-branch"), (on_branch("master"), "design-doc-on-default-branch"),
-     (trunk_by_origin, "design-doc-on-default-branch"), (detached, "design-doc-detached-head")],
-    ids=["main", "master", "origin-head", "detached"],
+     (trunk_by_origin, "design-doc-on-default-branch"), (detached, "design-doc-default-unknown"),
+     (origin_without_head("develop"), "design-doc-default-unknown"),
+     (origin_without_head("feature"), "design-doc-default-unknown"),
+     (detached_with_origin, "design-doc-default-unknown"),
+     (no_origin_default_is("trunk"), "design-doc-on-default-branch"),
+     (unborn_main, "design-doc-on-default-branch")],
+    ids=["main", "master", "origin-head", "detached", "origin-head-unset-develop", "origin-head-unset-feature",
+         "detached-with-origin", "init-default-branch", "unborn-main"],
 )
 def test_a_design_doc_on_the_default_branch_or_a_detached_head_is_refused_and_nothing_is_written(
     setup, code, lore, capsys, tmp_path, target
@@ -1370,13 +1400,13 @@ def test_a_design_doc_on_the_default_branch_or_a_detached_head_is_refused_and_no
     setup(target)
     seed_design(lore)
     out_dir = prepared(lore, capsys, tmp_path)
-    before, head = vault_state(lore), git(target, "rev-parse", "HEAD")
+    before, head = vault_state(lore), git(target, "for-each-ref")
 
     rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
 
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
     assert vault_state(lore) == before
-    assert git(target, "rev-parse", "HEAD") == head and not (target / "docs").exists()
+    assert git(target, "for-each-ref") == head and not (target / "docs").exists()
 
 
 @pytest.mark.usefixtures("hermetic_git_env")
@@ -1391,6 +1421,41 @@ def test_a_branch_other_than_the_one_origin_names_is_not_the_default_branch(lore
 
     assert (rc, fields["outcome"]) == (0, ["written"]), err
     assert git(target, "show", "HEAD:docs/design/states.md") == DOC_TEXT.strip()
+
+
+def no_origin_bad_init_default(repo):
+    git(repo, "config", "init.defaultBranch", "bad..name")
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+@pytest.mark.parametrize(
+    "setup", [lambda repo: None, no_origin_bad_init_default], ids=["no-origin-no-config", "invalid-init-default"]
+)
+def test_a_feature_branch_is_allowed_when_there_is_no_origin_and_no_usable_default_setting(
+    setup, lore, capsys, tmp_path, target
+):
+    setup(target)
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    assert git(target, "show", "HEAD:docs/design/states.md") == DOC_TEXT.strip()
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_the_refusal_when_the_default_branch_is_unknown_names_the_remote_set_head_remedy(
+    lore, capsys, tmp_path, target
+):
+    origin_without_head("develop")(target)
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["reason-code"]) == (0, ["design-doc-default-unknown"]), err
+    assert "git remote set-head origin --auto" in fields["remedy"][0]
 
 
 @pytest.mark.usefixtures("hermetic_git_env")
