@@ -1810,6 +1810,10 @@ MALFORMED_QUESTIONS = [
     ("zero-width-space-in-option", json.dumps(_questions_doc(_question(options=["a", "b\u200bc"]))), "option-control"),
     ("paragraph-separator-in-option", json.dumps(_questions_doc(_question(options=["a", "b\u2029"]))), "option-control"),
     ("zero-width-joiner-in-id", json.dumps(_questions_doc(_question(id="a\u200db"))), "id-control"),
+    ("esc-in-message", json.dumps(_doc_with(message="a\u001b[2Jb")), "questions-message-control"),
+    ("carriage-return-in-message", json.dumps(_doc_with(message="a\rb")), "questions-message-control"),
+    ("nul-in-message", json.dumps(_doc_with(message="a\u0000b")), "questions-message-control"),
+    ("bidi-override-in-message", json.dumps(_doc_with(message="a\u202eb")), "questions-message-control"),
     ("deeply-nested-document", "[" * 100000 + "]" * 100000, "questions-not-json"),
     ("lone-surrogate-in-message", json.dumps(_doc_with(message="a\ud800b")), "text-unencodable"),
     ("lone-surrogate-in-question", json.dumps(_questions_doc(_question(question="a\udfffb"))), "text-unencodable"),
@@ -1879,6 +1883,15 @@ def test_a_questions_render_at_the_length_limits_presents(world, over):
     action = world.next().json
 
     assert action["action"] == "ask" and action["questions"] == doc["questions"]
+
+
+def test_a_questions_message_with_newlines_and_tabs_is_presented_unchanged(world):
+    message = "Line one\n\tindented line two\n"
+    _reach_questions_ask(world, _doc_with(message=message))
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and Path(action["message_file"]).read_text() == message
 
 
 def test_a_questions_ask_writes_the_message_and_the_questions_and_links_both_in_its_event(world):

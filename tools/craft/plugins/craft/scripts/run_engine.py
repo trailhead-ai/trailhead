@@ -51,9 +51,9 @@ An ask step with `form: "questions"` has a render script that prints one JSON ob
 "questions": [{"id": NAME, "question": TEXT, "options": [TEXT, ...]}]}`: 1 to 4 questions with unique
 name-shaped ids, each question at most QUESTION_MAX_CHARS and 2 to 4 distinct options of at most
 OPTION_MAX_CHARS, no other keys, and no control, format (bidi override, zero-width) or line/paragraph separator character in an id, question or
-option; an option has no
+option (the message may hold newline and tab but no other); an option has no
 leading or trailing whitespace and options are distinct after NFC normalisation. `validate_questions` checks it
-and names the broken rule by a fixed code (`questions-not-json`, `questions-keys`, `questions-message-empty`,
+and names the broken rule by a fixed code (`questions-not-json`, `questions-keys`, `questions-message-empty`, `questions-message-control`,
 `questions-empty`, `questions-too-many`, `question-keys`, `id-bad`, `id-control`, `id-duplicate`,
 `question-empty`, `question-too-long`, `question-control`, `options-too-few`, `options-too-many`,
 `option-empty`, `option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`,
@@ -1455,6 +1455,10 @@ def validate_questions(stdout: str) -> tuple[str, list[dict]]:
     message, questions = doc["message"], doc["questions"]
     if not isinstance(message, str) or not message.strip():
         raise QuestionsInvalid("questions-message-empty")
+    if any(
+        unicodedata.category(c) in UNSAFE_CATEGORIES and c not in "\n\t" for c in message
+    ):
+        raise QuestionsInvalid("questions-message-control")
     if not isinstance(questions, list) or not questions:
         raise QuestionsInvalid("questions-empty")
     if len(questions) > QUESTIONS_MAX:
