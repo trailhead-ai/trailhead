@@ -412,7 +412,7 @@ on `total` (`SEARCH_PAGE` notes a page), finds the notes of that vault, and each
 session/<id> --vault <default>`. A line is kept or left out by its own header time (`Logged.at`, the capture time of
 its decision line), never by the search; a header whose time does not parse is skipped like any other malformed line.
 A decision line counts only with a `written` result, once per decision identity within one session log (kind, parent,
-record, title, where):
+record, title, where, why):
     checked: `check: keep <run>`, a held `check: drop <run>`, `checker-dropped`, `entry-checker-dropped`, and an
         `entry-checked` with a keep or drop.
     unchecked: `check: unchecked <code>` on a decision or an entry move.
@@ -3219,7 +3219,7 @@ def tally(vault: str, since: date, until: date, runner) -> str:
             raise _lookup_failed(f"session/{sid}")
         seen = set()
         for e in parse_log(read[0]["body"]):
-            identity = (e.kind, e.parent, e.record, e.title, e.where)
+            identity = (e.kind, e.parent, e.record, e.title, e.where, e.why)
             if e.result_status != "written" or identity in seen:
                 continue
             seen.add(identity)

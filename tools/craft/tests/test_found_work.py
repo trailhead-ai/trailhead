@@ -6997,6 +6997,16 @@ def test_tally_counts_one_decision_once_however_often_its_written_pair_is_logged
     assert figures(out)["checked"] == 1
 
 
+def test_tally_counts_a_recheck_that_reaches_a_verdict_after_an_unchecked_line_of_the_same_entry(capsys, tmp_path):
+    lore = tally_lore(
+        tmp_path,
+        tally_pair("entry-checked", "check: unchecked no-verdict", record="spec/s#F1"),
+        tally_pair("entry-checked", f"check: keep {RUN}", record="spec/s#F1"),
+    )
+    _, out, _ = run_tally(lore, capsys)
+    assert figures(out) == figure_row(checked=1, unchecked=1)
+
+
 def test_tally_counts_a_recheck_of_a_restored_copy_that_has_another_record_id_again(capsys, tmp_path):
     keep = f"check: keep {RUN}"
     lore = tally_lore(
