@@ -115,49 +115,21 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import followups  # noqa: E402
 import found_work  # noqa: E402
+import slice_parents  # noqa: E402
 from followup_gather import sanitize_text  # noqa: E402
+from slice_parents import REASON_CODES, Fail  # noqa: E402,F401
+from slice_parents import Skip as _Skip  # noqa: E402
+from slice_parents import SAFE_RE as _SAFE_RE  # noqa: E402
+from slice_parents import is_count as _is_count  # noqa: E402
+from slice_parents import json_reply as _json_reply  # noqa: E402
+from slice_parents import lore as _lore  # noqa: E402
 
-REASON_CODES = frozenset(
-    {
-        "lore-missing",
-        "timeout",
-        "lore-failed",
-        "no-vaults",
-        "index-stale",
-        "search-unreadable",
-        "unknown-vault",
-        "invalid-arguments",
-        "invalid-root",
-        "malformed-input",
-        "internal-error",
-    }
-)
 SPEC_QUERY = "kind:spec status:ready"
-PAGE_SIZE = 50
-MAX_PAGES = 1000
+PAGE_SIZE = slice_parents.PAGE_SIZE
 WRITABLE_SCOPES = frozenset({"default", "product", "team"})
-_SAFE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SPEC_ARG_RE = re.compile(r"spec/([A-Za-z0-9][A-Za-z0-9._-]{0,127})")
 _LINE_SUFFIX_RE = re.compile(r":[0-9]+(?:-[0-9]+)?$")
 _LORE_FAILURES = frozenset({"lore-failed", "lore-missing", "timeout"})
-
-
-class Fail(Exception):
-    """A failure that ends the command with a stable `reason-code:`; carries no vault text."""
-
-    def __init__(self, code: str):
-        assert code in REASON_CODES, code
-        super().__init__(code)
-        self.code = code
-
-
-class _Skip(Exception):
-    """One spec is skipped with this reason; the listing goes on."""
-
-    def __init__(self, reason: str, **detail):
-        super().__init__(reason)
-        self.reason = reason
-        self.detail = detail
 
 
 class _Parser(argparse.ArgumentParser):
@@ -165,58 +137,8 @@ class _Parser(argparse.ArgumentParser):
         raise Fail("invalid-arguments")
 
 
-def _lore(runner, argv: list[str]) -> subprocess.CompletedProcess:
-    try:
-        return runner(argv)
-    except FileNotFoundError:
-        raise Fail("lore-missing") from None
-    except subprocess.TimeoutExpired:
-        raise Fail("timeout") from None
-
-
-def _json_reply(done: subprocess.CompletedProcess, code: str):
-    if done.returncode != 0:
-        raise Fail("lore-failed")
-    try:
-        return json.loads(done.stdout)
-    except ValueError:
-        raise Fail(code) from None
-
-
-def _is_count(value) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-
 def _search(runner, query: str) -> list:
-    """Every hit of `query`, paged until `offset + showing` reaches `total`. A page whose counts cannot be
-    reconciled is `search-unreadable`; a stale index is `index-stale`."""
-    hits: list = []
-    offset = 0
-    total = None
-    for _ in range(MAX_PAGES):
-        argv = ["search", "--json", "--limit", str(PAGE_SIZE), "--offset", str(offset), query]
-        doc = _json_reply(_lore(runner, argv), "search-unreadable")
-        page = doc.get("hits") if isinstance(doc, dict) else None
-        showing = doc.get("showing") if isinstance(doc, dict) else None
-        page_total = doc.get("total") if isinstance(doc, dict) else None
-        if not isinstance(page, list) or not _is_count(showing) or not _is_count(page_total):
-            raise Fail("search-unreadable")
-        if len(page) != showing or (total is not None and page_total != total):
-            raise Fail("search-unreadable")
-        if doc.get("stale") or doc.get("config_stale"):
-            raise Fail("index-stale")
-        total = page_total
-        offset += showing
-        hits.extend(page)
-        if offset > total:
-            raise Fail("search-unreadable")
-        if offset == total:
-            if doc.get("truncated"):
-                raise Fail("search-unreadable")
-            return hits
-        if showing == 0:
-            raise Fail("search-unreadable")
-    raise Fail("search-unreadable")
+    return slice_parents.search(runner, query, PAGE_SIZE)
 
 
 def _vaults(runner) -> dict[str, tuple[str, str | None]]:
@@ -263,50 +185,8 @@ def matching_repositories(paths, repos: list[Path]) -> list[Path]:
     return [repo for repo in repos if any(_resolves_in(p, repo) for p in paths)]
 
 
-def _show(runner, vault: str, record: str) -> dict:
-    try:
-        done = _lore(runner, ["record", "show", record, "--vault", vault, "--json"])
-    except Fail:
-        raise _Skip("slice-parent-unreadable") from None
-    try:
-        doc = json.loads(done.stdout) if done.returncode == 0 else None
-    except ValueError:
-        doc = None
-    sidecar = doc.get("sidecar") if isinstance(doc, dict) else None
-    if not isinstance(sidecar, dict):
-        raise _Skip("slice-parent-unreadable")
-    return sidecar
-
-
 def _newest_slice_parent(runner, vault: str, vault_path: str, spec: str) -> str | None:
-    try:
-        hits = _search(runner, f"kind:task related-spec:{spec} has:label.craft.slice-parent")
-    except Fail:
-        raise _Skip("slice-parent-unreadable") from None
-    prefix = f"{vault_path}/task/"
-    names = []
-    for hit in hits:
-        hit_vault = hit.get("vault") if isinstance(hit, dict) else None
-        hit_id = hit.get("id") if isinstance(hit, dict) else None
-        if not isinstance(hit_vault, str) or hit_vault.rstrip("/") != vault_path:
-            continue
-        if not isinstance(hit_id, str) or not hit_id.startswith(prefix):
-            raise _Skip("slice-parent-unreadable")
-        name = hit_id[len(prefix):]
-        if not _SAFE_RE.fullmatch(name):
-            raise _Skip("unsafe-id")
-        names.append(name)
-    newest = None
-    for name in names:
-        sidecar = _show(runner, vault, f"task/{name}")
-        updated = sidecar.get("updated-at")
-        related = sidecar.get("related")
-        specs = related.get("spec") if isinstance(related, dict) else None
-        if not isinstance(updated, str):
-            raise _Skip("slice-parent-unreadable")
-        if isinstance(specs, list) and spec in specs and (newest is None or (updated, name) > newest):
-            newest = (updated, name)
-    return f"task/{newest[1]}" if newest else None
+    return slice_parents.newest_slice_parent(runner, vault, vault_path, spec, PAGE_SIZE)
 
 
 def _classify(runner, vault: str, vault_path: str, scope: str | None, name: str, repos: list[Path]) -> dict | None:
@@ -716,7 +596,10 @@ def summary_command(args) -> str:
         lines += ["Not checked:", *not_done, ""]
     runs = sorted({run for r in results for run in r["run_ids"]})
     if runs:
-        lines += ["Checker runs (restore one run at a time): " + ", ".join(runs)]
+        lines += [
+            "Checker runs (to bring back a drop or merge, run `/craft:restore-followups spec/<id> <run>`): "
+            + ", ".join(runs)
+        ]
     return "\n".join(lines).rstrip("\n")
 
 

@@ -1383,6 +1383,13 @@
         "skills/_shared/slice.md",
         "evals/_lib/stage_proposer_inputs.py"
       ]
+    },
+    "restore-followups-brings-back-a-checker-merge-after-a-yes": {
+      "measures": [
+        "skills/restore-followups/SKILL.md",
+        "scripts/found_work.py",
+        "scripts/followup_sweep.py"
+      ]
     }
   }
 }

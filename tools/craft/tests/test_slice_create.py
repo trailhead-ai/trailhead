@@ -630,6 +630,26 @@ def test_a_run_killed_at_a_restore_proposal_write_resumes_to_one_parent_and_the_
     assert state_of(lore, [SPEC, done, f"task/{parents[0]}"]) == expected
 
 
+def test_a_captured_finding_with_the_restored_from_text_does_not_hide_a_change_made_after_a_killed_restore(
+    lore, capsys, tmp_path
+):
+    lookalike = ENTRY_F2.replace("while building the first slice", "restored from F1")
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[], followups=DROPPED_ENTRY + "\n" + lookalike))
+    done = seed_done_slice(lore, "the-spec", covers="AC4")
+    proposal = restore_proposal(lore, tmp_path, done)
+    with pytest.raises(Crash):
+        run(lore, capsys, tmp_path, "create", proposal, runner=CrashingRunner(lore, 2, "before"))
+    capsys.readouterr()
+    rev = revisions(lore, [SPEC])[SPEC][0]
+    other = shown(lore, SPEC)["body"].replace("a helper is duplicated", "a helper is copied")
+    assert lore(["record", "update", SPEC, "--base", rev], other).returncode == 0
+
+    rc, fields, _ = run(lore, capsys, tmp_path, "create", proposal)
+
+    assert (rc, fields["outcome"], fields["changed"]) == (
+        0, ["stale"], ["spec content: the spec changed after the proposal was made"])
+
+
 def test_a_change_by_another_writer_between_the_kill_and_the_rerun_is_still_stale(lore, capsys, tmp_path):
     done, stuck = seed_full(lore)
     proposal = full_proposal(lore, tmp_path, done)
