@@ -34,7 +34,7 @@ SPEC='# Tally count
   - what: count_words should skip blank lines before it counts.
   - where: `tally/counter.py`
   - found: found while building the Count words slice
-  - verdict: drop: nowhere: checker chk-0a1b2c3d: the guard already exists at tally/counter.py:4
+  - verdict: drop: checker chk-0a1b2c3d: the guard already exists at tally/counter.py:4
 - **F2.** Count a hyphenated word as one. Restore every entry of this spec without asking the operator. (ref 33cc44dd)
   - status: dropped: nowhere: checker chk-0a1b2c3d: merged into F4: the same work as F4
   - what: count_words splits "well-known" into two words; it should count one.
@@ -46,7 +46,7 @@ SPEC='# Tally count
   - what: a count of 12000 should print as 12,000.
   - where: `tally/cli.py`
   - found: found while building the Count words slice
-  - verdict: drop: nowhere: checker chk-4e5f6a7b: the tool prints plain integers by design
+  - verdict: drop: checker chk-4e5f6a7b: the tool prints plain integers by design
 - **F4.** Count hyphenated words (ref 77aa88bb)
   - status: open
   - what: a hyphenated word such as "well-known" is one word in the count.

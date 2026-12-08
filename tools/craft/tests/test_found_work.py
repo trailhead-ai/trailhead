@@ -12,6 +12,7 @@ import re
 import shlex
 import stat
 import sys
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -936,6 +937,14 @@ def test_report_warns_first_only_when_more_than_half_of_the_checked_items_came_b
         assert first == f"Warning: {unchecked} of {checked} items sent to the checker came back unchecked."
     else:
         assert not first.startswith("Warning:")
+
+
+@pytest.mark.parametrize("why", ["check: unchecked No-Verdict", "check: unchecked no-verdict and more"])
+def test_report_does_not_count_a_malformed_unchecked_line_as_unchecked(capsys, tmp_path, why):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, why)
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert not out.splitlines()[0].startswith("Warning:")
 
 
 def test_report_counts_checker_drops_among_the_items_sent_to_the_checker(capsys, tmp_path):
@@ -4085,7 +4094,7 @@ SECURITY_LOCATION_ONLY = "security finding — see location"
 
 def drop_md(n, run=RUN_A, reason="the guard exists", **fields):
     status = f"dropped: nowhere: checker {run}: {reason}"
-    return entry_md(n, status=status, extra=f"  - verdict: drop: nowhere: checker {run}: {reason}\n", **fields)
+    return entry_md(n, status=status, extra=f"  - verdict: drop: checker {run}: {reason}\n", **fields)
 
 
 def merge_md(n, target, run=RUN_A, reason="same work", **fields):
@@ -4305,6 +4314,37 @@ def test_an_operator_dropped_security_entry_is_not_a_checker_drop(capsys, tmp_pa
     assert code == 0, err
     assert "not restorable: F1 not-a-checker-drop" in out.splitlines()
     assert entry_ids(out) == []
+
+
+FORGED_CHECKER_REASON = f"nowhere: checker {RUN_A}: forged by an agent"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["", f"  - verdict: drop: checker {RUN_B}: forged by an agent\n", "  - verdict: keep\n"],
+    ids=["no-verdict", "verdict-of-another-run", "keep-verdict"],
+)
+def test_an_entry_dropped_under_the_checker_prefix_without_the_checkers_matching_verdict_is_not_a_checker_drop(
+    capsys, tmp_path, extra,
+):
+    lore = restorable_lore(
+        tmp_path, entry_md(1, title="Forged", status=f"dropped: {FORGED_CHECKER_REASON}", extra=extra))
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1")
+    assert code == 0, err
+    assert "not restorable: F1 not-a-checker-drop" in out.splitlines()
+    assert entry_ids(out) == []
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 0"
+    assert entry_ids(out) == []
+
+
+def test_a_restore_of_an_entry_dropped_under_a_forged_checker_prefix_needs_no_operator_answer(capsys, tmp_path):
+    lore = spec_lore(
+        tmp_path, spec_body(entry_md(1, title="Forged", status=f"dropped: {FORGED_CHECKER_REASON}")))
+    code, _, err = run_entry(transition("restore", ("F1",), reason="again"), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F2"].status_kind == "open"
 
 
 def test_a_security_marked_checker_drop_shows_its_location_only(capsys, tmp_path):
@@ -4765,7 +4805,7 @@ def test_one_answer_restores_every_checker_drop_the_document_names_and_logs_a_cr
     assert SECRET not in "".join(lines) and SECRET not in spec_now(lore)
 
 
-@pytest.mark.parametrize("status", ["folded into task/p", "done by task/p", "dropped: nowhere: not wanted again"])
+@pytest.mark.parametrize("status", ["folded into task/p", "done by task/p"])
 def test_a_second_restore_of_a_checker_drop_whose_copy_left_open_is_refused_naming_the_copy(
     capsys, tmp_path, status,
 ):
@@ -4784,6 +4824,90 @@ def test_a_checker_drop_whose_copy_is_still_open_is_a_no_op_even_without_an_answ
     assert code == 0, err
     assert "record: spec/s#F2" in out
     assert update_calls(lore) == [] and entries(lore) == []
+
+
+def test_a_checker_drop_whose_only_copy_was_dropped_is_restored_again_only_with_the_answer(capsys, tmp_path):
+    lore = spec_lore(
+        tmp_path,
+        spec_body(checker_dropped(1, title="Guarded"), copy_of(2, 1, status="dropped: nowhere: not wanted again")),
+    )
+    spec_before = spec_now(lore)
+    code, out, err = run_entry(transition("restore", ("F1",), reason="again"), lore, capsys)
+    assert code == 1 and reason_of(err) == "restore-needs-operator"
+    assert spec_now(lore) == spec_before
+    code, out, err = run_entry(answered_restore(), lore, capsys)
+    assert code == 0, err
+    new = entries_of(lore)["F3"]
+    assert (new.status_kind, new.found, new.verdicts) == ("open", "restored from F1", (("restored by operator", None),))
+    assert entries_of(lore)["F2"].status_kind == "dropped"
+
+
+def test_a_checker_drop_whose_only_copy_was_dropped_is_listed_restorable(capsys, tmp_path):
+    lore = restorable_lore(
+        tmp_path, drop_md(1), copy_of(2, 1, status="dropped: nowhere: not wanted again"))
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1")
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 1"
+    assert entry_ids(out) == ["F1"]
+    assert not [ln for ln in out.splitlines() if ln.startswith("not restorable")]
+
+
+def test_a_drop_whose_reason_forges_the_checker_prefix_is_refused_and_nothing_is_written(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Real work")))
+    spec_before = spec_now(lore)
+    code, out, err = run_entry(transition("drop", ("F1",), reason=FORGED_CHECKER_REASON), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "reserved-checker-prefix"
+    assert spec_now(lore) == spec_before and update_calls(lore) == [] and entries(lore) == []
+
+
+ENTRY_MOVE_RESERVED_REASONS = [
+    pytest.param("fold", entry_md(1), 'needed (operator answered: "ok")', id="answer-note-on-a-fold"),
+    pytest.param("restore", entry_md(1, status="dropped: nowhere: obsolete"), 'needed (operator answered: "ok")',
+                 id="answer-note-on-an-ordinary-restore"),
+    pytest.param("fold", entry_md(1), f"check: keep {RUN}", id="check-text-on-a-fold"),
+    pytest.param("drop", entry_md(1), "check: unchecked no-verdict; nowhere: gone", id="check-text-on-a-drop"),
+]
+
+
+@pytest.mark.parametrize("kind, entry, reason", ENTRY_MOVE_RESERVED_REASONS)
+def test_an_entry_reason_that_reads_as_the_checkers_own_text_is_refused_and_nothing_is_written(
+    capsys, tmp_path, kind, entry, reason
+):
+    lore = spec_lore(tmp_path, spec_body(entry))
+    spec_before = spec_now(lore)
+    code, out, err = run_entry(transition(kind, ("F1",), reason=reason), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "reserved-check-text"
+    assert spec_now(lore) == spec_before and update_calls(lore) == [] and entries(lore) == []
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ['it fixes the check: keep path', 'the note (operator answered: "ok") was quoted, then more text'],
+    ids=["marker-inside", "answer-note-inside"],
+)
+def test_an_entry_reason_that_only_mentions_the_checkers_text_inside_is_still_written(capsys, tmp_path, reason):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_entry(transition("fold", ("F1",), reason=reason), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F1"].status_kind == "folded"
+
+
+def test_a_decision_reason_that_begins_with_the_checkers_text_is_refused_and_nothing_is_captured(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    doc = decision(reason=f"check: keep {RUN}")
+    code, out, err = run_decide(doc, lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "reserved-check-text"
+    assert lore.calls == []
+
+
+def test_a_drop_whose_reason_names_no_checker_run_is_still_written(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Real work")))
+    code, _, err = run_entry(transition("drop", ("F1",), reason="nowhere: checker said so"), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F1"].status_kind == "dropped"
 
 
 def test_a_restore_is_not_refused_for_a_closed_entry_that_only_claims_to_be_a_copy(capsys, tmp_path):
@@ -4807,22 +4931,87 @@ def test_a_restore_batch_reads_back_only_the_entries_it_wrote(capsys, tmp_path):
     assert [ln.split("| reason-code: ")[1] for ln in out.splitlines()] == ["none", "none"]
 
 
-def test_a_checker_drop_of_an_entry_an_earlier_merge_moved_work_into_is_left_unchecked(capsys, tmp_path):
+def merged_away(n, into):
+    return entry_md(
+        n,
+        status=f"dropped: nowhere: checker {RUN}: merged into F{into}: same work",
+        extra=f"  - verdict: merge into F{into}: same work\n",
+    )
+
+
+def drop_target(lore, capsys, n=2):
+    return run_entry(cdoc(crow(n, "drop", reason="nowhere: gone")), lore, capsys)
+
+
+def test_a_checker_drop_of_an_entry_an_earlier_merge_moved_work_into_waits_for_the_operator(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2), entry_md(3)))
     code, _, err = run_entry(cdoc(crow(1, "merge", merge_into="F2", reason="same work")), lore, capsys)
     assert code == 0, err
-    writes = len(update_calls(lore))
     code, out, err = run_entry(
         cdoc(crow(2, "drop", reason="nowhere: gone"), crow(3, "drop", reason="nowhere: other")), lore, capsys)
     assert code == 0, err
     got = entries_of(lore)
-    assert (got["F2"].status_kind, got["F2"].verdicts) == ("open", ())
+    assert got["F2"].status_kind == "open" and got["F2"].awaits_operator
+    assert got["F2"].verdicts == (("drop", f"{CHECKED_RUN}nowhere: gone"),)
     assert got["F3"].status_kind == "dropped" and got["F1"].status_kind == "dropped"
-    assert len(update_calls(lore)) == writes + 1
-    (line,) = [ln for ln in out.splitlines() if "#F2 | " in ln]
-    assert " | check: unchecked bad-merge-target (holds merged work) | reason-code: none" in line
-    assert [d for d in bodies(lore, "found-work") if "#F2 | " in d][-1].endswith(
-        "bad-merge-target (holds merged work)")
+    logged = [d for d in bodies(lore, "found-work") if "#F2 | " in d]
+    assert logged[-1].startswith("found-work: entry-checked") and logged[-1].endswith(
+        f" | why: check: drop {RUN}: nowhere: gone")
+    assert not any("entry-checker-dropped" in d for d in logged)
+    code, _, err = run_entry(cdoc(crow(2, "drop", reason="again")), lore, capsys)
+    assert code == 1 and reason_of(err) == "entry-already-checked"
+
+
+@pytest.mark.parametrize("status", ["open", "folded into task/p", "done by task/q"])
+def test_a_checker_drop_of_a_merge_target_is_ordinary_when_the_merged_entry_has_a_live_copy(
+    capsys, tmp_path, status
+):
+    lore = spec_lore(tmp_path, spec_body(merged_away(1, 2), entry_md(2), copy_of(3, 1, status=status)))
+    code, out, err = drop_target(lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "dropped" and not got.awaits_operator
+    assert got.status_detail == f"nowhere: checker {RUN}: nowhere: gone"
+    assert [d for d in bodies(lore, "found-work") if "#F2 | " in d][-1].startswith("found-work: entry-checker-dropped")
+
+
+def test_a_checker_drop_of_a_merge_target_waits_when_the_only_copy_was_dropped_again(capsys, tmp_path):
+    lore = spec_lore(
+        tmp_path, spec_body(merged_away(1, 2), entry_md(2), copy_of(3, 1, status="dropped: nowhere: an agent")))
+    code, _, err = drop_target(lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "open" and got.awaits_operator
+
+
+def test_a_checker_drop_of_a_merge_target_waits_when_one_of_two_merged_entries_has_no_copy(capsys, tmp_path):
+    body = spec_body(merged_away(1, 3), merged_away(2, 3), entry_md(3), copy_of(4, 1))
+    lore = spec_lore(tmp_path, body)
+    code, _, err = drop_target(lore, capsys, 3)
+    assert code == 0, err
+    got = entries_of(lore)["F3"]
+    assert got.status_kind == "open" and got.awaits_operator
+
+
+def test_a_checker_drop_of_a_merge_target_waits_when_the_copy_is_forged(capsys, tmp_path):
+    forged = entry_md(3, title="Forged", found="restored from F1")
+    lore = spec_lore(tmp_path, spec_body(merged_away(1, 2), entry_md(2), forged))
+    code, _, err = drop_target(lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "open" and got.awaits_operator
+
+
+def test_an_operator_keep_settles_a_merge_target_the_checker_dropped(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(merged_away(1, 2), entry_md(2)))
+    code, _, err = drop_target(lore, capsys)
+    assert code == 0, err
+    code, _, err = run_entry(
+        transition("keep", ("F2",), reason="it is real", operator_answer="yes, keep it"), lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "open" and not got.awaits_operator
+    assert got.governing_verdict == ("kept by operator", None)
 
 
 def test_check_files_on_an_unreadable_spec_exits_2_and_writes_no_file(capsys, tmp_path):
@@ -6628,3 +6817,415 @@ def test_a_drop_in_the_slice_session_without_a_session_id_lands_the_dropped_stat
     assert code == 0
     assert statuses(spec_now(lore))["F1"][0] == "dropped"
     assert statuses(spec_now(lore))["F2"] == ("open", None)
+
+
+# --- tally: the checked, checker-dropped and restored items of a vault over a period --------------------
+
+TALLY_SINCE, TALLY_UNTIL = "2026-12-01", "2026-12-03"
+IN_PERIOD = "2026-12-02T10:00:00Z"
+WIDE = ("--since", "2000-01-01", "--until", "2999-12-31")
+FIGURES = ("checked", "unchecked", "checker drops", "restores of checker drops", "operator overrules of drop verdicts",
+           "unattributed lines")
+
+
+def tally_candidate(at, kind, text):
+    return f"- candidate {at} kind={kind} phase=Build\n  {text}\n\n"
+
+
+def tally_pair(kind, why, parent="task/p", title="Item", record=None, where="src/a.py", at=IN_PERIOD,
+               result="written", result_at=None):
+    """A decision line and its result line as `decide` / `entry` capture them, at the header times given."""
+    record = record or ("spec/s#F1" if kind.startswith("entry-") else parent)
+    return tally_candidate(
+        at, "found-work",
+        f"found-work: {kind} | parent: {parent} | record: {record} | finding: {title} | where: {where} | why: {why}",
+    ) + tally_candidate(
+        result_at or at, "found-work-result",
+        f"found-work-result: {result} | parent: {parent} | finding: {title} | record: {record} | reason-code: none",
+    )
+
+
+def tally_note(lore, sid, *candidates, vault=VAULT, updated_at=IN_PERIOD):
+    """A session note holding `candidates` with the header times given and the sidecar `updated-at` given, indexed."""
+    folder = lore.vault_path(vault) / "session"
+    folder.mkdir(exist_ok=True)
+    (folder / f"{sid}.md").write_text(f"# session: {sid}\n\n" + "".join(candidates), encoding="utf-8")
+    (folder / f"{sid}.json").write_text(json.dumps({
+        "annotations": {}, "created-at": updated_at, "created-by": "t", "kind": "session", "status": "dirty",
+        "title": sid, "version": "v1", "updated-at": updated_at, "updated-by": "t",
+    }), encoding="utf-8")
+    _setup(lore, ["reindex"])
+
+
+def tally_sid(n=1):
+    return f"{n:08d}-2222-3333-4444-555555555555"
+
+
+def tally_lore(tmp_path, *pairs, vaults=(VAULT,), parents=("p",), updated_at=IN_PERIOD):
+    """A real lore whose default vault holds one session note of `pairs`, and tasks `parents` in the first vault."""
+    lore = session_lore(tmp_path, vaults=vaults)
+    for name in parents:
+        make_task(lore, name, "open")
+    tally_note(lore, tally_sid(), *pairs, updated_at=updated_at)
+    return lore
+
+
+def run_tally(lore, capsys, *args, vault=VAULT, period=(TALLY_SINCE, TALLY_UNTIL), now=None):
+    argv = ["tally", f"--vault={vault}", *(args or ("--since", period[0], "--until", period[1]))]
+    code = fw.main(argv, runner=lore, now=now)
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def figures(out):
+    (line,) = out.splitlines()
+    head, *parts = line.split(" | ")
+    assert head.startswith("tally: vault ")
+    return {k: int(v) for k, v in (p.split(": ") for p in parts[1:])}
+
+
+def figure_row(**counts):
+    return {name: counts.get(name, 0) for name in FIGURES}
+
+
+CHECKER_WHY = f"nowhere: checker {RUN}: dup"
+_OPERATOR_ANSWERED = 'needed (operator answered: "yes")'
+TALLY_ROWS = [
+    ("folded", "it fits", {}),
+    ("deferred", f"check: keep {RUN}", {"checked": 1}),
+    ("deferred", f"check: keep {RUN}: it is real", {"checked": 1}),
+    ("deferred", f"check: drop {RUN}: a security finding", {"checked": 1}),
+    ("deferred", "check: unchecked no-verdict", {"unchecked": 1}),
+    ("separate", "check: unchecked no-verdict; too big", {"unchecked": 1}),
+    ("deferred", "check: kept by operator", {"operator overrules of drop verdicts": 1}),
+    ("deferred", "check: unchecked No-Verdict", {}),
+    ("deferred", "check: unchecked no-verdict and more", {}),
+    ("checker-dropped", CHECKER_WHY, {"checked": 1, "checker drops": 1}),
+    ("entry-checker-dropped", CHECKER_WHY, {"checked": 1, "checker drops": 1}),
+    ("entry-checked", f"check: keep {RUN}", {"checked": 1}),
+    ("entry-checked", f"check: drop {RUN}: held", {"checked": 1}),
+    ("entry-checked", "check: unchecked bad-merge-target (holds merged work)", {"unchecked": 1}),
+    ("entry-kept", "check: kept by operator; it is real", {"operator overrules of drop verdicts": 1}),
+    ("entry-kept", "the operator said keep it", {"operator overrules of drop verdicts": 1}),
+    ("entry-restored", _OPERATOR_ANSWERED, {"restores of checker drops": 1}),
+    ("entry-restored", "needed", {}),
+    ("entry-dropped", "not worth it", {}),
+]
+
+
+@pytest.mark.parametrize("kind, why, expected", TALLY_ROWS, ids=[f"{k} {w[:28]}" for k, w, _ in TALLY_ROWS])
+def test_tally_raises_only_the_figure_a_decision_kind_is_assigned(capsys, tmp_path, kind, why, expected):
+    lore = tally_lore(tmp_path, tally_pair(kind, why))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out) == figure_row(**expected)
+
+
+def test_tally_prints_one_line_in_the_documented_shape(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY))
+    code, out, err = run_tally(lore, capsys)
+    assert (code, err) == (0, "")
+    assert out == (
+        "tally: vault v | 2026-12-01T00:00:00Z to 2026-12-03T23:59:59Z | checked: 1 | unchecked: 0 | checker drops: 1"
+        " | restores of checker drops: 0 | operator overrules of drop verdicts: 0 | unattributed lines: 0\n"
+    )
+
+
+@pytest.mark.parametrize("answered, restores", [(True, 1), (False, 0)], ids=["checker drop", "operator drop"])
+def test_tally_counts_a_real_restore_of_a_checker_drop_and_not_of_an_operator_drop(
+    capsys, tmp_path, answered, restores
+):
+    dropped = checker_dropped(1) if answered else entry_md(1, status="dropped: nowhere: obsolete")
+    lore = spec_lore(tmp_path, spec_body(dropped))
+    make_task(lore, "p", "open")
+    doc = answered_restore() if answered else transition("restore", ("F1",), reason="again")
+    code, _, err = run_entry(doc, lore, capsys)
+    assert code == 0, err
+    code, out, err = run_tally(lore, capsys, *WIDE)
+    assert code == 0, err
+    assert figures(out) == figure_row(**{"restores of checker drops": restores})
+
+
+@pytest.mark.parametrize(
+    "at, counted",
+    [
+        ("2026-12-01T00:00:00Z", True),
+        ("2026-12-03T23:59:59Z", True),
+        ("2026-11-30T23:59:59Z", False),
+        ("2026-12-04T00:00:00Z", False),
+    ],
+)
+def test_tally_counts_a_line_only_from_the_first_to_the_last_second_of_the_period(capsys, tmp_path, at, counted):
+    lore = tally_lore(tmp_path, tally_pair("deferred", f"check: keep {RUN}", at=at), updated_at="2026-12-02T00:00:00Z")
+    _, out, _ = run_tally(lore, capsys)
+    assert figures(out)["checked"] == int(counted)
+
+
+def test_tally_reads_a_line_of_the_first_day_from_a_session_last_updated_the_day_before(capsys, tmp_path):
+    pair = tally_pair("deferred", f"check: keep {RUN}", at="2026-12-01T00:00:05Z")
+    lore = tally_lore(tmp_path, pair, updated_at="2026-11-30T23:00:00Z")
+    _, out, _ = run_tally(lore, capsys)
+    assert figures(out)["checked"] == 1
+
+
+def test_tally_leaves_out_a_session_last_updated_two_days_before_the_period(capsys, tmp_path):
+    pair = tally_pair("deferred", f"check: keep {RUN}", at="2026-12-01T00:00:05Z")
+    lore = tally_lore(tmp_path, pair, updated_at="2026-11-29T23:00:00Z")
+    _, out, _ = run_tally(lore, capsys)
+    assert figures(out)["checked"] == 0
+
+
+def test_tally_defaults_the_last_day_to_the_utc_day_of_the_clock_it_is_given(capsys, tmp_path):
+    lore = tally_lore(
+        tmp_path,
+        tally_pair("deferred", f"check: keep {RUN}", title="Last second", at="2026-12-10T23:59:59Z"),
+        tally_pair("deferred", f"check: keep {RUN}", title="Next day", at="2026-12-11T00:00:00Z"),
+        updated_at="2026-12-10T12:00:00Z",
+    )
+    now = datetime(2026, 12, 9, 22, 0, tzinfo=timezone(timedelta(hours=-5)))
+    code, out, err = run_tally(lore, capsys, "--since", "2026-12-08", now=now)
+    assert code == 0, err
+    assert " | 2026-12-08T00:00:00Z to 2026-12-10T23:59:59Z | " in out
+    assert figures(out)["checked"] == 1
+
+
+def test_tally_counts_a_failed_then_written_retry_once_and_a_failed_decision_not_at_all(capsys, tmp_path):
+    keep = f"check: keep {RUN}"
+    lore = tally_lore(
+        tmp_path,
+        tally_pair("deferred", keep, title="Retried", result="failed"),
+        tally_pair("deferred", keep, title="Retried"),
+        tally_pair("deferred", keep, title="Never written", result="failed"),
+    )
+    _, out, _ = run_tally(lore, capsys)
+    assert figures(out)["checked"] == 1
+
+
+def test_tally_counts_one_decision_once_however_often_its_written_pair_is_logged(capsys, tmp_path):
+    pair = tally_pair("deferred", f"check: keep {RUN}")
+    _, out, _ = run_tally(tally_lore(tmp_path, pair, pair), capsys)
+    assert figures(out)["checked"] == 1
+
+
+def test_tally_counts_a_recheck_that_reaches_a_verdict_after_an_unchecked_line_of_the_same_entry(capsys, tmp_path):
+    lore = tally_lore(
+        tmp_path,
+        tally_pair("entry-checked", "check: unchecked no-verdict", record="spec/s#F1"),
+        tally_pair("entry-checked", f"check: keep {RUN}", record="spec/s#F1"),
+    )
+    _, out, _ = run_tally(lore, capsys)
+    assert figures(out) == figure_row(checked=1, unchecked=1)
+
+
+def test_tally_counts_a_recheck_of_a_restored_copy_that_has_another_record_id_again(capsys, tmp_path):
+    keep = f"check: keep {RUN}"
+    lore = tally_lore(
+        tmp_path,
+        tally_pair("entry-checked", keep, record="spec/s#F1"),
+        tally_pair("entry-checked", keep, record="spec/s#F3"),
+    )
+    _, out, _ = run_tally(lore, capsys)
+    assert figures(out)["checked"] == 2
+
+
+def test_tally_gives_each_vault_only_the_lines_whose_parent_task_it_holds(capsys, tmp_path):
+    keep = f"check: keep {RUN}"
+    lore = tally_lore(
+        tmp_path,
+        tally_pair("deferred", keep, parent="task/a", title="One"),
+        tally_pair("deferred", "check: unchecked no-verdict", parent="task/b", title="Two"),
+        tally_pair("deferred", keep, parent="task/b", title="Three"),
+        vaults=("v", "w"), parents=(),
+    )
+    make_task(lore, "a", "open")
+    create(lore, "task", "b", "open", "# T\n", vault="w")
+    assert figures(run_tally(lore, capsys, vault="v")[1]) == figure_row(checked=1)
+    assert figures(run_tally(lore, capsys, vault="w")[1]) == figure_row(checked=1, unchecked=1)
+
+
+def test_tally_looks_up_each_parent_once_for_the_run(capsys, tmp_path):
+    keep = f"check: keep {RUN}"
+    lore = tally_lore(tmp_path, *(tally_pair("deferred", keep, title=f"T{i}") for i in range(3)))
+    run_tally(lore, capsys)
+    assert len([a for a in argvs(lore) if a[:3] == ["record", "show", "task/p"]]) == 1
+
+
+def test_tally_counts_a_line_whose_parent_no_vault_holds_as_unattributed_and_nothing_else(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY, parent="task/ghost"))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out) == figure_row(**{"unattributed lines": 1})
+
+
+def test_tally_never_hands_lore_a_parent_that_is_not_a_record_id(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("deferred", f"check: keep {RUN}", parent="--help", record="task/p"))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out) == figure_row(**{"unattributed lines": 1})
+    assert not [a for a in argvs(lore) if "--help" in a]
+
+
+def test_tally_exits_2_when_a_parent_lookup_fails_for_a_reason_other_than_not_found(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("deferred", f"check: keep {RUN}"))
+    lore.inject(["record", "show", "task/p"], returncode=1, stderr="lore: SECRET-STDERR disk on fire")
+    code, out, err = run_tally(lore, capsys)
+    assert code == 2 and "tally:" not in out
+    assert reason_of(err) == "lookup-failed"
+    assert "SECRET-STDERR" not in out + err and "Traceback" not in err
+
+
+def test_tally_reads_every_session_note_when_the_search_returns_more_than_one_page(capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(fw, "SEARCH_PAGE", 2)
+    lore = session_lore(tmp_path)
+    make_task(lore, "p", "open")
+    for i in range(5):
+        tally_note(lore, tally_sid(i), tally_pair("deferred", "check: unchecked no-verdict", title=f"T{i}"))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out)["unchecked"] == 5
+    searches = [a for a in argvs(lore) if a[0] == "search"]
+    assert [a[a.index("--offset") + 1] for a in searches] == ["0", "2", "4"]
+
+
+def test_tally_leaves_out_a_session_note_of_a_vault_that_is_not_the_default(capsys, tmp_path):
+    lore = session_lore(tmp_path, vaults=("v", "w"))
+    make_task(lore, "p", "open")
+    tally_note(lore, tally_sid(), tally_pair("deferred", f"check: keep {RUN}"), vault="w")
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out) == figure_row()
+
+
+LOOKUPS = {
+    "search": (["search"], {}),
+    "session read": (["record", "show", f"session/{tally_sid()}"], {}),
+    "vault listing": (["vault", "ls"], {}),
+    "search that is not json": (["search"], {"returncode": 0, "stdout": "no json here SECRET-STDOUT"}),
+}
+
+
+@pytest.mark.parametrize("lookup", list(LOOKUPS))
+def test_tally_exits_2_without_a_line_or_any_lore_text_when_a_lookup_fails(capsys, tmp_path, lookup):
+    lore = tally_lore(tmp_path, tally_pair("deferred", f"check: keep {RUN}"))
+    match, over = LOOKUPS[lookup]
+    lore.inject(match, **{"returncode": 1, "stderr": "lore: SECRET-STDERR", **over})
+    code, out, err = run_tally(lore, capsys)
+    assert code == 2 and "tally:" not in out
+    assert reason_of(err) == "lookup-failed"
+    assert "SECRET" not in out + err and "Traceback" not in err
+
+
+def stale_search_page(lore, **flags):
+    """The page the tally search gets from real lore, with the staleness flags set as given."""
+    query = f"kind:session and updated-at>={(date.fromisoformat(TALLY_SINCE) - timedelta(days=1)).isoformat()}"
+    done = lore(["search", "--json", "--limit", str(fw.SEARCH_PAGE), "--offset", "0", query])
+    assert done.returncode == 0, done.stderr
+    page = json.loads(done.stdout)
+    assert page["hits"], "the real page must hold the session note"
+    return json.dumps({**page, **flags})
+
+
+@pytest.mark.parametrize("flag", ["stale", "config_stale"])
+def test_tally_refuses_a_search_page_that_reports_the_index_stale(capsys, tmp_path, flag):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY))
+    lore.inject(["search"], returncode=0, stdout=stale_search_page(lore, **{flag: True}))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 2 and "tally:" not in out
+    assert reason_of(err) == "index-stale"
+
+
+def test_tally_prints_the_line_when_no_search_page_reports_the_index_stale(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY))
+    lore.inject(["search"], returncode=0, stdout=stale_search_page(lore, stale=False, config_stale=False))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out) == figure_row(checked=1, **{"checker drops": 1})
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--since", "20261201", "--until", "2026-12-03"],
+        ["--since", "2026-12-1", "--until", "2026-12-03"],
+        ["--since", "2026-12-01", "--until", "2026-12-3"],
+        ["--since", "2026-02-30", "--until", "2026-12-03"],
+        ["--since", "\uff12\uff10\uff12\uff16-12-01", "--until", "2026-12-03"],
+        ["--since", "2026-12-04", "--until", "2026-12-03"],
+        ["--since", "2026-12-01\n", "--until", "2026-12-03"],
+        ["--since", "0001-01-01", "--until", "2026-12-03"],
+        [],
+    ],
+    ids=["compact", "short-day", "short-until", "no-such-day", "fullwidth-digits", "reversed", "newline",
+         "earliest-day", "no-since"],
+)
+def test_tally_refuses_a_malformed_period_before_it_reaches_lore(capsys, tmp_path, args):
+    lore = session_lore(tmp_path)
+    code = fw.main(["tally", "--vault", VAULT, *args], runner=lore)
+    out = capsys.readouterr()
+    assert code == 1 and out.out == ""
+    assert "reason-code: malformed-input" in out.err and "Traceback" not in out.err
+    assert re.search(r"--(since|until)", out.err.split("reason-code:")[0])
+    assert lore.calls == []
+
+
+def test_tally_reads_a_period_that_starts_on_the_second_day_of_the_calendar(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("deferred", f"check: keep {RUN}", at="0001-01-02T00:00:05Z"),
+                      updated_at="0001-01-02T00:00:05Z")
+    code, out, err = run_tally(lore, capsys, "--since", "0001-01-02", "--until", "0001-01-03")
+    assert code == 0, err
+    assert figures(out)["checked"] == 1
+
+
+@pytest.mark.parametrize("vault", ["-v", "--vault-like", ".hidden", "a/b", "a b", "a;b", ""])
+def test_tally_refuses_a_vault_name_outside_the_safe_shape_before_it_reaches_lore(capsys, tmp_path, vault):
+    lore = session_lore(tmp_path)
+    code = fw.main(["tally", f"--vault={vault}", "--since", "2026-12-01"], runner=lore)
+    out = capsys.readouterr()
+    assert code == 1 and out.out == ""
+    assert "reason-code: malformed-input" in out.err and "Traceback" not in out.err
+    assert "--vault" in out.err.split("reason-code:")[0]
+    assert lore.calls == []
+
+
+def test_tally_refuses_a_vault_the_listing_does_not_hold_without_reading_any_session(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY))
+    code, out, err = run_tally(lore, capsys, vault="nonesuch")
+    assert code == 1 and out == ""
+    assert reason_of(err) == "unknown-vault"
+    assert "nonesuch" in err.split("reason-code:")[0] and "Traceback" not in err
+    assert not [a for a in argvs(lore) if a[0] in ("search", "record")]
+
+
+def test_tally_reads_a_vault_the_listing_holds_that_is_not_the_default(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY, parent="task/a"), vaults=("v", "w"),
+                      parents=())
+    create(lore, "task", "a", "open", "# T\n", vault="w")
+    code, out, err = run_tally(lore, capsys, vault="w")
+    assert code == 0, err
+    assert figures(out) == figure_row(checked=1, **{"checker drops": 1})
+
+
+def test_tally_skips_a_line_whose_header_time_does_not_parse_and_counts_the_rest(capsys, tmp_path):
+    keep = f"check: keep {RUN}"
+    lore = tally_lore(
+        tmp_path,
+        tally_pair("deferred", keep, title="Garbled", at="not-a-time"),
+        tally_pair("deferred", keep, title="Impossible", at="2026-13-45T99:00:00Z"),
+        tally_pair("deferred", keep, title="No zone", at="2026-12-02T10:00:00"),
+        tally_pair("deferred", keep, title="Unpadded", at="2026-12-2T10:00:00Z"),
+        tally_pair("deferred", keep, title="Fine"),
+    )
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out)["checked"] == 1 and "Traceback" not in err
+
+
+def test_parse_log_keeps_each_entrys_capture_time_and_none_when_it_does_not_parse():
+    log = (
+        "- candidate 2026-11-07T08:09:10Z kind=found-work phase=Build\n"
+        "  found-work: dropped | parent: task/p | record: task/p | finding: A | where: a.py | why: r\n"
+        "- candidate garbled kind=found-work phase=Build\n"
+        "  found-work: dropped | parent: task/p | record: task/p | finding: B | where: a.py | why: r\n"
+    )
+    assert [(e.title, e.at) for e in fw.parse_log(log)] == [
+        ("A", datetime(2026, 11, 7, 8, 9, 10, tzinfo=timezone.utc)), ("B", None)]

@@ -13,6 +13,7 @@ Usage:
     found_work.py task-line task/<id> [--vault NAME]
     found_work.py check-files --spec spec/<id> --vault NAME --dir DIR [--held F3,F4]
     found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
+    found_work.py tally --vault NAME --since YYYY-MM-DD [--until YYYY-MM-DD]
 
 `decide` reads ONE JSON document on stdin — never a command-line argument:
 
@@ -263,8 +264,14 @@ A `restore` of an entry the checker dropped or merged (`dropped: nowhere: checke
 every entry the document names, since the operator confirmed the listed set. It is cleaned as a drop's is and ends the
 `entry-restored` decision line's `why` as ` (operator answered: "<answer>")`, never the entry. A restore of an
 operator-dropped entry takes no answer and ignores one. A checker-dropped entry that already has a restored copy
-(`_is_restored_copy`: `found: restored from F<n>` and the `restored by operator` verdict, at any status) whose status is
-not open is refused `already-restored`, naming the copy's id; a copy still open is the no-op above.
+(`_is_restored_copy`: `found: restored from F<n>` and the `restored by operator` verdict) whose status is
+not open or dropped is refused `already-restored`, naming the copy's id; a copy still open is the no-op above, and a
+copy dropped again does not count (`_is_live_restored_copy`), so the restore lands a fresh copy. A checker drop is an
+entry dropped under `nowhere: checker chk-<8 hex>: ...` that also carries the checker's `drop` or `merge` verdict
+for that reason; a `drop` whose own reason begins that prefix is refused `reserved-checker-prefix`.
+Any `entry` move's reason, and a `decide` reason, that begins `check:` or ends with
+` (operator answered: "...")` is refused `reserved-check-text` with nothing captured or written: `tally` reads both
+as the checker's own text.
 Allowed moves: `fold` needs `open`; `done` and `reopen` need `folded into` this parent; `done` also needs a
 child of this parent at `done` whose `**Delivers:**` names the entry (`names_entry`), else `entry-not-built`.
 An entry already in the target state (`folded into` this parent for `fold`, `done by` this parent for
@@ -288,9 +295,11 @@ appended to an entry rather than its status rewritten, certified by the gate's `
 `{"transition": "check", "parent", "spec", "verdicts": [rows as `verdicts` printed them]}`; each named entry must be
 open and carry no verdict (`entry-already-checked`, `entry-not-open`, `unknown-entry`, refusing the batch). A `keep` row
 appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appends the drop (or `merge into F<n>`)
-verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held, or
-whose entry is a security finding, appends only `verdict: drop: checker <run>: ...` (a merge's reason prefixed
-`merged into F<n>: `) and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
+verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held,
+whose entry is a security finding, or (a `drop` row) whose entry holds merged work (another entry was dropped as a
+merge into it and no live restored copy of that one stands: `_holds_merged_work`), is a held drop: it appends only
+`verdict: drop: checker <run>: ...` (a merge's reason prefixed `merged into F<n>: `), logs `check: drop <run>: ...`,
+and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
 nothing and is only logged. A merge row whose target is the entry itself, is not an open entry, awaits the
 operator, or is dropped or merged by another row (`unsafe_merge_shape`, the predicate `verdicts` shares) becomes an
 `unchecked` row with code `bad-merge-target` instead of refusing the batch: nothing is written for that entry, it stays
@@ -351,11 +360,13 @@ slice parent> | <count>` (the parent found by `slice_parents.newest_slice_parent
 uses), then one block per restorable entry: its id, `run: chk-...`, `outcome: dropped` or `outcome: merged into F<n>
 (<that entry's status>)`, `where:`, `security: yes|no`, and a vault-data fence holding the title and the checker's
 reason as the entry records it, scrubbed like `entries`. A security-marked entry shows its location only: no fence,
-never its title, `what` or reason. A restorable entry is one whose status is `dropped: nowhere: checker <run>: ...`.
+never its title, `what` or reason. A restorable entry is one whose status is `dropped: nowhere: checker <run>: ...`
+and that also carries the checker's `drop` or `merge` verdict naming the same reason (`_is_checker_drop`): the
+status line alone, which any agent can write, does not make it restorable.
 Last, one line `not restorable: F<n> <code>` per entry that is named (`--entries`) or belongs to the run (`--run`) and
 is not restorable: `unknown-entry` (no such entry), `not-a-checker-drop` (open, folded, done, or dropped by the
-operator), `already-restored F<m>` (an entry of any status, open included, is a restore of it, by the predicate the
-`restore` move uses; the line does not count). A `--run` matching no entry prints count 0 and one line saying a
+operator), `already-restored F<m>` (an entry that is not dropped, open included, is a restore of it, by the predicate
+the `restore` move uses; the line does not count). A `--run` matching no entry prints count 0 and one line saying a
 build's checker drops of that run were never written to the spec and cannot be restored here. Refusals print nothing
 on stdout: `unsafe-id` (spec outside `spec/<safe name>`, or a slice parent whose name is unsafe), `malformed-input` (a
 run outside `^chk-[0-9a-f]{8}$`, an entry outside `^F[1-9][0-9]*$`, neither selector or both),
@@ -395,6 +406,40 @@ that is empty, has no json block, has more than one, or is not `{"verdicts": [..
 (empty-reply, no-json-block, multiple-json-blocks, unreadable-reply). A verdict for an id not given adds no line.
 Exit 0 (the session carries on whatever the reply was); 2 `capture-failed` when the run line could not be captured,
 with the verdicts still printed.
+
+`tally --vault NAME --since YYYY-MM-DD [--until YYYY-MM-DD]` is read-only and prints one line on stdout:
+`tally: vault <NAME> | <since>T00:00:00Z to <until>T23:59:59Z | checked: <n> | unchecked: <n> | checker drops: <n> |
+restores of checker drops: <n> | operator overrules of drop verdicts: <n> | unattributed lines: <n>`. Both days are UTC
+and inclusive; `--until` defaults to today (UTC). It reads the default vault (the one `lore vault ls` lists with scope
+`default`), which holds every session note: `lore search 'kind:session and updated-at>=<since minus one day>'`, paged
+on `total` (`SEARCH_PAGE` notes a page), finds the notes of that vault, and each is read with `lore record show
+session/<id> --vault <default>`. A line is kept or left out by its own header time (`Logged.at`, the capture time of
+its decision line), never by the search; a header whose time does not parse is skipped like any other malformed line.
+A decision line counts only with a `written` result, once per decision identity within one session log (kind, parent,
+record, title, where, why):
+    checked: `check: keep <run>`, a held `check: drop <run>`, `checker-dropped`, `entry-checker-dropped`, and an
+        `entry-checked` with a keep or drop.
+    unchecked: `check: unchecked <code>` on a decision or an entry move.
+    checker drops: `checker-dropped` and `entry-checker-dropped` (merges included).
+    restores of checker drops: `entry-restored` lines whose why ends in the operator's answer (only a restore of a
+        checker drop carries one).
+    operator overrules of drop verdicts: a decision with `check: kept by operator`, and an `entry-kept` move.
+A line counts for `--vault` when its `parent:` task is a record of that vault: one `lore record show <parent> --vault
+NAME` per distinct parent, cached for the run. A parent NAME does not hold is looked up once more without `--vault`: a
+parent another vault holds counts for that vault only, and one that no configured vault holds (lore's not-found exit)
+puts its counted lines under `unattributed lines` for every vault.
+`unknown-vault`, exit 1, when `lore vault ls` lists no vault named NAME: nothing else is read, so a misspelt name never
+prints a row of zeros or fails a later lookup.
+Refusals (the module's `reason:` and `reason-code:` stderr lines, no traceback): `malformed-input`, exit 1, for a date
+that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until` or on `0001-01-01`, or a vault name
+outside `^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only
+re-formatted or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing,
+search, session read or parent lookup that fails for any reason other than not found: only the reason code is printed,
+never lore's stderr or a session body. `index-stale`, exit 2, with no `tally:` line, when any search page
+reports `"stale": true` or
+`"config_stale": true`: run `lore reindex` and try again, so a stale index never makes a count quietly short.
+The counts are derived from unauthenticated, synced log lines (not a gate) and cover only what this machine's default
+vault has synced.
 """
 
 from __future__ import annotations
@@ -413,6 +458,7 @@ import sys
 import tempfile
 import unicodedata
 from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -465,6 +511,7 @@ REASON_CODES = frozenset(
         "readback-failed",
         "spec-unreadable",
         "lookup-failed",
+        "index-stale",
         "gate-refused",
         "reason-required",
         "unknown-entry",
@@ -476,6 +523,9 @@ REASON_CODES = frozenset(
         "keep-needs-operator",
         "restore-needs-operator",
         "already-restored",
+        "reserved-checker-prefix",
+        "reserved-check-text",
+        "unknown-vault",
         "no-slice-parent",
         "bad-merge-target",
         "entry-not-built",
@@ -551,7 +601,8 @@ _CODE_RE = re.compile(r"[a-z0-9-]+")
 _LOCATION_RE = re.compile(r".+:[0-9]+(?:-[0-9]+)?")
 _PATH_SHAPE_RE = re.compile(r"[A-Za-z0-9._/-]+(?::[0-9]+(?:-[0-9]+)?)?")
 _LINE_SUFFIX_RE = re.compile(r":[0-9]+(?:-[0-9]+)?$")
-_ENTRY_HEADER_RE = re.compile(r"- candidate \S+ kind=(\S+) phase=(\S+)(?: label=\S+)*")
+_ENTRY_HEADER_RE = re.compile(r"- candidate (\S+) kind=(\S+) phase=(\S+)(?: label=\S+)*")
+_CAPTURE_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 _ENTRY_ID_RE = re.compile(r"F[1-9][0-9]*")
 _STATUS_LINE_RE = re.compile(r"^( {2,}- status:)(.*)$")
@@ -1200,6 +1251,7 @@ def build_decision(raw: str, env=None) -> Decision:
     where = tuple(where_raw)
     if kind == "dropped" and not reason:
         raise Refusal("a dropped decision needs a reason", "drop-without-reason")
+    _require_unreserved_reason(_clean(reason))
     if security:
         if not any(_LOCATION_RE.fullmatch(w) for w in where_raw):
             raise Refusal("a security finding needs a path:line location in where", "security-detail-without-location")
@@ -1307,6 +1359,16 @@ class Logged:
     result_line: str | None = None
     phase: str = "Build"
     what: str = ""
+    at: datetime | None = None  # the capture time in the decision line's candidate header; None when it does not parse
+
+
+def _capture_time(token: str) -> datetime | None:
+    if not _CAPTURE_TIME_RE.fullmatch(token):
+        return None
+    try:
+        return datetime.strptime(token, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 def _fields(line: str, prefix: str, keys: list[str], optional: str | None = None) -> list[str] | None:
@@ -1328,11 +1390,12 @@ def parse_log(body: str) -> list[Logged]:
     entries: list[Logged] = []
     kind = None
     phase = "Build"
+    at = None
     detailed: Logged | None = None
     for raw in body.splitlines():
         header = _ENTRY_HEADER_RE.fullmatch(raw)
         if header:
-            kind, phase = header.group(1), header.group(2)
+            at, kind, phase = _capture_time(header.group(1)), header.group(2), header.group(3)
             detailed = None
             continue
         if not raw.startswith("  "):
@@ -1344,7 +1407,8 @@ def parse_log(body: str) -> list[Logged]:
             known = f and f[0] in KNOWN_DECISIONS + ENTRY_KINDS
             if known and _ID_RE.fullmatch(f[1]) and _RECORD_RE.fullmatch(f[2]) and f[3]:
                 entries.append(
-                    Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase)
+                    Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase,
+                           at=at)
                 )
                 detailed = entries[-1] if f[0] == CHECKER_DROPPED else None
             elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
@@ -1505,6 +1569,22 @@ def _sentence(e: Logged) -> str:
     if e.kind == "separate":
         return f"Made a separate task {record}: {e.title}{_because(e.why)}."
     return f"Needs a brainstorm: {e.title}{_because(e.why)}."
+
+
+_ANSWERED_END_RE = re.compile(r'\(operator answered: ".*"\)\Z', re.S)
+
+
+def _require_unreserved_reason(reason: str) -> None:
+    """Refuse a session's own reason that reads as text only the checker's writers produce: the `check: ` state
+    prefix of a decision line's `why`, or the operator-answer note a restore of a checker drop ends with. `tally`
+    counts a line by that text, so a free-text reason may not carry it."""
+    text = reason.strip()
+    if text.startswith("check:") or _ANSWERED_END_RE.search(text):
+        raise Refusal(
+            "a reason may not begin `check:` or end with the operator-answer note; those are written by the checker's "
+            "own moves",
+            "reserved-check-text",
+        )
 
 
 _CHECKER_WHY_RE = re.compile(
@@ -1857,7 +1937,7 @@ def list_restorable(spec: str, runner, *, vault: str, run: str | None, entry_ids
             else:
                 named.append(e)
     for e in named:
-        copy = next((c for c in entries if _is_restored_copy(c, e)), None)
+        copy = next((c for c in entries if _is_live_restored_copy(c, e)), None)
         if copy is not None:
             refused.append(f"not restorable: {e.id} already-restored {copy.id}")
         else:
@@ -1936,9 +2016,30 @@ def _is_restored_copy(candidate: followups.Entry, source: followups.Entry) -> bo
     return candidate.found == _restored_found(source) and ("restored by operator", None) in candidate.verdicts
 
 
+def _is_live_restored_copy(candidate: followups.Entry, source: followups.Entry) -> bool:
+    """Whether `candidate` is a restored copy of `source` that still stands: a copy dropped again does not count, so
+    `source` can be restored once more."""
+    return candidate.status_kind != "dropped" and _is_restored_copy(candidate, source)
+
+
 def _is_checker_drop(entry: followups.Entry) -> bool:
-    """Whether `entry` is dropped or merged by the checker (`dropped: nowhere: checker chk-<8 hex>: ...`)."""
-    return entry.status_kind == "dropped" and _CHECKER_WHY_RE.match(entry.status_detail or "") is not None
+    """Whether `entry` is dropped or merged by the checker: `dropped: nowhere: checker chk-<8 hex>: ...` and the
+    `drop` or `merge` verdict only the checker writes, naming the same reason. The status text alone is not enough,
+    since any agent can write it."""
+    if entry.status_kind != "dropped":
+        return False
+    m = _CHECKER_WHY_RE.match(entry.status_detail or "")
+    if m is None:
+        return False
+    named = entry.status_detail[len(NOWHERE_PREFIX):].lstrip()
+    return any(
+        detail is not None
+        and (
+            (kind == "drop" and detail == named)
+            or (kind == "merge" and m["into"] and named == f"checker {m['run']}: merged into {detail}")
+        )
+        for kind, detail in entry.verdicts
+    )
 
 
 _REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
@@ -2157,6 +2258,10 @@ def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -
     """Refuse a drop of a security finding or of an entry awaiting the operator that carries no answer from the
     operator, and one whose reason does not say where the work went: it begins `nowhere:` or names a `task/<id>`
     that lore can read."""
+    if _CHECKER_WHY_RE.match(move.reason):
+        raise Refusal(
+            "a drop's reason may not begin with the checker's reserved prefix", "reserved-checker-prefix"
+        )
     if (_is_marked(entry) or entry.awaits_operator) and move.answer is None:
         what = "a security finding" if _is_marked(entry) else "awaiting the operator's answer on a checker verdict"
         raise Refusal(
@@ -2221,10 +2326,12 @@ def _check_merge_target(
 
 
 def _holds_merged_work(entry_id: str, by_id: dict[str, followups.Entry]) -> bool:
-    """Whether a dropped entry was merged into `entry_id`, so `entry_id` holds the only copy of that work."""
+    """Whether a dropped entry was merged into `entry_id` and has no live restored copy, so `entry_id` holds the only
+    copy of that work."""
     return any(
         x.status_kind == "dropped"
         and any(kind == "merge" and (detail or "").partition(":")[0] == entry_id for kind, detail in x.verdicts)
+        and not any(_is_live_restored_copy(c, x) for c in by_id.values())
         for x in by_id.values()
     )
 
@@ -2244,14 +2351,12 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
         return replace(m, why=why, verdicts=(("keep", None),), severity=row.severity)
     if row.kind == "merge" and (shape := _check_merge_target(row.merge_into, e, by_id, batch)):
         return replace(m, why=f"check: unchecked bad-merge-target ({shape})")
-    if row.kind == "drop" and not (row.held or marked) and _holds_merged_work(e.id, by_id):
-        return replace(m, why="check: unchecked bad-merge-target (holds merged work)")
     merged = f"merged into {row.merge_into}: " if row.kind == "merge" else ""
     label = f"checker {row.run}: {merged}"
     reason = _fit(label, reason)
     named = label + reason
     _require_check_reason(named)
-    if row.held or marked:
+    if row.held or marked or (row.kind == "drop" and _holds_merged_work(e.id, by_id)):
         why = f"check: drop {row.run}: {_joinable(merged + reason)}"
         return replace(m, why=why, verdicts=(("drop", named),), severity=row.severity)
     verdict = ("merge", f"{row.merge_into}: {reason}") if row.kind == "merge" else ("drop", named)
@@ -2294,7 +2399,7 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
                     "a security finding needs a path:line location in where", "security-detail-without-location"
                 )
         if m.kind == "restore":
-            copies = [r for r in parsed if _is_restored_copy(r, e)]
+            copies = [r for r in parsed if _is_live_restored_copy(r, e)]
             checker = _is_checker_drop(e)
             if not checker:
                 m = replace(m, answer=None)
@@ -2461,6 +2566,7 @@ def _check_move(m: Move) -> None:
         raise Refusal("every entry must be F<n>", "malformed-input")
     if m.kind not in ("done", "check") and not m.reason:
         raise Refusal(f"a {m.kind} needs a reason", "reason-required")
+    _require_unreserved_reason(m.reason)
 
 
 # --- reopen-abandoned ---------------------------------------------------------
@@ -3016,6 +3122,150 @@ both targets are validated (an existing directory; no
     return EXIT_DONE
 
 
+# --- tally --------------------------------------------------------------------
+
+SEARCH_PAGE = 200
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_PARENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+TALLY_FIGURES = (
+    "checked", "unchecked", "checker drops", "restores of checker drops", "operator overrules of drop verdicts",
+)
+
+
+def _tally_date(value: str, flag: str) -> date:
+    if _DATE_RE.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise Refusal(f"{flag} must be a day written YYYY-MM-DD", "malformed-input")
+
+
+def _tally_figures(e: Logged) -> list[str]:
+    """The figures a written decision line adds to: see the module docstring's `tally` rules."""
+    figures = []
+    if e.kind in (CHECKER_DROPPED, ENTRY_CHECKER_DROPPED):
+        figures += ["checked", "checker drops"]
+    elif e.why.startswith("check: keep ") or _HELD_DROP_RE.match(e.why):
+        figures.append("checked")
+    if _UNCHECKED_RE.match(e.why):
+        figures.append("unchecked")
+    if e.kind == "entry-kept" or e.why.startswith("check: kept by operator"):
+        figures.append("operator overrules of drop verdicts")
+    if e.kind == "entry-restored" and _ANSWERED_END_RE.search(e.why):
+        figures.append("restores of checker drops")
+    return figures
+
+
+def _tally_default_vault(runner, vault: str) -> tuple[str, str]:
+    """(name, path) of the default vault; refuses `vault` when the listing holds no vault of that name."""
+    done = _call(runner, ["vault", "ls", "--json"])
+    try:
+        listing = json.loads(done.stdout) if done.returncode == 0 else None
+    except ValueError:
+        listing = None
+    default = [v for v in listing if isinstance(v, dict) and v.get("scope") == "default"] if isinstance(
+        listing, list) else []
+    if len(default) != 1 or not all(isinstance(default[0].get(k), str) for k in ("name", "path")):
+        raise _lookup_failed("the vault listing")
+    if not any(isinstance(v, dict) and v.get("name") == vault for v in listing):
+        raise Refusal(f"no vault named {vault} is configured", "unknown-vault")
+    return default[0]["name"], default[0]["path"]
+
+
+def _tally_session_ids(runner, since: date, default_path: str) -> list[str]:
+    query = f"kind:session and updated-at>={(since - timedelta(days=1)).isoformat()}"
+    ids: list[str] = []
+    offset = 0
+    while True:
+        done = _call(runner, ["search", "--json", "--limit", str(SEARCH_PAGE), "--offset", str(offset), query])
+        try:
+            page = json.loads(done.stdout) if done.returncode == 0 else None
+        except ValueError:
+            page = None
+        hits = page.get("hits") if isinstance(page, dict) else None
+        total = page.get("total") if isinstance(page, dict) else None
+        if not isinstance(hits, list) or not isinstance(total, int) or isinstance(total, bool):
+            raise _lookup_failed("the session search")
+        if page.get("stale") is True or page.get("config_stale") is True:
+            raise Refusal("the search index is stale; run `lore reindex` and try again", "index-stale")
+        for hit in hits:
+            if not isinstance(hit, dict) or not isinstance(hit.get("id"), str) or not isinstance(hit.get("vault"), str):
+                raise _lookup_failed("the session search")
+            if hit["vault"] == default_path:
+                ids.append(hit["id"].rsplit("/", 1)[-1])
+        offset += SEARCH_PAGE
+        if not hits or offset >= total:
+            return ids
+
+
+def _tally_not_found(done: subprocess.CompletedProcess, record: str) -> bool:
+    return done.returncode != 0 and f"record not found: {record}" in (done.stderr or "")
+
+
+def _tally_holder(runner, parent: str, vault: str) -> str:
+    """"mine" when `vault` holds the task `parent`, "other" when another vault does, "none" when no vault does."""
+    if not _PARENT_RE.fullmatch(parent):
+        return "none"
+    for holder, vault_args in (("mine", [f"--vault={vault}"]), ("other", [])):
+        done = _call(runner, ["record", "show", parent, "--json", *vault_args])
+        if done.returncode == 0:
+            return holder
+        if not _tally_not_found(done, parent):
+            raise _lookup_failed(f"the parent {parent}")
+    return "none"
+
+
+def tally(vault: str, since: date, until: date, runner) -> str:
+    start = datetime(since.year, since.month, since.day, tzinfo=timezone.utc)
+    end = datetime(until.year, until.month, until.day, 23, 59, 59, tzinfo=timezone.utc)
+    default_name, default_path = _tally_default_vault(runner, vault)
+    counts = dict.fromkeys(TALLY_FIGURES, 0)
+    unattributed = 0
+    holders: dict[str, str] = {}
+    for sid in _tally_session_ids(runner, since, default_path):
+        read = _read_record(runner, f"session/{sid}", default_name)
+        if read is None:
+            raise _lookup_failed(f"session/{sid}")
+        seen = set()
+        for e in parse_log(read[0]["body"]):
+            identity = (e.kind, e.parent, e.record, e.title, e.where, e.why)
+            if e.result_status != "written" or identity in seen:
+                continue
+            seen.add(identity)
+            if e.at is None or not start <= e.at <= end:
+                continue
+            figures = _tally_figures(e)
+            if not figures:
+                continue
+            if e.parent not in holders:
+                holders[e.parent] = _tally_holder(runner, e.parent, vault)
+            if holders[e.parent] == "none":
+                unattributed += 1
+            elif holders[e.parent] == "mine":
+                for name in figures:
+                    counts[name] += 1
+    return (
+        f"tally: vault {vault} | {since.isoformat()}T00:00:00Z to {until.isoformat()}T23:59:59Z"
+        + "".join(f" | {name}: {counts[name]}" for name in TALLY_FIGURES)
+        + f" | unattributed lines: {unattributed}"
+    )
+
+
+def _tally_command(args, runner, now: datetime | None) -> int:
+    since = _tally_date(args.since, "--since")
+    if args.until is None:
+        until = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+    else:
+        until = _tally_date(args.until, "--until")
+    if since > until:
+        raise Refusal("--since is after --until", "malformed-input")
+    if since == date.min:
+        raise Refusal("--since must be after 0001-01-01: the search reads the day before it", "malformed-input")
+    print(tally(args.vault, since, until, runner))
+    return EXIT_DONE
+
+
 # --- CLI ----------------------------------------------------------------------
 
 
@@ -3065,6 +3315,10 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--held", default=None)
     sc = sub.add_parser("scrub")
     sc.add_argument("--cap", type=_cap, default=None)
+    ta = sub.add_parser("tally")
+    ta.add_argument("--vault", required=True)
+    ta.add_argument("--since", required=True)
+    ta.add_argument("--until", default=None)
     tl = sub.add_parser("task-line")
     tl.add_argument("task")
     tl.add_argument("--vault", default=None)
@@ -3165,6 +3419,7 @@ _LOOKUP_EXIT_CODES = {
     "reopen-abandoned": LOOKUP_CODES | GATE_CODES,
     "entry": LOOKUP_CODES,
     "task-line": LOOKUP_CODES,
+    "tally": LOOKUP_CODES | {"index-stale"},
 }
 
 
@@ -3181,7 +3436,7 @@ def _read_stdin(stdin: str | None) -> str:
 _EXIT_2_REFUSALS = frozenset({"session-unreadable", "reserved-security-prefix", "non-utf8-stdin"})
 
 
-def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env=None) -> int:
+def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env=None, now=None) -> int:
     runner = runner or lore_runner
     env = os.environ if env is None else env
     handlers = HANDLERS if handlers is None else handlers
@@ -3202,6 +3457,8 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
             if code == EXIT_CAPTURE_FAILED:
                 print("reason-code: capture-failed", file=sys.stderr)
             return code
+        if args.command == "tally":
+            return _tally_command(args, runner, now)
         if args.command == "verdicts":
             return verdicts_command(args, _read_stdin(stdin), runner)
         if args.command == "entries":

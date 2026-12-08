@@ -1162,3 +1162,23 @@ def test_valid_utf8_with_non_ascii_text_on_stdin_is_still_decided(seam):
     r = _decide_bytes(seam, raw)
     assert r.returncode == 0, r.stderr
     assert "caf\u00e9" in "".join(found_work_lines(seam.session_text()))
+
+
+# --- tally ----------------------------------------------------------------------
+
+
+def test_tally_prints_its_line_from_a_real_session_note_of_the_default_vault(seam):
+    done = seam.lore("record", "create", "--kind", "task", "--title", "x", "--status", "open", stdin="# T\n")
+    assert done.returncode == 0, done.stderr
+    r = seam.decide(decision(
+        decision="checker-dropped", parent="task/x", reason="unused",
+        check={"verdict": "drop", "reason": "dup", "run": "chk-0a1b2c3d"},
+    ))
+    assert r.returncode == 0, r.stderr
+    r = seam.script("tally", "--vault", "default", "--since", "2000-01-01", "--until", "2999-12-31")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == (
+        "tally: vault default | 2000-01-01T00:00:00Z to 2999-12-31T23:59:59Z | checked: 1 | unchecked: 0"
+        " | checker drops: 1 | restores of checker drops: 0 | operator overrules of drop verdicts: 0"
+        " | unattributed lines: 0\n"
+    )
