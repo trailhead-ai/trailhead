@@ -54,7 +54,7 @@ watches each one-off. A one-off does not inherit the session's conversation: its
 `oneoff --role` refuses any role that holds a write or web tool.
 
 **Council** — four-lens review panel dispatched as a parallel quartet by a
-the plan run's council step (four `council-reviewer` workers), and each member is also dispatchable
+the plan run's council step (four lens workers: `council-builder`, `council-breaker`, `council-attacker` and `council-advocate`), and each member is also dispatchable
 standalone:
 - `craft:builder` (architecture)
 - `craft:breaker` (tests/failure modes)

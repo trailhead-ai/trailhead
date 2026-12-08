@@ -54,6 +54,8 @@ For a run worker the guard denies:
                           web-safe input file (case, a trailing s and a hyphen split do not matter), or is the
                           third search of one attempt. Each search that passes the word checks appends one
                           line to WEB_COUNT_FILE in the run directory, outside every attempt folder;
+    retired-role          any Read, Grep, Glob or write by a role no step file names that an open run started
+                          (below);
     oneoff-write          any Write, Edit, MultiEdit or NotebookEdit by the one-off worker (below);
     unresolvable          a call whose paths, working directory or run state cannot be resolved.
 
@@ -67,8 +69,17 @@ its scope); every file-tool write is `oneoff-write`; WebFetch is `web-fetch` and
 are recorded in the runs it is scoped to. Every other role, the executor included, is untouched by it.
 
 A group step's branches are judged by role: a role is the current worker of every open branch whose declared
-agent it is, and a write is allowed inside the open attempt of any of them. Branches that share one agent can
-therefore write into each other's open attempt folders; only branches with different agents are kept apart.
+agent it is, and a write is allowed inside the open attempt of any of them. The invariant is one agent per branch:
+the step loader refuses a group step whose branches name one agent (`branches-share-agent`), so a branch's
+worker can write only into its own attempt and a write into a sibling branch's attempt is `no-current-worker`.
+
+The retired role. A role that no step file names and that is not the one-off worker is not judged, with one
+exception: when some open run of the working directory's repository has a `worker-started` event of that role
+on a step branch (a run that began before its agent was removed from the step file), the role is denied every
+Read, Grep, Glob, Write, Edit, MultiEdit and NotebookEdit as `retired-role`, and the denial is recorded in each of
+those runs' denials files. A role that only a one-off started (events on the `oneoff` branch), a run whose state
+cannot be read and a repository with no open run leave the role unjudged. The one-off worker is judged first, by
+its own rules, so this rule never reaches it.
 
 Paths are resolved on every call: `~` and relative paths first (relative to the payload's `cwd`), then
 `os.path.realpath`, so a symlink or a `..` cannot name a protected place another way. Read denials also
@@ -372,6 +383,29 @@ def _oneoff_runs(cwd: str, env, lore: _Lore, now) -> list:
     return [(r[1], r[2]) for r in mine]
 
 
+def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
+    """The run directories of the open runs of the working directory's repository that started `role` on a step
+    branch; none when no run is open, a run's state cannot be read, or only a one-off started it."""
+    if not (isinstance(cwd, str) and os.path.isabs(cwd) and "\x00" not in cwd):
+        return []
+    ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
+    try:
+        pl = run_dir._place(ctx.git, cwd, env)
+        reads = [run_dir.read_run(ctx, cwd, o["runid"]) for o, _ in run_dir._open_runs(ctx, pl)]
+    except Exception:
+        return []
+    started = [
+        r
+        for r in reads
+        if not r[3]
+        and any(
+            e["type"].endswith(".worker-started.v1") and e["branch"] != ONEOFF_BRANCH and e["data"].get("role") == role
+            for e in r[2].events
+        )
+    ]
+    return [r[1] for r in started]
+
+
 def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, state, steps: list[dict]) -> str | None:
     target = _absolute(_text(tool_input.get(WRITE_TOOLS[tool])), cwd, env)
     if not _is_current_worker(state, role, steps):
@@ -444,12 +478,18 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
     now = now or (lambda: datetime.now(timezone.utc))
     steps = worker_steps(_plugin_root(env))
     oneoff = role == ONEOFF_ROLE
-    if not oneoff and role not in {s["agent"] for s in steps}:
+    unnamed = not oneoff and role not in {s["agent"] for s in steps}
+    if unnamed and tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS:
         return True, ""
     if tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS and tool_name not in (WEB_FETCH, WEB_SEARCH):
         return True, ""
     lore = _Lore(runner)
     cwd = payload.get("cwd") if isinstance(payload, dict) else None
+    if unnamed:
+        retired = _retired_run_roots(role, cwd, env, lore, now)
+        if not retired:
+            return True, ""
+        return _verdict("retired-role", role, tool_name, retired, env, now)
     root = state = run_rule = None
     record_roots: list = []
     candidates: list = []
@@ -475,6 +515,10 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
         rule = "unresolvable"
     if rule is None:
         return True, ""
+    return _verdict(rule, role, tool_name, record_roots, env, now)
+
+
+def _verdict(rule: str, role: str, tool_name, record_roots: list, env, now):
     shown = tool_name if isinstance(tool_name, str) and TOOL_RE.fullmatch(tool_name) else "unknown"
     log_only = env.get(LOG_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
     _record(record_roots, role, shown, rule, now, log_only)

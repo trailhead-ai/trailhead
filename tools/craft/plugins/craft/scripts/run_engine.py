@@ -91,13 +91,14 @@ answer) gets two more inputs: `answer_file`, the absolute path of the stored wor
 answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
-`second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `loop-cap` (a loop
-script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets none; the park action
+`second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `agent-retired` (a
+branch's open attempt was started as an agent the step file no longer names for that branch; `role` is the started
+agent), `loop-cap` (a loop script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets none; the park action
 carries `limit`), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since the last
 operator answer in the log),
 `script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
 step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
-event of its own. The `second-failure` message also names the latest denial that blocked a call of the parked
+event of its own. The `second-failure` and `agent-retired` messages also name the latest denial that blocked a call of the parked
 role, as the worker guard recorded it in the run directory (`worker_guard.latest_denial`), when there is one.
 
 A one-off (`oneoff`) starts `oneoff-worker`, or the --role named, as an ordinary subagent only, never a fork, so
@@ -426,12 +427,30 @@ def next_action(history: list[dict], stepfile: dict, records=None) -> dict:
     return {"action": "end", "phase": "entered", "step": step["name"], "seq": cur["seq"]}
 
 
+def _retired(spec: dict, here: list[dict], branch: str, step_name: str) -> dict | None:
+    """A park when the branch's open attempt was started as an agent other than the one the step file names for
+    it now (the agent was removed or renamed after the run began)."""
+    started = _of_branch(here, "attempt-started", branch)
+    if not started:
+        return None
+    last = max(started)
+    if last in _of_branch(here, "attempt-verdict", branch):
+        return None
+    began = _of_branch(here, "worker-started", branch).get(last)
+    if began is None or began["data"]["role"] == spec["agent"]:
+        return None
+    return _park("agent-retired", step_name, branch=branch, role=began["data"]["role"])
+
+
 def _after_group(step, seq, here, history, stepfile, records) -> dict:
     """Where a group step stands: parked when a branch failed twice, a retry for each branch whose attempt failed
     once, the branches still open, and, once every branch has a valid report, the route of the group outcome."""
     pending, retries, reported = [], [], []
     for spec in step["branches"]:
         name = spec["name"]
+        retired = _retired(spec, here, name, step["name"])
+        if retired:
+            return retired
         started = _of_branch(here, "attempt-started", name)
         if not started:
             continue
@@ -475,6 +494,9 @@ def _after_group(step, seq, here, history, stepfile, records) -> dict:
 def _after_worker(step, seq, here, history, stepfile, records) -> dict:
     if step["branches"]:
         return _after_group(step, seq, here, history, stepfile, records)
+    retired = _retired(step, here, WORKER_BRANCH, step["name"])
+    if retired:
+        return retired
     started = _of_branch(here, "attempt-started", WORKER_BRANCH)
     verdicts = _of_branch(here, "attempt-verdict", WORKER_BRANCH)
     dispatched = _of_branch(here, "worker-started", WORKER_BRANCH)
@@ -715,6 +737,11 @@ PARK_MESSAGES = {
         "here (a blocked task, if the run has one, was set when the second report was checked). Read the "
         "reports under the run directory, then decide whether to restart the step."
     ),
+    "agent-retired": (
+        "The {role} agent that step {step} started no longer exists in the step file, so the run is parked. No "
+        "record changed. Restart the run: a worker of a removed agent is denied by the worker guard, and the run "
+        "cannot go on without it."
+    ),
     "loop-cap": (
         "The loop at step {step} returned more than {limit} items, so the run is parked. "
         "No record changed. Look at the script's output for why it never says none, then run next again."
@@ -769,7 +796,9 @@ def describe(action: dict, denial: str | None = None) -> str:
     )
     if action.get("reason") == "second-failure" and action.get("branch"):
         message += f" It was branch {action['branch']} that failed."
-    if denial and action.get("reason") == "second-failure":
+    if action.get("reason") == "agent-retired":
+        message += f" It was branch {action['branch']} that started it."
+    if denial and action.get("reason") in ("second-failure", "agent-retired"):
         message += f" The worker guard's latest denial in this run: {denial}."
     return message
 
@@ -1000,6 +1029,8 @@ class Engine:
                 specs = _branch_specs(parked) if parked and parked["kind"] == "worker" else []
                 named = [b for b in specs if b["name"] == action.get("branch", WORKER_BRANCH)]
                 role = (named or specs or [{"agent": None}])[0]["agent"]
+                if action.get("reason") == "agent-retired":
+                    role = action["role"]
                 message = describe(action, worker_guard.latest_denial(self.root, role) if role else None)
             else:
                 message = _adopt_message(action)

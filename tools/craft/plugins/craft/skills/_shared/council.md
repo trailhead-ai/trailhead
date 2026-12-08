@@ -3,9 +3,9 @@
 The **council** is a four-agent review panel. This file is the single source of truth for who the
 members are. `/craft:consult` and the `gauntlet` skill's lens pass read membership from here and
 dispatch the agents **directly** via the Agent tool — none delegates to another. The `plan` skill's
-run starts the four members as run workers (`council-reviewer`, one per lens, handed their lens file
-and this file as procedure) and has no Agent tool in the run; the `drive` skill no longer runs a
-council.
+run starts the four members as run workers (`council-builder`, `council-breaker`, `council-attacker`
+and `council-advocate`, one per lens, handed their lens file and this file as procedure) and has no
+Agent tool in the run; the `drive` skill no longer runs a council.
 
 <!-- toc:start -->
 **Contents**
@@ -43,11 +43,13 @@ Each member resolves to `agents/<stem>.md` in this plugin. The stems are exactly
 - Substitute the lens label (`Builder` / `Reliability` / `Security` / `Advocate`) into the
   per-member prompt.
 - **A run step starts the four members as branches of one group step**, not through the `Agent`
-  tool: the plan run's review step names four `council-reviewer` branches, one per lens, each handed
-  its lens agent file, this file and the plan run's council step file as procedure and the run's
-  `council-inputs.json` as its only pointer. A reviewer writes `findings.json` (shape in that step
-  file), and a `council-synthesizer` worker combines the four under the Synthesis rules below; the
-  run's `plan_council.py` keeps every reviewer Critical or lists it as downgraded with a reason.
+  tool: the plan run's review step names four branches, one per lens, each run by its own agent
+  (`council-builder`, `council-breaker`, `council-attacker`, `council-advocate`; a group step's
+  branches never share an agent), each handed its lens agent file, this file and the plan run's
+  council step file as procedure and the run's `council-inputs.json` as its only pointer. A reviewer
+  writes `findings.json` (shape in that step file), and a `council-synthesizer` worker combines the
+  four under the Synthesis rules below; the run's `plan_council.py` keeps every reviewer Critical or
+  lists it as downgraded with a reason.
 - The **synthesizer is the main session, never a subagent** — it de-duplicates by issue (not by
   member), groups findings by severity, and notes which lenses raised each one.
 

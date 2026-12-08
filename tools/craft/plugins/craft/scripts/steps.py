@@ -28,7 +28,8 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              file_keys and file_checks are the step's and apply to every branch alike. A branch name is
              `[a-z][a-z0-9-]{0,39}` (`bad-branch-name`), not one the engine uses itself (`branch-name-reserved`:
              all, run, script, ask, end, oneoff) and unique in the step (`duplicate-branch`); each branch's agent
-             and procedure pass the same checks as a single worker's. Several branches may name one agent.
+             and procedure pass the same checks as a single worker's. Two branches naming one agent are refused
+             `branches-share-agent` (the worker guard judges a worker by its role, so one role must own one branch).
     script   script, outcomes, item_limit (a loop only: the most consecutive `item` outcomes before the run is
              parked `loop-cap`, an integer 1 to 100, never a boolean; the engine-wide 20 when absent)
     ask      outcomes, render (a script that renders the ask's message; optional), form (`questions`: the
@@ -303,6 +304,19 @@ def _check_inputs(raw, step, field, agent, agents_dir):
 def _check_branches(value, step, plugin_root, agents_dir):
     if not isinstance(value, list) or not value:
         raise StepFileError("bad-type", step, "branches", "branches must be a non-empty list of branch objects")
+    owners: dict[str, str] = {}
+    for entry in value:
+        if isinstance(entry, dict) and isinstance(entry.get("agent"), str):
+            first = owners.setdefault(entry["agent"], str(entry.get("name")))
+            if first != str(entry.get("name")):
+                raise StepFileError(
+                    "branches-share-agent",
+                    step,
+                    f"branches.{entry.get('name')}.agent",
+                    f"step {step!r}: branches {first!r} and {entry.get('name')!r} both name agent "
+                    f"{entry['agent']!r}; each branch needs its own agent so the worker guard can tell the "
+                    "branches' workers apart",
+                )
     found, seen = [], set()
     for entry in value:
         if not isinstance(entry, dict):

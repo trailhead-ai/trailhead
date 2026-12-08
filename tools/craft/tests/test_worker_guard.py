@@ -19,7 +19,9 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_run_dir import make_repo
@@ -29,8 +31,10 @@ from trailhead.compose import apply_plan, compose_plan
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import events  # noqa: E402
 import run_dir  # noqa: E402
 import run_engine  # noqa: E402
+import steps  # noqa: E402
 import worker_guard  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -39,6 +43,7 @@ ENTRY = REPO_ROOT / "trailhead" / "harness" / "claude_code_pre_tool_use.py"
 SUBAGENT = REPO_ROOT / "trailhead" / "tests" / "fixtures" / "pre_tool_use" / "subagent.json"
 OPERATOR = REPO_ROOT / "trailhead" / "tests" / "fixtures" / "pre_tool_use" / "operator_session.json"
 RECORD = "spec/a-spec.md"
+LENSES = ["builder", "breaker", "attacker", "advocate"]
 PROPOSE_STEP_ARGS = [
     "--step",
     "propose",
@@ -124,7 +129,7 @@ class World:
         self.run, self.root = fields["run"], Path(fields["run-dir"])
         return self
 
-    def start_oneoff(self) -> Path:
+    def start_oneoff(self, role: str | None = None) -> Path:
         """Start a one-off in the open run through the engine's own oneoff command; the brief's path."""
         brief = self.tmp / "oneoff-words.md"
         brief.write_text("look into this\n")
@@ -134,7 +139,8 @@ class World:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = run_engine.main(
-                ["oneoff", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run, "--file", str(brief)],
+                ["oneoff", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run, "--file", str(brief),
+                 *(["--role", role] if role else [])],
                 seams=seams,
                 harness_reader=lambda: [],
                 env=self.env,
@@ -155,6 +161,26 @@ class World:
                 env=self.env,
             )
         assert code == 0, err.getvalue()
+
+    def begin_review(self) -> dict:
+        """Begin the plan run's review step (four lens branches); {branch: attempt folder}."""
+        out = self.run_dir(
+            "begin", "--run", self.run, "--step", "review", "--branches", ",".join(LENSES),
+            "--outcomes", "reviewed", "--success", "reviewed",
+        )
+        return {ln.split()[1]: Path(ln.split("dir: ")[1]) for ln in out.splitlines() if ln.startswith("branch: ")}
+
+    def record_started(self, branch: str, role: str, step: str = "review") -> None:
+        """Record a `worker-started` event for `role` on the open run's branch, as the engine does when it starts one."""
+        ctx = run_dir.Ctx(
+            SimpleNamespace(vault=str(self.vault)), run_dir._git, self.env, lambda: datetime.now(timezone.utc),
+            events.lore_runner, None, lambda: "000000",
+        )
+        _, _, state, _ = run_dir.read_run(ctx, str(self.repo), self.run)
+        ctx.emit(
+            "worker-started", {"role": role, "model": "sonnet", "wkind": "ordinary"}, state.opened,
+            step=step, seq=state.seq, branch=branch, attempt=1,
+        )
 
     def begin_propose(self) -> Path:
         out = self.run_dir("begin", "--run", self.run, *PROPOSE_STEP_ARGS)
@@ -777,8 +803,11 @@ class TestGroupStepWrites:
             role="reviewer-north",
         )
 
-    def test_branches_sharing_one_agent_may_write_into_each_others_open_attempts(self, world, council, tmp_path):
-        env, attempts = council
+    def test_a_group_step_whose_branches_share_one_agent_is_refused_by_the_loader(self, world, council, tmp_path):
+        env, _ = council
+        plugin = Path(env["CLAUDE_PLUGIN_ROOT"])
+        (plugin / "agents").mkdir()
+        (plugin / "agents" / "shared-reviewer.md").write_text("---\nname: shared-reviewer\ntools: Read, Write\n---\nbody\n")
         doc = {
             "steps": [
                 {
@@ -787,13 +816,149 @@ class TestGroupStepWrites:
                     "branches": [
                         {"name": n, "agent": "shared-reviewer", "procedure": ["a.md"]} for n in ("north", "south")
                     ],
-                }
+                    "outcomes": {"DONE": "finish"},
+                    "success": ["DONE"],
+                },
+                {"name": "finish", "kind": "end"},
             ]
         }
-        (Path(env["CLAUDE_PLUGIN_ROOT"]) / "skills" / "x" / "steps.json").write_text(json.dumps(doc))
+        path = plugin / "skills" / "x" / "steps.json"
+        path.write_text(json.dumps(doc))
 
-        allowed(self.write(world, env, "shared-reviewer", attempts["north"] / "notes.md"))
-        allowed(self.write(world, env, "shared-reviewer", attempts["south"] / "notes.md"))
+        with pytest.raises(steps.StepFileError) as refused:
+            steps.load_steps(path, agents_dir=plugin / "agents", harness_names=set())
+
+        assert (refused.value.code, refused.value.step, refused.value.field) == (
+            "branches-share-agent", "council", "branches.south.agent"
+        )
+        assert "north" in refused.value.message and "south" in refused.value.message
+
+
+class TestShippedCouncilLenses:
+    @pytest.fixture
+    def lenses(self, world):
+        """The shipped plan step file's review step with all four lens branches open: {lens: attempt folder}."""
+        world.open_run()
+        return world.begin_review()
+
+    def write(self, world, lens, target):
+        return world.call(world.payload("Write", {"file_path": str(target)}, agent=f"craft:council-{lens}"))
+
+    @pytest.mark.parametrize("lens", LENSES)
+    def test_each_lens_may_write_its_own_findings_file(self, world, lenses, lens):
+        allowed(self.write(world, lens, lenses[lens] / "findings.json"))
+
+    @pytest.mark.parametrize(
+        "lens,sibling", [(a, b) for a in LENSES for b in LENSES if a != b], ids=lambda v: v
+    )
+    def test_a_lens_writing_into_a_sibling_lenss_attempt_is_denied_as_no_current_worker(
+        self, world, lenses, lens, sibling
+    ):
+        denied(
+            self.write(world, lens, lenses[sibling] / "findings.json"),
+            "Write",
+            "no-current-worker",
+            role=f"council-{lens}",
+        )
+
+
+class TestRetiredRole:
+    @pytest.fixture
+    def pre_upgrade(self, world):
+        """An open run whose review branch started `council-reviewer`, an agent no step file names now."""
+        world.open_run()
+        attempts = world.begin_review()
+        world.record_started("builder", "council-reviewer")
+        return attempts
+
+    def reviewer(self, world, tool, tool_input):
+        return world.call(world.payload(tool, tool_input, agent="craft:council-reviewer"))
+
+    @pytest.mark.parametrize("where", ["vault", "working-tree"])
+    def test_a_retired_reviewers_read_is_denied_as_retired_role_wherever_it_reads(self, world, pre_upgrade, where):
+        target = world.vault / RECORD if where == "vault" else world.repo / "f.txt"
+
+        done = self.reviewer(world, "Read", {"file_path": str(target)})
+
+        denied(done, "Read", "retired-role", role="council-reviewer")
+
+    def test_a_retired_reviewers_write_into_its_old_attempt_is_denied_as_retired_role(self, world, pre_upgrade):
+        done = self.reviewer(world, "Write", {"file_path": str(pre_upgrade["builder"] / "findings.json")})
+
+        denied(done, "Write", "retired-role", role="council-reviewer")
+
+    def test_the_retired_role_denial_is_recorded_in_the_run_with_no_path(self, world, pre_upgrade):
+        self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")})
+
+        assert [ln.split(" ", 1)[1] for ln in world.denials()] == ["role=council-reviewer tool=Read rule=retired-role"]
+        assert worker_guard.latest_denial(world.root, "council-reviewer") == (
+            "role=council-reviewer tool=Read rule=retired-role"
+        )
+
+    def test_a_retired_role_denial_goes_only_into_the_runs_that_started_it(self, world, pre_upgrade):
+        first = world.root
+        world.open_run()
+
+        self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")})
+
+        assert (first / worker_guard.DENIALS_FILE).read_text().count("rule=retired-role") == 1
+        assert not (world.root / worker_guard.DENIALS_FILE).exists()
+
+    def test_the_off_switch_lets_a_retired_role_through_and_logs_it(self, world, pre_upgrade):
+        done = world.call(
+            world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:council-reviewer"),
+            {worker_guard.LOG_ONLY_ENV: "1"},
+        )
+
+        allowed(done)
+        assert world.denials()[-1].endswith("role=council-reviewer tool=Read rule=retired-role log-only")
+
+    def test_a_craft_role_no_open_run_started_stays_unjudged(self, world, pre_upgrade):
+        allowed(world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent="craft:executor")))
+
+    def test_a_retired_role_with_no_open_run_stays_unjudged(self, world):
+        allowed(self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")}))
+
+    def test_a_retired_role_stays_unjudged_when_the_run_state_cannot_be_read(self, world, pre_upgrade, tmp_path):
+        broken = tmp_path / "broken-bin"
+        broken.mkdir()
+        lore = broken / "lore"
+        lore.write_text("#!/bin/sh\nexit 1\n")
+        lore.chmod(0o755)
+        env = {"PATH": f"{broken}{os.pathsep}{os.environ['PATH']}"}
+
+        done = world.call(
+            world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:council-reviewer"), env
+        )
+
+        allowed(done)
+
+    def test_a_retired_role_stays_unjudged_when_the_run_log_holds_a_line_the_run_cannot_account_for(
+        self, world, pre_upgrade
+    ):
+        with (world.vault / "events" / "hosta" / "2026-12.jsonl").open("a") as log:
+            log.write("not an event\n")
+
+        done = self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")})
+
+        assert done.returncode == 0 and "worker guard" not in done.stderr
+
+    def test_the_oneoff_worker_stays_judged_by_its_own_rules_while_a_retired_role_is_open(self, world, pre_upgrade):
+        world.start_oneoff()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:oneoff-worker")))
+        denied(
+            world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent="craft:oneoff-worker")),
+            "Read",
+            "vault-read",
+            role="oneoff-worker",
+        )
+
+    def test_a_role_only_a_one_off_started_is_not_retired(self, world):
+        world.open_run()
+        world.start_oneoff(role="log-sifter")
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:log-sifter")))
 
 
 # -- several open runs in one placement --------------------------------------

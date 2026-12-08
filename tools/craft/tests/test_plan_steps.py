@@ -783,13 +783,17 @@ def test_the_design_and_prior_art_steps_load_with_their_agents_and_declared_tool
                                                   ("gather", "gathered"))] == ["prior-art", "gather", "design"]
 
 
-def test_no_council_reviewer_branch_holds_a_web_tool():
+LENS_AGENTS = ["council-builder", "council-breaker", "council-attacker", "council-advocate"]
+
+
+def test_no_council_lens_branch_holds_a_web_tool():
     loaded = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]
     held = {b["name"]: b["tools"] for b in loaded["review"]["branches"]}
 
     assert set(held) == {"builder", "breaker", "attacker", "advocate"}
     assert all(not {"WebFetch", "WebSearch"} & set(t) for t in held.values())
-    assert not {"WebFetch", "WebSearch"} & set(steps.agent_tools(AGENTS / "council-reviewer.md"))
+    for agent in LENS_AGENTS:
+        assert not {"WebFetch", "WebSearch"} & set(steps.agent_tools(AGENTS / f"{agent}.md"))
     assert loaded["prior-art"]["inputs"] == ["prior-art-inputs.json"]
 
 
@@ -798,12 +802,16 @@ def test_no_council_reviewer_branch_holds_a_web_tool():
     [("plan-designer", "Agent", "agent-can-start-agent"), ("plan-designer", "WebSearch", "agent-tool-not-declared"),
      ("plan-designer", "WebFetch", "agent-tool-not-declared"), ("plan-designer", "Bash", "agent-tool-not-declared"),
      ("prior-art-scout", "WebFetch", "agent-tool-not-declared"), ("prior-art-scout", "Grep", "agent-tool-not-declared"),
-     ("council-reviewer", "Agent", "agent-can-start-agent"), ("council-reviewer", "Bash", "agent-tool-not-declared"),
+     ("council-builder", "Agent", "agent-can-start-agent"), ("council-builder", "Bash", "agent-tool-not-declared"),
+     ("council-breaker", "Agent", "agent-can-start-agent"), ("council-breaker", "Bash", "agent-tool-not-declared"),
+     ("council-attacker", "Agent", "agent-can-start-agent"), ("council-attacker", "Bash", "agent-tool-not-declared"),
+     ("council-advocate", "Agent", "agent-can-start-agent"), ("council-advocate", "Bash", "agent-tool-not-declared"),
      ("council-synthesizer", "WebSearch", "agent-tool-not-declared"),
      ("council-synthesizer", "Agent", "agent-can-start-agent"), ("plan-reviser", "Agent", "agent-can-start-agent"),
      ("plan-reviser", "Bash", "agent-tool-not-declared"), ("plan-reviser", "WebSearch", "agent-tool-not-declared")],
     ids=["designer-agent", "designer-websearch", "designer-webfetch", "designer-bash", "scout-webfetch", "scout-grep",
-         "reviewer-agent", "reviewer-bash", "synthesizer-websearch", "synthesizer-agent", "reviser-agent",
+         "builder-agent", "builder-bash", "breaker-agent", "breaker-bash", "attacker-agent", "attacker-bash",
+         "advocate-agent", "advocate-bash", "synthesizer-websearch", "synthesizer-agent", "reviser-agent",
          "reviser-bash", "reviser-websearch"],
 )
 def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_refused(agent, added, code, tmp_path):
@@ -2139,8 +2147,8 @@ def test_the_council_step_names_four_reviewer_branches_each_with_its_own_lens_an
     root = Path(action["branches"][0]["inputs"]["run_dir"])
     assert (action["action"], action["step"]) == ("workers", "review")
     assert [b["branch"] for b in action["branches"]] == BRANCHES
+    assert [b["agent"] for b in action["branches"]] == LENS_AGENTS
     for b in action["branches"]:
-        assert b["agent"] == "council-reviewer"
         assert [Path(p).name for p in b["procedure"]] == [f"{b['branch']}.md", "council.md", "council.md"]
         assert [Path(p).parent.name for p in b["procedure"]] == ["agents", "_shared", "steps"]
         assert Path(b["inputs"]["run_dir"]) == root and (root / "council-inputs.json").is_file()

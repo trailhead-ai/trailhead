@@ -193,13 +193,19 @@ RENDERED_REVIEW = {
 }
 
 COUNCIL_BRANCHES = ["north", "south", "east", "west"]
+COUNCIL_AGENTS = {
+    "north": "council-builder",
+    "south": "council-breaker",
+    "east": "council-attacker",
+    "west": "council-advocate",
+}
 COUNCIL = {
     "steps": [
         {
             "name": "council",
             "kind": "worker",
             "branches": [
-                {"name": n, "agent": "executor", "procedure": ["agents/executor.md"], "inputs": WEB_SAFE}
+                {"name": n, "agent": COUNCIL_AGENTS[n], "procedure": [f"agents/{COUNCIL_AGENTS[n]}.md"], "inputs": WEB_SAFE}
                 for n in COUNCIL_BRANCHES
             ],
             "outcomes": {"DONE": "finish", "CONCERNS": "recheck", "BLOCKED": "stopped", "STUCK": "stuck"},
@@ -270,10 +276,10 @@ class Hist:
         self.add("step-entered", step=step, seq=seq, branch="all")
         return self.add("attempt-started", step=step, seq=seq, branch=branch, attempt=1)
 
-    def started(self, step, seq, attempt, model="sonnet", branch="worker"):
+    def started(self, step, seq, attempt, model="sonnet", branch="worker", role="executor"):
         return self.add(
             "worker-started",
-            {"role": "executor", "model": model, "wkind": "ordinary"},
+            {"role": role, "model": model, "wkind": "ordinary"},
             step=step,
             seq=seq,
             branch=branch,
@@ -305,8 +311,11 @@ def shape_worker_started(w, a, o1, o2):
     return shape_fresh(w, a, o1, o2).entered(w, 1, "worker")
 
 
+WORKER_AGENTS = {"propose": "planner", "draft": "executor"}
+
+
 def shape_worker_running(w, a, o1, o2):
-    return shape_worker_started(w, a, o1, o2).started(w, 1, 1)
+    return shape_worker_started(w, a, o1, o2).started(w, 1, 1, role=WORKER_AGENTS[w])
 
 
 def shape_worker_returned_valid(w, a, o1, o2):
@@ -466,13 +475,14 @@ def test_an_operator_answer_routes_by_the_outcome_it_picked():
 # -- a step that starts several workers at once ------------------------------
 
 
-def council_history(reports, *, failed=()):
-    """The council step entered with every branch started; `reports` maps a branch to the outcome of its valid
-    first attempt, `failed` lists branches whose first attempt failed."""
+def council_history(reports, *, failed=(), started_as=None):
+    """The council step entered with every branch started as the branch's agent (or the role `started_as` maps
+    the branch to); `reports` maps a branch to the outcome of its valid first attempt, `failed` lists branches
+    whose first attempt failed."""
     hist = Hist().opened().add("step-entered", step="council", seq=1, branch="all")
     for b in COUNCIL_BRANCHES:
         hist.add("attempt-started", step="council", seq=1, branch=b, attempt=1)
-        hist.started("council", 1, 1, branch=b)
+        hist.started("council", 1, 1, branch=b, role=(started_as or {}).get(b, COUNCIL_AGENTS[b]))
     for b, out in reports.items():
         hist.verdict("council", 1, 1, "valid", "report-present", branch=b).outcome("council", 1, 1, out, branch=b)
     for b in failed:
@@ -480,12 +490,49 @@ def council_history(reports, *, failed=()):
     return hist
 
 
+def test_next_action_parks_a_group_step_whose_open_branch_started_an_agent_it_no_longer_names():
+    hist = council_history({}, started_as={"east": "council-reviewer"})
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    assert (action["action"], action["reason"], action["step"], action["branch"], action["role"]) == (
+        "park", "agent-retired", "council", "east", "council-reviewer"
+    )
+
+
+def test_next_action_parks_a_single_worker_step_whose_open_attempt_started_a_retired_agent():
+    hist = Hist().opened().entered("build", 1, "worker").started("build", 1, 1, role="council-reviewer")
+
+    action = run_engine.next_action(hist.evs, load(ONE_WORKER))
+
+    assert (action["action"], action["reason"], action["branch"], action["role"]) == (
+        "park", "agent-retired", "worker", "council-reviewer"
+    )
+
+
+def test_next_action_retries_a_failed_attempt_that_started_a_retired_agent():
+    hist = council_history(
+        {n: "DONE" for n in ("north", "east", "west")}, failed=["south"], started_as={"south": "council-reviewer"}
+    )
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    assert (action["action"], action["phase"]) == ("workers", "retry")
+    assert [b["branch"] for b in action["branches"]] == ["south"]
+
+
+def test_next_action_does_not_park_a_branch_that_was_never_started_by_the_retired_agent():
+    action = run_engine.next_action(council_history({"north": "DONE"}).evs, load(COUNCIL))
+
+    assert (action["action"], action["phase"]) == ("workers", "resume")
+
+
 def test_next_action_for_a_group_step_not_yet_entered_lists_every_branch_in_declared_order():
     action = run_engine.next_action(Hist().opened().evs, load(COUNCIL))
 
     assert (action["action"], action["phase"], action["step"]) == ("workers", "begin", "council")
     assert [(b["branch"], b["attempt"], b["agent"], b["model"]) for b in action["branches"]] == [
-        (n, 1, "executor", "sonnet") for n in COUNCIL_BRANCHES
+        (n, 1, COUNCIL_AGENTS[n], "sonnet") for n in COUNCIL_BRANCHES
     ]
 
 
@@ -2899,9 +2946,9 @@ def test_next_on_a_group_step_prints_one_workers_action_naming_every_branch_with
     for n, b in by_branch.items():
         attempt_dir = Path(b["inputs"]["attempt_dir"])
         assert attempt_dir.is_dir() and (attempt_dir.parent.name, attempt_dir.name) == (n, "attempt-1")
-    for b in by_branch.values():
-        assert b["dispatch"]["arguments"] == {"subagent_type": "craft:executor", "model": "sonnet"}
-        assert b["procedure"] == [str(AGENTS / "executor.md")]
+    for n, b in by_branch.items():
+        assert b["dispatch"]["arguments"] == {"subagent_type": f"craft:{COUNCIL_AGENTS[n]}", "model": "sonnet"}
+        assert b["procedure"] == [str(AGENTS / f"{COUNCIL_AGENTS[n]}.md")]
         assert Path(b["inputs"]["report_file"]).parent == Path(b["inputs"]["attempt_dir"])
     assert len(world.log("step-entered")) == 1
     assert [e["branch"] for e in world.log("attempt-started")] == COUNCIL_BRANCHES
@@ -2960,10 +3007,47 @@ def test_one_branch_failing_its_first_attempt_is_retried_alone_and_a_second_fail
 
 
 def test_a_group_step_whose_agent_is_not_offered_a_dispatch_parks_and_starts_no_branch(world):
-    world.stub.no_dispatch.add(("executor", "ordinary"))
+    world.stub.no_dispatch.add(("council-builder", "ordinary"))
     world.use(COUNCIL).open()
 
     action = world.next().json
 
-    assert (action["action"], action["reason"], action["role"]) == ("park", "dispatch-refused", "executor")
+    assert (action["action"], action["reason"], action["role"]) == ("park", "dispatch-refused", "council-builder")
     assert world.log("attempt-started") == []
+
+def test_a_run_whose_open_branch_started_a_retired_agent_parks_with_the_guards_latest_denial(world):
+    world.use(COUNCIL).open()
+    world.next()
+    swapped = json.loads(json.dumps(COUNCIL))
+    for b in swapped["steps"][0]["branches"]:
+        b["agent"] = {"council-builder": "council-breaker", "council-breaker": "council-builder"}.get(
+            b["agent"], b["agent"]
+        )
+        b["procedure"] = [f"agents/{b['agent']}.md"]
+    world.use(swapped)
+    denials = world.run_root() / worker_guard.DENIALS_FILE
+    denials.write_text("2026-12-06T10:00:00Z role=council-builder tool=Read rule=retired-role\n")
+
+    action = world.next().json
+
+    assert (action["action"], action["reason"], action["branch"], action["role"]) == (
+        "park", "agent-retired", "north", "council-builder"
+    )
+    assert "no longer exists" in action["message"] and "restart" in action["message"].lower()
+    assert "branch north" in action["message"]
+    assert "role=council-builder tool=Read rule=retired-role" in action["message"]
+    assert str(world.run_root()) not in action["message"]
+
+
+def test_a_retired_agent_park_names_no_denial_when_the_guard_denied_nothing(world):
+    world.use(COUNCIL).open()
+    world.next()
+    swapped = json.loads(json.dumps(COUNCIL))
+    swapped["steps"][0]["branches"][0].update(agent="council-attacker", procedure=["agents/council-attacker.md"])
+    swapped["steps"][0]["branches"][2].update(agent="council-builder", procedure=["agents/council-builder.md"])
+    world.use(swapped)
+
+    action = world.next().json
+
+    assert action["reason"] == "agent-retired" and "latest denial" not in action["message"]
+

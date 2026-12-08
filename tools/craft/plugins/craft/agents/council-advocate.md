@@ -1,7 +1,7 @@
 ---
-name: council-reviewer
+name: council-advocate
 description: |
-  Council reviewer, started by the plan run's review step, one branch per lens (builder, breaker, attacker, advocate). Reads the lens file, the shared council reference and the step procedure its dispatch hands it, and the one inputs file it names, and writes its findings (findings.json) and a short report into its attempt folder. It cannot start another agent, run lore or run a shell. Runs on Sonnet.
+  Council advocate lens reviewer, started by the plan run's review step on its advocate branch. Reads the lens file, the shared council reference and the step procedure its dispatch hands it, and the one inputs file it names, and writes its findings (findings.json) and a short report into its attempt folder. It cannot start another agent, run lore or run a shell. Runs on Sonnet.
 
   Inputs: the run directory, the attempt folder and the report path.
 
