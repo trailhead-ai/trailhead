@@ -1388,6 +1388,80 @@ def test_a_branch_other_than_the_one_origin_names_is_not_the_default_branch(lore
     assert git(target, "show", "HEAD:docs/design/states.md") == DOC_TEXT.strip()
 
 
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_design_doc_path_another_commit_already_tracks_is_refused_and_the_tracked_file_is_left_alone(
+    lore, capsys, tmp_path, target
+):
+    (target / "docs/design").mkdir(parents=True)
+    (target / "docs/design/states.md").write_text("somebody else's design\n")
+    git(target, "add", "docs/design/states.md")
+    git(target, "commit", "-q", "-m", "an earlier design doc")
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    before, head = vault_state(lore), git(target, "rev-parse", "HEAD")
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["design-doc-path-taken"]), err
+    assert vault_state(lore) == before and git(target, "rev-parse", "HEAD") == head
+    assert (target / "docs/design/states.md").read_text() == "somebody else's design\n"
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_symlink_at_the_design_doc_path_is_refused_and_what_it_points_at_is_left_alone(
+    lore, capsys, tmp_path, target
+):
+    (target / "docs/design").mkdir(parents=True)
+    (target / "elsewhere.md").write_text("not a design doc\n")
+    (target / "docs/design/states.md").symlink_to(target / "elsewhere.md")
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    before, head = vault_state(lore), git(target, "rev-parse", "HEAD")
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["design-doc-target-symlink"]), err
+    assert vault_state(lore) == before and git(target, "rev-parse", "HEAD") == head
+    assert (target / "elsewhere.md").read_text() == "not a design doc\n"
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_resumed_run_still_commits_the_design_doc_it_wrote_when_the_tracked_file_has_since_changed(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    rc, _, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+    assert rc == 0, err
+    (target / "docs/design/states.md").write_text("a half-written edit\n")
+    git(target, "commit", "-q", "-am", "an edit made after the run died")
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    assert git(target, "show", "HEAD:docs/design/states.md") == DOC_TEXT.strip()
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_resumed_run_that_never_began_the_doc_commit_refuses_a_path_another_commit_took_meanwhile(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    rc, _, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+    assert rc == 0, err
+    log = out_dir / plan_write.INTENT_FILE
+    log.write_text("".join(line for line in log.read_text().splitlines(keepends=True) if "design-doc-commit" not in line))
+    (target / "docs/design/states.md").write_text("taken by somebody else\n")
+    git(target, "commit", "-q", "-am", "somebody else took the path")
+    head = git(target, "rev-parse", "HEAD")
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["design-doc-path-taken"]), err
+    assert git(target, "rev-parse", "HEAD") == head
+
+
 def an_absent_doc(attempt):
     return None
 

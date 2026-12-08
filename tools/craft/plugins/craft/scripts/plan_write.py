@@ -54,7 +54,9 @@ The writes, in this order, each skipped when it has already landed:
     design-doc-commit the file, credential-scrubbed, written to that path and committed alone (`git -C <repo> add --`
                     then `commit --only -- <path>`) on the repository's current branch, which must not be its default
                     branch (the one origin's HEAD names, else `main` or `master`) and must not be a detached HEAD. The
-                    commit is signed or not as the repository's git configuration says.
+                    commit is signed or not as the repository's git configuration says. The path may not be, or run
+                    through, a symlink (`design-doc-target-symlink`), and may not already be a tracked file this run
+                    did not write (`design-doc-path-taken`; the intent log shows a resumed run's own doc).
     write-done      the label `craft/plan-write-run` removed, after every other write has landed. The two other marks
                     stay: only the council's record step clears the pending one.
 
@@ -701,6 +703,22 @@ def _doc_landed(ctx: Ctx) -> bool:
         return False
 
 
+def _check_doc_target(ctx: Ctx, log: IntentLog) -> None:
+    """Refuse a design doc path that is, or sits under, a symlink, or that a tracked file this run did not write
+    already holds. The run wrote it when the intent log shows an intent for the doc commit."""
+    path = ctx.need_doc_path()
+    here = ctx.repo
+    for part in Path(path).parts:
+        here = here / part
+        if here.is_symlink():
+            raise Refusal("the design doc's path is, or runs through, a symlink", "design-doc-target-symlink", 1)
+    tracked = ctx.git(ctx.repo, ["ls-files", "--error-unmatch", "--", path]).returncode == 0
+    if tracked and not any(e["event"] == "intent" and e["key"] == f"{ctx.digest}:design-doc-commit"
+                           for e in log.events):
+        raise Refusal("a tracked file this run did not write already holds the design doc's path",
+                      "design-doc-path-taken", 1)
+
+
 def _apply_doc_commit(ctx: Ctx) -> None:
     path = ctx.need_doc_path()
     target = ctx.repo / path
@@ -925,6 +943,7 @@ def _run(args, runner, git: Callable) -> Outcome:
     if ctx.doc_path and not _doc_landed(ctx):
         _doc_text(ctx)
         _check_branch(ctx)
+        _check_doc_target(ctx, log)
     made = apply_writes(ctx, writes, log)
     return Outcome("written", [f"parent: {ctx.parent_id}"] + [f"write: {w.line()}" for w in made])
 
