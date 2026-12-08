@@ -295,9 +295,11 @@ appended to an entry rather than its status rewritten, certified by the gate's `
 `{"transition": "check", "parent", "spec", "verdicts": [rows as `verdicts` printed them]}`; each named entry must be
 open and carry no verdict (`entry-already-checked`, `entry-not-open`, `unknown-entry`, refusing the batch). A `keep` row
 appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appends the drop (or `merge into F<n>`)
-verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held, or
-whose entry is a security finding, appends only `verdict: drop: checker <run>: ...` (a merge's reason prefixed
-`merged into F<n>: `) and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
+verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held,
+whose entry is a security finding, or (a `drop` row) whose entry holds merged work (another entry was dropped as a
+merge into it and no live restored copy of that one stands: `_holds_merged_work`), is a held drop: it appends only
+`verdict: drop: checker <run>: ...` (a merge's reason prefixed `merged into F<n>: `), logs `check: drop <run>: ...`,
+and the entry stays open awaiting the operator (kind `entry-checked`); `unchecked` writes
 nothing and is only logged. A merge row whose target is the entry itself, is not an open entry, awaits the
 operator, or is dropped or merged by another row (`unsafe_merge_shape`, the predicate `verdicts` shares) becomes an
 `unchecked` row with code `bad-merge-target` instead of refusing the batch: nothing is written for that entry, it stays
@@ -358,7 +360,9 @@ slice parent> | <count>` (the parent found by `slice_parents.newest_slice_parent
 uses), then one block per restorable entry: its id, `run: chk-...`, `outcome: dropped` or `outcome: merged into F<n>
 (<that entry's status>)`, `where:`, `security: yes|no`, and a vault-data fence holding the title and the checker's
 reason as the entry records it, scrubbed like `entries`. A security-marked entry shows its location only: no fence,
-never its title, `what` or reason. A restorable entry is one whose status is `dropped: nowhere: checker <run>: ...`.
+never its title, `what` or reason. A restorable entry is one whose status is `dropped: nowhere: checker <run>: ...`
+and that also carries the checker's `drop` or `merge` verdict naming the same reason (`_is_checker_drop`): the
+status line alone, which any agent can write, does not make it restorable.
 Last, one line `not restorable: F<n> <code>` per entry that is named (`--entries`) or belongs to the run (`--run`) and
 is not restorable: `unknown-entry` (no such entry), `not-a-checker-drop` (open, folded, done, or dropped by the
 operator), `already-restored F<m>` (an entry that is not dropped, open included, is a restore of it, by the predicate the
@@ -427,9 +431,9 @@ puts its counted lines under `unattributed lines` for every vault.
 Refusals (the module's `reason:` and `reason-code:` stderr lines, no traceback): `malformed-input`, exit 1, for a date
 that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until` or on `0001-01-01`, or a vault name
 outside `^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only
-re-formatted or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing, search, session
-read or parent lookup that fails for any reason other than not found: only the reason code is printed, never lore's
-stderr or a session body. `index-stale`, exit 2, with no `tally:` line, when any search page reports `"stale": true` or
+re-formatted or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing,
+search, session read or parent lookup that fails for any reason other than not found: only the reason code is printed,
+never lore's stderr or a session body. `index-stale`, exit 2, with no `tally:` line, when any search page reports `"stale": true` or
 `"config_stale": true`: run `lore reindex` and try again, so a stale index never makes a count quietly short.
 The counts are derived from unauthenticated, synced log lines (not a gate) and cover only what this machine's default
 vault has synced.
