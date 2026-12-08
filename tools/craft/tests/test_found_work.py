@@ -7132,9 +7132,11 @@ def test_tally_prints_the_line_when_no_search_page_reports_the_index_stale(capsy
         ["--since", "\uff12\uff10\uff12\uff16-12-01", "--until", "2026-12-03"],
         ["--since", "2026-12-04", "--until", "2026-12-03"],
         ["--since", "2026-12-01\n", "--until", "2026-12-03"],
+        ["--since", "0001-01-01", "--until", "2026-12-03"],
         [],
     ],
-    ids=["compact", "short-day", "short-until", "no-such-day", "fullwidth-digits", "reversed", "newline", "no-since"],
+    ids=["compact", "short-day", "short-until", "no-such-day", "fullwidth-digits", "reversed", "newline",
+         "earliest-day", "no-since"],
 )
 def test_tally_refuses_a_malformed_period_before_it_reaches_lore(capsys, tmp_path, args):
     lore = session_lore(tmp_path)
@@ -7144,6 +7146,14 @@ def test_tally_refuses_a_malformed_period_before_it_reaches_lore(capsys, tmp_pat
     assert "reason-code: malformed-input" in out.err and "Traceback" not in out.err
     assert re.search(r"--(since|until)", out.err.split("reason-code:")[0])
     assert lore.calls == []
+
+
+def test_tally_reads_a_period_that_starts_on_the_second_day_of_the_calendar(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("deferred", f"check: keep {RUN}", at="0001-01-02T00:00:05Z"),
+                      updated_at="0001-01-02T00:00:05Z")
+    code, out, err = run_tally(lore, capsys, "--since", "0001-01-02", "--until", "0001-01-03")
+    assert code == 0, err
+    assert figures(out)["checked"] == 1
 
 
 @pytest.mark.parametrize("vault", ["-v", "--vault-like", ".hidden", "a/b", "a b", "a;b", ""])

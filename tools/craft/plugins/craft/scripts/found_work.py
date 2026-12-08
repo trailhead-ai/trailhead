@@ -425,9 +425,9 @@ NAME` per distinct parent, cached for the run. A parent NAME does not hold is lo
 parent another vault holds counts for that vault only, and one that no configured vault holds (lore's not-found exit)
 puts its counted lines under `unattributed lines` for every vault.
 Refusals (the module's `reason:` and `reason-code:` stderr lines, no traceback): `malformed-input`, exit 1, for a date
-that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until`, or a vault name outside
-`^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only re-formatted
-or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing, search, session
+that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until` or on `0001-01-01`, or a vault name
+outside `^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only
+re-formatted or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing, search, session
 read or parent lookup that fails for any reason other than not found: only the reason code is printed, never lore's
 stderr or a session body. `index-stale`, exit 2, with no `tally:` line, when any search page reports `"stale": true` or
 `"config_stale": true`: run `lore reindex` and try again, so a stale index never makes a count quietly short.
@@ -3250,6 +3250,8 @@ def _tally_command(args, runner, now: datetime | None) -> int:
         until = _tally_date(args.until, "--until")
     if since > until:
         raise Refusal("--since is after --until", "malformed-input")
+    if since == date.min:
+        raise Refusal("--since must be after 0001-01-01: the search reads the day before it", "malformed-input")
     print(tally(args.vault, since, until, runner))
     return EXIT_DONE
 
