@@ -2026,6 +2026,21 @@ def test_a_reply_after_the_questions_file_was_edited_is_refused_questions_change
     assert world.log("operator-answer") == []
 
 
+def test_a_reply_before_any_questions_were_shown_is_refused_no_questions_asked_and_points_at_next(world, tmp_path):
+    world.use(ANSWERS_REVIEW)
+    world.stub.renders["shower.py"] = 3
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+    assert world.next().json["reason"] == "script-failed"
+
+    r = world.engine("answer", "--kind", "answers", "--file", str(_reply(tmp_path, GOOD_REPLY)))
+
+    assert r.code == 2 and r.reason == "no-questions-asked"
+    assert "run next" in r.err and "abandon" not in r.err
+    assert world.log("operator-answer") == []
+
+
 @pytest.mark.parametrize("kind,target", [("stop", "finish"), ("free", "propose")])
 def test_stop_and_free_answers_at_a_questions_ask_are_recorded_and_route_to_their_outcomes(
     world, tmp_path, kind, target

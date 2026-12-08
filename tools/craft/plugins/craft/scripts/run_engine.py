@@ -1270,6 +1270,12 @@ class Engine:
                 f"step {step['name']} asked no questions, so there is no reply to record",
                 f"answer with one of: {' '.join(answer_kinds_for(step))}",
             )
+        if self.a.kind == "answers" and not any(_kind(e) == "ask" and e["seq"] == state.seq for e in state.events):
+            raise EngineRefusal(
+                "no-questions-asked",
+                f"step {step['name']} has not shown its questions yet, so there is no reply to record",
+                "run next to render the questions, then answer",
+            )
         outcome = self.a.outcome or (self.a.kind if self.a.kind in step["outcomes"] else None)
         if outcome is None and self.a.kind != "stop":
             raise EngineRefusal(
