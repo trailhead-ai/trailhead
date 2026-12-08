@@ -444,10 +444,7 @@ def _record(args, files: dict[str, Path], runner, now) -> tuple[str, list[str]]:
     else:
         lines += _write_pass(args, runner, now, read, council, inputs)
     if PENDING_LABEL in gather._labels(plan_write._read_in(runner, read.vault, name).sidecar):
-        argv = ["record", "update", parent_id, "--vault", read.vault, "--unset-label", PENDING_LABEL]
-        done = sw.write_record(runner, argv, None)
-        if done is None or done.returncode != 0:
-            raise Refusal(f"lore could not clear the {PENDING_LABEL} label of {parent_id}", "parent-write-failed", 2)
+        plan_write.write_label(runner, read.vault, parent_id, PENDING_LABEL, None)
     lines += [f"correction: {c['record']} | {_pipe(c['wrong'])} | {_pipe(c['fix'])}" for c in council["corrections"]]
     return "recorded", lines
 

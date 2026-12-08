@@ -38,7 +38,6 @@ import followup_gather as gather  # noqa: E402
 import plan_council  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
-import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
@@ -46,7 +45,6 @@ PROG = "plan_approve.py"
 AWAITING_LABEL = plan_prepare.AWAITING_LABEL
 PENDING_LABEL = plan_prepare.PENDING_LABEL
 ANSWERS_LABEL = "Answers"
-_LABEL_LINE = re.compile(r"^\*\*([^*\n:]+):\*\*")
 _ANSWER_LINE = re.compile(r"^- (Q[1-9][0-9]*)\. (.+)$")
 _REMEDIES = {
     "council-pending": "run the council review again or revise the plan; either clears the mark",
@@ -63,20 +61,10 @@ class _Parser(argparse.ArgumentParser):
 
 def read_answers(body: str) -> dict[str, str]:
     """{Q<n>: the operator's words} from the `**Answers:**` block of the body's `## Plan` section."""
-    answers: dict[str, str] = {}
-    inside = False
-    for line in sp._section_text(body, plan_write.PLAN_HEADING).split("\n"):
-        label = _LABEL_LINE.match(line)
-        if label:
-            inside = label.group(1) == ANSWERS_LABEL
-            continue
-        entry = _ANSWER_LINE.match(line) if inside else None
-        if entry:
-            answers[entry.group(1)] = entry.group(2).strip()
-    return answers
+    return plan_write.block_entries(body, ANSWERS_LABEL, _ANSWER_LINE)
 
 
-def blockers(body: str, labels: list[str]) -> dict:
+def blockers(body: str, labels: dict) -> dict:
     """What stands between the plan and approval: `pending` (bool), `critical` (ids of Criticals with no
     disposition) and `question` (ids of parked questions with no answer), the ids in order."""
     answered = read_answers(body)
@@ -87,7 +75,7 @@ def blockers(body: str, labels: list[str]) -> dict:
     }
 
 
-def _refusal_lines(found: dict, labels: list[str]) -> list[str]:
+def _refusal_lines(found: dict, labels: dict) -> list[str]:
     codes, lines = [], []
     if found["pending"]:
         codes.append("council-pending")
@@ -111,10 +99,7 @@ def run(runner, parent: str) -> tuple[str, list[str]]:
     found = blockers(read.body, labels)
     if found["pending"] or found["critical"] or found["question"] or AWAITING_LABEL not in labels:
         return "refused", _refusal_lines(found, labels)
-    argv = ["record", "update", f"task/{name}", "--vault", read.vault, "--unset-label", AWAITING_LABEL]
-    done = sw.write_record(runner, argv, None)
-    if done is None or done.returncode != 0:
-        raise Refusal(f"lore could not clear the {AWAITING_LABEL} label of task/{name}", "parent-write-failed", 2)
+    plan_write.write_label(runner, read.vault, f"task/{name}", AWAITING_LABEL, None)
     return "approved", [f"parent: task/{name}", "continue: execute"]
 
 

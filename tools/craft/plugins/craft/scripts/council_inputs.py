@@ -36,7 +36,6 @@ Nothing is written to a record.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -105,7 +104,7 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     return plan_prepare._Outcome("inputs", f"inputs: {path}")
 
 
-def main(argv: list[str], runner=None, env=None) -> int:
+def main(argv: list[str], runner=None) -> int:
     runner = runner or gather.lore_runner
     try:
         ap = _Parser(prog=PROG, description=__doc__.splitlines()[0])

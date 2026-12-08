@@ -351,6 +351,24 @@ def _parts(rest: str) -> list[tuple[str, str]]:
     return out
 
 
+def block_lines(body: str, label: str) -> list[str]:
+    """The `- ` lines of the `**<label>:**` block of the body's `## Plan` section."""
+    lines, inside = [], False
+    for line in sp._section_text(body, PLAN_HEADING).split("\n"):
+        heading = _LABEL_LINE_RE.match(line)
+        if heading:
+            inside = heading.group(1) == label
+        elif inside and line.startswith("- "):
+            lines.append(line)
+    return lines
+
+
+def block_entries(body: str, label: str, form: re.Pattern) -> dict[str, str]:
+    """{id: text} of the lines of the `**<label>:**` block that `form` matches (group 1 the id, group 2 the text)."""
+    found = (form.match(line) for line in block_lines(body, label))
+    return {m.group(1): m.group(2).strip() for m in found if m}
+
+
 def read_plan_calls(body: str) -> tuple[list[dict], list[dict]]:
     """The calls made alone and the parked questions of a parent body's `## Plan` section, in the shapes plan.json
     holds them (`{id, question, choice, reasoning}` and `{id, question, options: [{option, cost}], recommendation}`),
@@ -518,19 +536,22 @@ def _create(ctx: Ctx, argv: list[str], body: str, shape: re.Pattern, what: str) 
     return match.group(1)
 
 
-def _metadata_write(ctx: Ctx, argv: list[str]):
+def _metadata_write(runner, argv: list[str]):
     """A `record update` that changes labels or links only: no body on stdin, so lore keeps the body as it is."""
     try:
-        return ctx.runner(argv, stdin=None)
+        return runner(argv, stdin=None)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
 
 
-def _set_label(ctx: Ctx, key: str, value: str) -> None:
-    argv = ["record", "update", ctx.parent_id, "--vault", ctx.vault, "--label", f"{key}={value}"]
-    done = _metadata_write(ctx, argv)
+def write_label(runner, vault: str, record_id: str, key: str, value: str | None) -> None:
+    """Set the label `key` of `record_id` to `value`, or clear it when `value` is None, with a metadata-only update;
+    refuses `parent-write-failed` (exit 2) when lore could not."""
+    change = ["--label", f"{key}={value}"] if value is not None else ["--unset-label", key]
+    done = _metadata_write(runner, ["record", "update", record_id, "--vault", vault, *change])
     if done is None or done.returncode != 0:
-        raise Refusal(f"lore could not set the {key} label of {ctx.parent_id}", "parent-write-failed", 2)
+        verb = "set" if value is not None else "clear"
+        raise Refusal(f"lore could not {verb} the {key} label of {record_id}", "parent-write-failed", 2)
 
 
 # --- the writes -----------------------------------------------------------------------
@@ -540,10 +561,13 @@ def _plan_landed(ctx: Ctx) -> bool:
     return sp._section_text(ctx.parent().body, PLAN_HEADING) == ctx.content
 
 
-def _apply_body(ctx: Ctx) -> None:
+def write_parent(ctx: Ctx, render: Callable[[str], str]) -> None:
+    """Write `render(body)` over the parent at the revision just read. A failed write whose plan section already reads
+    `ctx.content` has landed; otherwise a moved revision refuses `stale-parent` and anything else
+    `parent-write-failed` (both exit 2)."""
     read = ctx.parent()
     argv = sw.update_argv(ctx.parent_id, ctx.vault, read.revision)
-    done = sw.write_record(ctx.runner, argv, render_parent_body(read.body, ctx))
+    done = sw.write_record(ctx.runner, argv, render(read.body))
     if done is None or done.returncode != 0:
         sw.refuse_if_base_rejected(done)
         if _plan_landed(ctx):
@@ -613,7 +637,7 @@ def _apply_links(ctx: Ctx) -> None:
         argv = ["record", "update", f"decision/{name}", "--vault", ctx.vault]
         for sibling in _siblings(ctx, name):
             argv += ["--related", f"decision={sibling}"]
-        done = _metadata_write(ctx, argv)
+        done = _metadata_write(ctx.runner, argv)
         if done is None or done.returncode != 0:
             raise Refusal(f"lore could not link decision/{name}", "decision-write-failed", 2)
 
@@ -690,7 +714,8 @@ def build_writes(ctx: Ctx) -> list[Write]:
         f"{key}:parent-body", "parent-body", ctx.parent_id,
         lambda: "the plan sections" + (f", narrowed to {', '.join(ctx.narrowing.covers + ctx.narrowing.partial)}"
                                        if ctx.narrowing else ""),
-        lambda: parent, lambda: _apply_body(ctx), pending=lambda: not _plan_landed(ctx), landed=lambda: _plan_landed(ctx),
+        lambda: parent, lambda: write_parent(ctx, lambda body: render_parent_body(body, ctx)),
+        pending=lambda: not _plan_landed(ctx), landed=lambda: _plan_landed(ctx),
     )]
     for task in _order(plan["tasks"]):
         title = task["title"]
@@ -726,7 +751,7 @@ def build_writes(ctx: Ctx) -> list[Write]:
         labelled = lambda: ctx.labels().get(DESIGN_LABEL) == doc_path  # noqa: E731
         writes.append(Write(
             f"{key}:design-doc-label", "design-doc-label", ctx.parent_id, lambda: f"{DESIGN_LABEL}={doc_path}",
-            lambda: parent, lambda: _set_label(ctx, DESIGN_LABEL, doc_path),
+            lambda: parent, lambda: write_label(ctx.runner, ctx.vault, ctx.parent_id, DESIGN_LABEL, doc_path),
             pending=lambda: not labelled(), landed=labelled,
         ))
         writes.append(Write(
@@ -737,7 +762,8 @@ def build_writes(ctx: Ctx) -> list[Write]:
     marked = lambda: AWAITING_LABEL in ctx.labels()  # noqa: E731
     writes.append(Write(
         f"{key}:awaiting-mark", "awaiting-mark", ctx.parent_id, lambda: f"{AWAITING_LABEL} is set",
-        lambda: parent, lambda: _set_label(ctx, AWAITING_LABEL, ""), pending=lambda: not marked(), landed=marked,
+        lambda: parent, lambda: write_label(ctx.runner, ctx.vault, ctx.parent_id, AWAITING_LABEL, ""),
+        pending=lambda: not marked(), landed=marked,
     ))
     return writes
 
@@ -808,7 +834,9 @@ def _settle(ctx: Ctx, writes: list[Write], log: IntentLog) -> None:
             log.done(write.key, write.kind, _revisions(ctx, write.records()))
 
 
-def _run(args, runner, git: Callable) -> Outcome:
+def checked_args(args) -> tuple[str, Path, Path, Path, dict, bytes]:
+    """(parent name, run dir, repo, plan path, plan, the plan file's bytes) of the `--parent`, `--run`, `--dir`,
+    `--repo` and `--plan` arguments, each checked, and the plan's fields and shape checked."""
     name = args.parent.removeprefix("task/")
     sw.check_names(name)
     if not events.RUNID_RE.fullmatch(args.run):
@@ -822,6 +850,28 @@ def _run(args, runner, git: Callable) -> Outcome:
     found = plan_shape.check_file(plan_path)
     if found is not None:
         raise Refusal(found[1], found[0], 1)
+    return name, run_dir, repo, plan_path, plan, raw
+
+
+def apply_writes(ctx: Ctx, writes: list[Write], log: IntentLog) -> list[Write]:
+    """Apply each write still pending, an `intent` line before and a `done` line after; the writes made. A refusal
+    once writing has begun is raised as `_Wrote`."""
+    made: list[Write] = []
+    try:
+        for w in writes:
+            if w.pending is not None and not w.pending():
+                continue
+            log.intent(w.key, w.kind, _revisions(ctx, w.records()))
+            w.apply()
+            made.append(w)
+            log.done(w.key, w.kind, _revisions(ctx, w.records()))
+    except Refusal as r:
+        raise _Wrote(r, len(made))
+    return made
+
+
+def _run(args, runner, git: Callable) -> Outcome:
+    name, run_dir, repo, plan_path, plan, raw = checked_args(args)
     inputs = _inputs(run_dir, name)
     base = _read_run_file(run_dir, BASE_FILE, "no-preparation")
     if base.get("parent") != name or not isinstance(base.get("revision"), str):
@@ -853,17 +903,7 @@ def _run(args, runner, git: Callable) -> Outcome:
     if ctx.doc_path and not _doc_landed(ctx):
         _doc_text(ctx)
         _check_branch(ctx)
-    made: list[Write] = []
-    try:
-        for w in writes:
-            if w.pending is not None and not w.pending():
-                continue
-            log.intent(w.key, w.kind, _revisions(ctx, w.records()))
-            w.apply()
-            made.append(w)
-            log.done(w.key, w.kind, _revisions(ctx, w.records()))
-    except Refusal as r:
-        raise _Wrote(r, len(made))
+    made = apply_writes(ctx, writes, log)
     return Outcome("written", [f"parent: {ctx.parent_id}"] + [f"write: {w.line()}" for w in made])
 
 
@@ -878,30 +918,35 @@ def _parse(argv: list[str]):
     return ap.parse_args(argv)
 
 
-def main(argv: list[str], runner=None, git=None) -> int:
-    runner = runner or gather.lore_runner
+def run_main(prog: str, run: Callable[[], Outcome], refused: Callable[[Refusal], Outcome]) -> int:
+    """The command line of a script that writes through an intent log: `run()`'s outcome on stdout, exit 0. A refusal
+    is the outcome `refused(r)`, except a bad argument, a bad name, an unreadable intent log or unsafe output, which
+    exit 2 like a refusal once writing has begun (`_Wrote`, whose stderr also says how many writes had landed)."""
     try:
-        args = _parse(argv)
         try:
-            outcome = _run(args, runner, git or _git)
+            outcome = run()
         except Refusal as r:
             if r.reason_code in ("invalid-arguments", "invalid-name", "intent-log-unreadable", "unsafe-output"):
                 raise
-            outcome = _refused(r)
+            outcome = refused(r)
     except _Wrote as wrote:
-        print(f"{PROG}: written: {wrote.landed} write(s) landed before this refusal; a re-run resumes", file=sys.stderr)
-        emit_refusal(PROG, wrote.refusal)
+        print(f"{prog}: written: {wrote.landed} write(s) landed before this refusal; a re-run resumes", file=sys.stderr)
+        emit_refusal(prog, wrote.refusal)
         return 2
     except Refusal as r:
-        emit_refusal(PROG, r)
+        emit_refusal(prog, r)
         return 2
     except Exception:
-        print(f"{PROG}: reason-code: internal-error", file=sys.stderr)
+        print(f"{prog}: reason-code: internal-error", file=sys.stderr)
         return 2
     print(f"outcome: {outcome.name}")
     for line in outcome.lines:
         print(line)
     return 0
+
+
+def main(argv: list[str], runner=None, git=None) -> int:
+    return run_main(PROG, lambda: _run(_parse(argv), runner or gather.lore_runner, git or _git), _refused)
 
 
 if __name__ == "__main__":

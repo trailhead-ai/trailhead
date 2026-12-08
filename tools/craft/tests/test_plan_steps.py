@@ -34,7 +34,6 @@ if str(SCRIPTS) not in sys.path:
 import council_inputs  # noqa: E402
 import followups  # noqa: E402
 import found_work  # noqa: E402
-import maturity_bars  # noqa: E402
 import plan_council  # noqa: E402
 import plan_apply  # noqa: E402
 import plan_approve  # noqa: E402

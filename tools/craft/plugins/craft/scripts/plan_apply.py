@@ -97,7 +97,7 @@ import plan_shape  # noqa: E402
 import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
-from gate_plumbing import Refusal, emit_refusal  # noqa: E402
+from gate_plumbing import Refusal  # noqa: E402
 from slice_create import IntentLog, Write  # noqa: E402
 
 PROG = "plan_apply.py"
@@ -173,23 +173,7 @@ def parse_reply(kind: str, text: str) -> dict[str, str] | None:
 
 def read_overrides(body: str) -> dict[str, str]:
     """{D<n>: the operator's words} from the `**Overrides:**` block of the body's `## Plan` section."""
-    return _block_entries(body, OVERRIDES_LABEL, _OVERRIDE_LINE)
-
-
-def _block_lines(body: str, label: str) -> list[str]:
-    lines, inside = [], False
-    for line in sp._section_text(body, plan_write.PLAN_HEADING).split("\n"):
-        heading = plan_write._LABEL_LINE_RE.match(line)
-        if heading:
-            inside = heading.group(1) == label
-        elif inside and line.startswith("- "):
-            lines.append(line)
-    return lines
-
-
-def _block_entries(body: str, label: str, form: re.Pattern) -> dict[str, str]:
-    found = (form.match(line) for line in _block_lines(body, label))
-    return {m.group(1): m.group(2).strip() for m in found if m}
+    return plan_write.block_entries(body, OVERRIDES_LABEL, _OVERRIDE_LINE)
 
 
 def _plan_fields(section: str) -> dict:
@@ -372,7 +356,7 @@ def _blocks(body: str, kind: str, said: dict[str, str], revision: dict, ref: str
              f"overridden {', '.join(revision['overridden'])}" if revision["overridden"] else "",
              f"claims to resolve {', '.join(revision['criticals'])}" if revision["criticals"] else ""]
     line = f"- run {run}: words {ref} (hash {sha}); {kind}" + "".join(f"; {n}" for n in notes if n)
-    trail = [*(l for l in _block_lines(body, REVISIONS_LABEL) if l != line), line]
+    trail = [*(l for l in plan_write.block_lines(body, REVISIONS_LABEL) if l != line), line]
 
     def ordered(found: dict[str, str]) -> list[str]:
         return [f"- {i}. {found[i]}" for i in sorted(found, key=lambda i: int(i[1:]))]
@@ -398,23 +382,6 @@ def _replace_plan(body: str, content: str) -> str:
 # --- the writes ------------------------------------------------------------------------------------------------
 
 
-def _plan_landed(ctx: plan_write.Ctx) -> bool:
-    return sp._section_text(ctx.parent().body, plan_write.PLAN_HEADING) == ctx.content
-
-
-def _apply_plan(ctx: plan_write.Ctx) -> None:
-    read = ctx.parent()
-    argv = sw.update_argv(ctx.parent_id, ctx.vault, read.revision)
-    done = sw.write_record(ctx.runner, argv, _replace_plan(read.body, ctx.content))
-    if done is None or done.returncode != 0:
-        sw.refuse_if_base_rejected(done)
-        if _plan_landed(ctx):
-            return
-        if sw.revision_changed(ctx.runner, ctx.vault, ctx.parent_id, read.revision, "parent-not-found"):
-            raise Refusal(f"{ctx.parent_id} changed after it was read", "stale-parent", 2)
-        raise Refusal(f"lore could not write {ctx.parent_id}", "parent-write-failed", 2)
-
-
 def _update_argv(ctx: plan_write.Ctx, name: str, revision: str, held: list[str], wanted: list[str]) -> list[str]:
     argv = sw.update_argv(f"task/{name}", ctx.vault, revision)
     for dep in wanted:
@@ -437,14 +404,7 @@ def _apply_update(ctx: plan_write.Ctx, cur: Current, task: dict) -> None:
         raise Refusal(f"lore could not update task/{name}", "child-write-failed", 2)
 
 
-def _clear_mark(ctx: plan_write.Ctx) -> None:
-    done = sw.write_record(ctx.runner, ["record", "update", ctx.parent_id, "--vault", ctx.vault, "--unset-label",
-                                         PENDING_LABEL], None)
-    if done is None or done.returncode != 0:
-        raise Refusal(f"lore could not clear the {PENDING_LABEL} label of {ctx.parent_id}", "parent-write-failed", 2)
-
-
-def _task_landed(ctx: plan_write.Ctx, cur: Current, task: dict) -> bool:
+def _task_landed(ctx: plan_write.Ctx, task: dict) -> bool:
     name = ctx.children.get(task["title"])
     if name is None:
         return False
@@ -488,8 +448,8 @@ def build_writes(ctx: plan_write.Ctx, cur: Current, plan: dict, route: str) -> l
                 f"{key}:update-child:{title}", "update-child", f"task/{cur.names[title]}",
                 lambda task=task: f"{task['title']}", lambda: parent,
                 lambda task=task: _apply_update(ctx, cur, task),
-                pending=lambda task=task: not _task_landed(ctx, cur, task),
-                landed=lambda task=task: _task_landed(ctx, cur, task)))
+                pending=lambda task=task: not _task_landed(ctx, task),
+                landed=lambda task=task: _task_landed(ctx, task)))
     wanted = {t["title"] for t in plan["tasks"]}
     for title, name in sorted(cur.names.items()):
         if title not in wanted:
@@ -499,12 +459,14 @@ def build_writes(ctx: plan_write.Ctx, cur: Current, plan: dict, route: str) -> l
                 pending=lambda name=name: not _dropped(ctx, name), landed=lambda name=name: _dropped(ctx, name)))
     writes.append(Write(
         f"{key}:parent-plan", "parent-plan", ctx.parent_id, lambda: "the plan sections", lambda: parent,
-        lambda: _apply_plan(ctx), pending=lambda: not _plan_landed(ctx), landed=lambda: _plan_landed(ctx)))
+        lambda: plan_write.write_parent(ctx, lambda body: _replace_plan(body, ctx.content)),
+        pending=lambda: not plan_write._plan_landed(ctx), landed=lambda: plan_write._plan_landed(ctx)))
     if route == "unchanged":
         marked = lambda: PENDING_LABEL in ctx.labels()  # noqa: E731
         writes.append(Write(
             f"{key}:clear-mark", "clear-mark", ctx.parent_id, lambda: f"{PENDING_LABEL} is cleared", lambda: parent,
-            lambda: _clear_mark(ctx), pending=marked, landed=lambda: not marked()))
+            lambda: plan_write.write_label(ctx.runner, ctx.vault, ctx.parent_id, PENDING_LABEL, None), pending=marked,
+            landed=lambda: not marked()))
     return writes
 
 
@@ -535,19 +497,7 @@ def _route(log: IntentLog, key: str, computed: str) -> str:
 
 
 def _run(args, runner, git) -> plan_write.Outcome:
-    name = args.parent.removeprefix("task/")
-    sw.check_names(name)
-    if not events.RUNID_RE.fullmatch(args.run):
-        raise Refusal("--run must be a run id", "invalid-arguments", 2)
-    run_dir, repo = Path(args.dir), Path(args.repo)
-    if not run_dir.is_dir() or not repo.is_dir():
-        raise Refusal("--dir and --repo must be existing directories", "invalid-arguments", 2)
-    plan_path = Path(args.plan)
-    plan, raw = plan_write._load_plan(plan_path)
-    plan_write._check_fields(plan, repo)
-    found = plan_shape.check_file(plan_path)
-    if found is not None:
-        raise Refusal(found[1], found[0], 1)
+    name, run_dir, repo, plan_path, plan, raw = plan_write.checked_args(args)
     try:
         revision = _load_revision(Path(args.revision))
         _judge_revision(revision)
@@ -585,17 +535,7 @@ def _run(args, runner, git) -> plan_write.Outcome:
     stale = plan_write._stale(ctx, log)
     if stale:
         return plan_write.Outcome("stale", [f"changed: {c}" for c in stale] + ["remedy: reply to the stop again"])
-    made: list[Write] = []
-    try:
-        for w in writes:
-            if w.pending is not None and not w.pending():
-                continue
-            log.intent(w.key, w.kind, plan_write._revisions(ctx, w.records()))
-            w.apply()
-            made.append(w)
-            log.done(w.key, w.kind, plan_write._revisions(ctx, w.records()))
-    except Refusal as r:
-        raise plan_write._Wrote(r, len(made))
+    made = plan_write.apply_writes(ctx, writes, log)
     lines = [f"parent: {ctx.parent_id}", *(f"write: {w.line()}" for w in made)]
     for key, label in (("answered", "answered"), ("overridden", "overridden"), ("criticals", "criticals")):
         if revision[key]:
@@ -619,29 +559,8 @@ def _parse(argv: list[str]):
 
 
 def main(argv: list[str], runner=None, git=None) -> int:
-    runner = runner or gather.lore_runner
-    try:
-        args = _parse(argv)
-        try:
-            outcome = _run(args, runner, git or plan_write._git)
-        except Refusal as r:
-            if r.reason_code in ("invalid-arguments", "invalid-name", "intent-log-unreadable", "unsafe-output"):
-                raise
-            outcome = _refused(r)
-    except plan_write._Wrote as wrote:
-        print(f"{PROG}: written: {wrote.landed} write(s) landed before this refusal; a re-run resumes", file=sys.stderr)
-        emit_refusal(PROG, wrote.refusal)
-        return 2
-    except Refusal as r:
-        emit_refusal(PROG, r)
-        return 2
-    except Exception:
-        print(f"{PROG}: reason-code: internal-error", file=sys.stderr)
-        return 2
-    print(f"outcome: {outcome.name}")
-    for line in outcome.lines:
-        print(line)
-    return 0
+    return plan_write.run_main(
+        PROG, lambda: _run(_parse(argv), runner or gather.lore_runner, git or plan_write._git), _refused)
 
 
 if __name__ == "__main__":
