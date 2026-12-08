@@ -1855,16 +1855,28 @@ def test_oneoff_starts_the_oneoff_worker_as_an_ordinary_worker_even_where_dispat
     assert world.log("worker-started")[0]["data"]["wkind"] == "ordinary"
 
 
-def test_oneoff_starts_a_role_holding_only_read_tools_and_bash_when_it_is_named(world, tmp_path):
+def test_oneoff_starts_the_oneoff_worker_when_it_is_named(world, tmp_path):
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("look into this\n")
 
-    r = world.engine("oneoff", "--file", str(brief), "--role", "code-reviewer", steps=False)
+    r = world.engine("oneoff", "--file", str(brief), "--role", "oneoff-worker", steps=False)
 
     assert r.code == 0, r.err
-    assert r.json["agent"] == "code-reviewer" and r.json["dispatch"]["kind"] == "ordinary"
-    assert world.stub.dispatch_calls == [("code-reviewer", "ordinary", "sonnet")]
+    assert r.json["agent"] == "oneoff-worker" and r.json["dispatch"]["kind"] == "ordinary"
+    assert world.stub.dispatch_calls == [("oneoff-worker", "ordinary", "sonnet")]
+
+
+@pytest.mark.parametrize("role", ["code-reviewer", "drift-gate"])
+def test_oneoff_refuses_a_read_only_role_the_guard_does_not_confine(role, world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", role, steps=False)
+
+    assert r.code == 2 and r.reason == "oneoff-role-not-oneoff-worker"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 
 def test_oneoff_refuses_the_executor_role(world, tmp_path):

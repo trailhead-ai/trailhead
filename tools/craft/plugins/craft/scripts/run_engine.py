@@ -1618,6 +1618,12 @@ class Engine:
                 f"agent {role!r} holds {', '.join(held)}, and a one-off may hold no write or web tool",
                 "pass a role that holds only read tools and Bash",
             )
+        if role != worker_guard.ONEOFF_ROLE:
+            raise EngineRefusal(
+                "oneoff-role-not-oneoff-worker",
+                f"agent {role!r} is not oneoff-worker, and the worker guard confines only oneoff-worker",
+                "pass --role oneoff-worker, or omit --role",
+            )
         state = self.read()
         raw = self.read_file(self.a.file)
         kind, model = "ordinary", DEFAULT_MODEL
