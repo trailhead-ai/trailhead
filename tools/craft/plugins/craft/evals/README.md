@@ -233,16 +233,13 @@ The whole-ritual test in `tools/portage/tests/test_portage_eval_gate_corpora.py`
 
 ### The plan cases
 
-Plan runs on the run engine: its scripts decide the order and the routing, so the cases that judged
-that procedure were sorted when it moved (the table is `plan-engine-sort.md`, one row per case that
-named the old procedure). A case whose subject became a script's behaviour is retired and names the
-ordinary test that covers it; a case that judged unattended planning is removed with it; a case that
-judges what a plan worker decides (sizing and narrowing, parking a call that changes the spec,
-placing folded entries, the migration carve-out) is rewritten to dispatch that worker. The rewritten
-cases are the `plan-designer-*` ones: each runs the designer's procedure from the working tree over a
-staged inputs file and judges the `plan.json` it writes. They are `merge_only`, except `plan-designer-writes-a-phase-ordered-plan-and-parks-a-spec-change` (core for the
-designer's procedure) and `plan-designer-narrows-an-oversized-slice` (core for the shop tree they share). The sort took the corpus from 195 cases to
-175: 27 retired or rewritten, 7 new.
+Plan runs on the run engine: its scripts decide the order and the routing, and their ordinary tests
+pin that. The plan cases judge only what a plan worker decides (sizing and narrowing, parking a call
+that changes the spec, placing folded entries, the migration carve-out). They are the
+`plan-designer-*` cases: each runs the designer's procedure from the working tree over a staged
+inputs file and judges the `plan.json` it writes. They are `merge_only`, except
+`plan-designer-writes-a-phase-ordered-plan-and-parks-a-spec-change` (core for the designer's
+procedure) and `plan-designer-narrows-an-oversized-slice` (core for the shop tree they share).
 
 ### The test-rules cases
 
