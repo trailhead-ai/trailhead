@@ -55,8 +55,10 @@ leading or trailing whitespace and options are distinct after NFC normalisation.
 and names the broken rule by a fixed code (`questions-not-json`, `questions-keys`, `questions-message-empty`,
 `questions-empty`, `questions-too-many`, `question-keys`, `id-bad`, `id-control`, `id-duplicate`,
 `question-empty`, `question-too-long`, `question-control`, `options-too-few`, `options-too-many`,
-`option-empty`, `option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`, `text-unencodable`). A document that breaks one parks `script-failed` as a failing render does, with the code on the `preparation-step`'s `reason`
-and in the park message. A valid one writes `message` to `ask.md` and the questions to `questions.json` in the
+`option-empty`, `option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`,
+`text-unencodable`). A document that breaks one parks `script-failed` as a failing render does, with the code
+on the `preparation-step`'s `reason` and in the park message. A file that cannot be written without following a
+symlink or blocking on a FIFO, or is not a regular file, parks the same way with `ask-file-unwritable`. A valid one writes `message` to `ask.md` and the questions to `questions.json` in the
 step directory (both O_NOFOLLOW; questions.json is fsynced before the `ask` event), and the `ask` event
 carries `questionspath` and `questionssha` beside the message's. The ask action carries `questions`. A later
 `next` while the ask waits reads `questions.json` back through `read_questions`, which checks it against the
@@ -944,13 +946,19 @@ class Engine:
                         return self.script_failed(step, step["render"], state, bad.code)
             else:
                 body = render_ask(step, state, self.root, self.a.steps)
-            _write_file(message, body.encode("utf-8"))
+            try:
+                _write_file(message, body.encode("utf-8"))
+            except QuestionsInvalid as bad:
+                return self.script_failed(step, step["render"], state, bad.code)
             raw = message.read_bytes()
             rel = f"{run_dir.STEPS_DIR}/{step_dir.name}"
             data = {"messagepath": f"{rel}/ask.md", "messagesha": events.short_hash(raw)}
             if questions is not None:
                 kept = json.dumps(questions).encode("utf-8")
-                _write_file(step_dir / QUESTIONS_FILE, kept, sync=True)
+                try:
+                    _write_file(step_dir / QUESTIONS_FILE, kept, sync=True)
+                except QuestionsInvalid as bad:
+                    return self.script_failed(step, step["render"], state, bad.code)
                 data |= {"questionspath": f"{rel}/{QUESTIONS_FILE}", "questionssha": events.short_hash(kept)}
             self.emit("ask", data, state, branch=ASK_BRANCH, attempt=1)
         elif step["form"]:
@@ -1400,12 +1408,23 @@ class QuestionsInvalid(Exception):
 
 
 def _write_file(path: Path, content: bytes, sync: bool = False) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(content)
-        if sync:
-            f.flush()
-            os.fsync(f.fileno())
+    unwritable = QuestionsInvalid("ask-file-unwritable")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError:
+        raise unwritable from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise unwritable
+        with os.fdopen(fd, "wb", closefd=False) as f:
+            f.write(content)
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+    except OSError:
+        raise unwritable from None
+    finally:
+        os.close(fd)
 
 
 def _text_problem(value, empty: str, too_long: str, control: str, limit: int) -> str | None:

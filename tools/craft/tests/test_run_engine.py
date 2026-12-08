@@ -1940,6 +1940,53 @@ def test_a_questions_ask_whose_questions_file_changed_is_refused_questions_chang
         assert json.loads(kept.read_text()) == [_question(id="sneaky")]
 
 
+def _park_the_questions_render_once(world):
+    _reach_questions_ask(world, 3)
+    assert world.next().json["reason"] == "script-failed"
+    world.stub.renders["shower.py"] = json.dumps(GOOD_QUESTIONS)
+    (step_dir,) = (world.run_root() / "steps").glob("*-review")
+    return step_dir
+
+
+def _assert_parked_unwritable_and_asked_nothing(world):
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "review"
+    assert "ask-file-unwritable" in action["message"]
+    assert world.log("ask") == []
+    assert world.log("preparation-step")[-1]["data"]["reason"] == "ask-file-unwritable"
+
+
+@pytest.mark.parametrize("name", ["questions.json", "ask.md"])
+def test_a_symlink_planted_at_an_ask_file_parks_script_failed_and_is_not_followed(world, tmp_path, name):
+    step_dir = _park_the_questions_render_once(world)
+    target = tmp_path / "victim.txt"
+    target.write_text("untouched")
+    (step_dir / name).symlink_to(target)
+
+    _assert_parked_unwritable_and_asked_nothing(world)
+
+    assert target.read_text() == "untouched"
+
+
+def test_a_fifo_planted_at_an_ask_file_parks_script_failed_instead_of_blocking(world):
+    step_dir = _park_the_questions_render_once(world)
+    os.mkfifo(step_dir / "questions.json")
+
+    _assert_parked_unwritable_and_asked_nothing(world)
+
+
+def test_a_fifo_with_a_reader_at_an_ask_file_is_refused_as_not_a_regular_file(world):
+    step_dir = _park_the_questions_render_once(world)
+    os.mkfifo(step_dir / "questions.json")
+    reader = os.open(step_dir / "questions.json", os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        _assert_parked_unwritable_and_asked_nothing(world)
+        assert os.read(reader, 100) == b""
+    finally:
+        os.close(reader)
+
+
 ANSWERS_REVIEW = {
     "steps": [
         QUESTIONS_REVIEW["steps"][0],
