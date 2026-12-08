@@ -1805,6 +1805,10 @@ MALFORMED_QUESTIONS = [
     ("over-long-option", json.dumps(_questions_doc(_question(options=["a", "o" * 81]))), "option-too-long"),
     ("trailing-space-option", json.dumps(_questions_doc(_question(options=["a", "b "]))), "option-whitespace"),
     ("leading-space-option", json.dumps(_questions_doc(_question(options=["a", " b"]))), "option-whitespace"),
+    ("deeply-nested-document", "[" * 100000 + "]" * 100000, "questions-not-json"),
+    ("lone-surrogate-in-message", json.dumps(_doc_with(message="a\ud800b")), "text-unencodable"),
+    ("lone-surrogate-in-question", json.dumps(_questions_doc(_question(question="a\udfffb"))), "text-unencodable"),
+    ("lone-surrogate-in-option", json.dumps(_questions_doc(_question(options=["a", "b\ud800"]))), "text-unencodable"),
     (
         "nfc-equal-options",
         json.dumps(_questions_doc(_question(options=["caf\u00e9", "cafe\u0301"])), ensure_ascii=True),

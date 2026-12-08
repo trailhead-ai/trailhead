@@ -55,8 +55,7 @@ leading or trailing whitespace and options are distinct after NFC normalisation.
 and names the broken rule by a fixed code (`questions-not-json`, `questions-keys`, `questions-message-empty`,
 `questions-empty`, `questions-too-many`, `question-keys`, `id-bad`, `id-control`, `id-duplicate`,
 `question-empty`, `question-too-long`, `question-control`, `options-too-few`, `options-too-many`,
-`option-empty`, `option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`). A document that
-breaks one parks `script-failed` as a failing render does, with the code on the `preparation-step`'s `reason`
+`option-empty`, `option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`, `text-unencodable`). A document that breaks one parks `script-failed` as a failing render does, with the code on the `preparation-step`'s `reason`
 and in the park message. A valid one writes `message` to `ask.md` and the questions to `questions.json` in the
 step directory (both O_NOFOLLOW; questions.json is fsynced before the `ask` event), and the `ask` event
 carries `questionspath` and `questionssha` beside the message's. The ask action carries `questions`. A later
@@ -1424,7 +1423,7 @@ def validate_questions(stdout: str) -> tuple[str, list[dict]]:
     first broken rule, never the content."""
     try:
         doc = json.loads(stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise QuestionsInvalid("questions-not-json") from None
     if not isinstance(doc, dict):
         raise QuestionsInvalid("questions-not-json")
@@ -1470,6 +1469,14 @@ def validate_questions(stdout: str) -> tuple[str, list[dict]]:
             if norm in seen:
                 raise QuestionsInvalid("option-duplicate")
             seen.add(norm)
+    try:
+        message.encode("utf-8")
+        for q in questions:
+            q["question"].encode("utf-8")
+            for option in q["options"]:
+                option.encode("utf-8")
+    except UnicodeEncodeError:
+        raise QuestionsInvalid("text-unencodable") from None
     return message, questions
 
 
