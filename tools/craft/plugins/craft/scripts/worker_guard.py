@@ -697,7 +697,7 @@ def _web_rule(role, tool, tool_input, steps, root, state, run_rule) -> str | Non
     entry = mine[0]
     if WEB_SEARCH not in (entry["tools"] or []):
         return "web-query"
-    if isinstance(tool_input, dict) and any(tool_input.get(k) for k in WEB_DOMAIN_FILTERS):
+    if isinstance(tool_input, dict) and any(k in tool_input and tool_input[k] != [] for k in WEB_DOMAIN_FILTERS):
         return "web-query"
     query = tool_input.get("query") if isinstance(tool_input, dict) else None
     if not _query_is_allowed(query, _input_words(root, entry)):

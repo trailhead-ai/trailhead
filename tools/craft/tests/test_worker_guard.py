@@ -1314,9 +1314,10 @@ class TestWebRules:
         allowed(world.call(search(world, "existing hook", mode="standard")))
 
     @pytest.mark.parametrize("key", ["allowed_domains", "blocked_domains"])
-    def test_a_scout_search_carrying_a_domain_filter_is_denied(self, world, scout, key):
+    @pytest.mark.parametrize("value", [["example.com"], 0, False, "", {}, None], ids=repr)
+    def test_a_scout_search_carrying_a_domain_filter_is_denied(self, world, scout, key, value):
         denied(
-            world.call(search(world, "existing hook", **{key: ["example.com"]})),
+            world.call(search(world, "existing hook", **{key: value})),
             "WebSearch",
             "web-query",
             role="prior-art-scout",
