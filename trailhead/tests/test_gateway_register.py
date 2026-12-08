@@ -148,6 +148,7 @@ FAILURES = [
     pytest.param(403, "host_not_allowed", id="403"),
     pytest.param(400, "invalid_request", id="400"),
     pytest.param(500, "internal", id="500"),
+    pytest.param(503, "account_unknown", id="503"),
 ]
 
 
@@ -263,6 +264,16 @@ class TestNoCredentialMessage:
             proc, _ = run()
         message = _hook_output(proc)
         assert NO_GATEWAY_OUTSIDE_WORKSPACE in message
+        assert ECHOED_SECRET not in message
+
+    @pytest.mark.parametrize("status", [404, 502])
+    def test_a_reply_that_is_not_the_contract_names_its_status_and_not_its_body(self, run, outpost_state, status):
+        write_authority(outpost_state)
+        with StubOutpost(outpost_state, register_reply=(status, f"<html>{ECHOED_SECRET}</html>")):
+            proc, _ = run()
+        message = _hook_output(proc)
+        assert "unexpected_reply" in message
+        assert f"HTTP {status}" in message
         assert ECHOED_SECRET not in message
 
     def test_a_local_failure_names_its_reason_and_next_step(self, run, outpost_state):
