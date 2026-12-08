@@ -1991,6 +1991,8 @@ def _assert_parked_unwritable_and_asked_nothing(world):
 
     assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "review"
     assert "ask-file-unwritable" in action["message"]
+    assert "render script" not in action["message"] and "Fix the script" not in action["message"]
+    assert "clear it" in action["message"] and "-review" in action["message"]
     assert world.log("ask") == []
     assert world.log("preparation-step")[-1]["data"]["reason"] == "ask-file-unwritable"
 
@@ -2023,6 +2025,35 @@ def test_a_fifo_with_a_reader_at_an_ask_file_is_refused_as_not_a_regular_file(wo
         assert os.read(reader, 100) == b""
     finally:
         os.close(reader)
+
+
+@pytest.mark.parametrize("plant", ["symlink", "fifo"])
+def test_a_plain_ask_with_a_file_planted_at_ask_md_parks_then_asks_once_it_is_cleared(world, tmp_path, plant):
+    world.open()
+    action = world.next().json
+    world.put_report(action)
+    world.returned()
+    step_dir = world.run_root() / "steps" / "0002-confirm"
+    step_dir.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("untouched")
+    if plant == "symlink":
+        (step_dir / "ask.md").symlink_to(victim)
+    else:
+        os.mkfifo(step_dir / "ask.md")
+
+    parked = world.next().json
+
+    assert parked["action"] == "park" and parked["step"] == "confirm"
+    assert "ask-file-unwritable" in parked["message"] and "clear it" in parked["message"]
+    assert "0002-confirm" in parked["message"] and "script" not in parked["message"]
+    assert world.log("ask") == [] and victim.read_text() == "untouched"
+    (step_dir / "ask.md").unlink()
+
+    asked = world.next().json
+
+    assert asked["action"] == "ask" and Path(asked["message_file"]).read_text().strip()
+    assert len(world.log("ask")) == 1
 
 
 ANSWERS_REVIEW = {

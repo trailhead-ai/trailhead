@@ -591,6 +591,11 @@ PARK_MESSAGES = {
         "run is parked and nothing was asked. No record changed. Fix the script, then run next again to render "
         "it again."
     ),
+    "ask-file-unwritable": (
+        "An ask file in the step directory {step_dir} for step {step} could not be written ({code}): a planted symlink, a "
+        "FIFO, a file that is not a regular file, or a write error. The run is parked and nothing was asked. No "
+        "record changed. Once you clear it, run next again."
+    ),
     "operator-stopped": (
         "The operator answered stop and step {step} has no stop outcome, so the run is parked. No record "
         "changed. Close the run with run_dir.py close when you are sure."
@@ -607,11 +612,16 @@ PARK_MESSAGES = {
 
 
 def describe(action: dict, denial: str | None = None) -> str:
-    key = "script-failed-questions" if action.get("code") else action.get("reason")
+    key = action.get("reason")
+    if action.get("code") == "ask-file-unwritable":
+        key = "ask-file-unwritable"
+    elif action.get("code"):
+        key = "script-failed-questions"
     message = PARK_MESSAGES.get(key, "The run is parked. No record changed.").format(
         code=action.get("code"),
         role=action.get("role"),
         step=action.get("step"),
+        step_dir=action.get("step_dir"),
         reason_code=action.get("reason_code"),
         limit=action.get("limit"),
     )
@@ -900,6 +910,19 @@ class Engine:
         parked = _park("script-failed", step["name"], script=script, **({"code": code} if code else {}))
         return {**parked, "message": describe(parked)}
 
+    def ask_unwritable(self, step: dict, state, step_dir: Path) -> dict:
+        self.emit(
+            "preparation-step",
+            {"outcome": SCRIPT_FAILED, "reason": "ask-file-unwritable"},
+            state,
+            branch=SCRIPT_BRANCH,
+            attempt=1,
+        )
+        parked = _park(
+            "script-failed", step["name"], code="ask-file-unwritable", step_dir=f"{run_dir.STEPS_DIR}/{step_dir.name}"
+        )
+        return {**parked, "message": describe(parked)}
+
     def perform_script(self, action, sf, state):
         step = sf["steps"][action["step"]]
         if action["phase"] == "begin":
@@ -949,8 +972,8 @@ class Engine:
                 body = render_ask(step, state, self.root, self.a.steps)
             try:
                 _write_file(message, body.encode("utf-8"))
-            except QuestionsInvalid as bad:
-                return self.script_failed(step, step["render"], state, bad.code)
+            except QuestionsInvalid:
+                return self.ask_unwritable(step, state, step_dir)
             raw = message.read_bytes()
             rel = f"{run_dir.STEPS_DIR}/{step_dir.name}"
             data = {"messagepath": f"{rel}/ask.md", "messagesha": events.short_hash(raw)}
@@ -958,8 +981,8 @@ class Engine:
                 kept = json.dumps(questions).encode("utf-8")
                 try:
                     _write_file(step_dir / QUESTIONS_FILE, kept, sync=True)
-                except QuestionsInvalid as bad:
-                    return self.script_failed(step, step["render"], state, bad.code)
+                except QuestionsInvalid:
+                    return self.ask_unwritable(step, state, step_dir)
                 data |= {"questionspath": f"{rel}/{QUESTIONS_FILE}", "questionssha": events.short_hash(kept)}
             self.emit("ask", data, state, branch=ASK_BRANCH, attempt=1)
         elif step["form"]:
