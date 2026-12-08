@@ -4244,6 +4244,15 @@ def test_restorable_refuses_an_unsafe_spec_or_a_malformed_selector_and_prints_no
     assert argvs(lore) == []
 
 
+@pytest.mark.parametrize("vault", ["../other", "a b", "v/w", "", "-x\n"], ids=["dot-dot", "space", "slash", "empty", "newline"])
+def test_restorable_refuses_a_vault_outside_the_name_rule_and_runs_no_command(capsys, tmp_path, vault):
+    lore = restorable_lore(tmp_path, drop_md(1))
+    got = fw.main(["restorable", "--spec", "spec/s", "--vault", vault, "--run", RUN_A], runner=lore)
+    out = capsys.readouterr()
+    assert (got, out.out, reason_of(out.err)) == (1, "", "malformed-input")
+    assert argvs(lore) == []
+
+
 def test_an_unreadable_spec_exits_2_with_nothing_printed(capsys, tmp_path):
     lore = restorable_lore(tmp_path, drop_md(1))
     lore.inject(lambda a, s: _is(a, "record", "show", "spec/s"), stderr="boom")
