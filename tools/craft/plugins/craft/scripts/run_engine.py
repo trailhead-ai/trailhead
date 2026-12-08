@@ -5,7 +5,7 @@
     run_engine.py returned --steps FILE --branch B --worker-id ID     (--branch oneoff: records usage only)
     run_engine.py answer   --steps FILE --kind KIND --file F [--outcome O]     (KIND: one of ANSWER_KINDS)
     run_engine.py decide   --option N --basis operator|recommendation|session
-    run_engine.py oneoff   --file F [--role R]
+    run_engine.py oneoff   --file F [--role R]     (R defaults to oneoff-worker; see below)
 
 Every command takes --repo (default: the current directory), --vault (the vault root holding events/;
 default: the personal vault) and --run (default: the one open run here). The operator session's id, stored
@@ -100,6 +100,13 @@ step does not lead anywhere for) and `unknown-step`. A park is derived from the 
 event of its own. The `second-failure` message also names the latest denial that blocked a call of the parked
 role, as the worker guard recorded it in the run directory (`worker_guard.latest_denial`), when there is one.
 
+A one-off (`oneoff`) starts `oneoff-worker`, or the --role named, as an ordinary subagent only, never a fork, so
+the worker guard sees its role (a fork's hook payload does not carry it); where the harness offers no ordinary
+dispatch the run parks `dispatch-refused`. The role must hold no write or web tool (Write, Edit, MultiEdit,
+NotebookEdit, WebFetch, WebSearch), else the command is refused `oneoff-role-not-read-only`. The one-off answers in
+its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
+blocking denial of that role in the run directory, when there is one.
+
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
 records.
@@ -180,7 +187,8 @@ MAX_INPUT_BYTES = 1 << 20
 MAX_STEPS_PER_COMMAND = 500
 HARNESS_TIMEOUT_SECONDS = 60
 SCRIPT_TIMEOUT_SECONDS = 600
-DEFAULT_ONEOFF_ROLE = "executor"
+DEFAULT_ONEOFF_ROLE = worker_guard.ONEOFF_ROLE
+ONEOFF_FORBIDDEN_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit", *steps.WEB_TOOLS)
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
@@ -1414,6 +1422,9 @@ class Engine:
         if self.seams.running(worker_id) is True:
             return self.still_running(ONEOFF_BRANCH, 0)
         usage = normalize_usage(self.seams.usage(worker_id))
+        role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
+        latest = worker_guard.latest_denial(self.root, role)
+        denied = f" The worker guard's latest denial in this run: {latest}." if latest else ""
         self.emit(
             "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
             step=state.step or "oneoff",
@@ -1423,7 +1434,7 @@ class Engine:
                 "run": self.runid,
                 "verdict": "recorded",
                 "branch": ONEOFF_BRANCH,
-                "message": "The one-off worker's usage is recorded. Nothing to run next for it.",
+                "message": "The one-off worker's usage is recorded. Nothing to run next for it." + denied,
             }
         )
 
@@ -1562,13 +1573,18 @@ class Engine:
             raise EngineRefusal(
                 "agent-can-start-agent", f"agent {role!r} can start another agent", "pass a role that cannot"
             )
+        tools = steps.agent_tools(self.agents_dir / f"{role}.md")
+        held = [t for t in tools if t.split("(")[0] in ONEOFF_FORBIDDEN_TOOLS]
+        if held:
+            raise EngineRefusal(
+                "oneoff-role-not-read-only",
+                f"agent {role!r} holds {', '.join(held)}, and a one-off may hold no write or web tool",
+                "pass a role that holds only read tools and Bash",
+            )
         state = self.read()
         raw = self.read_file(self.a.file)
-        kind, model = "forked", None
-        dispatch = self.dispatch(role, "forked", None)
-        if dispatch is None:
-            kind, model = "ordinary", DEFAULT_MODEL
-            dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
+        kind, model = "ordinary", DEFAULT_MODEL
+        dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
         if dispatch is None:
             parked = _park("dispatch-refused", state.step, role=role)
             return self.say({"run": self.runid, **parked, "message": describe(parked)})

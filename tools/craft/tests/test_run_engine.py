@@ -713,7 +713,8 @@ class World:
             argv += ["--steps", str(self.stepfile)]
         argv += list(args)
         kw.setdefault("seams", self.stub.seams())
-        code = run_engine.main(argv, harness_reader=lambda: [], agents_dir=AGENTS, env=self.env, runner=self.lore, **kw)
+        kw.setdefault("agents_dir", AGENTS)
+        code = run_engine.main(argv, harness_reader=lambda: [], env=self.env, runner=self.lore, **kw)
         c = self.capsys.readouterr()
         return Out(code, c.out, c.err)
 
@@ -1091,6 +1092,74 @@ def test_the_second_failure_park_message_names_no_denial_when_the_guard_denied_n
     message = world.next().json["message"]
 
     assert "guard" not in message
+
+
+PROPOSE_BY_THE_SLICE_PROPOSER = {
+    "ritual": "alpha",
+    "steps": [
+        {
+            "name": "propose",
+            "kind": "worker",
+            "agent": "slice-proposer",
+            "procedure": ["skills/slice/steps/propose.md"],
+            "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
+            "success": ["DONE"],
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+
+
+def _guard_denies(world, role, tool, tool_input):
+    """Run the real guard rules for a worker of the run's repository, answering `lore vault ls` with the test's
+    vault, and require that it blocked the call."""
+    listing = [{"name": "default", "scope": "default", "shared": False, "path": str(world.vault), "records": []}]
+
+    def runner(argv, stdin=None):
+        if list(argv[:3]) == ["vault", "ls", "--json"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(listing), "")
+        return world.lore(argv)
+
+    allow, why = worker_guard.decide(role, tool, tool_input, {"cwd": str(world.repo)}, env=world.env, runner=runner)
+    assert allow is False, why
+
+
+def test_the_second_failure_park_message_names_the_read_outside_scope_rule_the_guard_recorded(world, tmp_path):
+    world.use(PROPOSE_BY_THE_SLICE_PROPOSER)
+    root = _park_after_two_failures(world)
+    outside = tmp_path / "home" / ".ssh" / "id_stand_in"
+    _guard_denies(world, "slice-proposer", "Read", {"file_path": str(outside)})
+
+    message = world.next().json["message"]
+
+    assert "role=slice-proposer tool=Read rule=read-outside-scope" in message
+    assert str(outside.parent) not in message
+
+
+def test_a_returned_oneoff_names_the_oneoff_write_rule_the_guard_recorded_for_it(world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+    target = tmp_path / "repo" / "secret-target.txt"
+    _guard_denies(world, "oneoff-worker", "Write", {"file_path": str(target)})
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 0, r.err
+    assert "role=oneoff-worker tool=Write rule=oneoff-write" in r.json["message"]
+    assert str(target.parent) not in r.json["message"]
+
+
+def test_a_returned_oneoff_names_no_denial_when_the_guard_denied_it_nothing(world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+    world.engine("oneoff", "--file", str(brief), steps=False)
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert "guard" not in r.json["message"]
 
 
 # -- loops and caps ---------------------------------------------------------
@@ -1645,7 +1714,7 @@ def test_decide_refuses_a_basis_outside_the_closed_set(world):
     assert world.log("decision") == []
 
 
-def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path):
+def test_oneoff_starts_the_oneoff_worker_as_an_ordinary_worker_even_where_dispatch_offers_a_fork(world, tmp_path):
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("look into this\n")
@@ -1654,28 +1723,50 @@ def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path
 
     assert r.code == 0, r.err
     action = r.json
-    assert action["action"] == "worker" and action["dispatch"]["kind"] == "forked"
+    assert action["action"] == "worker" and action["dispatch"]["kind"] == "ordinary"
+    assert action["dispatch"]["arguments"] == {"subagent_type": "craft:oneoff-worker", "model": "sonnet"}
     assert Path(action["inputs"]["brief"]).read_text() == "look into this\n"
-    assert action["procedure"] == [str(AGENTS / "executor.md")]
-    assert world.stub.dispatch_calls == [("executor", "forked", None)]
-    assert world.log("worker-started")[0]["data"]["wkind"] == "forked"
+    assert action["procedure"] == [str(AGENTS / "oneoff-worker.md")]
+    assert world.stub.dispatch_calls == [("oneoff-worker", "ordinary", "sonnet")]
+    assert world.log("worker-started")[0]["data"]["wkind"] == "ordinary"
 
 
-def test_oneoff_starts_an_ordinary_worker_when_dispatch_offers_no_fork(world, tmp_path):
-    world.stub.no_dispatch.add(("executor", "forked"))
+def test_oneoff_starts_a_role_holding_only_read_tools_and_bash_when_it_is_named(world, tmp_path):
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("look into this\n")
 
-    r = world.engine("oneoff", "--file", str(brief), steps=False)
+    r = world.engine("oneoff", "--file", str(brief), "--role", "code-reviewer", steps=False)
 
-    assert r.json["dispatch"]["kind"] == "ordinary"
-    assert world.stub.dispatch_calls == [("executor", "forked", None), ("executor", "ordinary", "sonnet")]
-    assert world.log("worker-started")[0]["data"] == {
-        **world.log("worker-started")[0]["data"],
-        "wkind": "ordinary",
-        "model": "sonnet",
-    }
+    assert r.code == 0, r.err
+    assert r.json["agent"] == "code-reviewer" and r.json["dispatch"]["kind"] == "ordinary"
+    assert world.stub.dispatch_calls == [("code-reviewer", "ordinary", "sonnet")]
+
+
+def test_oneoff_refuses_the_executor_role(world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "executor", steps=False)
+
+    assert r.code == 2 and r.reason == "oneoff-role-not-read-only"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"])
+def test_oneoff_refuses_a_role_holding_any_one_write_or_web_tool_beside_read_tools_and_bash(tool, world, tmp_path):
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "probe.md").write_text(f"---\nname: probe\ntools: Read, Grep, Bash, {tool}\n---\nbody\n")
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "probe", steps=False, agents_dir=agents)
+
+    assert r.code == 2 and r.reason == "oneoff-role-not-read-only"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 
 @pytest.mark.parametrize("role", ["builder", "advocate", "breaker", "researcher"])
@@ -1701,15 +1792,16 @@ def test_oneoff_refuses_a_role_that_has_no_agent_definition(world, tmp_path):
     assert world.stub.dispatch_calls == []
 
 
-def test_oneoff_parks_when_dispatch_offers_neither_kind(world, tmp_path):
-    world.stub.no_dispatch.update({("executor", "forked"), ("executor", "ordinary")})
+def test_oneoff_parks_when_dispatch_offers_no_ordinary_worker_whatever_it_offers_for_a_fork(world, tmp_path):
+    world.stub.no_dispatch.add(("oneoff-worker", "ordinary"))
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("x\n")
 
     r = world.engine("oneoff", "--file", str(brief), steps=False)
 
-    assert r.json["action"] == "park" and r.json["reason"] == "dispatch-refused" and r.json["role"] == "executor"
+    assert r.json["action"] == "park" and r.json["reason"] == "dispatch-refused" and r.json["role"] == "oneoff-worker"
+    assert world.stub.dispatch_calls == [("oneoff-worker", "ordinary", "sonnet")]
     assert world.log("worker-started") == []
 
 

@@ -10,6 +10,7 @@ with the temporary vaults.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib.util
 import io
@@ -29,6 +30,7 @@ from trailhead.compose import apply_plan, compose_plan
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import run_dir  # noqa: E402
+import run_engine  # noqa: E402
 import worker_guard  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -121,6 +123,38 @@ class World:
         fields = dict(ln.split(": ", 1) for ln in out.splitlines() if ": " in ln)
         self.run, self.root = fields["run"], Path(fields["run-dir"])
         return self
+
+    def start_oneoff(self) -> Path:
+        """Start a one-off in the open run through the engine's own oneoff command; the brief's path."""
+        brief = self.tmp / "oneoff-words.md"
+        brief.write_text("look into this\n")
+        seams = run_engine.Seams(
+            dispatch=lambda role, kind, model: {"kind": kind, "role": role, "model": model, "tool": "Agent"}
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_engine.main(
+                ["oneoff", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run, "--file", str(brief)],
+                seams=seams,
+                harness_reader=lambda: [],
+                env=self.env,
+            )
+        assert code == 0, err.getvalue()
+        return Path(json.loads(out.getvalue())["inputs"]["brief"])
+
+    def finish_oneoff(self) -> None:
+        """Record the started one-off's usage through the engine's own returned command."""
+        seams = run_engine.Seams(running=lambda worker_id: False, usage=lambda worker_id=None: {"unreadable": True})
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_engine.main(
+                ["returned", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run,
+                 "--branch", "oneoff", "--worker-id", "w1", "--steps", str(PLUGIN / "skills" / "slice" / "steps.json")],
+                seams=seams,
+                harness_reader=lambda: [],
+                env=self.env,
+            )
+        assert code == 0, err.getvalue()
 
     def begin_propose(self) -> Path:
         out = self.run_dir("begin", "--run", self.run, *PROPOSE_STEP_ARGS)
@@ -839,6 +873,154 @@ class TestSeveralOpenRuns:
         for root in (first_root, second_root):
             (line,) = (root / worker_guard.DENIALS_FILE).read_text().splitlines()
             assert DENIAL_LINE.match(line).groups() == ("slice-proposer", "Write", "ambiguous-run")
+
+
+# -- a one-off worker --------------------------------------------------------
+
+ONEOFF = "craft:oneoff-worker"
+
+
+def oneoff_denied(done, tool, rule):
+    denied(done, tool, rule, role="oneoff-worker")
+
+
+class TestOneoffWorker:
+    @pytest.fixture
+    def brief(self, world):
+        """A run with a one-off started on it (no step worker open); the brief's path."""
+        world.open_run()
+        return world.start_oneoff()
+
+    def test_a_oneoff_worker_may_read_its_working_tree(self, world, brief):
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF)))
+
+    def test_a_oneoff_worker_may_read_the_brief_in_its_run_directory(self, world, brief):
+        allowed(world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)))
+
+    def test_a_oneoff_worker_may_read_its_own_agent_file(self, world, brief):
+        allowed(world.call(world.payload("Read", {"file_path": str(PLUGIN / "agents" / "oneoff-worker.md")}, agent=ONEOFF)))
+
+    def test_a_oneoff_worker_with_no_run_open_may_read_its_working_tree_only(self, world):
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF)))
+        denied_read = world.call(world.payload("Read", {"file_path": str(world.home / "x")}, agent=ONEOFF))
+        oneoff_denied(denied_read, "Read", "read-outside-scope")
+
+    def test_a_oneoff_worker_outside_any_repository_may_read_its_working_directory(self, world):
+        plain = world.tmp / "plain"
+        plain.mkdir()
+        (plain / "notes.txt").write_text("x\n")
+
+        allowed(world.call(world.payload("Read", {"file_path": str(plain / "notes.txt")}, agent=ONEOFF, cwd=plain)))
+
+    def test_a_oneoff_worker_cannot_read_a_vault_record(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent=ONEOFF)),
+            "Read",
+            "vault-read",
+        )
+
+    def test_a_oneoff_worker_cannot_read_an_undeclared_plugin_file(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(PLUGIN / "agents" / "executor.md")}, agent=ONEOFF)),
+            "Read",
+            "plugin-read",
+        )
+
+    def test_a_oneoff_worker_cannot_read_a_file_outside_its_tree_and_run(self, world, brief):
+        key = world.home / ".ssh" / "id_stand_in"
+        key.parent.mkdir(parents=True)
+        key.write_text("not a key\n")
+
+        done = world.call(world.payload("Read", {"file_path": str(key)}, agent=ONEOFF))
+
+        oneoff_denied(done, "Read", "read-outside-scope")
+        assert str(key.parent) not in done.stderr
+
+    @pytest.mark.parametrize(
+        "tool,field",
+        [("Write", "file_path"), ("Edit", "file_path"), ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")],
+    )
+    def test_a_oneoff_worker_cannot_write_a_file_with_any_file_tool(self, world, brief, tool, field):
+        done = world.call(world.payload(tool, {field: str(world.repo / "x")}, agent=ONEOFF))
+
+        oneoff_denied(done, tool, "oneoff-write")
+        assert str(world.repo) not in done.stderr
+        (line,) = world.denials()
+        assert DENIAL_LINE.match(line).groups() == ("oneoff-worker", tool, "oneoff-write")
+
+    def test_a_oneoff_worker_cannot_write_into_its_run_directory(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("Write", {"file_path": str(brief.parent / "answer.md")}, agent=ONEOFF)),
+            "Write",
+            "oneoff-write",
+        )
+
+    def test_a_oneoff_worker_is_denied_a_write_when_no_run_is_open(self, world):
+        oneoff_denied(
+            world.call(world.payload("Write", {"file_path": str(world.repo / "x")}, agent=ONEOFF)),
+            "Write",
+            "oneoff-write",
+        )
+
+    def test_a_oneoff_worker_is_denied_a_web_fetch_and_a_web_search(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("WebFetch", {"url": "https://example.com"}, agent=ONEOFF)), "WebFetch", "web-fetch"
+        )
+        oneoff_denied(
+            world.call(world.payload("WebSearch", {"query": "existing library"}, agent=ONEOFF)),
+            "WebSearch",
+            "web-query",
+        )
+
+    def test_a_oneoff_worker_started_in_one_of_two_runs_reads_only_that_runs_directory(self, world, brief):
+        world.open_run()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)))
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(world.root / "run.json")}, agent=ONEOFF)),
+            "Read",
+            "read-outside-scope",
+        )
+
+    def test_a_oneoff_worker_does_not_read_a_run_directory_whose_oneoff_branch_never_started(self, world, attempt):
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(world.root / "run.json")}, agent=ONEOFF)),
+            "Read",
+            "read-outside-scope",
+        )
+
+    def test_a_oneoff_worker_whose_usage_was_recorded_no_longer_reads_its_run_directory(self, world, brief):
+        allowed(world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)))
+
+        world.finish_oneoff()
+
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)), "Read", "read-outside-scope"
+        )
+
+    def test_a_oneoff_worker_whose_run_log_has_a_gap_is_unresolvable(self, world, brief):
+        (log,) = (world.vault / "events").rglob("*.jsonl")
+        with log.open("a") as f:
+            f.write("not an event\n")
+
+        done = world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF))
+
+        assert done.returncode == 2
+        assert "role=oneoff-worker tool=Read rule=unresolvable" in done.stderr.splitlines()[-1]
+
+    @pytest.mark.parametrize("tool,field", [("Write", "file_path"), ("Read", "file_path")])
+    def test_the_executor_reads_and_writes_anywhere_while_a_oneoff_is_open(self, world, brief, tool, field):
+        target = world.vault / RECORD if tool == "Read" else world.repo / "built.py"
+
+        allowed(world.call(world.payload(tool, {field: str(target)}, agent="craft:executor")))
+
+    def test_a_oneoff_worker_whose_guard_entry_cannot_run_is_denied(self):
+        line = worker_guard.unavailable_line(ONEOFF, PLUGIN)
+
+        assert line == "worker guard denied role=oneoff-worker rule=guard-unavailable"
+
+    def test_the_executor_is_not_denied_when_the_guard_entry_cannot_run(self):
+        assert worker_guard.unavailable_line("craft:executor", PLUGIN) is None
 
 
 # -- whose calls the guard judges ------------------------------------------
