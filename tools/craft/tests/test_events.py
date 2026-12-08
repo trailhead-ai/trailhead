@@ -167,7 +167,20 @@ def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, fie
 
 
 @pytest.mark.parametrize(
-    "akind", ["confirm", "redirect", "stop", "choose", "free", "approve", "answer", "override", "change", "disposition", "council"]
+    "akind",
+    [
+        "confirm",
+        "redirect",
+        "stop",
+        "choose",
+        "free",
+        "approve",
+        "answer",
+        "override",
+        "change",
+        "disposition",
+        "council",
+    ],
 )
 def test_each_answer_kind_the_engine_accepts_is_accepted_by_the_writer(akind):
     event = _build("operator-answer", {**DATA_BY_KIND["operator-answer"], "akind": akind})

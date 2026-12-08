@@ -663,7 +663,9 @@ def test_a_worker_with_a_web_tool_loads_when_its_only_input_is_the_web_safe_one(
 
 @pytest.mark.parametrize("agent", ["searcher", "fetcher"])
 def test_a_worker_with_a_web_tool_that_is_handed_an_input_carrying_vault_text_is_refused(tmp_path, agents, agent):
-    doc = _doc(_both(_set("draft", "agent", agent), _set("draft", "inputs", ["prior-art-inputs.json", "council-inputs.json"])))
+    doc = _doc(
+        _both(_set("draft", "agent", agent), _set("draft", "inputs", ["prior-art-inputs.json", "council-inputs.json"]))
+    )
 
     err = _refusal(tmp_path, agents, doc)
 
@@ -677,7 +679,9 @@ def test_a_worker_with_a_web_tool_that_declares_no_inputs_is_refused(tmp_path, a
 
 
 def test_a_group_branch_with_a_web_tool_that_is_handed_a_vault_text_input_is_refused(tmp_path, agents):
-    err = _refusal(tmp_path, agents, _doc(_group(("a", "reader", {}), ("b", "searcher", {"inputs": ["council-inputs.json"]}))))
+    err = _refusal(
+        tmp_path, agents, _doc(_group(("a", "reader", {}), ("b", "searcher", {"inputs": ["council-inputs.json"]})))
+    )
 
     assert (err.code, err.step, err.field) == ("web-tool-vault-input", "draft", "branches.b.inputs")
 

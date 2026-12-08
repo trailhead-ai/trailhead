@@ -2161,7 +2161,11 @@ def test_one_branch_failing_its_first_attempt_is_retried_alone_and_a_second_fail
 
     first = world.returned("w-south", "south").json
 
-    assert first["verdict"] == "failed" and first["branch"] == "south" and first["retry"] == {"attempt": 2, "model": "opus"}
+    assert (
+        first["verdict"] == "failed"
+        and first["branch"] == "south"
+        and first["retry"] == {"attempt": 2, "model": "opus"}
+    )
     again = world.next().json
     assert [(b["branch"], b["attempt"], b["model"], b["retry"]) for b in again["branches"]] == [
         ("south", 2, "opus", True)

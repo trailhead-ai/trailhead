@@ -16,16 +16,19 @@ The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 
 says how many writes had landed, and a re-run resumes.
 
     reshaped    a task was added, removed or reshaped (its title, delivers, test contract, files, depends-on or resolves
-                lines differ from the task's record): the tasks were written and the parent's `craft/plan-council-pending`
+                lines differ from the task's record): the tasks were written and the parent's
+                `craft/plan-council-pending`
                 mark is left, so the council runs next and its record step clears it. `parent: task/<name>`, one
                 `write: <kind> | <record> | <detail>` line per write this run made. A task the revised plan no longer
                 lists is dropped (`drop-child`: status `dropped` with the reason "removed at plan revision"), so
                 neither the council nor the stop lists it again.
     unchanged   no task's existence or shape differs: the plan section was written, the mark was cleared and no council
                 runs. The same lines.
-    stale       `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one plan_mark.py
+    stale       `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one
+    plan_mark.py
                 recorded nor one the intent log shows this run produced.
-    refused     `reason-code:` and `remedy:`, nothing written: unsafe-plan-field, plan-not-readable, the shape check's own
+    refused     `reason-code:` and `remedy:`, nothing written: unsafe-plan-field, plan-not-readable, the shape check's
+    own
                 codes, revision-not-readable (and revision-keys, bad-type, bad-id from `check_file`), inputs-missing,
                 inputs-mismatch, no-revision-base, no-plan, task-unreadable, bad-reply, narrowing-changed,
                 out-of-scope-change, decision-ids-changed, question-changed, override-claim-mismatch,
@@ -71,7 +74,8 @@ Replay. The scope and claim checks compare the revised plan with the plan the re
 a re-run that finds this revision's `parent-plan` write logged or landed skips them (the records now hold the
 revised plan) and goes on to settle the log. Before each write an `intent` line goes to the intent log and after it a
 `done` line (the revision after). The route (reshaped or unchanged) is logged before the first write and a re-run
-keeps it, so a re-run after a crash that left no task to write still sends a reshaped plan to the council. A re-run accepts the parent revisions the log shows
+keeps it, so a re-run after a crash that left no task to write still sends a reshaped plan to the council. A re-run
+accepts the parent revisions the log shows
 this run produced and adopts the tasks already written, so a kill between writes resumes with no duplicate record.
 """
 
@@ -116,7 +120,10 @@ REVISIONS_LABEL = "Revisions"
 MAX_WORDS_BYTES = 32 * 1024
 SPEC_FIX = "/lore:correct"
 REVISION_KEYS = ("answered", "overridden", "criticals", "spec_change")
-_REPLY_LINE = {"answer": re.compile(r"(Q[1-9][0-9]*):[ \t]*(\S.*)"), "override": re.compile(r"(D[1-9][0-9]*):[ \t]*(\S.*)")}
+_REPLY_LINE = {
+    "answer": re.compile(r"(Q[1-9][0-9]*):[ \t]*(\S.*)"),
+    "override": re.compile(r"(D[1-9][0-9]*):[ \t]*(\S.*)"),
+}
 _ID = {"answered": re.compile(r"Q[1-9][0-9]*"), "overridden": re.compile(r"D[1-9][0-9]*"),
        "criticals": re.compile(r"C[1-9][0-9]*")}
 _OVERRIDE_LINE = re.compile(r"^- (D[1-9][0-9]*)\. (.+)$")
@@ -137,7 +144,9 @@ _REMEDIES = {
     "out-of-scope-change": "a revision may not give back an entry, add prior art or change the design doc",
     "decision-ids-changed": "a revision may reword a call made alone but not add or remove one",
     "question-changed": "a revision may add a parked question but not change or remove one the plan holds",
-    "override-claim-mismatch": "name in `overridden` exactly the calls the revised plan changes, and every call you override",
+    "override-claim-mismatch": (
+        "name in `overridden` exactly the calls the revised plan changes, and every call you override"
+    ),
     "unclaimed-call-change": "name in `overridden` every call the revised plan changes",
     "answer-claim-mismatch": "name in `answered` exactly the questions the operator's words answer",
     "critical-not-found": "name only Criticals the council review holds",
@@ -207,7 +216,9 @@ def _record_form(task: dict) -> dict:
     """`task` (a plan.json task) as plan_write writes it into the task record and the body reads it back."""
     return {"title": task["title"], "delivers": plan_write._one(task["delivers"]),
             "test_contract": plan_write._contract_text(task["test_contract"]),
-            "files": [f for f in plan_write.safe_keeping_paths(", ".join(task["files"]) or "none").split(", ") if f != "none"],
+            "files": [
+                f for f in plan_write.safe_keeping_paths(", ".join(task["files"]) or "none").split(", ") if f != "none"
+            ],
             "depends_on": list(task["depends_on"]), "resolves": list(task["resolves"])}
 
 
@@ -223,7 +234,10 @@ def _child_task(name: str, record: plan_write.ParentRead, titles: dict[str, str]
 
 
 class Current:
-    """The plan the records hold: `plan` (plan.json's shape), `names` (task title -> record name), `read` (the parent)."""
+    """The plan the records hold.
+
+    `plan` (plan.json's shape), `names` (task title -> record name), `read` (the parent).
+    """
 
     def __init__(self, read: plan_write.ParentRead, plan: dict, names: dict[str, str], dropped: list[str]):
         self.read, self.plan, self.names, self.dropped = read, plan, names, dropped
@@ -313,7 +327,9 @@ def _check_scope(cur: Current, plan: dict) -> None:
     if (now or None) != wanted:
         raise _bad("narrowing-changed", "the revised plan changes the narrowing")
     if plan["give_backs"] or plan["prior_art"] or plan["design_doc"] != cur.plan["design_doc"]:
-        raise _bad("out-of-scope-change", "the revised plan gives back an entry, adds prior art or changes the design doc")
+        raise _bad(
+            "out-of-scope-change", "the revised plan gives back an entry, adds prior art or changes the design doc"
+        )
 
 
 def _check_calls(cur: Current, decisions: list[dict], questions: list[dict]) -> set[str]:
@@ -360,7 +376,7 @@ def _blocks(body: str, kind: str, said: dict[str, str], revision: dict, ref: str
              f"overridden {', '.join(revision['overridden'])}" if revision["overridden"] else "",
              f"claims to resolve {', '.join(revision['criticals'])}" if revision["criticals"] else ""]
     line = f"- run {run}: words {ref} (hash {sha}); {kind}" + "".join(f"; {n}" for n in notes if n)
-    trail = [*(l for l in plan_write.block_lines(body, REVISIONS_LABEL) if l != line), line]
+    trail = [*(ln for ln in plan_write.block_lines(body, REVISIONS_LABEL) if ln != line), line]
 
     def ordered(found: dict[str, str]) -> list[str]:
         return [f"- {i}. {found[i]}" for i in sorted(found, key=lambda i: int(i[1:]))]
@@ -478,8 +494,14 @@ def build_writes(ctx: plan_write.Ctx, cur: Current, plan: dict, route: str) -> l
 
 
 def _refused(r: Refusal) -> plan_write.Outcome:
-    return plan_write.Outcome("refused", [f"reason-code: {r.reason_code}",
-                                          f"remedy: {_REMEDIES.get(r.reason_code, plan_write._REMEDIES.get(r.reason_code, plan_write._DEFAULT_REMEDY))}"])
+    return plan_write.Outcome(
+        "refused",
+        [
+            f"reason-code: {r.reason_code}",
+            "remedy: "
+            + _REMEDIES.get(r.reason_code, plan_write._REMEDIES.get(r.reason_code, plan_write._DEFAULT_REMEDY)),
+        ],
+    )
 
 
 def _read_words(path: Path) -> str:
@@ -519,7 +541,9 @@ def _run(args, runner, git) -> plan_write.Outcome:
     cur = read_current(runner, name)
     digest = hashlib.sha256(raw + text.encode("utf-8") + Path(args.revision).read_bytes()).hexdigest()[:12]
     ref, sha = _words_ref(words_path, run_dir), events.short_hash(text.encode("utf-8"))
-    full = plan_write._plan_content(plan) + "\n\n" + _blocks(cur.read.body, args.kind, said, revision, ref, sha, args.run)
+    full = (
+        plan_write._plan_content(plan) + "\n\n" + _blocks(cur.read.body, args.kind, said, revision, ref, sha, args.run)
+    )
     ctx = plan_write.Ctx(runner, name, args.run, inputs["spec"], repo, cur.read.vault, plan, plan_path, digest, inputs,
                          base["revision"], {}, None, full.strip("\n"), git, children=dict(
                              (t, n) for t, n in cur.names.items()))

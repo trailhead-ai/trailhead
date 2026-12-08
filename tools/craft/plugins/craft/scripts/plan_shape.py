@@ -34,12 +34,14 @@ checked for control characters). Task titles are unique.
 The entries a plan places are the ones listed in the `folded_entries` text of the `plan-inputs.json` in the run
 directory the caller names (`check_file(path, run_dir)`); no other directory is searched, so a file a worker leaves
 beside its plan is never read. A `delivers` line that opens with a `Resolves` token is refused (bad-delivers): the
-task record's reader takes such a line as the task resolving that entry. Each id a task resolves or the plan gives back must
+task record's reader takes such a line as the task resolving that entry. Each id a task resolves or the plan gives back
+must
 be one of them, an id is not both resolved and given back, and, once that file is read, every folded entry is
 placed (resolved by a task or given back); a plan that places any entry with no such file is refused.
 
 Reason-codes: plan-not-readable, plan-keys, bad-type, unsafe-title, no-extends-line, unknown-dependency,
-dependency-cycle, duplicate-title, bad-narrowing, resolve-not-folded, entry-unplaced, entry-placed-twice, inputs-missing, bad-delivers, bad-id, too-much-prior-art, bad-design-doc,
+dependency-cycle, duplicate-title, bad-narrowing, resolve-not-folded, entry-unplaced, entry-placed-twice,
+inputs-missing, bad-delivers, bad-id, too-much-prior-art, bad-design-doc,
 unsafe-path, unsafe-text.
 """
 
@@ -131,7 +133,9 @@ def parse_narrowing(text: str) -> tuple[list[str], str] | None:
 
 def _title(value) -> str:
     if not valid_title(value):
-        raise _Bad("unsafe-title", f"a task title must be at most {MAX_TITLE} characters of the kind valid_title allows")
+        raise _Bad(
+            "unsafe-title", f"a task title must be at most {MAX_TITLE} characters of the kind valid_title allows"
+        )
     return value
 
 
@@ -197,7 +201,9 @@ def _check_tasks(tasks: list) -> list[str]:
     edges = {}
     for raw in tasks:
         if _RESOLVES_OPENING.search(_text(raw["delivers"], "delivers")):
-            raise _Bad("bad-delivers", f"the delivers line of {raw['title'][:60]!r} must not open with a Resolves token")
+            raise _Bad(
+                "bad-delivers", f"the delivers line of {raw['title'][:60]!r} must not open with a Resolves token"
+            )
         contract = _text(raw["test_contract"], "test_contract")
         if not _EXTENDS.match(contract):
             raise _Bad("no-extends-line", f"the test contract of {raw['title'][:60]!r} must open with an Extends line")
@@ -249,13 +255,16 @@ def _judge(path: Path, run_dir: Path | None) -> None:
         if parse_narrowing(_text(doc["narrowing"], "narrowing")) is None:
             raise _Bad("bad-narrowing", "narrowing must be one line: `dropped AC<n>[, AC<m> ...] — <reason>`")
     resolved = _check_tasks(_list(doc["tasks"], "tasks"))
-    decisions = [_exact(d, ("id", "question", "choice", "reasoning"), "a decision") for d in _list(doc["decisions"], "decisions")]
+    decisions = [
+        _exact(d, ("id", "question", "choice", "reasoning"), "a decision") for d in _list(doc["decisions"], "decisions")
+    ]
     _ids(decisions, "D", "decisions")
     for d in decisions:
         for key in ("question", "choice", "reasoning"):
             _text(d[key], key)
     questions = [
-        _exact(q, ("id", "question", "options", "recommendation"), "a question") for q in _list(doc["questions"], "questions")
+        _exact(q, ("id", "question", "options", "recommendation"), "a question")
+        for q in _list(doc["questions"], "questions")
     ]
     _ids(questions, "Q", "questions")
     for q in questions:

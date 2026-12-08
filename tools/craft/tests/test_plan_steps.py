@@ -734,7 +734,9 @@ def test_a_plan_resolving_an_entry_only_a_planted_inputs_file_calls_folded_is_re
     tasks = [task("First task"), task("Second task", depends_on=["First task"], resolves=["F1", "F9"])]
     plan = three_task_plan(tasks=tasks, give_backs=[{"entry": "F2", "reason": "its work would balloon the slice"}])
     attempt_dir(designer).joinpath("plan.json").write_text(json.dumps({**plan, "prior_art": []}))
-    attempt_dir(designer).joinpath("plan-inputs.json").write_text(json.dumps({"folded_entries": "entries: x\nF1\nF2\nF9\n"}))
+    attempt_dir(designer).joinpath("plan-inputs.json").write_text(
+        json.dumps({"folded_entries": "entries: x\nF1\nF2\nF9\n"})
+    )
 
     code = put_plan_report(plan_world, designer)
 
@@ -768,7 +770,10 @@ def load_shipped(root):
 def test_the_design_and_prior_art_steps_load_with_their_agents_and_declared_tools():
     loaded = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]
 
-    assert (loaded["design"]["agent"], loaded["design"]["tools"]) == ("plan-designer", ["Read", "Grep", "Glob", "Write"])
+    assert (loaded["design"]["agent"], loaded["design"]["tools"]) == (
+        "plan-designer",
+        ["Read", "Grep", "Glob", "Write"],
+    )
     assert (loaded["prior-art"]["agent"], loaded["prior-art"]["tools"]) == (
         "prior-art-scout", ["Read", "WebSearch", "Write"])
     assert steps.agent_tools(AGENTS / "plan-designer.md") == loaded["design"]["tools"]
@@ -1451,7 +1456,9 @@ def test_a_resumed_run_that_never_began_the_doc_commit_refuses_a_path_another_co
     rc, _, err = apply_plan(lore, capsys, out_dir, doc_plan(), repo=target, attachments={"states.md": DOC_TEXT})
     assert rc == 0, err
     log = out_dir / plan_write.INTENT_FILE
-    log.write_text("".join(line for line in log.read_text().splitlines(keepends=True) if "design-doc-commit" not in line))
+    log.write_text(
+        "".join(line for line in log.read_text().splitlines(keepends=True) if "design-doc-commit" not in line)
+    )
     (target / "docs/design/states.md").write_text("taken by somebody else\n")
     git(target, "commit", "-q", "-am", "somebody else took the path")
     head = git(target, "rev-parse", "HEAD")
@@ -1573,7 +1580,9 @@ def findings_files(tmp_path, per_branch):
         folder = tmp_path / "review" / branch
         folder.mkdir(parents=True, exist_ok=True)
         paths[branch] = folder / "findings.json"
-        paths[branch].write_text(json.dumps({"findings": per_branch.get(branch, []), "confidence": "medium: read it all"}))
+        paths[branch].write_text(
+            json.dumps({"findings": per_branch.get(branch, []), "confidence": "medium: read it all"})
+        )
     return paths
 
 
@@ -1825,8 +1834,10 @@ def test_a_downgraded_critical_with_a_reason_is_written_with_the_reason_beside_i
     rc, fields, err = record_pass(lore, capsys, out_dir, findings, council)
 
     assert (rc, fields["outcome"]) == (0, ["recorded"]), err
-    assert "- Task order breaks (raised by: Builder) (downgraded from Critical: speculative: no concrete failure named)" \
+    assert (
+        "- Task order breaks (raised by: Builder) (downgraded from Critical: speculative: no concrete failure named)"
         in sp_section(parent_body(lore), "## Council Review").splitlines()
+    )
 
 
 def test_a_synthesis_naming_a_finding_no_reviewer_wrote_is_refused_and_nothing_is_written(
@@ -1898,7 +1909,11 @@ def test_corrections_to_other_records_are_reported_apart_and_never_written_into_
     lore, capsys, tmp_path, target
 ):
     out_dir = seed_written_plan(lore, capsys, tmp_path, target)
-    fix = {"record": "decision/old-choice", "wrong": "The store is a file | not a table", "fix": "The store is a table."}
+    fix = {
+        "record": "decision/old-choice",
+        "wrong": "The store is a file | not a table",
+        "fix": "The store is a table.",
+    }
 
     rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path, {}),
                                   council_file(tmp_path, corrections=[fix]))
@@ -2672,7 +2687,11 @@ def task_revisions(lore):
 
 @pytest.mark.parametrize(
     "kind, words",
-    [("answer", "Q1: no paging\n"), ("override", "D1: use the database\n"), ("change", "split the third task in two\n")],
+    [
+        ("answer", "Q1: no paging\n"),
+        ("override", "D1: use the database\n"),
+        ("change", "split the third task in two\n"),
+    ],
 )
 def test_an_answer_override_or_change_marks_the_plan_council_pending_before_the_reviser_starts_and_changes_no_task(
     kind, words, plan_world, lore, capsys, tmp_path

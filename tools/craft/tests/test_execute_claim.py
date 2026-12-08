@@ -10,7 +10,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_plan_steps import PARENT, fields_of, labels_of, lore, seed_parent, seed_spec, spec_body, SPEC  # noqa: F401
+import test_plan_steps
+from test_plan_steps import PARENT, fields_of, labels_of, seed_parent, seed_spec, spec_body, SPEC  # noqa: F401
+
+lore = test_plan_steps.lore
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS) not in sys.path:
@@ -31,7 +34,10 @@ def seeded(lore, *labels):
 
 @pytest.mark.parametrize(
     "label, code",
-    [("craft/plan-awaiting-approval=", "plan-awaiting-approval"), ("craft/plan-council-pending=", "plan-council-pending")],
+    [
+        ("craft/plan-awaiting-approval=", "plan-awaiting-approval"),
+        ("craft/plan-council-pending=", "plan-council-pending"),
+    ],
     ids=["awaiting-approval", "council-pending"],
 )
 def test_a_parent_whose_plan_still_waits_on_plan_is_refused_with_a_reason_that_names_plan_and_nothing_is_written(

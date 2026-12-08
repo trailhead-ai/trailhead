@@ -23,7 +23,8 @@ The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 
     stale     the parent changed after it was read; nothing was written.
     refused   nothing written; `reason-code:`, `remedy:`, the `form:` line, and `critical:` when one is named.
                 bad-reply                       the reply is not FORM.
-                critical-missing                the records hold no Critical with that id, or no line of it the section can take
+                critical-missing                the records hold no Critical with that id, or no line of it the section
+                can take
                                                 a disposition on.
                 critical-not-shown              the stop message does not show that Critical (`shown_ids`).
                 critical-already-dispositioned  its latest line already carries a disposition.

@@ -279,7 +279,9 @@ def test_a_malformed_plan_is_refused_with_its_own_reason_code(change, code, tmp_
 
 
 @pytest.mark.parametrize(
-    "raw", ["not json", "[]", json.dumps({**GOOD, "goal": "x" * plan_shape.MAX_PLAN_BYTES})], ids=["text", "list", "big"]
+    "raw",
+    ["not json", "[]", json.dumps({**GOOD, "goal": "x" * plan_shape.MAX_PLAN_BYTES})],
+    ids=["text", "list", "big"],
 )
 def test_a_file_that_is_not_one_json_object_within_the_cap_is_refused(raw, tmp_path):
     found = judged(tmp_path, None, raw=raw)

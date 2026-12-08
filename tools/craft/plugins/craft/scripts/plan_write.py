@@ -34,7 +34,8 @@ repository under DESIGN_DIR. The shape check then judges the rest of the file.
 The writes, in this order, each skipped when it has already landed:
 
     plan-marks      the labels `craft/plan-awaiting-approval`, `craft/plan-council-pending` and
-                    `craft/plan-write-run=<RUNID>` on the parent, in one update, before anything else is written: a write that stops partway is never
+                    `craft/plan-write-run=<RUNID>` on the parent, in one update, before anything else is written: a
+                    write that stops partway is never
                     taken for a finished plan, and approval stays refused until the council's record step clears the
                     pending mark.
     parent-body     the parent's body, written once against the revision just read: every line of it stays as it was
@@ -45,7 +46,8 @@ The writes, in this order, each skipped when it has already landed:
                     order that creates a task after what it depends on. A task's body is `**Delivers:**` (one line),
                     one `Resolves spec/<spec>#F<n>` line per folded entry the task resolves, `**Test contract:**` and
                     `**Files:**`.
-    reopen-entry    one per give-back: the entry goes from `folded into` the parent back to `open`, through found_work.py
+    reopen-entry    one per give-back: the entry goes from `folded into` the parent back to `open`, through
+    found_work.py
                     `entry`, with the give-back's reason (cut to followups.REASON_MAX characters).
     prior-art       one `decision` record per prior-art candidate (title `<capability>: <candidate>` with only letters,
                     digits, spaces, `.` and `-` kept), labelled `craft/prior-art=<slug>`, and
@@ -61,7 +63,8 @@ The writes, in this order, each skipped when it has already landed:
                     stay: only the council's record step clears the pending one.
 
 Narrowing. `narrowing` reads `dropped AC<n>[, AC<m> ...] — <reason>`, the one form plan_shape.parse_narrowing reads
-(check_file refuses any other at the design step, `bad-narrowing`). The dropped ids must be on the parent's `**Covers:**` or `**Partially covers:**` line, at
+(check_file refuses any other at the design step, `bad-narrowing`). The dropped ids must be on the parent's
+`**Covers:**` or `**Partially covers:**` line, at
 least one id must stay, and the reduced lists are certified with covers_gate.py against the spec before anything is
 written. The ids come off the lines they were on (a line left with no ids goes), and one line,
 `**Narrowed:** dropped AC<n>, … — <reason>`, is written after the coverage lines.
@@ -154,7 +157,9 @@ _REMEDIES = {
     "design-doc-missing": "the design step's attempt left no readable design doc; design again",
     "design-doc-no-repository": "the target repository is not a git work tree",
     "design-doc-detached-head": "switch the target repository to a branch and run this step again",
-    "design-doc-on-default-branch": "move the work to a branch that is not the repository's default and run this step again",
+    "design-doc-on-default-branch": (
+        "move the work to a branch that is not the repository's default and run this step again"
+    ),
 }
 _DEFAULT_REMEDY = "correct what the code names, then run the step again"
 
@@ -179,7 +184,9 @@ class Outcome:
 
 
 def _refused(r: Refusal) -> Outcome:
-    return Outcome("refused", [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"])
+    return Outcome(
+        "refused", [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
+    )
 
 
 # --- the parent ----------------------------------------------------------------
@@ -208,7 +215,9 @@ def _read_parent(runner, name: str) -> ParentRead:
 
 
 def _read_in(runner, vault: str, name: str) -> ParentRead:
-    sidecar, body, revision, layer = sw.read_record(runner, vault, f"task/{name}", "parent-not-found", personal_only=False)
+    sidecar, body, revision, layer = sw.read_record(
+        runner, vault, f"task/{name}", "parent-not-found", personal_only=False
+    )
     return ParentRead(vault, sidecar, checklist_gather._unescape(body) if layer == "shared" else body, revision)
 
 
@@ -530,7 +539,9 @@ def _revisions(ctx: Ctx, record_ids: list[str]) -> dict[str, str]:
     out = {}
     for record_id in record_ids:
         try:
-            out[record_id] = sw.read_record(ctx.runner, ctx.vault, record_id, "record-not-found", personal_only=False)[2]
+            out[record_id] = sw.read_record(ctx.runner, ctx.vault, record_id, "record-not-found", personal_only=False)[
+                2
+            ]
         except Refusal:
             continue
     return out
@@ -759,12 +770,18 @@ def build_writes(ctx: Ctx) -> list[Write]:
     )]
     for task in _order(plan["tasks"]):
         title = task["title"]
-        writes.append(Write(
-            f"{key}:create-child:{title}", "create-child", "task/<new>",
-            lambda task=task: f"{task['title']}; depends on {', '.join(task['depends_on']) or 'nothing'}",
-            lambda: parent, lambda task=task: _apply_child(ctx, task), pending=lambda title=title: title not in ctx.children,
-            landed=lambda title=title: title in ctx.children,
-        ))
+        writes.append(
+            Write(
+                f"{key}:create-child:{title}",
+                "create-child",
+                "task/<new>",
+                lambda task=task: f"{task['title']}; depends on {', '.join(task['depends_on']) or 'nothing'}",
+                lambda: parent,
+                lambda task=task: _apply_child(ctx, task),
+                pending=lambda title=title: title not in ctx.children,
+                landed=lambda title=title: title in ctx.children,
+            )
+        )
     for entry, reason in ctx.given_back.items():
         writes.append(Write(
             f"{key}:reopen-entry:{entry}", "reopen-entry", f"spec/{ctx.spec}",

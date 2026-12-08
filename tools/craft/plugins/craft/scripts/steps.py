@@ -21,7 +21,8 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              and `web-tool-vault-input` otherwise, so a page the worker fetches can never reach text it could carry
              out in a URL)
              A worker step may instead be a group: `branches`, a non-empty list of {name, agent, procedure,
-             tools (optional), inputs (optional)} objects, in place of the step-level agent, procedure and tools (a step giving
+             tools (optional), inputs (optional)} objects, in place of the step-level agent, procedure and tools (a
+             step giving
              both is refused `branches-with-step-worker-field`). The engine starts one worker per branch in one
              action and the step ends when every branch has a valid report. Outcomes, success, requires, files,
              file_keys and file_checks are the step's and apply to every branch alike. A branch name is
@@ -51,7 +52,8 @@ load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
      "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "inputs", "branches",
                       "outcomes", "success", "requires", "files", "file_keys", "file_checks"}}}
-in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the step's
+in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the
+step's
 own agent, procedure and tools None, and None for any other step), with a field a kind does not take (or a step
 leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a

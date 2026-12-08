@@ -1109,7 +1109,9 @@ def _run_file_check(path: Path, module: str) -> None:
         raise Refusal(f"the file check {module[:40]!r} is not a module name", "unsafe-value")
     try:
         check = importlib.import_module(module).check_file
-        found = check(path, run_dir=path.parents[4]) if "run_dir" in inspect.signature(check).parameters else check(path)
+        found = (
+            check(path, run_dir=path.parents[4]) if "run_dir" in inspect.signature(check).parameters else check(path)
+        )
     except (ImportError, AttributeError):
         raise Refusal(f"the file check {module} could not be loaded", "file-check-unavailable") from None
     if found is None:

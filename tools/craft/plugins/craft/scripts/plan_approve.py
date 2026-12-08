@@ -69,7 +69,8 @@ def read_answers(body: str) -> dict[str, str]:
 
 def blockers(body: str, labels: dict) -> dict:
     """What stands between the plan and approval: `pending` (bool), `unreviewed` (bool: no council pass is
-    recorded and the pending mark that already says so is gone), `critical` (ids of Criticals with no disposition) and `question` (ids of parked questions with no
+    recorded and the pending mark that already says so is gone), `critical` (ids of Criticals with no disposition) and
+    `question` (ids of parked questions with no
     answer), the ids in order."""
     answered = read_answers(body)
     return {
@@ -104,7 +105,13 @@ def run(runner, parent: str) -> tuple[str, list[str]]:
     read = plan_write._read_parent(runner, name)
     labels = gather._labels(read.sidecar)
     found = blockers(read.body, labels)
-    if found["pending"] or found["unreviewed"] or found["critical"] or found["question"] or AWAITING_LABEL not in labels:
+    if (
+        found["pending"]
+        or found["unreviewed"]
+        or found["critical"]
+        or found["question"]
+        or AWAITING_LABEL not in labels
+    ):
         return "refused", _refusal_lines(found, labels)
     plan_write.write_label(runner, read.vault, f"task/{name}", AWAITING_LABEL, None)
     return "approved", [f"parent: task/{name}", "continue: execute"]

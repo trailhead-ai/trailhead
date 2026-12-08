@@ -224,8 +224,13 @@ def _migration_bar(spec_body: str, agent_file: str | None, repo_name: str | None
         raise _refused(err.reason_code, "repair the spec's Maturity section or the repository's CLAUDE.md")
     block = migration_bar.render(level, basis, target)
     token = _BAR_TOKEN_RE.search(block)
-    return {"level": level, "basis": basis, "target_repo": target, "suppressed": bool(token) and token.group(1) == "suppressed",
-            "block": block}
+    return {
+        "level": level,
+        "basis": basis,
+        "target_repo": target,
+        "suppressed": bool(token) and token.group(1) == "suppressed",
+        "block": block,
+    }
 
 
 def _maturity(spec_body: str, agent_file: str | None) -> dict:
@@ -260,7 +265,12 @@ def _hits(runner, title: str) -> dict[str, list[dict]]:
                 hit_id = hit.get("id") if isinstance(hit, dict) else None
                 name = hit_id.rsplit("/", 1)[-1] if isinstance(hit_id, str) else ""
                 row = {"id": f"{kind}/{name}", "title": gather.sanitize_title(str(hit.get("title", "")))}
-                if hit.get("kind") == kind and gather._shape_ok(name) and row not in out[key] and len(out[key]) < HIT_LIMIT:
+                if (
+                    hit.get("kind") == kind
+                    and gather._shape_ok(name)
+                    and row not in out[key]
+                    and len(out[key]) < HIT_LIMIT
+                ):
                     out[key].append(row)
     return out
 
@@ -328,7 +338,9 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
                        f"with run_engine.py next --run {interrupted}, then plan task/{name} again")
     outcome = "pending" if PENDING_LABEL in labels else "stop" if AWAITING_LABEL in labels else "design"
     if outcome == "design" and (_has_plan_sections(body) or _has_children(runner, vault, name)):
-        raise _refused("already-planned", f"this parent is already planned and approved; continue with /craft:execute task/{name}")
+        raise _refused(
+            "already-planned", f"this parent is already planned and approved; continue with /craft:execute task/{name}"
+        )
     covers, partial = _ids(body, "Covers"), _ids(body, "Partially covers")
     criteria = _criteria(read.body, covers)
     agent_file, repo_name = _repo_files(args.repo)

@@ -8,7 +8,8 @@ spec file, so this derives the same file from it: every `- **ACn.** words` line 
 own words, the `## Open Questions` section becomes `open_questions`, and the slice is the one parent that covers
 them all. The slice has no folded entry, no enumerated states and no lesson, decision or dropped-task hit, and its
 repository is stamped production with migration work not suppressed. `--with` names a JSON object whose keys replace
-the same keys of the file, for a case that needs another parent, a folded entry or another migration bar. The prior-art survey step's file is staged
+the same keys of the file, for a case that needs another parent, a folded entry or another migration bar. The prior-art
+survey step's file is staged
 too, with no candidates, at the path the designer finds it by. Nothing is written when the spec holds no criterion.
 """
 from __future__ import annotations

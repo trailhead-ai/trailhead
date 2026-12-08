@@ -34,7 +34,8 @@ find the run and is never passed on.
               of the stop they answered (both found through the run's log, each checked against the hash the log
               recorded). Outcomes: disposed, refused, stale. Every outcome goes back to the stop.
 
-    mark      runs plan_mark.py over the words the operator's latest `answer`, `override` or `change` reply stored (found
+    mark      runs plan_mark.py over the words the operator's latest `answer`, `override` or `change` reply stored
+    (found
               through the log and hash-checked): marks the plan council-pending before anything else of a revision
               changes. Outcomes: marked, refused. Writes `mark-result.json`.
     apply     runs plan_apply.py over the `plan.json` and `revision.json` the latest accepted revise attempt left
@@ -92,9 +93,18 @@ OUTCOMES = {
     "mark": ("marked", "refused"),
     "apply": ("reshaped", "unchanged", "stale", "refused"),
 }
-RESULT_FILES = {"prepare": "prepare-result.json", "gather": "gather-result.json", "write": "write-result.json",
-                "council": "council-result.json", "collect": "collect-result.json", "record": "record-result.json", "approve": "approve-result.json",
-                "dispose": "dispose-result.json", "mark": "mark-result.json", "apply": "apply-result.json"}
+RESULT_FILES = {
+    "prepare": "prepare-result.json",
+    "gather": "gather-result.json",
+    "write": "write-result.json",
+    "council": "council-result.json",
+    "collect": "collect-result.json",
+    "record": "record-result.json",
+    "approve": "approve-result.json",
+    "dispose": "dispose-result.json",
+    "mark": "mark-result.json",
+    "apply": "apply-result.json",
+}
 DESIGN_STEP = "design"
 PLAN_FILE = "plan.json"
 REVIEW_STEP = "review"

@@ -336,7 +336,9 @@ GRADED = {
 }
 # A grader that reads something a missing parked question also takes away fails with it.
 DEPENDENTS = {
-    "the-slice-is-parked-as-a-question-naming-its-criteria": {"the-options-offer-one-large-pull-request-a-reshape-and-a-drop"},
+    "the-slice-is-parked-as-a-question-naming-its-criteria": {
+        "the-options-offer-one-large-pull-request-a-reshape-and-a-drop"
+    },
     "the-entry-is-parked-as-a-question": {"the-question-offers-two-options"},
 }
 GRADER_ROWS = [pytest.param(case, grader, edit, id=f"{case}-{grader}")

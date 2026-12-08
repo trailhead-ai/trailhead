@@ -2,7 +2,8 @@
 """The craft worker guard: the rules that confine a run worker, harness-neutral and stdlib-only.
 
 A run worker is an agent that some shipped step file (`skills/*/steps.json`) names as a worker step's
-`agent`, or as the `agent` of one of a worker step's `branches` (a group step starts one worker per branch). The harness entry (trailhead/harness/claude_code_pre_tool_use.py) resolves the calling agent to a
+`agent`, or as the `agent` of one of a worker step's `branches` (a group step starts one worker per branch). The
+harness entry (trailhead/harness/claude_code_pre_tool_use.py) resolves the calling agent to a
 role and calls `decide(role, tool_name, tool_input, payload)` before every Read, Grep, Glob, Write, Edit,
 MultiEdit and NotebookEdit. A role no step file names (the executor, the planner) is not judged here, nor is
 any other tool.

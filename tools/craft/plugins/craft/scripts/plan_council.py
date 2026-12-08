@@ -283,7 +283,9 @@ def read_passes(body: str) -> list[dict]:
             current["critical"].append({"id": m.group(1), "title": m.group(2), "raised_by": _labels(m.group(3)),
                                         "disposition": m.group(4)})
         elif block in ("important", "minor") and (m := _OTHER.match(line)):
-            current[block].append({"title": m.group(1), "raised_by": _labels(m.group(2)), "downgrade_reason": m.group(3)})
+            current[block].append(
+                {"title": m.group(1), "raised_by": _labels(m.group(2)), "downgrade_reason": m.group(3)}
+            )
     return passes
 
 
@@ -512,7 +514,11 @@ def _parse(argv: list[str]):
 
 
 def _refused(r: Refusal, extra: list[str] = ()) -> tuple[str, list[str]]:
-    return "refused", [f"reason-code: {r.reason_code}", *extra, f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
+    return "refused", [
+        f"reason-code: {r.reason_code}",
+        *extra,
+        f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}",
+    ]
 
 
 def main(argv: list[str], runner=None, now=None) -> int:
