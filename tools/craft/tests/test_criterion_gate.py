@@ -1381,7 +1381,7 @@ def test_the_path_keeping_scrub_returns_exactly_what_safe_returns_for_text_that_
 
 
 def test_a_token_shaped_segment_inside_an_otherwise_lowercase_path_is_redacted_with_its_neighbours_kept():
-    long_lowercase = "abcdefghij" * 4
+    long_lowercase = "abcde12345" * 4
     text = f"edit tools/craft/{long_lowercase}/thing.py and tools/craft/scripts/other.py"
 
     out = gate_plumbing.safe_keeping_paths(text)
