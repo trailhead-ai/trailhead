@@ -7,8 +7,8 @@
       "script": "plan_steps.py",
       "outcomes": {
         "design": "prior-art",
-        "stop": "end",
-        "pending": "end",
+        "stop": "stop",
+        "pending": "stop",
         "refused": "end"
       }
     },
@@ -90,7 +90,7 @@
       "script": "plan_steps.py",
       "outcomes": {
         "inputs": "review",
-        "refused": "end"
+        "refused": "stop"
       }
     },
     {
@@ -187,7 +187,7 @@
       "script": "plan_steps.py",
       "outcomes": {
         "collected": "synthesize",
-        "refused": "end"
+        "refused": "stop"
       }
     },
     {
@@ -222,10 +222,47 @@
       "kind": "script",
       "script": "plan_steps.py",
       "outcomes": {
-        "recorded": "end",
-        "stale": "end",
-        "refused": "end"
+        "recorded": "stop",
+        "stale": "stop",
+        "refused": "stop"
       }
+    },
+    {
+      "name": "stop",
+      "kind": "ask",
+      "render": "plan_render.py",
+      "outcomes": {
+        "approve": "approve",
+        "disposition": "dispose",
+        "answer": "revise",
+        "override": "revise",
+        "change": "revise",
+        "council": "council",
+        "stop": "end"
+      }
+    },
+    {
+      "name": "approve",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "approved": "end",
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "dispose",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "disposed": "stop",
+        "refused": "stop",
+        "stale": "stop"
+      }
+    },
+    {
+      "name": "revise",
+      "kind": "end"
     },
     {
       "name": "end",

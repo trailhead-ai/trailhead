@@ -27,6 +27,13 @@ find the run and is never passed on.
               four findings files: appends the pass to the parent and clears its council-pending mark. Outcomes:
               recorded, stale, refused.
 
+    approve   runs plan_approve.py: refuses while the council-pending mark stands, a Critical has no disposition or
+              a parked question is unanswered; otherwise clears the awaiting-approval mark. Outcomes: approved,
+              refused. A refusal goes back to the stop, which says why.
+    dispose   runs plan_dispose.py over the words the operator's latest `disposition` answer stored and the message
+              of the stop they answered (both found through the run's log, each checked against the hash the log
+              recorded). Outcomes: disposed, refused, stale. Every outcome goes back to the stop.
+
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them. A step
 that gains an outcome or a script is added to OUTCOMES, and the shipped step file's routing test reads it.
 
@@ -49,8 +56,11 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import council_inputs  # noqa: E402
+import events  # noqa: E402
 import found_work  # noqa: E402
+import plan_approve  # noqa: E402
 import plan_council  # noqa: E402
+import plan_dispose  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
@@ -67,15 +77,19 @@ OUTCOMES = {
     "council": ("inputs", "refused"),
     "collect": ("collected", "refused"),
     "record": ("recorded", "stale", "refused"),
+    "approve": ("approved", "refused"),
+    "dispose": ("disposed", "refused", "stale"),
 }
 RESULT_FILES = {"prepare": "prepare-result.json", "gather": "gather-result.json", "write": "write-result.json",
-                "council": "council-result.json", "collect": "collect-result.json", "record": "record-result.json"}
+                "council": "council-result.json", "collect": "collect-result.json", "record": "record-result.json", "approve": "approve-result.json",
+                "dispose": "dispose-result.json"}
 DESIGN_STEP = "design"
 PLAN_FILE = "plan.json"
 REVIEW_STEP = "review"
 SYNTHESIZE_STEP = "synthesize"
 FINDINGS_FILE = "findings.json"
 COUNCIL_FILE = "council.json"
+STOP_STEP = "stop"
 
 
 def _prepare(run: slice_steps.Run, repo: str, runner, env, step: str) -> str:
@@ -151,6 +165,41 @@ def _council(run: slice_steps.Run, repo: str, runner, step: str) -> str:
     return outcome
 
 
+def _stored_file(run: slice_steps.Run, event: dict, path_key: str, hash_key: str, folder: str) -> Path:
+    """The file a log event names, which must sit under `folder` of the run directory and hash to the value the
+    log recorded."""
+    data = event["data"]
+    path = (run.root / str(data.get(path_key, ""))).resolve()
+    if not (path.is_file() and (run.root.resolve() / folder) in path.parents):
+        raise StepFailed("stored-file-missing", f"the run holds no {folder} file the log names")
+    if events.short_hash(path.read_bytes()) != data.get(hash_key):
+        raise StepFailed("stored-file-tampered", f"a stored {folder} file no longer matches the hash the log recorded")
+    return path
+
+
+def _stop_files(run: slice_steps.Run) -> tuple[Path, Path]:
+    """(the operator's disposition words, the stop message they answered), both through the log."""
+    answers = [e for e in run.state.events if slice_steps._kind(e) == "operator-answer"]
+    asks = [e for e in run.state.events if slice_steps._kind(e) == "ask" and e["step"] == STOP_STEP]
+    if not answers or not asks:
+        raise StepFailed("no-answered-stop", "the log shows no operator answer to a stop")
+    latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
+    return (_stored_file(run, latest, "answerpath", "answersha", "answers"),
+            _stored_file(run, max(asks, key=lambda e: e["seq"]), "messagepath", "messagesha", run_dir.STEPS_DIR))
+
+
+def _decide(run: slice_steps.Run, runner, step: str) -> str:
+    if step == "approve":
+        argv, main, what = ["--parent", run.spec], plan_approve.main, "plan_approve.py"
+    else:
+        words, message = _stop_files(run)
+        argv, main, what = ["--parent", run.spec, "--reply", str(words), "--shown", str(message)], \
+            plan_dispose.main, "plan_dispose.py"
+    outcome, fields = slice_steps._run_script(main, argv, OUTCOMES[step], runner, what)
+    _store(run, step, outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -177,6 +226,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         try:
             if a.step == "write":
                 outcome = _write(run, a.repo, runner, a.step)
+            elif a.step in ("approve", "dispose"):
+                outcome = _decide(run, runner, a.step)
             elif a.step in ("council", "collect", "record"):
                 outcome = _council(run, a.repo, runner, a.step)
             else:

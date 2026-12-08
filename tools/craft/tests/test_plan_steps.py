@@ -36,7 +36,10 @@ import followups  # noqa: E402
 import found_work  # noqa: E402
 import maturity_bars  # noqa: E402
 import plan_council  # noqa: E402
+import plan_approve  # noqa: E402
+import plan_dispose  # noqa: E402
 import plan_prepare  # noqa: E402
+import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
@@ -486,16 +489,19 @@ class RealScripts(Stub):
         self.results: list[dict] = []
         self.written: list[dict] = []
         self.recorded: list[dict] = []
+        self.stored: dict[str, dict] = {}
 
     def script(self, path, args):
         name = Path(path).name
         self.argvs.append((name, list(args)))
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = {"plan_steps.py": plan_steps.main}[name](list(args), runner=self.lore, env=self.env)
+            code = {"plan_steps.py": plan_steps.main, "plan_render.py": plan_render.main}[name](
+                list(args), runner=self.lore, env=self.env)
         self.results += [json.loads(p.read_text()) for p in self.root.rglob("prepare-result.json")]
         self.written = [json.loads(p.read_text()) for p in self.root.rglob("write-result.json")] or self.written
         self.recorded = [json.loads(p.read_text()) for p in self.root.rglob("record-result.json")] or self.recorded
+        self.stored = {p.name: json.loads(p.read_text()) for p in self.root.rglob("*-result.json")}
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
 
@@ -1833,7 +1839,9 @@ def test_a_pending_council_runs_through_review_synthesis_and_record_and_clears_t
     world.put_report(synth, outcome="synthesized", files=["council.json"])
     assert world.returned("w-synth", "worker").json["verdict"] == "valid"
 
-    assert world.next().json["action"] == "end"
+    after = world.next().json
+    assert (after["action"], after["step"]) == ("ask", "stop")
+    assert "The council review was recorded: new Critical: C1." in Path(after["message_file"]).read_text()
 
     body = parent_body(lore)
     assert [c["id"] for c in plan_council.read_criticals(body)] == ["C1"]
@@ -1851,8 +1859,9 @@ def test_a_synthesis_that_drops_a_reviewer_critical_ends_the_run_refused_and_lea
     world.put_report(synth, outcome="synthesized", files=["council.json"])
     world.returned("w-synth", "worker")
 
-    assert world.next().json["action"] == "end"
+    after = world.next().json
 
+    assert (after["action"], after["step"]) == ("ask", "stop")
     stored = world.stub.recorded[0]
     assert (stored["outcome"], stored["fields"]["reason-code"]) == ("refused", ["critical-dropped"])
     assert "## Council Review" not in parent_body(lore)
@@ -1913,3 +1922,408 @@ def test_a_title_cannot_read_back_as_a_disposition_or_break_its_line(title, lore
     [critical] = plan_council.read_criticals(parent_body(lore))
     assert critical["disposition"] is None and critical["raised_by"] == ["Builder"]
     assert "`" not in critical["title"] and "*" not in critical["title"]
+
+
+# -- the plan stop: approval and dispositions --------------------------------------------------------------------
+
+
+def two_open_criticals(lore, capsys, tmp_path, target):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    per_branch, doc = two_criticals()
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
+    return out_dir
+
+
+def answer_the_question(lore, words="no, it does not page"):
+    body = parent_body(lore)
+    assert "**Parked questions:**" in body
+    updated = body.replace("**Parked questions:**", f"**Answers:**\n- Q1. {words}\n\n**Parked questions:**", 1)
+    assert lore(["record", "update", f"task/{PARENT}"], updated).returncode == 0
+
+
+def approve(lore, capsys):
+    rc = plan_approve.main(["--parent", PARENT], runner=lore)
+    out = capsys.readouterr()
+    return rc, fields_of(out.out), out.err
+
+
+def test_approval_while_the_council_pending_mark_stands_is_refused_and_the_mark_stays(lore, capsys, tmp_path, target):
+    seed_written_plan(lore, capsys, tmp_path, target)
+    answer_the_question(lore)
+    set_label(lore, "craft/plan-council-pending")
+    before = labels_of(lore)
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["council-pending"]), err
+    assert labels_of(lore) == before and "craft/plan-awaiting-approval" in labels_of(lore)
+
+
+def test_approval_with_a_critical_lacking_a_disposition_is_refused_naming_it_by_id(lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    answer_the_question(lore)
+    disposition_of(lore, "C1", "resolved")
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"], fields["reason-code"], fields["critical"]) == (
+        0, ["refused"], ["critical-without-disposition"], ["C2"]), err
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+
+
+def test_approval_with_an_unanswered_parked_question_is_refused_naming_it_by_id(lore, capsys, tmp_path, target):
+    seed_written_plan(lore, capsys, tmp_path, target)
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"], fields["reason-code"], fields["question"]) == (
+        0, ["refused"], ["question-unanswered"], ["Q1"]), err
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+
+
+def test_approval_names_every_blocker_that_holds_not_only_the_first(lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    set_label(lore, "craft/plan-council-pending")
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert fields["reason-code"] == ["council-pending", "critical-without-disposition", "question-unanswered"]
+    assert (fields["critical"], fields["question"]) == (["C1, C2"], ["Q1"])
+
+
+def test_approval_of_a_settled_plan_clears_the_awaiting_mark_and_only_it_and_names_execute(
+    lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    answer_the_question(lore)
+    disposition_of(lore, "C1", "resolved")
+    disposition_of(lore, "C2", "disputed: the contract is in the child")
+    set_label(lore, "craft/unrelated")
+    before_labels, before_body = labels_of(lore), parent_body(lore)
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"], fields["parent"], fields["continue"]) == (
+        0, ["approved"], [f"task/{PARENT}"], ["execute"]), err
+    assert labels_of(lore) == {k: v for k, v in before_labels.items() if k != "craft/plan-awaiting-approval"}
+    assert "craft/slice-parent" in labels_of(lore) and "craft/unrelated" in labels_of(lore)
+    assert parent_body(lore) == before_body
+
+
+def test_approval_of_a_plan_that_is_not_awaiting_approval_is_refused(lore, capsys, tmp_path, target):
+    seed_written_plan(lore, capsys, tmp_path, target)
+    answer_the_question(lore)
+    assert lore(["record", "update", f"task/{PARENT}", "--unset-label", "craft/plan-awaiting-approval"]).returncode == 0
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["not-awaiting-approval"]), err
+
+
+def stop_message(tmp_path, *ids, name="ask.md"):
+    path = tmp_path / name
+    path.write_text("# Plan stop\n\n## Council Criticals\n\n" + "\n".join(
+        f"- {i}. A title (raised by: Builder) - disposition: none yet" for i in ids) + "\n")
+    return path
+
+
+def dispose(lore, capsys, tmp_path, reply, shown):
+    path = tmp_path / "reply.txt"
+    path.write_text(reply)
+    rc = plan_dispose.main(["--parent", PARENT, "--reply", str(path), "--shown", str(shown)], runner=lore)
+    out = capsys.readouterr()
+    return rc, fields_of(out.out), out.err
+
+
+def critical_lines(lore):
+    return [ln for ln in parent_body(lore).splitlines() if ln.startswith("- C")]
+
+
+@pytest.mark.parametrize("word, written", [("accept", "accepted-as-risk"), ("dispute", "disputed")])
+def test_an_accept_or_dispute_reply_writes_the_operators_reason_verbatim_on_that_criticals_line(
+    word, written, lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    reason = "the endpoint is behind the admin guard (see `guard.py`): yes"
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, f"C2 {word}: {reason}\n", stop_message(tmp_path, "C1", "C2"))
+
+    lines = critical_lines(lore)
+    assert (rc, fields["outcome"]) == (0, ["disposed"]), err
+    assert lines[0] == "- C1. Task order breaks (raised by: Builder)"
+    assert lines[1] == f"- C2. No test contract (raised by: Reliability) — *Disposition:* `{written}: {reason}`"
+    assert "decided unattended" not in parent_body(lore)
+    assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == [None, f"{written}: {reason}"]
+
+
+def test_a_disposition_result_repeats_the_criticals_title_beside_what_was_recorded(lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, "C2 accept: guarded\n", stop_message(tmp_path, "C2"))
+
+    assert (fields["critical"], fields["title"], fields["disposition"]) == (
+        ["C2"], ["No test contract"], ["accepted-as-risk: guarded"]), err
+
+
+def test_a_disposition_lands_on_the_latest_line_of_a_critical_carried_into_a_second_pass(
+    lore, capsys, tmp_path, target
+):
+    out_dir = two_open_criticals(lore, capsys, tmp_path, target)
+    second = {"attacker": [finding("F1", "Critical", "Secret in a log")]}
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path / "two", second),
+                council_file(tmp_path, critical=[item("Secret in a log", "attacker/F1")], name="second.json"), seq=11)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, "C1 dispute: not so\n", stop_message(tmp_path, "C1"))
+
+    lines = [ln for ln in critical_lines(lore) if ln.startswith("- C1. ")]
+    assert fields["outcome"] == ["disposed"], err
+    assert lines[0].endswith("(raised by: Builder)") and lines[-1].endswith("`disputed: not so`")
+    assert len(lines) == 2
+
+
+UNREADABLE = ["", "C2 accept", "C2 accept:", "C2 accept:   ", "C2 agree: fine", "c2 accept: fine", "accept: fine",
+              "C2 accept: one\nC1 accept: two", "C0 accept: x", "just do it"]
+
+
+@pytest.mark.parametrize("reply", UNREADABLE)
+def test_an_unreadable_reply_is_refused_and_writes_nothing(reply, lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, reply, stop_message(tmp_path, "C1", "C2"))
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["bad-reply"]), err
+    assert fields["form"] == ["C<n> accept|dispute: <reason>"] and vault_state(lore) == before
+
+
+def test_a_critical_the_current_stop_does_not_show_is_refused_and_writes_nothing(lore, capsys, tmp_path, target):
+    out_dir = two_open_criticals(lore, capsys, tmp_path, target)
+    second = {"attacker": [finding("F1", "Critical", "Secret in a log")]}
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path / "two", second),
+                council_file(tmp_path, critical=[item("Secret in a log", "attacker/F1")], name="second.json"), seq=11)
+    before = vault_state(lore)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, "C3 accept: x\n", stop_message(tmp_path, "C1", "C2"))
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-not-shown"]), err
+    assert vault_state(lore) == before
+
+
+def test_a_critical_the_records_do_not_hold_is_refused_even_when_the_stop_showed_it(lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, "C9 accept: x\n", stop_message(tmp_path, "C1", "C2", "C9"))
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-missing"]), err
+    assert vault_state(lore) == before
+
+
+def test_a_critical_that_already_has_a_disposition_is_refused_and_keeps_the_one_it_has(lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    disposition_of(lore, "C2", "resolved")
+    before = vault_state(lore)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, "C2 dispute: changed my mind\n", stop_message(tmp_path, "C2"))
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-already-dispositioned"]), err
+    assert vault_state(lore) == before
+
+
+# -- the stop on the engine: shown, approved, dispositioned, revised, council again -------------------------------
+
+ANSWER_KIND_ORDER = ["stop", "approve", "answer", "override", "change", "disposition", "council"]
+
+
+def stop_world(plan_world, lore, capsys, tmp_path, *, pending=False, answered=True):
+    plan_world.council_dir = two_open_criticals(lore, capsys, tmp_path, plan_world.repo)
+    if answered:
+        answer_the_question(lore)
+    if pending:
+        set_label(lore, "craft/plan-council-pending")
+    open_plan_run(plan_world)
+    return plan_world
+
+
+def shown_stop(world) -> tuple[dict, str]:
+    action = world.next().json
+    assert (action["action"], action["step"]) == ("ask", "stop"), action
+    return action, Path(action["message_file"]).read_text()
+
+
+def reply(world, tmp_path, kind, words=""):
+    path = tmp_path / f"reply-{kind}.txt"
+    path.write_text(words)
+    out = world.engine("answer", "--kind", kind, "--file", str(path))
+    assert out.code == 0, out.err
+    return out
+
+
+def test_the_stop_shows_the_plan_from_the_records_and_offers_exactly_the_kinds_it_routes(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+
+    action, message = shown_stop(world)
+
+    assert action["answer_kinds"] == ANSWER_KIND_ORDER
+    assert [ln for ln in message.splitlines() if re.match(r"- C\d+\. ", ln)] == [
+        "- C1. Task order breaks (raised by: Builder) - disposition: none yet",
+        "- C2. No test contract (raised by: Reliability) - disposition: none yet"]
+    assert "- Q1. Should it also page? (unanswered)" in message
+    assert "- D1. Which store? - the worker chose: The file. (reason: It is local.)" in message
+    assert message.index("## Blocking approval") < message.index("## Planned tasks")
+    assert [ln for ln in message.splitlines() if ln[:2] in ("1.", "2.", "3.")] == [
+        "1. First task: First task works.", "2. Second task: Second task works.", "3. Third task: Third task works."]
+
+
+def test_a_disposition_reply_runs_the_dispose_step_and_the_next_stop_shows_what_was_recorded_against_what(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(world)
+
+    reply(world, tmp_path, "disposition", "C2 accept: the endpoint is behind the admin guard\n")
+    _, message = shown_stop(world)
+
+    assert "Recorded against C2 (No test contract): accepted-as-risk: the endpoint is behind the admin guard" in message
+    assert ("- C2. No test contract (raised by: Reliability) - disposition: accepted-as-risk: the endpoint is behind "
+            "the admin guard") in message
+    assert "- C1. Task order breaks (raised by: Builder) - disposition: none yet" in message
+    assert "- C2 has no disposition" not in message and "- C1 has no disposition" in message
+    assert "Q1 is unanswered" not in message and "(answered: no, it does not page)" in message
+    assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == [
+        None, "accepted-as-risk: the endpoint is behind the admin guard"]
+
+
+def test_an_unreadable_disposition_reply_returns_to_the_stop_with_the_form_and_writes_nothing(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(world)
+    before = vault_state(lore)
+
+    reply(world, tmp_path, "disposition", "sure, accept C2")
+    _, message = shown_stop(world)
+
+    assert "Your reply was not recorded (bad-reply). Reply in this form: C<n> accept|dispute: <reason>" in message
+    assert vault_state(lore) == before
+
+
+def test_a_stored_disposition_reply_that_no_longer_matches_the_hash_the_run_recorded_fails_the_step(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(world)
+    reply(world, tmp_path, "disposition", "C2 accept: fine")
+    stored = next(world.run_root().glob("answers/*disposition*"))
+    stored.write_text("C1 accept: swapped")
+    before = vault_state(lore)
+
+    parked = world.next().json
+
+    assert (parked["action"], parked["reason"]) == ("park", "script-failed")
+    assert vault_state(lore) == before
+
+
+def test_approval_with_blockers_returns_to_the_stop_naming_each_one_by_id_and_clears_nothing(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+    shown_stop(world)
+
+    reply(world, tmp_path, "approve")
+    _, message = shown_stop(world)
+
+    assert "Approval was refused: C1, C2 have no disposition; Q1 is unanswered." in message
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+
+
+def test_approval_of_a_settled_plan_ends_the_run_clears_the_mark_and_leaves_the_parent_and_execute_for_the_session(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path)
+    disposition_of(lore, "C1", "resolved")
+    disposition_of(lore, "C2", "resolved")
+    shown_stop(world)
+
+    reply(world, tmp_path, "approve")
+    ended = world.next().json
+
+    stored = world.stub.stored["approve-result.json"]
+    assert (ended["action"], ended["closed"]) == ("end", True)
+    assert (stored["outcome"], stored["fields"]["parent"], stored["fields"]["continue"]) == (
+        "approved", [f"task/{PARENT}"], ["execute"])
+    assert "craft/plan-awaiting-approval" not in labels_of(lore)
+
+
+@pytest.mark.parametrize("kind", ["answer", "override", "change"])
+def test_an_answer_override_or_change_is_stored_for_the_revision_and_the_run_goes_to_the_revise_step(
+    kind, plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(world)
+    before = vault_state(lore)
+
+    out = reply(world, tmp_path, kind, "Q1: no paging\n")
+    stored = (world.run_root() / out.json["stored"]).read_text()
+    ended = world.next().json
+
+    assert (ended["action"], ended["step"], ended["closed"]) == ("end", "revise", True)
+    assert stored == "Q1: no paging\n"
+    assert vault_state(lore) == before
+
+
+def test_a_council_reply_on_a_council_pending_plan_runs_the_council_again(plan_world, lore, capsys, tmp_path):
+    world = stop_world(plan_world, lore, capsys, tmp_path, pending=True)
+    _, message = shown_stop(world)
+    assert "- The plan is council-pending" in message
+
+    reply(world, tmp_path, "council")
+    action = world.next().json
+
+    assert (action["action"], action["step"]) == ("workers", "review")
+
+
+def test_a_council_run_that_fails_returns_to_the_stop_saying_which_step_failed_and_that_no_task_changed(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path, pending=True)
+    shown_stop(world)
+    reply(world, tmp_path, "council")
+    review_returns(world, world.next().json, FIRST)
+    synth = world.next().json
+    (attempt_dir(synth) / "council.json").write_text(json.dumps(
+        {"critical": [], "important": [], "minor": [], "corrections": []}))
+    world.put_report(synth, outcome="synthesized", files=["council.json"])
+    world.returned("w-synth", "worker")
+    tasks_before = children_by_title(lore)
+
+    _, message = shown_stop(world)
+
+    assert "The council run stopped at the record step (critical-dropped). No task was changed" in message
+    assert "council-pending" in section_of(message, "Blocking approval")
+    assert children_by_title(lore) == tasks_before and "craft/plan-council-pending" in labels_of(lore)
+
+
+def section_of(text, heading):
+    body = text.partition(f"## {heading}\n")[2]
+    return body.partition("\n## ")[0]
+
+
+def test_a_disposition_may_name_a_critical_the_latest_stop_shows_that_an_earlier_stop_did_not(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(world)
+    reply(world, tmp_path, "disposition", "C2 accept: first")
+    second = {"attacker": [finding("F1", "Critical", "Secret in a log")]}
+    record_pass(lore, capsys, world.council_dir, findings_files(tmp_path / "two", second),
+                council_file(tmp_path, critical=[item("Secret in a log", "attacker/F1")], name="second.json"), seq=11)
+    _, later = shown_stop(world)
+    assert "- C3. Secret in a log" in later
+
+    reply(world, tmp_path, "disposition", "C3 dispute: not a secret")
+    _, message = shown_stop(world)
+
+    assert "Recorded against C3 (Secret in a log): disputed: not a secret" in message
