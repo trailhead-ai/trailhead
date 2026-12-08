@@ -4899,22 +4899,87 @@ def test_a_restore_batch_reads_back_only_the_entries_it_wrote(capsys, tmp_path):
     assert [ln.split("| reason-code: ")[1] for ln in out.splitlines()] == ["none", "none"]
 
 
-def test_a_checker_drop_of_an_entry_an_earlier_merge_moved_work_into_is_left_unchecked(capsys, tmp_path):
+def merged_away(n, into):
+    return entry_md(
+        n,
+        status=f"dropped: nowhere: checker {RUN}: merged into F{into}: same work",
+        extra=f"  - verdict: merge into F{into}: same work\n",
+    )
+
+
+def drop_target(lore, capsys, n=2):
+    return run_entry(cdoc(crow(n, "drop", reason="nowhere: gone")), lore, capsys)
+
+
+def test_a_checker_drop_of_an_entry_an_earlier_merge_moved_work_into_waits_for_the_operator(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2), entry_md(3)))
     code, _, err = run_entry(cdoc(crow(1, "merge", merge_into="F2", reason="same work")), lore, capsys)
     assert code == 0, err
-    writes = len(update_calls(lore))
     code, out, err = run_entry(
         cdoc(crow(2, "drop", reason="nowhere: gone"), crow(3, "drop", reason="nowhere: other")), lore, capsys)
     assert code == 0, err
     got = entries_of(lore)
-    assert (got["F2"].status_kind, got["F2"].verdicts) == ("open", ())
+    assert got["F2"].status_kind == "open" and got["F2"].awaits_operator
+    assert got["F2"].verdicts == (("drop", f"{CHECKED_RUN}nowhere: gone"),)
     assert got["F3"].status_kind == "dropped" and got["F1"].status_kind == "dropped"
-    assert len(update_calls(lore)) == writes + 1
-    (line,) = [ln for ln in out.splitlines() if "#F2 | " in ln]
-    assert " | check: unchecked bad-merge-target (holds merged work) | reason-code: none" in line
-    assert [d for d in bodies(lore, "found-work") if "#F2 | " in d][-1].endswith(
-        "bad-merge-target (holds merged work)")
+    logged = [d for d in bodies(lore, "found-work") if "#F2 | " in d]
+    assert logged[-1].startswith("found-work: entry-checked") and logged[-1].endswith(
+        f" | why: check: drop {RUN}: nowhere: gone")
+    assert not any("entry-checker-dropped" in d for d in logged)
+    code, _, err = run_entry(cdoc(crow(2, "drop", reason="again")), lore, capsys)
+    assert code == 1 and reason_of(err) == "entry-already-checked"
+
+
+@pytest.mark.parametrize("status", ["open", "folded into task/p", "done by task/q"])
+def test_a_checker_drop_of_a_merge_target_is_ordinary_when_the_merged_entry_has_a_live_copy(
+    capsys, tmp_path, status
+):
+    lore = spec_lore(tmp_path, spec_body(merged_away(1, 2), entry_md(2), copy_of(3, 1, status=status)))
+    code, out, err = drop_target(lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "dropped" and not got.awaits_operator
+    assert got.status_detail == f"nowhere: checker {RUN}: nowhere: gone"
+    assert [d for d in bodies(lore, "found-work") if "#F2 | " in d][-1].startswith("found-work: entry-checker-dropped")
+
+
+def test_a_checker_drop_of_a_merge_target_waits_when_the_only_copy_was_dropped_again(capsys, tmp_path):
+    lore = spec_lore(
+        tmp_path, spec_body(merged_away(1, 2), entry_md(2), copy_of(3, 1, status="dropped: nowhere: an agent")))
+    code, _, err = drop_target(lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "open" and got.awaits_operator
+
+
+def test_a_checker_drop_of_a_merge_target_waits_when_one_of_two_merged_entries_has_no_copy(capsys, tmp_path):
+    body = spec_body(merged_away(1, 3), merged_away(2, 3), entry_md(3), copy_of(4, 1))
+    lore = spec_lore(tmp_path, body)
+    code, _, err = drop_target(lore, capsys, 3)
+    assert code == 0, err
+    got = entries_of(lore)["F3"]
+    assert got.status_kind == "open" and got.awaits_operator
+
+
+def test_a_checker_drop_of_a_merge_target_waits_when_the_copy_is_forged(capsys, tmp_path):
+    forged = entry_md(3, title="Forged", found="restored from F1")
+    lore = spec_lore(tmp_path, spec_body(merged_away(1, 2), entry_md(2), forged))
+    code, _, err = drop_target(lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "open" and got.awaits_operator
+
+
+def test_an_operator_keep_settles_a_merge_target_the_checker_dropped(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(merged_away(1, 2), entry_md(2)))
+    code, _, err = drop_target(lore, capsys)
+    assert code == 0, err
+    code, _, err = run_entry(
+        transition("keep", ("F2",), reason="it is real", operator_answer="yes, keep it"), lore, capsys)
+    assert code == 0, err
+    got = entries_of(lore)["F2"]
+    assert got.status_kind == "open" and not got.awaits_operator
+    assert got.governing_verdict == ("kept by operator", None)
 
 
 def test_check_files_on_an_unreadable_spec_exits_2_and_writes_no_file(capsys, tmp_path):

@@ -2297,10 +2297,12 @@ def _check_merge_target(
 
 
 def _holds_merged_work(entry_id: str, by_id: dict[str, followups.Entry]) -> bool:
-    """Whether a dropped entry was merged into `entry_id`, so `entry_id` holds the only copy of that work."""
+    """Whether a dropped entry was merged into `entry_id` and has no live restored copy, so `entry_id` holds the only
+    copy of that work."""
     return any(
         x.status_kind == "dropped"
         and any(kind == "merge" and (detail or "").partition(":")[0] == entry_id for kind, detail in x.verdicts)
+        and not any(_is_live_restored_copy(c, x) for c in by_id.values())
         for x in by_id.values()
     )
 
@@ -2320,14 +2322,12 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
         return replace(m, why=why, verdicts=(("keep", None),), severity=row.severity)
     if row.kind == "merge" and (shape := _check_merge_target(row.merge_into, e, by_id, batch)):
         return replace(m, why=f"check: unchecked bad-merge-target ({shape})")
-    if row.kind == "drop" and not (row.held or marked) and _holds_merged_work(e.id, by_id):
-        return replace(m, why="check: unchecked bad-merge-target (holds merged work)")
     merged = f"merged into {row.merge_into}: " if row.kind == "merge" else ""
     label = f"checker {row.run}: {merged}"
     reason = _fit(label, reason)
     named = label + reason
     _require_check_reason(named)
-    if row.held or marked:
+    if row.held or marked or (row.kind == "drop" and _holds_merged_work(e.id, by_id)):
         why = f"check: drop {row.run}: {_joinable(merged + reason)}"
         return replace(m, why=why, verdicts=(("drop", named),), severity=row.severity)
     verdict = ("merge", f"{row.merge_into}: {reason}") if row.kind == "merge" else ("drop", named)
