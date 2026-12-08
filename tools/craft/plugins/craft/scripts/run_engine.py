@@ -5,7 +5,7 @@
     run_engine.py returned --steps FILE --branch B --worker-id ID     (--branch oneoff: records usage only)
     run_engine.py answer   --steps FILE --kind KIND --file F [--outcome O]     (KIND: one of ANSWER_KINDS)
     run_engine.py decide   --option N --basis operator|recommendation|session
-    run_engine.py oneoff   --file F [--role R]     (R defaults to oneoff-worker; see below)
+    run_engine.py oneoff   --file F [--role R]     (R must be oneoff-worker, the default; see below)
 
 Every command takes --repo (default: the current directory), --vault (the vault root holding events/;
 default: the personal vault) and --run (default: the one open run here). The operator session's id, stored
@@ -52,8 +52,8 @@ step has no outcome. A branch whose first attempt fails is retried on its own (o
 attempt ran on Sonnet) and a second failure parks the run with `second-failure` and `branch` naming it, while the
 other branches' reports stand. Once every branch has a valid report the step's outcome is the first outcome in the
 step's declared order that some branch reported and that is not a success outcome, else the first success outcome in
-declared order that some branch reported. The worker guard is keyed on the agent: branches sharing one agent may
-write into each other's open attempt folders (see worker_guard.py).
+declared order that some branch reported. The worker guard is keyed on the agent, so one agent owns one branch: the
+step loader refuses a group step whose branches name one agent (`branches-share-agent`).
 
 `script-run` is never printed: the engine runs the step's script itself. A script is a file in the scripts
 directory named `<name>.py`; it is run as `python <script> --repo R --run RUN --step S --spec SPEC
@@ -101,10 +101,11 @@ step does not lead anywhere for) and `unknown-step`. A park is derived from the 
 event of its own. The `second-failure` and `agent-retired` messages also name the latest denial that blocked a call of the parked
 role, as the worker guard recorded it in the run directory (`worker_guard.latest_denial`), when there is one.
 
-A one-off (`oneoff`) starts `oneoff-worker`, or the --role named, as an ordinary subagent only, never a fork, so
-the worker guard sees its role (a fork's hook payload does not carry it); where the harness offers no ordinary
-dispatch the run parks `dispatch-refused`. The role must hold no write or web tool (Write, Edit, MultiEdit,
-NotebookEdit, WebFetch, WebSearch), else the command is refused `oneoff-role-not-read-only`. The one-off answers in
+A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
+its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch the run parks
+`dispatch-refused`. Only `oneoff-worker` is accepted as the role: a --role that holds a write or web tool (Write,
+Edit, MultiEdit, NotebookEdit, WebFetch, WebSearch) is refused `oneoff-role-not-read-only`, and any other role is
+refused `oneoff-role-not-oneoff-worker`. The one-off answers in
 its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
 blocking denial of that role in the run directory, when there is one.
 

@@ -51,7 +51,7 @@ confines it by its role name: it reads only its working tree, its run's director
 file-tool write by it is denied (`oneoff-write`). The guard does not see Bash, so a one-off's shell commands are
 bounded only by the harness sandbox where one runs; this residual risk is accepted because the operator requests and
 watches each one-off. A one-off does not inherit the session's conversation: its brief is all it knows.
-`oneoff --role` refuses any role that holds a write or web tool.
+`oneoff --role` refuses every role other than `oneoff-worker`.
 
 **Council** — four-lens review panel dispatched as a parallel quartet by a
 the plan run's council step (four lens workers: `council-builder`, `council-breaker`, `council-attacker` and `council-advocate`), and each member is also dispatchable
