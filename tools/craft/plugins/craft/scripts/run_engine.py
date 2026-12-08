@@ -133,7 +133,7 @@ STEP_VISIT_CAP = 3
 FAILURES_BEFORE_PARK = 2
 DEFAULT_MODEL = "sonnet"
 STRONGER_MODEL = "opus"
-ANSWER_KINDS = ("confirm", "redirect", "stop", "choose", "free")
+ANSWER_KINDS = ("confirm", "redirect", "stop", "choose", "free", "answers")
 DECISION_BASES = ("operator", "recommendation", "session")
 WORKER_BRANCH, SCRIPT_BRANCH, ASK_BRANCH, END_BRANCH, ONEOFF_BRANCH = "worker", "script", "ask", "end", "oneoff"
 WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -963,7 +963,7 @@ class Engine:
             "seq": state.seq,
             "message_file": str(message),
             "outcomes": list(step["outcomes"]),
-            "answer_kinds": list(ANSWER_KINDS),
+            "answer_kinds": answer_kinds_for(step),
         }
         if questions is not None:
             out["questions"] = questions
@@ -1258,6 +1258,12 @@ class Engine:
         answered = any(_kind(e) == "operator-answer" and e["seq"] == state.seq for e in state.events)
         if state.closed or step is None or step["kind"] != "ask" or answered:
             raise EngineRefusal("no-ask-open", "no ask is waiting for an answer", "run next to see where the run is")
+        if self.a.kind == "answers" and not step["form"]:
+            raise EngineRefusal(
+                "no-questions-asked",
+                f"step {step['name']} asked no questions, so there is no reply to record",
+                f"answer with one of: {' '.join(answer_kinds_for(step))}",
+            )
         outcome = self.a.outcome or (self.a.kind if self.a.kind in step["outcomes"] else None)
         if outcome is None and self.a.kind != "stop":
             raise EngineRefusal(
@@ -1272,6 +1278,11 @@ class Engine:
                 f"pass --outcome one of: {' '.join(step['outcomes'])}",
             )
         raw = self.read_file(self.a.file)
+        if self.a.kind == "answers":
+            asked = [e for e in state.events if _kind(e) == "ask" and e["seq"] == state.seq]
+            step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
+            shown = read_questions(step_dir, asked[-1]["data"].get("questionssha") if asked else None)
+            validate_answers(raw, shown)
         rel = self.store("answers", f"{state.seq:04d}-{self.a.kind}", raw)
         data = {"akind": self.a.kind, "answerpath": rel, "answersha": events.short_hash(raw)}
         if outcome is not None:
@@ -1453,6 +1464,73 @@ def validate_questions(stdout: str) -> tuple[str, list[dict]]:
     return message, questions
 
 
+def answer_kinds_for(step: dict) -> list[str]:
+    """The answer kinds an ask step takes: `answers` only when it presents questions."""
+    return [k for k in ANSWER_KINDS if k != "answers" or step["form"]]
+
+
+def validate_answers(raw: bytes, questions: list[dict]) -> None:
+    """Refuses with the first broken rule of a reply to `questions`, naming the question id and, for a choice
+    that is not offered, the options; the engine checks shape and membership only."""
+    class Twice(Exception):
+        pass
+
+    def pairs(items):
+        seen: set[str] = set()
+        for key, _ in items:
+            if key in seen:
+                raise Twice(key)
+            seen.add(key)
+        return dict(items)
+
+    def bad(code, reason, hint):
+        return EngineRefusal(code, reason, hint)
+
+    fix = "write one JSON object keyed by question id, each value {\"choice\": an option or null, \"words\": text}"
+    try:
+        reply = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+    except Twice as twice:
+        raise bad("answers-malformed", f"the reply answers {str(twice)[:40]!r} more than once", fix) from None
+    except ValueError:
+        raise bad("answers-malformed", "the reply is not a JSON object", fix) from None
+    if not isinstance(reply, dict):
+        raise bad("answers-malformed", "the reply is not a JSON object", fix)
+    by_id = {q["id"]: q for q in questions}
+    for qid in reply:
+        if qid not in by_id:
+            raise bad(
+                "answers-unknown-question",
+                f"the reply answers {qid[:40]!r}, which was not asked",
+                f"answer only: {' '.join(by_id)}",
+            )
+    for qid in by_id:
+        if qid not in reply:
+            raise bad("answers-missing-question", f"the reply has no answer for question {qid}", f"add {qid}")
+    for qid, q in by_id.items():
+        entry = reply[qid]
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"choice", "words"}
+            or not isinstance(entry["words"], str)
+            or not (entry["choice"] is None or isinstance(entry["choice"], str))
+        ):
+            raise bad(
+                "answers-malformed",
+                f"the answer to question {qid} is not {{\"choice\": an option or null, \"words\": text}}",
+                fix,
+            )
+        if entry["choice"] is not None and entry["choice"] not in q["options"]:
+            raise bad(
+                "answers-not-an-option",
+                f"the choice for question {qid} is not one of its options: {' | '.join(q['options'])}",
+                f"choose one of the options of {qid}, or null with words",
+            )
+        if entry["choice"] is None and not entry["words"].strip():
+            raise bad(
+                "answers-empty", f"question {qid} has no choice and no words", f"choose an option or say it in words"
+            )
+
+
 def read_questions(step_dir: Path, expected_sha: str | None) -> list[dict]:
     """The questions a step directory holds, checked against the `ask` event's `questionssha`; refuses
     `questions-changed` when the file is missing, unreadable, not the hashed bytes or no longer questions."""
@@ -1496,7 +1574,7 @@ def render_ask(step: dict, state, root: Path, steps_file: str | None) -> str:
     lines.append("")
     lines.append("Write the operator's words to a file, then run:")
     lines.append(
-        f"    run_engine.py answer --steps {steps_file or '<step file>'} --kind {'|'.join(ANSWER_KINDS)} "
+        f"    run_engine.py answer --steps {steps_file or '<step file>'} --kind {'|'.join(answer_kinds_for(step))} "
         "--file <file> [--outcome <answer>]"
     )
     lines.append("The answer kind names the outcome unless --outcome says which one it is.")

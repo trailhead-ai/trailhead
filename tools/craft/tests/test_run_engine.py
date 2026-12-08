@@ -1241,22 +1241,34 @@ def test_the_ask_message_shows_the_decision_the_worker_reported(world):
 SECRET = "ghp_" + "A1b2C3d4" * 4 + "wxyz"
 
 
-def test_answer_stores_the_exact_bytes_and_the_event_holds_only_its_path_and_hash(world, tmp_path):
-    reach_the_ask(world)
+@pytest.mark.parametrize("kind", ["confirm", "answers"])
+def test_answer_stores_the_exact_bytes_and_the_event_holds_only_its_path_and_hash(world, tmp_path, kind):
+    if kind == "answers":
+        _reach_answers_ask(world)
+        raw = json.dumps(
+            {
+                "flavour": {"choice": "plain", "words": f"token: {SECRET}\r\né"},
+                "size.1": {"choice": None, "words": "bigger"},
+            }
+        ).encode()
+        nxt = "apply"
+    else:
+        reach_the_ask(world)
+        raw = f"go ahead\r\ntoken: {SECRET}\né\x00".encode()
+        nxt = "build"
     words = tmp_path / "words.txt"
-    raw = f"go ahead\r\ntoken: {SECRET}\né\x00".encode()
     words.write_bytes(raw)
 
-    r = world.engine("answer", "--kind", "confirm", "--file", str(words))
+    r = world.engine("answer", "--kind", kind, "--file", str(words))
 
     assert r.code == 0, r.err
     event = world.log("operator-answer")[0]
     stored = world.run_root() / event["data"]["answerpath"]
     assert stored.read_bytes() == raw
     assert event["data"]["answersha"] == events.short_hash(raw)
-    assert event["data"]["akind"] == "confirm" and event["data"]["outcome"] == "confirm"
+    assert event["data"]["akind"] == kind and event["data"]["outcome"] == kind
     assert SECRET not in "".join(p.read_text() for p in world.vault.rglob("*.jsonl"))
-    assert world.next().json["step"] == "build"
+    assert world.next().json["step"] == nxt
 
 
 def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_offer(world, tmp_path):
@@ -1266,6 +1278,10 @@ def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_
 
     bad = world.engine("answer", "--kind", "choose", "--outcome", "nowhere", "--file", str(words))
     assert bad.code == 2 and bad.reason == "outcome-unknown"
+    assert world.log("operator-answer") == []
+
+    plain = world.engine("answer", "--kind", "answers", "--file", str(words))
+    assert plain.code == 2 and plain.reason == "no-questions-asked"
     assert world.log("operator-answer") == []
 
     ok = world.engine("answer", "--kind", "redirect", "--file", str(words))
@@ -1907,6 +1923,134 @@ def test_a_questions_ask_whose_questions_file_changed_is_refused_questions_chang
         assert json.loads(kept.read_text()) == [_question(id="sneaky")]
 
 
+ANSWERS_REVIEW = {
+    "steps": [
+        QUESTIONS_REVIEW["steps"][0],
+        {
+            **QUESTIONS_REVIEW["steps"][1],
+            "outcomes": {"answers": "apply", "free": "propose", "stop": "finish"},
+        },
+        {
+            "name": "apply",
+            "kind": "worker",
+            "agent": "executor",
+            "procedure": ["agents/executor.md"],
+            "outcomes": {"DONE": "finish"},
+            "success": ["DONE"],
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+GOOD_REPLY = {"flavour": {"choice": "spicy", "words": ""}, "size.1": {"choice": None, "words": "somewhere between"}}
+
+
+def _reach_answers_ask(world, shown=GOOD_QUESTIONS):
+    world.use(ANSWERS_REVIEW)
+    world.stub.renders["shower.py"] = json.dumps(shown)
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+    return world.next().json
+
+
+def _reply(tmp_path, content):
+    f = tmp_path / "reply.json"
+    f.write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+    return f
+
+
+def test_a_worker_after_the_questions_ask_receives_the_reply_as_its_answer_file(world, tmp_path):
+    _reach_answers_ask(world)
+    raw = json.dumps(GOOD_REPLY).encode()
+    world.engine("answer", "--kind", "answers", "--file", str(_reply(tmp_path, raw)))
+
+    worker = world.next().json
+
+    assert worker["action"] == "worker" and worker["inputs"]["answer_kind"] == "answers"
+    assert Path(worker["inputs"]["answer_file"]).read_bytes() == raw
+
+
+def _with(**over):
+    return {**GOOD_REPLY, **over}
+
+
+def _without(key):
+    return {k: v for k, v in GOOD_REPLY.items() if k != key}
+
+
+ANSWER_REFUSALS = [
+    ("not-json", b"this is not json", "answers-malformed", None),
+    ("not-utf8", b"\xff\xfe", "answers-malformed", None),
+    ("a-list", b"[]", "answers-malformed", None),
+    ("duplicate-id", b'{"flavour": {"choice": "plain", "words": ""}, "flavour": {"choice": "plain", "words": ""}}',
+     "answers-malformed", "flavour"),
+    ("entry-not-an-object", _with(flavour="plain"), "answers-malformed", "flavour"),
+    ("entry-extra-key", _with(flavour={"choice": "plain", "words": "", "x": 1}), "answers-malformed", "flavour"),
+    ("choice-not-a-string", _with(flavour={"choice": 1, "words": ""}), "answers-malformed", "flavour"),
+    ("words-not-a-string", _with(flavour={"choice": "plain", "words": None}), "answers-malformed", "flavour"),
+    ("missing-question", _without("size.1"), "answers-missing-question", "size.1"),
+    ("extra-question", _with(colour={"choice": None, "words": "red"}), "answers-unknown-question", "colour"),
+    ("not-an-option", _with(flavour={"choice": "sweet", "words": ""}), "answers-not-an-option", "flavour"),
+    ("null-choice-blank-words", _with(flavour={"choice": None, "words": " \n"}), "answers-empty", "flavour"),
+]
+
+
+@pytest.mark.parametrize(
+    "content,code,qid", [c[1:] for c in ANSWER_REFUSALS], ids=[c[0] for c in ANSWER_REFUSALS]
+)
+def test_a_reply_that_breaks_a_rule_is_refused_with_that_rules_code_and_records_nothing(
+    world, tmp_path, content, code, qid
+):
+    _reach_answers_ask(world)
+
+    r = world.engine("answer", "--kind", "answers", "--file", str(_reply(tmp_path, content)))
+
+    assert r.code == 2 and r.reason == code
+    assert "reason:" in r.err and "next:" in r.err
+    if qid:
+        assert qid in r.err
+    if code == "answers-not-an-option":
+        assert "plain" in r.err and "spicy" in r.err
+    assert world.log("operator-answer") == []
+    assert not (world.run_root() / "answers").exists() or not list((world.run_root() / "answers").iterdir())
+
+
+def test_a_reply_after_the_questions_file_was_edited_is_refused_questions_changed(world, tmp_path):
+    ask = _reach_answers_ask(world)
+    kept = Path(ask["message_file"]).parent / "questions.json"
+    kept.write_text(json.dumps([{"id": "flavour", "question": "?", "options": ["plain", "spicy", "sweet"]}]))
+    reply = _reply(tmp_path, _with(flavour={"choice": "sweet", "words": ""}, **{"size.1": GOOD_REPLY["size.1"]}))
+
+    r = world.engine("answer", "--kind", "answers", "--file", str(reply))
+
+    assert r.code == 2 and r.reason == "questions-changed"
+    assert world.log("operator-answer") == []
+
+
+@pytest.mark.parametrize("kind,target", [("stop", "finish"), ("free", "propose")])
+def test_stop_and_free_still_answer_a_questions_ask_and_route_to_their_outcome(world, tmp_path, kind, target):
+    _reach_answers_ask(world)
+    words = tmp_path / "w.txt"
+    words.write_text("undo that\n")
+
+    r = world.engine("answer", "--kind", kind, "--file", str(words))
+
+    assert r.code == 0, r.err
+    assert world.log("operator-answer")[0]["data"]["outcome"] == kind
+    assert world.next().json["step"] == target
+
+
+def test_answer_kinds_at_a_questions_ask_include_answers(world):
+    assert "answers" in _reach_answers_ask(world)["answer_kinds"]
+
+
+def test_a_plain_ask_does_not_offer_answers_as_an_answer_kind(world):
+    plain = reach_the_ask(world)
+
+    assert "answers" not in plain["answer_kinds"]
+    assert "answers" not in Path(plain["message_file"]).read_text()
+
+
 def test_a_render_script_name_that_could_leave_the_scripts_directory_is_refused(world):
     world.use(
         {
@@ -2019,7 +2163,9 @@ def _printed_action_kinds() -> set[str]:
 # inert-gate: allow code-vs-document consistency check
 def test_the_slice_skill_names_every_action_kind_and_answer_kind_the_engine_emits():
     text = SLICE_SKILL.read_text(encoding="utf-8")
-    wanted = _printed_action_kinds() | set(run_engine.ANSWER_KINDS)
+    steps_doc = json.loads(SLICE_STEPS.read_text(encoding="utf-8"))
+    routed = {o for step in steps_doc["steps"] if step["kind"] == "ask" for o in step["outcomes"]}
+    wanted = _printed_action_kinds() | (routed & set(run_engine.ANSWER_KINDS))
 
     assert wanted >= {"worker", "ask", "park", "end", "adopt", "confirm", "stop"}
     missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)

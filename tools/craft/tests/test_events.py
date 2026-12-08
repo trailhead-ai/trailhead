@@ -175,6 +175,12 @@ def test_each_verdict_the_run_directory_names_is_accepted(verdict):
     assert event["data"]["verdict"] == verdict
 
 
+@pytest.mark.parametrize("akind", ["confirm", "redirect", "stop", "choose", "free", "answers"])
+def test_each_answer_kind_the_engine_accepts_is_accepted_on_an_operator_answer(akind):
+    event = _build("operator-answer", {**DATA_BY_KIND["operator-answer"], "akind": akind})
+    assert event["data"]["akind"] == akind
+
+
 def test_a_step_entered_event_carries_the_hash_of_its_step_file():
     event = _build("step-entered", {"stepsha": events.short_hash(b"step")})
     assert event["data"] == {"stepsha": events.short_hash(b"step")}
