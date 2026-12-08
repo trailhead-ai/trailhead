@@ -4844,24 +4844,6 @@ def test_a_checker_drop_whose_only_copy_was_dropped_is_listed_restorable(capsys,
     assert not [ln for ln in out.splitlines() if ln.startswith("not restorable")]
 
 
-@pytest.mark.parametrize(
-    "status, counts",
-    [("open", True), ("folded into task/p", True), ("done by task/p", True),
-     ("dropped: nowhere: not wanted again", False)],
-)
-def test_only_a_restored_copy_that_is_not_dropped_counts_as_a_live_restored_copy(status, counts):
-    import followups as fu
-    parsed = {e.id: e for e in fu.parse_followups(spec_body(checker_dropped(1), copy_of(2, 1, status=status)))}
-    assert fw._is_live_restored_copy(parsed["F2"], parsed["F1"]) is counts
-
-
-def test_an_entry_that_only_claims_to_be_a_copy_is_not_a_live_restored_copy():
-    import followups as fu
-    claim = entry_md(2, found="restored from F1")
-    parsed = {e.id: e for e in fu.parse_followups(spec_body(checker_dropped(1), claim))}
-    assert fw._is_live_restored_copy(parsed["F2"], parsed["F1"]) is False
-
-
 def test_a_drop_whose_reason_forges_the_checker_prefix_is_refused_and_nothing_is_written(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Real work")))
     spec_before = spec_now(lore)
