@@ -217,9 +217,7 @@ entry by its `vault`, `spec`, `criterion` and `building_slice`.
 the code from this list, never lore's output or your own wording, and offer the entry again with
 what the operator typed shown as a prefill:
 
-- `credential-shaped-words` and `credential-shaped-text`: your words look like a credential. Reword
-  them and answer again.
-- `words-too-long`: your words are too long. Shorten them and answer again.
+- `credential-shaped-text`: your words look like a credential. Reword them and answer again.
 - `words-required` and `answer-words-required`: a failed check needs a description of what went
   wrong, and a human-only check needs the sense or act it depends on.
 - `means-refused`: a means is one plain line of at most 200 characters, with no `**`, no leading `#`

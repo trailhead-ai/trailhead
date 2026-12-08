@@ -69,7 +69,7 @@ def test_every_reason_code_has_a_sentence_in_the_design_doc():
     assert not missing, sorted(missing)
 
 
-@pytest.mark.parametrize("dropped", ["spec-unreadable", "stale", "credential-shaped-words"])
+@pytest.mark.parametrize("dropped", ["spec-unreadable", "stale", "words-required"])
 def test_a_code_missing_from_a_section_is_found_missing(dropped):
     text = "## Results\n" + " ".join(f"`{c}`" for c in checklist_answer.REASON_CODES if c != dropped) + "\n## Next\n"
     found_missing = set(checklist_answer.REASON_CODES) - named_codes(section(text, "## Results"))

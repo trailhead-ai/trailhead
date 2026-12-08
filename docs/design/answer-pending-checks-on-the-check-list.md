@@ -45,12 +45,10 @@ other writer can set one.
 
 Every piece of entry text is untrusted vault data and is shown cleaned, as the list view already
 does. The operator's own words are cleaned too: flattened to one line, with control characters
-removed and the length bounded. Words that look like a credential are refused, not saved. That check is a best-effort tripwire
-over common token shapes, not a guarantee. The words file is removed whatever the outcome, but only
-when it is the file `mktemp` made: a regular file, not a symlink, owned by the current user, named
-`tmp.` plus at least six letters or digits, directly in `$TMPDIR` (else `/tmp`). Any other path is
-refused as `invalid-arguments` and is neither read nor removed, including when the arguments did not
-parse.
+removed. The words file may be any regular file; a symlink, a directory or a device is refused as
+`invalid-arguments` and is not read. It is removed whatever the outcome when it sits inside the temp
+directory (`$TMPDIR`, else `/tmp`), including when the arguments did not parse; a file elsewhere is
+left in place.
 
 **Known boundary.** The script cannot tell who calls it. A Passed close recorded with
 `--initiated-by operator` rests on the skill's prose: only the operator selects an answer, and a reply
@@ -181,9 +179,7 @@ cover a group of codes, and names each code it covers:
 - `stale`: the spec changed after the list was read; handled by its own state above.
 - `entry-not-waiting`: the entry was already answered elsewhere; nothing was saved, and the walk
   moves on.
-- `credential-shaped-words` and `credential-shaped-text`: your words look like a credential. Reword
-  them and answer again.
-- `words-too-long`: your words are too long. Shorten them and answer again.
+- `credential-shaped-text`: your words look like a credential. Reword them and answer again.
 - `words-required` and `answer-words-required`: a failed check needs a description of what went
   wrong.
 - `entry-not-found` and `removed-entry`: the check is no longer on that spec.

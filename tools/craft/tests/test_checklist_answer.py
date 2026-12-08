@@ -249,16 +249,14 @@ def test_words_are_flattened_to_one_line_and_control_and_format_characters_remov
     assert world.entry("AC2").history[-1][2] == "first line second line with a zero-width break"
 
 
-def test_words_at_the_length_limit_are_saved_and_one_over_is_refused(world, capsys):
-    limit = ca.MAX_WORDS_CHARS
-    at_limit = ("abcd " * limit)[: limit - 1] + "z"
-    refused = world.run(capsys, answer="failed", words=at_limit + "z")
-    assert (refused.code, refused.reason) == (1, "words-too-long")
-    assert world.writes() == []
+def test_words_longer_than_a_sentence_are_saved_whole(world, capsys):
+    long_words = ("the banner showed 2 on the second load " * 16).strip()
+    assert 600 < len(long_words) < 700
 
-    saved = world.run(capsys, answer="failed", words=at_limit)
-    assert (saved.code, saved.out.splitlines()[0]) == (0, "saved: AC2 failed")
-    assert world.entry("AC2").history[-1][2] == at_limit
+    saved = world.run(capsys, answer="failed", words=long_words)
+
+    assert (saved.code, saved.out.splitlines()[0]) == (0, "saved: AC2 failed"), saved.err
+    assert world.entry("AC2").history[-1][2] == long_words
 
 
 # --- the base revision --------------------------------------------------------
@@ -309,9 +307,8 @@ def test_a_malformed_base_is_refused_before_lore_is_called(world, capsys):
         (dict(criterion="AC1", answer="passed", words=""), "answer-needs-a-class", 1),
         (dict(answer="failed", words=""), "words-required", 1),
         (dict(answer="failed", words=" \n "), "words-required", 1),
-        (dict(words=f"it printed {SECRET}"), "credential-shaped-words", 1),
-        (dict(words="it printed sk_live_​a1b2c3d4e5f6"), "credential-shaped-words", 1),
-        (dict(words="y" * 5000), "words-too-long", 1),
+        (dict(words=f"it printed {SECRET}"), "credential-shaped-text", 1),
+        (dict(words="it printed sk_live_​a1b2c3d4e5f6"), "credential-shaped-text", 1),
     ],
 )
 def test_each_refusal_has_its_own_code_and_leaves_the_spec_unchanged(world, capsys, kwargs, code, exit_code):
@@ -826,7 +823,7 @@ def test_a_refusal_keeps_its_own_code_when_the_words_file_cannot_be_removed(lock
     assert (res.code, code_of(res.err)) == (1, "entry-not-found")
 
 
-# --- the words file must be what mktemp made ----------------------------------
+# --- the words file: any regular file, removed only from the temp directory -----
 
 
 def refused_unread(world, capsys, path, argv=None):
@@ -837,14 +834,16 @@ def refused_unread(world, capsys, path, argv=None):
     return res
 
 
-def test_a_words_file_outside_the_mktemp_directory_is_refused_and_left_alone(world, capsys, tmp_path):
+def test_a_words_file_outside_the_temp_directory_is_saved_and_left_in_place(world, capsys, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    outside = elsewhere / "tmp.outside01"
+    outside = elsewhere / "answer.txt"
     outside.write_text("banner showed 2", encoding="utf-8")
 
-    refused_unread(world, capsys, outside)
+    res = run_argv(world, capsys, answer_argv(world, "--words-file", str(outside)))
 
+    assert (res.code, res.out.splitlines()[0]) == (0, "saved: AC2 failed"), res.err
+    assert world.entry("AC2").history[-1][1:] == ("failed", "banner showed 2")
     assert outside.read_text(encoding="utf-8") == "banner showed 2"
 
 
@@ -862,22 +861,15 @@ def test_a_symlink_in_the_mktemp_directory_is_refused_and_neither_link_nor_targe
     assert target.read_text(encoding="utf-8") == "[user]\n"
 
 
-@pytest.mark.parametrize("name", ["words.txt", "tmp.abc", "tmp.abc_def1", "xtmp.abcdef12", "tmp.abcdef12.bak"])
-def test_a_words_file_not_named_the_way_mktemp_names_it_is_refused_and_left_alone(world, capsys, mktemp_dir, name):
-    odd = mktemp_dir / name
-    odd.write_text("banner showed 2", encoding="utf-8")
-
-    refused_unread(world, capsys, odd)
-
-    assert odd.read_text(encoding="utf-8") == "banner showed 2"
-
-
-def test_a_words_file_named_like_mktemps_shortest_name_is_read(world, capsys, mktemp_dir):
-    world.words_path = mktemp_dir / "tmp.Ab3Xy9"
+@pytest.mark.parametrize("name", ["words.txt", "tmp.abc", "tmp.Ab3Xy9", "claude-1000/answer"])
+def test_a_words_file_with_any_name_in_the_temp_directory_is_saved_and_removed(world, capsys, mktemp_dir, name):
+    world.words_path = mktemp_dir / name
+    world.words_path.parent.mkdir(exist_ok=True)
 
     res = world.run(capsys)
 
     assert res.code == 0, res.err
+    assert world.entry("AC2").history[-1][1:] == ("failed", "the banner showed 2")
     assert not world.words_path.exists()
 
 

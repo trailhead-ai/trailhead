@@ -63,7 +63,8 @@ def test_a_gathered_entry_given_a_means_is_saved_as_a_stopgap_naming_a_new_gap_t
     mktemp_dir = tmp_path / "mktemp"
     mktemp_dir.mkdir()
     env["TMPDIR"] = str(mktemp_dir)
-    means = mktemp_dir / "tmp.seam0001"
+    (mktemp_dir / "claude-1000").mkdir()
+    means = mktemp_dir / "claude-1000" / "means.txt"
     means.write_text("a way to read the banner count in CI\n", encoding="utf-8")
 
     done = _run(env, "checklist_classify.py", "--vault", entry["vault"], "--spec", entry["spec"],

@@ -208,8 +208,6 @@ fixed sentence per reason code:
 - `words-required`: a human-only check needs the sense or act it depends on.
 - `means-refused`: a means is one plain line of at most 200 characters, with no `**`, no leading
   `#` or `-`, and no `<`.
-- `credential-shaped-words`: your words look like a credential. Reword them and answer again.
-- `words-too-long`: your words are too long. Shorten them and answer again.
 - `class-not-pending-check`: that entry is not a pending check, so it takes no class.
 - `entry-not-waiting`: it was already answered elsewhere; nothing was saved, and the walk moves on.
 - `gap-could-not-check`: the gap task could not be found or created; nothing was saved. Try again.
