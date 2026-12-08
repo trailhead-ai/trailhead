@@ -93,9 +93,9 @@ and its tests. Never read a record or a vault file.
    declares a posture on dependencies, say in a task or an axiom how the design respects it.
 9. **The design doc.** When `enumerated_states` is not empty, write the design doc into
    `attempt_dir` before you decompose, so the states shape the tasks: one `## State — <name>`
-   section per enumerated bullet, reusing the bullet's name verbatim, in the shape
-   `skills/_shared/slice.md` fixes. Name the file in `design_doc` (a plain file name ending `.md`).
-   When `enumerated_states` is empty, `design_doc` is null and no document is written.
+   section per enumerated bullet, reusing the bullet's name verbatim, in the shape the slice
+   document fixes. Name the file in `design_doc` (a plain file name ending `.md`). When
+   `enumerated_states` is empty, `design_doc` is null and no document is written.
 10. **Calls made alone and calls parked.** Any call with more than one defensible outcome that you
     decide is a decision `D<n>`: its question, your choice and your reasoning, with the assumption
     you made. A call that would change the spec's objectives, non-goals or acceptance criteria,

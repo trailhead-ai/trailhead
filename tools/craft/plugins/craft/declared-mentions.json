@@ -37,9 +37,6 @@
     "skills/_shared/refine.md",
     "skills/slice/steps/propose.md"
   ],
-  "skills/consult/SKILL.md": [
-    "skills/plan/SKILL.md"
-  ],
   "skills/distill/SKILL.md": [
     "skills/_shared/security.md",
     "skills/plan/SKILL.md",
@@ -74,7 +71,6 @@
   "agents/planner.md": [
     "skills/_shared/note-storage.md",
     "skills/_shared/slice.md",
-    "skills/brainstorm/SKILL.md",
-    "skills/plan/SKILL.md"
+    "skills/brainstorm/SKILL.md"
   ]
 }

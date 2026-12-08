@@ -44,7 +44,7 @@ Each member resolves to `agents/<stem>.md` in this plugin. The stems are exactly
   per-member prompt.
 - **A run step starts the four members as branches of one group step**, not through the `Agent`
   tool: the plan run's review step names four `council-reviewer` branches, one per lens, each handed
-  its lens agent file, this file and `skills/plan/steps/council.md` as procedure and the run's
+  its lens agent file, this file and the plan run's council step file as procedure and the run's
   `council-inputs.json` as its only pointer. A reviewer writes `findings.json` (shape in that step
   file), and a `council-synthesizer` worker combines the four under the Synthesis rules below; the
   run's `plan_council.py` keeps every reviewer Critical or lists it as downgraded with a reason.

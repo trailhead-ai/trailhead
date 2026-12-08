@@ -18,7 +18,7 @@ Your dispatch carries these inputs (paths):
   criterion id to its own words), `maturity` (`{level, basis, block}`) and `cross_cutting`.
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - Your `procedure` list, in order: your lens file (what you look for; apply your lens only), the
-  shared council reference `skills/_shared/council.md`, and this file.
+  shared council reference, and this file.
 
 You may read the working tree's code the plan names. Never read a record or a vault file.
 

@@ -7,7 +7,7 @@ description: >
   TRIGGER when: user says "plan this slice", "plan task/<parent>", "run /craft:plan", or a slice has just come
   out of `/craft:slice` and its parent task needs its design, council review and approval.
   DO NOT TRIGGER when: the request is a feature description with no slice parent behind it (a `ready` spec is
-  sliced with `/craft:slice` first, a `draft` one goes to `/craft:gauntlet`), the plan is already approved and
+  sliced with `/craft:slice` first, a `draft` one goes to `/craft:gauntlet`, and work whose what and why is still open goes to `/craft:brainstorm`), the plan is already approved and
   what is needed is to build it (use `/craft:execute task/<parent>`), or the request is small, a bug fix or a
   single-file change with clear intent.
 ---

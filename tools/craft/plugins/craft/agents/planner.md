@@ -404,10 +404,10 @@ implementation code. Its first line is `Extends: <path>::<test>`, naming the exi
 adds to (found by searching the subject's name or entry point), or
 `Extends: none — <why no existing test covers the subject>`.
 
-For a slice parent whose change is too large for one reviewable pull request, follow
-`skills/plan/steps/design.md`'s Size the slice item and its narrowing line. Where no cut passes the
-stop-here test, ask, and write nothing. Never cut the slice on your own, and never write a dropped
-criterion as partial coverage.
+For a slice parent whose change is too large for one reviewable pull request, use the Size the slice
+item and its narrowing line in the plan run's design step. Where no cut passes the stop-here test,
+ask, and write nothing. Never cut the slice on your own, and never write a dropped criterion as
+partial coverage.
 
 ### 8. Write the Plan
 
