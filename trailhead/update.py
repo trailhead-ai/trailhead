@@ -309,16 +309,22 @@ def _unattended_git_env(env: dict[str, str]) -> dict[str, str]:
     return {**env, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
 
 
-def _proc_stderr(proc) -> str:
+def _proc_stderr(proc, checkout: Path) -> str:
     """Render a git invocation's stderr for a user-facing reason string.
 
     Credentials are redacted here so no caller can forget to; a `None` proc
     means `_run_git` swallowed a timeout, an OSError (e.g. no `git` on PATH),
     or a `UnicodeDecodeError` (subprocess output that doesn't decode under the
     active locale — a real risk on the diff path, which carries
-    attacker-authored non-ASCII).
+    attacker-authored non-ASCII). When *checkout*'s git directory carries a
+    redirect, that is the cause instead: `_run_git` refused before running git.
     """
-    return redact_credentials((proc.stderr or "").strip()) if proc is not None else "timed out or git unavailable"
+    if proc is not None:
+        return redact_credentials((proc.stderr or "").strip())
+    redirect = _git_dir_redirect(checkout)
+    if redirect is not None:
+        return f"git was not run: {redirect} in the checkout's git directory redirects git"
+    return "timed out or git unavailable"
 
 
 def _remote_name(branch: str) -> str:
@@ -414,7 +420,7 @@ def _probe_upstream(checkout: Path, *, runner, timeout: int) -> tuple[str | None
     )
     branch = (proc.stdout or "").strip() if proc else ""
     if proc is None or proc.returncode != 0 or not branch:
-        message = f"could not resolve the tracked upstream branch: {_proc_stderr(proc)}"
+        message = f"could not resolve the tracked upstream branch: {_proc_stderr(proc, checkout)}"
         stderr = ((proc.stderr or "") if proc is not None else "").lower()
         answered_none = proc is not None and proc.returncode != 0 and (
             "no upstream" in stderr or "does not point to a branch" in stderr
@@ -437,7 +443,7 @@ def _count_commits(checkout: Path, rev_range: str, *, runner, timeout: int) -> t
     proc = _run_git(checkout, "rev-list", "--count", rev_range, runner=runner, timeout=timeout)
     stdout = (proc.stdout or "").strip() if proc else ""
     if proc is None or proc.returncode != 0 or not stdout:
-        return None, f"could not determine commits behind: {_proc_stderr(proc)}"
+        return None, f"could not determine commits behind: {_proc_stderr(proc, checkout)}"
     try:
         return int(stdout), ""
     except ValueError:
@@ -617,7 +623,7 @@ def _check_outpost(*, env: dict[str, str], runner, timeout: int, fetch_due: bool
         )
         if fetch_proc is None or fetch_proc.returncode != 0:
             return _outpost_verdict(
-                "unanswerable", None, f"git fetch failed: {_proc_stderr(fetch_proc)}"
+                "unanswerable", None, f"git fetch failed: {_proc_stderr(fetch_proc, checkout)}"
             )
 
     commits_behind, error = _count_commits(
@@ -676,7 +682,7 @@ def _check_install(
                 "unanswerable",
                 None,
                 installed_sha,
-                f"git fetch failed: {_proc_stderr(fetch_proc)}",
+                f"git fetch failed: {_proc_stderr(fetch_proc, checkout)}",
                 _env,
             )
 
@@ -936,7 +942,7 @@ def _is_clean(checkout: Path, *, env: dict[str, str], runner, timeout: int) -> b
     if state == "unknown":
         print(
             f"trailhead: could not read the checkout's working-tree status: "
-            f"{_proc_stderr(status_proc)}. Inspect it directly: "
+            f"{_proc_stderr(status_proc, checkout)}. Inspect it directly: "
             f"git -C {checkout} status",
             file=sys.stderr,
         )
@@ -969,7 +975,7 @@ def _fast_forward(checkout: Path, branch: str, *, runner, timeout: int):
     )
     if fetch_proc is None or fetch_proc.returncode != 0:
         print(
-            f"trailhead: git fetch failed: {_proc_stderr(fetch_proc)}. "
+            f"trailhead: git fetch failed: {_proc_stderr(fetch_proc, checkout)}. "
             f"Retry: trailhead update, or inspect directly: "
             f"git -C {checkout} fetch {remote_name}",
             file=sys.stderr,
@@ -986,7 +992,7 @@ def _fast_forward(checkout: Path, branch: str, *, runner, timeout: int):
     if remote_sha_proc is None or remote_sha_proc.returncode != 0 or not remote_sha:
         print(
             f"trailhead: could not resolve {branch}: "
-            f"{_proc_stderr(remote_sha_proc)}. Inspect directly: "
+            f"{_proc_stderr(remote_sha_proc, checkout)}. Inspect directly: "
             f"git -C {checkout} rev-parse {branch}",
             file=sys.stderr,
         )
@@ -1000,7 +1006,7 @@ def _fast_forward(checkout: Path, branch: str, *, runner, timeout: int):
     if pre_merge_proc is None or pre_merge_proc.returncode != 0 or not pre_head:
         print(
             f"trailhead: could not resolve HEAD before fast-forwarding: "
-            f"{_proc_stderr(pre_merge_proc)}. Inspect directly: "
+            f"{_proc_stderr(pre_merge_proc, checkout)}. Inspect directly: "
             f"git -C {checkout} status",
             file=sys.stderr,
         )
@@ -1038,7 +1044,7 @@ def _fast_forward(checkout: Path, branch: str, *, runner, timeout: int):
     )
     if merge_proc is None or merge_proc.returncode != 0:
         print(
-            f"trailhead: fast-forward failed: {_proc_stderr(merge_proc)}. "
+            f"trailhead: fast-forward failed: {_proc_stderr(merge_proc, checkout)}. "
             f"The checkout was not changed. Inspect directly: "
             f"git -C {checkout} status",
             file=sys.stderr,

@@ -2002,6 +2002,104 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert proc is None
         assert calls == []
 
+    @pytest.mark.parametrize("planted", ["config.worktree", "objects/info/alternates"])
+    @pytest.mark.parametrize("kind", ["symlink-to-empty-file", "directory"])
+    def test_a_symlink_or_directory_at_a_redirecting_name_stops_git_from_being_run(
+        self, tmp_path, planted, kind
+    ):
+        checkout = _checkout(tmp_path)
+        target = checkout / ".git" / planted
+        target.parent.mkdir(parents=True)
+        if kind == "directory":
+            target.mkdir()
+        else:
+            empty = tmp_path / "empty"
+            empty.write_text("")
+            target.symlink_to(empty)
+        calls: list[list[str]] = []
+
+        proc = update._run_git(
+            checkout, "status", runner=lambda argv, **kw: calls.append(argv), timeout=30
+        )
+
+        assert proc is None
+        assert calls == []
+
+    def test_an_empty_commondir_stops_git_from_being_run(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        target = checkout / ".git" / "commondir"
+        target.parent.mkdir(parents=True)
+        target.write_text("")
+        calls: list[list[str]] = []
+
+        proc = update._run_git(
+            checkout, "status", runner=lambda argv, **kw: calls.append(argv), timeout=30
+        )
+
+        assert proc is None
+        assert calls == []
+
+    @pytest.mark.parametrize(
+        "placeholders",
+        [["config.worktree"], ["objects/info/alternates"], ["config.worktree", "objects/info/alternates"]],
+        ids=["config.worktree", "alternates", "both"],
+    )
+    def test_empty_read_only_placeholders_do_not_stop_the_upstream_probe(self, tmp_path, placeholders):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+        for name in placeholders:
+            target = checkout / ".git" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("")
+            target.chmod(0o444)
+
+        branch, error, kind = update._probe_upstream(checkout, runner=_real_runner, timeout=30)
+
+        assert (branch, kind) == ("origin/main", "ok"), error
+
+    @pytest.mark.parametrize("planted", ["commondir", "config.worktree", "objects/info/alternates"])
+    def test_a_refused_upstream_probe_names_the_redirecting_entry_and_that_git_was_not_run(
+        self, tmp_path, planted
+    ):
+        checkout = _checkout(tmp_path)
+        target = checkout / ".git" / planted
+        target.parent.mkdir(parents=True)
+        target.write_text("/elsewhere\n")
+
+        branch, error, kind = update._probe_upstream(
+            checkout, runner=lambda argv, **kw: pytest.fail("git was run"), timeout=30
+        )
+
+        assert branch is None and kind == "error"
+        assert planted in error
+        assert "git was not run" in error
+        assert "timed out" not in error
+
+    def test_a_refused_commit_count_names_the_redirecting_entry(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        target = checkout / ".git" / "objects" / "info" / "alternates"
+        target.parent.mkdir(parents=True)
+        target.write_text("/elsewhere\n")
+
+        count, error = update._count_commits(
+            checkout, "HEAD..origin/main",
+            runner=lambda argv, **kw: pytest.fail("git was run"), timeout=30,
+        )
+
+        assert count is None
+        assert "objects/info/alternates" in error
+        assert "git was not run" in error
+
+    def test_a_timed_out_probe_keeps_the_timeout_wording(self, tmp_path):
+        _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
+
+        def runner(argv, **kw):
+            raise subprocess.TimeoutExpired(cmd=argv, timeout=1)
+
+        branch, error, kind = update._probe_upstream(checkout, runner=runner, timeout=1)
+
+        assert branch is None and kind == "error"
+        assert error.endswith("timed out or git unavailable")
+
     def test_a_symlinked_git_directory_runs_none_of_its_target_s_configured_commands(self, tmp_path):
         _origin, checkout, _old, _new = _init_real_repo_pair(tmp_path)
         args, config = _HOSTILE_CONFIGS["fetch"]

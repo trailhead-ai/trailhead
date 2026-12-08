@@ -112,6 +112,43 @@ class TestStampedShaIsNotForgeable:
         assert read_stamp(env=env)["sha"] == real_sha
 
 
+class TestEmptyPlaceholdersDoNotBlockTheStamp:
+    def test_a_checkout_with_empty_read_only_placeholders_is_stamped_with_its_own_head(self, tmp_path):
+        env = _env(tmp_path)
+        checkout = _checkout(tmp_path)
+        real_sha = _commit_repo(checkout, "real\n")
+        for name in ("config.worktree", "objects/info/alternates"):
+            placeholder = checkout / ".git" / name
+            placeholder.write_text("")
+            placeholder.chmod(0o444)
+
+        warning = write_stamp(checkout, env=env, runner=lambda args, **kw: subprocess.run(args, **kw))
+
+        assert warning is None
+        assert read_stamp(env=env)["sha"] == real_sha
+
+
+class TestZeroSizeDirectoryIsStillARedirect:
+    """Filesystems such as btrfs report an empty directory's size as 0, so the
+    size check alone would wave one through."""
+
+    def test_a_zero_size_directory_at_a_redirecting_name_is_reported(self, tmp_path, monkeypatch):
+        checkout = _checkout(tmp_path)
+        target = checkout / ".git" / "objects" / "info" / "alternates"
+        target.mkdir(parents=True)
+        real_stat = os.stat
+
+        def zero_size_stat(path, *args, **kw):
+            info = real_stat(path, *args, **kw)
+            if str(path) == str(target):
+                return os.stat_result((info.st_mode,) + tuple(info)[1:6] + (0,) + tuple(info)[7:])
+            return info
+
+        monkeypatch.setattr(os, "stat", zero_size_stat)
+
+        assert provenance.git_dir_redirect(checkout) == "objects/info/alternates"
+
+
 class TestWriteAndRead:
     def test_wiring_writes_a_stamp(self, tmp_path):
         env = _env(tmp_path)
