@@ -50,7 +50,8 @@ place of the generic message. A render that exits non-zero or prints nothing par
 An ask step with `form: "questions"` has a render script that prints one JSON object, `{"message": TEXT,
 "questions": [{"id": NAME, "question": TEXT, "options": [TEXT, ...]}]}`: 1 to 4 questions with unique
 name-shaped ids, each question at most QUESTION_MAX_CHARS and 2 to 4 distinct options of at most
-OPTION_MAX_CHARS, no other keys, and no control character in an id, question or option; an option has no
+OPTION_MAX_CHARS, no other keys, and no control, format (bidi override, zero-width) or line/paragraph separator character in an id, question or
+option; an option has no
 leading or trailing whitespace and options are distinct after NFC normalisation. `validate_questions` checks it
 and names the broken rule by a fixed code (`questions-not-json`, `questions-keys`, `questions-message-empty`,
 `questions-empty`, `questions-too-many`, `question-keys`, `id-bad`, `id-control`, `id-duplicate`,
@@ -1427,12 +1428,15 @@ def _write_file(path: Path, content: bytes, sync: bool = False) -> None:
         os.close(fd)
 
 
+UNSAFE_CATEGORIES = ("Cc", "Cf", "Zl", "Zp")
+
+
 def _text_problem(value, empty: str, too_long: str, control: str, limit: int) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return empty
     if len(value) > limit:
         return too_long
-    if any(unicodedata.category(c) == "Cc" for c in value):
+    if any(unicodedata.category(c) in UNSAFE_CATEGORIES for c in value):
         return control
     return None
 
@@ -1460,7 +1464,7 @@ def validate_questions(stdout: str) -> tuple[str, list[dict]]:
         if not isinstance(q, dict) or set(q) != {"id", "question", "options"}:
             raise QuestionsInvalid("question-keys")
         qid = q["id"]
-        if not isinstance(qid, str) or any(unicodedata.category(c) == "Cc" for c in qid):
+        if not isinstance(qid, str) or any(unicodedata.category(c) in UNSAFE_CATEGORIES for c in qid):
             raise QuestionsInvalid("id-control" if isinstance(qid, str) else "id-bad")
         if not events.NAME_RE.fullmatch(qid):
             raise QuestionsInvalid("id-bad")
