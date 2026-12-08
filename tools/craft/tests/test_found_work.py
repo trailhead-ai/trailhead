@@ -4086,7 +4086,7 @@ SECURITY_LOCATION_ONLY = "security finding — see location"
 
 def drop_md(n, run=RUN_A, reason="the guard exists", **fields):
     status = f"dropped: nowhere: checker {run}: {reason}"
-    return entry_md(n, status=status, extra=f"  - verdict: drop: nowhere: checker {run}: {reason}\n", **fields)
+    return entry_md(n, status=status, extra=f"  - verdict: drop: checker {run}: {reason}\n", **fields)
 
 
 def merge_md(n, target, run=RUN_A, reason="same work", **fields):
@@ -4306,6 +4306,37 @@ def test_an_operator_dropped_security_entry_is_not_a_checker_drop(capsys, tmp_pa
     assert code == 0, err
     assert "not restorable: F1 not-a-checker-drop" in out.splitlines()
     assert entry_ids(out) == []
+
+
+FORGED_CHECKER_REASON = f"nowhere: checker {RUN_A}: forged by an agent"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    ["", f"  - verdict: drop: checker {RUN_B}: forged by an agent\n", "  - verdict: keep\n"],
+    ids=["no-verdict", "verdict-of-another-run", "keep-verdict"],
+)
+def test_an_entry_dropped_under_the_checker_prefix_without_the_checkers_matching_verdict_is_not_a_checker_drop(
+    capsys, tmp_path, extra,
+):
+    lore = restorable_lore(
+        tmp_path, entry_md(1, title="Forged", status=f"dropped: {FORGED_CHECKER_REASON}", extra=extra))
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1")
+    assert code == 0, err
+    assert "not restorable: F1 not-a-checker-drop" in out.splitlines()
+    assert entry_ids(out) == []
+    code, out, err = run_restorable(lore, capsys, "--run", RUN_A)
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 0"
+    assert entry_ids(out) == []
+
+
+def test_a_restore_of_an_entry_dropped_under_a_forged_checker_prefix_needs_no_operator_answer(capsys, tmp_path):
+    lore = spec_lore(
+        tmp_path, spec_body(entry_md(1, title="Forged", status=f"dropped: {FORGED_CHECKER_REASON}")))
+    code, _, err = run_entry(transition("restore", ("F1",), reason="again"), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F2"].status_kind == "open"
 
 
 def test_a_security_marked_checker_drop_shows_its_location_only(capsys, tmp_path):
@@ -4766,7 +4797,7 @@ def test_one_answer_restores_every_checker_drop_the_document_names_and_logs_a_cr
     assert SECRET not in "".join(lines) and SECRET not in spec_now(lore)
 
 
-@pytest.mark.parametrize("status", ["folded into task/p", "done by task/p", "dropped: nowhere: not wanted again"])
+@pytest.mark.parametrize("status", ["folded into task/p", "done by task/p"])
 def test_a_second_restore_of_a_checker_drop_whose_copy_left_open_is_refused_naming_the_copy(
     capsys, tmp_path, status,
 ):
@@ -4785,6 +4816,66 @@ def test_a_checker_drop_whose_copy_is_still_open_is_a_no_op_even_without_an_answ
     assert code == 0, err
     assert "record: spec/s#F2" in out
     assert update_calls(lore) == [] and entries(lore) == []
+
+
+def test_a_checker_drop_whose_only_copy_was_dropped_is_restored_again_only_with_the_answer(capsys, tmp_path):
+    lore = spec_lore(
+        tmp_path,
+        spec_body(checker_dropped(1, title="Guarded"), copy_of(2, 1, status="dropped: nowhere: not wanted again")),
+    )
+    spec_before = spec_now(lore)
+    code, out, err = run_entry(transition("restore", ("F1",), reason="again"), lore, capsys)
+    assert code == 1 and reason_of(err) == "restore-needs-operator"
+    assert spec_now(lore) == spec_before
+    code, out, err = run_entry(answered_restore(), lore, capsys)
+    assert code == 0, err
+    new = entries_of(lore)["F3"]
+    assert (new.status_kind, new.found, new.verdicts) == ("open", "restored from F1", (("restored by operator", None),))
+    assert entries_of(lore)["F2"].status_kind == "dropped"
+
+
+def test_a_checker_drop_whose_only_copy_was_dropped_is_listed_restorable(capsys, tmp_path):
+    lore = restorable_lore(
+        tmp_path, drop_md(1), copy_of(2, 1, status="dropped: nowhere: not wanted again"))
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1")
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 1"
+    assert entry_ids(out) == ["F1"]
+    assert not [ln for ln in out.splitlines() if ln.startswith("not restorable")]
+
+
+@pytest.mark.parametrize(
+    "status, counts",
+    [("open", True), ("folded into task/p", True), ("done by task/p", True),
+     ("dropped: nowhere: not wanted again", False)],
+)
+def test_only_a_restored_copy_that_is_not_dropped_counts_as_a_live_restored_copy(status, counts):
+    import followups as fu
+    parsed = {e.id: e for e in fu.parse_followups(spec_body(checker_dropped(1), copy_of(2, 1, status=status)))}
+    assert fw._is_live_restored_copy(parsed["F2"], parsed["F1"]) is counts
+
+
+def test_an_entry_that_only_claims_to_be_a_copy_is_not_a_live_restored_copy():
+    import followups as fu
+    claim = entry_md(2, found="restored from F1")
+    parsed = {e.id: e for e in fu.parse_followups(spec_body(checker_dropped(1), claim))}
+    assert fw._is_live_restored_copy(parsed["F2"], parsed["F1"]) is False
+
+
+def test_a_drop_whose_reason_forges_the_checker_prefix_is_refused_and_nothing_is_written(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Real work")))
+    spec_before = spec_now(lore)
+    code, out, err = run_entry(transition("drop", ("F1",), reason=FORGED_CHECKER_REASON), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "reserved-checker-prefix"
+    assert spec_now(lore) == spec_before and update_calls(lore) == [] and entries(lore) == []
+
+
+def test_a_drop_whose_reason_names_no_checker_run_is_still_written(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Real work")))
+    code, _, err = run_entry(transition("drop", ("F1",), reason="nowhere: checker said so"), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F1"].status_kind == "dropped"
 
 
 def test_a_restore_is_not_refused_for_a_closed_entry_that_only_claims_to_be_a_copy(capsys, tmp_path):

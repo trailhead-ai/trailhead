@@ -264,8 +264,11 @@ A `restore` of an entry the checker dropped or merged (`dropped: nowhere: checke
 every entry the document names, since the operator confirmed the listed set. It is cleaned as a drop's is and ends the
 `entry-restored` decision line's `why` as ` (operator answered: "<answer>")`, never the entry. A restore of an
 operator-dropped entry takes no answer and ignores one. A checker-dropped entry that already has a restored copy
-(`_is_restored_copy`: `found: restored from F<n>` and the `restored by operator` verdict, at any status) whose status is
-not open is refused `already-restored`, naming the copy's id; a copy still open is the no-op above.
+(`_is_restored_copy`: `found: restored from F<n>` and the `restored by operator` verdict) whose status is
+not open or dropped is refused `already-restored`, naming the copy's id; a copy still open is the no-op above, and a
+copy dropped again does not count (`_is_live_restored_copy`), so the restore lands a fresh copy. A checker drop is an
+entry dropped under `nowhere: checker chk-<8 hex>: ...` that also carries the checker's `drop` or `merge` verdict
+for that reason; a `drop` whose own reason begins that prefix is refused `reserved-checker-prefix`.
 Allowed moves: `fold` needs `open`; `done` and `reopen` need `folded into` this parent; `done` also needs a
 child of this parent at `done` whose `**Delivers:**` names the entry (`names_entry`), else `entry-not-built`.
 An entry already in the target state (`folded into` this parent for `fold`, `done by` this parent for
@@ -355,7 +358,7 @@ reason as the entry records it, scrubbed like `entries`. A security-marked entry
 never its title, `what` or reason. A restorable entry is one whose status is `dropped: nowhere: checker <run>: ...`.
 Last, one line `not restorable: F<n> <code>` per entry that is named (`--entries`) or belongs to the run (`--run`) and
 is not restorable: `unknown-entry` (no such entry), `not-a-checker-drop` (open, folded, done, or dropped by the
-operator), `already-restored F<m>` (an entry of any status, open included, is a restore of it, by the predicate the
+operator), `already-restored F<m>` (an entry that is not dropped, open included, is a restore of it, by the predicate the
 `restore` move uses; the line does not count). A `--run` matching no entry prints count 0 and one line saying a
 build's checker drops of that run were never written to the spec and cannot be restored here. Refusals print nothing
 on stdout: `unsafe-id` (spec outside `spec/<safe name>`, or a slice parent whose name is unsafe), `malformed-input` (a
@@ -510,6 +513,7 @@ REASON_CODES = frozenset(
         "keep-needs-operator",
         "restore-needs-operator",
         "already-restored",
+        "reserved-checker-prefix",
         "no-slice-parent",
         "bad-merge-target",
         "entry-not-built",
@@ -1904,7 +1908,7 @@ def list_restorable(spec: str, runner, *, vault: str, run: str | None, entry_ids
             else:
                 named.append(e)
     for e in named:
-        copy = next((c for c in entries if _is_restored_copy(c, e)), None)
+        copy = next((c for c in entries if _is_live_restored_copy(c, e)), None)
         if copy is not None:
             refused.append(f"not restorable: {e.id} already-restored {copy.id}")
         else:
@@ -1983,9 +1987,30 @@ def _is_restored_copy(candidate: followups.Entry, source: followups.Entry) -> bo
     return candidate.found == _restored_found(source) and ("restored by operator", None) in candidate.verdicts
 
 
+def _is_live_restored_copy(candidate: followups.Entry, source: followups.Entry) -> bool:
+    """Whether `candidate` is a restored copy of `source` that still stands: a copy dropped again does not count, so
+    `source` can be restored once more."""
+    return candidate.status_kind != "dropped" and _is_restored_copy(candidate, source)
+
+
 def _is_checker_drop(entry: followups.Entry) -> bool:
-    """Whether `entry` is dropped or merged by the checker (`dropped: nowhere: checker chk-<8 hex>: ...`)."""
-    return entry.status_kind == "dropped" and _CHECKER_WHY_RE.match(entry.status_detail or "") is not None
+    """Whether `entry` is dropped or merged by the checker: `dropped: nowhere: checker chk-<8 hex>: ...` and the
+    `drop` or `merge` verdict only the checker writes, naming the same reason. The status text alone is not enough,
+    since any agent can write it."""
+    if entry.status_kind != "dropped":
+        return False
+    m = _CHECKER_WHY_RE.match(entry.status_detail or "")
+    if m is None:
+        return False
+    named = entry.status_detail[len(NOWHERE_PREFIX):].lstrip()
+    return any(
+        detail is not None
+        and (
+            (kind == "drop" and detail == named)
+            or (kind == "merge" and m["into"] and named == f"checker {m['run']}: merged into {detail}")
+        )
+        for kind, detail in entry.verdicts
+    )
 
 
 _REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
@@ -2204,6 +2229,10 @@ def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -
     """Refuse a drop of a security finding or of an entry awaiting the operator that carries no answer from the
     operator, and one whose reason does not say where the work went: it begins `nowhere:` or names a `task/<id>`
     that lore can read."""
+    if _CHECKER_WHY_RE.match(move.reason):
+        raise Refusal(
+            "a drop's reason may not begin with the checker's reserved prefix", "reserved-checker-prefix"
+        )
     if (_is_marked(entry) or entry.awaits_operator) and move.answer is None:
         what = "a security finding" if _is_marked(entry) else "awaiting the operator's answer on a checker verdict"
         raise Refusal(
@@ -2341,7 +2370,7 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
                     "a security finding needs a path:line location in where", "security-detail-without-location"
                 )
         if m.kind == "restore":
-            copies = [r for r in parsed if _is_restored_copy(r, e)]
+            copies = [r for r in parsed if _is_live_restored_copy(r, e)]
             checker = _is_checker_drop(e)
             if not checker:
                 m = replace(m, answer=None)
