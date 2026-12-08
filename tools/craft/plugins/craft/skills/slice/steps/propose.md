@@ -118,7 +118,9 @@ names.
   so.
 - Each `entry_moves` item is an object with exactly these keys, and a move of any other shape is
   refused:
-  - `transition`: `drop`, `restore` or `keep`, as you decided.
+  - `transition`: `drop` or `keep`, as you decided. `restore` is not a transition you write: the
+    entries you are given are all open, so you never have a dropped entry or its parent to restore
+    from (the checker that reads this file still accepts `restore`).
   - `parent`: copied unchanged from the moved entry's `parent` in `slice-inputs.json`. All entries
     of one move share it; entries with different parents are separate moves.
   - `entries`: the `F<n>` ids moved.
