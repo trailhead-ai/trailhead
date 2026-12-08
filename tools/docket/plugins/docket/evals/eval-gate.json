@@ -232,6 +232,11 @@
         "skills/docket/SKILL.md"
       ],
       "merge_only": true
+    },
+    "a-backlog-request-about-another-tracker-leaves-the-docket-alone": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
     }
   }
 }
