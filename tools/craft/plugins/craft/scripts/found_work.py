@@ -365,8 +365,8 @@ and that also carries the checker's `drop` or `merge` verdict naming the same re
 status line alone, which any agent can write, does not make it restorable.
 Last, one line `not restorable: F<n> <code>` per entry that is named (`--entries`) or belongs to the run (`--run`) and
 is not restorable: `unknown-entry` (no such entry), `not-a-checker-drop` (open, folded, done, or dropped by the
-operator), `already-restored F<m>` (an entry that is not dropped, open included, is a restore of it, by the predicate the
-`restore` move uses; the line does not count). A `--run` matching no entry prints count 0 and one line saying a
+operator), `already-restored F<m>` (an entry that is not dropped, open included, is a restore of it, by the predicate
+the `restore` move uses; the line does not count). A `--run` matching no entry prints count 0 and one line saying a
 build's checker drops of that run were never written to the spec and cannot be restored here. Refusals print nothing
 on stdout: `unsafe-id` (spec outside `spec/<safe name>`, or a slice parent whose name is unsafe), `malformed-input` (a
 run outside `^chk-[0-9a-f]{8}$`, an entry outside `^F[1-9][0-9]*$`, neither selector or both),
@@ -435,7 +435,8 @@ that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until` or
 outside `^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only
 re-formatted or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing,
 search, session read or parent lookup that fails for any reason other than not found: only the reason code is printed,
-never lore's stderr or a session body. `index-stale`, exit 2, with no `tally:` line, when any search page reports `"stale": true` or
+never lore's stderr or a session body. `index-stale`, exit 2, with no `tally:` line, when any search page
+reports `"stale": true` or
 `"config_stale": true`: run `lore reindex` and try again, so a stale index never makes a count quietly short.
 The counts are derived from unauthenticated, synced log lines (not a gate) and cover only what this machine's default
 vault has synced.
