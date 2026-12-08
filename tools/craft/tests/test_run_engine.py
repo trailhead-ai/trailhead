@@ -175,6 +175,23 @@ RENDERED_REVIEW = {
 }
 
 
+QUESTIONS_REVIEW = {
+    "steps": [
+        {**RENDERED_REVIEW["steps"][0]},
+        {**RENDERED_REVIEW["steps"][1], "form": "questions"},
+        RENDERED_REVIEW["steps"][2],
+    ],
+}
+
+GOOD_QUESTIONS = {
+    "message": "Two things to settle.",
+    "questions": [
+        {"id": "flavour", "question": "Which flavour?", "options": ["plain", "spicy"]},
+        {"id": "size.1", "question": "How big?", "options": ["small", "medium", "large", "huge"]},
+    ],
+}
+
+
 def load(doc):
     return steps.validate_steps(doc, agents_dir=AGENTS, harness_names=[])
 
@@ -345,12 +362,19 @@ def redirected_after(first_attempts):
             "propose", 1, n, verdict, "report-present" if verdict == "valid" else "report-missing"
         )
     hist.outcome("propose", 1, len(first_attempts), "DONE").entered("confirm", 2, "ask")
-    hist.add("ask", {"messagepath": "steps/0002-confirm/ask.md", "messagesha": "0123456789abcdef"},
-             step="confirm", seq=2, branch="ask")
+    hist.add(
+        "ask",
+        {"messagepath": "steps/0002-confirm/ask.md", "messagesha": "0123456789abcdef"},
+        step="confirm",
+        seq=2,
+        branch="ask",
+    )
     return hist.add(
         "operator-answer",
         {"akind": "redirect", "outcome": "redirect", "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
-        step="confirm", seq=2, branch="ask",
+        step="confirm",
+        seq=2,
+        branch="ask",
     )
 
 
@@ -1725,6 +1749,162 @@ def test_an_ask_whose_render_script_fails_parks_with_script_failed_and_asks_noth
     assert prep["step"] == "review" and prep["data"]["outcome"] == "script-failed"
     world.stub.renders["shower.py"] = "now it works\n"
     assert Path(world.next().json["message_file"]).read_text() == "now it works\n"
+
+
+# -- an ask that presents questions ---------------------------------------------
+
+
+def _doc_with(**over):
+    return {**GOOD_QUESTIONS, **over}
+
+
+def _question(**over):
+    return {**GOOD_QUESTIONS["questions"][0], **over}
+
+
+def _questions_doc(*questions):
+    return {**GOOD_QUESTIONS, "questions": list(questions)}
+
+
+MALFORMED_QUESTIONS = [
+    ("not-json", "this is not json", "questions-not-json"),
+    ("not-an-object", "[1, 2]", "questions-not-json"),
+    ("extra-key", json.dumps({**GOOD_QUESTIONS, "extra": 1}), "questions-keys"),
+    ("missing-key", json.dumps({"message": "hi"}), "questions-keys"),
+    ("empty-message", json.dumps(_doc_with(message="  ")), "questions-message-empty"),
+    ("zero-questions", json.dumps(_questions_doc()), "questions-empty"),
+    ("five-questions", json.dumps(_questions_doc(*[_question(id=f"q{i}") for i in range(5)])), "questions-too-many"),
+    ("question-extra-key", json.dumps(_questions_doc(_question(extra=1))), "question-keys"),
+    ("one-option", json.dumps(_questions_doc(_question(options=["only"]))), "options-too-few"),
+    ("five-options", json.dumps(_questions_doc(_question(options=list("abcde")))), "options-too-many"),
+    ("duplicate-option", json.dumps(_questions_doc(_question(options=["a", "a"]))), "option-duplicate"),
+    ("duplicate-id", json.dumps(_questions_doc(_question(), _question())), "id-duplicate"),
+    ("id-not-name-shaped", json.dumps(_questions_doc(_question(id="has space"))), "id-bad"),
+    ("id-with-control", json.dumps(_questions_doc(_question(id="a\u0001b"))), "id-control"),
+    ("empty-question", json.dumps(_questions_doc(_question(question=""))), "question-empty"),
+    ("over-long-question", json.dumps(_questions_doc(_question(question="q" * 2001))), "question-too-long"),
+    ("control-in-question", json.dumps(_questions_doc(_question(question="a\u0085b"))), "question-control"),
+    ("esc-in-option", json.dumps(_questions_doc(_question(options=["a", "b\u001b[0m"]))), "option-control"),
+    ("empty-option", json.dumps(_questions_doc(_question(options=["a", ""]))), "option-empty"),
+    ("over-long-option", json.dumps(_questions_doc(_question(options=["a", "o" * 81]))), "option-too-long"),
+    ("trailing-space-option", json.dumps(_questions_doc(_question(options=["a", "b "]))), "option-whitespace"),
+    ("leading-space-option", json.dumps(_questions_doc(_question(options=["a", " b"]))), "option-whitespace"),
+    (
+        "nfc-equal-options",
+        json.dumps(_questions_doc(_question(options=["caf\u00e9", "cafe\u0301"])), ensure_ascii=True),
+        "option-duplicate",
+    ),
+]
+
+
+def _reach_questions_ask(world, shown):
+    world.use(QUESTIONS_REVIEW)
+    world.stub.renders["shower.py"] = shown if isinstance(shown, (str, int, tuple)) else json.dumps(shown)
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+
+
+@pytest.mark.parametrize(
+    "shown,code", [(raw, code) for _, raw, code in MALFORMED_QUESTIONS], ids=[i for i, _, _ in MALFORMED_QUESTIONS]
+)
+def test_a_questions_render_that_breaks_a_rule_parks_with_that_rules_code_and_asks_nothing(world, shown, code):
+    # a sibling of the plain-render failure test: that one runs a step without `form`
+    _reach_questions_ask(world, shown)
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "review"
+    assert code in action["message"]
+    assert world.log("ask") == []
+    (prep,) = world.log("preparation-step")
+    assert prep["data"] == {
+        "outcome": "script-failed",
+        "reason": code,
+        **{k: v for k, v in prep["data"].items() if k.startswith("op")},
+    }
+    assert not list(world.repo.rglob("questions.json")) and not list(world.vault.rglob("questions.json"))
+    world.stub.renders["shower.py"] = json.dumps(GOOD_QUESTIONS)
+    assert world.next().json["action"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "questions,options",
+    [(1, 2), (4, 4), (4, 2), (1, 4)],
+    ids=["one-question-two-options", "four-questions-four-options", "four-questions-two-options", "one-four"],
+)
+def test_a_questions_render_at_the_count_boundaries_presents(world, questions, options):
+    doc = _questions_doc(*[_question(id=f"q{i}", options=list("abcd")[:options]) for i in range(questions)])
+    _reach_questions_ask(world, doc)
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["questions"] == doc["questions"]
+
+
+def test_a_questions_ask_writes_the_message_and_the_questions_and_links_both_in_its_event(world):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["questions"] == GOOD_QUESTIONS["questions"]
+    assert Path(action["message_file"]).read_text() == GOOD_QUESTIONS["message"]
+    (ask,) = world.log("ask")
+    step_dir = Path(action["message_file"]).parent
+    kept = step_dir / "questions.json"
+    assert json.loads(kept.read_text()) == GOOD_QUESTIONS["questions"]
+    assert ask["data"]["questionssha"] == events.short_hash(kept.read_bytes())
+    assert ask["data"]["questionspath"] == f"steps/{step_dir.name}/questions.json"
+    assert ask["data"]["messagesha"] == events.short_hash(GOOD_QUESTIONS["message"].encode())
+
+
+def test_the_questions_file_is_synced_to_disk_before_the_ask_event_is_written(world, monkeypatch):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+    synced = []
+    real_fsync = os.fsync
+
+    def spy(fd):
+        synced.append((os.fstat(fd).st_size, len(world.log("ask"))))
+        real_fsync(fd)
+
+    monkeypatch.setattr(run_engine.os, "fsync", spy)
+
+    action = world.next().json
+
+    size = (Path(action["message_file"]).parent / "questions.json").stat().st_size
+    assert (size, 0) in synced
+
+
+def test_a_later_next_while_a_questions_ask_waits_returns_the_same_questions_without_rendering_again(world):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+    first = world.next().json
+    renders = len(world.stub.script_calls)
+    world.stub.renders["shower.py"] = json.dumps(_doc_with(questions=[_question(id="other")]))
+
+    again = world.next().json
+
+    assert again["action"] == "ask" and again["questions"] == first["questions"] == GOOD_QUESTIONS["questions"]
+    assert len(world.stub.script_calls) == renders
+    assert len(world.log("ask")) == 1
+
+
+@pytest.mark.parametrize("edit", ["rewrite", "delete"])
+def test_a_questions_ask_whose_questions_file_changed_is_refused_questions_changed(world, edit):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+    kept = Path(world.next().json["message_file"]).parent / "questions.json"
+    if edit == "rewrite":
+        kept.write_text(json.dumps([_question(id="sneaky")]))
+    else:
+        kept.unlink()
+    asks, calls = len(world.log("ask")), len(world.stub.script_calls)
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "questions-changed"
+    assert "restore the step directory" in r.err and "run_dir.py close --outcome abandoned" in r.err
+    assert len(world.log("ask")) == asks and len(world.stub.script_calls) == calls
+    if edit == "rewrite":
+        assert json.loads(kept.read_text()) == [_question(id="sneaky")]
 
 
 def test_a_render_script_name_that_could_leave_the_scripts_directory_is_refused(world):

@@ -29,7 +29,7 @@ starting a retry), then prints one JSON object, the first action the session mus
              {"reason_code", "remedy"}, the remedy from run_dir.remedy_for, or null)},
              "outcomes", "success", "requires", "resumed"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
-             "outcomes": [...], "answer_kinds": [...]}
+             "outcomes": [...], "answer_kinds": [...], "questions" (a questions-form ask only)}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
     end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "message"}; `parent` and
              `closed_stuck` come from the `<step>-result.json` the last script step left in the run directory
@@ -46,6 +46,22 @@ directory named `<name>.py`; it is run as `python <script> --repo R --run RUN --
 An ask step may name a `render` script, run with the same argv; its whole stdout is the ask's message file in
 place of the generic message. A render that exits non-zero or prints nothing parks the run the same way
 (`script-failed`, logged as a `preparation-step`), asks nothing, and runs again at the next `next`.
+
+An ask step with `form: "questions"` has a render script that prints one JSON object, `{"message": TEXT,
+"questions": [{"id": NAME, "question": TEXT, "options": [TEXT, ...]}]}`: 1 to 4 questions with unique
+name-shaped ids, each question at most QUESTION_MAX_CHARS and 2 to 4 distinct options of at most
+OPTION_MAX_CHARS, no other keys, and no control character in an id, question or option; an option has no
+leading or trailing whitespace and options are distinct after NFC normalisation. `validate_questions` checks it
+and names the broken rule by a fixed code (`questions-not-json`, `questions-keys`, `questions-message-empty`,
+`questions-empty`, `questions-too-many`, `question-keys`, `id-bad`, `id-control`, `id-duplicate`,
+`question-empty`, `question-too-long`, `question-control`, `options-too-few`, `options-too-many`,
+`option-empty`, `option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`). A document that
+breaks one parks `script-failed` as a failing render does, with the code on the `preparation-step`'s `reason`
+and in the park message. A valid one writes `message` to `ask.md` and the questions to `questions.json` in the
+step directory (both O_NOFOLLOW; questions.json is fsynced before the `ask` event), and the `ask` event
+carries `questionspath` and `questionssha` beside the message's. The ask action carries `questions`. A later
+`next` while the ask waits reads `questions.json` back through `read_questions`, which checks it against the
+event's hash and refuses `questions-changed` when it does not match or cannot be read; it does not render again.
 
 A worker started by the operator's answer (the step before it, script steps aside, was an ask that has an
 answer) gets two more inputs: `answer_file`, the absolute path of the stored words, and `answer_kind`, the
@@ -100,6 +116,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -130,6 +147,9 @@ DEFAULT_ONEOFF_ROLE = "executor"
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
+QUESTIONS_MAX, OPTIONS_MIN, OPTIONS_MAX = 4, 2, 4
+QUESTION_MAX_CHARS, OPTION_MAX_CHARS = 2000, 80
+QUESTIONS_FILE = "questions.json"
 
 
 class EngineRefusal(Exception):
@@ -564,6 +584,11 @@ PARK_MESSAGES = {
         "The script for step {step} failed or printed no outcome, so the run is parked. No record changed. "
         "Fix the script's problem, then run next again to run it again."
     ),
+    "script-failed-questions": (
+        "The render script for step {step} printed a questions document that breaks the rule {code}, so the "
+        "run is parked and nothing was asked. No record changed. Fix the script, then run next again to render "
+        "it again."
+    ),
     "operator-stopped": (
         "The operator answered stop and step {step} has no stop outcome, so the run is parked. No record "
         "changed. Close the run with run_dir.py close when you are sure."
@@ -580,7 +605,9 @@ PARK_MESSAGES = {
 
 
 def describe(action: dict, denial: str | None = None) -> str:
-    message = PARK_MESSAGES.get(action.get("reason"), "The run is parked. No record changed.").format(
+    key = "script-failed-questions" if action.get("code") else action.get("reason")
+    message = PARK_MESSAGES.get(key, "The run is parked. No record changed.").format(
+        code=action.get("code"),
         role=action.get("role"),
         step=action.get("step"),
         reason_code=action.get("reason_code"),
@@ -865,9 +892,10 @@ class Engine:
             args += ["--vault", self.a.vault]
         return self.seams.script(self.scripts_dir / script, args)
 
-    def script_failed(self, step: dict, script: str, state) -> dict:
-        self.emit("preparation-step", {"outcome": SCRIPT_FAILED}, state, branch=SCRIPT_BRANCH, attempt=1)
-        parked = _park("script-failed", step["name"], script=script)
+    def script_failed(self, step: dict, script: str, state, code: str | None = None) -> dict:
+        data = {"outcome": SCRIPT_FAILED, **({"reason": code} if code else {})}
+        self.emit("preparation-step", data, state, branch=SCRIPT_BRANCH, attempt=1)
+        parked = _park("script-failed", step["name"], script=script, **({"code": code} if code else {}))
         return {**parked, "message": describe(parked)}
 
     def perform_script(self, action, sf, state):
@@ -900,6 +928,7 @@ class Engine:
             return None
         step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
         message = step_dir / "ask.md"
+        questions = None
         if action["phase"] == "present":
             if step["render"]:
                 try:
@@ -909,17 +938,26 @@ class Engine:
                     body = ""
                 if not body.strip():
                     return self.script_failed(step, step["render"], state)
+                if step["form"]:
+                    try:
+                        body, questions = validate_questions(body)
+                    except QuestionsInvalid as bad:
+                        return self.script_failed(step, step["render"], state, bad.code)
             else:
                 body = render_ask(step, state, self.root, self.a.steps)
-            fd = os.open(message, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(body)
+            _write_file(message, body.encode("utf-8"))
             raw = message.read_bytes()
-            rel = f"{run_dir.STEPS_DIR}/{step_dir.name}/ask.md"
-            self.emit(
-                "ask", {"messagepath": rel, "messagesha": events.short_hash(raw)}, state, branch=ASK_BRANCH, attempt=1
-            )
-        return {
+            rel = f"{run_dir.STEPS_DIR}/{step_dir.name}"
+            data = {"messagepath": f"{rel}/ask.md", "messagesha": events.short_hash(raw)}
+            if questions is not None:
+                kept = json.dumps(questions).encode("utf-8")
+                _write_file(step_dir / QUESTIONS_FILE, kept, sync=True)
+                data |= {"questionspath": f"{rel}/{QUESTIONS_FILE}", "questionssha": events.short_hash(kept)}
+            self.emit("ask", data, state, branch=ASK_BRANCH, attempt=1)
+        elif step["form"]:
+            asked = [e for e in state.events if _kind(e) == "ask" and e["seq"] == state.seq]
+            questions = read_questions(step_dir, asked[-1]["data"].get("questionssha") if asked else None)
+        out = {
             "action": "ask",
             "step": step["name"],
             "seq": state.seq,
@@ -927,6 +965,9 @@ class Engine:
             "outcomes": list(step["outcomes"]),
             "answer_kinds": list(ANSWER_KINDS),
         }
+        if questions is not None:
+            out["questions"] = questions
+        return out
 
     def dispatch(self, role: str, kind: str, model: str | None):
         return self.seams.dispatch(role, kind, model)
@@ -1331,6 +1372,107 @@ def _unsafe_name_key(vault: Path, rel: str, line: int) -> str | None:
         if value is not None and not (isinstance(value, str) and pattern.fullmatch(value)):
             return key
     return None
+
+
+class QuestionsInvalid(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def _write_file(path: Path, content: bytes, sync: bool = False) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(content)
+        if sync:
+            f.flush()
+            os.fsync(f.fileno())
+
+
+def _text_problem(value, empty: str, too_long: str, control: str, limit: int) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return empty
+    if len(value) > limit:
+        return too_long
+    if any(unicodedata.category(c) == "Cc" for c in value):
+        return control
+    return None
+
+
+def validate_questions(stdout: str) -> tuple[str, list[dict]]:
+    """The message and questions of a questions-form render's stdout; raises QuestionsInvalid(code) naming the
+    first broken rule, never the content."""
+    try:
+        doc = json.loads(stdout)
+    except ValueError:
+        raise QuestionsInvalid("questions-not-json") from None
+    if not isinstance(doc, dict):
+        raise QuestionsInvalid("questions-not-json")
+    if set(doc) != {"message", "questions"}:
+        raise QuestionsInvalid("questions-keys")
+    message, questions = doc["message"], doc["questions"]
+    if not isinstance(message, str) or not message.strip():
+        raise QuestionsInvalid("questions-message-empty")
+    if not isinstance(questions, list) or not questions:
+        raise QuestionsInvalid("questions-empty")
+    if len(questions) > QUESTIONS_MAX:
+        raise QuestionsInvalid("questions-too-many")
+    ids: set[str] = set()
+    for q in questions:
+        if not isinstance(q, dict) or set(q) != {"id", "question", "options"}:
+            raise QuestionsInvalid("question-keys")
+        qid = q["id"]
+        if not isinstance(qid, str) or any(unicodedata.category(c) == "Cc" for c in qid):
+            raise QuestionsInvalid("id-control" if isinstance(qid, str) else "id-bad")
+        if not events.NAME_RE.fullmatch(qid):
+            raise QuestionsInvalid("id-bad")
+        if qid in ids:
+            raise QuestionsInvalid("id-duplicate")
+        ids.add(qid)
+        problem = _text_problem(
+            q["question"], "question-empty", "question-too-long", "question-control", QUESTION_MAX_CHARS
+        )
+        if problem:
+            raise QuestionsInvalid(problem)
+        options = q["options"]
+        if not isinstance(options, list) or len(options) < OPTIONS_MIN:
+            raise QuestionsInvalid("options-too-few")
+        if len(options) > OPTIONS_MAX:
+            raise QuestionsInvalid("options-too-many")
+        seen: set[str] = set()
+        for option in options:
+            problem = _text_problem(option, "option-empty", "option-too-long", "option-control", OPTION_MAX_CHARS)
+            if problem:
+                raise QuestionsInvalid(problem)
+            if option != option.strip():
+                raise QuestionsInvalid("option-whitespace")
+            norm = unicodedata.normalize("NFC", option)
+            if norm in seen:
+                raise QuestionsInvalid("option-duplicate")
+            seen.add(norm)
+    return message, questions
+
+
+def read_questions(step_dir: Path, expected_sha: str | None) -> list[dict]:
+    """The questions a step directory holds, checked against the `ask` event's `questionssha`; refuses
+    `questions-changed` when the file is missing, unreadable, not the hashed bytes or no longer questions."""
+    changed = EngineRefusal(
+        "questions-changed",
+        "the questions file no longer matches the ask event's hash",
+        "restore the step directory or close the run with `run_dir.py close --outcome abandoned`",
+    )
+    try:
+        fd = os.open(step_dir / QUESTIONS_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            raw = f.read(MAX_INPUT_BYTES + 1)
+        questions = json.loads(raw)
+    except (OSError, ValueError):
+        raise changed from None
+    if len(raw) > MAX_INPUT_BYTES:
+        raise changed
+    if expected_sha is None or events.short_hash(raw) != expected_sha or not isinstance(questions, list):
+        raise changed
+    return questions
 
 
 def render_ask(step: dict, state, root: Path, steps_file: str | None) -> str:

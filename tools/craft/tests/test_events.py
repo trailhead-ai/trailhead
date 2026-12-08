@@ -157,6 +157,9 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("operator-answer", "answersha", "yes, go ahead"),
         ("preparation-step", "item", "an item with spaces"),
         ("ask", "messagepath", "../ask.md"),
+        ("ask", "questionspath", "../questions.json"),
+        ("ask", "questionssha", "0123456789abcdef0"),
+        ("preparation-step", "reason", "Too many questions, sadly"),
     ],
 )
 def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, field, value):
@@ -1167,6 +1170,14 @@ def test_any_event_carries_the_operator_sessions_id_total_and_usage_since_the_pr
 
     assert skips == []
     assert {k: got[0]["data"].get(k) for k in session} == session
+
+
+def test_an_ask_carries_its_questions_file_and_hash_and_a_preparation_step_carries_a_reason_code():
+    questions = {"questionspath": "steps/0002-confirm/questions.json", "questionssha": events.short_hash(b"[]")}
+    ask = _build("ask", {**DATA_BY_KIND["ask"], **questions})
+    assert {k: ask["data"][k] for k in questions} == questions
+    prep = _build("preparation-step", {"outcome": "script-failed", "reason": "questions-too-many"})
+    assert prep["data"]["reason"] == "questions-too-many"
 
 
 def test_an_unreadable_session_total_is_recorded_as_unreadable_with_a_reason_and_no_number():

@@ -484,6 +484,17 @@ def test_an_ask_step_may_name_a_render_script_and_it_loads_with_it(tmp_path, age
     loaded = _load(tmp_path, agents, _doc(_set("confirm", "render", "render_ask.py")))
     assert loaded["steps"]["confirm"]["render"] == "render_ask.py"
     assert loaded["steps"]["draft"]["render"] is None
+    assert loaded["steps"]["confirm"]["form"] is None
+
+
+def test_an_ask_step_with_the_questions_form_and_a_render_script_loads_its_form(tmp_path, agents):
+    def mutate(doc):
+        _set("confirm", "render", "render_ask.py")(doc)
+        _set("confirm", "form", "questions")(doc)
+
+    loaded = _load(tmp_path, agents, _doc(mutate))
+    assert loaded["steps"]["confirm"]["form"] == "questions"
+    assert loaded["steps"]["draft"]["form"] is None
 
 
 @pytest.mark.parametrize(
@@ -492,11 +503,23 @@ def test_an_ask_step_may_name_a_render_script_and_it_loads_with_it(tmp_path, age
         (_set("confirm", "render", "run_${X}.py"), "forbidden-value"),
         (_set("confirm", "render", ""), "bad-type"),
         (_set("each", "render", "render_ask.py"), "field-not-for-kind"),
+        (_set("confirm", "form", "questions"), "form-needs-render"),
+        (_set("each", "form", "questions"), "field-not-for-kind"),
+        (_set("draft", "form", "questions"), "field-not-for-kind"),
     ],
-    ids=["expression", "empty", "on-a-script-step"],
+    ids=["expression", "empty", "on-a-script-step", "form-without-render", "form-on-a-script-step", "form-on-a-worker"],
 )
 def test_a_render_script_name_that_is_malformed_or_on_the_wrong_step_is_refused(tmp_path, agents, mutate, code):
     assert _refusal(tmp_path, agents, _doc(mutate)).code == code
+
+
+@pytest.mark.parametrize("form", ["checklist", "", None, ["questions"]], ids=["unknown", "empty", "null", "list"])
+def test_an_ask_form_other_than_questions_is_refused(tmp_path, agents, form):
+    def mutate(doc):
+        _set("confirm", "render", "render_ask.py")(doc)
+        _set("confirm", "form", form)(doc)
+
+    assert _refusal(tmp_path, agents, _doc(mutate)).code == "unknown-form"
 
 
 def test_a_worker_step_that_names_the_files_a_success_outcome_must_leave_loads_them(tmp_path, agents):
