@@ -112,6 +112,37 @@ class TestStampedShaIsNotForgeable:
         assert read_stamp(env=env)["sha"] == real_sha
 
 
+class TestEmptyPlaceholdersDoNotBlockTheStamp:
+    def test_a_checkout_with_empty_read_only_placeholders_is_stamped_with_its_own_head(self, tmp_path):
+        env = _env(tmp_path)
+        checkout = _checkout(tmp_path)
+        real_sha = _commit_repo(checkout, "real\n")
+        for name in ("config.worktree", "objects/info/alternates"):
+            placeholder = checkout / ".git" / name
+            placeholder.write_text("")
+            placeholder.chmod(0o444)
+
+        warning = write_stamp(checkout, env=env, runner=lambda args, **kw: subprocess.run(args, **kw))
+
+        assert warning is None
+        assert read_stamp(env=env)["sha"] == real_sha
+
+
+class TestZeroSizeNonRegularEntryIsStillARedirect:
+    """An entry can be zero-size without being an empty regular file; only a
+    regular file of size 0 is a tolerated placeholder (a FIFO is a real one)."""
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="os.mkfifo is unavailable on this platform")
+    @pytest.mark.parametrize("name", ["config.worktree", "objects/info/alternates"])
+    def test_a_zero_size_fifo_at_a_tolerated_name_is_reported(self, tmp_path, name):
+        checkout = _checkout(tmp_path)
+        target = checkout / ".git" / name
+        target.parent.mkdir(parents=True)
+        os.mkfifo(target)
+
+        assert provenance.git_dir_redirect(checkout) == name
+
+
 class TestWriteAndRead:
     def test_wiring_writes_a_stamp(self, tmp_path):
         env = _env(tmp_path)
