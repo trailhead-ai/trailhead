@@ -24,6 +24,9 @@
         "WebSearch",
         "Write"
       ],
+      "inputs": [
+        "prior-art-inputs.json"
+      ],
       "outcomes": {
         "surveyed": "gather"
       },
@@ -109,8 +112,6 @@
             "Read",
             "Grep",
             "Glob",
-            "WebFetch",
-            "WebSearch",
             "Write"
           ]
         },
@@ -126,8 +127,6 @@
             "Read",
             "Grep",
             "Glob",
-            "WebFetch",
-            "WebSearch",
             "Write"
           ]
         },
@@ -143,8 +142,6 @@
             "Read",
             "Grep",
             "Glob",
-            "WebFetch",
-            "WebSearch",
             "Write"
           ]
         },
@@ -160,8 +157,6 @@
             "Read",
             "Grep",
             "Glob",
-            "WebFetch",
-            "WebSearch",
             "Write"
           ]
         }

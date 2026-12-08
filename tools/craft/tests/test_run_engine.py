@@ -46,6 +46,9 @@ def hermetic(monkeypatch, tmp_path):
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "t@example.com")
 
 
+# The agents these fixtures stand in with hold web tools, so each declares the one web-safe input.
+WEB_SAFE = ["prior-art-inputs.json"]
+
 # -- step files -------------------------------------------------------------
 
 PROPOSE_CONFIRM_BUILD = {
@@ -56,6 +59,7 @@ PROPOSE_CONFIRM_BUILD = {
             "kind": "worker",
             "agent": "planner",
             "procedure": ["agents/planner.md"],
+            "inputs": WEB_SAFE,
             "outcomes": {"DONE": "confirm", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -65,6 +69,7 @@ PROPOSE_CONFIRM_BUILD = {
             "kind": "worker",
             "agent": "executor",
             "procedure": ["agents/executor.md"],
+            "inputs": WEB_SAFE,
             "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -79,6 +84,7 @@ DRAFT_CHECK_SHIP = {
             "kind": "worker",
             "agent": "executor",
             "procedure": ["agents/executor.md"],
+            "inputs": WEB_SAFE,
             "outcomes": {"READY": "review", "STUCK": "done"},
             "success": ["READY"],
         },
@@ -88,6 +94,7 @@ DRAFT_CHECK_SHIP = {
             "kind": "worker",
             "agent": "planner",
             "procedure": ["agents/planner.md"],
+            "inputs": WEB_SAFE,
             "outcomes": {"READY": "done", "STUCK": "done"},
             "success": ["READY"],
         },
@@ -102,6 +109,7 @@ LOOP = {
             "kind": "worker",
             "agent": "executor",
             "procedure": ["agents/executor.md"],
+            "inputs": WEB_SAFE,
             "outcomes": {"DONE": "each", "BLOCKED": "wrap"},
             "success": ["DONE"],
         },
@@ -139,6 +147,7 @@ ONE_WORKER = {
             "kind": "worker",
             "agent": "executor",
             "procedure": ["agents/executor.md"],
+            "inputs": WEB_SAFE,
             "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
             "success": ["DONE"],
         },
@@ -168,6 +177,7 @@ RENDERED_REVIEW = {
             "kind": "worker",
             "agent": "executor",
             "procedure": ["agents/executor.md"],
+            "inputs": WEB_SAFE,
             "outcomes": {"DONE": "review"},
             "success": ["DONE"],
         },
@@ -188,7 +198,8 @@ COUNCIL = {
             "name": "council",
             "kind": "worker",
             "branches": [
-                {"name": n, "agent": "executor", "procedure": ["agents/executor.md"]} for n in COUNCIL_BRANCHES
+                {"name": n, "agent": "executor", "procedure": ["agents/executor.md"], "inputs": WEB_SAFE}
+                for n in COUNCIL_BRANCHES
             ],
             "outcomes": {"DONE": "finish", "CONCERNS": "recheck", "BLOCKED": "stopped", "STUCK": "stuck"},
             "success": ["DONE", "CONCERNS"],

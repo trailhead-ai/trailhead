@@ -778,6 +778,16 @@ def test_the_design_and_prior_art_steps_load_with_their_agents_and_declared_tool
                                                   ("gather", "gathered"))] == ["prior-art", "gather", "design"]
 
 
+def test_no_council_reviewer_branch_holds_a_web_tool():
+    loaded = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]
+    held = {b["name"]: b["tools"] for b in loaded["review"]["branches"]}
+
+    assert set(held) == {"builder", "breaker", "attacker", "advocate"}
+    assert all(not {"WebFetch", "WebSearch"} & set(t) for t in held.values())
+    assert not {"WebFetch", "WebSearch"} & set(steps.agent_tools(AGENTS / "council-reviewer.md"))
+    assert loaded["prior-art"]["inputs"] == ["prior-art-inputs.json"]
+
+
 @pytest.mark.parametrize(
     "agent, added, code",
     [("plan-designer", "Agent", "agent-can-start-agent"), ("plan-designer", "WebSearch", "agent-tool-not-declared"),

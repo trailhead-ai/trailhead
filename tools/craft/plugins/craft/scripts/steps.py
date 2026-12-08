@@ -15,9 +15,13 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              the file must be named in `files`; optional), file_checks (a .json file name -> the name of a module
              in the scripts directory whose `check_file(path)` judges the file: None when it holds, or
              (reason-code, reason) when it does not; the file must be named in `files`; optional), tools (the
-             most tools the agent may hold; optional)
+             most tools the agent may hold; optional), inputs (the file names in the run directory the worker is
+             handed to read; optional, but required of a worker whose agent holds WebFetch or WebSearch, and then
+             each must be a web-safe name, one that carries no record or vault text: `web-tool-inputs-undeclared`
+             and `web-tool-vault-input` otherwise, so a page the worker fetches can never reach text it could carry
+             out in a URL)
              A worker step may instead be a group: `branches`, a non-empty list of {name, agent, procedure,
-             tools (optional)} objects, in place of the step-level agent, procedure and tools (a step giving
+             tools (optional), inputs (optional)} objects, in place of the step-level agent, procedure and tools (a step giving
              both is refused `branches-with-step-worker-field`). The engine starts one worker per branch in one
              action and the step ends when every branch has a valid report. Outcomes, success, requires, files,
              file_keys and file_checks are the step's and apply to every branch alike. A branch name is
@@ -45,9 +49,9 @@ definition; the same fail-closed reading applies.
 
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
-     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "branches", "outcomes",
-                      "success", "requires", "files", "file_keys", "file_checks"}}}
-in file order (`branches` is a list of {"name", "agent", "procedure", "tools"} for a group step, with the step's
+     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "inputs", "branches",
+                      "outcomes", "success", "requires", "files", "file_keys", "file_checks"}}}
+in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the step's
 own agent, procedure and tools None, and None for any other step), with a field a kind does not take (or a step
 leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
@@ -83,6 +87,7 @@ _KIND_FIELDS = {
         "file_keys",
         "file_checks",
         "tools",
+        "inputs",
         "branches",
     },
     "script": {"script", "outcomes"},
@@ -105,7 +110,9 @@ _FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _BRANCH_NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 RESERVED_BRANCH_NAMES = ("all", "run", "script", "ask", "end", "oneoff")
-_BRANCH_KEYS = {"name", "agent", "procedure", "tools"}
+_BRANCH_KEYS = {"name", "agent", "procedure", "tools", "inputs"}
+WEB_TOOLS = ("WebFetch", "WebSearch")
+WEB_SAFE_INPUTS = ("prior-art-inputs.json",)
 
 
 def _defines_check_file(path: Path) -> bool:
@@ -262,6 +269,32 @@ def _check_worker_agent(agent, raw, step, field, agents_dir):
     return list(declared) if declared is not None else None
 
 
+def _check_inputs(raw, step, field, agent, agents_dir):
+    """The input file names `raw` declares (a list or None); refuses a worker holding a web tool that declares none
+    or any outside WEB_SAFE_INPUTS."""
+    declared = raw.get("inputs")
+    if "inputs" in raw and (
+        not isinstance(declared, list)
+        or not declared
+        or not all(isinstance(n, str) and _FILE_NAME.match(n) for n in declared)
+    ):
+        raise StepFileError("bad-type", step, field, "inputs must list run-directory file names")
+    held = [t for t in agent_tools(Path(agents_dir) / f"{agent}.md") if t in WEB_TOOLS]
+    if held and declared is None:
+        raise StepFileError(
+            "web-tool-inputs-undeclared", step, field, f"agent {agent!r} holds {', '.join(held)} and declares no inputs"
+        )
+    if held and any(n not in WEB_SAFE_INPUTS for n in declared):
+        unsafe = [n for n in declared if n not in WEB_SAFE_INPUTS]
+        raise StepFileError(
+            "web-tool-vault-input",
+            step,
+            field,
+            f"agent {agent!r} holds {', '.join(held)} but is handed {', '.join(unsafe)}, which may carry vault text",
+        )
+    return list(declared) if declared is not None else None
+
+
 def _check_branches(value, step, plugin_root, agents_dir):
     if not isinstance(value, list) or not value:
         raise StepFileError("bad-type", step, "branches", "branches must be a non-empty list of branch objects")
@@ -288,7 +321,10 @@ def _check_branches(value, step, plugin_root, agents_dir):
         seen.add(bname)
         procedure = _check_procedure(entry["procedure"], step, plugin_root)
         tools = _check_worker_agent(entry["agent"], entry, step, f"branches.{bname}.agent", agents_dir)
-        found.append({"name": bname, "agent": entry["agent"], "procedure": procedure, "tools": tools})
+        inputs = _check_inputs(entry, step, f"branches.{bname}.inputs", entry["agent"], agents_dir)
+        found.append(
+            {"name": bname, "agent": entry["agent"], "procedure": procedure, "tools": tools, "inputs": inputs}
+        )
     return found
 
 
@@ -318,7 +354,7 @@ def _check_step(raw, index, harness, agents_dir):
             raise StepFileError("missing-field", name, key, f"a {kind} step needs {key!r}")
     if kind == "worker":
         if "branches" in raw:
-            for key in ("agent", "procedure", "tools"):
+            for key in ("agent", "procedure", "tools", "inputs"):
                 if key in raw:
                     raise StepFileError(
                         "branches-with-step-worker-field",
@@ -336,6 +372,7 @@ def _check_step(raw, index, harness, agents_dir):
         "script": None,
         "render": None,
         "tools": None,
+        "inputs": None,
         "branches": None,
         "outcomes": {},
         "success": [],
@@ -423,6 +460,7 @@ def _check_step(raw, index, harness, agents_dir):
         else:
             step["procedure"] = _check_procedure(raw.get("procedure"), name, plugin_root)
             step["tools"] = _check_worker_agent(step["agent"], raw, name, "agent", agents_dir)
+            step["inputs"] = _check_inputs(raw, name, "inputs", step["agent"], agents_dir)
     return step
 
 
