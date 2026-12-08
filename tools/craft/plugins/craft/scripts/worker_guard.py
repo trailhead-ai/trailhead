@@ -336,19 +336,27 @@ def _is_current_worker(state, role: str, steps: list[dict]) -> bool:
     return bool(_open_branches(state, role, steps))
 
 
+def _open_run_reads(cwd: str, env, lore: _Lore, now, skip_empty: bool = False) -> list:
+    """`run_dir.read_run`'s (runid, run root, state, gaps) for every open run of the working directory's repository,
+    raising `run_dir.Refusal` as run_dir does. With skip_empty, a runs folder that holds no run folder answers none
+    without the event log being read."""
+    ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
+    pl = run_dir._place(ctx.git, cwd, env)
+    if skip_empty and not _holds_a_run_folder(pl.runs_root):
+        return []
+    return [run_dir.read_run(ctx, cwd, o["runid"]) for o, _ in run_dir._open_runs(ctx, pl)]
+
+
 def _open_run(role: str, cwd: str, env, lore: _Lore, now, steps: list[dict]):
     """(run root, state) of the run `role` is working for: the one open run, else the open run whose current
     step has this role's worker branch open. More than one such run is ambiguous-run, carrying each one's
     (run root, state, gaps) as candidates for a write to be placed by its target."""
-    ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
     try:
-        pl = run_dir._place(ctx.git, cwd, env)
-        ids = [o["runid"] for o, _ in run_dir._open_runs(ctx, pl)]
-        if not ids:
-            raise run_dir.Refusal("no run is open here", "no-open-run")
-        reads = [run_dir.read_run(ctx, cwd, runid) for runid in ids]
+        reads = _open_run_reads(cwd, env, lore, now)
     except run_dir.Refusal as refusal:
         raise _Deny("no-open-run" if refusal.code in ("no-open-run", "not-a-repo") else "unresolvable") from None
+    if not reads:
+        raise _Deny("no-open-run")
     if len(reads) > 1:
         reads = [r for r in reads if _is_current_worker(r[2], role, steps)]
         if not reads:
@@ -369,10 +377,8 @@ def _oneoff_is_open(state) -> bool:
 def _oneoff_runs(cwd: str, env, lore: _Lore, now) -> list:
     """(run root, state) of every open run of the working directory's repository with a one-off worker started on
     its `oneoff` branch and not yet finished; none when no run is open."""
-    ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
     try:
-        pl = run_dir._place(ctx.git, cwd, env)
-        reads = [run_dir.read_run(ctx, cwd, o["runid"]) for o, _ in run_dir._open_runs(ctx, pl)]
+        reads = _open_run_reads(cwd, env, lore, now)
     except run_dir.Refusal as refusal:
         if refusal.code in ("no-open-run", "not-a-repo"):
             return []
@@ -398,12 +404,8 @@ def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
     branch; none when no run is open, a run's state cannot be read, or only a one-off started it."""
     if not (isinstance(cwd, str) and os.path.isabs(cwd) and "\x00" not in cwd):
         return []
-    ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
     try:
-        pl = run_dir._place(ctx.git, cwd, env)
-        if not _holds_a_run_folder(pl.runs_root):
-            return []
-        reads = [run_dir.read_run(ctx, cwd, o["runid"]) for o, _ in run_dir._open_runs(ctx, pl)]
+        reads = _open_run_reads(cwd, env, lore, now, skip_empty=True)
     except Exception:
         return []
     started = [

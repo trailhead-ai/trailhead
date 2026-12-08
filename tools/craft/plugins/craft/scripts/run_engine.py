@@ -189,7 +189,7 @@ MAX_STEPS_PER_COMMAND = 500
 HARNESS_TIMEOUT_SECONDS = 60
 SCRIPT_TIMEOUT_SECONDS = 600
 DEFAULT_ONEOFF_ROLE = worker_guard.ONEOFF_ROLE
-ONEOFF_FORBIDDEN_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit", *steps.WEB_TOOLS)
+ONEOFF_FORBIDDEN_TOOLS = (*worker_guard.WRITE_TOOLS, *steps.WEB_TOOLS)
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
@@ -798,9 +798,14 @@ def describe(action: dict, denial: str | None = None) -> str:
         message += f" It was branch {action['branch']} that failed."
     if action.get("reason") == "agent-retired":
         message += f" It was branch {action['branch']} that started it."
-    if denial and action.get("reason") in ("second-failure", "agent-retired"):
-        message += f" The worker guard's latest denial in this run: {denial}."
+    if action.get("reason") in ("second-failure", "agent-retired"):
+        message += _denial_sentence(denial)
     return message
+
+
+def _denial_sentence(denial: str | None) -> str:
+    """The sentence naming the worker guard's latest blocking denial (`worker_guard.latest_denial`), or nothing."""
+    return f" The worker guard's latest denial in this run: {denial}." if denial else ""
 
 
 # -- the commands -----------------------------------------------------------
@@ -1456,8 +1461,7 @@ class Engine:
         role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
         marks = sorted((self.root / "oneoff").glob(f"{state.seq:04d}-denials-mark-*.txt"), key=_mark_number)
         since = int(marks[-1].read_text()) if marks else 0
-        latest = worker_guard.latest_denial(self.root, role, since)
-        denied = f" The worker guard's latest denial in this run: {latest}." if latest else ""
+        denied = _denial_sentence(worker_guard.latest_denial(self.root, role, since))
         self.emit(
             "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
             step=state.step or "oneoff",
