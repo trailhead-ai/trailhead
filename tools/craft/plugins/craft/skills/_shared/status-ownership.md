@@ -122,11 +122,12 @@ Craft owns the `craft/` label-key namespace for its own lifecycle facts.
 - **`craft/slice-parent`** — written on the parent task at materialization by `/craft:slice`, on the
   same `lore record create` as the record itself. It is a **presence marker**, carrying no
   meaningful value; query it as `has:label.craft.slice-parent`. Its readers are `/craft:slice`'s
-  open-slice guard and `/craft:plan`'s duplicate-parent cross-check, both of which ask "is a slice
-  already open on this spec". Without it those queries match every non-terminal task linked to the
-  spec — a cross-repo follow-up, another session's coordination task, a handoff record — and freeze
-  selection on a spec with no open slice at all. Never written by a follow-up update: a marker that
-  lands after the record can miss a concurrent pass that has already run its guard.
+  open-slice guard and `/craft:plan`'s preparation (which refuses a task without it as
+  `not-a-slice-parent`), both of which ask "is this a slice parent". Without it those queries match
+  every non-terminal task linked to the spec — a cross-repo follow-up, another session's
+  coordination task, a handoff record — and freeze selection on a spec with no open slice at all.
+  Never written by a follow-up update: a marker that lands after the record can miss a concurrent
+  pass that has already run its guard.
 - **`craft/push=failed`** — written when a push attempt fails at close or at a `blocked` transition
   with unpushed commits. Lets resume logic distinguish "un-pushable" from "crashed" and
   skip-and-report instead of re-running the build.

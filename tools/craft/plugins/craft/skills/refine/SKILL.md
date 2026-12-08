@@ -63,13 +63,12 @@ Report which of the three landed:
   resolved from prior art rather than asked.
 - **Escalated** — a partial payload was written and the surviving question recorded; the task is
   still `open`. Name the question.
-- **Routed** — the work is not a leaf. Name the route (`/craft:plan` or `/craft:brainstorm`) and
-  why.
+- **Routed** — the work is not a leaf. Name the route (`/craft:brainstorm`) and why.
 
 Every outcome ends by printing `lore record show <record-id>` for the task, so the drafted payload —
 or the escalated question and its evidence — is one command away without the operator needing to
 know the CLI.
 
-A `blocked` task can be drafted but never promoted; a task with children is refused toward
-`/craft:plan`, and a task that already has a parent is refused toward that parent's plan. All three
-gates are in `../_shared/refine.md`.
+A `blocked` task can be drafted but never promoted; a task with children is refused (toward
+`/craft:plan task/<parent>` when `/craft:slice` made the children), and a task that already has a
+parent is refused toward that parent's plan. All three gates are in `../_shared/refine.md`.

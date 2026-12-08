@@ -45,7 +45,7 @@ After-All-Tasks correctness phase against the full `base..HEAD` diff. Not a
 per-task reviewer; per-task conformance is `drift-gate`'s job.
 
 **Council** — four-lens review panel dispatched as a parallel quartet by a
-planning skill's council review step, and each member is also dispatchable
+the plan run's council step (four `council-reviewer` workers), and each member is also dispatchable
 standalone:
 - `craft:builder` (architecture)
 - `craft:breaker` (tests/failure modes)
@@ -71,9 +71,13 @@ Base skills (always available): `/craft:polish`
 **Planning:** `/craft:plan`, `/craft:brainstorm` — turn a fuzzy idea into a
 draft spec by interrogating requirements, details, and gaps; the spec is
 settled via `/craft:gauntlet` before `/craft:slice` starts the build loop.
+`/craft:plan task/<parent>` plans a slice parent on the run engine: a designer
+writes the plan, a four-lens council reviews it, and the operator approves,
+answers, overrides or changes it at one stop, then execution starts in the
+same session. It refuses `--unattended` and `--resume` in this release.
 
 **Council:** `/craft:consult` — convene the four-lens panel on a question and
-synthesize. The standalone form of the planning skill's council-review step;
+synthesize. The standalone form of the plan run's council step;
 membership is single-sourced from `skills/_shared/council.md`.
 
 **Spec gauntlet:** `/craft:gauntlet` — the adversarial review a draft spec
@@ -92,9 +96,11 @@ linked to the spec, for `/craft:plan` to decompose.
 read it inline into `/craft:slice`'s procedure rather than invoking it, report
 its three outcomes (a chosen slice, spec complete, or an early stop), and
 refuse a slice spanning more than one camp-group repo rather than guessing
-which one it belongs to. Then plans the chosen slice and builds it by running
-craft's own plan and execute procedures inline — attended, since the operator is
-present — hands the branch to portage, closes the slice, and stops
+which one it belongs to. Planning the chosen slice is the operator's next
+command, run attended (`/craft:plan task/<parent>`, which goes on into
+`/craft:execute` once the plan is approved); unattended planning is not
+supported in this release, so the driver stops after the slice and builds
+only a parent whose plan phase is already recorded. It then hands the branch to portage, closes the slice, and stops
 at the slice boundary — escalating anything it does not own rather than
 resolving it.
 

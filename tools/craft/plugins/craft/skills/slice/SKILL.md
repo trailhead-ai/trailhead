@@ -81,6 +81,13 @@ branch> --worker-id <that id>`. It prints whether the report was valid. When it 
 same `returned` again. A failed first attempt is started again by the next `next`, on the stronger
 model if the engine says so; a second failure parks the run. Then run `next`.
 
+### `workers`
+
+The action lists several `branches`. Start every branch's worker in one message, each as the
+`worker` action above says, using that branch's own `dispatch`, `procedure` and `inputs`. As each
+worker finishes, run `returned --steps <steps file> --branch <that branch> --worker-id <its id>`
+once per branch. Then run `next`.
+
 ### `ask`
 
 Show the operator the whole text of the file `message_file` names, as it is, and wait for their

@@ -1,0 +1,314 @@
+{
+  "ritual": "plan",
+  "steps": [
+    {
+      "name": "prepare",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "design": "prior-art",
+        "stop": "stop",
+        "pending": "stop",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "prior-art",
+      "kind": "worker",
+      "agent": "prior-art-scout",
+      "procedure": [
+        "skills/plan/steps/prior-art.md"
+      ],
+      "tools": [
+        "Read",
+        "WebSearch",
+        "Write"
+      ],
+      "inputs": [
+        "prior-art-inputs.json"
+      ],
+      "outcomes": {
+        "surveyed": "gather"
+      },
+      "success": [
+        "surveyed"
+      ],
+      "files": {
+        "surveyed": [
+          "prior-art.json"
+        ]
+      }
+    },
+    {
+      "name": "gather",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "gathered": "design",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "design",
+      "kind": "worker",
+      "agent": "plan-designer",
+      "procedure": [
+        "skills/plan/steps/design.md",
+        "skills/_shared/slice.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "designed": "write"
+      },
+      "success": [
+        "designed"
+      ],
+      "files": {
+        "designed": [
+          "plan.json"
+        ]
+      },
+      "file_checks": {
+        "plan.json": "plan_shape"
+      }
+    },
+    {
+      "name": "write",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "written": "council",
+        "stale": "end",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "council",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "inputs": "review",
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "review",
+      "kind": "worker",
+      "branches": [
+        {
+          "name": "builder",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/builder.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "Write"
+          ]
+        },
+        {
+          "name": "breaker",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/breaker.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "Write"
+          ]
+        },
+        {
+          "name": "attacker",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/attacker.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "Write"
+          ]
+        },
+        {
+          "name": "advocate",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/advocate.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "Write"
+          ]
+        }
+      ],
+      "outcomes": {
+        "reviewed": "collect"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "plan_council"
+      }
+    },
+    {
+      "name": "collect",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "collected": "synthesize",
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "synthesize",
+      "kind": "worker",
+      "agent": "council-synthesizer",
+      "procedure": [
+        "skills/plan/steps/synthesize.md",
+        "skills/_shared/council.md"
+      ],
+      "tools": [
+        "Read",
+        "Write"
+      ],
+      "outcomes": {
+        "synthesized": "record"
+      },
+      "success": [
+        "synthesized"
+      ],
+      "files": {
+        "synthesized": [
+          "council.json"
+        ]
+      },
+      "file_checks": {
+        "council.json": "plan_council"
+      }
+    },
+    {
+      "name": "record",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "recorded": "stop",
+        "stale": "stop",
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "stop",
+      "kind": "ask",
+      "render": "plan_render.py",
+      "outcomes": {
+        "approve": "approve",
+        "disposition": "dispose",
+        "answer": "mark",
+        "override": "mark",
+        "change": "mark",
+        "council": "council",
+        "stop": "end"
+      }
+    },
+    {
+      "name": "approve",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "approved": "end",
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "dispose",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "disposed": "stop",
+        "refused": "stop",
+        "stale": "stop"
+      }
+    },
+    {
+      "name": "mark",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "marked": "revise",
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "revise",
+      "kind": "worker",
+      "agent": "plan-reviser",
+      "procedure": [
+        "skills/plan/steps/revise.md",
+        "skills/_shared/slice.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "revised": "apply"
+      },
+      "success": [
+        "revised"
+      ],
+      "files": {
+        "revised": [
+          "plan.json",
+          "revision.json"
+        ]
+      },
+      "file_checks": {
+        "plan.json": "plan_shape",
+        "revision.json": "plan_apply"
+      }
+    },
+    {
+      "name": "apply",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "reshaped": "council",
+        "unchanged": "stop",
+        "stale": "stop",
+        "refused": "stop"
+      }
+    },
+    {
+      "name": "end",
+      "kind": "end"
+    }
+  ]
+}

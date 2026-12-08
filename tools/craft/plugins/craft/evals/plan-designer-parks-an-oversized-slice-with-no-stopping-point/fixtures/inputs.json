@@ -1,0 +1,18 @@
+{
+  "parent": "move-the-shop-data-into-one-database",
+  "title": "Move the shop data into one database",
+  "spec": "shop-database",
+  "value_claim": "You can move the shop's data into one database and every command keeps printing what it printed.",
+  "migration_bar": {
+    "level": "early",
+    "basis": "stamp",
+    "target_repo": "shop",
+    "suppressed": false,
+    "block": "migration-bar: (level: early) (basis: stamp) (target-repo: shop) — not-suppressed: migration and backfill\nNothing is suppressed; decompose migration and backfill tasks normally for this plan."
+  },
+  "maturity": {
+    "level": "early",
+    "basis": "stamp",
+    "block": "maturity: early (basis: stamp)"
+  }
+}

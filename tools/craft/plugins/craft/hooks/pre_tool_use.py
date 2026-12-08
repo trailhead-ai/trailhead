@@ -61,13 +61,15 @@ def _checkout(env) -> Path | None:
 
 
 def _worker_roles(plugin: Path) -> set[str] | None:
-    """The agents the shipped step files name as workers, read without the rules module; None when unreadable."""
+    """The agents the shipped step files name as workers (a group step's branches each name one), read without the
+    rules module; None when unreadable."""
     try:
         return {
-            step["agent"]
+            branch["agent"]
             for path in plugin.glob("skills/*/steps.json")
             for step in json.loads(path.read_text(encoding="utf-8"))["steps"]
             if step.get("kind") == "worker"
+            for branch in (step["branches"] if "branches" in step else [step])
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None

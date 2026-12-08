@@ -43,7 +43,7 @@ def council_text() -> str:
 
 
 def discover_council_dispatchers() -> list[Path]:
-    """Every `SKILL.md` under `skills/` that fills the council's
+    """Every `SKILL.md` and run step procedure (`skills/*/steps/*.md`) that fills the council's
     `<lens-critical-bars>` prompt-template token — i.e. every dispatcher of
     the council panel `_shared/council.md` governs. `_shared/council.md`
     itself defines the token rather than filling it, so it is excluded by
@@ -54,9 +54,9 @@ def discover_council_dispatchers() -> list[Path]:
     the two cannot disagree.
     """
     return sorted(
-        skill_md
-        for skill_md in SKILLS_DIR.glob("*/SKILL.md")
-        if "<lens-critical-bars>" in skill_md.read_text(encoding="utf-8")
+        doc
+        for doc in (*SKILLS_DIR.glob("*/SKILL.md"), *SKILLS_DIR.glob("*/steps/*.md"))
+        if "<lens-critical-bars>" in doc.read_text(encoding="utf-8")
     )
 
 

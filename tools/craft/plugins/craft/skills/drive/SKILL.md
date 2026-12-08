@@ -1,8 +1,8 @@
 ---
 name: drive
 description: >
-  Drive a `ready` spec's slice loop end to end — choose, plan, build, hand to portage — then
-  stop at the slice boundary and report. Runs `/craft:slice` inline rather than invoking it,
+  Drive a `ready` spec's slice loop — choose, then (planning being the operator's attended
+  `/craft:plan`) build, hand to portage — then stop at the slice boundary and report. Runs `/craft:slice` inline rather than invoking it,
   reports its three outcomes, and escalates a slice that spans more than one repo rather than
   guessing which one it belongs to.
   TRIGGER when: user says "drive this spec", "run the driver", "drive the slice loop", or
@@ -122,23 +122,23 @@ closed rather than resuming anything.
 build is next, or the recorded phase is already `build` and the run died mid-dispatch — first check
 for an unresolved escalation before touching the branch at all:
 `lore search "kind:task parent:<slice-parent-task-id> status:blocked" --vault <elected-vault>`. Any
-hit — most commonly the `plan-critical` escalation's own record, since that escalation now
-checkpoints the plan phase (step 8 below) before it writes its `blocked` child — means a prior run
-stopped on a Critical the operator has not dispositioned, and the driver does not silently proceed
-into the build phase against it: report the same `plan-critical` escalation again, pointing at the
-open child and the plan record's `## Council Review` section, and halt, rather than re-entering the
-build phase as though the question had been answered. This check is itself fail-closed, matching the
-slice run's open-slice check: if the `lore search` call errors, or its output cannot be parsed into
-a definite list, treat that exactly like finding an open escalation and stop. Only once this comes
-back empty does the driver resolve the branch's state before building anything. Check the parent's
-`craft/branch` label (`_shared/status-ownership.md`, Label conventions) and, if the named branch
-already carries commits, the driver never re-enters the build phase onto it on the assumption it is
-starting clean: a second build's commits stacked onto a partial one is exactly the corruption this
-check exists to prevent. Escalate instead, under the `build-resume-dirty-branch` trigger, following
-the escalation contract below — this step names the trigger and the condition; the escalation
-record's full mechanics are defined once in that contract, not restated here, matching the
-multi-repo escalation below. Only once the branch is confirmed clean — no `craft/branch` label yet,
-or the label names a branch carrying no commits — does the driver proceed into the build phase.
+hit — most commonly a `plan-critical` escalation's own record, written by an earlier release's
+council gate — means a prior run stopped on a Critical the operator has not dispositioned, and the
+driver does not silently proceed into the build phase against it: report the same `plan-critical`
+escalation again, pointing at the open child and the plan record's `## Council Review` section, and
+halt, rather than re-entering the build phase as though the question had been answered. This check
+is itself fail-closed, matching the slice run's open-slice check: if the `lore search` call errors,
+or its output cannot be parsed into a definite list, treat that exactly like finding an open
+escalation and stop. Only once this comes back empty does the driver resolve the branch's state
+before building anything. Check the parent's `craft/branch` label (`_shared/status-ownership.md`,
+Label conventions) and, if the named branch already carries commits, the driver never re-enters the
+build phase onto it on the assumption it is starting clean: a second build's commits stacked onto a
+partial one is exactly the corruption this check exists to prevent. Escalate instead, under the
+`build-resume-dirty-branch` trigger, following the escalation contract below — this step names the
+trigger and the condition; the escalation record's full mechanics are defined once in that contract,
+not restated here, matching the multi-repo escalation below. Only once the branch is confirmed clean
+— no `craft/branch` label yet, or the label names a branch carrying no commits — does the driver
+proceed into the build phase.
 
 #### The stuck check on an open parent
 
@@ -206,8 +206,8 @@ Each of the five boundaries below writes this block before the driver moves past
 
 - **select** — once the single-repo check at step 5 passes (or the multi-repo escalation fires),
   write the block recording `**Phase:** select` before reporting the outcome at step 6.
-- **plan** — once the plan phase (steps 7–8 below) completes with no council Critical surviving
-  synthesis, write the block recording `**Phase:** plan`.
+- **plan** — written by a run that already holds an approved plan (step 7 below stops the driver
+  before planning), recording `**Phase:** plan`.
 - **build** — once the build phase (step 9 below) completes, write the block recording
   `**Phase:** build`.
 - **pr-tail** — once the PR tail phase (step 10 below) maps portage's outcome, write the block
@@ -267,156 +267,42 @@ The driver owns no slice-selection logic: it reports what step 4 found.
   driver**. This halt writes nothing of its own. Re-entry is the operator's act:
   `/craft:slice spec/<spec-name>`, then `/craft:drive` again.
 
-### 7. Run the plan phase
+### 7. The plan phase is not run by the driver
 
-Once step 6 reports a chosen slice, plan that slice parent on its slice-rooted path —
-`../plan/SKILL.md`'s Entry Point section is what discriminates the two paths; the parent already
-exists, so planning updates it in place and creates no second parent.
+`/craft:plan` runs on the run engine and ends at a stop where the operator approves, answers,
+overrides or changes the plan in their own session, so the driver cannot run it inline and does not
+read its skill. Unattended planning is not supported in this release, and the driver has no attended
+stand-in for it. When step 6 reports a chosen slice, report in plain words that the slice parent is
+chosen and that planning is the operator's next command, run attended:
+`/craft:plan task/<slice-parent-name>`, which goes on into `/craft:execute` once the plan is
+approved. Write no checkpoint, create no escalation record and run nothing else; the run stops here,
+and the phases below are reached only by a resume into a block that already records
+`**Phase:** plan`.
 
-**Read it, don't invoke it.** A skill-to-skill chain is unreliable, by `/craft:plan`'s own
-council-dispatch rule (`../plan/SKILL.md`, step 8.5) — the rule that keeps this driver off the slice
-ritual too. Read `../plan/SKILL.md` now and follow it in full. Run it inline in this session,
-running its Process steps 1 through 8 against the slice parent — stopping before that skill's own
-Council Review step (`../plan/SKILL.md`, step 8.5), which step 8 below runs instead, because the
-driver hangs its own checkpoint and its `plan-critical` escalation off that gate. Planning's Present
-for Approval step (`../plan/SKILL.md`, step 9) follows that gate rather than this one, exactly where
-planning's own ordering puts it — step 8 below runs it. This skill never restates that procedure: a
-second copy here is exactly how the two would drift apart.
+### 8. The council review is part of the plan
 
-**Running it inline is what makes the plan phase attended, and that is the point.** A human is
-present in this session, so planning's own Clarify step asks the operator in this session rather
-than recording a question no one will read — and, once the council gate has run, planning's own
-Present for Approval step asks the operator in this session too rather than shipping a plan nobody
-approved into the build. Plan approval is an operator judgment, exactly like the council
-dispositions at step 8 below — the driver authors neither.
-
-The phase reads its context from the record, never from a restatement here. The parent record
-already carries the value claim and, where the slice enumerates states, the `## Enumerated states`
-section; a driver-supplied second copy of that context is exactly the kind of restated contract this
-ritual avoids everywhere else.
-
-If the plan phase cannot put a plan on the parent — planning's own procedure refuses, or the
-operator ends the run at its approval step — escalate under the `plan-failed` trigger, following the
-escalation contract below, with no retry. A plan written onto the parent advances into the council
-review below.
-
-### 8. Run the council review
-
-Step 7's inline pass over `../plan/SKILL.md` deliberately stopped before that skill's own Council
-Review step (`../plan/SKILL.md`, step 8.5), so the plan now on the slice parent has not passed the
-mandatory council gate. The driver runs that gate itself here, in this session, against the plan
-step 7 just wrote — this is where the checkpoint and the `plan-critical` escalation hang off it,
-which is why the gate lives at the driver's altitude rather than inside the read above.
-
-Dispatch the four council lenses — `builder`, `breaker`, `attacker`, `advocate` — as
-`_shared/council.md`'s dispatch contract sets out. Read `../_shared/council.md` now and follow it in
-full. Do not restate its roster, prompt template, or bars here — a second copy is exactly how the
-two documents would drift apart. Make all four `Agent` calls in a single message so they run
-concurrently. Fill the context-pointer line with `Plan: <slice-parent-task-id>` and
-`Spec: <spec-path>` — the slice parent's resolved path
-(`lore record show <slice-parent-task-id> --vault <elected-vault> --json` carries it) and the linked
-spec's resolved path (`lore record show spec/<spec-name> --vault <elected-vault> --json` carries
-it), matching the `Plan:`/`Spec:` pair `plan/SKILL.md`'s own step 8.5 passes each lens so it can
-read the spec it is told to review against. Fill `<lens-critical-bars>` with the plan-altitude block
-`_shared/council.md` defines under "Per-lens Critical bars", matching planning's own Council Review
-step, and `<cross-cutting>` with `plan/SKILL.md`'s own plan-altitude cross-cutting Critical block
-(`plan/SKILL.md`, step 8.5) — never the empty string, which is `consult`'s substitution, not
-planning's: the dropped "plan's tasks, summed, don't satisfy spec's acceptance criteria" Critical is
-the single check a driver-run council most needs.
-
-A lens finding that a record other than the plan or its spec is wrong with a known fix is listed as
-`_shared/council.md` defines under "Corrections to other records", not parked as a task.
-
-Fill `<maturity-calibration>` with the calibration block `scripts/maturity_bars.py` renders for the
-linked spec — pipe the spec body into the renderer, naming the current repository's
-agent-instruction file so the absent-stamp fallback is reachable:
-```sh
-lore record show spec/<spec-name> --vault <elected-vault> | \
-  ${CLAUDE_PLUGIN_ROOT}/scripts/maturity_bars.py --agent-instruction-file <repo-root>/CLAUDE.md
-```
-**A non-zero exit refuses the dispatch** — do not review at an uncalibrated severity. Take the
-`reason-code:` stderr line and refuse with the remedy the code names — mirror `plan/SKILL.md`'s step
-8.5 remedy table and worked refusal example rather than re-deriving a second one. A council refusal
-here is a `plan-failed`-shaped escalation: the driver has not produced a review at all, so it
-escalates under the same no-retry contract as an operator declining approval, rather than proceeding
-to synthesize findings at an uncalibrated severity.
-
-**Surface the resolved level and its basis** in the persisted findings below — restate the
-renderer's own `maturity: <level> (basis: <basis>)` line, so a resumed run or a later reader can
-tell a read stamp from a silent default without re-deriving it. Restate any `stand-down:` and
-`waiver-not-recognised:` lines the block carries beside it too, so a resumed run or a later reader
-sees a waiver was exercised without opening the block itself.
-
-```text
-
-Cross-cutting Critical you may also raise (any lens):
-- Spec drift: plan's tasks, summed, don't satisfy spec's acceptance criteria
-- Hidden scope expansion: plan touches a subsystem the spec didn't claim
-- Reversibility unnamed: plan deploys something hard to roll back without naming rollback path
-```
-
-The driver is the synthesizer, in session, never a subagent — de-duplicating by issue, weighting
-cross-pass convergence, and auto-downgrading speculative Criticals, as `_shared/council.md`'s
-synthesis rules set out.
-
-**Persist the findings before escalating.** Append a `## Council Review` section to the slice parent
-— the plan record chosen or resumed at step 4 above — mirroring the schema `plan/SKILL.md` defines
-at its own step 8.5 (`plan/SKILL.md:455-476`): a `*Reviewed at:*` timestamp, a
-`*Members dispatched:*` line, a `*Maturity:*` line (the renderer's own `<level> (basis: <basis>)`),
-then `*Critical:*`, `*Important:*`, and `*Minor:*` lists, one line per finding, grouped by severity.
-When no Critical finding survives synthesis, record an empty Critical list explicitly
-(`*Critical:* none`), matching `plan/SKILL.md`'s own convention (`plan/SKILL.md:473-475`) — so a
-clean council is distinguishable from a section a skipped review would leave behind. Write it
-whether or not a Critical survives synthesis, exactly as `plan/SKILL.md` requires of its own
-persistence — a run with nothing to escalate leaves this section behind too. The driver writes the
-findings only: no disposition text for any Critical, since disposition is an operator judgment it
-does not make. Append via
-`lore record update task/<slice-parent-name> --vault <elected-vault> --diff`, piping a unified diff
-the same way the `## Driver run` checkpoint does — bare stdin would replace the whole record body.
-**Read `../_shared/security.md` now and follow it in full.** It defines the credential-pattern scrub
-regex list and the untrusted-value rule. Run the section's text through the scrub before it is
-written, exactly like every other write to a record body in this ritual.
-
-**A council Critical escalates.** Any Critical surviving synthesis is an escalation under the
-`plan-critical` trigger, following the escalation contract below. Before writing the escalation
-record, write the `## Driver run` checkpoint block recording `**Phase:** plan` — the plan and its
-council review are both genuinely complete; only the Critical's disposition is outstanding. Writing
-this checkpoint here, not only on a clean council, is what lets a later resume find a phase to walk
-from — the same block resume already reads at step 4 — instead of finding no checkpoint at all and
-reconstructing the run as though nothing had ever been driven; step 4's own resume-into-build check
-is what then stops that resume from silently re-entering the build phase against an unresolved
-Critical. Disposition is an operator judgment, the same as the gauntlet's operator-only
-dispositions, so the driver authors none of its own. The escalation names a pointer to where the
-Critical's own text lives — the plan record and its `## Council Review` section — never a drafted
-verdict or a recommended resolution.
-
-**A clean council advances into approval.** No Critical survives synthesis: now run planning's own
-Present for Approval step (`../plan/SKILL.md`, step 9) inline, in this session — the plan reaching
-the operator has passed the council gate, which is what planning's own ordering intends. The
-operator approving it is what advances the run. Write the `## Driver run` checkpoint block recording
-`**Phase:** plan` (per step 4 above) once approval lands, before entering the build phase — step 9
-below. An operator who declines to approve ends the run: escalate under the `plan-failed` trigger,
-following the escalation contract below, with no retry.
+The council reviews the plan inside `/craft:plan`'s own run, so the driver dispatches no council and
+writes no `## Council Review` section. A parked question or an unresolved Critical is shown at the
+plan stop, where the operator decides it. The driver authors no disposition.
 
 ### 9. Run the build phase
 
-Once step 8 advances with no council Critical surviving, build the chosen slice parent's child task
-graph by running craft's shared execute procedure against it.
+Reached only by a resume into a recorded `**Phase:** plan` block (step 7 above): build the chosen
+slice parent's child task graph by running craft's shared execute procedure against it.
 
-The same deferral step 7 above applies to `../plan/SKILL.md`: **read it, don't invoke it.** Read
-`../_shared/execute.md` now and follow it in full. Read `../_shared/refine.md` now and follow it in
-full. Read `../receiving-code-review/SKILL.md` now and follow it in full. Read `../_shared/slice.md`
-now and follow it in full. Read `../_shared/status-ownership.md` now and follow it in full. Read
-`../_shared/security.md` now and follow it in full. Read `../_shared/escalation.md` now and follow
-it in full. Read `../_shared/council.md` now and follow it in full. Several of these are the
-documents its rules draw on without naming, and the escalation rule is the one execute.md applies to
-every found-work call. The "How a finding reads" section of the council file governs how a code
-review finding is shown to the user at the end of the build (this does not ask the build to convene
-a council). Follow `execute.md` inline in this session, running its controller loop against the
-slice parent's children. This skill never restates that procedure: a second copy here is exactly how
-the two would drift apart. The driver never invokes `/craft:execute` either — a skill-to-skill chain
-is unreliable by the same rule, so the shared procedure is read directly rather than reached through
-the skill that wraps it.
+Read `../_shared/execute.md` now and follow it in full. Read `../_shared/refine.md` now and follow
+it in full. Read `../receiving-code-review/SKILL.md` now and follow it in full. Read
+`../_shared/slice.md` now and follow it in full. Read `../_shared/status-ownership.md` now and
+follow it in full. Read `../_shared/security.md` now and follow it in full. Read
+`../_shared/escalation.md` now and follow it in full. Read `../_shared/council.md` now and follow it
+in full. Several of these are the documents its rules draw on without naming, and the escalation
+rule is the one execute.md applies to every found-work call. The "How a finding reads" section of
+the council file governs how a code review finding is shown to the user at the end of the build
+(this does not ask the build to convene a council). Follow `execute.md` inline in this session,
+running its controller loop against the slice parent's children. This skill never restates that
+procedure: a second copy here is exactly how the two would drift apart. The driver never invokes
+`/craft:execute` either — a skill-to-skill chain is unreliable by the same rule, so the shared
+procedure is read directly rather than reached through the skill that wraps it.
 
 The build phase has no one to answer a found-work question, and the driver never shows one. A
 found-work call that the escalation rule would put to the operator (a finding whose fix would change
@@ -440,9 +326,10 @@ step-4 stuck close's rule alone. Its completion report carries the wording for a
 this skill never restates it.
 
 **The checkpoint at this boundary is written before and after the build phase**: the `## Driver run`
-block recording `**Phase:** plan` already written at step 8 is the before-checkpoint, and writing
-the block recording `**Phase:** build` here is the after-checkpoint — so a crash inside the build
-phase is distinguishable from a crash before it. Then continue into the PR tail — step 10 below.
+block recording `**Phase:** plan`, already on the parent when this phase is entered, is the
+before-checkpoint, and writing the block recording `**Phase:** build` here is the after-checkpoint —
+so a crash inside the build phase is distinguishable from a crash before it. Then continue into the
+PR tail — step 10 below.
 
 If the shared procedure cannot complete the slice — its own escalation contract resolves to a stop,
 the operator ends the run, or the no-ask close refuses or fails, including a refused or failed write
@@ -594,10 +481,11 @@ these, never free text:
 - **`multi-repo-slice`** — the chosen slice spans more than one camp-group member (step 5 above).
 - **`build-resume-dirty-branch`** — a resume finds commits already on the branch it was about to
   dispatch the build phase onto (step 4 above).
-- **`plan-critical`** — the plan phase's council review (step 8 above) surfaces a Critical the
-  operator has not dispositioned.
-- **`plan-failed`** — the plan phase (step 7 above) cannot produce a plan on the slice parent:
-  planning's own procedure refuses, or the operator ends the run at its approval step.
+- **`plan-critical`** — raised by an earlier release's council gate; this release raises none,
+  because the council runs inside `/craft:plan` (step 8 above). A record written earlier still reads
+  as it did.
+- **`plan-failed`** — raised by an earlier release's plan phase; this release raises none, because
+  the driver stops at step 7 and hands planning to the operator.
 - **`build-failed`** — the build phase (step 9 above) cannot complete the slice: the shared execute
   procedure's own escalation contract resolves to a stop, or the operator ends the run.
 - **`found-work-question`** — the build phase (step 9 above) makes a found-work call that the
