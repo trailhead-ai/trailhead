@@ -57,7 +57,8 @@ import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -448,7 +449,13 @@ class Gathered:
     basis: str
     tokens: dict | None
     open_parents: dict
-    check_parent: str | None = None
+    runner: object = field(compare=False, repr=False)
+
+    @cached_property
+    def check_parent(self) -> str | None:
+        """Read only by the paths that hand it on (`build_inputs`, the prepare step's check gate), so a caller that
+        never reads it never runs its dropped-slice-parent search."""
+        return latest_ended_parent(self.runner, self.read, self.parents)
 
 
 def latest_ended_parent(runner, read: SpecRead, done: list[Parent]) -> str | None:
@@ -466,7 +473,7 @@ def gather_state(runner, read: SpecRead, open_parents: dict | None = None, run_i
     done = [done_parent(*p) for p in slice_parents(runner, read.vault, read.name, "status:done", ("done",))]
     reconciled = reconcile(read.body, done)
     basis, tokens = certify(runner, read, done, reconciled)
-    return Gathered(read, done, reconciled, basis, tokens, open_parents, latest_ended_parent(runner, read, done))
+    return Gathered(read, done, reconciled, basis, tokens, open_parents, runner)
 
 
 def build_inputs(state: Gathered) -> dict:

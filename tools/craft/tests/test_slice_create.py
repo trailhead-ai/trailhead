@@ -939,6 +939,32 @@ def test_one_answered_move_naming_two_entries_is_refused_and_writes_nothing(lore
     assert revisions(lore, [SPEC]) == before
 
 
+def fail_the_dropped_slice_parent_search(lore):
+    lore.inject(lambda argv, stdin: argv[:1] == ["search"] and any(a.endswith(" status:dropped") for a in argv),
+                returncode=1, stderr="boom")
+
+
+def test_plan_and_create_do_not_depend_on_the_search_for_a_dropped_slice_parent(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    proposal = proposal_for(lore, tmp_path)
+    fail_the_dropped_slice_parent_search(lore)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), (fields, err)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal)
+    assert (rc, fields["outcome"]) == (0, ["created"]), (fields, err)
+
+
+def test_the_slice_inputs_refuse_when_the_search_for_a_dropped_slice_parent_fails(lore):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    state = sp.gather_state(lore, sp.read_spec(lore, "the-spec", None))
+    fail_the_dropped_slice_parent_search(lore)
+
+    with pytest.raises(sp.Refusal):
+        sp.build_inputs(state)
+
+
 @pytest.mark.parametrize(
     "length,outcome",
     [(372, "plan"), (followups.REASON_MAX, "plan"), (followups.REASON_MAX + 1, "refused")],
