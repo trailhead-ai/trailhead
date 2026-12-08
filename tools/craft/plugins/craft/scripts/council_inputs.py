@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Council inputs: the plan step file's `council` script step. It gathers what the four reviewers read into one
+file, so a reviewer is handed that file's path and nothing else.
+
+    council_inputs.py --parent P --dir DIR [--repo R]
+
+`P` is the slice parent's task name, bare or `task/<name>`. `DIR` is the run directory the file lands in. `R` is the
+repository the plan builds in: its `CLAUDE.md`, when it has one, is the agent-instruction file the maturity
+resolution falls back on. The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every
+outcome. Exit 2 (stderr `council_inputs.py: reason-code: ...`) is a script that could not run.
+
+    inputs    `inputs: <path>`: `council-inputs.json` was written.
+    refused   `reason-code: <code>` and `remedy: <words>`, nothing written. Codes: no-plan (the parent holds no
+              `## Plan` section), not-a-slice-parent, parent-not-found, parent-ambiguous, invalid-name,
+              spec-link-missing, spec-link-ambiguous, spec-not-found, covers-malformed, criterion-not-found, and the
+              maturity renderer's own reason-code when it refuses the spec's stamp or the agent-instruction file
+              (a council is never run at an uncalibrated severity).
+
+`council-inputs.json` is written atomically with mode 0600 and holds exactly these keys (INPUT_KEYS), each text
+neutralized and credential-scrubbed:
+
+    parent          the bare parent task name
+    title           the parent's title
+    spec            the bare name of the linked spec
+    value_claim     the parent's `**Value claim:**` text ("" when it has none)
+    narrowed        the parent's `**Narrowed:**` line ("" when the slice was not narrowed)
+    plan            the parent's `## Plan` section text; never an earlier council pass
+    children        [{name, title, body}] one per child task of the parent, in name order
+    criteria        {ACn: the criterion's own words} for the ids on the parent's `**Covers:**` line
+    maturity        {level, basis, block}: maturity_bars.py's calibration block for the spec
+    cross_cutting   CROSS_CUTTING: the extra Critical bars a reviewer of any lens may raise
+
+Nothing is written to a record.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import followup_gather as gather  # noqa: E402
+import found_work  # noqa: E402
+import plan_prepare  # noqa: E402
+import plan_write  # noqa: E402
+import spec_parts as sp  # noqa: E402
+from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
+
+PROG = "council_inputs.py"
+INPUTS_FILE = "council-inputs.json"
+INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "children", "criteria", "maturity",
+              "cross_cutting")
+PLAN_HEADING = "## Plan"
+CROSS_CUTTING = (
+    "Cross-cutting Critical you may also raise (any lens):\n"
+    "- Spec drift: the plan's tasks, summed, do not satisfy the spec's acceptance criteria\n"
+    "- Hidden scope expansion: the plan touches a subsystem the spec did not claim\n"
+    "- Reversibility unnamed: the plan deploys something hard to roll back without naming a rollback path"
+)
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refusal(message, "invalid-arguments", 2)
+
+
+def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
+    name = args.parent.removeprefix("task/")
+    if not gather._shape_ok(name):
+        raise plan_prepare._refused("invalid-name", "pass a parent name made of letters, digits, '.', '_', '-' and '/'")
+    vault, sidecar, body = plan_prepare._find_parent(runner, name)
+    if plan_prepare.PARENT_LABEL not in gather._labels(sidecar):
+        raise plan_prepare._refused("not-a-slice-parent", "review a task that carries the craft/slice-parent label")
+    plan = sp._section_text(body, PLAN_HEADING)
+    if not plan.strip():
+        raise plan_prepare._refused("no-plan", "the parent holds no plan section to review")
+    spec = plan_prepare._spec_name(sidecar)
+    try:
+        read = sp.read_spec(runner, spec, vault)
+    except Refusal as r:
+        raise plan_prepare._refused(r.reason_code, "name a spec record that exists in exactly one vault")
+    criteria = plan_prepare._criteria(read.body, plan_prepare._ids(body, "Covers"))
+    agent_file, _ = plan_prepare._repo_files(args.repo)
+    maturity = plan_prepare._maturity(read.body, agent_file)
+    children = []
+    for child, _status in sorted(found_work._children_of(runner, vault, name)):
+        record = plan_write._read_in(runner, vault, child)
+        children.append({"name": child, "title": gather.sanitize_title(str(record.sidecar.get("title", child))),
+                         "body": plan_prepare._lines(record.body)})
+    doc = {
+        "parent": name, "title": gather.sanitize_title(str(sidecar.get("title", name))), "spec": spec,
+        "value_claim": safe(sp._field(body, "Value claim") or ""), "narrowed": safe(sp._field(body, "Narrowed") or ""),
+        "plan": plan_prepare._lines(plan), "children": children, "criteria": criteria, "maturity": maturity,
+        "cross_cutting": CROSS_CUTTING,
+    }
+    path = out_dir / INPUTS_FILE
+    sp.write_json_atomically(str(path), doc)
+    return plan_prepare._Outcome("inputs", f"inputs: {path}")
+
+
+def main(argv: list[str], runner=None, env=None) -> int:
+    runner = runner or gather.lore_runner
+    try:
+        ap = _Parser(prog=PROG, description=__doc__.splitlines()[0])
+        ap.add_argument("--parent", required=True)
+        ap.add_argument("--dir", required=True)
+        ap.add_argument("--repo")
+        args = ap.parse_args(argv)
+        out_dir = Path(args.dir)
+        if not out_dir.is_dir():
+            raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
+        try:
+            outcome = _decide(runner, args, out_dir)
+        except Refusal as r:
+            if r.exit_code == 2:
+                raise
+            outcome = plan_prepare._refused(r.reason_code, "correct the record the code names and run this step again")
+        except plan_prepare._Outcome as done:
+            outcome = done
+    except Refusal as r:
+        return emit_refusal(PROG, r)
+    except Exception:
+        print(f"{PROG}: reason-code: internal-error", file=sys.stderr)
+        return 2
+    print(f"outcome: {outcome.name}")
+    for line in outcome.lines:
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

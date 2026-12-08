@@ -18,6 +18,15 @@ find the run and is never passed on.
     write     runs plan_write.py over the plan the latest accepted design attempt wrote (found through the run's log,
               never a path a worker names). Outcomes: written, stale, refused. Writes `write-result.json`.
 
+    council   runs council_inputs.py: writes the reviewers' inputs file (`council-inputs.json`). Outcomes: inputs,
+              refused (a stamp the maturity renderer refuses is one of them).
+    collect   runs plan_council.py `collect` over the `findings.json` each reviewer branch's latest accepted attempt
+              of the review step left (found through the run's log): writes the synthesizer's inputs. Outcomes:
+              collected, refused.
+    record    runs plan_council.py `record` over the latest accepted synthesize attempt's `council.json` and the same
+              four findings files: appends the pass to the parent and clears its council-pending mark. Outcomes:
+              recorded, stale, refused.
+
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them. A step
 that gains an outcome or a script is added to OUTCOMES, and the shipped step file's routing test reads it.
 
@@ -39,7 +48,9 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import council_inputs  # noqa: E402
 import found_work  # noqa: E402
+import plan_council  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
@@ -53,10 +64,18 @@ OUTCOMES = {
     "prepare": ("design", "stop", "pending", "refused"),
     "gather": ("gathered", "refused"),
     "write": ("written", "stale", "refused"),
+    "council": ("inputs", "refused"),
+    "collect": ("collected", "refused"),
+    "record": ("recorded", "stale", "refused"),
 }
-RESULT_FILES = {"prepare": "prepare-result.json", "gather": "gather-result.json", "write": "write-result.json"}
+RESULT_FILES = {"prepare": "prepare-result.json", "gather": "gather-result.json", "write": "write-result.json",
+                "council": "council-result.json", "collect": "collect-result.json", "record": "record-result.json"}
 DESIGN_STEP = "design"
 PLAN_FILE = "plan.json"
+REVIEW_STEP = "review"
+SYNTHESIZE_STEP = "synthesize"
+FINDINGS_FILE = "findings.json"
+COUNCIL_FILE = "council.json"
 
 
 def _prepare(run: slice_steps.Run, repo: str, runner, env, step: str) -> str:
@@ -91,6 +110,47 @@ def _write(run: slice_steps.Run, repo: str, runner, step: str) -> str:
     return outcome
 
 
+def _branch_attempt(run: slice_steps.Run, step: str, branch: str) -> Path | None:
+    """The folder of the latest accepted attempt of `branch` at the latest entry of `step` that holds one."""
+    entered = [e["seq"] for e in run.state.events if slice_steps._kind(e) == "step-entered" and e["step"] == step]
+    for seq in sorted(entered, reverse=True):
+        reports = [e for e in run.state.events if slice_steps._kind(e) == "report-outcome" and e["seq"] == seq
+                   and e["branch"] == branch]
+        if reports:
+            last = max(reports, key=lambda e: e["attempt"])
+            return run.root / run_dir.STEPS_DIR / f"{seq:04d}-{step}" / branch / f"attempt-{last['attempt']}"
+    return None
+
+
+def _review_argv(run: slice_steps.Run) -> list[str]:
+    argv: list[str] = []
+    for branch in plan_council.MEMBERS:
+        folder = _branch_attempt(run, REVIEW_STEP, branch)
+        if folder is None:
+            raise StepFailed("no-review-attempt", f"the run holds no accepted review attempt for {branch}")
+        argv += ["--findings", f"{branch}={folder / FINDINGS_FILE}"]
+    return argv
+
+
+def _council(run: slice_steps.Run, repo: str, runner, step: str) -> str:
+    if step == "council":
+        argv, main, what = ["--parent", run.spec, "--dir", str(run.root), "--repo", repo], council_inputs.main, \
+            "council_inputs.py"
+    elif step == "collect":
+        argv, main, what = ["collect", "--dir", str(run.root), *_review_argv(run)], plan_council.main, "plan_council.py"
+    else:
+        attempt = slice_steps.latest_attempt(run, SYNTHESIZE_STEP)
+        if attempt is None:
+            raise StepFailed("no-synthesis-attempt", "the run holds no accepted synthesize attempt")
+        seq = attempt[0].parent.parent.name.split("-")[0].lstrip("0") or "0"
+        argv, main, what = ["record", "--parent", run.spec, "--dir", str(run.root), "--council",
+                            str(attempt[0] / COUNCIL_FILE), "--run", run.runid, "--seq", seq,
+                            *_review_argv(run)], plan_council.main, "plan_council.py"
+    outcome, fields = slice_steps._run_script(main, argv, OUTCOMES[step], runner, what)
+    _store(run, step, outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -115,8 +175,12 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         if run.spec != a.spec.removeprefix("task/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different parent")
         try:
-            outcome = (_write(run, a.repo, runner, a.step) if a.step == "write"
-                       else _prepare(run, a.repo, runner, env, a.step))
+            if a.step == "write":
+                outcome = _write(run, a.repo, runner, a.step)
+            elif a.step in ("council", "collect", "record"):
+                outcome = _council(run, a.repo, runner, a.step)
+            else:
+                outcome = _prepare(run, a.repo, runner, env, a.step)
         except Refusal as r:
             raise StepFailed(r.reason_code, "a plan script refused") from None
     except StepFailed as failed:

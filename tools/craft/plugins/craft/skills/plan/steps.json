@@ -5,41 +5,231 @@
       "name": "prepare",
       "kind": "script",
       "script": "plan_steps.py",
-      "outcomes": {"design": "prior-art", "stop": "end", "pending": "end", "refused": "end"}
+      "outcomes": {
+        "design": "prior-art",
+        "stop": "end",
+        "pending": "end",
+        "refused": "end"
+      }
     },
     {
       "name": "prior-art",
       "kind": "worker",
       "agent": "prior-art-scout",
-      "procedure": ["skills/plan/steps/prior-art.md"],
-      "tools": ["Read", "WebSearch", "Write"],
-      "outcomes": {"surveyed": "gather"},
-      "success": ["surveyed"],
-      "files": {"surveyed": ["prior-art.json"]}
+      "procedure": [
+        "skills/plan/steps/prior-art.md"
+      ],
+      "tools": [
+        "Read",
+        "WebSearch",
+        "Write"
+      ],
+      "outcomes": {
+        "surveyed": "gather"
+      },
+      "success": [
+        "surveyed"
+      ],
+      "files": {
+        "surveyed": [
+          "prior-art.json"
+        ]
+      }
     },
     {
       "name": "gather",
       "kind": "script",
       "script": "plan_steps.py",
-      "outcomes": {"gathered": "design", "refused": "end"}
+      "outcomes": {
+        "gathered": "design",
+        "refused": "end"
+      }
     },
     {
       "name": "design",
       "kind": "worker",
       "agent": "plan-designer",
-      "procedure": ["skills/plan/steps/design.md", "skills/_shared/slice.md"],
-      "tools": ["Read", "Grep", "Glob", "Write"],
-      "outcomes": {"designed": "write"},
-      "success": ["designed"],
-      "files": {"designed": ["plan.json"]},
-      "file_checks": {"plan.json": "plan_shape"}
+      "procedure": [
+        "skills/plan/steps/design.md",
+        "skills/_shared/slice.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "designed": "write"
+      },
+      "success": [
+        "designed"
+      ],
+      "files": {
+        "designed": [
+          "plan.json"
+        ]
+      },
+      "file_checks": {
+        "plan.json": "plan_shape"
+      }
     },
     {
       "name": "write",
       "kind": "script",
       "script": "plan_steps.py",
-      "outcomes": {"written": "end", "stale": "end", "refused": "end"}
+      "outcomes": {
+        "written": "council",
+        "stale": "end",
+        "refused": "end"
+      }
     },
-    {"name": "end", "kind": "end"}
+    {
+      "name": "council",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "inputs": "review",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "review",
+      "kind": "worker",
+      "branches": [
+        {
+          "name": "builder",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/builder.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "WebFetch",
+            "WebSearch",
+            "Write"
+          ]
+        },
+        {
+          "name": "breaker",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/breaker.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "WebFetch",
+            "WebSearch",
+            "Write"
+          ]
+        },
+        {
+          "name": "attacker",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/attacker.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "WebFetch",
+            "WebSearch",
+            "Write"
+          ]
+        },
+        {
+          "name": "advocate",
+          "agent": "council-reviewer",
+          "procedure": [
+            "agents/advocate.md",
+            "skills/_shared/council.md",
+            "skills/plan/steps/council.md"
+          ],
+          "tools": [
+            "Read",
+            "Grep",
+            "Glob",
+            "WebFetch",
+            "WebSearch",
+            "Write"
+          ]
+        }
+      ],
+      "outcomes": {
+        "reviewed": "collect"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "plan_council"
+      }
+    },
+    {
+      "name": "collect",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "collected": "synthesize",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "synthesize",
+      "kind": "worker",
+      "agent": "council-synthesizer",
+      "procedure": [
+        "skills/plan/steps/synthesize.md",
+        "skills/_shared/council.md"
+      ],
+      "tools": [
+        "Read",
+        "Write"
+      ],
+      "outcomes": {
+        "synthesized": "record"
+      },
+      "success": [
+        "synthesized"
+      ],
+      "files": {
+        "synthesized": [
+          "council.json"
+        ]
+      },
+      "file_checks": {
+        "council.json": "plan_council"
+      }
+    },
+    {
+      "name": "record",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "recorded": "end",
+        "stale": "end",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "end",
+      "kind": "end"
+    }
   ]
 }

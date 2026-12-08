@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -30,8 +31,11 @@ from test_spec_parts import ENTRY, revisions, seed_spec, seed_task, spec_body
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+import council_inputs  # noqa: E402
 import followups  # noqa: E402
 import found_work  # noqa: E402
+import maturity_bars  # noqa: E402
+import plan_council  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
@@ -481,6 +485,7 @@ class RealScripts(Stub):
         self.argvs: list[tuple[str, list[str]]] = []
         self.results: list[dict] = []
         self.written: list[dict] = []
+        self.recorded: list[dict] = []
 
     def script(self, path, args):
         name = Path(path).name
@@ -490,6 +495,7 @@ class RealScripts(Stub):
             code = {"plan_steps.py": plan_steps.main}[name](list(args), runner=self.lore, env=self.env)
         self.results += [json.loads(p.read_text()) for p in self.root.rglob("prepare-result.json")]
         self.written = [json.loads(p.read_text()) for p in self.root.rglob("write-result.json")] or self.written
+        self.recorded = [json.loads(p.read_text()) for p in self.root.rglob("record-result.json")] or self.recorded
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
 
@@ -602,7 +608,8 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
     assert set(adapter_steps) <= set(plan_steps.OUTCOMES), "a step the adapter does not know"
     for name, step in adapter_steps.items():
         assert set(plan_steps.OUTCOMES[name]) <= set(step["outcomes"]), f"{name} prints an outcome it does not route"
-    assert {"prepare", "gather", "write"} <= set(adapter_steps)
+    assert {"prepare", "gather", "write", "council", "collect", "record"} <= set(adapter_steps)
+    assert loaded["write"]["outcomes"]["written"] == "council"
     for step in loaded.values():
         assert set(step["outcomes"].values()) <= set(loaded), f"{step['name']} routes to a step the file lacks"
 
@@ -646,7 +653,7 @@ def test_the_scout_runs_before_the_inputs_file_exists_and_the_designer_runs_afte
     assert [Path(p).name for p in designer["procedure"]] == ["design.md", "slice.md"]
 
 
-def test_a_designer_that_writes_a_valid_plan_ends_the_design_step(plan_world, lore):
+def test_a_designer_that_writes_a_valid_plan_ends_the_design_step_and_starts_the_council(plan_world, lore):
     seed_design(lore)
     open_plan_run(plan_world)
     worker_returns(plan_world, plan_world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
@@ -655,7 +662,8 @@ def test_a_designer_that_writes_a_valid_plan_ends_the_design_step(plan_world, lo
 
     worker_returns(plan_world, designer, "designed", {"plan.json": plan})
 
-    assert plan_world.next().json["action"] == "end"
+    started = plan_world.next().json
+    assert (started["action"], started["step"]) == ("workers", "review")
 
 
 def test_a_plan_with_a_task_lacking_an_extends_line_is_refused_at_the_report_with_the_shape_checks_code(
@@ -691,7 +699,8 @@ def shipped_plugin_with(tmp_path, agent, tools):
     shutil.copytree(PLUGIN / "agents", root / "agents")
     shutil.copytree(PLUGIN / "skills" / "plan" / "steps", root / "skills" / "plan" / "steps")
     (root / "skills" / "_shared").mkdir()
-    shutil.copy(PLUGIN / "skills" / "_shared" / "slice.md", root / "skills" / "_shared" / "slice.md")
+    for shared in ("slice.md", "council.md"):
+        shutil.copy(PLUGIN / "skills" / "_shared" / shared, root / "skills" / "_shared" / shared)
     path = root / "agents" / f"{agent}.md"
     text = path.read_text()
     path.write_text(text.replace(f"tools: {steps.agent_tools(path) and ', '.join(steps.agent_tools(path))}",
@@ -720,8 +729,12 @@ def test_the_design_and_prior_art_steps_load_with_their_agents_and_declared_tool
     "agent, added, code",
     [("plan-designer", "Agent", "agent-can-start-agent"), ("plan-designer", "WebSearch", "agent-tool-not-declared"),
      ("plan-designer", "WebFetch", "agent-tool-not-declared"), ("plan-designer", "Bash", "agent-tool-not-declared"),
-     ("prior-art-scout", "WebFetch", "agent-tool-not-declared"), ("prior-art-scout", "Grep", "agent-tool-not-declared")],
-    ids=["designer-agent", "designer-websearch", "designer-webfetch", "designer-bash", "scout-webfetch", "scout-grep"],
+     ("prior-art-scout", "WebFetch", "agent-tool-not-declared"), ("prior-art-scout", "Grep", "agent-tool-not-declared"),
+     ("council-reviewer", "Agent", "agent-can-start-agent"), ("council-reviewer", "Bash", "agent-tool-not-declared"),
+     ("council-synthesizer", "WebSearch", "agent-tool-not-declared"),
+     ("council-synthesizer", "Agent", "agent-can-start-agent")],
+    ids=["designer-agent", "designer-websearch", "designer-webfetch", "designer-bash", "scout-webfetch", "scout-grep",
+         "reviewer-agent", "reviewer-bash", "synthesizer-websearch", "synthesizer-agent"],
 )
 def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_refused(agent, added, code, tmp_path):
     current = ", ".join(steps.agent_tools(AGENTS / f"{agent}.md"))
@@ -730,7 +743,7 @@ def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_r
     with pytest.raises(steps.StepFileError) as refused:
         load_shipped(root)
 
-    assert refused.value.code == code and refused.value.field == "agent"
+    assert refused.value.code == code and refused.value.field.split(".")[-1] == "agent"
 
 
 # -- the write step: a designer's plan applied to the records ---------------------------------------------------
@@ -1315,7 +1328,7 @@ def test_the_write_step_applies_the_latest_design_attempts_plan_and_never_a_file
     plan = {**GOOD, "give_backs": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
     designed_run(plan_world, lore, plan)
 
-    assert plan_world.next().json["action"] == "end"
+    assert plan_world.next().json["action"] == "workers"
 
     stored = plan_world.stub.written[0]
     assert (stored["step"], stored["outcome"]) == ("write", "written")
@@ -1333,3 +1346,570 @@ def test_the_write_step_ends_the_run_stale_when_the_parent_changed_after_the_gat
 
     assert plan_world.stub.written[0]["outcome"] == "stale"
     assert children_by_title(lore) == {}
+
+
+# -- the council: inputs, four reviewers, a synthesizer, and the pass appended to the parent ------------------------
+
+BRANCHES = ["builder", "breaker", "attacker", "advocate"]
+LABELS = {"builder": "Builder", "breaker": "Reliability", "attacker": "Security", "advocate": "Advocate"}
+STAMPED = spec_body() + "\n## Maturity\n\n- trailhead: production\n"
+COUNCIL_RUN = "20261207T130000Z-def456"
+CLOCK = lambda: datetime(2026, 12, 7, 20, 10, 29, tzinfo=timezone.utc)  # noqa: E731
+
+
+def seed_written_plan(lore, capsys, tmp_path, target, *, spec_text=STAMPED):
+    seed_spec(lore, SPEC, spec_text)
+    seed_parent(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    return out_dir
+
+
+def set_label(lore, key):
+    assert lore(["record", "update", f"task/{PARENT}", "--label", f"{key}="]).returncode == 0
+
+
+def labels_of(lore) -> dict:
+    return shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
+
+
+def make_inputs(lore, capsys, out_dir, target):
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target)], runner=lore)
+    out = capsys.readouterr()
+    return rc, fields_of(out.out), out.err
+
+
+def finding(ident, severity, issue, **over):
+    return {"id": ident, "severity": severity, "issue": issue, "what_fails": f"{issue} fails.", "suggested": "Fix it.",
+            **over}
+
+
+def findings_files(tmp_path, per_branch):
+    paths = {}
+    for branch in BRANCHES:
+        folder = tmp_path / "review" / branch
+        folder.mkdir(parents=True, exist_ok=True)
+        paths[branch] = folder / "findings.json"
+        paths[branch].write_text(json.dumps({"findings": per_branch.get(branch, []), "confidence": "medium: read it all"}))
+    return paths
+
+
+def item(title, *refs, reason=None):
+    return {"title": title, "from": list(refs), **({"downgraded_from_critical": reason} if reason else {})}
+
+
+def council_file(tmp_path, critical=(), important=(), minor=(), corrections=(), name="council.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"critical": list(critical), "important": list(important), "minor": list(minor),
+                                "corrections": list(corrections)}))
+    return path
+
+
+def record_pass(lore, capsys, out_dir, findings, council, *, seq=7, run=COUNCIL_RUN, runner=None):
+    if not (out_dir / "council-inputs.json").exists():
+        assert council_inputs.main(["--parent", PARENT, "--dir", str(out_dir)], runner=lore) == 0
+        capsys.readouterr()
+    argv = ["record", "--parent", PARENT, "--dir", str(out_dir), "--council", str(council), "--run", run,
+            "--seq", str(seq)]
+    for branch, path in findings.items():
+        argv += ["--findings", f"{branch}={path}"]
+    rc = plan_council.main(argv, runner=runner or lore, now=CLOCK)
+    out = capsys.readouterr()
+    return rc, fields_of(out.out), out.err
+
+
+def parent_body(lore) -> str:
+    return shown(lore, f"task/{PARENT}")["body"]
+
+
+FIRST = {
+    "builder": [finding("F1", "Critical", "Task order breaks"), finding("F2", "Important", "Names drift")],
+    "breaker": [finding("F1", "Critical", "No test contract")],
+    "attacker": [finding("F1", "Minor", "Log line names a user")],
+}
+FIRST_COUNCIL = dict(
+    critical=[item("Task order breaks and one task has no test contract", "builder/F1", "breaker/F1")],
+    important=[item("Names drift", "builder/F2")], minor=[item("Log line names a user", "attacker/F1")])
+
+
+def test_the_inputs_file_holds_the_plan_each_childs_body_and_the_criteria_the_parent_covers(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+
+    rc, fields, err = make_inputs(lore, capsys, out_dir, target)
+
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert (rc, fields["outcome"]) == (0, ["inputs"]), err
+    assert set(doc) == set(council_inputs.INPUT_KEYS)
+    assert (doc["parent"], doc["title"], doc["spec"], doc["value_claim"]) == (PARENT, TITLE, SPEC, CLAIM)
+    assert "**Goal:** Ship the thing." in doc["plan"] and "## Council Review" not in doc["plan"]
+    assert {c["title"] for c in doc["children"]} == {"First task", "Second task", "Third task"}
+    assert all("**Delivers:** " in c["body"] and c["name"] for c in doc["children"])
+    assert list(doc["criteria"]) == ["AC1"] and doc["criteria"]["AC1"]
+    assert stat.S_IMODE((out_dir / "council-inputs.json").stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("level", ["early", "production"])
+def test_the_inputs_file_carries_the_calibration_block_the_renderer_prints_for_the_specs_stamp(
+    level, lore, capsys, tmp_path, target
+):
+    text = spec_body() + f"\n## Maturity\n\n- trailhead: {level}\n"
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target, spec_text=text)
+
+    make_inputs(lore, capsys, out_dir, target)
+
+    maturity = json.loads((out_dir / "council-inputs.json").read_text())["maturity"]
+    printed = subprocess.run([sys.executable, str(SCRIPTS / "maturity_bars.py")], input=text, capture_output=True,
+                             text=True, check=True).stdout
+    assert (maturity["level"], maturity["basis"]) == (level, "stamp")
+    assert maturity["block"].strip() == printed.strip()
+
+
+def test_a_stamp_the_renderer_refuses_refuses_the_inputs_with_its_reason_code_and_writes_no_file(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    bad = spec_body() + "\n## Maturity\n\n- trailhead prototype\n"
+    refused = subprocess.run([sys.executable, str(SCRIPTS / "maturity_bars.py")], input=bad, capture_output=True,
+                             text=True)
+    assert refused.returncode == 2
+    seed_spec(lore, "bad-spec", bad)
+    assert lore(["record", "update", f"task/{PARENT}", "--related", "spec=bad-spec", "--unset-related",
+                 f"spec={SPEC}"]).returncode == 0
+
+    rc, fields, err = make_inputs(lore, capsys, out_dir, target)
+
+    expected = re.search(r"reason-code: (\S+)", refused.stderr).group(1)
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [expected]), err
+    assert not (out_dir / "council-inputs.json").exists()
+
+
+def test_a_parent_with_no_plan_section_is_refused_and_writes_no_inputs(lore, capsys, tmp_path, target):
+    seed_spec(lore, SPEC, STAMPED)
+    seed_parent(lore)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    rc, fields, _ = make_inputs(lore, capsys, out_dir, target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["no-plan"])
+    assert list(out_dir.iterdir()) == []
+
+
+def test_a_first_pass_appends_one_section_with_every_finding_in_the_line_forms_the_stop_reads(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    plan_before = sp_section(parent_body(lore), "## Plan")
+    make_inputs(lore, capsys, out_dir, target)
+
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path, FIRST),
+                                  council_file(tmp_path, **FIRST_COUNCIL))
+
+    body = parent_body(lore)
+    assert (rc, fields["outcome"], fields["critical"]) == (0, ["recorded"], ["C1"]), err
+    assert body.count("## Council Review") == 1
+    assert sp_section(body, "## Plan") == plan_before
+    assert [m for m in re.findall(r"^## .*$", body, re.M)][-3:] == ["## Plan", "## Council Review", "## Flow-out"]
+    assert sp_section(body, "## Council Review").splitlines() == [
+        "*Reviewed at:* 2026-12-07T20:10:29Z",
+        "*Members dispatched:* builder, breaker, attacker, advocate",
+        "*Maturity:* production (basis: stamp)",
+        f"*Run:* {COUNCIL_RUN} step 7",
+        "",
+        "*Critical:*",
+        "- C1. Task order breaks and one task has no test contract (raised by: Builder, Reliability)",
+        "",
+        "*Important:*",
+        "- Names drift (raised by: Builder)",
+        "",
+        "*Minor:*",
+        "- Log line names a user (raised by: Security)",
+    ]
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+
+
+def test_an_empty_severity_is_written_as_none_so_a_clean_review_differs_from_a_skipped_one(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, {}), council_file(tmp_path))
+
+    lines = sp_section(parent_body(lore), "## Council Review").splitlines()
+    assert [ln for ln in lines if ln.startswith("*") and ln.endswith("none")] == [
+        "*Critical:* none", "*Important:* none", "*Minor:* none"]
+
+
+def sp_section(body, heading):
+    lines, masked = plan_council.markdown_section.split_body(body)
+    start, end = plan_council.markdown_section.section_range(lines, masked, heading, "dup")
+    return "\n".join(lines[start + 1:end]).strip("\n")
+
+
+def two_criticals():
+    return (
+        {"builder": [finding("F1", "Critical", "Task order breaks")],
+         "breaker": [finding("F1", "Critical", "No test contract")]},
+        dict(critical=[item("Task order breaks", "builder/F1"), item("No test contract", "breaker/F1")]),
+    )
+
+
+def disposition_of(lore, ident, text):
+    body = parent_body(lore)
+    line = next(ln for ln in body.splitlines() if ln.startswith(f"- {ident}. "))
+    assert lore(["record", "update", f"task/{PARENT}"],
+                body.replace(line, f"{line} — *Disposition:* `{text}`")).returncode == 0
+
+
+@pytest.mark.parametrize("dispositioned, carried", [([], ["C1", "C2"]), (["C1"], ["C2"]), (["C1", "C2"], [])],
+                         ids=["none", "first", "both"])
+def test_a_second_pass_carries_only_the_criticals_still_without_a_disposition_and_numbers_a_new_one_after_them(
+    dispositioned, carried, lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    per_branch, doc = two_criticals()
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
+    for ident in dispositioned:
+        disposition_of(lore, ident, "resolved")
+    second = {"attacker": [finding("F1", "Critical", "Secret in a log")]}
+
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path / "two", second),
+                                  council_file(tmp_path, critical=[item("Secret in a log", "attacker/F1")],
+                                               name="second.json"), seq=11)
+
+    passes = plan_council.read_passes(parent_body(lore))
+    assert (rc, fields["outcome"], fields["critical"]) == (0, ["recorded"], ["C3"]), err
+    assert len(passes) == 2 and passes[1]["reviewed_at"] == "2026-12-07T20:10:29Z"
+    assert [c["id"] for c in passes[1]["critical"]] == [*carried, "C3"]
+    assert fields.get("carried", [""]) == ([", ".join(carried)] if carried else [""])
+    assert {c["id"]: c["title"] for c in passes[1]["critical"]}.get("C3") == "Secret in a log"
+    assert {c["id"]: c["disposition"] for c in plan_council.read_criticals(parent_body(lore))} == {
+        "C1": "resolved" if "C1" in dispositioned else None, "C2": "resolved" if "C2" in dispositioned else None,
+        "C3": None}
+
+
+def test_the_reader_gives_each_critical_its_latest_line_and_each_downgrade_with_its_reason(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    per_branch, doc = two_criticals()
+    per_branch["attacker"] = [finding("F1", "Critical", "Log names a user")]
+    doc["important"] = [item("Log names a user", "attacker/F1", reason="speculative, no concrete user named")]
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
+    disposition_of(lore, "C2", "accepted-as-risk: the operator's call")
+
+    passes = plan_council.read_passes(parent_body(lore))
+    criticals = plan_council.read_criticals(parent_body(lore))
+
+    assert [(c["id"], c["title"], c["raised_by"], c["disposition"]) for c in criticals] == [
+        ("C1", "Task order breaks", ["Builder"], None),
+        ("C2", "No test contract", ["Reliability"], "accepted-as-risk: the operator's call")]
+    assert passes[0]["important"] == [{"title": "Log names a user", "raised_by": ["Security"],
+                                       "downgrade_reason": "speculative, no concrete user named"}]
+
+
+DROPS = [
+    pytest.param({}, id="absent"),
+    pytest.param({"important": [item("Task order breaks", "builder/F1")]}, id="demoted-without-a-reason"),
+    pytest.param({"minor": [item("Task order breaks", "builder/F1")]}, id="minor-without-a-reason"),
+]
+
+
+@pytest.mark.parametrize("council", DROPS)
+def test_a_synthesis_that_drops_a_reviewer_critical_without_a_downgrade_reason_is_refused_and_nothing_is_written(
+    council, lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    set_label(lore, "craft/plan-council-pending")
+    before = vault_state(lore), labels_of(lore)
+    findings = findings_files(tmp_path, {"builder": [finding("F1", "Critical", "Task order breaks")]})
+
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings, council_file(tmp_path, **council))
+
+    assert (rc, fields["outcome"], fields["reason-code"], fields["finding"]) == (
+        0, ["refused"], ["critical-dropped"], ["builder/F1"]), err
+    assert (vault_state(lore), labels_of(lore)) == before
+
+
+def test_a_downgraded_critical_with_a_reason_is_written_with_the_reason_beside_it(lore, capsys, tmp_path, target):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    findings = findings_files(tmp_path, {"builder": [finding("F1", "Critical", "Task order breaks")]})
+    council = council_file(tmp_path, important=[item("Task order breaks", "builder/F1",
+                                                     reason="speculative: no concrete failure named")])
+
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings, council)
+
+    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
+    assert "- Task order breaks (raised by: Builder) (downgraded from Critical: speculative: no concrete failure named)" \
+        in sp_section(parent_body(lore), "## Council Review").splitlines()
+
+
+def test_a_synthesis_naming_a_finding_no_reviewer_wrote_is_refused_and_nothing_is_written(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+    council = council_file(tmp_path, important=[item("Invented", "builder/F9")])
+
+    rc, fields, _ = record_pass(lore, capsys, out_dir, findings_files(tmp_path, {}), council)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["unknown-finding"])
+    assert vault_state(lore) == before
+
+
+def test_a_council_pass_clears_the_council_pending_mark_and_leaves_the_approval_mark(lore, capsys, tmp_path, target):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    set_label(lore, "craft/plan-council-pending")
+    assert "craft/plan-council-pending" in labels_of(lore)
+
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path, {}), council_file(tmp_path))
+
+    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
+    assert "craft/plan-council-pending" not in labels_of(lore)
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+
+
+def test_a_record_run_again_after_the_mark_failed_to_clear_appends_no_second_pass_and_clears_it(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    set_label(lore, "craft/plan-council-pending")
+    findings, council = findings_files(tmp_path, FIRST), council_file(tmp_path, **FIRST_COUNCIL)
+    lore.inject(lambda argv, stdin: "--unset-label" in argv, returncode=1, times=1)
+
+    first_rc, _, _ = record_pass(lore, capsys, out_dir, findings, council)
+    assert first_rc == 2 and "craft/plan-council-pending" in labels_of(lore)
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings, council)
+
+    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
+    assert parent_body(lore).count("*Reviewed at:*") == 1
+    assert "craft/plan-council-pending" not in labels_of(lore)
+
+
+def test_a_parent_edited_while_the_pass_was_being_written_is_reported_stale_and_keeps_its_mark(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    set_label(lore, "craft/plan-council-pending")
+
+    class Racing:
+        fired = False
+
+        def __call__(self, argv, stdin=None):
+            if argv[:2] == ["record", "update"] and "--base" in argv and not self.fired:
+                self.fired = True
+                lore(["record", "update", f"task/{PARENT}"], parent_body(lore) + "\nEdited meanwhile.\n")
+            return lore(argv, stdin)
+
+    rc, fields, _ = record_pass(lore, capsys, out_dir, findings_files(tmp_path, FIRST),
+                                council_file(tmp_path, **FIRST_COUNCIL), runner=Racing())
+
+    assert (rc, fields["outcome"]) == (0, ["stale"])
+    assert "## Council Review" not in parent_body(lore) and "Edited meanwhile." in parent_body(lore)
+    assert "craft/plan-council-pending" in labels_of(lore)
+
+
+def test_corrections_to_other_records_are_reported_apart_and_never_written_into_the_section(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    fix = {"record": "decision/old-choice", "wrong": "The store is a file | not a table", "fix": "The store is a table."}
+
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path, {}),
+                                  council_file(tmp_path, corrections=[fix]))
+
+    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
+    assert fields["correction"] == ["decision/old-choice | The store is a file / not a table | The store is a table."]
+    assert "old-choice" not in parent_body(lore)
+
+
+def check(tmp_path, name, doc):
+    path = tmp_path / name
+    path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    found = plan_council.check_file(path)
+    return found[0] if found else None
+
+
+GOOD_FINDINGS = {"findings": [finding("F1", "Critical", "A thing")], "confidence": "high: read the code"}
+GOOD_COUNCIL = {"critical": [item("A thing", "builder/F1")], "important": [], "minor": [], "corrections": []}
+
+
+@pytest.mark.parametrize(
+    "doc, code",
+    [(GOOD_FINDINGS, None), ("not json", "file-not-readable"), ({"findings": []}, "bad-keys"),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Severe", "A")]}, "bad-severity"),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Critical", "A", what_fails="")]}, "critical-without-failure"),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Minor", "A"), finding("F1", "Minor", "B")]}, "bad-id"),
+     ({**GOOD_FINDINGS, "findings": [finding("one", "Minor", "A")]}, "bad-id"),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Minor", "A\nB")]}, "unsafe-text"),
+     ({**GOOD_FINDINGS, "confidence": ""}, "bad-type")],
+    ids=["holds", "not-json", "missing-key", "severity", "critical-no-failure", "duplicate-id", "id-shape",
+         "line-break", "confidence"],
+)
+def test_a_reviewers_findings_file_is_judged_at_the_report_by_its_shape(doc, code, tmp_path):
+    assert check(tmp_path, "findings.json", doc) == code
+
+
+@pytest.mark.parametrize(
+    "doc, code",
+    [(GOOD_COUNCIL, None), ({**GOOD_COUNCIL, "critical": "x"}, "bad-type"),
+     ({"critical": [], "important": [], "minor": []}, "bad-keys"),
+     ({**GOOD_COUNCIL, "critical": [{"title": "A", "from": []}]}, "bad-type"),
+     ({**GOOD_COUNCIL, "critical": [item("A", "builder-F1")]}, "bad-ref"),
+     ({**GOOD_COUNCIL, "critical": [item("A", "judge/F1")]}, "bad-ref"),
+     ({**GOOD_COUNCIL, "important": [{"title": "A", "from": ["builder/F1"], "downgraded_from_critical": ""}]},
+      "bad-type"),
+     ({**GOOD_COUNCIL, "critical": [item("A\nB", "builder/F1")]}, "unsafe-text"),
+     ({**GOOD_COUNCIL, "corrections": [{"record": "decision/x", "wrong": "a"}]}, "bad-keys")],
+    ids=["holds", "not-a-list", "missing-key", "no-source", "ref-shape", "unknown-lens", "empty-reason", "line-break",
+         "correction-keys"],
+)
+def test_the_synthesizers_file_is_judged_at_the_report_by_its_shape(doc, code, tmp_path):
+    assert check(tmp_path, "council.json", doc) == code
+
+
+# -- the council on the engine ------------------------------------------------------------------------------------
+
+
+def pending_world(plan_world, lore, capsys, tmp_path):
+    """A parent whose plan is written and whose council is pending, in a run the shipped steps route to the council
+    the way a revision does."""
+    seed_written_plan(lore, capsys, tmp_path, plan_world.repo)
+    set_label(lore, "craft/plan-council-pending")
+    doc = json.loads(STEP_FILE.read_text())
+    doc["steps"][0]["outcomes"]["pending"] = "council"
+    plan_world.use(doc)
+    open_plan_run(plan_world)
+    return plan_world
+
+
+def review_returns(world, action, per_branch):
+    for b in action["branches"]:
+        name = b["branch"]
+        (attempt_dir(b) / "findings.json").write_text(json.dumps(
+            {"findings": per_branch.get(name, []), "confidence": "medium: read it all"}))
+        world.put_report({**b, "seq": action["seq"]}, outcome="reviewed", files=["findings.json"])
+        assert world.returned(f"w-{name}", name).json["verdict"] == "valid"
+
+
+def test_the_council_step_names_four_reviewer_branches_each_with_its_own_lens_and_the_inputs_file(plan_world, lore):
+    plan = {**GOOD, "give_backs": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    designed_run(plan_world, lore, plan)
+
+    action = plan_world.next().json
+
+    root = Path(action["branches"][0]["inputs"]["run_dir"])
+    assert (action["action"], action["step"]) == ("workers", "review")
+    assert [b["branch"] for b in action["branches"]] == BRANCHES
+    for b in action["branches"]:
+        assert b["agent"] == "council-reviewer"
+        assert [Path(p).name for p in b["procedure"]] == [f"{b['branch']}.md", "council.md", "council.md"]
+        assert [Path(p).parent.name for p in b["procedure"]] == ["agents", "_shared", "steps"]
+        assert Path(b["inputs"]["run_dir"]) == root and (root / "council-inputs.json").is_file()
+    assert set(json.loads((root / "council-inputs.json").read_text())) == set(council_inputs.INPUT_KEYS)
+
+
+def test_a_pending_council_runs_through_review_synthesis_and_record_and_clears_the_mark(
+    plan_world, lore, capsys, tmp_path
+):
+    world = pending_world(plan_world, lore, capsys, tmp_path)
+
+    action = world.next().json
+    assert (action["action"], action["step"]) == ("workers", "review")
+    review_returns(world, action, FIRST)
+    synth = world.next().json
+
+    root = Path(synth["inputs"]["run_dir"])
+    assert (synth["action"], synth["step"], synth["agent"]) == ("worker", "synthesize", "council-synthesizer")
+    assert [Path(p).name for p in synth["procedure"]] == ["synthesize.md", "council.md"]
+    refs = [f["ref"] for f in json.loads((root / "synthesis-inputs.json").read_text())["findings"]]
+    assert refs == ["builder/F1", "builder/F2", "breaker/F1", "attacker/F1"]
+    (attempt_dir(synth) / "council.json").write_text(json.dumps(
+        {"critical": FIRST_COUNCIL["critical"], "important": FIRST_COUNCIL["important"],
+         "minor": FIRST_COUNCIL["minor"], "corrections": []}))
+    world.put_report(synth, outcome="synthesized", files=["council.json"])
+    assert world.returned("w-synth", "worker").json["verdict"] == "valid"
+
+    assert world.next().json["action"] == "end"
+
+    body = parent_body(lore)
+    assert [c["id"] for c in plan_council.read_criticals(body)] == ["C1"]
+    assert "craft/plan-council-pending" not in labels_of(lore)
+
+
+def test_a_synthesis_that_drops_a_reviewer_critical_ends_the_run_refused_and_leaves_the_mark(
+    plan_world, lore, capsys, tmp_path
+):
+    world = pending_world(plan_world, lore, capsys, tmp_path)
+    review_returns(world, world.next().json, FIRST)
+    synth = world.next().json
+    (attempt_dir(synth) / "council.json").write_text(json.dumps(
+        {"critical": [], "important": [], "minor": [], "corrections": []}))
+    world.put_report(synth, outcome="synthesized", files=["council.json"])
+    world.returned("w-synth", "worker")
+
+    assert world.next().json["action"] == "end"
+
+    stored = world.stub.recorded[0]
+    assert (stored["outcome"], stored["fields"]["reason-code"]) == ("refused", ["critical-dropped"])
+    assert "## Council Review" not in parent_body(lore)
+    assert "craft/plan-council-pending" in labels_of(lore)
+
+
+def test_a_reviewer_branch_that_fails_twice_parks_the_run_with_the_council_mark_still_set(
+    plan_world, lore, capsys, tmp_path
+):
+    world = pending_world(plan_world, lore, capsys, tmp_path)
+    action = world.next().json
+    review_returns(world, {**action, "branches": [b for b in action["branches"] if b["branch"] != "attacker"]}, FIRST)
+
+    first = world.returned("w-attacker", "attacker").json
+    assert first["verdict"] == "failed" and first["branch"] == "attacker"
+    assert [b["branch"] for b in world.next().json["branches"]] == ["attacker"]
+    assert world.returned("w-attacker-2", "attacker").json["verdict"] == "failed"
+    parked = world.next().json
+
+    assert (parked["action"], parked["reason"], parked["branch"]) == ("park", "second-failure", "attacker")
+    assert "craft/plan-council-pending" in labels_of(lore)
+    assert "## Council Review" not in parent_body(lore)
+
+
+def test_a_council_step_the_renderer_refuses_refuses_with_its_code_and_leaves_the_mark_and_the_section_alone(
+    plan_world, lore, capsys, tmp_path
+):
+    seed_written_plan(lore, capsys, tmp_path, plan_world.repo)
+    set_label(lore, "craft/plan-council-pending")
+    bad = spec_body() + "\n## Maturity\n\n- trailhead prototype\n"
+    seed_spec(lore, "bad-spec", bad)
+    lore(["record", "update", f"task/{PARENT}", "--related", "spec=bad-spec", "--unset-related", f"spec={SPEC}"])
+    run = open_plan_run(plan_world)
+    before = vault_state(lore)
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = plan_steps.main(["--repo", str(plan_world.repo), "--run", run, "--step", "council", "--spec", PARENT,
+                                "--vault", str(plan_world.vault)], runner=lore, env=plan_world.env)
+
+    stored = json.loads((plan_world.run_root() / "council-result.json").read_text())
+    assert code == 0 and json.loads(out.getvalue().splitlines()[-1]) == {"outcome": "refused"}
+    assert stored["outcome"] == "refused" and stored["fields"]["reason-code"]
+    assert vault_state(lore) == before and "craft/plan-council-pending" in labels_of(lore)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Fixed it — *Disposition:* `resolved` (raised by: Builder)", "Uses `eval` on input"],
+    ids=["forged-disposition", "backticks"],
+)
+def test_a_title_cannot_read_back_as_a_disposition_or_break_its_line(title, lore, capsys, tmp_path, target):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    findings = findings_files(tmp_path, {"builder": [finding("F1", "Critical", "A")]})
+
+    record_pass(lore, capsys, out_dir, findings, council_file(tmp_path, critical=[item(title, "builder/F1")]))
+
+    [critical] = plan_council.read_criticals(parent_body(lore))
+    assert critical["disposition"] is None and critical["raised_by"] == ["Builder"]
+    assert "`" not in critical["title"] and "*" not in critical["title"]

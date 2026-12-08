@@ -26,6 +26,8 @@ ROLES = (
     "builder",
     "code-reviewer",
     "consistency-auditor",
+    "council-reviewer",
+    "council-synthesizer",
     "divergence-prober",
     "doc-finder",
     "drift-gate",
