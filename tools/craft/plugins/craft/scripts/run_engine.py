@@ -50,16 +50,19 @@ place of the generic message. A render that exits non-zero or prints nothing par
 An ask step with `form: "questions"` has a render script that prints one JSON object, `{"message": TEXT,
 "questions": [{"id": NAME, "question": TEXT, "options": [TEXT, ...]}]}`: 1 to 4 questions with unique
 name-shaped ids, each question at most QUESTION_MAX_CHARS and 2 to 4 distinct options of at most
-OPTION_MAX_CHARS, no other keys, and no control, format (bidi override, zero-width) or line/paragraph separator character in an id, question or
-option (the message may hold newline and tab but no other); an option has no
-leading or trailing whitespace and options are distinct after NFC normalisation. `validate_questions` checks it
-and names the broken rule by a fixed code (`questions-not-json`, `questions-keys`, `questions-message-empty`, `questions-message-control`,
-`questions-empty`, `questions-too-many`, `question-keys`, `id-bad`, `id-control`, `id-duplicate`,
-`question-empty`, `question-too-long`, `question-control`, `options-too-few`, `options-too-many`,
-`option-empty`, `option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`,
-`text-unencodable`). A document that breaks one parks `script-failed` as a failing render does, with the code
-on the `preparation-step`'s `reason` and in the park message. A file that cannot be written without following a
-symlink or blocking on a FIFO, or is not a regular file, parks the same way with `ask-file-unwritable`. A valid one writes `message` to `ask.md` and the questions to `questions.json` in the
+OPTION_MAX_CHARS, no other keys, and no control, format (bidi override, zero-width) or line/paragraph
+separator character in an id, question or option (the message may hold newline and tab but no other); an
+option has no leading or trailing whitespace and options are distinct after NFC normalisation.
+`validate_questions` checks it and names the broken rule by a fixed code (`questions-not-json`,
+`questions-keys`, `questions-message-empty`, `questions-message-control`, `questions-empty`,
+`questions-too-many`, `question-keys`, `id-bad`, `id-control`, `id-duplicate`, `question-empty`,
+`question-too-long`, `question-control`, `options-too-few`, `options-too-many`, `option-empty`,
+`option-too-long`, `option-control`, `option-whitespace`, `option-duplicate`, `text-unencodable`). A document
+that breaks one parks `script-failed` as a failing render does, with the code on the `preparation-step`'s
+`reason` and in the park message. An ask file that cannot be written parks with `ask-file-unwritable`: any
+error writing it, whether a symlink (not followed), a FIFO (not blocked on), a file that is not a regular
+file, or a failed write; its park message names the step directory, not a script. A valid one writes
+`message` to `ask.md` and the questions to `questions.json` in the
 step directory (both O_NOFOLLOW; questions.json is fsynced before the `ask` event), and the `ask` event
 carries `questionspath` and `questionssha` beside the message's. The ask action carries `questions`. A later
 `next` while the ask waits reads `questions.json` back through `read_questions`, which checks it against the
@@ -592,9 +595,9 @@ PARK_MESSAGES = {
         "it again."
     ),
     "ask-file-unwritable": (
-        "An ask file in the step directory {step_dir} for step {step} could not be written ({code}): a planted symlink, a "
-        "FIFO, a file that is not a regular file, or a write error. The run is parked and nothing was asked. No "
-        "record changed. Once you clear it, run next again."
+        "An ask file in the step directory {step_dir} for step {step} could not be written ({code}): a planted "
+        "symlink, a FIFO, a file that is not a regular file, or a write error. The run is parked and nothing was "
+        "asked. No record changed. Once you clear it, run next again."
     ),
     "operator-stopped": (
         "The operator answered stop and step {step} has no stop outcome, so the run is parked. No record "
