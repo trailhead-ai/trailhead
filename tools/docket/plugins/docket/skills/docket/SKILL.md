@@ -1,16 +1,15 @@
 ---
 name: docket
 description: >
-  Keep and read the operator's docket, the ordered list of specs, tasks and notes they mean to work on, in plain words:
+  Keep and read the operator's docket, the ordered list of specs, tasks and notes they mean to work on:
   add a record at the place they say or at the bottom, turn a loose thought into a note, set, change or clear an entry's note, show what is next, pick an
   entry up, start one in a new workspace, remove entries or every finished one, reorder, and say that one entry waits on
   another or no longer does.
-  The docket is the operator's backlog under its new name, so a request about the operator's own backlog is a docket request, whatever tracker an item came from.
+  The docket is the operator's backlog under its new name: a backlog request naming no other tracker or product ("my backlog", "the backlog", "the team backlog", "the sprint backlog") is the operator's own, so a docket request, whatever tracker an item came from.
   TRIGGER when: the user says "docket", "what's next", "what should I work on", "add this to my docket",
   "put this on my docket", "remove that from my docket", "clear the finished ones", "move that up", or asks to start
   or pick up something from the docket, and on dependencies: "X waits on Y", "X depends on Y", "X no longer waits on Y",
-  "X is blocked by Y", "move X above Y", "move X below Y", "what is waiting on what". Also TRIGGER on "backlog", "what is on my backlog", "add this to my backlog",
-  and every other request about the operator's own backlog.
+  "X is blocked by Y", "move X above Y", "move X below Y", "what is waiting on what". Also TRIGGER on "backlog", "what is on my backlog", "add this to my backlog".
   DO NOT TRIGGER when: the user wants a spec or plan built (use craft) or a pull request handled (use portage), or to read or change a backlog, board or queue kept in another tracker or product (Jira, Linear, GitHub issues and the like).
 ---
 
