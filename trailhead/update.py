@@ -322,6 +322,8 @@ def _proc_stderr(proc, checkout: Path) -> str:
     if proc is not None:
         return redact_credentials((proc.stderr or "").strip())
     redirect = _git_dir_redirect(checkout)
+    if redirect == ".git":
+        return "git was not run: the checkout's .git is a symlink or not a directory"
     if redirect is not None:
         return f"git was not run: {redirect} in the checkout's git directory redirects git"
     return "timed out or git unavailable"

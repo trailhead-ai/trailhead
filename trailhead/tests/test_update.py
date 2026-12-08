@@ -2074,6 +2074,21 @@ class TestRedirectedGitDirectoryIsNeverTrusted:
         assert "git was not run" in error
         assert "timed out" not in error
 
+    def test_a_refused_upstream_probe_says_the_checkouts_own_git_is_a_symlink(self, tmp_path):
+        checkout = _checkout(tmp_path)
+        elsewhere = tmp_path / "elsewhere" / ".git"
+        elsewhere.mkdir(parents=True)
+        (checkout / ".git").symlink_to(elsewhere)
+
+        branch, error, kind = update._probe_upstream(
+            checkout, runner=lambda argv, **kw: pytest.fail("git was run"), timeout=30
+        )
+
+        assert branch is None and kind == "error"
+        assert "the checkout's .git is a symlink or not a directory" in error
+        assert "git was not run" in error
+        assert "in the checkout's git directory" not in error
+
     def test_a_refused_commit_count_names_the_redirecting_entry(self, tmp_path):
         checkout = _checkout(tmp_path)
         target = checkout / ".git" / "objects" / "info" / "alternates"
