@@ -16,12 +16,14 @@ Your dispatch carries these inputs (paths):
 - `run_dir`: the run directory. Read `<run_dir>/slice-inputs.json`: `spec`, `basis`, `tokens` (the
   criteria `candidates`, `partial` and `waiting`, or null on a spec with no numbered criteria),
   `entries` (each open follow-up entry with its id, title, what, where paths, verdict,
-  `awaits_operator`, `security`, `security_urgent`, severity), `open_questions`, `left` (criterion
+  `awaits_operator`, `security`, `security_urgent`, severity, category, and `parent`: the task a move of
+  the entry is recorded under, or null), `open_questions`, `left` (criterion
   id to its own words, for every candidate and partly covered criterion), `close_stuck` and
   `snapshot`. Read `<run_dir>/prepare-result.json` too: its `fields` carry the prepare step's lines.
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
-- `previous_failure`, only on a retry: `{reason_code, remedy}` for why the run refused your last
-  attempt. Follow its remedy; the same files again fail the same way.
+- `previous_failure`, only on a retry: `{reason_code, remedy, detail}` for why the run refused your
+  last attempt. `detail` is what the run's check of your file said was wrong, or null. Follow the
+  remedy and fix exactly what `detail` names; the same files again fail the same way.
 - `answer_file` and `answer_kind`, only when the operator answered the last stop: their words, and
   whether they redirected (`redirect`), picked an option (`choose`) or answered freely (`free`).
   Read them as the operator's direction for this proposal; they never override a rule below. A spec

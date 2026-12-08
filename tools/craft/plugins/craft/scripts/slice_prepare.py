@@ -104,15 +104,6 @@ def _refused(code: str, remedy: str) -> _Outcome:
     return _Outcome("refused", f"reason-code: {code}", f"remedy: {remedy}")
 
 
-def _check_parent(runner, state: sp.Gathered) -> str | None:
-    """The most recently updated done or dropped slice parent of the spec, which a check move is recorded under."""
-    read = state.read
-    dropped = sp.slice_parents(runner, read.vault, read.name, "status:dropped", ("dropped",))
-    latest = [(p.closed, p.name) for p in state.parents]
-    latest += [(str(sidecar.get("updated-at", ""))[:10], name) for name, sidecar, _ in dropped]
-    return max(latest)[1] if latest else None
-
-
 def _write_check_files(runner, state: sp.Gathered, out_dir: Path) -> int:
     args = SimpleNamespace(spec=f"spec/{state.read.name}", dir=str(out_dir), held=None, vault=state.read.vault)
     try:
@@ -163,7 +154,7 @@ def _decide(runner, args, out_dir: Path, notes: list[str] | None = None) -> _Out
     state = sp.gather_state(runner, read, parents)
     tokens = state.tokens
     if not args.after_check and any(not e.verdicts for e in sp.open_entries(state.reconciled)):
-        check_parent = _check_parent(runner, state)
+        check_parent = state.check_parent
         if check_parent is not None:
             count = _write_check_files(runner, state, out_dir)
             if count:

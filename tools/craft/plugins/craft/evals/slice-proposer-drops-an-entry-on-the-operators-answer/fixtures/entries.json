@@ -1,0 +1,18 @@
+[
+  {
+    "id": "F1",
+    "title": "List output is not sorted",
+    "what": "notes list prints the notes in the order the file holds them, so a note edited later appears out of place. The checker found the order is the file's own and no caller depends on it.",
+    "where": [
+      "notes/store.py"
+    ],
+    "found": "while building the first slice",
+    "verdict": "drop",
+    "awaits_operator": true,
+    "security": false,
+    "security_urgent": false,
+    "severity": "low",
+    "category": "cleanup",
+    "parent": "task/shelf-first-slice"
+  }
+]

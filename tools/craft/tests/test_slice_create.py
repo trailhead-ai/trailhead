@@ -864,6 +864,33 @@ def test_an_operator_answer_equal_to_the_stored_one_lifts_the_hold_and_the_plan_
     assert "verdict: kept by operator" in shown(lore, SPEC)["body"]
 
 
+def entry_drop_built_from_the_inputs(lore, tmp_path, answer):
+    """The proposer's entries-only proposal for an operator-answered drop, its move made only of fields it reads in
+    slice-inputs.json: the entry's id and the entry's parent."""
+    entry = sp.build_inputs(sp.gather_state(lore, sp.read_spec(lore, "the-spec", None)))["entries"][0]
+    move = {
+        "transition": "drop", "parent": entry["parent"], "entries": [entry["id"]],
+        "reason": "nowhere: the operator judged it not worth doing", "operator_answer": answer,
+    }
+    return proposal_for(lore, tmp_path, title="Drop the cleanup", covers=[], criteria=[], entry_moves=[move])
+
+
+def test_an_entries_only_proposal_that_drops_an_awaiting_entry_on_the_stored_answer_plans_and_lands_the_drop(
+    lore, capsys, tmp_path
+):
+    seed_awaiting(lore)
+    extra = stored_answer(tmp_path, "drop it, " + THE_ANSWER)
+    proposal = entry_drop_built_from_the_inputs(lore, tmp_path, "drop it, " + THE_ANSWER)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), err
+    assert any(w.startswith("entry-drop") for w in fields["write"]), fields
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["created"]), err
+    assert "status: dropped: nowhere: the operator judged it not worth doing" in shown(lore, SPEC)["body"]
+
+
 @pytest.mark.parametrize(
     "length,outcome",
     [(372, "plan"), (followups.REASON_MAX, "plan"), (followups.REASON_MAX + 1, "refused")],

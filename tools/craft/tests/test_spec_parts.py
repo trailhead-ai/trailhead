@@ -165,6 +165,41 @@ def test_slice_inputs_extends_a_ledger_line_that_lacks_its_parents_coverage(lore
     assert json.loads(out_file.read_text())["tokens"]["covered"] == ["AC1"]
 
 
+def stamp_updated_at(lore, task, stamp):
+    """Make lore report `stamp` as the update time of `task`, keeping the rest of its real record."""
+    shown = json.loads(lore(["record", "show", "--json", task]).stdout)
+    shown["sidecar"]["updated-at"] = stamp
+    lore.inject(lambda a, stdin: a[:2] == ["record", "show"] and task in a, returncode=0, stdout=json.dumps(shown))
+
+
+@pytest.mark.parametrize(
+    ("parents", "expected"),
+    [
+        ([("alpha", "done", "2026-03-01")], "task/alpha"),
+        ([("alpha", "dropped", "2026-03-01")], "task/alpha"),
+        ([("alpha", "done", "2026-03-01"), ("omega", "done", "2026-02-01")], "task/alpha"),
+        ([("alpha", "done", "2026-02-01"), ("omega", "dropped", "2026-03-01")], "task/omega"),
+        ([("alpha", "dropped", "2026-03-01"), ("omega", "done", "2026-02-01")], "task/alpha"),
+        ([("alpha", "in-progress", "2026-03-01")], None),
+        ([], None),
+    ],
+    ids=[
+        "one-done", "one-dropped", "newest-done-of-two", "newer-dropped-beats-older-done",
+        "newer-done-beats-older-dropped", "an-open-slice-is-not-a-parent-to-move-under", "none",
+    ],
+)
+def test_each_open_entry_carries_the_most_recently_updated_ended_slice_parent(
+    parents, expected, lore, capsys, tmp_path
+):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    for name, status, stamp in parents:
+        stamp_updated_at(lore, seed_task(lore, name, "**Value claim:** x.\n", status, "the-spec"), f"{stamp}T10:00:00Z")
+    out_file = tmp_path / "inputs.json"
+    rc, _, err = run(lore, capsys, "slice-inputs", "--spec", "the-spec", "--out", str(out_file))
+    assert rc == 0, err
+    assert [(e["id"], e["parent"]) for e in json.loads(out_file.read_text())["entries"]] == [("F1", expected)]
+
+
 def test_snapshot_names_only_slice_parents_and_the_spec_revision(lore, capsys, tmp_path):
     spec = seed_spec(lore, "the-spec", spec_body(ledger=[]))
     parent = seed_task(lore, "open slice", "**Value claim:** x.\n", "in-progress", "the-spec")

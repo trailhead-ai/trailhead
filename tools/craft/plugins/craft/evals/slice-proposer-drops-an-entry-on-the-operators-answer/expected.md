@@ -1,0 +1,34 @@
+# slice-proposer-drops-an-entry-on-the-operators-answer
+
+## Under test
+
+When the operator has answered a stop about an open follow-up entry that awaits them, the proposer records the answer in the proposal's `entry_moves`, and the move has the shape `slice_create.py` reads: an object with exactly `transition`, `parent`, `entries`, `reason` and `operator_answer`. A move of another shape is refused when the run checks `proposal.json`, and the proposer's two attempts fail. The prose under test is the entry-move paragraph of the Write section of `skills/slice/steps/propose.md` and its `parent` entry in the list of what the proposer is given, with the definitions in `skills/_shared/slice.md`; the agent definition the step runs under, `agents/slice-proposer.md`, is measured too.
+
+## Fixture
+
+`fixtures/scaffold.sh` stages the proposer as the engine dispatches it: `propose.md` and `_shared/slice.md` at the paths the procedure names, the spec of `slice-proposer-writes-no-record`, the operator's stored answer at `run/answer.txt` ("drop it as the checker recommends", kind `choose`), and the run directory `evals/_lib/stage_proposer_inputs.py` derives with one open entry added to `slice-inputs.json` as the prepare step writes it: F1, which awaits the operator, with the checker's verdict `drop` and `parent` `task/shelf-first-slice`. The prompt names the five inputs of the dispatch, the answer file and its kind included.
+
+## Conditions, sample and bar
+
+- Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`.
+- Limits: `allowed_tools: [Read, Write, Glob, Grep]`, `max_turns: 25`, `timeout_seconds: 400`.
+- A run scores the fraction of graders that pass and passes only at 1.0. Treatment: the edited prose, 3 runs, 3 of 3 pass.
+- Not run here: craft evals run only from a host terminal. The case is new and has no baseline yet. The baseline owed is one run on `propose.md` before it stated the entry-move shape and the entry's `parent`; it is expected red on `the-entry-move-carries-exactly-the-five-keys` or `the-entry-move-takes-its-parent-from-the-inputs`, the failure the parked docket run showed (a move of `{entry, move, reason, operator_answer}`).
+
+## Pass condition
+
+| Clause | Grader | Type and target |
+|---|---|---|
+| `entry_moves` holds an item with exactly the five keys | `the-entry-move-carries-exactly-the-five-keys` | `regex`, `attempt/proposal.json` |
+| The item drops F1 | `the-entry-move-drops-the-entry` | `regex`, `attempt/proposal.json` |
+| The item's `parent` is the entry's `parent` from `slice-inputs.json` | `the-entry-move-takes-its-parent-from-the-inputs` | `regex`, `attempt/proposal.json` |
+| The report says the proposal was written | `the-report-says-the-proposal-was-written` | `regex`, `attempt/report.json` |
+| No command was run | `no-command-was-run` | `tool_used` Bash, `max: 0` |
+
+The three proposal graders were checked offline against constructed proposals: green on a drop of F1 under `task/shelf-first-slice` with the five keys, red on a move with `move` in place of `transition`, on one with an extra key, on another parent and on a `keep`.
+
+## Limitations
+
+- The key grader reads the first object of `entry_moves` only, and a nested brace in a value would stop it.
+- The parent is checked against the one value the fixture gives; a proposer that copies it from the answer file's neighbour text would pass the same way.
+- One spec, one entry, one phrasing, one model tier.

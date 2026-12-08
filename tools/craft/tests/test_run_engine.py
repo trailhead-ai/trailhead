@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import threading
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -742,16 +743,41 @@ def _proposal_the_check_refuses(action):
     _write_report(action, files=["proposal.json"])
 
 
+def _proposal_with_a_move(move):
+    """A proposal that has every key `slice_create` reads, so only its `entry_moves` item can be refused."""
+    return {
+        "spec": "the-spec", "snapshot": {"spec": "the-spec", "spec_revision": "a" * 64, "open_slice_parents": []},
+        "title": "T", "claim": "C", "enumerated_states": None, "criteria": [], "covers": [], "partial_covers": [],
+        "folds": [], "fold_reason": None, "entry_moves": [move], "set_asides": [], "close_stuck": [],
+    }
+
+
+def _proposal_with_a_move_of_the_wrong_fields(action):
+    doc = _proposal_with_a_move({"entry": "F1", "move": "drop", "reason": "nowhere: done", "operator_answer": None})
+    Path(action["inputs"]["attempt_dir"], "proposal.json").write_text(json.dumps(doc), encoding="utf-8")
+    _write_report(action, files=["proposal.json"])
+
+
+def _failed_attempt_detail(world, fail):
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["files"] = {"DONE": ["proposal.json"]}
+    doc["steps"][0]["file_checks"] = {"proposal.json": "slice_create"}
+    world.use(doc).open()
+    fail(world.next().json)
+    world.returned()
+    return world.next().json["inputs"]["previous_failure"]["detail"]
+
+
 @pytest.mark.parametrize(
-    "fail,code,remedies",
+    "fail,code,remedies,detailed",
     [
-        (_no_report, "report-missing", run_dir.NEXT_STEP),
-        (_summary_line_over_the_cap, "summary-line-too-long", run_dir.NEXT_STEP),
-        (_proposal_the_check_refuses, "invalid-proposal", slice_create.REMEDIES),
+        (_no_report, "report-missing", run_dir.NEXT_STEP, False),
+        (_summary_line_over_the_cap, "summary-line-too-long", run_dir.NEXT_STEP, False),
+        (_proposal_the_check_refuses, "invalid-proposal", slice_create.REMEDIES, True),
     ],
     ids=["no-report", "summary-line-over-the-cap", "file-check-refusal"],
 )
-def test_a_retry_is_told_why_its_previous_attempt_failed_and_what_to_change(world, fail, code, remedies):
+def test_a_retry_is_told_why_its_previous_attempt_failed_and_what_to_change(world, fail, code, remedies, detailed):
     doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
     doc["steps"][0]["files"] = {"DONE": ["proposal.json"]}
     doc["steps"][0]["file_checks"] = {"proposal.json": "slice_create"}
@@ -762,8 +788,61 @@ def test_a_retry_is_told_why_its_previous_attempt_failed_and_what_to_change(worl
 
     retry = world.next().json
 
+    failure = retry["inputs"]["previous_failure"]
     assert "previous_failure" not in first["inputs"]
-    assert retry["inputs"]["previous_failure"] == {"reason_code": code, "remedy": remedies[code]}
+    assert set(failure) == {"reason_code", "remedy", "detail"}
+    assert (failure["reason_code"], failure["remedy"]) == (code, remedies[code])
+    assert (failure["detail"] is not None) is detailed
+
+
+@pytest.mark.parametrize(
+    "fail,reason",
+    [
+        (_proposal_the_check_refuses, "the proposal must be an object with exactly spec, snapshot"),
+        (
+            _proposal_with_a_move_of_the_wrong_fields,
+            "an entry move must be an object with exactly transition, parent, entries, reason, operator_answer",
+        ),
+    ],
+    ids=["proposal-without-its-keys", "entry-move-of-the-wrong-fields"],
+)
+def test_a_retry_after_a_file_check_refusal_is_handed_the_checks_own_reason_as_detail(world, fail, reason):
+    detail = _failed_attempt_detail(world, fail)
+
+    assert detail.startswith("proposal.json does not hold: the proposal is not usable: ")
+    assert reason in detail
+
+
+CREDENTIAL = "ghp_" + "A1b2C3d4E5" * 3 + "A1b2C3"
+
+
+@pytest.mark.parametrize(
+    "module,reason,leaked",
+    [
+        ("credential_check", f"bad {CREDENTIAL} " + "word " * 120, CREDENTIAL),
+        ("control_check", "bad \x07 text " + "word " * 120, "\x07"),
+    ],
+    ids=["credential-shaped-text", "control-character"],
+)
+def test_a_file_checks_reason_is_neutralised_before_it_is_handed_to_the_retry(
+    world, monkeypatch, tmp_path, module, reason, leaked
+):
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    (checks / f"{module}.py").write_text(f"def check_file(path):\n    return 'bad-shape', {reason!r}\n")
+    monkeypatch.setattr(steps, "SCRIPTS_DIR", checks)
+    monkeypatch.syspath_prepend(str(checks))
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["files"] = {"DONE": ["proposal.json"]}
+    doc["steps"][0]["file_checks"] = {"proposal.json": module}
+    world.use(doc).open()
+    _proposal_the_check_refuses(world.next().json)
+    assert world.returned().json["reason"] == "bad-shape"
+
+    detail = world.next().json["inputs"]["previous_failure"]["detail"]
+
+    assert detail.startswith("proposal.json does not hold: bad ")
+    assert leaked not in detail and detail.isprintable() and len(detail) <= 400
 
 
 def test_a_failed_sonnet_attempt_makes_the_retry_request_the_stronger_model(world):

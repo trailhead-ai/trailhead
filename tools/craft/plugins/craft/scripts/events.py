@@ -116,6 +116,13 @@ def _name(v):
     return isinstance(v, str) and NAME_RE.fullmatch(v) is not None
 
 
+DETAIL_MAX = 400
+
+
+def _detail(v):
+    return isinstance(v, str) and 0 < len(v) <= DETAIL_MAX and v.isprintable()
+
+
 def _int(v):
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
@@ -169,6 +176,7 @@ _KIND_FIELDS = {
         "reason": (_name, True),
         "reportpath": (_path, False),
         "reportsha": (_hash, False),
+        "detail": (_detail, False),
     },
     "run-closed": {"outcome": (_enum("completed", "failed", "abandoned"), True)},
     "line-acknowledged": {"file": (_path, True), "line": (_int, True)},
