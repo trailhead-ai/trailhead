@@ -1966,6 +1966,18 @@ def test_a_questions_ask_whose_questions_file_changed_is_refused_questions_chang
         assert json.loads(kept.read_text()) == [_question(id="sneaky")]
 
 
+@pytest.mark.parametrize("command", ["next", "answer"])
+def test_a_questions_file_replaced_with_deeply_nested_json_is_refused_questions_changed(world, tmp_path, command):
+    kept = Path(_reach_answers_ask(world)["message_file"]).parent / "questions.json"
+    kept.write_bytes(b"[" * 100000)
+    reply = _reply(tmp_path, GOOD_REPLY)
+    args = ["next"] if command == "next" else ["answer", "--kind", "answers", "--file", str(reply)]
+
+    r = world.engine(*args)
+
+    assert r.code == 2 and r.reason == "questions-changed"
+
+
 def _park_the_questions_render_once(world):
     _reach_questions_ask(world, 3)
     assert world.next().json["reason"] == "script-failed"

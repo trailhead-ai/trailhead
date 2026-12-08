@@ -1591,7 +1591,7 @@ def read_questions(step_dir: Path, expected_sha: str | None) -> list[dict]:
         with os.fdopen(fd, "rb") as f:
             raw = f.read(MAX_INPUT_BYTES + 1)
         questions = json.loads(raw)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raise changed from None
     if len(raw) > MAX_INPUT_BYTES:
         raise changed
