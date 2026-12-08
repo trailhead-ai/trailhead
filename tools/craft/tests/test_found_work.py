@@ -7187,6 +7187,24 @@ def test_tally_refuses_a_vault_name_outside_the_safe_shape_before_it_reaches_lor
     assert lore.calls == []
 
 
+def test_tally_refuses_a_vault_the_listing_does_not_hold_without_reading_any_session(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY))
+    code, out, err = run_tally(lore, capsys, vault="nonesuch")
+    assert code == 1 and out == ""
+    assert reason_of(err) == "unknown-vault"
+    assert "nonesuch" in err.split("reason-code:")[0] and "Traceback" not in err
+    assert not [a for a in argvs(lore) if a[0] in ("search", "record")]
+
+
+def test_tally_reads_a_vault_the_listing_holds_that_is_not_the_default(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY, parent="task/a"), vaults=("v", "w"),
+                      parents=())
+    create(lore, "task", "a", "open", "# T\n", vault="w")
+    code, out, err = run_tally(lore, capsys, vault="w")
+    assert code == 0, err
+    assert figures(out) == figure_row(checked=1, **{"checker drops": 1})
+
+
 def test_tally_skips_a_line_whose_header_time_does_not_parse_and_counts_the_rest(capsys, tmp_path):
     keep = f"check: keep {RUN}"
     lore = tally_lore(

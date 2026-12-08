@@ -428,6 +428,8 @@ A line counts for `--vault` when its `parent:` task is a record of that vault: o
 NAME` per distinct parent, cached for the run. A parent NAME does not hold is looked up once more without `--vault`: a
 parent another vault holds counts for that vault only, and one that no configured vault holds (lore's not-found exit)
 puts its counted lines under `unattributed lines` for every vault.
+`unknown-vault`, exit 1, when `lore vault ls` lists no vault named NAME: nothing else is read, so a misspelt name never
+prints a row of zeros or fails a later lookup.
 Refusals (the module's `reason:` and `reason-code:` stderr lines, no traceback): `malformed-input`, exit 1, for a date
 that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until` or on `0001-01-01`, or a vault name
 outside `^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only
@@ -522,6 +524,7 @@ REASON_CODES = frozenset(
         "already-restored",
         "reserved-checker-prefix",
         "reserved-check-text",
+        "unknown-vault",
         "no-slice-parent",
         "bad-merge-target",
         "entry-not-built",
@@ -3153,7 +3156,8 @@ def _tally_figures(e: Logged) -> list[str]:
     return figures
 
 
-def _tally_default_vault(runner) -> tuple[str, str]:
+def _tally_default_vault(runner, vault: str) -> tuple[str, str]:
+    """(name, path) of the default vault; refuses `vault` when the listing holds no vault of that name."""
     done = _call(runner, ["vault", "ls", "--json"])
     try:
         listing = json.loads(done.stdout) if done.returncode == 0 else None
@@ -3163,6 +3167,8 @@ def _tally_default_vault(runner) -> tuple[str, str]:
         listing, list) else []
     if len(default) != 1 or not all(isinstance(default[0].get(k), str) for k in ("name", "path")):
         raise _lookup_failed("the vault listing")
+    if not any(isinstance(v, dict) and v.get("name") == vault for v in listing):
+        raise Refusal(f"no vault named {vault} is configured", "unknown-vault")
     return default[0]["name"], default[0]["path"]
 
 
@@ -3212,7 +3218,7 @@ def _tally_holder(runner, parent: str, vault: str) -> str:
 def tally(vault: str, since: date, until: date, runner) -> str:
     start = datetime(since.year, since.month, since.day, tzinfo=timezone.utc)
     end = datetime(until.year, until.month, until.day, 23, 59, 59, tzinfo=timezone.utc)
-    default_name, default_path = _tally_default_vault(runner)
+    default_name, default_path = _tally_default_vault(runner, vault)
     counts = dict.fromkeys(TALLY_FIGURES, 0)
     unattributed = 0
     holders: dict[str, str] = {}
