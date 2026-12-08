@@ -4244,7 +4244,9 @@ def test_restorable_refuses_an_unsafe_spec_or_a_malformed_selector_and_prints_no
     assert argvs(lore) == []
 
 
-@pytest.mark.parametrize("vault", ["../other", "a b", "v/w", "", "-x\n"], ids=["dot-dot", "space", "slash", "empty", "newline"])
+@pytest.mark.parametrize(
+    "vault", ["../other", "a b", "v/w", "", "-x\n"], ids=["dot-dot", "space", "slash", "empty", "newline"]
+)
 def test_restorable_refuses_a_vault_outside_the_name_rule_and_runs_no_command(capsys, tmp_path, vault):
     lore = restorable_lore(tmp_path, drop_md(1))
     got = fw.main(["restorable", "--spec", "spec/s", "--vault", vault, "--run", RUN_A], runner=lore)
@@ -4652,7 +4654,7 @@ def entry_block(text, entry_id):
             taking = line.startswith(f"- **{entry_id}.**")
         if taking:
             block.append(line)
-    return [l for l in block if l]
+    return [ln for ln in block if ln]
 
 
 @pytest.mark.parametrize("row_name", ["checker drop", "checker merge"])
@@ -4809,7 +4811,7 @@ def test_a_checker_drop_of_an_entry_an_earlier_merge_moved_work_into_is_left_unc
     lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2), entry_md(3)))
     code, _, err = run_entry(cdoc(crow(1, "merge", merge_into="F2", reason="same work")), lore, capsys)
     assert code == 0, err
-    before, writes = spec_now(lore), len(update_calls(lore))
+    writes = len(update_calls(lore))
     code, out, err = run_entry(
         cdoc(crow(2, "drop", reason="nowhere: gone"), crow(3, "drop", reason="nowhere: other")), lore, capsys)
     assert code == 0, err

@@ -225,9 +225,10 @@ reads ONE JSON document on stdin:
     {"transition": "fold"|"done"|"reopen"|"drop"|"restore", "parent": "task/<id>", "spec": "spec/<id>",
      "entries": ["F2", ...], "reason": "<why>", "operator_answer": "<the operator's reply, in their words>"}
 
-`operator_answer` (optional string, read by `drop` and `restore`) is what the operator said when asked whether to drop an
-urgent entry, or whether to restore what the checker dropped. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
-the answer in each drop's decision line is how the operator, and a reviewer, can see what was recorded. A document
+`operator_answer` (optional string, read by `drop` and `restore`) is what the operator said when asked whether to drop
+an urgent entry, or whether to restore what the checker dropped. The script cannot tell who wrote it: the agent asks the
+operator first and records the reply, and the answer in each drop's decision line is how the operator, and a reviewer,
+can see what was recorded. A document
 that carries one names exactly one entry, else it is refused `answered-drop-names-several-entries`: send one document
 per entry, each with the answer the operator gave about that entry.
 
@@ -2302,7 +2303,8 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
                 new_id, changes = open_copies[0], False
             elif checker and copies:
                 raise Refusal(
-                    f"{e.id} was already restored as {copies[0].id}; that copy is not open, so it is not restored again",
+                    f"{e.id} was already restored as {copies[0].id}; "
+                    "that copy is not open, so it is not restored again",
                     "already-restored",
                 )
             elif checker and m.answer is None:
