@@ -3,7 +3,7 @@
 
     run_engine.py next     --steps FILE [--task T]
     run_engine.py returned --steps FILE --branch B --worker-id ID     (--branch oneoff: records usage only)
-    run_engine.py answer   --steps FILE --kind confirm|redirect|stop|choose|free --file F [--outcome O]
+    run_engine.py answer   --steps FILE --kind confirm|redirect|stop|choose|free|answers --file F [--outcome O]
     run_engine.py decide   --option N --basis operator|recommendation|session
     run_engine.py oneoff   --file F [--role R]
 
