@@ -955,8 +955,7 @@ class Engine:
                 data |= {"questionspath": f"{rel}/{QUESTIONS_FILE}", "questionssha": events.short_hash(kept)}
             self.emit("ask", data, state, branch=ASK_BRANCH, attempt=1)
         elif step["form"]:
-            asked = [e for e in state.events if _kind(e) == "ask" and e["seq"] == state.seq]
-            questions = read_questions(step_dir, asked[-1]["data"].get("questionssha") if asked else None)
+            questions = self.shown_questions(state)
         out = {
             "action": "ask",
             "step": step["name"],
@@ -968,6 +967,13 @@ class Engine:
         if questions is not None:
             out["questions"] = questions
         return out
+
+    def shown_questions(self, state) -> list[dict]:
+        """The questions the current ask step presented, read back through `read_questions` against the hash its
+        `ask` event recorded."""
+        asked = [e for e in state.events if _kind(e) == "ask" and e["seq"] == state.seq]
+        step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
+        return read_questions(step_dir, asked[-1]["data"].get("questionssha") if asked else None)
 
     def dispatch(self, role: str, kind: str, model: str | None):
         return self.seams.dispatch(role, kind, model)
@@ -1279,10 +1285,7 @@ class Engine:
             )
         raw = self.read_file(self.a.file)
         if self.a.kind == "answers":
-            asked = [e for e in state.events if _kind(e) == "ask" and e["seq"] == state.seq]
-            step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
-            shown = read_questions(step_dir, asked[-1]["data"].get("questionssha") if asked else None)
-            validate_answers(raw, shown)
+            validate_answers(raw, self.shown_questions(state))
         rel = self.store("answers", f"{state.seq:04d}-{self.a.kind}", raw)
         data = {"akind": self.a.kind, "answerpath": rel, "answersha": events.short_hash(raw)}
         if outcome is not None:
@@ -1483,29 +1486,26 @@ def validate_answers(raw: bytes, questions: list[dict]) -> None:
             seen.add(key)
         return dict(items)
 
-    def bad(code, reason, hint):
-        return EngineRefusal(code, reason, hint)
-
     fix = "write one JSON object keyed by question id, each value {\"choice\": an option or null, \"words\": text}"
     try:
         reply = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
     except Twice as twice:
-        raise bad("answers-malformed", f"the reply answers {str(twice)[:40]!r} more than once", fix) from None
+        raise EngineRefusal("answers-malformed", f"the reply answers {str(twice)[:40]!r} more than once", fix) from None
     except ValueError:
-        raise bad("answers-malformed", "the reply is not a JSON object", fix) from None
+        raise EngineRefusal("answers-malformed", "the reply is not a JSON object", fix) from None
     if not isinstance(reply, dict):
-        raise bad("answers-malformed", "the reply is not a JSON object", fix)
+        raise EngineRefusal("answers-malformed", "the reply is not a JSON object", fix)
     by_id = {q["id"]: q for q in questions}
     for qid in reply:
         if qid not in by_id:
-            raise bad(
+            raise EngineRefusal(
                 "answers-unknown-question",
                 f"the reply answers {qid[:40]!r}, which was not asked",
                 f"answer only: {' '.join(by_id)}",
             )
     for qid in by_id:
         if qid not in reply:
-            raise bad("answers-missing-question", f"the reply has no answer for question {qid}", f"add {qid}")
+            raise EngineRefusal("answers-missing-question", f"the reply has no answer for question {qid}", f"add {qid}")
     for qid, q in by_id.items():
         entry = reply[qid]
         if (
@@ -1514,19 +1514,19 @@ def validate_answers(raw: bytes, questions: list[dict]) -> None:
             or not isinstance(entry["words"], str)
             or not (entry["choice"] is None or isinstance(entry["choice"], str))
         ):
-            raise bad(
+            raise EngineRefusal(
                 "answers-malformed",
                 f"the answer to question {qid} is not {{\"choice\": an option or null, \"words\": text}}",
                 fix,
             )
         if entry["choice"] is not None and entry["choice"] not in q["options"]:
-            raise bad(
+            raise EngineRefusal(
                 "answers-not-an-option",
                 f"the choice for question {qid} is not one of its options: {' | '.join(q['options'])}",
                 f"choose one of the options of {qid}, or null with words",
             )
         if entry["choice"] is None and not entry["words"].strip():
-            raise bad(
+            raise EngineRefusal(
                 "answers-empty", f"question {qid} has no choice and no words", "choose an option or say it in words"
             )
 
