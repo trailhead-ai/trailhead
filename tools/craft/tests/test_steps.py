@@ -54,6 +54,8 @@ def agents(tmp_path):
     _agent(tmp_path, "spawner-solo", ["---", "name: spawner-solo", "tools: Agent", "---", "body"])
     _agent(tmp_path, "writer", ["---", "name: writer", "tools: Read, Write", "---", "body"])
     _agent(tmp_path, "reader", ["---", "name: reader", "tools: Read", "---", "body"])
+    _agent(tmp_path, "searcher", ["---", "name: searcher", "tools: Read, WebSearch, Write", "---", "body"])
+    _agent(tmp_path, "fetcher", ["---", "name: fetcher", "tools: Read, WebFetch, Write", "---", "body"])
     _agent(tmp_path, "shell-writer", ["---", "name: shell-writer", "tools: Read, Write, Bash", "---", "body"])
     _agent(tmp_path, "no-tools", ["---", "name: no-tools", "description: x", "---", "body"])
     _agent(tmp_path, "no-frontmatter", ["just a body"])
@@ -627,3 +629,128 @@ def test_a_tools_line_that_cannot_be_read_as_one_plain_list_is_refused_not_read_
     err = _refusal(tmp_path, agents, _doc(_set("draft", "agent", "odd")))
 
     assert (err.code, err.step, err.field) == (code, "draft", "agent")
+
+
+# -- a step that starts several workers at once ------------------------------
+
+
+def _group(*branches):
+    """Turn the `draft` worker step into a group: the step-level agent and procedure go, the branches come."""
+
+    def f(doc):
+        draft = _step(doc, "draft")
+        del draft["agent"], draft["procedure"]
+        draft["branches"] = [
+            {"name": n, "agent": a, "procedure": ["procedures/draft.md"], **extra} for n, a, extra in branches
+        ]
+
+    return f
+
+
+def test_a_group_step_loads_with_each_branch_holding_its_own_agent_procedure_and_tools(tmp_path, agents):
+    doc = _doc(
+        _group(
+            ("north", "safe", {}),
+            ("south", "writer", {"procedure": ["procedures/more/judging.md"], "tools": ["Read", "Write"]}),
+        )
+    )
+
+    draft = _load(tmp_path, agents, doc)["steps"]["draft"]
+
+    assert (draft["agent"], draft["procedure"], draft["tools"]) == (None, None, None)
+    assert draft["branches"] == [
+        {"name": "north", "agent": "safe", "procedure": ["procedures/draft.md"], "tools": None, "inputs": None},
+        {"name": "south", "agent": "writer", "procedure": ["procedures/more/judging.md"], "tools": ["Read", "Write"],
+         "inputs": None},
+    ]
+    assert (draft["success"], draft["requires"]) == (["done"], {"done": ["tests-run", "diff-reviewed"]})
+
+
+@pytest.mark.parametrize(
+    "branches,code,field",
+    [
+        ([("a", "safe", {}), ("a", "reader", {})], "duplicate-branch", "branches.a.name"),
+        ([("a", "safe", {}), ("b", "spawner", {})], "agent-can-start-agent", "branches.b.agent"),
+        (
+            [("a", "safe", {}), ("b", "shell-writer", {"tools": ["Read", "Write"]})],
+            "agent-tool-not-declared",
+            "branches.b.agent",
+        ),
+        ([("a", "safe", {}), ("b", "no-tools", {})], "agent-tools-missing", "branches.b.agent"),
+        ([("a", "safe", {}), ("oneoff", "reader", {})], "branch-name-reserved", "branches.oneoff.name"),
+        ([("a", "safe", {}), ("Not Ok", "reader", {})], "bad-branch-name", "branches.Not Ok.name"),
+        ([("a", "safe", {"procedure": ["procedures/missing.md"]})], "procedure-not-a-file", "procedure"),
+    ],
+    ids=["repeated-name", "agent-starts-agents", "tool-not-declared", "no-tools-line", "reserved", "bad-name",
+         "missing-procedure"],
+)
+def test_a_group_step_with_a_bad_branch_is_refused_before_a_run_starts(tmp_path, agents, branches, code, field):
+    err = _refusal(tmp_path, agents, _doc(_group(*branches)))
+
+    assert (err.code, err.step, err.field) == (code, "draft", field)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [("agent", "safe"), ("procedure", ["procedures/draft.md"]), ("tools", ["Read"])],
+)
+def test_a_group_step_that_also_names_a_step_level_worker_field_is_refused(tmp_path, agents, key, value):
+    doc = _doc(_both(_group(("a", "safe", {}), ("b", "reader", {})), _set("draft", key, value)))
+
+    err = _refusal(tmp_path, agents, doc)
+
+    assert (err.code, err.step, err.field) == ("branches-with-step-worker-field", "draft", key)
+
+
+@pytest.mark.parametrize("branches", [[], "north", [{"name": "a"}], ["a"]], ids=["empty", "string", "no-agent", "bare"])
+def test_a_group_step_whose_branches_are_not_a_list_of_complete_objects_is_refused(tmp_path, agents, branches):
+    def f(doc):
+        draft = _step(doc, "draft")
+        del draft["agent"], draft["procedure"]
+        draft["branches"] = branches
+
+    err = _refusal(tmp_path, agents, _doc(f))
+
+    assert (err.code in ("bad-type", "missing-field"), err.step) == (True, "draft")
+
+
+# -- a worker that holds a web tool reads only web-safe inputs ---------------
+
+
+def test_a_worker_with_a_web_tool_loads_when_its_only_input_is_the_web_safe_one(tmp_path, agents):
+    doc = _doc(_both(_set("draft", "agent", "searcher"), _set("draft", "inputs", ["prior-art-inputs.json"])))
+
+    draft = _load(tmp_path, agents, doc)["steps"]["draft"]
+
+    assert draft["inputs"] == ["prior-art-inputs.json"]
+
+
+@pytest.mark.parametrize("agent", ["searcher", "fetcher"])
+def test_a_worker_with_a_web_tool_that_is_handed_an_input_carrying_vault_text_is_refused(tmp_path, agents, agent):
+    doc = _doc(
+        _both(_set("draft", "agent", agent), _set("draft", "inputs", ["prior-art-inputs.json", "council-inputs.json"]))
+    )
+
+    err = _refusal(tmp_path, agents, doc)
+
+    assert (err.code, err.step, err.field) == ("web-tool-vault-input", "draft", "inputs")
+
+
+def test_a_worker_with_a_web_tool_that_declares_no_inputs_is_refused(tmp_path, agents):
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "agent", "searcher")))
+
+    assert (err.code, err.step, err.field) == ("web-tool-inputs-undeclared", "draft", "inputs")
+
+
+def test_a_group_branch_with_a_web_tool_that_is_handed_a_vault_text_input_is_refused(tmp_path, agents):
+    err = _refusal(
+        tmp_path, agents, _doc(_group(("a", "reader", {}), ("b", "searcher", {"inputs": ["council-inputs.json"]})))
+    )
+
+    assert (err.code, err.step, err.field) == ("web-tool-vault-input", "draft", "branches.b.inputs")
+
+
+def test_a_worker_without_a_web_tool_may_be_handed_any_input_file(tmp_path, agents):
+    doc = _doc(_set("draft", "inputs", ["council-inputs.json"]))
+
+    assert _load(tmp_path, agents, doc)["steps"]["draft"]["inputs"] == ["council-inputs.json"]

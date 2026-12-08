@@ -69,9 +69,9 @@ sending each member its prompt (never ship a literal `<token>`):
   : | ${CLAUDE_PLUGIN_ROOT}/scripts/maturity_bars.py --agent-instruction-file <repo-root>/CLAUDE.md
   ```
 **A non-zero exit still refuses the dispatch** — do not review at an uncalibrated severity. Take the
-`reason-code:` stderr line and refuse with the remedy the code names — mirror `plan/SKILL.md`'s step
-8.5 remedy table and worked refusal example rather than re-deriving a second one. The only
-reason-codes reachable here are the agent-instruction-file ones
+`reason-code:` stderr line and refuse: say the `reason-code:` and the reason the renderer prints in
+plain words, the same way the plan run does when its council step exits 2, and run nothing to work
+around it. The only reason-codes reachable here are the agent-instruction-file ones
 (`agent-instruction-file-unreadable`) plus whatever `maturity_resolve.py` reports as ITS reason for
 that file, since there is no spec body to carry the other stamp-grammar violations.
 

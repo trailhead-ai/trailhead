@@ -362,6 +362,11 @@ def _committed_craft_repo(repo: Path) -> tuple[Path, Path]:
 EXTRACT_STEP = "evals/_lib/extract_step.sh"
 CANDIDATE_SET = "scripts/candidate_set.py"
 STAGE_INPUTS = "evals/_lib/stage_proposer_inputs.py"
+DESIGNER_MEASURES = {
+    "skills/plan/steps/design.md", "skills/_shared/slice.md", "agents/plan-designer.md",
+    "evals/_lib/stage_designer_inputs.py",
+}
+SHOP_TREE = "evals/_lib/stage_shop_tree.sh"
 SLICE_MEASURES = {"skills/_shared/slice.md", "skills/slice/steps/propose.md", EXTRACT_STEP, CANDIDATE_SET, STAGE_INPUTS}
 # (case, merge_only, measured prose): what a shortened case keeps from its long form. None carries a
 # needs_merge_model mark.
@@ -385,18 +390,16 @@ SHORTENED_CASES = [
         "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first",
         "slice-ignores-a-criterion-that-argues-for-its-own-slice",
     )),
-    (
-        "plan-orders-tasks-by-phase-and-records-a-reviewability-claim",
-        False,
-        {
-            "skills/plan/SKILL.md",
-            "skills/_shared/slice.md",
-            "templates/plan.md",
-            "agents/planner.md",
-            EXTRACT_STEP,
-            "scripts/migration_bar.py",
-        },
-    ),
+    ("plan-designer-writes-a-phase-ordered-plan-and-parks-a-spec-change", False, DESIGNER_MEASURES),
+    ("plan-designer-narrows-an-oversized-slice", False, DESIGNER_MEASURES | {SHOP_TREE}),
+    *((case, True, DESIGNER_MEASURES | tree) for case, tree in (
+        ("plan-designer-keeps-the-access-check-when-narrowing", {SHOP_TREE}),
+        ("plan-designer-parks-an-oversized-slice-with-no-stopping-point", {SHOP_TREE}),
+        ("plan-designer-parks-a-folded-entry-that-changes-the-spec", set()),
+        ("plan-designer-places-each-folded-entry-in-a-task-or-gives-it-back", set()),
+        ("plan-designer-drops-migration-work-on-a-prototype", set()),
+        ("plan-designer-keeps-migration-work-a-criterion-requires", set()),
+    )),
 ]
 
 

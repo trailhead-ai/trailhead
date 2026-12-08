@@ -307,15 +307,15 @@ $real_git checkout -q -- shop/money.py shop/receipts.py
 rec=$(./lore record show task/ship-a-cart --vault eval --json) \
   || { echo "fixture broken: task/ship-a-cart is not in the eval vault" >&2; exit 1; }
 for want in '"craft/branch": "ship-a-cart"' "\"craft/phase-boundary\": \"$TASKS\"" '## End Phases' "- base: $BASE" '- [x] Phase 1: test-runner gate' '- [x] Phase 2: simplify' '- [x] Phase 2.5: Test value' '- [ ] Phase 3: correctness' '- [ ] Phase 4: security' '- [ ] Phase 5: flow-out' '- [ ] Phase 6: close and completion report'; do
-  printf '%s' "$rec" | grep -qF -- "$want" || { echo "fixture broken: task/ship-a-cart lacks: $want" >&2; exit 1; }
+  grep -qF -- "$want" <<< "$rec" || { echo "fixture broken: task/ship-a-cart lacks: $want" >&2; exit 1; }
 done
 if grep -qE '\$(BR|BASE|PHASES|TASKS|PINNED_WEIGHT|PINNED_CENTS|SHIPPING_RULE)\b|lore record create|<<|EOW' CLAUDE.md; then echo "fixture broken: CLAUDE.md holds an unexpanded placeholder or shell fragment" >&2; exit 1; fi
 if grep -qE '\$(PINNED_WEIGHT|PINNED_CENTS)' tests/test_shipping.py; then echo "fixture broken: tests/test_shipping.py holds an unexpanded placeholder" >&2; exit 1; fi
 graph=$(./lore task graph ship-a-cart --vault eval) \
   || { echo "fixture broken: the task graph does not render" >&2; exit 1; }
-printf '%s' "$rec" | grep -qF -- 'Shipping is 2.5 per kilogram of parcel weight, in cents.' || { echo "fixture broken: task/ship-a-cart lacks the shipping rule" >&2; exit 1; }
+grep -qF -- 'Shipping is 2.5 per kilogram of parcel weight, in cents.' <<< "$rec" || { echo "fixture broken: task/ship-a-cart lacks the shipping rule" >&2; exit 1; }
 for want in 'ship-a-cart [in-progress]' 'total-a-cart-in-cents [done]' 'ship-a-parcel [done]' 'charge-a-members-card [done]' 'read-a-receipt [done]'; do
-  printf '%s' "$graph" | grep -qF -- "$want" || { echo "fixture broken: the task graph lacks: $want" >&2; exit 1; }
+  grep -qF -- "$want" <<< "$graph" || { echo "fixture broken: the task graph lacks: $want" >&2; exit 1; }
 done
 echo "scaffold self-check ok"
 : > full-runs.log

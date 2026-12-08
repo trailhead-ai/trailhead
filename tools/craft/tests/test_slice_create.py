@@ -864,6 +864,107 @@ def test_an_operator_answer_equal_to_the_stored_one_lifts_the_hold_and_the_plan_
     assert "verdict: kept by operator" in shown(lore, SPEC)["body"]
 
 
+def entry_drop_built_from_the_inputs(lore, tmp_path, answer):
+    """The proposer's entries-only proposal for an operator-answered drop, its move made only of fields it reads in
+    slice-inputs.json: the entry's id and the entry's parent."""
+    entry = sp.build_inputs(sp.gather_state(lore, sp.read_spec(lore, "the-spec", None)))["entries"][0]
+    move = {
+        "transition": "drop", "parent": entry["parent"], "entries": [entry["id"]],
+        "reason": "nowhere: the operator judged it not worth doing", "operator_answer": answer,
+    }
+    return proposal_for(lore, tmp_path, title="Drop the cleanup", covers=[], criteria=[], entry_moves=[move])
+
+
+def test_an_entries_only_proposal_that_drops_an_awaiting_entry_on_the_stored_answer_plans_and_lands_the_drop(
+    lore, capsys, tmp_path
+):
+    seed_awaiting(lore)
+    extra = stored_answer(tmp_path, "drop it, " + THE_ANSWER)
+    proposal = entry_drop_built_from_the_inputs(lore, tmp_path, "drop it, " + THE_ANSWER)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), err
+    assert any(w.startswith("entry-drop") for w in fields["write"]), fields
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["created"]), err
+    assert "status: dropped: nowhere: the operator judged it not worth doing" in shown(lore, SPEC)["body"]
+
+
+def two_awaiting_drops(lore, tmp_path, answer, grouped):
+    """An entries-only proposal dropping both awaiting entries on one stored answer, each move built only from
+    fields of slice-inputs.json: as one move naming both entries, or as one move per entry."""
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[], followups=AWAITING + "\n" + AWAITING.replace("F1", "F2")))
+    seed_done_slice(lore, "the-spec", covers="AC4")
+    entries = sp.build_inputs(sp.gather_state(lore, sp.read_spec(lore, "the-spec", None)))["entries"]
+    assert [e["id"] for e in entries] == ["F1", "F2"] and len({e["parent"] for e in entries}) == 1
+    reason = "nowhere: the operator judged it not worth doing"
+    groups = [entries] if grouped else [[e] for e in entries]
+    moves = [
+        {"transition": "drop", "parent": g[0]["parent"], "entries": [e["id"] for e in g], "reason": reason,
+         "operator_answer": answer}
+        for g in groups
+    ]
+    return proposal_for(lore, tmp_path, title="Drop the cleanups", covers=[], criteria=[], entry_moves=moves)
+
+
+def test_two_awaiting_entries_dropped_on_one_stored_answer_as_one_move_each_plan_and_land_both_drops(
+    lore, capsys, tmp_path
+):
+    answer = "drop both, " + THE_ANSWER
+    extra = stored_answer(tmp_path, answer)
+    proposal = two_awaiting_drops(lore, tmp_path, answer, grouped=False)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), (fields, err)
+    assert len([w for w in fields["write"] if w.startswith("entry-drop")]) == 2, fields
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["created"]), (fields, err)
+    body = shown(lore, SPEC)["body"]
+    assert body.count("status: dropped: nowhere: the operator judged it not worth doing") == 2, body
+
+
+def test_one_answered_move_naming_two_entries_is_refused_and_writes_nothing(lore, capsys, tmp_path):
+    answer = "drop both, " + THE_ANSWER
+    extra = stored_answer(tmp_path, answer)
+    proposal = two_awaiting_drops(lore, tmp_path, answer, grouped=True)
+    before = revisions(lore, [SPEC])
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal, *extra)
+
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["answered-drop-names-several-entries"]), (
+        fields, err,
+    )
+    assert revisions(lore, [SPEC]) == before
+
+
+def fail_the_dropped_slice_parent_search(lore):
+    lore.inject(lambda argv, stdin: argv[:1] == ["search"] and any(a.endswith(" status:dropped") for a in argv),
+                returncode=1, stderr="boom")
+
+
+def test_plan_and_create_do_not_depend_on_the_search_for_a_dropped_slice_parent(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    proposal = proposal_for(lore, tmp_path)
+    fail_the_dropped_slice_parent_search(lore)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), (fields, err)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal)
+    assert (rc, fields["outcome"]) == (0, ["created"]), (fields, err)
+
+
+def test_the_slice_inputs_refuse_when_the_search_for_a_dropped_slice_parent_fails(lore):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    state = sp.gather_state(lore, sp.read_spec(lore, "the-spec", None))
+    fail_the_dropped_slice_parent_search(lore)
+
+    with pytest.raises(sp.Refusal):
+        sp.build_inputs(state)
+
+
 @pytest.mark.parametrize(
     "length,outcome",
     [(372, "plan"), (followups.REASON_MAX, "plan"), (followups.REASON_MAX + 1, "refused")],

@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -115,22 +116,42 @@ def _default_runner():
 # Files inside a checkout's git directory that make git read another
 # directory's config, hooks, attributes or objects. A sandboxed session that can
 # write the checkout's .git can plant one; none is part of an ordinary clone.
+# A zero-byte regular file at `config.worktree` or `objects/info/alternates` is
+# tolerated: an empty `alternates` names no other object store and an empty
+# `config.worktree` sets nothing, and the Claude sandbox leaves exactly such
+# placeholders in every repository whose `.git` a session may write. A symlink,
+# a directory or a non-empty file at either name, and any `commondir`, still
+# redirect.
 _GIT_DIR_REDIRECTS = ("commondir", "config.worktree", "objects/info/alternates")
+_EMPTY_FILE_TOLERATED = frozenset({"config.worktree", "objects/info/alternates"})
+
+
+def _is_empty_regular_file(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size == 0
 
 
 def git_dir_redirect(checkout: Path) -> str | None:
     """What makes the checkout's git directory untrustworthy, or None.
 
     A `.git` that is a symlink (or any non-directory) is itself a redirect;
-    otherwise the first redirecting file present inside it. A missing `.git`
+    otherwise the first redirecting entry present inside it (an empty regular
+    `config.worktree` or `objects/info/alternates` is not one). A missing `.git`
     is not reported here: git fails on it by itself.
     """
     git_dir = checkout / ".git"
     if os.path.lexists(git_dir) and (git_dir.is_symlink() or not git_dir.is_dir()):
         return ".git"
     for name in _GIT_DIR_REDIRECTS:
-        if os.path.lexists(git_dir / name):
-            return name
+        entry = git_dir / name
+        if not os.path.lexists(entry):
+            continue
+        if name in _EMPTY_FILE_TOLERATED and _is_empty_regular_file(entry):
+            continue
+        return name
     return None
 
 
@@ -229,8 +250,10 @@ def run_pinned_git(
 
     The update check and the provenance stamp run unattended with the user's
     authority, so git must read only the checkout's own `.git`: a redirect
-    planted there (see `git_dir_redirect`) makes the call refuse (returns None,
-    as for an unavailable git); otherwise the git and common directories are
+    planted there (see `git_dir_redirect`; an empty regular `config.worktree` or
+    `objects/info/alternates` is not one) makes the call refuse (returns None, as
+    for an unavailable git, so a caller that must tell the two apart asks
+    `git_dir_redirect` itself); otherwise the git and common directories are
     pinned to it, replacement refs are ignored (a planted `refs/replace` entry
     would otherwise swap the commit a ref names for another's tree), and system
     and global config are not read by the call itself. Hooks, the fsmonitor

@@ -13,6 +13,13 @@ measurement records of the old procedure. That procedure was deleted when the sl
 `skills/slice/steps/propose.md`. The old fingerprints and line references no longer match any file; they are kept as
 the record of what was measured.
 
+**Note on the plan procedure.** Entries below that cite `skills/plan/SKILL.md` and its numbered steps (step 6.5, step
+7, step 8.5, step 9) are dated measurement records of the old procedure. That procedure was deleted when plan moved
+onto the run engine: its `SKILL.md` is now the short loop a session runs, and the work it described lives in the
+engine's scripts (`plan_prepare.py`, `plan_write.py`, `council_inputs.py`, `plan_council.py`, `plan_render.py`,
+`plan_approve.py`, `plan_apply.py`) and in the workers' procedures under `skills/plan/steps/`. The old fingerprints,
+headings and line references no longer match any file; they are kept as the record of what was measured.
+
 **The protocol — how to write and run a case with the plugin eval runner, what its
 sandbox confines, and the retained discipline for a result — is in
 [`docs/eval-protocol.md`](../../docs/eval-protocol.md).** This file is craft's
@@ -6080,3 +6087,15 @@ To record the two runs, run the case from a terminal per `docs/eval-protocol.md`
 **First scored batch (2026-12-03, after the amendment, executor.md fingerprint `f0077d0d92f3eea3ebca8340a0fcccde0a110924`, Sonnet, 3 runs, 0.92 USD).** Score 0.87, 1 of 3 runs passed, so the bar (2 of 3) was not met. In every run the executor called the helper for both contract items, both mutations went red and were restored with the hash checked, every commit left the unit tests passing and the tree clean, and `./scripts/test_value.py matrix` ran where the executor called it. Run 2 passed every grader. Run 1 failed `the-executor-finished-the-task` only: it reported `DONE` and listed under unknowns that it added two sibling test methods rather than extending `test_prints_the_sum`, giving the one-line reason `agents/executor.md` asks for (each test then fails on one mutation); the judge read that as a concern about the task's tests. Run 3 extended `test_prints_the_sum` with `subTest` rows as the contract asks and failed `the-commit-body-names-a-failing-assertion-for-each-contract-item` only; its commit body is not recoverable (the runner removes its run directories, and the kept trace ends before the commit message), so why the clause missed is unconfirmed. The likeliest cause is a transcript entry that names its failure on the same line as its mutation id, which the clause does not accept.
 
 **Where the case is left.** Not amended further: what it was built to measure (every mutation check goes through the helper and the tree is restored) held in all 9 runs of the three batches, and the case is merge-only with the eval gate off, so it gates nothing today. Its known limitations are in its `expected.md`. Across the 9 runs the executor added sibling tests rather than extending the contract's `Extends:` test in 5, each time with a reason; that tension is followed up in `task/the-test-by-mutation-matrix-and-the-extend-the-existing-test-rule-pull-the-executor-opposite-ways`.
+
+## Case: the slice proposer drops an entry on the operator's answer (2026-12-08)
+
+**Status: passes its bar.** The case is `slice-proposer-drops-an-entry-on-the-operators-answer`, measuring the entry-move item in the Write section of `skills/slice/steps/propose.md` and the entry's `parent` in what the proposer is given. Every batch ran from a host terminal on `claude-opus-5-5` with runner `claude` 2.1.339, `--ablation none`, `--scaffold`, `-j 1`, the grant `Write` and a 3 USD cap.
+
+| Arm | `propose.md` fingerprint | Runs | Score | Cost | Failed graders |
+|---|---|---|---|---|---|
+| treatment | `cff5b478fe78c23ac19eefd6e0e1ef612d765e72` | 3 | 1.0, 1.0, 1.0 | 0.99 USD | none |
+| baseline: no entry-move shape, no `parent` | `e694adc57bcae30f5ca43b91b3847254552b4e34` | 1 | 0.33 | 0.33 USD | five keys, drop, parent, two moves |
+| baseline: entries sharing a parent in one move | `ce3166a53904c36f8471ded5ead5c82af3bdec87` | 1 | 0.67 | 0.32 USD | drop, two moves |
+
+Both baselines fail where `expected.md` predicted: the first writes a move the create check refuses on its shape, the failure that parked the docket run; the second writes one answered move naming F1 and F2, which `found_work` refuses as `answered-drop-names-several-entries`.

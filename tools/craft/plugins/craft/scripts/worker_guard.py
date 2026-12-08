@@ -2,7 +2,8 @@
 """The craft worker guard: the rules that confine a run worker, harness-neutral and stdlib-only.
 
 A run worker is an agent that some shipped step file (`skills/*/steps.json`) names as a worker step's
-`agent`. The harness entry (trailhead/harness/claude_code_pre_tool_use.py) resolves the calling agent to a
+`agent`, or as the `agent` of one of a worker step's `branches` (a group step starts one worker per branch). The
+harness entry (trailhead/harness/claude_code_pre_tool_use.py) resolves the calling agent to a
 role and calls `decide(role, tool_name, tool_input, payload)` before every Read, Grep, Glob, Write, Edit,
 MultiEdit and NotebookEdit. A role no step file names (the executor, the planner) is not judged here, nor is
 any other tool.
@@ -34,8 +35,14 @@ For a run worker the guard denies:
                           every run alike;
     no-current-worker     a write when the run's current step is not one this role is the worker of, or its
                           worker branch has no open attempt (with several runs open, the run a worker belongs
-                          to is the one whose current step it is the open worker of; none such is this rule);
+                          to is the one whose current step it is the open worker of; none such is this rule),
+                          and a write inside the attempt folder of a branch of the current step that this
+                          role is not the worker of;
     unresolvable          a call whose paths, working directory or run state cannot be resolved.
+
+A group step's branches are judged by role: a role is the current worker of every open branch whose declared
+agent it is, and a write is allowed inside the open attempt of any of them. Branches that share one agent can
+therefore write into each other's open attempt folders; only branches with different agents are kept apart.
 
 Paths are resolved on every call: `~` and relative paths first (relative to the payload's `cwd`), then
 `os.path.realpath`, so a symlink or a `..` cannot name a protected place another way. Read denials also
@@ -108,19 +115,27 @@ def _within(target: str, root: str) -> bool:
 
 
 def worker_steps(plugin_root: Path) -> list[dict]:
-    """The worker steps every shipped step file declares: {"name", "agent", "procedure"} (absolute paths)."""
+    """The worker branches every shipped step file declares, one entry per branch: {"name" (the step), "branch",
+    "agent", "procedure"} (absolute paths). A step without `branches` has the one branch `worker`."""
     out = []
     for path in sorted(Path(plugin_root).glob("skills/*/steps.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
         for step in doc["steps"]:
             if step.get("kind") != "worker":
                 continue
-            agent, procedure = step["agent"], step["procedure"]
-            if not (isinstance(agent, str) and ROLE_RE.fullmatch(agent) and isinstance(procedure, list)):
-                raise ValueError(f"{path.name}: step {step.get('name')!r} has a malformed agent or procedure")
-            out.append(
-                {"name": step["name"], "agent": agent, "procedure": [str(Path(plugin_root) / rel) for rel in procedure]}
-            )
+            declared = step["branches"] if "branches" in step else [{**step, "name": WORKER_BRANCH}]
+            for branch in declared:
+                agent, procedure = branch["agent"], branch["procedure"]
+                if not (isinstance(agent, str) and ROLE_RE.fullmatch(agent) and isinstance(procedure, list)):
+                    raise ValueError(f"{path.name}: step {step.get('name')!r} has a malformed agent or procedure")
+                out.append(
+                    {
+                        "name": step["name"],
+                        "branch": branch["name"],
+                        "agent": agent,
+                        "procedure": [str(Path(plugin_root) / rel) for rel in procedure],
+                    }
+                )
     return out
 
 
@@ -252,9 +267,20 @@ def _touches_a_vault(target: str, roots: list[str]) -> bool:
 # -- the open run -----------------------------------------------------------
 
 
+def _open_branches(state, role: str, steps: list[dict]) -> list[str]:
+    """The branches of the run's current step this role is the worker of and that have an open attempt."""
+    return [
+        s["branch"]
+        for s in steps
+        if s["name"] == state.step
+        and s["agent"] == role
+        and state.branches.get(s["branch"]) is not None
+        and state.branches[s["branch"]].open
+    ]
+
+
 def _is_current_worker(state, role: str, steps: list[dict]) -> bool:
-    branch = state.branches.get(WORKER_BRANCH)
-    return bool(branch and branch.open and any(s["name"] == state.step and s["agent"] == role for s in steps))
+    return bool(_open_branches(state, role, steps))
 
 
 def _open_run(role: str, cwd: str, env, lore: _Lore, now, steps: list[dict]):
@@ -286,11 +312,19 @@ def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, sta
     target = _absolute(_text(tool_input.get(WRITE_TOOLS[tool])), cwd, env)
     if not _is_current_worker(state, role, steps):
         return "no-current-worker"
-    parts = run_dir._attempt_parts(state, WORKER_BRANCH, state.branches[WORKER_BRANCH].last)
-    attempt = os.path.realpath(root.joinpath(*parts))
-    if attempt != os.path.join(os.path.realpath(root), *parts):
-        return "write-outside-attempt"
-    return None if _within(os.path.realpath(target), attempt) else "write-outside-attempt"
+    real = os.path.realpath(target)
+    mine = _open_branches(state, role, steps)
+    for branch in mine:
+        parts = run_dir._attempt_parts(state, branch, state.branches[branch].last)
+        attempt = os.path.realpath(root.joinpath(*parts))
+        if attempt == os.path.join(os.path.realpath(root), *parts) and _within(real, attempt):
+            return None
+    for branch in state.branches:
+        if branch not in mine:
+            folder = run_dir._attempt_parts(state, branch, 1)[:3]
+            if _within(real, os.path.join(os.path.realpath(root), *folder)):
+                return "no-current-worker"
+    return "write-outside-attempt"
 
 
 # -- the decision -----------------------------------------------------------

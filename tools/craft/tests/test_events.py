@@ -42,6 +42,7 @@ DATA_BY_KIND = {
         "reason": "criteria-met",
         "reportpath": "reports/step-3-attempt-2.md",
         "reportsha": events.short_hash(b"a full report body"),
+        "detail": "proposal.json does not hold: an entry move must be an object with exactly transition, parent",
     },
     "run-closed": {"outcome": "completed"},
     "line-acknowledged": {"file": "events/hosta/2026-11.jsonl", "line": 2},
@@ -131,6 +132,11 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("attempt-verdict", "reason", 7),
         ("attempt-verdict", "reportsha", "0123456789abcdef0"),
         ("attempt-verdict", "reportsha", "0123456789ABCDEF"),
+        ("attempt-verdict", "detail", 7),
+        ("attempt-verdict", "detail", ""),
+        ("attempt-verdict", "detail", "x" * (events.DETAIL_MAX + 1)),
+        ("attempt-verdict", "detail", "red \x1b[31m text"),
+        ("attempt-verdict", "detail", "two\nlines"),
         ("attempt-verdict", "reportpath", "/etc/passwd"),
         ("attempt-verdict", "reportpath", "../outside.md"),
         ("attempt-verdict", "reportpath", "reports/a b.md"),
@@ -167,6 +173,27 @@ def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, fie
     with pytest.raises(events.EventError) as err:
         _build(kind, data)
     assert err.value.reason == f"bad-value:{field}"
+
+
+@pytest.mark.parametrize(
+    "akind",
+    [
+        "confirm",
+        "redirect",
+        "stop",
+        "choose",
+        "free",
+        "approve",
+        "answer",
+        "override",
+        "change",
+        "disposition",
+        "council",
+    ],
+)
+def test_each_answer_kind_the_engine_accepts_is_accepted_by_the_writer(akind):
+    event = _build("operator-answer", {**DATA_BY_KIND["operator-answer"], "akind": akind})
+    assert event["data"]["akind"] == akind
 
 
 @pytest.mark.parametrize("verdict", ["valid", "failed", "interrupted"])

@@ -1,6 +1,0 @@
-schema_version: "1.1"
-name: plan-amends-the-spec-on-an-answer-that-states-the-change
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh
-  history_file: fixtures/history.jsonl

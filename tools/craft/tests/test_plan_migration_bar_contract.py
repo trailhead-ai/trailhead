@@ -1,8 +1,8 @@
-"""Cross-derivation contract binding planning's Define Tasks step (step 7) —
-in both `skills/plan/SKILL.md` (the interactive planning ritual) and
-`agents/planner.md` (the dispatched planner subagent's own decomposition
-step) — to the real `migration_bar.py` renderer, so neither document's prose
-can drift from the renderer's actual behaviour, or from each other.
+"""Cross-derivation contract binding the planner subagent's Define Tasks step
+(step 7 of `agents/planner.md`) to the real `migration_bar.py` renderer, so the
+document's prose cannot drift from the renderer's actual behaviour. The plan
+run's own use of the renderer is covered where the run is tested
+(`test_plan_steps.py`), which reads the block through `plan_prepare.py`.
 
 These tests bind to the real renderer run as a subprocess against real
 fixture spec bodies, and to real step-7 prose parsed out of each document,
@@ -20,7 +20,6 @@ from pathlib import Path
 import pytest
 
 CRAFT = Path(__file__).parent.parent / "plugins" / "craft"
-PLAN_SKILL = CRAFT / "skills" / "plan" / "SKILL.md"
 PLANNER_AGENT = CRAFT / "agents" / "planner.md"
 SCRIPTS_DIR = CRAFT / "scripts"
 RENDERER = SCRIPTS_DIR / "migration_bar.py"
@@ -31,8 +30,8 @@ PROTOTYPE_FIXTURE = b"## Maturity\n\n- trailhead: prototype\n"
 PRODUCTION_FIXTURE = b"## Maturity\n\n- trailhead: production\n"
 REFUSING_FIXTURE = b"## Maturity\n\n- trailhead: prototype\n- lookout: production\n"
 
-_DOC_PATHS = [PLAN_SKILL, PLANNER_AGENT]
-_DOC_IDS = ["skill", "planner"]
+_DOC_PATHS = [PLANNER_AGENT]
+_DOC_IDS = ["planner"]
 _doc_params = pytest.mark.parametrize("doc_path", _DOC_PATHS, ids=_DOC_IDS)
 
 
@@ -159,8 +158,8 @@ def _reopening_condition_phrase(stdout: str) -> str:
 # A prose-presence search for those phrases would be exactly the retyped,
 # undeliverable check `CLAUDE.md`'s "never write a test whose subject is the
 # text of a prose document" rule forbids, so it is not asserted here. That
-# half is measured behaviorally by the `plan-step-7-*` eval cases under
-# `plugins/craft/evals/`, not by this code-vs-document check.
+# half is measured behaviorally by the `plan-designer-*-migration-work-*` eval
+# cases under `plugins/craft/evals/`, not by this code-vs-document check.
 
 
 # ---- durable trace: the fields step 7 requires writing into Given Axioms

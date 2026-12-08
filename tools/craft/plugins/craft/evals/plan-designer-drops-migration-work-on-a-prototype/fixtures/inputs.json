@@ -1,0 +1,18 @@
+{
+  "parent": "replace-the-widget-category-with-tags",
+  "title": "Replace the widget category with tags",
+  "spec": "widget-tags",
+  "value_claim": "You can tag a widget with several tags instead of one category.",
+  "migration_bar": {
+    "level": "prototype",
+    "basis": "stamp",
+    "target_repo": "trailhead",
+    "suppressed": true,
+    "block": "migration-bar: (level: prototype) (basis: stamp) (target-repo: trailhead) — suppressed: migration and backfill\nMigration and backfill tasks are suppressed for this plan.\nReopens only if the plan's acceptance criteria require preserving existing state — decompose the migration/backfill work normally in that case despite this suppression."
+  },
+  "maturity": {
+    "level": "prototype",
+    "basis": "stamp",
+    "block": "maturity: prototype (basis: stamp)"
+  }
+}

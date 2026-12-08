@@ -12,8 +12,9 @@ Your dispatch carries these inputs (paths):
   file and the open-entries file the rules speak of.
 - The working-tree root, the directory you start in. Read the code the items point at from there.
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
-- `previous_failure`, only on a retry: `{reason_code, remedy}` for why the run refused your last
-  attempt. Follow its remedy; the same files again fail the same way.
+- `previous_failure`, only on a retry: `{reason_code, remedy, detail}` for why the run refused your
+  last attempt. `detail` is what the run's check of a file said, or null. Follow the remedy; the
+  same files again fail the same way.
 
 ## Write
 
