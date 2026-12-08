@@ -49,6 +49,7 @@ OUTPOST_REASONS = frozenset(
         "not_in_workspace",
         "host_not_allowed",
         "internal",
+        "account_unknown",
     }
 )
 NO_HARNESS = "no_harness"
@@ -148,7 +149,7 @@ def register(*, timeout: float | None = TIMEOUT_SECONDS) -> str:
     if reply.status != 200 and reason in OUTPOST_REASONS:
         message = reply.body.get("message")
         raise Refused(reason, local_key, message if isinstance(message, str) and message else None)
-    raise Refused(UNEXPECTED_REPLY, local_key)
+    raise Refused(UNEXPECTED_REPLY, local_key, f"{NEXT_STEPS[UNEXPECTED_REPLY]} It answered HTTP {reply.status}.")
 
 
 NO_CREDENTIAL = "This session has no gateway credential"
