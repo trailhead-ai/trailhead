@@ -423,7 +423,8 @@ that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until`, o
 `^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only re-formatted
 or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing, search, session
 read or parent lookup that fails for any reason other than not found: only the reason code is printed, never lore's
-stderr or a session body.
+stderr or a session body. `index-stale`, exit 2, with no `tally:` line, when any search page reports `"stale": true` or
+`"config_stale": true`: run `lore reindex` and try again, so a stale index never makes a count quietly short.
 The counts are derived from unauthenticated, synced log lines (not a gate) and cover only what this machine's default
 vault has synced.
 """
@@ -497,6 +498,7 @@ REASON_CODES = frozenset(
         "readback-failed",
         "spec-unreadable",
         "lookup-failed",
+        "index-stale",
         "gate-refused",
         "reason-required",
         "unknown-entry",
@@ -3126,6 +3128,8 @@ def _tally_session_ids(runner, since: date, default_path: str) -> list[str]:
         total = page.get("total") if isinstance(page, dict) else None
         if not isinstance(hits, list) or not isinstance(total, int) or isinstance(total, bool):
             raise _lookup_failed("the session search")
+        if page.get("stale") is True or page.get("config_stale") is True:
+            raise Refusal("the search index is stale; run `lore reindex` and try again", "index-stale")
         for hit in hits:
             if not isinstance(hit, dict) or not isinstance(hit.get("id"), str) or not isinstance(hit.get("vault"), str):
                 raise _lookup_failed("the session search")
@@ -3361,7 +3365,7 @@ _LOOKUP_EXIT_CODES = {
     "reopen-abandoned": LOOKUP_CODES | GATE_CODES,
     "entry": LOOKUP_CODES,
     "task-line": LOOKUP_CODES,
-    "tally": LOOKUP_CODES,
+    "tally": LOOKUP_CODES | {"index-stale"},
 }
 
 

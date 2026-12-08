@@ -12,7 +12,7 @@ import re
 import shlex
 import stat
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -6913,6 +6913,33 @@ def test_tally_exits_2_without_a_line_or_any_lore_text_when_a_lookup_fails(capsy
     assert code == 2 and "tally:" not in out
     assert reason_of(err) == "lookup-failed"
     assert "SECRET" not in out + err and "Traceback" not in err
+
+
+def stale_search_page(lore, **flags):
+    """The page the tally search gets from real lore, with the staleness flags set as given."""
+    query = f"kind:session and updated-at>={(date.fromisoformat(TALLY_SINCE) - timedelta(days=1)).isoformat()}"
+    done = lore(["search", "--json", "--limit", str(fw.SEARCH_PAGE), "--offset", "0", query])
+    assert done.returncode == 0, done.stderr
+    page = json.loads(done.stdout)
+    assert page["hits"], "the real page must hold the session note"
+    return json.dumps({**page, **flags})
+
+
+@pytest.mark.parametrize("flag", ["stale", "config_stale"])
+def test_tally_refuses_a_search_page_that_reports_the_index_stale(capsys, tmp_path, flag):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY))
+    lore.inject(["search"], returncode=0, stdout=stale_search_page(lore, **{flag: True}))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 2 and "tally:" not in out
+    assert reason_of(err) == "index-stale"
+
+
+def test_tally_prints_the_line_when_no_search_page_reports_the_index_stale(capsys, tmp_path):
+    lore = tally_lore(tmp_path, tally_pair("checker-dropped", CHECKER_WHY))
+    lore.inject(["search"], returncode=0, stdout=stale_search_page(lore, stale=False, config_stale=False))
+    code, out, err = run_tally(lore, capsys)
+    assert code == 0, err
+    assert figures(out) == figure_row(checked=1, **{"checker drops": 1})
 
 
 @pytest.mark.parametrize(
