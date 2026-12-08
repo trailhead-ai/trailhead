@@ -253,6 +253,47 @@ def _loop(doc):
 def test_a_loop_with_item_and_none_outcomes_validates(tmp_path, agents):
     loaded = _load(tmp_path, agents, _doc(_loop))
     assert loaded["steps"]["each"]["outcomes"] == {"item": "draft", "none": "stop"}
+    assert all(step["item_limit"] is None for step in loaded["steps"].values())
+
+
+@pytest.mark.parametrize("limit", [1, 100])
+def test_a_loop_with_an_item_limit_loads_and_carries_the_value(tmp_path, agents, limit):
+    def f(doc):
+        _loop(doc)
+        _step(doc, "each")["item_limit"] = limit
+
+    loaded = _load(tmp_path, agents, _doc(f))
+    assert loaded["steps"]["each"]["item_limit"] == limit
+    assert loaded["steps"]["draft"]["item_limit"] is None
+
+
+def _limit_on_non_loop(doc):
+    _step(doc, "each")["item_limit"] = 5
+
+
+def _limit(value):
+    def f(doc):
+        _loop(doc)
+        _step(doc, "each")["item_limit"] = value
+
+    return f
+
+
+ITEM_LIMIT_REFUSALS = [
+    ("non-loop-script", _limit_on_non_loop, "item-limit-not-loop"),
+    ("zero", _limit(0), "item-limit-out-of-range"),
+    ("negative", _limit(-1), "item-limit-out-of-range"),
+    ("over-100", _limit(101), "item-limit-out-of-range"),
+    ("boolean", _limit(True), "bad-type"),
+    ("string", _limit("5"), "bad-type"),
+    ("float", _limit(2.5), "bad-type"),
+]
+
+
+@pytest.mark.parametrize("mutate,code", [r[1:] for r in ITEM_LIMIT_REFUSALS], ids=[r[0] for r in ITEM_LIMIT_REFUSALS])
+def test_a_bad_item_limit_is_refused_with_its_reason_code(tmp_path, agents, mutate, code):
+    err = _refusal(tmp_path, agents, _doc(mutate))
+    assert (err.code, err.step, err.field) == (code, "each", "item_limit")
 
 
 def test_a_loop_missing_its_none_outcome_is_refused(tmp_path, agents):

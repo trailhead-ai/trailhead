@@ -9,6 +9,7 @@ LoreRunner.
 from __future__ import annotations
 
 import ast
+import copy
 import io
 import json
 import os
@@ -954,8 +955,16 @@ def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_mov
     ]
 
 
-def test_a_loop_script_that_never_returns_none_parks_at_the_item_cap(world):
-    world.use(SELF_LOOP)
+def _self_loop_with_limit(limit):
+    doc = copy.deepcopy(SELF_LOOP)
+    if limit is not None:
+        doc["steps"][0]["item_limit"] = limit
+    return doc
+
+
+@pytest.mark.parametrize("limit,parks_after", [(None, 21), (3, 4), (25, 26)])
+def test_a_loop_script_that_never_returns_none_parks_at_the_item_cap(world, limit, parks_after):
+    world.use(_self_loop_with_limit(limit))
     world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
     world.open()
 
@@ -963,7 +972,39 @@ def test_a_loop_script_that_never_returns_none_parks_at_the_item_cap(world):
 
     assert action["action"] == "park" and action["reason"] == "loop-cap" and action["step"] == "each"
     items = [e for e in world.log("preparation-step") if e["data"]["outcome"] == "item"]
-    assert len(items) == run_engine.ITEM_CAP + 1
+    assert len(items) == parks_after
+
+
+def test_a_loop_returning_exactly_its_own_limit_of_items_then_none_reaches_its_end(world):
+    world.use(_self_loop_with_limit(3))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "x"}] * 3 + [{"outcome": "none"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["step"] == "wrap"
+
+
+def test_the_loop_cap_park_names_the_steps_own_limit(world):
+    world.use(_self_loop_with_limit(3))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["limit"] == 3
+    assert "more than 3 items" in action["message"] and "20" not in action["message"]
+
+
+def test_the_loop_cap_park_names_the_engine_limit_when_the_step_sets_none(world):
+    world.use(_self_loop_with_limit(None))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["limit"] == run_engine.ITEM_CAP
+    assert "more than 20 items" in action["message"]
 
 
 def test_a_propose_stale_cycle_parks_at_the_step_visit_cap(world):
@@ -1003,9 +1044,10 @@ def test_a_script_that_fails_logs_a_preparation_step_with_the_failure_outcome_be
     assert "item" not in prep["data"]
 
 
-def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(world):
-    world.use(SELF_LOOP)
-    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}] * 5 + [1]
+@pytest.mark.parametrize("limit,parks_after", [(None, 21), (3, 4)])
+def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(world, limit, parks_after):
+    world.use(_self_loop_with_limit(limit))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}] * 2 + [1]
     world.open()
 
     assert world.next().json["reason"] == "script-failed"
@@ -1014,7 +1056,7 @@ def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(w
 
     assert action["reason"] == "loop-cap"
     items = [e for e in world.log("preparation-step") if e["data"]["outcome"] == "item"]
-    assert len(items) == run_engine.ITEM_CAP + 1
+    assert len(items) == parks_after
 
 
 # -- records over the log ---------------------------------------------------

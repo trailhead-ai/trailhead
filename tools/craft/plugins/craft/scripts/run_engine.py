@@ -53,7 +53,8 @@ answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
 `second-failure` (a worker's second attempt at a step failed), `loop-cap` (a loop script returned `item`
-more than ITEM_CAP times), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times already),
+more than the step's `item_limit` times, ITEM_CAP when the step sets none; the park action carries `limit`),
+`step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times already),
 `script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
 step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
 event of its own. The `second-failure` message also names the latest denial that blocked a call of the parked
@@ -359,8 +360,9 @@ def _after_script(step, seq, here, history, stepfile, records) -> dict:
             "loop": "item" in step["outcomes"],
         }
     outcome = prepared[-1]["data"]["outcome"]
-    if outcome == "item" and _item_count(history, step["name"]) > ITEM_CAP:
-        return _park("loop-cap", step["name"])
+    limit = step.get("item_limit") or ITEM_CAP
+    if outcome == "item" and _item_count(history, step["name"]) > limit:
+        return _park("loop-cap", step["name"], limit=limit)
     target = step["outcomes"].get(outcome)
     if target is None:
         return _park("no-route", step["name"])
@@ -550,7 +552,7 @@ PARK_MESSAGES = {
         "reports under the run directory, then decide whether to restart the step."
     ),
     "loop-cap": (
-        "The loop at step {step} returned more than " + str(ITEM_CAP) + " items, so the run is parked. "
+        "The loop at step {step} returned more than {limit} items, so the run is parked. "
         "No record changed. Look at the script's output for why it never says none, then run next again."
     ),
     "step-visit-cap": (
@@ -579,7 +581,10 @@ PARK_MESSAGES = {
 
 def describe(action: dict, denial: str | None = None) -> str:
     message = PARK_MESSAGES.get(action.get("reason"), "The run is parked. No record changed.").format(
-        role=action.get("role"), step=action.get("step"), reason_code=action.get("reason_code")
+        role=action.get("role"),
+        step=action.get("step"),
+        reason_code=action.get("reason_code"),
+        limit=action.get("limit"),
     )
     if denial and action.get("reason") == "second-failure":
         message += f" The worker guard's latest denial in this run: {denial}."

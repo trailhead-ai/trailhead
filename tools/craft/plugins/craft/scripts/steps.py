@@ -16,7 +16,8 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              in the scripts directory whose `check_file(path)` judges the file: None when it holds, or
              (reason-code, reason) when it does not; the file must be named in `files`; optional), tools (the
              most tools the agent may hold; optional)
-    script   script, outcomes
+    script   script, outcomes, item_limit (a loop only: the most consecutive `item` outcomes before the run is
+             parked `loop-cap`, an integer 1 to 100, never a boolean; the engine-wide 20 when absent)
     ask      outcomes, render (a script that renders the ask's message; optional)
     end      nothing further
 
@@ -38,7 +39,7 @@ definition; the same fail-closed reading applies.
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
      "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "outcomes", "success",
-                      "requires", "files", "file_keys", "file_checks"}}}
+                      "requires", "files", "file_keys", "file_checks", "item_limit"}}}
 in file order, with a field a kind does not take (or a step leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
 file-level refusal.
@@ -64,7 +65,7 @@ _CHECK_MODULE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 KINDS = ("worker", "script", "ask", "end")
 _KIND_FIELDS = {
     "worker": {"agent", "procedure", "outcomes", "success", "requires", "files", "file_keys", "file_checks", "tools"},
-    "script": {"script", "outcomes"},
+    "script": {"script", "outcomes", "item_limit"},
     "ask": {"outcomes", "render"},
     "end": set(),
 }
@@ -246,6 +247,7 @@ def _check_step(raw, index, harness, agents_dir):
         "files": {},
         "file_keys": {},
         "file_checks": {},
+        "item_limit": None,
     }
     for key in ("agent", "script", "render"):
         if key in raw:
@@ -264,6 +266,17 @@ def _check_step(raw, index, harness, agents_dir):
             raise StepFileError(
                 "loop-missing-item", name, "outcomes", "a loop needs an 'item' outcome into the loop body"
             )
+        if "item_limit" in raw:
+            limit = raw["item_limit"]
+            if "item" not in outs:
+                raise StepFileError("item-limit-not-loop", name, "item_limit", "only a loop step takes an item_limit")
+            if isinstance(limit, bool) or not isinstance(limit, int):
+                raise StepFileError("bad-type", name, "item_limit", "item_limit must be an integer")
+            if not 1 <= limit <= 100:
+                raise StepFileError(
+                    "item-limit-out-of-range", name, "item_limit", f"item_limit {limit} is not from 1 to 100"
+                )
+            step["item_limit"] = limit
     if kind == "worker":
         succ = raw["success"]
         if not isinstance(succ, list) or not succ or not all(isinstance(s, str) for s in succ):
