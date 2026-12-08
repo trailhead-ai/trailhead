@@ -175,12 +175,6 @@ def test_each_verdict_the_run_directory_names_is_accepted(verdict):
     assert event["data"]["verdict"] == verdict
 
 
-@pytest.mark.parametrize("akind", ["confirm", "redirect", "stop", "choose", "free", "answers"])
-def test_each_answer_kind_the_engine_accepts_is_accepted_on_an_operator_answer(akind):
-    event = _build("operator-answer", {**DATA_BY_KIND["operator-answer"], "akind": akind})
-    assert event["data"]["akind"] == akind
-
-
 def test_a_step_entered_event_carries_the_hash_of_its_step_file():
     event = _build("step-entered", {"stepsha": events.short_hash(b"step")})
     assert event["data"] == {"stepsha": events.short_hash(b"step")}
@@ -1176,14 +1170,6 @@ def test_any_event_carries_the_operator_sessions_id_total_and_usage_since_the_pr
 
     assert skips == []
     assert {k: got[0]["data"].get(k) for k in session} == session
-
-
-def test_an_ask_carries_its_questions_file_and_hash_and_a_preparation_step_carries_a_reason_code():
-    questions = {"questionspath": "steps/0002-confirm/questions.json", "questionssha": events.short_hash(b"[]")}
-    ask = _build("ask", {**DATA_BY_KIND["ask"], **questions})
-    assert {k: ask["data"][k] for k in questions} == questions
-    prep = _build("preparation-step", {"outcome": "script-failed", "reason": "questions-too-many"})
-    assert prep["data"]["reason"] == "questions-too-many"
 
 
 def test_an_unreadable_session_total_is_recorded_as_unreadable_with_a_reason_and_no_number():

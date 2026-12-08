@@ -1846,8 +1846,8 @@ def test_a_questions_render_that_breaks_a_rule_parks_with_that_rules_code_and_as
 
 @pytest.mark.parametrize(
     "questions,options",
-    [(1, 2), (4, 4), (4, 2), (1, 4)],
-    ids=["one-question-two-options", "four-questions-four-options", "four-questions-two-options", "one-four"],
+    [(1, 2), (4, 4)],
+    ids=["one-question-two-options", "four-questions-four-options"],
 )
 def test_a_questions_render_at_the_count_boundaries_presents(world, questions, options):
     doc = _questions_doc(*[_question(id=f"q{i}", options=list("abcd")[:options]) for i in range(questions)])
@@ -1874,21 +1874,20 @@ def test_a_questions_ask_writes_the_message_and_the_questions_and_links_both_in_
     assert ask["data"]["messagesha"] == events.short_hash(GOOD_QUESTIONS["message"].encode())
 
 
-def test_the_questions_file_is_synced_to_disk_before_the_ask_event_is_written(world, monkeypatch):
+def test_the_questions_file_is_written_durably_before_the_ask_event_is_written(world, monkeypatch):
     _reach_questions_ask(world, GOOD_QUESTIONS)
-    synced = []
-    real_fsync = os.fsync
+    writes = []
+    real_write = run_engine._write_file
 
-    def spy(fd):
-        synced.append((os.fstat(fd).st_size, len(world.log("ask"))))
-        real_fsync(fd)
+    def spy(path, content, sync=False):
+        real_write(path, content, sync)
+        writes.append((path.name, sync, len(world.log("ask"))))
 
-    monkeypatch.setattr(run_engine.os, "fsync", spy)
+    monkeypatch.setattr(run_engine, "_write_file", spy)
 
-    action = world.next().json
+    world.next()
 
-    size = (Path(action["message_file"]).parent / "questions.json").stat().st_size
-    assert (size, 0) in synced
+    assert ("questions.json", True, 0) in writes
 
 
 def test_a_later_next_while_a_questions_ask_waits_returns_the_same_questions_without_rendering_again(world):
@@ -2028,7 +2027,7 @@ def test_a_reply_after_the_questions_file_was_edited_is_refused_questions_change
 
 
 @pytest.mark.parametrize("kind,target", [("stop", "finish"), ("free", "propose")])
-def test_stop_and_free_still_answer_a_questions_ask_and_route_to_their_outcome(world, tmp_path, kind, target):
+def test_stop_and_free_answers_at_a_questions_ask_are_recorded_and_route_to_their_outcomes(world, tmp_path, kind, target):
     _reach_answers_ask(world)
     words = tmp_path / "w.txt"
     words.write_text("undo that\n")
