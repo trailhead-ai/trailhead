@@ -1784,7 +1784,6 @@ def list_entries(spec: str, runner, *, folded_into: str | None, vault: str | Non
     return "\n".join(lines)
 
 
-_CHECKER_STATUS_RE = re.compile(r"nowhere: checker (chk-[0-9a-f]{8}): (?:merged into (F[1-9][0-9]*): )?(.*)", re.DOTALL)
 NO_RUN_ENTRIES_LINE = (
     "no entry of {run} is in {spec}: a build's checker drops of a run were never written to the spec and cannot be"
     " restored here"
@@ -1792,7 +1791,7 @@ NO_RUN_ENTRIES_LINE = (
 
 
 def _restorable_lines(e: followups.Entry, by_id: dict[str, followups.Entry]) -> list[str]:
-    run, target, reason = _CHECKER_STATUS_RE.match(e.status_detail or "").groups()
+    run, target, reason = _CHECKER_WHY_RE.match(e.status_detail or "").group("run", "into", "reason")
     if target is None:
         outcome = "dropped"
     else:
@@ -1840,7 +1839,7 @@ def list_restorable(spec: str, runner, *, vault: str, run: str | None, entry_ids
     count = 0
     if run is not None:
         named = [
-            e for e in entries if _is_checker_drop(e) and _CHECKER_STATUS_RE.match(e.status_detail).group(1) == run
+            e for e in entries if _is_checker_drop(e) and _CHECKER_WHY_RE.match(e.status_detail)["run"] == run
         ]
         if not named:
             return "\n".join(
@@ -1936,12 +1935,9 @@ def _is_restored_copy(candidate: followups.Entry, source: followups.Entry) -> bo
     return candidate.found == _restored_found(source) and ("restored by operator", None) in candidate.verdicts
 
 
-_CHECKER_DROP_RE = re.compile(r"nowhere: checker chk-[0-9a-f]{8}: ")
-
-
 def _is_checker_drop(entry: followups.Entry) -> bool:
     """Whether `entry` is dropped or merged by the checker (`dropped: nowhere: checker chk-<8 hex>: ...`)."""
-    return entry.status_kind == "dropped" and _CHECKER_DROP_RE.match(entry.status_detail or "") is not None
+    return entry.status_kind == "dropped" and _CHECKER_WHY_RE.match(entry.status_detail or "") is not None
 
 
 _REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
