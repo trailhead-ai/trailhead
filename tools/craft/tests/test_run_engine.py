@@ -2027,7 +2027,9 @@ def test_a_reply_after_the_questions_file_was_edited_is_refused_questions_change
 
 
 @pytest.mark.parametrize("kind,target", [("stop", "finish"), ("free", "propose")])
-def test_stop_and_free_answers_at_a_questions_ask_are_recorded_and_route_to_their_outcomes(world, tmp_path, kind, target):
+def test_stop_and_free_answers_at_a_questions_ask_are_recorded_and_route_to_their_outcomes(
+    world, tmp_path, kind, target
+):
     _reach_answers_ask(world)
     words = tmp_path / "w.txt"
     words.write_text("undo that\n")
