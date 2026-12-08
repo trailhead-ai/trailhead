@@ -4853,6 +4853,48 @@ def test_a_drop_whose_reason_forges_the_checker_prefix_is_refused_and_nothing_is
     assert spec_now(lore) == spec_before and update_calls(lore) == [] and entries(lore) == []
 
 
+ENTRY_MOVE_RESERVED_REASONS = [
+    pytest.param("fold", entry_md(1), 'needed (operator answered: "ok")', id="answer-note-on-a-fold"),
+    pytest.param("restore", entry_md(1, status="dropped: nowhere: obsolete"), 'needed (operator answered: "ok")',
+                 id="answer-note-on-an-ordinary-restore"),
+    pytest.param("fold", entry_md(1), f"check: keep {RUN}", id="check-text-on-a-fold"),
+    pytest.param("drop", entry_md(1), "check: unchecked no-verdict; nowhere: gone", id="check-text-on-a-drop"),
+]
+
+
+@pytest.mark.parametrize("kind, entry, reason", ENTRY_MOVE_RESERVED_REASONS)
+def test_an_entry_reason_that_reads_as_the_checkers_own_text_is_refused_and_nothing_is_written(
+    capsys, tmp_path, kind, entry, reason
+):
+    lore = spec_lore(tmp_path, spec_body(entry))
+    spec_before = spec_now(lore)
+    code, out, err = run_entry(transition(kind, ("F1",), reason=reason), lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "reserved-check-text"
+    assert spec_now(lore) == spec_before and update_calls(lore) == [] and entries(lore) == []
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ['it fixes the check: keep path', 'the note (operator answered: "ok") was quoted, then more text'],
+    ids=["marker-inside", "answer-note-inside"],
+)
+def test_an_entry_reason_that_only_mentions_the_checkers_text_inside_is_still_written(capsys, tmp_path, reason):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    code, _, err = run_entry(transition("fold", ("F1",), reason=reason), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F1"].status_kind == "folded"
+
+
+def test_a_decision_reason_that_begins_with_the_checkers_text_is_refused_and_nothing_is_captured(capsys, tmp_path):
+    lore = session_lore(tmp_path)
+    doc = decision(reason=f"check: keep {RUN}")
+    code, out, err = run_decide(doc, lore, capsys)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "reserved-check-text"
+    assert lore.calls == []
+
+
 def test_a_drop_whose_reason_names_no_checker_run_is_still_written(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Real work")))
     code, _, err = run_entry(transition("drop", ("F1",), reason="nowhere: checker said so"), lore, capsys)

@@ -269,6 +269,9 @@ not open or dropped is refused `already-restored`, naming the copy's id; a copy 
 copy dropped again does not count (`_is_live_restored_copy`), so the restore lands a fresh copy. A checker drop is an
 entry dropped under `nowhere: checker chk-<8 hex>: ...` that also carries the checker's `drop` or `merge` verdict
 for that reason; a `drop` whose own reason begins that prefix is refused `reserved-checker-prefix`.
+Any `entry` move's reason, and a `decide` reason, that begins `check:` or ends with
+` (operator answered: "...")` is refused `reserved-check-text` with nothing captured or written: `tally` reads both
+as the checker's own text.
 Allowed moves: `fold` needs `open`; `done` and `reopen` need `folded into` this parent; `done` also needs a
 child of this parent at `done` whose `**Delivers:**` names the entry (`names_entry`), else `entry-not-built`.
 An entry already in the target state (`folded into` this parent for `fold`, `done by` this parent for
@@ -514,6 +517,7 @@ REASON_CODES = frozenset(
         "restore-needs-operator",
         "already-restored",
         "reserved-checker-prefix",
+        "reserved-check-text",
         "no-slice-parent",
         "bad-merge-target",
         "entry-not-built",
@@ -1239,6 +1243,7 @@ def build_decision(raw: str, env=None) -> Decision:
     where = tuple(where_raw)
     if kind == "dropped" and not reason:
         raise Refusal("a dropped decision needs a reason", "drop-without-reason")
+    _require_unreserved_reason(_clean(reason))
     if security:
         if not any(_LOCATION_RE.fullmatch(w) for w in where_raw):
             raise Refusal("a security finding needs a path:line location in where", "security-detail-without-location")
@@ -1556,6 +1561,22 @@ def _sentence(e: Logged) -> str:
     if e.kind == "separate":
         return f"Made a separate task {record}: {e.title}{_because(e.why)}."
     return f"Needs a brainstorm: {e.title}{_because(e.why)}."
+
+
+_ANSWERED_END_RE = re.compile(r'\(operator answered: ".*"\)\Z', re.S)
+
+
+def _require_unreserved_reason(reason: str) -> None:
+    """Refuse a session's own reason that reads as text only the checker's writers produce: the `check: ` state
+    prefix of a decision line's `why`, or the operator-answer note a restore of a checker drop ends with. `tally`
+    counts a line by that text, so a free-text reason may not carry it."""
+    text = reason.strip()
+    if text.startswith("check:") or _ANSWERED_END_RE.search(text):
+        raise Refusal(
+            "a reason may not begin `check:` or end with the operator-answer note; those are written by the checker's "
+            "own moves",
+            "reserved-check-text",
+        )
 
 
 _CHECKER_WHY_RE = re.compile(
@@ -2537,6 +2558,7 @@ def _check_move(m: Move) -> None:
         raise Refusal("every entry must be F<n>", "malformed-input")
     if m.kind not in ("done", "check") and not m.reason:
         raise Refusal(f"a {m.kind} needs a reason", "reason-required")
+    _require_unreserved_reason(m.reason)
 
 
 # --- reopen-abandoned ---------------------------------------------------------
@@ -3098,7 +3120,6 @@ SEARCH_PAGE = 200
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _PARENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 _UNCHECKED_WHY_RE = re.compile(r"check: unchecked [a-z-]+")
-_ANSWERED_WHY_RE = re.compile(r'.*\(operator answered: ".*"\)', re.S)
 TALLY_FIGURES = (
     "checked", "unchecked", "checker drops", "restores of checker drops", "operator overrules of drop verdicts",
 )
@@ -3124,7 +3145,7 @@ def _tally_figures(e: Logged) -> list[str]:
         figures.append("unchecked")
     if e.kind == "entry-kept" or e.why.startswith("check: kept by operator"):
         figures.append("operator overrules of drop verdicts")
-    if e.kind == "entry-restored" and _ANSWERED_WHY_RE.fullmatch(e.why):
+    if e.kind == "entry-restored" and _ANSWERED_END_RE.search(e.why):
         figures.append("restores of checker drops")
     return figures
 
