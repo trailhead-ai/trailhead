@@ -3097,7 +3097,6 @@ both targets are validated (an existing directory; no
 SEARCH_PAGE = 200
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _PARENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
-_HELD_DROP_WHY_RE = re.compile(rf"check: drop {_RUN_RE.pattern}: ")
 _UNCHECKED_WHY_RE = re.compile(r"check: unchecked [a-z-]+")
 _ANSWERED_WHY_RE = re.compile(r'.*\(operator answered: ".*"\)', re.S)
 TALLY_FIGURES = (
@@ -3106,12 +3105,12 @@ TALLY_FIGURES = (
 
 
 def _tally_date(value: str, flag: str) -> date:
-    if not _DATE_RE.fullmatch(value):
-        raise Refusal(f"{flag} must be a day written YYYY-MM-DD", "malformed-input")
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        raise Refusal(f"{flag} must be a day written YYYY-MM-DD", "malformed-input")
+    if _DATE_RE.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise Refusal(f"{flag} must be a day written YYYY-MM-DD", "malformed-input")
 
 
 def _tally_figures(e: Logged) -> list[str]:
@@ -3119,7 +3118,7 @@ def _tally_figures(e: Logged) -> list[str]:
     figures = []
     if e.kind in (CHECKER_DROPPED, ENTRY_CHECKER_DROPPED):
         figures += ["checked", "checker drops"]
-    elif e.why.startswith("check: keep ") or _HELD_DROP_WHY_RE.match(e.why):
+    elif e.why.startswith("check: keep ") or _HELD_DROP_RE.match(e.why):
         figures.append("checked")
     if _UNCHECKED_WHY_RE.match(e.why):
         figures.append("unchecked")
@@ -3177,16 +3176,12 @@ def _tally_holder(runner, parent: str, vault: str) -> str:
     """"mine" when `vault` holds the task `parent`, "other" when another vault does, "none" when no vault does."""
     if not _PARENT_RE.fullmatch(parent):
         return "none"
-    done = _call(runner, ["record", "show", parent, "--json", f"--vault={vault}"])
-    if done.returncode == 0:
-        return "mine"
-    if not _tally_not_found(done, parent):
-        raise _lookup_failed(f"the parent {parent}")
-    done = _call(runner, ["record", "show", parent, "--json"])
-    if done.returncode == 0:
-        return "other"
-    if not _tally_not_found(done, parent):
-        raise _lookup_failed(f"the parent {parent}")
+    for holder, vault_args in (("mine", [f"--vault={vault}"]), ("other", [])):
+        done = _call(runner, ["record", "show", parent, "--json", *vault_args])
+        if done.returncode == 0:
+            return holder
+        if not _tally_not_found(done, parent):
+            raise _lookup_failed(f"the parent {parent}")
     return "none"
 
 
@@ -3221,11 +3216,8 @@ def tally(vault: str, since: date, until: date, runner) -> str:
                     counts[name] += 1
     return (
         f"tally: vault {vault} | {since.isoformat()}T00:00:00Z to {until.isoformat()}T23:59:59Z"
-        f" | checked: {counts['checked']} | unchecked: {counts['unchecked']}"
-        f" | checker drops: {counts['checker drops']}"
-        f" | restores of checker drops: {counts['restores of checker drops']}"
-        f" | operator overrules of drop verdicts: {counts['operator overrules of drop verdicts']}"
-        f" | unattributed lines: {unattributed}"
+        + "".join(f" | {name}: {counts[name]}" for name in TALLY_FIGURES)
+        + f" | unattributed lines: {unattributed}"
     )
 
 
