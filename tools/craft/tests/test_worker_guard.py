@@ -490,6 +490,82 @@ class TestWrites:
         denied(world.call(payload), "Write", "no-current-worker", role="slice-entry-checker")
 
 
+# -- a step with several worker branches ---------------------------------------
+
+
+class TestGroupStepWrites:
+    @pytest.fixture
+    def council(self, world, tmp_path):
+        """A run on a group step with two branches open, each with its own agent; (plugin env, {branch: attempt})."""
+        plugin = tmp_path / "group-plugin"
+        (plugin / "skills" / "x").mkdir(parents=True)
+        (plugin / "a.md").write_text("text\n")
+        branches = [
+            {"name": "north", "agent": "reviewer-north", "procedure": ["a.md"]},
+            {"name": "south", "agent": "reviewer-south", "procedure": ["a.md"]},
+        ]
+        doc = {"steps": [{"name": "council", "kind": "worker", "branches": branches}]}
+        (plugin / "skills" / "x" / "steps.json").write_text(json.dumps(doc))
+        world.open_run()
+        out = world.run_dir(
+            "begin", "--run", world.run, "--step", "council", "--branches", "north,south",
+            "--outcomes", "DONE", "--success", "DONE",
+        )
+        attempts = {
+            ln.split()[1]: Path(ln.split("dir: ")[1]) for ln in out.splitlines() if ln.startswith("branch: ")
+        }
+        return {"CLAUDE_PLUGIN_ROOT": str(plugin)}, attempts
+
+    def write(self, world, env, role, target):
+        return world.call(world.payload("Write", {"file_path": str(target)}, agent=f"craft:{role}"), env)
+
+    def test_a_branch_role_may_write_inside_its_own_open_attempt(self, world, council):
+        env, attempts = council
+
+        allowed(self.write(world, env, "reviewer-north", attempts["north"] / "notes.md"))
+        allowed(self.write(world, env, "reviewer-south", attempts["south"] / "notes.md"))
+
+    def test_a_branch_role_writing_inside_another_branchs_attempt_is_denied_as_no_current_worker(
+        self, world, council
+    ):
+        env, attempts = council
+
+        denied(
+            self.write(world, env, "reviewer-north", attempts["south"] / "notes.md"),
+            "Write",
+            "no-current-worker",
+            role="reviewer-north",
+        )
+
+    def test_a_branch_role_writing_outside_every_attempt_is_denied_as_write_outside_attempt(self, world, council):
+        env, _ = council
+
+        denied(
+            self.write(world, env, "reviewer-north", world.repo / "new.txt"),
+            "Write",
+            "write-outside-attempt",
+            role="reviewer-north",
+        )
+
+    def test_branches_sharing_one_agent_may_write_into_each_others_open_attempts(self, world, council, tmp_path):
+        env, attempts = council
+        doc = {
+            "steps": [
+                {
+                    "name": "council",
+                    "kind": "worker",
+                    "branches": [
+                        {"name": n, "agent": "shared-reviewer", "procedure": ["a.md"]} for n in ("north", "south")
+                    ],
+                }
+            ]
+        }
+        (Path(env["CLAUDE_PLUGIN_ROOT"]) / "skills" / "x" / "steps.json").write_text(json.dumps(doc))
+
+        allowed(self.write(world, env, "shared-reviewer", attempts["north"] / "notes.md"))
+        allowed(self.write(world, env, "shared-reviewer", attempts["south"] / "notes.md"))
+
+
 # -- several open runs in one placement --------------------------------------
 
 
@@ -775,6 +851,29 @@ class TestHookWithoutCheckout:
         assert "rule=guard-unavailable" in worker.stderr
         assert executor.returncode == 0, executor.stderr
         assert operator.returncode == 0, operator.stderr
+
+    @pytest.mark.parametrize("rules_present", [True, False])
+    def test_a_group_step_file_makes_each_branch_agent_a_denied_run_worker_and_no_other_agent(
+        self, world, hook, tmp_path, rules_present
+    ):
+        plugin = tmp_path / "composed" / "craft"
+        (plugin / "skills" / "council").mkdir()
+        branches = [
+            {"name": n, "agent": f"reviewer-{n}", "procedure": ["agents/executor.md"]} for n in ("north", "south")
+        ]
+        group = {"steps": [{"name": "council", "kind": "worker", "branches": branches}]}
+        (plugin / "skills" / "council" / "steps.json").write_text(json.dumps(group))
+        if not rules_present:
+            (plugin / "scripts" / "worker_guard.py").unlink()
+        where = {"file_path": str(world.repo / "f.txt")}
+
+        north = hook(world.payload("Read", where, agent="craft:reviewer-north"))
+        south = hook(world.payload("Read", where, agent="craft:reviewer-south"))
+        executor = hook(world.payload("Read", where, agent="craft:executor"))
+
+        assert north.returncode == 2 and "rule=guard-unavailable" in north.stderr
+        assert south.returncode == 2 and "rule=guard-unavailable" in south.stderr
+        assert executor.returncode == 0, executor.stderr
 
 
 class TestHookStampedEntry:

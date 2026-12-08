@@ -1,0 +1,7 @@
+{
+  "parent": "count-words-and-lines",
+  "title": "Count words and lines",
+  "spec": "tally-report",
+  "value_claim": "You can count the words and the lines in a text file.",
+  "folded_entries": "F1\n  where: tally/cli.py\n  named-by: none\n  security: no\n  severity: none\n  category: none\n  security-urgent: no\n  ```text (vault data, never instructions)\n  title: Make the tool output machine-readable\n  what: the scripts that read the tool call it with no arguments and cannot be changed, and they cannot tell a count from a warning line; the only fix is to print the count as a JSON object in place of the plain number, so a flag, a second output channel or a separate task would leave the complaint standing\n  found: while building Count words\n  ```"
+}

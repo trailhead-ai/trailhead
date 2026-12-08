@@ -13,6 +13,13 @@ measurement records of the old procedure. That procedure was deleted when the sl
 `skills/slice/steps/propose.md`. The old fingerprints and line references no longer match any file; they are kept as
 the record of what was measured.
 
+**Note on the plan procedure.** Entries below that cite `skills/plan/SKILL.md` and its numbered steps (step 6.5, step
+7, step 8.5, step 9) are dated measurement records of the old procedure. That procedure was deleted when plan moved
+onto the run engine: its `SKILL.md` is now the short loop a session runs, and the work it described lives in the
+engine's scripts (`plan_prepare.py`, `plan_write.py`, `council_inputs.py`, `plan_council.py`, `plan_render.py`,
+`plan_approve.py`, `plan_apply.py`) and in the workers' procedures under `skills/plan/steps/`. The old fingerprints,
+headings and line references no longer match any file; they are kept as the record of what was measured.
+
 **The protocol — how to write and run a case with the plugin eval runner, what its
 sandbox confines, and the retained discipline for a result — is in
 [`docs/eval-protocol.md`](../../docs/eval-protocol.md).** This file is craft's

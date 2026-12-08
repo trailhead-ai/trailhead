@@ -172,6 +172,27 @@ def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, fie
     assert err.value.reason == f"bad-value:{field}"
 
 
+@pytest.mark.parametrize(
+    "akind",
+    [
+        "confirm",
+        "redirect",
+        "stop",
+        "choose",
+        "free",
+        "approve",
+        "answer",
+        "override",
+        "change",
+        "disposition",
+        "council",
+    ],
+)
+def test_each_answer_kind_the_engine_accepts_is_accepted_by_the_writer(akind):
+    event = _build("operator-answer", {**DATA_BY_KIND["operator-answer"], "akind": akind})
+    assert event["data"]["akind"] == akind
+
+
 @pytest.mark.parametrize("verdict", ["valid", "failed", "interrupted"])
 def test_each_verdict_the_run_directory_names_is_accepted(verdict):
     event = _build("attempt-verdict", {**DATA_BY_KIND["attempt-verdict"], "verdict": verdict})

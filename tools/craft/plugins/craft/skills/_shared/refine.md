@@ -57,8 +57,9 @@ Mirror execute's shape detection so the two callers cannot disagree about what s
 what *resolves* means too.
 
 - **The render shows more than one line** → the task has children, and **any task with children —
-  refuse and route to `/craft:plan`**. Refine promotes a leaf; a task that already has children is a
-  plan, and reshaping a plan is planning's job, not refine's.
+  refuse**. Refine promotes a leaf; a task that already has children is a plan, and reshaping a plan
+  is not refine's job. When the children came from `/craft:slice`, the next step is
+  `/craft:plan task/<parent>`; otherwise route the work to `/craft:brainstorm`.
 - **One line and no `parent` key** → standalone. Proceed.
 - **One line and the sidecar carries a `parent` key** → the same ambiguous case execute names. Do
   not classify it silently, and **do not redirect before the value resolves** — run
@@ -109,8 +110,8 @@ Three outcomes:
 2. **Hits a gap** → run the self-serve resolution pass (Step 2). Only a gap that survives it
    escalates (Step 5).
 3. **Needs two or more independently-committable cuts, or the what/why itself is unsettled** → do
-   not promote. Route to `/craft:plan` (or `/craft:brainstorm` when the objectives are still open)
-   per Step 5.
+   not promote. Route to `/craft:brainstorm` per Step 5; `/craft:plan` is named only with a slice
+   parent (`task/<parent>` from `/craft:slice`), which a leaf does not have.
 
 ## Step 2 — Self-serve resolution (mandatory, both modes)
 
@@ -281,14 +282,14 @@ Write the drafted **partial** payload — everything you could fill — then app
 
 **Recommended answer:** <your best call, and why>
 
-[Route: /craft:plan — ROUTE OUTCOMES ONLY; delete this whole line otherwise]
+[Route: /craft:brainstorm — ROUTE OUTCOMES ONLY; delete this whole line otherwise]
 ```
 
 The last line is a placeholder, not part of the template body: it appears **only** for a route
-outcome (outcome 3 in Step 1), and then as a bare `Route: /craft:plan` line with the bracket and the
-note stripped. Use `Route: /craft:plan` when the work needs two or more independently-committable
-cuts, or `/craft:brainstorm` when the what/why itself is unsettled. For an ordinary surviving
-question the line is not written at all.
+outcome (outcome 3 in Step 1), and then as a bare `Route: /craft:brainstorm` line with the bracket
+and the note stripped. Use it both when the work needs two or more independently-committable cuts
+and when the what/why itself is unsettled. For an ordinary surviving question the line is not
+written at all.
 
 **What a route outcome writes** is exactly three things: whatever payload fields you had already
 drafted — there may be none, and you do not fill more in to round the write out — this section
@@ -296,9 +297,9 @@ carrying the routing question and its `Route:` line, and a sidecar label naming 
 payload is **informational for whoever picks the work up in planning, not a promotion candidate**;
 the route, not the payload, is the outcome.
 
-Write the sidecar label with `--label route=plan` or `--label route=brainstorm` on the same
-`lore record update` invocation as the body write — never a separate write, since a follow-up write
-could land on a record whose body has since changed shape.
+Write the sidecar label `--label route=brainstorm` on the same `lore record update` invocation as
+the body write — never a separate write, since a follow-up write could land on a record whose body
+has since changed shape.
 
 Then stop: **status stays `open`**. **Never invent** an answer to an operator decision — the entire
 safety case for dispatching refine as a subagent with no human channel rests on that one rule.
@@ -322,14 +323,13 @@ follows it, so batching questions wastes the later ones.
 - **A defer** ("skip it", "not now", no answer) falls back to the unattended escalation behavior for
   that task: record the question in the section above, leave the task `open`, and move on.
 - **A route outcome** is asked the same way, because the routing recommendation *is* the question
-  ("this looks like two separately committable cuts; route it to `/craft:plan`?"), pre-loaded with
-  the evidence behind that read. An answer settles the route; a defer falls back to the unattended
-  escalation for it — `Route:` line included, so the recommendation is not lost along with the
-  question. An answer can also reject the route — deciding the task is a leaf after all — and that
-  rejection writes no label at all.
-- **An answer that confirms the route** writes the sidecar label (`--label route=plan` or
-  `--label route=brainstorm`) on the same `lore record update` invocation as the body write, exactly
-  as the unattended path does.
+  ("this looks like two separately committable cuts; route it to `/craft:brainstorm`?"), pre-loaded
+  with the evidence behind that read. An answer settles the route; a defer falls back to the
+  unattended escalation for it — `Route:` line included, so the recommendation is not lost along
+  with the question. An answer can also reject the route — deciding the task is a leaf after all —
+  and that rejection writes no label at all.
+- **An answer that confirms the route** writes the sidecar label (`--label route=brainstorm`) on the
+  same `lore record update` invocation as the body write, exactly as the unattended path does.
 
 ### Promotion clears the escalation
 

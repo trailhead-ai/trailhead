@@ -112,10 +112,12 @@ A success outcome may also name files (begin's --require-file, kept in step.json
 be a regular file in the attempt folder, listed or not, and a name ending in .json must hold one JSON object. A
 `--require-key FILE=key+key` (kept as file_keys) also needs each key to hold a non-empty string in that object.
 A `--check-file FILE=module` (kept as file_checks) hands the file to `check_file(path)` of that module in the
-scripts directory: None passes, and (reason-code, reason) fails the report with that reason-code. Such a module
-may also hold `REMEDIES`, reason-code to what to change, which `remedy_for` hands a retrying worker. The failed
-attempt-verdict records the check's own refusal message as `detail` (scrubbed, printable, at most 400 characters), so
-the retry is told what the check refused, not only the code; a failure no file check judged records no detail.
+scripts directory (`check_file(path, run_dir=<the run root>)` when it takes a `run_dir`, so a check reads the run's own
+files and never searches upward): None passes, and (reason-code, reason) fails the report with that reason-code.
+Such a module may also hold `REMEDIES`, reason-code to what to change, which `remedy_for` hands a retrying worker. The
+failed attempt-verdict records the check's own refusal message as `detail` (scrubbed, printable, at most 400
+characters), so the retry is told what the check refused, not only the code; a failure no file check judged records no
+detail.
 A missing file is failed with file-missing, an unreadable one or one without its keys with file-malformed.
 
 close writes run-closed, removes a cache-placed directory whose run.json names
@@ -143,6 +145,7 @@ import errno
 import fcntl
 import hashlib
 import importlib
+import inspect
 import json
 import os
 import re
@@ -1109,7 +1112,10 @@ def _run_file_check(path: Path, module: str) -> None:
     if not CHECK_MODULE_RE.fullmatch(module):
         raise Refusal(f"the file check {module[:40]!r} is not a module name", "unsafe-value")
     try:
-        found = importlib.import_module(module).check_file(path)
+        check = importlib.import_module(module).check_file
+        found = (
+            check(path, run_dir=path.parents[4]) if "run_dir" in inspect.signature(check).parameters else check(path)
+        )
     except (ImportError, AttributeError):
         raise Refusal(f"the file check {module} could not be loaded", "file-check-unavailable") from None
     if found is None:

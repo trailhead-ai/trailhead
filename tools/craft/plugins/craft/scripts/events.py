@@ -191,7 +191,22 @@ _KIND_FIELDS = {
     "report-outcome": {"outcome": (_name, True), "reportpath": (_path, False), "reportsha": (_hash, False)},
     "decision": {"option": (_int, True), "basis": (_enum("operator", "recommendation", "session"), True)},
     "operator-answer": {
-        "akind": (_enum("confirm", "redirect", "stop", "choose", "free"), True),
+        "akind": (
+            _enum(
+                "confirm",
+                "redirect",
+                "stop",
+                "choose",
+                "free",
+                "approve",
+                "answer",
+                "override",
+                "change",
+                "disposition",
+                "council",
+            ),
+            True,
+        ),
         "outcome": (_name, False),
         "answerpath": (_path, True),
         "answersha": (_hash, True),

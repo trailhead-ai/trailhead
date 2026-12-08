@@ -342,10 +342,11 @@ def _shipped_worker_agents():
         (Path(__file__).resolve().parents[2] / "tools/craft/plugins/craft/skills").glob("*/steps.json")
     )
     pairs = [
-        (f.parent.name, step["agent"])
+        (f.parent.name, branch["agent"])
         for f in steps_files
         for step in json.loads(f.read_text())["steps"]
         if step.get("kind") == "worker"
+        for branch in (step["branches"] if "branches" in step else [step])
     ]
     assert pairs, "no shipped steps.json names a worker step"
     return pairs

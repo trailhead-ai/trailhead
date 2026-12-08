@@ -3,6 +3,8 @@
 
     Refusal         an exception carrying a stable reason code and an exit code
     safe(text)      control-character neutralizer, then credential scrub
+    safe_keeping_paths(text)
+                    `safe`, except that a file path of short segments is kept (see its docstring)
     clip(text, n)   text cut to n characters, so a scrub never sees unbounded input
     load_prior(p)   (body, revision) from a `lore record show <spec> --json` file
     read_stdin()    the proposed body, capped, UTF-8, non-empty
@@ -49,6 +51,61 @@ def clip(text: str, limit: int = ECHO_CHARS) -> str:
 
 def safe(text: str) -> str:
     return _scrub_credential_shaped(_neutralize_control_chars(text))
+
+
+_DIR_SEGMENT_RE = re.compile(r"[a-z0-9._-]{1,31}")
+_FILE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]{1,31}\.[a-z0-9]{1,8}")
+_PATH_EDGE_RE = re.compile(r"\(?(?P<core>[^()]*?)[,;)]*")
+_SECRET_NAMES = frozenset(
+    {"secret", "token", "password", "passwd", "api_key", "apikey", "bearer", "auth", "credential", "credentials"})
+
+
+def _is_path(token: str) -> bool:
+    """True for a plain file path: a token (a leading `(` and trailing `,`, `;` or `)` aside) that holds a `/`,
+    whose every segment but the last is 1 to 31 lowercase characters of `[a-z0-9._-]`, and whose last segment is
+    that same shape or a filename with an extension (`[A-Za-z0-9_-]{1,31}.[a-z0-9]{1,8}`), and is not the name of a
+    credential (with or without an extension); a segment `_scrub_credential_shaped` would change is never kept."""
+    edges = _PATH_EDGE_RE.fullmatch(token)
+    if edges is None or "/" not in edges.group("core"):
+        return False
+    core = edges.group("core")
+    *dirs, last = core.split("/")
+    if not all(_DIR_SEGMENT_RE.fullmatch(d) for d in dirs):
+        return False
+    if not (_DIR_SEGMENT_RE.fullmatch(last) or _FILE_SEGMENT_RE.fullmatch(last)):
+        return False
+    if last.split(".")[0].lower() in _SECRET_NAMES:
+        return False
+    return all(_scrub_credential_shaped(segment) == segment for segment in (*dirs, last))
+
+
+def safe_keeping_paths(text: str) -> str:
+    """`safe(text)`, except that a plain file path (see `_is_path`) is kept: `safe` redacts any path of about 30
+    characters or more as a credential-shaped run. Each whitespace-delimited token is judged on its own. The kept
+    tokens are swapped for one fixed word that equals no token of `text` and holds a digit, so the rules that redact
+    a digit-bearing value after a key or an arrow treat it as they would the path, `safe` runs once over the whole
+    text so its rules that span tokens (a key and its value, `Bearer` and its token) still see their context, and
+    the kept tokens go back in the places that word still holds. When the word was redacted or merged by a rule, so that
+    the places no longer match the kept tokens, the result is `safe(text)` unchanged."""
+    text = _neutralize_control_chars(text)
+    parts = re.split(r"(\s+)", text)
+    kept = [i for i in range(0, len(parts), 2) if _is_path(parts[i])]
+    if not kept:
+        return _scrub_credential_shaped(text)
+    taken = set(parts[::2])
+    mask = "x0" * 4
+    while mask in taken:
+        mask += "x0"
+    masked = list(parts)
+    for i in kept:
+        masked[i] = mask
+    out = re.split(r"(\s+)", _scrub_credential_shaped("".join(masked)))
+    slots = [j for j in range(0, len(out), 2) if out[j] == mask]
+    if len(slots) != len(kept):
+        return _scrub_credential_shaped(text)
+    for j, i in zip(slots, kept):
+        out[j] = parts[i]
+    return "".join(out)
 
 
 def load_prior(path_str: str) -> tuple[str, str]:
