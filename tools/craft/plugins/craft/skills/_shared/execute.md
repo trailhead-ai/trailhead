@@ -185,6 +185,10 @@ block, no label, no status, no branch, no record. The `<why>` is the fixed phras
    the block is read, because a push failure, a block and a close all leave `craft/branch` in place
    and a block alone would not tell them apart:
    - a `craft/push=failed` label: `an earlier push failed; settle it by hand and clear the label`;
+   - a `craft/plan-awaiting-approval` or `craft/plan-council-pending` label, a plan still with the
+     plan ritual (`execute_claim.py` reads it, see [Claiming the
+     run](#claiming-the-run-at-first-dispatch)):
+     `the plan is not approved yet; run /craft:plan on this parent first`;
    - status `blocked`: `the record is blocked; clear the block first`;
    - status `done`: `the slice is already built; the PR step resumes it, not execute`;
    - status `dropped` or `superseded`: `the record is already closed`;
@@ -821,6 +825,20 @@ only after the operator has rebased. Execute never commits the design doc itself
 step stays its one owner.
 
 ### Claiming the run at first dispatch
+
+**Check the plan's marks before anything is written.** A parent that still carries
+`craft/plan-awaiting-approval` (written, not yet approved) or `craft/plan-council-pending` (changed
+since the council last reviewed it) belongs to `/craft:plan`, not to execute. Run, on the task the
+run was pointed at:
+
+```
+${CLAUDE_PLUGIN_ROOT}/scripts/execute_claim.py --parent <name>
+```
+
+Read its first stdout line. `outcome: clear` goes on to the claim below. `outcome: refused` stops
+the run before anything is written, with the reason `the plan is not approved yet; run /craft:plan
+on this parent first`: attended, say so and stop; under `--unattended`, the entry refusal above. A
+standalone task carries neither mark, so the check clears it.
 
 **Before this run's first dispatch of any agent** — the `assumption-prover` in step 1 counts just as
 much as the `executor` in step 3 — claim the plan in one command: flip the parent off `ready` and
