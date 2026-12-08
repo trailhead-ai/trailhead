@@ -383,6 +383,16 @@ def _oneoff_runs(cwd: str, env, lore: _Lore, now) -> list:
     return [(r[1], r[2]) for r in mine]
 
 
+def _holds_a_run_folder(runs_root: Path) -> bool:
+    """Whether runs_root holds any directory: every run is opened with its folder, so none means no open run,
+    and the event log need not be read to know it."""
+    try:
+        with os.scandir(runs_root) as entries:
+            return any(e.is_dir(follow_symlinks=False) for e in entries)
+    except OSError:
+        return False
+
+
 def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
     """The run directories of the open runs of the working directory's repository that started `role` on a step
     branch; none when no run is open, a run's state cannot be read, or only a one-off started it."""
@@ -391,6 +401,8 @@ def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
     ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
     try:
         pl = run_dir._place(ctx.git, cwd, env)
+        if not _holds_a_run_folder(pl.runs_root):
+            return []
         reads = [run_dir.read_run(ctx, cwd, o["runid"]) for o, _ in run_dir._open_runs(ctx, pl)]
     except Exception:
         return []

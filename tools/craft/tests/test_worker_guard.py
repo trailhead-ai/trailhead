@@ -916,6 +916,24 @@ class TestRetiredRole:
     def test_a_craft_role_no_open_run_started_stays_unjudged(self, world, pre_upgrade):
         allowed(world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent="craft:executor")))
 
+    def test_a_craft_role_in_a_repository_with_no_run_folder_is_judged_without_any_lore_call(self, world):
+        calls = []
+
+        def runner(argv, stdin=None):
+            calls.append(argv)
+            raise AssertionError(f"lore was called: {argv}")
+
+        allow, reason = worker_guard.decide(
+            "executor",
+            "Read",
+            {"file_path": str(world.repo / "f.txt")},
+            world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:executor"),
+            env=world.env,
+            runner=runner,
+        )
+
+        assert (allow, reason, calls) == (True, "", [])
+
     def test_a_retired_role_with_no_open_run_stays_unjudged(self, world):
         allowed(self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")}))
 
