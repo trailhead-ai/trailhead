@@ -494,8 +494,6 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
     steps = worker_steps(_plugin_root(env))
     oneoff = role == ONEOFF_ROLE
     unnamed = not oneoff and role not in {s["agent"] for s in steps}
-    if unnamed and tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS:
-        return True, ""
     if tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS and tool_name not in (WEB_FETCH, WEB_SEARCH):
         return True, ""
     lore = _Lore(runner)

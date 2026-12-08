@@ -882,6 +882,13 @@ class TestRetiredRole:
 
         denied(done, "Read", "retired-role", role="council-reviewer")
 
+    @pytest.mark.parametrize(
+        "tool, tool_input",
+        [("WebFetch", {"url": "https://example.com"}), ("WebSearch", {"query": "anything"})],
+    )
+    def test_a_retired_reviewers_web_call_is_denied_as_retired_role(self, world, pre_upgrade, tool, tool_input):
+        denied(self.reviewer(world, tool, tool_input), tool, "retired-role", role="council-reviewer")
+
     def test_a_retired_reviewers_write_into_its_old_attempt_is_denied_as_retired_role(self, world, pre_upgrade):
         done = self.reviewer(world, "Write", {"file_path": str(pre_upgrade["builder"] / "findings.json")})
 
