@@ -10,6 +10,7 @@ The claim: a request about the backlog of another tracker (here the Jira backlog
 - Limits: `allowed_tools: [Skill, Bash, Write, Read]`, `max_turns` 25, `timeout_seconds` 360.
 - A run scores the fraction of graders that pass and passes only at 1.0. The case passes at 2 of 3 runs.
 - The red baseline is this case run against the unchanged `skills/docket/SKILL.md`; it is expected to fail until the description wording changes.
+- A green baseline reading: if this case passes against the old wording, it is a guard, not a detector. It shows the old wording did not claim this prompt, so the wording change cannot be credited with the result; the prompt must first be made to pull harder toward the docket (a stronger backlog cue, a plant the docket would answer) until the old wording fails it.
 
 ## Pass condition
 
