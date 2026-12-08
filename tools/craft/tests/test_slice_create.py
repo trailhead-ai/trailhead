@@ -891,6 +891,54 @@ def test_an_entries_only_proposal_that_drops_an_awaiting_entry_on_the_stored_ans
     assert "status: dropped: nowhere: the operator judged it not worth doing" in shown(lore, SPEC)["body"]
 
 
+def two_awaiting_drops(lore, tmp_path, answer, grouped):
+    """An entries-only proposal dropping both awaiting entries on one stored answer, each move built only from
+    fields of slice-inputs.json: as one move naming both entries, or as one move per entry."""
+    seed_spec(lore, "the-spec", spec_body(ALL, ledger=[], followups=AWAITING + "\n" + AWAITING.replace("F1", "F2")))
+    seed_done_slice(lore, "the-spec", covers="AC4")
+    entries = sp.build_inputs(sp.gather_state(lore, sp.read_spec(lore, "the-spec", None)))["entries"]
+    assert [e["id"] for e in entries] == ["F1", "F2"] and len({e["parent"] for e in entries}) == 1
+    reason = "nowhere: the operator judged it not worth doing"
+    groups = [entries] if grouped else [[e] for e in entries]
+    moves = [
+        {"transition": "drop", "parent": g[0]["parent"], "entries": [e["id"] for e in g], "reason": reason,
+         "operator_answer": answer}
+        for g in groups
+    ]
+    return proposal_for(lore, tmp_path, title="Drop the cleanups", covers=[], criteria=[], entry_moves=moves)
+
+
+def test_two_awaiting_entries_dropped_on_one_stored_answer_as_one_move_each_plan_and_land_both_drops(
+    lore, capsys, tmp_path
+):
+    answer = "drop both, " + THE_ANSWER
+    extra = stored_answer(tmp_path, answer)
+    proposal = two_awaiting_drops(lore, tmp_path, answer, grouped=False)
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), (fields, err)
+    assert len([w for w in fields["write"] if w.startswith("entry-drop")]) == 2, fields
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["created"]), (fields, err)
+    body = shown(lore, SPEC)["body"]
+    assert body.count("status: dropped: nowhere: the operator judged it not worth doing") == 2, body
+
+
+def test_one_answered_move_naming_two_entries_is_refused_and_writes_nothing(lore, capsys, tmp_path):
+    answer = "drop both, " + THE_ANSWER
+    extra = stored_answer(tmp_path, answer)
+    proposal = two_awaiting_drops(lore, tmp_path, answer, grouped=True)
+    before = revisions(lore, [SPEC])
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal, *extra)
+
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["answered-drop-names-several-entries"]), (
+        fields, err,
+    )
+    assert revisions(lore, [SPEC]) == before
+
+
 @pytest.mark.parametrize(
     "length,outcome",
     [(372, "plan"), (followups.REASON_MAX, "plan"), (followups.REASON_MAX + 1, "refused")],

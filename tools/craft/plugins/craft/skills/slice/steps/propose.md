@@ -125,7 +125,11 @@ names.
   - `reason`: one line of at most 500 characters. For a drop it begins `nowhere:` or names the task
     that holds the work.
   - `operator_answer`: the operator's words from `answer_file`, verbatim, when the move carries out
-    their answer; otherwise null.
+    their answer; otherwise null. A move that carries `operator_answer` names exactly one entry: the
+    checker refuses an answered move that names several. When the answer covers several entries
+    ("drop all as the checker recommends"), write one move per entry, each with the same stored
+    words and its own `parent`. Only a move whose `operator_answer` is null may group entries that
+    share a parent.
 - For no proposal: `no-proposal.json`:
   `{"result": "complete" | "waiting" | "stopped", "reason": <one line>}`.
 - The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with

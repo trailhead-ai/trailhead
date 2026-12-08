@@ -14,5 +14,21 @@
     "severity": "low",
     "category": "cleanup",
     "parent": "task/shelf-first-slice"
+  },
+  {
+    "id": "F2",
+    "title": "Help text names a removed flag",
+    "what": "notes --help still names the --sort flag the command no longer takes. The checker found no caller depends on the text.",
+    "where": [
+      "notes/cli.py"
+    ],
+    "found": "while building the first slice",
+    "verdict": "drop",
+    "awaits_operator": true,
+    "security": false,
+    "security_urgent": false,
+    "severity": "low",
+    "category": "cleanup",
+    "parent": "task/shelf-first-slice"
   }
 ]
