@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead"]
+_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket"]
 _PROTOCOL = _REPO_ROOT / "docs" / "eval-protocol.md"
 
 _RUNNER_GUIDANCE = (
