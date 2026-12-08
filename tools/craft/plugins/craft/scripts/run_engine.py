@@ -1527,7 +1527,7 @@ def validate_answers(raw: bytes, questions: list[dict]) -> None:
             )
         if entry["choice"] is None and not entry["words"].strip():
             raise bad(
-                "answers-empty", f"question {qid} has no choice and no words", f"choose an option or say it in words"
+                "answers-empty", f"question {qid} has no choice and no words", "choose an option or say it in words"
             )
 
 
