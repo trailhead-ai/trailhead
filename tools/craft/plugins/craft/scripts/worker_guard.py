@@ -124,6 +124,7 @@ LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
 ONEOFF_ROLE = "oneoff-worker"
+WEB_DOMAIN_FILTERS = ("allowed_domains", "blocked_domains")
 ONEOFF_BRANCH = "oneoff"
 READ_TOOLS = ("Read", "Grep", "Glob")
 WEB_FETCH = "WebFetch"
@@ -697,6 +698,8 @@ def _web_rule(role, tool, tool_input, steps, root, state, run_rule) -> str | Non
         return "no-current-worker"
     entry = mine[0]
     if WEB_SEARCH not in (entry["tools"] or []):
+        return "web-query"
+    if isinstance(tool_input, dict) and any(tool_input.get(k) for k in WEB_DOMAIN_FILTERS):
         return "web-query"
     query = tool_input.get("query") if isinstance(tool_input, dict) else None
     if not _query_is_allowed(query, _input_words(root, entry)):

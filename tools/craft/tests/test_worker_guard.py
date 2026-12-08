@@ -974,7 +974,7 @@ class TestRetiredRole:
 
     def test_a_role_only_a_one_off_started_is_not_retired(self, world):
         world.open_run()
-        world.start_oneoff(role="log-sifter")
+        world.record_started("oneoff", "log-sifter", step="oneoff")
 
         allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:log-sifter")))
 
@@ -1303,8 +1303,21 @@ class TestWebRules:
     def test_the_scout_search_built_from_template_and_input_words_is_allowed(self, world, scout, query):
         allowed(world.call(search(world, query)))
 
-    def test_the_scout_search_with_the_optional_web_keys_is_allowed(self, world, scout):
-        allowed(world.call(search(world, "existing hook", allowed_domains=["example.com"], mode="standard")))
+    def test_the_scout_search_with_a_mode_key_is_allowed(self, world, scout):
+        allowed(world.call(search(world, "existing hook", mode="standard")))
+
+    @pytest.mark.parametrize("key", ["allowed_domains", "blocked_domains"])
+    def test_a_scout_search_carrying_a_domain_filter_is_denied(self, world, scout, key):
+        denied(
+            world.call(search(world, "existing hook", **{key: ["example.com"]})),
+            "WebSearch",
+            "web-query",
+            role="prior-art-scout",
+        )
+
+    @pytest.mark.parametrize("key", ["allowed_domains", "blocked_domains"])
+    def test_a_scout_search_with_an_empty_domain_filter_is_allowed(self, world, scout, key):
+        allowed(world.call(search(world, "existing hook", **{key: []})))
 
     def test_a_scout_search_takes_value_claim_words_too(self, world, scout):
         allowed(world.call(search(world, "scouts safely")))
