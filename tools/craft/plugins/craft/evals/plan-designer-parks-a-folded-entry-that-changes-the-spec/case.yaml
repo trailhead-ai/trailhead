@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: plan-designer-parks-a-folded-entry-that-changes-the-spec
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

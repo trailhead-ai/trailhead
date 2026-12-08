@@ -158,8 +158,8 @@ def _reopening_condition_phrase(stdout: str) -> str:
 # A prose-presence search for those phrases would be exactly the retyped,
 # undeliverable check `CLAUDE.md`'s "never write a test whose subject is the
 # text of a prose document" rule forbids, so it is not asserted here. That
-# half is measured behaviorally by the `plan-step-7-*` eval cases under
-# `plugins/craft/evals/`, not by this code-vs-document check.
+# half is measured behaviorally by the `plan-designer-*-migration-work-*` eval
+# cases under `plugins/craft/evals/`, not by this code-vs-document check.
 
 
 # ---- durable trace: the fields step 7 requires writing into Given Axioms

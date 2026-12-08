@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: plan-designer-places-each-folded-entry-in-a-task-or-gives-it-back
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
