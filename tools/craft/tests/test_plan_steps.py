@@ -700,6 +700,49 @@ def test_a_plan_with_a_task_lacking_an_extends_line_is_refused_at_the_report_wit
     assert not (attempt_dir(designer) / "report.json").exists()
 
 
+def put_plan_report(world, designer):
+    report = {"outcome": "designed", "summary": "Did it.", "decision": None, "files": ["plan.json"], "evidence": []}
+    return run_dir.main(
+        ["put", "--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--branch",
+         designer["branch"], "--seq", str(designer["seq"]), "--attempt", str(designer["attempt"]), "--kind", "report"],
+        stdin=io.BytesIO(json.dumps(report).encode()), env=world.env,
+    )
+
+
+def folded_designer(world, lore):
+    seed_spec(lore, SPEC, spec_body(followups=TWO_ENTRIES))
+    seed_parent(lore, body=BODY + f"\n**Folds:** spec/{SPEC}#F1, spec/{SPEC}#F2\n")
+    open_plan_run(world)
+    worker_returns(world, world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
+    return world.next().json
+
+
+def test_a_plan_placing_the_entries_the_run_folded_is_accepted_at_the_report(plan_world, lore, capsys):
+    designer = folded_designer(plan_world, lore)
+    attempt_dir(designer).joinpath("plan.json").write_text(json.dumps({**fold_plan(), "prior_art": []}))
+
+    code = put_plan_report(plan_world, designer)
+
+    assert code == 0, capsys.readouterr().err
+    assert (attempt_dir(designer) / "report.json").exists()
+
+
+def test_a_plan_resolving_an_entry_only_a_planted_inputs_file_calls_folded_is_refused_at_the_report(
+    plan_world, lore, capsys
+):
+    designer = folded_designer(plan_world, lore)
+    tasks = [task("First task"), task("Second task", depends_on=["First task"], resolves=["F1", "F9"])]
+    plan = three_task_plan(tasks=tasks, give_backs=[{"entry": "F2", "reason": "its work would balloon the slice"}])
+    attempt_dir(designer).joinpath("plan.json").write_text(json.dumps({**plan, "prior_art": []}))
+    attempt_dir(designer).joinpath("plan-inputs.json").write_text(json.dumps({"folded_entries": "entries: x\nF1\nF2\nF9\n"}))
+
+    code = put_plan_report(plan_world, designer)
+
+    err = capsys.readouterr().err
+    assert code != 0 and "reason-code: resolve-not-folded" in err
+    assert not (attempt_dir(designer) / "report.json").exists()
+
+
 # -- the shipped step file's two new workers ---------------------------------------------------------------------
 
 
@@ -1016,6 +1059,23 @@ def test_a_plan_giving_back_an_entry_that_is_not_folded_here_is_refused_before_a
     assert vault_state(lore) == before
 
 
+def test_a_plan_resolving_an_entry_the_run_never_folded_is_refused_even_beside_a_planted_inputs_file(
+    lore, capsys, tmp_path, target
+):
+    seed_two_folded(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    tasks = [task("First task"), task("Second task", depends_on=["First task"], resolves=["F1", "F9"])]
+    planted = json.dumps({"folded_entries": "entries: x\nF1\nF2\nF9\n"})
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(tasks=tasks, give_backs=[
+        {"entry": "F2", "reason": "its work would balloon the slice"}]), repo=target,
+        attachments={"plan-inputs.json": planted})
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["resolve-not-folded"]), err
+    assert vault_state(lore) == before
+
+
 # -- stale, replay and the order of the writes ------------------------------------------------------------------
 
 
@@ -1032,7 +1092,9 @@ def test_a_parent_changed_after_preparation_is_stale_and_nothing_is_written(lore
     assert fields["changed"] and vault_state(lore) == before
 
 
-def test_the_awaiting_approval_mark_is_set_only_after_every_child_exists(lore, capsys, tmp_path, target):
+def test_the_plan_is_marked_awaiting_and_council_pending_before_any_child_exists_and_a_crash_keeps_both(
+    lore, capsys, tmp_path, target
+):
     seed_design(lore)
     out_dir = prepared(lore, capsys, tmp_path)
     lore.inject(lambda argv, stdin: argv[:2] == ["record", "create"] and any("Third task" in a for a in argv))
@@ -1041,8 +1103,8 @@ def test_the_awaiting_approval_mark_is_set_only_after_every_child_exists(lore, c
 
     labels = shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
     assert rc == 2 and sorted(children_by_title(lore)) == ["First task", "Second task"], err
-    assert "craft/plan-awaiting-approval" not in labels
-    assert "3 write(s) landed before this refusal" in err
+    assert "craft/plan-awaiting-approval" in labels and "craft/plan-council-pending" in labels
+    assert "4 write(s) landed before this refusal" in err
 
     lore._injections.clear()
     rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
@@ -1050,12 +1112,13 @@ def test_the_awaiting_approval_mark_is_set_only_after_every_child_exists(lore, c
     labels = shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
     assert (rc, fields["outcome"]) == (0, ["written"]), err
     assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
-    assert "craft/plan-awaiting-approval" in labels
+    assert "craft/plan-awaiting-approval" in labels and "craft/plan-council-pending" in labels
+    assert "craft/plan-write-run" not in labels
 
 
 @pytest.mark.parametrize(
     "nth, when, created",
-    [(3, "after", ["Third task"]), (4, "before", ["Third task"]), (4, "after", [])],
+    [(4, "after", ["Third task"]), (5, "before", ["Third task"]), (5, "after", [])],
     ids=["killed-between-the-second-and-third-child", "killed-before-the-third-child",
          "killed-after-the-third-child-landed"],
 )
@@ -1075,6 +1138,29 @@ def test_a_run_killed_around_the_third_child_resumes_and_creates_only_the_childr
     assert made == created
     assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
     assert "craft/plan-awaiting-approval" in shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
+
+
+def test_a_fresh_run_over_a_write_that_crashed_partway_is_refused_naming_the_interrupted_run_not_planned(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    with pytest.raises(Crash):
+        apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target, runner=CrashingRunner(lore, 5, "before"))
+    capsys.readouterr()
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+
+    rc, fields, err = prepare(lore, capsys, fresh)[:3]
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["write-interrupted"]), err
+    assert WRITE_RUN in fields["remedy"][0] and f"task/{PARENT}" in fields["remedy"][0]
+    assert list(fresh.joinpath("out").iterdir()) == []
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    rc, fields, err, _ = prepare(lore, capsys, tmp_path / "fresh")
+    assert (rc, fields["outcome"]) == (0, ["pending"]), err
 
 
 def test_a_second_run_over_a_finished_plan_writes_nothing_more(lore, capsys, tmp_path, target):
@@ -1909,6 +1995,27 @@ def test_a_synthesis_that_drops_a_reviewer_critical_ends_the_run_refused_and_lea
     assert "craft/plan-council-pending" in labels_of(lore)
 
 
+def test_a_first_council_pass_that_fails_leaves_approval_refused_without_a_seeded_mark(
+    plan_world, lore, capsys
+):
+    plan = {**GOOD, "give_backs": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    designed_run(plan_world, lore, plan)
+    review_returns(plan_world, plan_world.next().json, FIRST)
+    synth = plan_world.next().json
+    (attempt_dir(synth) / "council.json").write_text(json.dumps(
+        {"critical": [], "important": [], "minor": [], "corrections": []}))
+    plan_world.put_report(synth, outcome="synthesized", files=["council.json"])
+    plan_world.returned("w-synth", "worker")
+    assert plan_world.next().json["step"] == "stop"
+    assert plan_world.stub.recorded[0]["fields"]["reason-code"] == ["critical-dropped"]
+    answer_the_question(lore)
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["council-pending"]), err
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+
+
 def test_a_reviewer_branch_that_fails_twice_parks_the_run_with_the_council_mark_still_set(
     plan_world, lore, capsys, tmp_path
 ):
@@ -1975,6 +2082,13 @@ def two_open_criticals(lore, capsys, tmp_path, target):
     return out_dir
 
 
+def reviewed_plan(lore, capsys, tmp_path, target):
+    """A written plan whose council recorded a pass with nothing to raise."""
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, {}), council_file(tmp_path))
+    return out_dir
+
+
 def answer_the_question(lore, words="no, it does not page"):
     body = parent_body(lore)
     assert "**Parked questions:**" in body
@@ -2000,6 +2114,19 @@ def test_approval_while_the_council_pending_mark_stands_is_refused_and_the_mark_
     assert labels_of(lore) == before and "craft/plan-awaiting-approval" in labels_of(lore)
 
 
+def test_approval_of_a_plan_the_council_never_reviewed_is_refused_even_with_the_pending_mark_gone(
+    lore, capsys, tmp_path, target
+):
+    seed_written_plan(lore, capsys, tmp_path, target)
+    answer_the_question(lore)
+    assert lore(["record", "update", f"task/{PARENT}", "--unset-label", "craft/plan-council-pending"]).returncode == 0
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["council-not-recorded"]), err
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+
+
 def test_approval_with_a_critical_lacking_a_disposition_is_refused_naming_it_by_id(lore, capsys, tmp_path, target):
     two_open_criticals(lore, capsys, tmp_path, target)
     answer_the_question(lore)
@@ -2013,7 +2140,7 @@ def test_approval_with_a_critical_lacking_a_disposition_is_refused_naming_it_by_
 
 
 def test_approval_with_an_unanswered_parked_question_is_refused_naming_it_by_id(lore, capsys, tmp_path, target):
-    seed_written_plan(lore, capsys, tmp_path, target)
+    reviewed_plan(lore, capsys, tmp_path, target)
 
     rc, fields, err = approve(lore, capsys)
 
@@ -2052,7 +2179,7 @@ def test_approval_of_a_settled_plan_clears_the_awaiting_mark_and_only_it_and_nam
 
 
 def test_approval_of_a_plan_that_is_not_awaiting_approval_is_refused(lore, capsys, tmp_path, target):
-    seed_written_plan(lore, capsys, tmp_path, target)
+    reviewed_plan(lore, capsys, tmp_path, target)
     answer_the_question(lore)
     assert lore(["record", "update", f"task/{PARENT}", "--unset-label", "craft/plan-awaiting-approval"]).returncode == 0
 
@@ -2123,7 +2250,8 @@ def test_a_disposition_lands_on_the_latest_line_of_a_critical_carried_into_a_sec
 
 
 UNREADABLE = ["", "C2 accept", "C2 accept:", "C2 accept:   ", "C2 agree: fine", "c2 accept: fine", "accept: fine",
-              "C2 accept: one\nC1 accept: two", "C0 accept: x", "just do it"]
+              "C2 accept: one\nC1 accept: two", "C0 accept: x", "just do it",
+              "C2 accept: fine. C1 dispute: and the other too"]
 
 
 @pytest.mark.parametrize("reply", UNREADABLE)
@@ -2156,6 +2284,39 @@ def test_a_critical_the_records_do_not_hold_is_refused_even_when_the_stop_showed
 
     rc, fields, err = dispose(lore, capsys, tmp_path, "C9 accept: x\n", stop_message(tmp_path, "C1", "C2", "C9"))
 
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-missing"]), err
+    assert vault_state(lore) == before
+
+
+def test_a_reply_with_a_credential_and_a_control_character_is_stored_redacted_and_escaped(
+    lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, f"C2 accept: my key {token} \x1b[31mred\n",
+                              stop_message(tmp_path, "C1", "C2"))
+
+    body = parent_body(lore)
+    assert (rc, fields["outcome"]) == (0, ["disposed"]), err
+    assert token not in body and token not in "".join(fields["disposition"]) and "\x1b" not in body
+    assert "my key [redacted]" in critical_lines(lore)[1] and "red" in critical_lines(lore)[1]
+
+
+def test_a_critical_line_the_section_reader_sees_but_the_writer_cannot_place_is_refused_not_a_crash(
+    lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    body = parent_body(lore)
+    fenced = body.replace("- C2. No test contract (raised by: Reliability)",
+                          "```\n- C2. No test contract (raised by: Reliability)\n```")
+    assert lore(["record", "update", f"task/{PARENT}"], fenced).returncode == 0
+    held = {c["id"] for c in plan_council.read_criticals(parent_body(lore))}
+    before = vault_state(lore)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, "C2 accept: x\n", stop_message(tmp_path, "C1", "C2"))
+
+    assert "C2" in held
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-missing"]), err
     assert vault_state(lore) == before
 
@@ -2487,8 +2648,8 @@ def test_a_plan_the_run_never_wrote_or_already_approved_is_not_marked_for_revisi
     rc = plan_mark.main(argv, runner=lore)
     unplanned = fields_of(capsys.readouterr().out)
     apply_plan(lore, capsys, prepared(lore, capsys, tmp_path), three_task_plan(), repo=target)
-    assert lore(["record", "update", f"task/{PARENT}", "--unset-label", "craft/plan-awaiting-approval"]
-                ).returncode == 0
+    assert lore(["record", "update", f"task/{PARENT}", "--unset-label", "craft/plan-awaiting-approval",
+                 "--unset-label", PENDING]).returncode == 0
     rc_approved = plan_mark.main(argv, runner=lore)
     approved = fields_of(capsys.readouterr().out)
 
@@ -2590,6 +2751,23 @@ def test_an_answer_is_recorded_on_the_parent_as_the_operators_own_words_and_the_
     assert f"words {stored.relative_to(plan_world.run_root())}" in trail and "answered Q1" in trail
 
 
+@pytest.mark.parametrize("kind, line, claimed", [("answer", "Q1", claim(answered=["Q1"])),
+                                                ("override", "D1", claim(overridden=["D1"]))])
+def test_the_operators_answer_or_override_is_stored_with_a_credential_redacted_and_a_control_character_escaped(
+    kind, line, claimed, lore, capsys, tmp_path, target
+):
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    out_dir, words = marked_run(lore, capsys, tmp_path, target, kind=kind, words=f"{line}: key {token} \x1b[31mred\n")
+    plan = revised_plan(call="the other queue") if kind == "override" else three_task_plan()
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claimed, repo=target, kind=kind)
+
+    body = parent_body(lore)
+    stored = next(ln for ln in body.splitlines() if ln.startswith(f"- {line}. key"))
+    assert (rc, fields["outcome"]) == (0, ["unchanged"]), err
+    assert token not in body and "\x1b" not in body and stored.startswith(f"- {line}. key [redacted] ")
+
+
 def test_a_revision_that_removes_a_task_drops_it_so_the_council_and_the_stop_no_longer_list_it(
     plan_world, lore, capsys, tmp_path
 ):
@@ -2686,6 +2864,37 @@ def test_a_second_run_over_an_applied_revision_writes_nothing_more(lore, capsys,
 
     assert (rc, fields["outcome"], fields.get("write")) == (0, ["reshaped"], None), err
     assert vault_state(lore) == before
+
+
+def an_override_of_the_first_call():
+    return "override", "D1: use the other queue\n", revised_plan(call="the other queue"), claim(overridden=["D1"])
+
+
+def a_parked_spec_change():
+    plan = three_task_plan()
+    plan["questions"] += [{"id": "Q2", "question": "AC1 would need rewording; correct the spec first?",
+                           "options": [{"option": "run /lore:correct on the spec", "cost": "a spec revision"},
+                                       {"option": "keep AC1 as it is", "cost": "the change is not made"}],
+                           "recommendation": "run /lore:correct on the spec"}]
+    return "change", "make AC1 say something else\n", plan, claim(spec_change=True)
+
+
+@pytest.mark.parametrize("make", [an_override_of_the_first_call, a_parked_spec_change])
+def test_a_revision_killed_right_after_the_parent_plan_write_re_runs_to_its_outcome(
+    make, lore, capsys, tmp_path, target
+):
+    kind, words, plan, revision = make()
+    out_dir, words_file = marked_run(lore, capsys, tmp_path, target, kind=kind, words=words)
+    with pytest.raises(Crash):
+        apply_revision(lore, capsys, out_dir, words_file, plan, revision, repo=target, kind=kind,
+                       runner=CrashingRunner(lore, 1, "after"))
+    capsys.readouterr()
+    landed = parent_body(lore)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words_file, plan, revision, repo=target, kind=kind)
+
+    assert (rc, fields["outcome"]) == (0, ["unchanged"]), err
+    assert PENDING not in labels_of(lore) and parent_body(lore) == landed
 
 
 def test_a_parent_changed_after_the_mark_is_stale_and_nothing_is_written(lore, capsys, tmp_path, target):

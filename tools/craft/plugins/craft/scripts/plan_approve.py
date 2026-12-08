@@ -13,6 +13,8 @@ a script that could not run or a write that failed.
     refused   nothing written. One `reason-code:` line for every blocker that holds, each with the ids it names,
               then a `remedy:` line:
                 council-pending               the parent carries `craft/plan-council-pending`.
+                council-not-recorded          the parent's body holds no `## Council Review` pass and the pending mark
+                                              that would say so is gone: a plan nobody reviewed is not approved.
                 critical-without-disposition  `critical: C<n>, ...` the Criticals whose latest line has no
                                               disposition (any disposition, `resolved` included, settles one).
                 question-unanswered           `question: Q<n>, ...` the parked questions with no answer.
@@ -48,6 +50,7 @@ ANSWERS_LABEL = "Answers"
 _ANSWER_LINE = re.compile(r"^- (Q[1-9][0-9]*)\. (.+)$")
 _REMEDIES = {
     "council-pending": "run the council review again or revise the plan; either clears the mark",
+    "council-not-recorded": "run the council review; approval needs at least one recorded pass",
     "critical-without-disposition": "reply to the stop with `C<n> accept|dispute: <reason>` for each one named",
     "question-unanswered": "answer each question named, then approve again",
     "not-awaiting-approval": "this plan is not waiting for approval; continue with execute or run plan again",
@@ -65,11 +68,13 @@ def read_answers(body: str) -> dict[str, str]:
 
 
 def blockers(body: str, labels: dict) -> dict:
-    """What stands between the plan and approval: `pending` (bool), `critical` (ids of Criticals with no
-    disposition) and `question` (ids of parked questions with no answer), the ids in order."""
+    """What stands between the plan and approval: `pending` (bool), `unreviewed` (bool: no council pass is
+    recorded and the pending mark that already says so is gone), `critical` (ids of Criticals with no disposition) and `question` (ids of parked questions with no
+    answer), the ids in order."""
     answered = read_answers(body)
     return {
         "pending": PENDING_LABEL in labels,
+        "unreviewed": PENDING_LABEL not in labels and not plan_council.read_passes(body),
         "critical": [c["id"] for c in plan_council.read_criticals(body) if c["disposition"] is None],
         "question": [q["id"] for q in plan_write.read_plan_calls(body)[1] if q["id"] not in answered],
     }
@@ -79,6 +84,8 @@ def _refusal_lines(found: dict, labels: dict) -> list[str]:
     codes, lines = [], []
     if found["pending"]:
         codes.append("council-pending")
+    if found["unreviewed"]:
+        codes.append("council-not-recorded")
     if found["critical"]:
         codes.append("critical-without-disposition")
         lines.append("critical: " + ", ".join(found["critical"]))
@@ -97,7 +104,7 @@ def run(runner, parent: str) -> tuple[str, list[str]]:
     read = plan_write._read_parent(runner, name)
     labels = gather._labels(read.sidecar)
     found = blockers(read.body, labels)
-    if found["pending"] or found["critical"] or found["question"] or AWAITING_LABEL not in labels:
+    if found["pending"] or found["unreviewed"] or found["critical"] or found["question"] or AWAITING_LABEL not in labels:
         return "refused", _refusal_lines(found, labels)
     plan_write.write_label(runner, read.vault, f"task/{name}", AWAITING_LABEL, None)
     return "approved", [f"parent: task/{name}", "continue: execute"]

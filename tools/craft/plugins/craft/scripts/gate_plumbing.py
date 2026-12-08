@@ -82,9 +82,10 @@ def _is_path(token: str) -> bool:
 def safe_keeping_paths(text: str) -> str:
     """`safe(text)`, except that a plain file path (see `_is_path`) is kept: `safe` redacts any path of about 30
     characters or more as a credential-shaped run. Each whitespace-delimited token is judged on its own. The kept
-    tokens are swapped for one fixed word that equals no token of `text`, `safe` runs once over the whole text so
-    its rules that span tokens (a key and its value, `Bearer` and its token) still see their context, and the
-    kept tokens go back in the places that word still holds. When the word was redacted or merged by a rule, so that
+    tokens are swapped for one fixed word that equals no token of `text` and holds a digit, so the rules that redact
+    a digit-bearing value after a key or an arrow treat it as they would the path, `safe` runs once over the whole
+    text so its rules that span tokens (a key and its value, `Bearer` and its token) still see their context, and
+    the kept tokens go back in the places that word still holds. When the word was redacted or merged by a rule, so that
     the places no longer match the kept tokens, the result is `safe(text)` unchanged."""
     text = _neutralize_control_chars(text)
     parts = re.split(r"(\s+)", text)
@@ -92,9 +93,9 @@ def safe_keeping_paths(text: str) -> str:
     if not kept:
         return _scrub_credential_shaped(text)
     taken = set(parts[::2])
-    mask = "x" * 8
+    mask = "x0" * 4
     while mask in taken:
-        mask += "x"
+        mask += "x0"
     masked = list(parts)
     for i in kept:
         masked[i] = mask

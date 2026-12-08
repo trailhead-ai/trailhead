@@ -33,6 +33,10 @@ repository under DESIGN_DIR. The shape check then judges the rest of the file.
 
 The writes, in this order, each skipped when it has already landed:
 
+    plan-marks      the labels `craft/plan-awaiting-approval`, `craft/plan-council-pending` and
+                    `craft/plan-write-run=<RUNID>` on the parent, in one update, before anything else is written: a write that stops partway is never
+                    taken for a finished plan, and approval stays refused until the council's record step clears the
+                    pending mark.
     parent-body     the parent's body, written once against the revision just read: every line of it stays as it was
                     (the value claim, `**Covers:**`, `**Partially covers:**`, `**Folds:**`, `## Enumerated states` and
                     every `## Unattended run` block) except the lines a narrowing or a give-back changes, followed by
@@ -51,7 +55,8 @@ The writes, in this order, each skipped when it has already landed:
                     then `commit --only -- <path>`) on the repository's current branch, which must not be its default
                     branch (the one origin's HEAD names, else `main` or `master`) and must not be a detached HEAD. The
                     commit is signed or not as the repository's git configuration says.
-    awaiting-mark   the label `craft/plan-awaiting-approval`, set only after every other write has landed.
+    write-done      the label `craft/plan-write-run` removed, after every other write has landed. The two other marks
+                    stay: only the council's record step clears the pending one.
 
 Narrowing. `narrowing` reads `dropped AC<n>[, AC<m> ...] — <reason>`, the one form plan_shape.parse_narrowing reads
 (check_file refuses any other at the design step, `bad-narrowing`). The dropped ids must be on the parent's `**Covers:**` or `**Partially covers:**` line, at
@@ -116,6 +121,8 @@ RUN_LABEL = "craft/plan-run"
 PRIOR_ART_LABEL = "craft/prior-art"
 DESIGN_LABEL = "craft/design-doc"
 AWAITING_LABEL = plan_prepare.AWAITING_LABEL
+PENDING_LABEL = plan_prepare.PENDING_LABEL
+WRITING_LABEL = plan_prepare.WRITING_LABEL
 DESIGN_DIR = "docs/design"
 PLAN_HEADING = "## Plan"
 TEMPLATE_PATH = _SCRIPT_DIR.parent / "templates" / "plan.md"
@@ -536,6 +543,14 @@ def _create(ctx: Ctx, argv: list[str], body: str, shape: re.Pattern, what: str) 
     return match.group(1)
 
 
+def write_labels(runner, vault: str, record_id: str, labels: dict[str, str]) -> None:
+    """Set every label of `labels` in one metadata-only update; refuses `parent-write-failed` (exit 2)."""
+    change = [arg for key, value in labels.items() for arg in ("--label", f"{key}={value}")]
+    done = _metadata_write(runner, ["record", "update", record_id, "--vault", vault, *change])
+    if done is None or done.returncode != 0:
+        raise Refusal(f"lore could not set the labels of {record_id}", "parent-write-failed", 2)
+
+
 def _metadata_write(runner, argv: list[str]):
     """A `record update` that changes labels or links only: no body on stdin, so lore keeps the body as it is."""
     try:
@@ -710,7 +725,14 @@ def _order(tasks: list[dict]) -> list[dict]:
 
 def build_writes(ctx: Ctx) -> list[Write]:
     plan, key, parent = ctx.plan, ctx.digest, [ctx.parent_id]
+    marked = lambda: ctx.labels().get(WRITING_LABEL) == ctx.run  # noqa: E731
     writes = [Write(
+        f"{key}:plan-marks", "plan-marks", ctx.parent_id,
+        lambda: f"{AWAITING_LABEL} and {PENDING_LABEL} are set before the plan is written", lambda: parent,
+        lambda: write_labels(ctx.runner, ctx.vault, ctx.parent_id,
+                             {AWAITING_LABEL: "", PENDING_LABEL: "", WRITING_LABEL: ctx.run}),
+        pending=lambda: not _plan_landed(ctx) and not marked(), landed=marked,
+    ), Write(
         f"{key}:parent-body", "parent-body", ctx.parent_id,
         lambda: "the plan sections" + (f", narrowed to {', '.join(ctx.narrowing.covers + ctx.narrowing.partial)}"
                                        if ctx.narrowing else ""),
@@ -759,11 +781,11 @@ def build_writes(ctx: Ctx) -> list[Write]:
             lambda: parent, lambda: _apply_doc_commit(ctx), pending=lambda: not _doc_landed(ctx),
             landed=lambda: _doc_landed(ctx),
         ))
-    marked = lambda: AWAITING_LABEL in ctx.labels()  # noqa: E731
+    finished = lambda: WRITING_LABEL not in ctx.labels()  # noqa: E731
     writes.append(Write(
-        f"{key}:awaiting-mark", "awaiting-mark", ctx.parent_id, lambda: f"{AWAITING_LABEL} is set",
-        lambda: parent, lambda: write_label(ctx.runner, ctx.vault, ctx.parent_id, AWAITING_LABEL, ""),
-        pending=lambda: not marked(), landed=marked,
+        f"{key}:write-done", "write-done", ctx.parent_id, lambda: f"{WRITING_LABEL} is cleared",
+        lambda: parent, lambda: write_label(ctx.runner, ctx.vault, ctx.parent_id, WRITING_LABEL, None),
+        pending=lambda: not finished(), landed=finished,
     ))
     return writes
 
@@ -847,7 +869,7 @@ def checked_args(args) -> tuple[str, Path, Path, Path, dict, bytes]:
     plan_path = Path(args.plan)
     plan, raw = _load_plan(plan_path)
     _check_fields(plan, repo)
-    found = plan_shape.check_file(plan_path)
+    found = plan_shape.check_file(plan_path, run_dir)
     if found is not None:
         raise Refusal(found[1], found[0], 1)
     return name, run_dir, repo, plan_path, plan, raw

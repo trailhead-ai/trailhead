@@ -31,13 +31,15 @@ is written. The file is one JSON object of at most MAX_PLAN_BYTES with exactly t
 
 Every string is non-empty and carries no control character or credential-like text (a files path is only
 checked for control characters). Task titles are unique.
-The entries a plan places are the ones listed in the `folded_entries` text of the `plan-inputs.json` found in the
-nearest enclosing directory that holds one (the run directory). Each id a task resolves or the plan gives back must
+The entries a plan places are the ones listed in the `folded_entries` text of the `plan-inputs.json` in the run
+directory the caller names (`check_file(path, run_dir)`); no other directory is searched, so a file a worker leaves
+beside its plan is never read. A `delivers` line that opens with a `Resolves` token is refused (bad-delivers): the
+task record's reader takes such a line as the task resolving that entry. Each id a task resolves or the plan gives back must
 be one of them, an id is not both resolved and given back, and, once that file is read, every folded entry is
 placed (resolved by a task or given back); a plan that places any entry with no such file is refused.
 
 Reason-codes: plan-not-readable, plan-keys, bad-type, unsafe-title, no-extends-line, unknown-dependency,
-dependency-cycle, duplicate-title, bad-narrowing, resolve-not-folded, entry-unplaced, entry-placed-twice, inputs-missing, bad-id, too-much-prior-art, bad-design-doc,
+dependency-cycle, duplicate-title, bad-narrowing, resolve-not-folded, entry-unplaced, entry-placed-twice, inputs-missing, bad-delivers, bad-id, too-much-prior-art, bad-design-doc,
 unsafe-path, unsafe-text.
 """
 
@@ -68,6 +70,7 @@ KEYS = (
 TASK_KEYS = ("title", "delivers", "test_contract", "files", "depends_on", "resolves")
 _FOLD_ID = re.compile(r"F[1-9][0-9]*")
 _FOLDED_LINE = re.compile(r"^(?:spec/[^#\s]+#)?(F[1-9][0-9]*)\s*$", re.M)
+_RESOLVES_OPENING = re.compile(r"^\s*(?:[-*]\s+)*Resolves\b", re.M)
 _EXTENDS = re.compile(r"Extends: \S")
 _DOC_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.md")
 
@@ -153,22 +156,21 @@ def _ids(items: list, prefix: str, where: str) -> None:
         seen.add(ident)
 
 
-def _folded_ids(path: Path) -> set[str] | None:
-    for parent in list(path.resolve().parents)[:6]:
-        inputs = parent / INPUTS_FILE
-        if inputs.is_file():
-            try:
-                text = json.loads(inputs.read_text(encoding="utf-8")).get("folded_entries", "")
-            except (OSError, ValueError, AttributeError):
-                return None
-            return set(_FOLDED_LINE.findall(text)) if isinstance(text, str) else set()
-    return None
+def _folded_ids(run_dir: Path | None) -> set[str] | None:
+    if run_dir is None:
+        return None
+    inputs = Path(run_dir) / INPUTS_FILE
+    try:
+        text = json.loads(inputs.read_text(encoding="utf-8")).get("folded_entries", "")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return set(_FOLDED_LINE.findall(text)) if isinstance(text, str) else set()
 
 
-def _check_placement(resolved: list[str], given: list[str], path: Path) -> None:
+def _check_placement(resolved: list[str], given: list[str], run_dir: Path | None) -> None:
     if not resolved and not given:
         return
-    folded = _folded_ids(path)
+    folded = _folded_ids(run_dir)
     if folded is None:
         raise _Bad("inputs-missing", "the plan places entries but the run holds no readable plan-inputs.json")
     for rid in resolved + given:
@@ -194,7 +196,8 @@ def _check_tasks(tasks: list) -> list[str]:
     resolved: list[str] = []
     edges = {}
     for raw in tasks:
-        _text(raw["delivers"], "delivers")
+        if _RESOLVES_OPENING.search(_text(raw["delivers"], "delivers")):
+            raise _Bad("bad-delivers", f"the delivers line of {raw['title'][:60]!r} must not open with a Resolves token")
         contract = _text(raw["test_contract"], "test_contract")
         if not _EXTENDS.match(contract):
             raise _Bad("no-extends-line", f"the test contract of {raw['title'][:60]!r} must open with an Extends line")
@@ -236,7 +239,7 @@ def _load(path: Path) -> dict:
     return doc
 
 
-def _judge(path: Path) -> None:
+def _judge(path: Path, run_dir: Path | None) -> None:
     doc = _exact(_load(path), KEYS, "the plan")
     for key in ("goal", "delta_design", "reviewability"):
         _text(doc[key], key)
@@ -269,7 +272,7 @@ def _judge(path: Path) -> None:
     for g in backs:
         _text(g["entry"], "entry")
         _text(g["reason"], "reason")
-    _check_placement(resolved, [g["entry"] for g in backs], path)
+    _check_placement(resolved, [g["entry"] for g in backs], run_dir)
     prior = _list(doc["prior_art"], "prior_art")
     if len(prior) > MAX_PRIOR_ART:
         raise _Bad("too-much-prior-art", f"prior_art holds at most {MAX_PRIOR_ART} candidates")
@@ -283,10 +286,11 @@ def _judge(path: Path) -> None:
         raise _Bad("bad-design-doc", "design_doc must be null or a plain file name ending .md")
 
 
-def check_file(path: Path) -> tuple[str, str] | None:
-    """None when the plan file holds, or (reason-code, reason)."""
+def check_file(path: Path, run_dir: Path | None = None) -> tuple[str, str] | None:
+    """None when the plan file holds, or (reason-code, reason). `run_dir` is the run directory whose
+    `plan-inputs.json` names the folded entries; without it a plan that places an entry is refused `inputs-missing`."""
     try:
-        _judge(Path(path))
+        _judge(Path(path), run_dir)
     except _Bad as bad:
         return bad.code, str(bad)
     return None

@@ -21,8 +21,11 @@ decides:
               `craft/slice-parent` label), status-not-open, spec-link-missing, spec-link-ambiguous,
               spec-not-found, spec-not-ready (the linked spec is not `ready`), already-planned (the parent holds a
               `## Plan` or `## Council Review` section, or has child tasks, and carries neither mark below: the
-              remedy names `/craft:execute task/<parent>`), covers-malformed, criterion-not-found, a stamp or
-              agent-instruction-file refusal from the maturity and migration renderers, and search-failed.
+              remedy names `/craft:execute task/<parent>`), write-interrupted (the parent carries
+              `craft/plan-write-run`: an earlier run began writing the plan and did not finish, and the remedy names
+              that run so it is resumed and the plan is never routed to execute), covers-malformed,
+              criterion-not-found, a stamp or agent-instruction-file refusal from the maturity and migration
+              renderers, and search-failed.
     pending   the parent carries `craft/plan-council-pending` (this decides before the approval mark).
     stop      the parent carries `craft/plan-awaiting-approval`.
     design    neither mark, and nothing planned yet.
@@ -99,6 +102,7 @@ INPUT_KEYS = (
 PARENT_LABEL = "craft/slice-parent"
 AWAITING_LABEL = "craft/plan-awaiting-approval"
 PENDING_LABEL = "craft/plan-council-pending"
+WRITING_LABEL = "craft/plan-write-run"
 PLAN_HEADINGS = (("## Plan", "duplicate-plan-heading"), ("## Council Review", "duplicate-council-review-heading"))
 STATES_HEADING = "## Enumerated states"
 HIT_LIMIT = 10
@@ -318,6 +322,10 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
     if read.sidecar.get("status") != "ready":
         raise _refused("spec-not-ready", "only a ready spec is planned; run /craft:gauntlet until it is")
     labels = gather._labels(sidecar)
+    if WRITING_LABEL in labels:
+        interrupted = safe(str(labels[WRITING_LABEL]))[:60]
+        raise _refused("write-interrupted", f"run {interrupted} began writing this plan and did not finish; resume it "
+                       f"with run_engine.py next --run {interrupted}, then plan task/{name} again")
     outcome = "pending" if PENDING_LABEL in labels else "stop" if AWAITING_LABEL in labels else "design"
     if outcome == "design" and (_has_plan_sections(body) or _has_children(runner, vault, name)):
         raise _refused("already-planned", f"this parent is already planned and approved; continue with /craft:execute task/{name}")

@@ -128,6 +128,8 @@ def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = 
         codes = fields.get("reason-code", [])
         if "council-pending" in codes:
             reasons.append("the plan is council-pending")
+        if "council-not-recorded" in codes:
+            reasons.append("the council has not reviewed the plan")
         crits = _ids(fields, "critical")
         if crits:
             reasons.append(f"{', '.join(crits)} {'has' if len(crits) == 1 else 'have'} no disposition")

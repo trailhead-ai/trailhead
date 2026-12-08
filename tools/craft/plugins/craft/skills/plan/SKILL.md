@@ -106,6 +106,11 @@ and `inputs`. As each worker finishes, run
 step is done only when every branch has a valid report, so run `next` after the last one; a
 `workers` action that names fewer branches than before names the ones still open. Then run `next`.
 
+A branch marked `resumed: true` already has a worker, started by an earlier command: never start
+another for it, because two workers would write to the same attempt. Run `returned` for it with the
+id of the worker you started for it earlier in this session. If this session holds no such worker,
+tell the operator in one line that the branch's worker was started earlier, and stop.
+
 ### `ask`
 
 Show the operator the whole text of the file `message_file` names, as it is, and wait for their

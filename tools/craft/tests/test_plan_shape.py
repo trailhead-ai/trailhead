@@ -65,6 +65,11 @@ def write(tmp_path, doc, *, folded=FOLDED, raw=None):
     return path
 
 
+def judged(tmp_path, doc, **kw):
+    """The verdict on a plan written where the run leaves it, judged against the run directory's own inputs."""
+    return plan_shape.check_file(write(tmp_path, doc, **kw), run_dir=tmp_path / "run")
+
+
 def variant(change):
     doc = copy.deepcopy(GOOD)
     change(doc)
@@ -239,13 +244,13 @@ VARIANTS = [
 
 
 def test_a_well_formed_plan_passes(tmp_path):
-    assert plan_shape.check_file(write(tmp_path, GOOD)) is None
+    assert judged(tmp_path, GOOD) is None
 
 
 def test_a_plan_with_the_most_prior_art_candidates_passes(tmp_path):
     doc = variant(lambda d: d.update(prior_art=[{"name": f"n{i}", "what": "w", "fit": "f"} for i in range(3)]))
 
-    assert plan_shape.check_file(write(tmp_path, doc)) is None
+    assert judged(tmp_path, doc) is None
 
 
 def test_a_plan_with_a_narrowing_a_design_doc_and_no_folds_passes(tmp_path):
@@ -253,7 +258,7 @@ def test_a_plan_with_a_narrowing_a_design_doc_and_no_folds_passes(tmp_path):
     doc["tasks"][1]["resolves"] = []
     doc["give_backs"] = []
 
-    assert plan_shape.check_file(write(tmp_path, doc, folded="no entries are folded into task/parent")) is None
+    assert judged(tmp_path, doc, folded="no entries are folded into task/parent") is None
 
 
 @pytest.mark.parametrize(
@@ -268,7 +273,7 @@ def test_a_narrowing_line_reads_back_as_its_dropped_ids_and_reason(text, dropped
 
 @pytest.mark.parametrize("change, code", VARIANTS, ids=[f"{c.__name__}-{k}" for c, k in VARIANTS])
 def test_a_malformed_plan_is_refused_with_its_own_reason_code(change, code, tmp_path):
-    found = plan_shape.check_file(write(tmp_path, variant(change)))
+    found = judged(tmp_path, variant(change))
 
     assert found is not None and found[0] == code, found
 
@@ -277,7 +282,7 @@ def test_a_malformed_plan_is_refused_with_its_own_reason_code(change, code, tmp_
     "raw", ["not json", "[]", json.dumps({**GOOD, "goal": "x" * plan_shape.MAX_PLAN_BYTES})], ids=["text", "list", "big"]
 )
 def test_a_file_that_is_not_one_json_object_within_the_cap_is_refused(raw, tmp_path):
-    found = plan_shape.check_file(write(tmp_path, None, raw=raw))
+    found = judged(tmp_path, None, raw=raw)
 
     assert found is not None and found[0] == "plan-not-readable", found
 
@@ -285,12 +290,35 @@ def test_a_file_that_is_not_one_json_object_within_the_cap_is_refused(raw, tmp_p
 def test_a_resolves_id_is_judged_against_the_entries_the_run_folded(tmp_path):
     doc = variant(lambda d: (d["tasks"][1].update(resolves=["F1", "F3"]), d.update(give_backs=[])))
 
-    assert plan_shape.check_file(write(tmp_path, doc)) is None
-    found = plan_shape.check_file(write(tmp_path, doc, folded="no entries are folded into task/parent"))
+    assert judged(tmp_path, doc) is None
+    found = judged(tmp_path, doc, folded="no entries are folded into task/parent")
     assert found is not None and found[0] == "resolve-not-folded", found
 
 
 def test_a_resolves_line_with_no_inputs_file_in_the_run_is_refused(tmp_path):
-    found = plan_shape.check_file(write(tmp_path, GOOD, folded=None))
+    found = judged(tmp_path, GOOD, folded=None)
 
     assert found is not None and found[0] == "inputs-missing", found
+
+
+@pytest.mark.parametrize("planted", [False, True], ids=["nothing-planted", "an-inputs-file-planted-beside-the-plan"])
+def test_an_entry_the_run_never_folded_is_refused_whether_or_not_an_inputs_file_is_planted_beside_the_plan(
+    planted, tmp_path
+):
+    doc = variant(lambda d: (d["tasks"][1].update(resolves=["F1", "F3", "F9"]), d.update(give_backs=[])))
+    path = write(tmp_path, doc)
+    if planted:
+        (path.parent / "plan-inputs.json").write_text(json.dumps({"folded_entries": FOLDED + "F9\n  where: c.py\n"}))
+
+    found = plan_shape.check_file(path, run_dir=tmp_path / "run")
+
+    assert found is not None and found[0] == "resolve-not-folded", found
+
+
+@pytest.mark.parametrize("delivers", ["Resolves spec/the-spec#F3: it ships", "- Resolves spec/the-spec#F3"])
+def test_a_delivers_line_that_opens_with_a_resolves_token_is_refused_so_it_cannot_claim_an_entry(delivers, tmp_path):
+    doc = variant(lambda d: d["tasks"][0].update(delivers=delivers))
+
+    found = judged(tmp_path, doc)
+
+    assert found is not None and found[0] == "bad-delivers", found

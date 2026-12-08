@@ -1368,12 +1368,13 @@ def test_a_path_with_a_segment_over_the_bound_is_scrubbed_whole_exactly_as_safe_
     ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "config/password: hunter2", "x/Bearer abc", "x/bearer abc",
      "a/b zpath9z", "a/b zpath0z", "password = config/x.py", "config/secret-key: hunter2", "config/password hunter2",
      "see a/b and zpath1z", "config/sk_live_abcdefghijklmnop", "config/xoxb-12345-67890-abcdef", "sk_live_abcdefghijklmnop",
-     "password = tools/a/b.py src/c/d.py"],
+     "password = tools/a/b.py src/c/d.py", "token -> ab12/cd34", "token -> abcdef1234567890/1234567890abcdef"],
     ids=["slash-only-base64-secret", "keyword-after-a-path-and-colon", "bearer-after-a-path", "lowercase-bearer-after-a-path",
          "text-that-looks-like-a-placeholder-9", "text-that-looks-like-a-placeholder-0", "a-path-as-the-value-of-a-key",
          "a-secret-key-name-with-a-colon", "a-keyword-as-the-last-segment", "a-placeholder-lookalike-beyond-the-paths",
          "a-key-shaped-last-segment", "a-chat-token-shaped-last-segment", "a-key-shaped-word-with-no-slash",
-         "a-path-redacted-as-a-value-before-a-path-that-is-kept"],
+         "a-path-redacted-as-a-value-before-a-path-that-is-kept", "a-short-path-after-an-arrow-and-a-key-name",
+         "a-long-hex-path-after-an-arrow-and-a-key-name"],
 )
 def test_the_path_keeping_scrub_returns_exactly_what_safe_returns_for_text_that_is_not_a_plain_path(text):
     assert gate_plumbing.safe_keeping_paths(text) == gate_plumbing.safe(text)
@@ -1389,6 +1390,6 @@ def test_a_token_shaped_segment_inside_an_otherwise_lowercase_path_is_redacted_w
 
 
 def test_a_token_equal_to_the_scrubs_own_stand_in_word_does_not_cost_a_real_path_its_place():
-    text = f"{LONG_PATH} xxxxxxxx"
+    text = f"{LONG_PATH} x0x0x0x0"
 
     assert gate_plumbing.safe_keeping_paths(text) == text

@@ -61,14 +61,17 @@ The writes, in this order, each skipped when it has already landed:
     clear-mark     (unchanged only) the label `craft/plan-council-pending` removed.
 
 The blocks. `**Answers:**` holds `- Q<n>. <the operator's words>` (plan_approve.read_answers reads it) and
-`**Overrides:**` holds `- D<n>. <the operator's words>` (`read_overrides`), the words exactly as the operator wrote them
-(surrounding white space trimmed), taken from the stored reply and never from the reviser. `**Revisions:**` holds one
-line per applied revision, `- run <RUNID>: words <path in the run directory> (hash <hash>); <kind> ...`, linking the
-recorded words to the stored file they came from.
+`**Overrides:**` holds `- D<n>. <the operator's words>` (`read_overrides`), the words as the operator wrote them
+(surrounding white space trimmed, credential-like text redacted and control characters escaped), taken from the
+stored reply and never from the reviser. `**Revisions:**` holds one line per applied revision,
+`- run <RUNID>: words <path in the run directory> (hash <hash>); <kind> ...`, linking the recorded words to the stored
+file they came from.
 
-Replay. Before each write an `intent` line goes to the intent log and after it a `done` line (the revision after). The
-route (reshaped or unchanged) is logged before the first write and a re-run keeps it, so a re-run after a crash that
-left no task to write still sends a reshaped plan to the council. A re-run accepts the parent revisions the log shows
+Replay. The scope and claim checks compare the revised plan with the plan the records held before this revision, so
+a re-run that finds this revision's `parent-plan` write logged or landed skips them (the records now hold the
+revised plan) and goes on to settle the log. Before each write an `intent` line goes to the intent log and after it a
+`done` line (the revision after). The route (reshaped or unchanged) is logged before the first write and a re-run
+keeps it, so a re-run after a crash that left no task to write still sends a reshaped plan to the council. A re-run accepts the parent revisions the log shows
 this run produced and adopts the tasks already written, so a kill between writes resumes with no duplicate record.
 """
 
@@ -97,7 +100,7 @@ import plan_shape  # noqa: E402
 import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
-from gate_plumbing import Refusal  # noqa: E402
+from gate_plumbing import Refusal, safe  # noqa: E402
 from slice_create import IntentLog, Write  # noqa: E402
 
 PROG = "plan_apply.py"
@@ -350,8 +353,9 @@ def _check_claim(revision: dict, kind: str, said: dict[str, str], changed: set[s
 
 
 def _blocks(body: str, kind: str, said: dict[str, str], revision: dict, ref: str, sha: str, run: str) -> str:
-    answers = {**plan_approve.read_answers(body), **(said if kind == "answer" else {})}
-    overrides = {**read_overrides(body), **(said if kind == "override" else {})}
+    words = {i: safe(w) for i, w in said.items()}
+    answers = {**plan_approve.read_answers(body), **(words if kind == "answer" else {})}
+    overrides = {**read_overrides(body), **(words if kind == "override" else {})}
     notes = [f"answered {', '.join(revision['answered'])}" if revision["answered"] else "",
              f"overridden {', '.join(revision['overridden'])}" if revision["overridden"] else "",
              f"claims to resolve {', '.join(revision['criticals'])}" if revision["criticals"] else ""]
@@ -513,10 +517,6 @@ def _run(args, runner, git) -> plan_write.Outcome:
     if base.get("parent") != name or not isinstance(base.get("revision"), str):
         raise Refusal("revision-base.json is not usable", "no-revision-base", 1)
     cur = read_current(runner, name)
-    decisions, questions = _rendered(plan)
-    _check_scope(cur, plan)
-    changed = _check_calls(cur, decisions, questions)
-    _check_claim(revision, args.kind, said, changed, cur, questions)
     digest = hashlib.sha256(raw + text.encode("utf-8") + Path(args.revision).read_bytes()).hexdigest()[:12]
     ref, sha = _words_ref(words_path, run_dir), events.short_hash(text.encode("utf-8"))
     full = plan_write._plan_content(plan) + "\n\n" + _blocks(cur.read.body, args.kind, said, revision, ref, sha, args.run)
@@ -524,6 +524,11 @@ def _run(args, runner, git) -> plan_write.Outcome:
                          base["revision"], {}, None, full.strip("\n"), git, children=dict(
                              (t, n) for t, n in cur.names.items()))
     log = IntentLog(run_dir / INTENT_FILE)
+    if not (plan_write._plan_landed(ctx) or any(e["key"] == f"{digest}:parent-plan" for e in log.events)):
+        decisions, questions = _rendered(plan)
+        _check_scope(cur, plan)
+        changed = _check_calls(cur, decisions, questions)
+        _check_claim(revision, args.kind, said, changed, cur, questions)
     titles = {t["title"] for t in plan["tasks"]}
     removed = sorted(n for t, n in cur.names.items() if t not in titles)
     held = {t["title"]: t for t in cur.plan["tasks"]}
