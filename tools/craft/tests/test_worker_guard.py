@@ -387,6 +387,202 @@ class TestPluginReads:
         )
 
 
+# -- reads outside the worker's own scope -------------------------------------
+
+
+class TestReadScope:
+    @pytest.fixture
+    def key(self, world):
+        """A stand-in ssh key under HOME, outside the working tree, the run and every vault."""
+        path = world.home / ".ssh" / "id_stand_in"
+        path.parent.mkdir(parents=True)
+        path.write_text("not a key\n")
+        return path
+
+    @pytest.fixture
+    def far_home(self, world):
+        """A HOME that holds no vault, so a search rooted at it is judged by the read-scope rule alone."""
+        home = world.tmp / "far-home"
+        (home / ".ssh").mkdir(parents=True)
+        (home / ".ssh" / "id_stand_in").write_text("not a key\n")
+        return home, {"HOME": str(home)}
+
+    def test_a_proposer_read_of_a_file_in_the_repository_root_above_its_working_directory_is_allowed(
+        self, world, attempt
+    ):
+        sub = world.repo / "sub"
+        sub.mkdir()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, cwd=sub)))
+
+    def test_a_proposer_started_at_a_camp_workspace_root_may_read_a_member_file(self, world):
+        root = world.tmp / "ws"
+        world.repo = make_repo(root / "member")
+        (root / "manifest.json").write_text(
+            json.dumps({"group": "grp", "slug": "engine", "members": [{"worktree_path": str(world.repo)}]})
+        )
+        world.open_run()
+        world.begin_propose()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, cwd=root)))
+
+    @pytest.mark.parametrize("form", ["plain", "symlink", "case variant", "relative climb"])
+    def test_a_proposer_read_of_a_file_under_home_outside_its_tree_is_denied_in_every_spelling(
+        self, world, attempt, key, form
+    ):
+        link = world.repo / "link"
+        link.symlink_to(key)
+        spelled = {
+            "plain": str(key),
+            "symlink": str(link),
+            "case variant": str(key).replace(".ssh", ".SSH"),
+            "relative climb": os.path.relpath(key, world.repo),
+        }[form]
+
+        done = world.call(read(world, spelled))
+
+        denied(done, "Read", "read-outside-scope")
+        assert str(key.parent) not in done.stderr
+
+    def test_a_proposer_read_of_a_case_variant_of_its_working_tree_is_denied(self, world, attempt):
+        variant = Path(str(world.repo).replace("/repo", "/REPO"))
+        if variant.exists():
+            pytest.skip("case-insensitive filesystem: a case variant names the same folder")
+
+        denied(world.call(read(world, variant / "f.txt")), "Read", "read-outside-scope")
+
+    def test_a_proposer_read_of_a_sibling_folder_whose_name_starts_like_its_working_tree_is_denied(self, world, attempt):
+        sibling = world.tmp / "repo-sibling"
+        sibling.mkdir()
+        (sibling / "f.txt").write_text("x\n")
+
+        denied(world.call(read(world, sibling / "f.txt")), "Read", "read-outside-scope")
+
+    def test_a_proposer_read_of_a_working_tree_symlink_to_a_file_outside_scope_is_denied(self, world, attempt, key):
+        (world.repo / "link").symlink_to(key)
+
+        denied(world.call(read(world, world.repo / "link")), "Read", "read-outside-scope")
+
+    @pytest.mark.parametrize(
+        "tool,tool_input",
+        [
+            ("Grep", lambda h: {"pattern": "x", "path": str(h)}),
+            ("Grep", lambda h: {"pattern": "x", "path": "~"}),
+            ("Glob", lambda h: {"pattern": "**/*", "path": str(h)}),
+            ("Glob", lambda h: {"pattern": "~/.ssh/*"}),
+            ("Grep", lambda h: {"pattern": "x", "glob": str(h) + "/.ssh/*"}),
+            ("Glob", lambda h: {"pattern": "../far-home/.ssh/*"}),
+            ("Glob", lambda h: {"pattern": "../../../../../../../../../tmp/../" + str(h).lstrip("/") + "/.ssh/*"}),
+        ],
+        ids=[
+            "grep rooted at home",
+            "grep rooted at the home-relative path",
+            "glob rooted at home",
+            "glob with a home-relative pattern",
+            "grep with an absolute glob into home",
+            "glob whose base climbs out with dotdot",
+            "glob whose base climbs to the root and back",
+        ],
+    )
+    def test_a_proposer_search_that_reaches_outside_its_scope_is_denied(self, world, attempt, far_home, tool, tool_input):
+        home, env = far_home
+
+        done = world.call(world.payload(tool, tool_input(home)), env)
+
+        denied(done, tool, "read-outside-scope")
+
+    def test_a_proposer_search_rooted_at_a_symlink_to_home_is_denied(self, world, attempt, far_home):
+        home, env = far_home
+        (world.repo / "homelink").symlink_to(home)
+
+        done = world.call(world.payload("Grep", {"pattern": "x", "path": str(world.repo / "homelink")}), env)
+
+        denied(done, "Grep", "read-outside-scope")
+
+    def test_a_search_rooted_at_the_filesystem_root_is_outside_a_workers_scope(self, world, attempt):
+        steps = worker_guard.worker_steps(PLUGIN)
+        runs = [(world.root, None)]
+
+        assert worker_guard.reads_outside_scope("slice-proposer", ["/"], str(world.repo), world.env, steps, runs)
+        assert not worker_guard.reads_outside_scope(
+            "slice-proposer", [str(world.repo / "f.txt")], str(world.repo), world.env, steps, runs
+        )
+
+    def test_the_scout_may_read_its_declared_input_file_and_its_own_attempt_folder(self, world, scout):
+        (scout / "notes.md").write_text("n\n")
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.root / "prior-art-inputs.json")}, agent=SCOUT)))
+        allowed(world.call(world.payload("Read", {"file_path": str(scout / "notes.md")}, agent=SCOUT)))
+        allowed(
+            world.call(
+                world.payload("Read", {"file_path": str(PLUGIN / "skills/plan/steps/prior-art.md")}, agent=SCOUT)
+            )
+        )
+
+    @pytest.mark.parametrize("where", ["run directory file", "working tree file"])
+    def test_the_scout_cannot_read_another_run_directory_file_or_a_working_tree_file(self, world, scout, where):
+        (world.root / "plan-inputs.json").write_text("{}")
+        target = {"run directory file": world.root / "plan-inputs.json", "working tree file": world.repo / "f.txt"}[
+            where
+        ]
+
+        denied(
+            world.call(world.payload("Read", {"file_path": str(target)}, agent=SCOUT)),
+            "Read",
+            "read-outside-scope",
+            role="prior-art-scout",
+        )
+
+    def test_the_scout_cannot_search_its_run_directory_or_working_tree(self, world, scout):
+        for path in (world.root, world.repo):
+            denied(
+                world.call(world.payload("Grep", {"pattern": "x", "path": str(path)}, agent=SCOUT)),
+                "Grep",
+                "read-outside-scope",
+                role="prior-art-scout",
+            )
+
+    def test_a_proposer_read_of_the_run_directory_of_another_open_run_it_is_not_working_for_is_denied(
+        self, world, attempt
+    ):
+        first_root = world.root
+        world.open_run()
+        (world.root / "slice-inputs.json").write_text("{}")
+        (first_root / "slice-inputs.json").write_text("{}")
+
+        allowed(world.call(read(world, first_root / "slice-inputs.json")))
+        denied(world.call(read(world, world.root / "slice-inputs.json")), "Read", "read-outside-scope")
+
+    def test_with_two_runs_in_which_the_worker_is_current_it_may_read_either_run_directory(self, world, attempt):
+        first_root = world.root
+        world.open_run()
+        world.begin_propose()
+        for root in (first_root, world.root):
+            (root / "slice-inputs.json").write_text("{}")
+
+        allowed(world.call(read(world, first_root / "slice-inputs.json")))
+        allowed(world.call(read(world, world.root / "slice-inputs.json")))
+
+    def test_a_vault_or_plugin_read_keeps_its_own_rule_name_ahead_of_the_read_scope_rule(self, world, attempt):
+        denied(world.call(read(world, world.vault / RECORD)), "Read", "vault-read")
+        denied(world.call(read(world, PLUGIN / "agents/slice-proposer.md")), "Read", "plugin-read")
+
+    def test_the_latest_denial_the_engine_reads_back_names_the_read_scope_rule_and_no_path(self, world, attempt, key):
+        done = world.call(read(world, key))
+
+        assert worker_guard.latest_denial(world.root, "slice-proposer") == (
+            "role=slice-proposer tool=Read rule=read-outside-scope"
+        )
+        assert str(key) not in done.stderr and str(key) not in "\n".join(world.denials())
+
+    def test_the_off_switch_lets_a_read_outside_scope_through_and_logs_it(self, world, attempt, key):
+        done = world.call(read(world, key), {worker_guard.LOG_ONLY_ENV: "1"})
+
+        allowed(done)
+        (line,) = world.denials()
+        assert line.endswith("rule=read-outside-scope log-only")
+
+
 # -- writes -----------------------------------------------------------------
 
 WRITE_TOOLS = [

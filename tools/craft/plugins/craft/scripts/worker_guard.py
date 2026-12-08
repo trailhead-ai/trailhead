@@ -26,6 +26,14 @@ For a run worker the guard denies:
     write-outside-attempt a Write, Edit, MultiEdit or NotebookEdit whose target is not inside the attempt
                           folder of the open run's current worker, or when that folder is or sits under a
                           symlink;
+    read-outside-scope    a Read, Grep or Glob whose target, search root or pattern base is not under the
+                          working directory or that directory's git repository root, under the run directory
+                          of the run the worker belongs to (the union of its candidate runs' directories when
+                          several are open), or one of the role's declared procedure files; a worker whose
+                          step holds a web tool may read only its step's declared input files in the run
+                          directory, its own attempt folder and its procedure. Compared after
+                          `os.path.realpath` and case-sensitively, never casefolded to allow. The vault and
+                          plugin rules are judged first and keep their names;
     no-open-run           any call when no run is open for the working directory's repository;
     ambiguous-run         a write by a role that is the current worker of more than one open run of the
                           working directory's repository when its target is inside none of those runs' open
@@ -438,6 +446,66 @@ def _stamped_checkout(env) -> Path | None:
         return None
 
 
+def _repository_root(cwd: str) -> str | None:
+    here = os.path.realpath(cwd)
+    while True:
+        if os.path.exists(os.path.join(here, ".git")):
+            return here
+        parent = os.path.dirname(here)
+        if parent == here:
+            return None
+        here = parent
+
+
+def _declared_procedure(role: str, steps: list[dict], env) -> set[str]:
+    """The real paths of the files the role's steps declare as procedure, under the composed plugin and the stamped source copy."""
+    plugin = _plugin_root(env)
+    roots = [plugin]
+    checkout = _stamped_checkout(env)
+    if checkout is not None:
+        roots.append(checkout / PLUGIN_SOURCE)
+    return {
+        os.path.realpath(str(root / os.path.relpath(p, plugin)))
+        for root in roots
+        for s in steps
+        if s["agent"] == role
+        for p in s["procedure"]
+    }
+
+
+def _holds_web_tool(role: str, state, steps: list[dict]) -> bool:
+    mine = [s for s in steps if s["agent"] == role]
+    here = [s for s in mine if state is not None and s["name"] == state.step] or mine
+    return any(WEB_SEARCH in (s["tools"] or []) for s in here)
+
+
+def reads_outside_scope(role: str, targets: list[str], cwd: str, env, steps: list[dict], runs: list) -> bool:
+    """Whether a read of `targets` (real paths) reaches beyond what a worker of `role` may read.
+
+    `runs` is a list of (run directory, run state) the worker belongs to. The scope is the union over the runs."""
+    procedure = _declared_procedure(role, steps, env)
+    trees, run_roots, files = [], [], set()
+    for root, state in runs:
+        real = os.path.realpath(root)
+        if not _holds_web_tool(role, state, steps):
+            run_roots.append(real)
+            continue
+        here = [s for s in steps if s["agent"] == role and state is not None and s["name"] == state.step]
+        for entry in here:
+            files.update(os.path.realpath(os.path.join(real, name)) for name in entry["inputs"] or [])
+            branch = state.branches.get(entry["branch"])
+            if branch is not None and branch.open:
+                parts = run_dir._attempt_parts(state, entry["branch"], branch.last)
+                run_roots.append(os.path.join(real, *parts))
+    if not any(_holds_web_tool(role, state, steps) for _, state in runs):
+        trees = [os.path.realpath(cwd)]
+        top = _repository_root(cwd)
+        if top is not None:
+            trees.append(top)
+    allowed = trees + run_roots
+    return not all(t in procedure or t in files or any(_within(t, a) for a in allowed) for t in targets)
+
+
 def _reads_plugin(role: str, targets: list[str], steps: list[dict], env) -> bool:
     """Whether a read reaches, or could reach, an undeclared file of the composed plugin or its source copy."""
     plugin = _plugin_root(env)
@@ -537,7 +605,13 @@ def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule,
             return "vault-read"
         if _reads_plugin(role, targets, steps, env):
             return "plugin-read"
-        return None if run_rule == "ambiguous-run" else run_rule
+        if run_rule == "ambiguous-run":
+            runs = [(c[0], c[1]) for c in candidates]
+        elif run_rule:
+            return run_rule
+        else:
+            runs = [(root, state)]
+        return "read-outside-scope" if reads_outside_scope(role, targets, cwd, env, steps, runs) else None
     if not isinstance(tool_input, dict):
         raise _Deny("unresolvable")
     _text(tool_input.get(WRITE_TOOLS[tool]))
