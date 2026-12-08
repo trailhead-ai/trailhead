@@ -144,7 +144,8 @@ _AC_RE = re.compile(r"AC[1-9][0-9]*")
 _FOLD_REF_RE = re.compile(r"^spec/([^#\s]+)#(F[1-9][0-9]*)$")
 _LABEL_LINE_RE = re.compile(r"^\*\*([^*\n:]+):\*\*[ \t]*(.*)$")
 _BLOCK_LINE_RE = re.compile(r"^- ([DQ][1-9][0-9]*)\. (.*)$")
-_FENCE_RE = re.compile(r"^\s{0,3}(?:```|~~~)")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _STRUCTURE_RE = re.compile(r"^\s{0,3}(?:#{1,6}(?:[ \t]|$)|\*\*[^*\n]+:\*\*)")
 _REMEDIES = {
     "unsafe-plan-field": "the designer's plan holds a value that cannot be used in a command or a path; design again",
@@ -317,16 +318,22 @@ def _slug(name: str) -> str:
 
 
 def _contract_text(text: str) -> str:
-    lines, fenced = [], False
+    lines, opener = [], ""
     for line in text.split("\n"):
         line = safe_keeping_paths(line)
-        if _FENCE_RE.match(line):
-            fenced = not fenced
-        elif not fenced and _STRUCTURE_RE.match(line):
-            line = "\\" + line.lstrip()
+        if opener:
+            closing = _FENCE_CLOSE_RE.match(line)
+            if closing and closing.group(1)[0] == opener[0] and len(closing.group(1)) >= len(opener):
+                opener = ""
+        else:
+            opening = _FENCE_OPEN_RE.match(line)
+            if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+                opener = opening.group(1)
+            elif _STRUCTURE_RE.match(line):
+                line = "\\" + line.lstrip()
         lines.append(line)
-    if fenced:
-        lines.append("```")
+    if opener:
+        lines.append(opener)
     return "\n".join(lines)
 
 

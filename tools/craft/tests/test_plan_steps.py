@@ -912,6 +912,44 @@ def test_a_plan_with_three_tasks_creates_three_ready_children_with_the_plans_dep
     }
 
 
+EXT = "Extends: none\n"
+FENCE_ROWS = [
+    ("```a`b\n# H\n**Files:** x", "```a`b\n\\# H\n\\**Files:** x"),
+    ("```\n# H\n**Files:** x\n```\n# After", "```\n# H\n**Files:** x\n```\n\\# After"),
+    ("````\n```\n# H\n````\n# After", "````\n```\n# H\n````\n\\# After"),
+    ("```\n~~~\n# H\n```\n# After", "```\n~~~\n# H\n```\n\\# After"),
+    ("```\n``` x\n# H\n```\n# After", "```\n``` x\n# H\n```\n\\# After"),
+    ("```\n    ```\n# H\n```\n# After", "```\n    ```\n# H\n```\n\\# After"),
+    ("```\n# H\n`````\n# After", "```\n# H\n`````\n\\# After"),
+    ("~~~\n# H\n~~~\n# After", "~~~\n# H\n~~~\n\\# After"),
+    ("~~~~\n# H", "~~~~\n# H\n~~~~"),
+    ("`````\n# H", "`````\n# H\n`````"),
+    ("    ```\n# H", "    ```\n\\# H"),
+    ("- ```\n# H", "- ```\n\\# H"),
+    ("> ```\n# H", "> ```\n\\# H"),
+]
+FENCE_IDS = ["backtick-in-info", "real-fence-stays", "shorter-closer", "other-char-closer", "closer-with-text",
+             "indented-closer", "longer-closer", "tilde", "unclosed-tilde", "unclosed-five", "four-space-indent", "list-item",
+             "blockquote"]
+
+
+@pytest.mark.parametrize("contract, written", FENCE_ROWS, ids=FENCE_IDS)
+def test_a_test_contract_is_escaped_the_way_commonmark_reads_fences_and_reads_back_unchanged(
+    contract, written, lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    doc["tasks"][0]["test_contract"] = EXT + contract
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    name, _ = children_by_title(lore)["First task"]
+    body = shown(lore, f"task/{name}")["body"]
+    assert plan_apply._CHILD.fullmatch(body).group(3) == EXT + written
+
+
 def test_the_parent_body_keeps_its_claim_states_and_run_block_byte_for_byte_and_gains_the_plan_sections(
     lore, capsys, tmp_path, target
 ):
