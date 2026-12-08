@@ -1329,8 +1329,9 @@ TOKEN_SEGMENT = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0"
 @pytest.mark.parametrize(
     "text, kept",
     [(f"**Files:** {LONG_PATH}, tools/craft/tests/test_plan_steps.py", [LONG_PATH, "tools/craft/tests/test_plan_steps.py"]),
-     (f"Delivers the change in ({LONG_PATH}) and nothing else.", [LONG_PATH])],
-    ids=["a-files-line", "a-sentence"],
+     (f"Delivers the change in {LONG_PATH} and nothing else.", [LONG_PATH]),
+     ("Read tools/craft/plugins/craft/skills/plan/SKILL.md first", ["tools/craft/plugins/craft/skills/plan/SKILL.md"])],
+    ids=["a-files-line", "a-sentence", "a-skill-file-with-capitals-in-its-name"],
 )
 def test_a_long_real_path_survives_the_path_keeping_scrub(text, kept):
     out = gate_plumbing.safe_keeping_paths(text)
@@ -1360,3 +1361,34 @@ def test_a_path_with_a_segment_over_the_bound_is_scrubbed_whole_exactly_as_safe_
     text = f"edit tools/craft/{TOKEN_SEGMENT}/thing.py today"
 
     assert gate_plumbing.safe_keeping_paths(text) == gate_plumbing.safe(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "config/password: hunter2", "x/Bearer abc", "x/bearer abc",
+     "a/b zpath9z", "a/b zpath0z", "password = config/x.py", "config/secret-key: hunter2", "config/password hunter2",
+     "see a/b and zpath1z", "config/sk_live_abcdefghijklmnop", "config/xoxb-12345-67890-abcdef", "sk_live_abcdefghijklmnop",
+     "password = tools/a/b.py src/c/d.py"],
+    ids=["slash-only-base64-secret", "keyword-after-a-path-and-colon", "bearer-after-a-path", "lowercase-bearer-after-a-path",
+         "text-that-looks-like-a-placeholder-9", "text-that-looks-like-a-placeholder-0", "a-path-as-the-value-of-a-key",
+         "a-secret-key-name-with-a-colon", "a-keyword-as-the-last-segment", "a-placeholder-lookalike-beyond-the-paths",
+         "a-key-shaped-last-segment", "a-chat-token-shaped-last-segment", "a-key-shaped-word-with-no-slash",
+         "a-path-redacted-as-a-value-before-a-path-that-is-kept"],
+)
+def test_the_path_keeping_scrub_returns_exactly_what_safe_returns_for_text_that_is_not_a_plain_path(text):
+    assert gate_plumbing.safe_keeping_paths(text) == gate_plumbing.safe(text)
+
+
+def test_a_token_shaped_segment_inside_an_otherwise_lowercase_path_is_redacted_with_its_neighbours_kept():
+    long_lowercase = "abcdefghij" * 4
+    text = f"edit tools/craft/{long_lowercase}/thing.py and tools/craft/scripts/other.py"
+
+    out = gate_plumbing.safe_keeping_paths(text)
+
+    assert long_lowercase not in out and out.endswith("and tools/craft/scripts/other.py")
+
+
+def test_a_token_equal_to_the_scrubs_own_stand_in_word_does_not_cost_a_real_path_its_place():
+    text = f"{LONG_PATH} xxxxxxxx"
+
+    assert gate_plumbing.safe_keeping_paths(text) == text
