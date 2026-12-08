@@ -326,18 +326,16 @@ def test_a_gap_task_left_by_a_refused_write_is_reused_by_the_next_run_and_adds_n
         (dict(criterion="AC5", human=SENSE), "class-not-pending-check", 1),
         (dict(criterion="AC4", human=SENSE), "entry-not-waiting", 1),
         (dict(human="  \n"), "words-required", 1),
-        (dict(human="w" * 501), "words-too-long", 1),
-        (dict(human=f"leaked {SECRET}"), "credential-shaped-words", 1),
+        (dict(human=f"leaked {SECRET}"), "credential-shaped-text", 1),
         (dict(means="a **bold** means"), "means-refused", 1),
         (dict(means="- leading dash"), "means-refused", 1),
         (dict(means="a plain means " * 20), "means-refused", 1),
-        (dict(means=f"use {SECRET}"), "credential-shaped-words", 1),
         (dict(human=SENSE, base="abc"), "unsafe-name", 2),
         (dict(human=SENSE, slice_="../x"), "unsafe-name", 2),
         (dict(human=SENSE, criterion="ACx"), "unsafe-name", 2),
     ],
-    ids=["no-such-criterion", "no-such-slice", "set-aside", "answered", "empty-words", "long-words",
-         "credential-words", "bold-means", "dash-means", "long-means", "credential-means", "malformed-base",
+    ids=["no-such-criterion", "no-such-slice", "set-aside", "answered", "empty-words",
+         "credential-words", "bold-means", "dash-means", "long-means", "malformed-base",
          "unsafe-slice", "unsafe-criterion"],
 )
 def test_each_refusal_has_its_own_code_and_leaves_the_spec_unchanged(world, capsys, kwargs, code, exit_code):
@@ -348,14 +346,6 @@ def test_each_refusal_has_its_own_code_and_leaves_the_spec_unchanged(world, caps
     assert (res.code, res.reason) == (exit_code, code), res.err
     assert world.show() == before
     assert world.writes() == []
-
-
-def test_a_credential_shaped_means_is_refused_before_any_gap_task_is_looked_up_or_made(world, capsys):
-    res = world.run(capsys, means=f"use {SECRET}")
-
-    assert res.reason == "credential-shaped-words"
-    assert [argv[0] for argv, _ in world.lore.calls if argv[0] in ("search", "vault")] == []
-    assert world.creates() == []
 
 
 def test_a_means_ensure_refuses_leaves_the_spec_unchanged_and_makes_no_task(world, capsys):
@@ -532,13 +522,12 @@ def test_the_words_and_means_files_are_removed_on_every_outcome(world, capsys, s
     assert not world.words_path.exists() and not world.means_path.exists()
 
 
-def test_a_file_outside_the_mktemp_directory_is_refused_and_left_alone(world, capsys, tmp_path):
-    outside = tmp_path / "tmp.outside01"
+def test_a_file_outside_the_temp_directory_is_saved_and_left_in_place(world, capsys, tmp_path):
+    outside = tmp_path / "sense.txt"
     outside.write_text(SENSE, encoding="utf-8")
-    before = world.show()
 
     res = world.run(capsys, human=SENSE, shape=lambda argv: argv[:-1] + [str(outside)])
 
-    assert (res.code, res.reason) == (2, "invalid-arguments")
+    assert (res.code, res.saved) == (0, "saved: AC2 human-only"), res.err
+    assert world.class_of("AC2") == check_class.CheckClass("human-only", SENSE)
     assert outside.read_text(encoding="utf-8") == SENSE
-    assert world.show() == before

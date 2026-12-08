@@ -8,7 +8,8 @@ Usage:
 The values are the ones `checklist_gather.py --json` prints for an entry (`vault`, `spec`,
 `criterion`, `building_slice`, `revision`). `--words-file` holds the operator's words; they
 never reach an argv. The file is the caller's to create and this script's to remove: it is
-deleted on every outcome, refusals included. The path removed is the one the parser read; when
+deleted on every outcome, refusals included, when it sits inside the temp directory (a file
+elsewhere is read and left in place). The path removed is the one the parser read; when
 the arguments do not parse, the last `--words-file` in the argv. A failure to remove it changes
 no outcome.
 
@@ -26,10 +27,8 @@ Order, which is the invariant:
        entry is `answer-not-pending-check`; a latest status other than `waiting` is
        `entry-not-waiting`. The entry's class is resolved with `check_class.class_of`; an
        unclassified check is refused as `answer-needs-a-class` before the words are read.
-    4. The words are cleaned: flattened to one line, control and format characters removed,
-       refused rather than redacted when over `MAX_WORDS_CHARS` (`words-too-long`) or
-       credential-shaped (`credential-shaped-words`; a tripwire, not a guarantee). Empty
-       words on `failed` are `words-required`; on `passed` they record
+    4. The words are cleaned: flattened to one line, control and format characters removed.
+       Empty words on `failed` are `words-required`; on `passed` they record
        `passed on the check list (no note)`.
     5. Today is computed once (`waiting_gate._today`, which honours `CRAFT_WAITING_GATE_TODAY`)
        and used for both the appended line and the gate. The line
@@ -84,7 +83,6 @@ from covers_gate import DuplicateHeadingError  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "checklist-answer"
-MAX_WORDS_CHARS = words_file.MAX_WORDS_CHARS
 _DEFAULT_PASSED_WORDS = "passed on the check list (no note)"
 _CLOSE_REASON = "check passed on the check list"
 _ANSWERS = ("passed", "failed")
@@ -99,8 +97,6 @@ EXIT_1_CODES = (
     "entry-not-found",
     "answer-needs-a-class",
     "words-required",
-    "words-too-long",
-    "credential-shaped-words",
 )
 EXIT_2_CODES = (
     "unsafe-name",
@@ -220,7 +216,6 @@ def _clean_words(raw: str, answer: str) -> str:
         if answer == "failed":
             raise Refusal("a failed answer needs words saying what failed", "words-required", 1)
         return _DEFAULT_PASSED_WORDS
-    words_file.check_words(words)
     return words
 
 

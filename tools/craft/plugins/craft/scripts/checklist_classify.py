@@ -10,8 +10,9 @@ The first five values are the ones `checklist_gather.py --json` prints for an en
 `criterion`, `building_slice`, `revision`). Exactly one class is given: `--human-only` with
 `--words-file`, the sense or act the check needs; or `--means-file`, one plain line naming the means a
 machine would check it with, with `--create-in`, the vault a new gap task for it goes in. Both files
-are handled as `checklist_answer.py` handles its words file (`words_file.py`): they must be files
-`mktemp` made, the text never reaches an argv, and each is deleted on every outcome, refusals included.
+are handled as `checklist_answer.py` handles its words file (`words_file.py`): each must be a regular
+file, the text never reaches an argv, and each is deleted on every outcome, refusals included, when it
+sits inside the temp directory.
 
 Order, which is the invariant:
 
@@ -23,9 +24,7 @@ Order, which is the invariant:
     3. The entry is found by (criterion, building slice): `entry-not-found`; a set-aside criterion is
        `class-not-pending-check`; a latest status other than `waiting` is `entry-not-waiting`.
     4. The text is cleaned as the answer script cleans words: flattened to one line, control and format
-       characters removed, refused when empty (`words-required`), over `MAX_WORDS_CHARS`
-       (`words-too-long`) or credential-shaped (`credential-shaped-words`, for a means too, before any
-       gap task is looked up).
+       characters removed, refused when empty (`words-required`).
     5. For a means, `gap_task.ensure` reuses the oldest live gap task stating the same means or creates
        one, with the means as both means and title and the criterion as `spec/<name>#ACn`. A means
        it refuses is `means-refused`; any failure to find or create the task is
@@ -70,7 +69,6 @@ import words_file  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "checklist-classify"
-MAX_WORDS_CHARS = words_file.MAX_WORDS_CHARS
 
 EXIT_1_CODES = (
     "stale",
@@ -78,8 +76,6 @@ EXIT_1_CODES = (
     "class-not-pending-check",
     "entry-not-waiting",
     "words-required",
-    "words-too-long",
-    "credential-shaped-words",
     "means-refused",
 )
 EXIT_2_CODES = (
@@ -131,14 +127,12 @@ def _words(args) -> str:
     words = words_file.flatten(words_file.read_text(args.words_file, "--words-file"))
     if not words:
         raise Refusal("a human-only class needs the sense or act the check depends on", "words-required", 1)
-    words_file.check_words(words)
     return words
 
 
 def _means_task(args, spec_id: str, runner) -> tuple[str, str]:
     """(link, `reused` or `created`) of the gap task for the means in `--means-file`."""
     means = words_file.flatten(words_file.read_text(args.means_file, "--means-file"))
-    words_file.check_words(means)
     try:
         return gap_task.ensure(args.vault, args.create_in, means, means, f"{spec_id}#{args.criterion}", runner)
     except gap_task.Refused as r:
