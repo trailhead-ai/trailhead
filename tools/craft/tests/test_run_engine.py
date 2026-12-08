@@ -152,6 +152,14 @@ ASK_ONLY = {
     ],
 }
 
+ANSWERED_CYCLE = {
+    "steps": [
+        {"name": "stop", "kind": "ask", "outcomes": {"redirect": "work", "stop": "finish"}},
+        {"name": "work", "kind": "script", "script": "worker.py", "outcomes": {"done": "stop"}},
+        {"name": "finish", "kind": "end"},
+    ],
+}
+
 
 RENDERED_REVIEW = {
     "steps": [
@@ -1078,6 +1086,24 @@ def test_a_propose_stale_cycle_parks_at_the_step_visit_cap(world):
     assert action["action"] == "park" and action["reason"] == "step-visit-cap" and action["step"] == "propose"
     entered = [e for e in world.log("step-entered") if e["step"] == "propose"]
     assert len(entered) == run_engine.STEP_VISIT_CAP
+
+
+def test_an_ask_script_ask_cycle_fed_an_answer_each_round_goes_past_the_step_visit_cap(world, tmp_path):
+    world.use(ANSWERED_CYCLE)
+    world.stub.scripts["worker.py"] = [{"outcome": "done"}]
+    world.open()
+    words = tmp_path / "w.txt"
+    words.write_text("again\n")
+    rounds = run_engine.STEP_VISIT_CAP + 2
+
+    for _ in range(rounds):
+        action = world.next().json
+        assert action["action"] == "ask" and action["step"] == "stop", action
+        assert world.engine("answer", "--kind", "redirect", "--file", str(words)).code == 0
+
+    entered = [e for e in world.log("step-entered") if e["step"] == "stop"]
+    assert len(entered) == rounds and rounds > run_engine.STEP_VISIT_CAP
+    assert world.next().json["action"] == "ask"
 
 
 def test_a_script_that_fails_parks_and_leaves_the_step_to_run_again(world):

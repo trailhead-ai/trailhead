@@ -2196,6 +2196,20 @@ def test_a_disposition_reply_runs_the_dispose_step_and_the_next_stop_shows_what_
         None, "accepted-as-risk: the endpoint is behind the admin guard"]
 
 
+def test_four_disposition_replies_in_a_row_each_reach_the_stop_again_without_parking(
+    plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(world)
+
+    for words in ["C2 accept: guarded\n", "C1 dispute: order is fine\n", "C1 accept: once more\n", "not a form\n"]:
+        reply(world, tmp_path, "disposition", words)
+        shown_stop(world)
+
+    assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == [
+        "disputed: order is fine", "accepted-as-risk: guarded"]
+
+
 def test_an_unreadable_disposition_reply_returns_to_the_stop_with_the_form_and_writes_nothing(
     plan_world, lore, capsys, tmp_path
 ):

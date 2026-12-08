@@ -67,7 +67,7 @@ answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
 `second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `loop-cap` (a loop script returned `item`
-more than ITEM_CAP times), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times already),
+more than ITEM_CAP times), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since the last operator answer in the log),
 `script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
 step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
 event of its own. The `second-failure` message also names the latest denial that blocked a call of the parked
@@ -248,7 +248,8 @@ def _route(target: str, history: list[dict], stepfile: dict, records) -> dict:
     adopt = _adopt(step, records)
     if adopt:
         return adopt
-    visits = sum(1 for e in history if _kind(e) == "step-entered" and e["step"] == target)
+    since_answer = history[max((i for i, e in enumerate(history) if _kind(e) == "operator-answer"), default=-1) + 1 :]
+    visits = sum(1 for e in since_answer if _kind(e) == "step-entered" and e["step"] == target)
     if visits >= STEP_VISIT_CAP and target not in _exempt_from_visit_cap(stepfile):
         return _park("step-visit-cap", target)
     kind = step["kind"]
@@ -677,7 +678,7 @@ PARK_MESSAGES = {
         "No record changed. Look at the script's output for why it never says none, then run next again."
     ),
     "step-visit-cap": (
-        "Step {step} has been reached " + str(STEP_VISIT_CAP) + " times in this run, so the run is parked "
+        "Step {step} has been reached " + str(STEP_VISIT_CAP) + " times since the last answer, so the run is parked "
         "rather than go round again. No record changed. Tell the operator; no command continues a parked run, so "
         "to go on they start a new run."
     ),
