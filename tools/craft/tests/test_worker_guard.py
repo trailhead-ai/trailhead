@@ -1506,11 +1506,14 @@ class TestWebRules:
         assert got == "role=prior-art-scout tool=WebFetch rule=web-fetch"
         assert "/" not in got
 
-    def test_the_hook_matcher_names_the_web_tools_so_the_guard_sees_a_workers_web_calls(self):
+    def test_the_hook_matcher_names_every_tool_the_guard_judges_and_not_bash(  # inert-gate: allow seam smoke
+        self,
+    ):
         hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
         matchers = [h["matcher"] for h in hooks]
+        judged = [*worker_guard.READ_TOOLS, *worker_guard.WRITE_TOOLS, worker_guard.WEB_FETCH, worker_guard.WEB_SEARCH]
 
-        for tool in ("WebSearch", "WebFetch", "Read", "Write"):
+        for tool in judged:
             assert any(re.fullmatch(m, tool) for m in matchers), tool
         assert not any(re.fullmatch(m, "Bash") for m in matchers)
 
