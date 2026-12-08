@@ -128,25 +128,19 @@ class TestEmptyPlaceholdersDoNotBlockTheStamp:
         assert read_stamp(env=env)["sha"] == real_sha
 
 
-class TestZeroSizeDirectoryIsStillARedirect:
-    """Filesystems such as btrfs report an empty directory's size as 0, so the
-    size check alone would wave one through."""
+class TestZeroSizeNonRegularEntryIsStillARedirect:
+    """An entry can be zero-size without being an empty regular file; only a
+    regular file of size 0 is a tolerated placeholder (a FIFO is a real one)."""
 
-    def test_a_zero_size_directory_at_a_redirecting_name_is_reported(self, tmp_path, monkeypatch):
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="os.mkfifo is unavailable on this platform")
+    @pytest.mark.parametrize("name", ["config.worktree", "objects/info/alternates"])
+    def test_a_zero_size_fifo_at_a_tolerated_name_is_reported(self, tmp_path, name):
         checkout = _checkout(tmp_path)
-        target = checkout / ".git" / "objects" / "info" / "alternates"
-        target.mkdir(parents=True)
-        real_stat = os.stat
+        target = checkout / ".git" / name
+        target.parent.mkdir(parents=True)
+        os.mkfifo(target)
 
-        def zero_size_stat(path, *args, **kw):
-            info = real_stat(path, *args, **kw)
-            if str(path) == str(target):
-                return os.stat_result((info.st_mode,) + tuple(info)[1:6] + (0,) + tuple(info)[7:])
-            return info
-
-        monkeypatch.setattr(os, "stat", zero_size_stat)
-
-        assert provenance.git_dir_redirect(checkout) == "objects/info/alternates"
+        assert provenance.git_dir_redirect(checkout) == name
 
 
 class TestWriteAndRead:
