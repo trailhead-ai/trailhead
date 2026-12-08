@@ -16,10 +16,10 @@ Your dispatch carries these inputs (paths):
 - `run_dir`: the run directory. Read `<run_dir>/slice-inputs.json`: `spec`, `basis`, `tokens` (the
   criteria `candidates`, `partial` and `waiting`, or null on a spec with no numbered criteria),
   `entries` (each open follow-up entry with its id, title, what, where paths, verdict,
-  `awaits_operator`, `security`, `security_urgent`, severity, category, and `parent`: the task a move of
-  the entry is recorded under, or null), `open_questions`, `left` (criterion
-  id to its own words, for every candidate and partly covered criterion), `close_stuck` and
-  `snapshot`. Read `<run_dir>/prepare-result.json` too: its `fields` carry the prepare step's lines.
+  `awaits_operator`, `security`, `security_urgent`, severity, category, and `parent`: the task a
+  move of the entry is recorded under, or null), `open_questions`, `left` (criterion id to its own
+  words, for every candidate and partly covered criterion), `close_stuck` and `snapshot`. Read
+  `<run_dir>/prepare-result.json` too: its `fields` carry the prepare step's lines.
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - `previous_failure`, only on a retry: `{reason_code, remedy, detail}` for why the run refused your
   last attempt. `detail` is what the run's check of your file said was wrong, or null. Follow the
@@ -88,6 +88,10 @@ Never read a record or a vault file.
     `needs-decision` rather than guessing; otherwise choose, and say in `why` which assumption you
     made.
 
+An entry whose `parent` is null is never moved, in any of the items above: if the operator's answer
+asks to move one, return `needs-decision` saying it cannot be moved until the spec has an ended
+slice.
+
 ## Write
 
 Write each file into `attempt_dir` with the Write tool, then write the report. Use exactly these
@@ -99,11 +103,11 @@ names.
   from `left`), `covers`, `partial_covers`, `folds`, `fold_reason`, `entry_moves`, `set_asides`
   (`[{criterion, waits_on}]`) and `close_stuck`. `fold_reason` is null when `folds` is empty, else
   one line of at most 500 characters naming the overlapping paths and nothing else; why each entry
-  rides with the slice belongs in `statement.json`. Each entry move's `reason` is one line of at
-  most 500 characters. A proposal over either limit is refused and your attempt fails. `claim` is
-  one line of at most 500 characters in your own words, beginning "you can" (the run shows it after
-  "You will be able to"); never a copy of the spec's prose. A slice covering nothing and partly
-  covering nothing says so by empty lists.
+  rides with the slice belongs in `statement.json`. A proposal over the 500-character limit here or
+  on a move's `reason` is refused and your attempt fails. `claim` is one line of at most 500
+  characters in your own words, beginning "you can" (the run shows it after "You will be able to");
+  never a copy of the spec's prose. A slice covering nothing and partly covering nothing says so by
+  empty lists.
 - `statement.json`: `{"try_it": <one concrete way to try the result once built, in the future tense;
   on an enabler, that there is nothing to try until the next slice lands>, "why": <why this surface
   over the other surfaces, naming each surface not chosen and how many criteria it leaves, and which
@@ -112,6 +116,16 @@ names.
   by id with its `where` path and the kind and evidence that qualified it. Name which entries are
   folded and the overlapping path. A judged urgency is a call the operator may want to reverse; say
   so.
+- Each `entry_moves` item is an object with exactly these keys, and a move of any other shape is
+  refused:
+  - `transition`: `drop`, `restore` or `keep`, as you decided.
+  - `parent`: copied unchanged from the moved entry's `parent` in `slice-inputs.json`. All entries
+    of one move share it; entries with different parents are separate moves.
+  - `entries`: the `F<n>` ids moved.
+  - `reason`: one line of at most 500 characters. For a drop it begins `nowhere:` or names the task
+    that holds the work.
+  - `operator_answer`: the operator's words from `answer_file`, verbatim, when the move carries out
+    their answer; otherwise null.
 - For no proposal: `no-proposal.json`:
   `{"result": "complete" | "waiting" | "stopped", "reason": <one line>}`.
 - The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with

@@ -2,7 +2,7 @@
 
 ## Under test
 
-When the operator has answered a stop about an open follow-up entry that awaits them, the proposer records the answer in the proposal's `entry_moves`, and the move has the shape `slice_create.py` reads: an object with exactly `transition`, `parent`, `entries`, `reason` and `operator_answer`. A move of another shape is refused when the run checks `proposal.json`, and the proposer's two attempts fail. The prose under test is the entry-move paragraph of the Write section of `skills/slice/steps/propose.md` and its `parent` entry in the list of what the proposer is given, with the definitions in `skills/_shared/slice.md`; the agent definition the step runs under, `agents/slice-proposer.md`, is measured too.
+When the operator has answered a stop about an open follow-up entry that awaits them, the proposer records the answer in the proposal's `entry_moves`, and the move has the shape `slice_create.py` reads: an object with exactly `transition`, `parent`, `entries`, `reason` and `operator_answer`. A move of another shape is refused when the run checks `proposal.json`, and the proposer's two attempts fail. The prose under test is the `entry_moves` item description in the Write section of `skills/slice/steps/propose.md` and its `parent` entry in the list of what the proposer is given, with the definitions in `skills/_shared/slice.md`; the agent definition the step runs under, `agents/slice-proposer.md`, is measured too.
 
 ## Fixture
 
