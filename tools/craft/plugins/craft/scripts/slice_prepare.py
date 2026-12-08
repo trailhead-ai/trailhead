@@ -154,15 +154,14 @@ def _decide(runner, args, out_dir: Path, notes: list[str] | None = None) -> _Out
     state = sp.gather_state(runner, read, parents)
     tokens = state.tokens
     if not args.after_check and any(not e.verdicts for e in sp.open_entries(state.reconciled)):
-        check_parent = state.check_parent
-        if check_parent is not None:
+        if state.check_parent is not None:
             count = _write_check_files(runner, state, out_dir)
             if count:
                 raise _Outcome(
                     "needs-check",
                     f"items: {count}",
                     f"items-file: {out_dir / ITEMS_FILE}",
-                    f"check-parent: task/{check_parent}",
+                    f"check-parent: task/{state.check_parent}",
                 )
     if tokens is not None and not tokens["candidates"]:
         if tokens["waiting"]:

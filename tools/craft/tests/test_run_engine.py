@@ -15,7 +15,6 @@ import os
 import subprocess
 import sys
 import threading
-import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -758,11 +757,16 @@ def _proposal_with_a_move_of_the_wrong_fields(action):
     _write_report(action, files=["proposal.json"])
 
 
-def _failed_attempt_detail(world, fail):
+def _propose_checked_by(module):
+    """The propose-confirm-build steps with the propose step's `proposal.json` judged by the file check `module`."""
     doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
     doc["steps"][0]["files"] = {"DONE": ["proposal.json"]}
-    doc["steps"][0]["file_checks"] = {"proposal.json": "slice_create"}
-    world.use(doc).open()
+    doc["steps"][0]["file_checks"] = {"proposal.json": module}
+    return doc
+
+
+def _failed_attempt_detail(world, fail):
+    world.use(_propose_checked_by("slice_create")).open()
     fail(world.next().json)
     world.returned()
     return world.next().json["inputs"]["previous_failure"]["detail"]
@@ -778,10 +782,7 @@ def _failed_attempt_detail(world, fail):
     ids=["no-report", "summary-line-over-the-cap", "file-check-refusal"],
 )
 def test_a_retry_is_told_why_its_previous_attempt_failed_and_what_to_change(world, fail, code, remedies, detailed):
-    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
-    doc["steps"][0]["files"] = {"DONE": ["proposal.json"]}
-    doc["steps"][0]["file_checks"] = {"proposal.json": "slice_create"}
-    world.use(doc).open()
+    world.use(_propose_checked_by("slice_create")).open()
     first = world.next().json
     fail(first)
     assert world.returned().json["reason"] == code
@@ -832,10 +833,7 @@ def test_a_file_checks_reason_is_neutralised_before_it_is_handed_to_the_retry(
     (checks / f"{module}.py").write_text(f"def check_file(path):\n    return 'bad-shape', {reason!r}\n")
     monkeypatch.setattr(steps, "SCRIPTS_DIR", checks)
     monkeypatch.syspath_prepend(str(checks))
-    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
-    doc["steps"][0]["files"] = {"DONE": ["proposal.json"]}
-    doc["steps"][0]["file_checks"] = {"proposal.json": module}
-    world.use(doc).open()
+    world.use(_propose_checked_by(module)).open()
     _proposal_the_check_refuses(world.next().json)
     assert world.returned().json["reason"] == "bad-shape"
 
