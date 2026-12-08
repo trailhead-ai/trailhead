@@ -24,7 +24,9 @@ slice-inputs writes one JSON file, atomically with mode 0600, for the slice prop
                            entries-open, entries-awaiting-operator, entries-folded (each a list), complete-eligible
                            (a bool), and void, closed, closed-uncounted (lists)
               entries      each open follow-up entry: id, title, what, where, found, verdict (its governing
-                           verdict kind or null), awaits_operator, security, security_urgent, severity, category
+                           verdict kind or null), awaits_operator, security, security_urgent, severity, category,
+                           parent (`task/<name>` of the spec's most recently updated done or dropped slice parent,
+                           the parent a move of the entry is recorded under, or null when the spec has none)
               open_questions  the spec's `## Open Questions` text ("" when absent)
               left         `{ACn: words}` for every candidate and every partly covered criterion: what is left
               close_stuck  `[{parent, criteria}]` for each open slice parent stuck only on its manual check
@@ -55,7 +57,8 @@ import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -401,7 +404,7 @@ def _security_urgent(e: followups.Entry) -> bool:
     return urgent
 
 
-def _entry_reading(e: followups.Entry) -> dict:
+def _entry_reading(e: followups.Entry, parent: str | None) -> dict:
     verdict = e.governing_verdict
     return {
         "id": e.id,
@@ -415,6 +418,7 @@ def _entry_reading(e: followups.Entry) -> dict:
         "security_urgent": _security_urgent(e),
         "severity": e.severity,
         "category": e.category,
+        "parent": f"task/{parent}" if parent else None,
     }
 
 
@@ -445,6 +449,22 @@ class Gathered:
     basis: str
     tokens: dict | None
     open_parents: dict
+    runner: object = field(compare=False, repr=False)
+
+    @cached_property
+    def check_parent(self) -> str | None:
+        """Read only by the paths that hand it on (`build_inputs`, the prepare step's check gate), so a caller that
+        never reads it never runs its dropped-slice-parent search."""
+        return latest_ended_parent(self.runner, self.read, self.parents)
+
+
+def latest_ended_parent(runner, read: SpecRead, done: list[Parent]) -> str | None:
+    """The bare name of the spec's most recently updated done or dropped slice parent, or None when it has none: the
+    parent a check move, and an entry move the proposer builds, is recorded under."""
+    dropped = slice_parents(runner, read.vault, read.name, "status:dropped", ("dropped",))
+    latest = [(p.closed, p.name) for p in done]
+    latest += [(str(sidecar.get("updated-at", ""))[:10], name) for name, sidecar, _ in dropped]
+    return max(latest)[1] if latest else None
 
 
 def gather_state(runner, read: SpecRead, open_parents: dict | None = None, run_id: str | None = None) -> Gathered:
@@ -453,7 +473,7 @@ def gather_state(runner, read: SpecRead, open_parents: dict | None = None, run_i
     done = [done_parent(*p) for p in slice_parents(runner, read.vault, read.name, "status:done", ("done",))]
     reconciled = reconcile(read.body, done)
     basis, tokens = certify(runner, read, done, reconciled)
-    return Gathered(read, done, reconciled, basis, tokens, open_parents)
+    return Gathered(read, done, reconciled, basis, tokens, open_parents, runner)
 
 
 def build_inputs(state: Gathered) -> dict:
@@ -462,7 +482,7 @@ def build_inputs(state: Gathered) -> dict:
         "spec": state.read.name,
         "basis": state.basis,
         "tokens": state.tokens,
-        "entries": [_entry_reading(e) for e in open_entries(state.reconciled)],
+        "entries": [_entry_reading(e, state.check_parent) for e in open_entries(state.reconciled)],
         "open_questions": "\n".join(safe(line) for line in questions.split("\n")),
         "left": _left(state.reconciled, state.tokens),
         "close_stuck": [{"parent": n, "criteria": ids} for n, ids in state.open_parents["stuck"]],

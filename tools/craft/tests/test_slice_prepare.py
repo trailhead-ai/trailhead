@@ -326,6 +326,14 @@ def test_a_security_entry_is_urgent_in_the_slice_inputs(lore, capsys, tmp_path):
     assert (entry["security"], entry["security_urgent"]) == (True, True)
 
 
+def test_the_inputs_file_names_the_done_slice_parent_each_open_entry_moves_under(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    seed_done_slice(lore, "the-spec")
+    _, _, _, out_dir = run(lore, capsys, tmp_path, "--after-check")
+    entries = json.loads((out_dir / "slice-inputs.json").read_text())["entries"]
+    assert [(e["id"], e["parent"]) for e in entries] == [("F1", "task/first-slice")]
+
+
 def test_a_run_id_of_the_wrong_shape_is_a_usage_error(lore, capsys, tmp_path):
     seed_spec(lore, "the-spec", spec_body(ledger=[]))
     rc, fields, err, _ = run(lore, capsys, tmp_path, "--run", "../x")

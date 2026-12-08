@@ -26,7 +26,9 @@ starting a retry), then prints one JSON object, the first action the session mus
              the files the step's `procedure` names, in order>, "inputs": {"run_dir", "attempt_dir",
              "step_file", "report_file", "full_report", "item" (a loop body only), "answer_file" and
              "answer_kind" (after an answer), "previous_failure" (a retry after a failed attempt:
-             {"reason_code", "remedy"}, the remedy from run_dir.remedy_for, or null)},
+             {"reason_code", "remedy", "detail"}, the remedy from run_dir.remedy_for or null, the detail the
+             step's file check gave when it refused the file (its own message, scrubbed, at most 400 characters)
+             or null)},
              "outcomes", "success", "requires", "resumed"}
     workers {"action": "workers", "run", "step", "seq", "branches": [one object per branch still to be run, in
              the step's declared order: "branch", "attempt", "agent", "model", "retry", "resumed", "dispatch",
@@ -1183,8 +1185,9 @@ class Engine:
         }
 
     def previous_failure(self, step, state, attempt, branch=WORKER_BRANCH) -> dict | None:
-        """The reason-code of the attempt before this one, when it failed, and what to change: a retry is otherwise
-        handed exactly what the failed attempt had, and repeats its mistake."""
+        """The reason-code of the attempt before this one, when it failed, what to change, and the file check's own
+        reason when a file check refused it: a retry is otherwise handed exactly what the failed attempt had, and
+        repeats its mistake."""
         failed = [
             e for e in state.events
             if _kind(e) == "attempt-verdict" and e["seq"] == state.seq and e["branch"] == branch
@@ -1193,7 +1196,11 @@ class Engine:
         if not failed:
             return None
         code = failed[-1]["data"]["reason"]
-        return {"reason_code": code, "remedy": run_dir.remedy_for(code, step["file_checks"].values())}
+        return {
+            "reason_code": code,
+            "remedy": run_dir.remedy_for(code, step["file_checks"].values()),
+            "detail": failed[-1]["data"].get("detail"),
+        }
 
     def answer_pointer(self, state) -> dict:
         """`answer_file` and `answer_kind` of the latest ask the operator answered before this step: the stored

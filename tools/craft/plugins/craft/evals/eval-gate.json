@@ -1164,6 +1164,14 @@
         "evals/_lib/stage_proposer_inputs.py"
       ]
     },
+    "slice-proposer-drops-an-entry-on-the-operators-answer": {
+      "measures": [
+        "skills/slice/steps/propose.md",
+        "skills/_shared/slice.md",
+        "agents/slice-proposer.md",
+        "evals/_lib/stage_proposer_inputs.py"
+      ]
+    },
     "slice-proposer-keeps-its-fold-reason-to-one-short-line": {
       "measures": [
         "skills/slice/steps/propose.md",

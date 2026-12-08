@@ -114,7 +114,10 @@ be a regular file in the attempt folder, listed or not, and a name ending in .js
 A `--check-file FILE=module` (kept as file_checks) hands the file to `check_file(path)` of that module in the
 scripts directory (`check_file(path, run_dir=<the run root>)` when it takes a `run_dir`, so a check reads the run's own
 files and never searches upward): None passes, and (reason-code, reason) fails the report with that reason-code.
-Such a module may also hold `REMEDIES`, reason-code to what to change, which `remedy_for` hands a retrying worker.
+Such a module may also hold `REMEDIES`, reason-code to what to change, which `remedy_for` hands a retrying worker. The
+failed attempt-verdict records the check's own refusal message as `detail` (scrubbed, printable, at most 400
+characters), so the retry is told what the check refused, not only the code; a failure no file check judged records no
+detail.
 A missing file is failed with file-missing, an unreadable one or one without its keys with file-malformed.
 
 close writes run-closed, removes a cache-placed directory whose run.json names
@@ -263,8 +266,9 @@ VERDICT_NEXT = {
 
 
 class Refusal(Exception):
-    def __init__(self, message: str, code: str, next_step: str | None = None):
+    def __init__(self, message: str, code: str, next_step: str | None = None, detail: str | None = None):
         self.code = code
+        self.detail = detail
         self.next_step = next_step or NEXT_STEP.get(code, "see the reason above")
         super().__init__(message)
 
@@ -1118,7 +1122,9 @@ def _run_file_check(path: Path, module: str) -> None:
         return
     code, reason = found
     code = code if isinstance(code, str) and CHECK_CODE_RE.fullmatch(code) else "file-check-failed"
-    raise Refusal(f"{path.name} does not hold: {str(reason)[:300]}", code)
+    message = f"{path.name} does not hold: {str(reason)[:300]}"
+    detail = events.printable(criterion_gate.scrub_credential_shaped(message), events.DETAIL_MAX)
+    raise Refusal(message, code, detail=detail)
 
 
 def _check_required_file(attempt_dir: Path, name: str, keys: list[str] = ()) -> None:
@@ -1262,23 +1268,24 @@ def _check_evidence(ctx: Ctx, a, report: dict, step: dict, attempt_dir: Path) ->
 
 def _judge_report(
     ctx: Ctx, a, root: Path, state: RunState, attempt_dir: Path, context: str
-) -> tuple[str, str, bytes | None]:
-    """Verdict, reason-code and report bytes for an attempt's report."""
+) -> tuple[str, str, bytes | None, str | None]:
+    """Verdict, reason-code, report bytes and detail for an attempt's report. The detail is the step's file check's
+    own refusal message, scrubbed and printable, and None for every other verdict."""
     try:
         raw = _read_regular(attempt_dir / REPORT_FILE, REPORT_MAX_BYTES)
     except _TooLarge:
-        return "failed", "report-unreadable", None
+        return "failed", "report-unreadable", None, None
     if raw is None:
-        return ("interrupted" if context == "resume" else "failed"), "report-missing", None
+        return ("interrupted" if context == "resume" else "failed"), "report-missing", None, None
     step = _load_step(root, state)
     try:
         report = _validate_report(raw, step, attempt_dir)
         _check_evidence(ctx, a, report, step, attempt_dir)
     except Refusal as r:
-        return "failed", r.code, raw
+        return "failed", r.code, raw, r.detail
     except _UNREADABLE:
-        return "failed", "report-unreadable", raw
-    return "valid", "report-present", raw
+        return "failed", "report-unreadable", raw, None
+    return "valid", "report-present", raw, None
 
 
 def _cmd_check(ctx: Ctx, a) -> int:
@@ -1299,8 +1306,10 @@ def _cmd_check(ctx: Ctx, a) -> int:
         if any(os.path.islink(root.joinpath(*parts[: i + 1])) for i in range(len(parts))):
             raise Refusal(f"{attempt_dir} is or sits under a symlink", "symlink")
         _refuse_symlinks_under(root)
-        verdict, reason, report = _judge_report(ctx, a, root, state, attempt_dir, a.context)
+        verdict, reason, report, detail = _judge_report(ctx, a, root, state, attempt_dir, a.context)
         data = {"verdict": verdict, "reason": reason}
+        if detail is not None:
+            data["detail"] = detail
         if report is not None:
             data["reportpath"] = _rel(parts, REPORT_FILE)
             data["reportsha"] = events.short_hash(report)
