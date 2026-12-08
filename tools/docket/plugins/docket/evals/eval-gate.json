@@ -237,6 +237,11 @@
       "measures": [
         "skills/docket/SKILL.md"
       ]
+    },
+    "adding-a-jira-ticket-to-my-backlog-reaches-the-docket": {
+      "measures": [
+        "skills/docket/SKILL.md"
+      ]
     }
   }
 }
