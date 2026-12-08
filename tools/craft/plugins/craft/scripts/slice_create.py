@@ -597,11 +597,12 @@ def _move_landed(ctx: Ctx, doc: dict, test: Callable[[followups.Entry], bool] | 
     if doc["transition"] == "restore":
         def restored() -> bool:
             try:
-                entries = ctx.entries().values()
+                by_id = ctx.entries()
             except (followups.FollowupsError, covers_gate.DuplicateHeadingError, Refusal):
                 return False
             return all(
-                any(e.status_kind == "open" and e.found == f"restored from {i}" for e in entries)
+                i in by_id and any(e.status_kind == "open" and found_work._is_restored_copy(e, by_id[i])
+                                   for e in by_id.values())
                 for i in doc["entries"])
         return restored
     if test is None:
