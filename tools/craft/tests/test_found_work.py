@@ -4591,8 +4591,8 @@ def checked_then_restored(tmp_path, capsys, row_name):
 
 
 @pytest.mark.parametrize("row_name", list(_RESTORE_ROWS))
-def test_a_restored_entry_is_never_an_item_so_the_checker_cannot_drop_it_again(capsys, tmp_path, row_name):
-    lore, before, new_id = checked_then_restored(tmp_path, capsys, row_name)
+def test_a_restored_entry_is_an_open_copy_marked_restored_by_the_operator(capsys, tmp_path, row_name):
+    lore, _, new_id = checked_then_restored(tmp_path, capsys, row_name)
     assert "  - verdict: restored by operator" in spec_now(lore)
     restored = entries_of(lore)[new_id]
     assert (restored.status_kind, restored.found, restored.verdicts) == (
@@ -4600,13 +4600,26 @@ def test_a_restored_entry_is_never_an_item_so_the_checker_cannot_drop_it_again(c
     if row_name != "hand-written drop":
         assert (restored.title, restored.what, restored.where, restored.severity, restored.category) == (
             "Original title", "it is slow", ("src/b.py", "src/c.py"), "medium", "injection")
-        original = entries_of(lore)["F1"]
-        assert original.status_kind == "dropped" and original.verdicts[0][0] in ("drop", "merge")
-        assert restored.verdicts != original.verdicts
-    if row_name == "checker merge":
-        assert entries_of(lore)["F2"].status_kind == "open"
-        assert entries_of(lore)["F2"].verdicts == (("keep", None),)
-        assert entry_block(before, "F2") == entry_block(spec_now(lore), "F2")
+
+
+@pytest.mark.parametrize("row_name", ["checker drop", "checker merge"])
+def test_a_restore_leaves_the_checker_dropped_original_dropped(capsys, tmp_path, row_name):
+    lore, _, new_id = checked_then_restored(tmp_path, capsys, row_name)
+    original, restored = entries_of(lore)["F1"], entries_of(lore)[new_id]
+    assert original.status_kind == "dropped" and original.verdicts[0][0] in ("drop", "merge")
+    assert restored.verdicts != original.verdicts
+
+
+def test_a_restore_leaves_the_checker_merge_target_untouched(capsys, tmp_path):
+    lore, before, _ = checked_then_restored(tmp_path, capsys, "checker merge")
+    assert entries_of(lore)["F2"].status_kind == "open"
+    assert entries_of(lore)["F2"].verdicts == (("keep", None),)
+    assert entry_block(before, "F2") == entry_block(spec_now(lore), "F2")
+
+
+@pytest.mark.parametrize("row_name", list(_RESTORE_ROWS))
+def test_a_restored_entry_is_never_an_item_so_the_checker_cannot_drop_it_again(capsys, tmp_path, row_name):
+    lore, _, new_id = checked_then_restored(tmp_path, capsys, row_name)
     code, out, err, d = run_check_files(lore, capsys, tmp_path)
     assert code == 0, err
     assert out.splitlines() == ["nothing to check"]
@@ -4641,16 +4654,6 @@ def test_a_check_naming_a_restored_entry_is_refused_as_already_checked_and_write
     code, out, err = run_entry(cdoc(crow(n, "drop", reason="nowhere: x")), lore, capsys)
     assert code == 1 and reason_of(err) == "entry-already-checked"
     assert spec_now(lore) == spec_before and len(update_calls(lore)) == writes_before
-
-
-@pytest.mark.parametrize("bad", [["a.py:12"], ["a//b"], ["./x"]], ids=["line-suffix", "empty-segment", "dot-segment"])
-def test_a_restore_whose_where_the_entry_grammar_rejects_is_refused_before_anything_is_logged(capsys, tmp_path, bad):
-    lore = restore_lore(tmp_path)
-    code, out, err = run_entry(transition("restore", ("F2",), reason="narrower", where=bad), lore, capsys)
-    assert code == 1 and out == ""
-    assert reason_of(err) == "path-outside-repository"
-    assert bodies(lore, "found-work") == [] and bodies(lore, "found-work-result") == []
-    assert update_calls(lore) == [] and entries(lore) == []
 
 
 def test_a_restore_is_not_skipped_for_an_open_entry_that_only_claims_to_be_its_copy(capsys, tmp_path):
@@ -6077,12 +6080,15 @@ def test_restore_entry_text_scrubs_and_neutralizes_a_supplied_title_and_what(cap
 
 
 @pytest.mark.parametrize(
-    "bad", ["../etc/passwd", "src/../../x.py", "/etc/passwd"], ids=["leading-dotdot", "inner-dotdot", "absolute"]
+    "bad",
+    ["../etc/passwd", "src/../../x.py", "/etc/passwd", "a.py:12", "a//b", "./x"],
+    ids=["leading-dotdot", "inner-dotdot", "absolute", "line-suffix", "empty-segment", "dot-segment"],
 )
 def test_restore_entry_text_refuses_a_where_outside_the_repository_and_writes_nothing(capsys, bad, tmp_path):
     lore = restore_lore(tmp_path)
     doc = transition("restore", ("F2",), reason="narrower", where=[bad])
     assert_refused(run_entry(doc, lore, capsys), "path-outside-repository", lore)
+    assert bodies(lore, "found-work") == [] and bodies(lore, "found-work-result") == []
 
 
 def test_restore_entry_text_refuses_a_where_that_is_not_a_list_of_strings(capsys, tmp_path):
