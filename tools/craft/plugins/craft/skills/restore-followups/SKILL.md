@@ -31,7 +31,7 @@ it).
 
 The request is a spec id and either one checker run (`chk-` and 8 lowercase hex digits) or one or
 more entry ids (`F` and a number, separated by commas or spaces). Check the shapes before any
-command: the spec must be `spec/` followed by a safe name (letters, digits, `-`, `_`), the run must
+command: the spec must be `spec/` followed by a safe name (a letter or digit first, then letters, digits, `.`, `-`, `_`, at most 128 characters in all), the run must
 match `chk-[0-9a-f]{8}` exactly, and each entry must match `F[1-9][0-9]*`. A request that fits none
 of these is refused with what shape was expected; run nothing. A request that gives both a run and
 entry ids, or neither, is asked again.
@@ -85,7 +85,7 @@ Remove the file afterwards.
 Report each restored entry with its new id (the script's lines name it: `spec/<id>#F<k>`). A refused
 call is reported with its `reason-code:` token: `restore-needs-operator` means the reply was missing
 or blank, so ask again; `already-restored` means an entry was brought back before and its copy is no
-longer open, and the entry is left out. Exit 2 or 3 follows the script's `retry:` line: run it at
+longer open: it refuses the whole restore document and nothing is written. Run it again with that id removed (the operator's one answer still covers the smaller set) and report only what the re-run restored. Exit 2 or 3 follows the script's `retry:` line: run it at
 most once and never loop. A re-run converges while the new entry is still open and writes nothing
 more.
 

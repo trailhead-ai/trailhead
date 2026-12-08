@@ -226,7 +226,7 @@ reads ONE JSON document on stdin:
      "entries": ["F2", ...], "reason": "<why>", "operator_answer": "<the operator's reply, in their words>"}
 
 `operator_answer` (optional string, read by `drop` and `restore`) is what the operator said when asked whether to drop an
-urgent entry. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
+urgent entry, or whether to restore what the checker dropped. The script cannot tell who wrote it: the agent asks the operator first and records the reply, and
 the answer in each drop's decision line is how the operator, and a reviewer, can see what was recorded. A document
 that carries one names exactly one entry, else it is refused `answered-drop-names-several-entries`: send one document
 per entry, each with the answer the operator gave about that entry.
@@ -1997,8 +1997,8 @@ class Planned:
 
     @property
     def answered(self) -> bool:
-        """Whether the operator's answer is part of this move: only a drop or a keep carries one, and its decision line
-        records it whatever the entry."""
+        """Whether the operator's answer is part of this move: a drop, a keep, or a restore of a checker drop carries
+        one, and its decision line records it whatever the entry."""
         return self.move.answer is not None
 
     @property
