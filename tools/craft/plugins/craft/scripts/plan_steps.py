@@ -34,6 +34,14 @@ find the run and is never passed on.
               of the stop they answered (both found through the run's log, each checked against the hash the log
               recorded). Outcomes: disposed, refused, stale. Every outcome goes back to the stop.
 
+    mark      runs plan_mark.py over the words the operator's latest `answer`, `override` or `change` reply stored (found
+              through the log and hash-checked): marks the plan council-pending before anything else of a revision
+              changes. Outcomes: marked, refused. Writes `mark-result.json`.
+    apply     runs plan_apply.py over the `plan.json` and `revision.json` the latest accepted revise attempt left
+              and the same words: compares the plan the records hold with the revised plan itself. Outcomes: reshaped
+              (a task was added, removed or reshaped: the council runs next), unchanged (the answers and overrides
+              were recorded and the mark cleared: back to the stop), stale, refused. Writes `apply-result.json`.
+
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them. A step
 that gains an outcome or a script is added to OUTCOMES, and the shipped step file's routing test reads it.
 
@@ -58,9 +66,11 @@ if str(_SCRIPT_DIR) not in sys.path:
 import council_inputs  # noqa: E402
 import events  # noqa: E402
 import found_work  # noqa: E402
+import plan_apply  # noqa: E402
 import plan_approve  # noqa: E402
 import plan_council  # noqa: E402
 import plan_dispose  # noqa: E402
+import plan_mark  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
@@ -79,10 +89,12 @@ OUTCOMES = {
     "record": ("recorded", "stale", "refused"),
     "approve": ("approved", "refused"),
     "dispose": ("disposed", "refused", "stale"),
+    "mark": ("marked", "refused"),
+    "apply": ("reshaped", "unchanged", "stale", "refused"),
 }
 RESULT_FILES = {"prepare": "prepare-result.json", "gather": "gather-result.json", "write": "write-result.json",
                 "council": "council-result.json", "collect": "collect-result.json", "record": "record-result.json", "approve": "approve-result.json",
-                "dispose": "dispose-result.json"}
+                "dispose": "dispose-result.json", "mark": "mark-result.json", "apply": "apply-result.json"}
 DESIGN_STEP = "design"
 PLAN_FILE = "plan.json"
 REVIEW_STEP = "review"
@@ -90,6 +102,9 @@ SYNTHESIZE_STEP = "synthesize"
 FINDINGS_FILE = "findings.json"
 COUNCIL_FILE = "council.json"
 STOP_STEP = "stop"
+REVISE_STEP = "revise"
+REVISION_FILE = "revision.json"
+REVISION_KINDS = plan_apply.KINDS
 
 
 def _prepare(run: slice_steps.Run, repo: str, runner, env, step: str) -> str:
@@ -200,6 +215,37 @@ def _decide(run: slice_steps.Run, runner, step: str) -> str:
     return outcome
 
 
+def _revision_words(run: slice_steps.Run) -> tuple[Path, str]:
+    """(the operator's words, their answer kind) of the latest operator answer, which must be an answer, an
+    override or a change, read through the log and checked against the hash it recorded."""
+    answers = [e for e in run.state.events if slice_steps._kind(e) == "operator-answer"]
+    if not answers:
+        raise StepFailed("not-a-revision-answer", "the log shows no operator answer to a stop")
+    latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
+    kind = latest["data"].get("akind")
+    if kind not in REVISION_KINDS:
+        raise StepFailed("not-a-revision-answer", "the latest operator answer is not a revision reply")
+    return _stored_file(run, latest, "answerpath", "answersha", "answers"), kind
+
+
+def _revise(run: slice_steps.Run, repo: str, runner, step: str) -> str:
+    words, kind = _revision_words(run)
+    if step == "mark":
+        argv, main, what = ["--parent", run.spec, "--dir", str(run.root), "--reply", str(words), "--kind", kind], \
+            plan_mark.main, "plan_mark.py"
+    else:
+        attempt = slice_steps.latest_attempt(run, REVISE_STEP)
+        if attempt is None:
+            raise StepFailed("no-revise-attempt", "the run holds no accepted revise attempt")
+        argv = ["--parent", run.spec, "--plan", str(attempt[0] / PLAN_FILE), "--revision",
+                str(attempt[0] / REVISION_FILE), "--reply", str(words), "--kind", kind, "--dir", str(run.root),
+                "--run", run.runid, "--repo", repo]
+        main, what = plan_apply.main, "plan_apply.py"
+    outcome, fields = slice_steps._run_script(main, argv, OUTCOMES[step], runner, what)
+    _store(run, step, outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -226,6 +272,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         try:
             if a.step == "write":
                 outcome = _write(run, a.repo, runner, a.step)
+            elif a.step in ("mark", "apply"):
+                outcome = _revise(run, a.repo, runner, a.step)
             elif a.step in ("approve", "dispose"):
                 outcome = _decide(run, runner, a.step)
             elif a.step in ("council", "collect", "record"):

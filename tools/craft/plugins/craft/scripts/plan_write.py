@@ -106,7 +106,7 @@ import plan_shape  # noqa: E402
 import slice_create  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
-from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
+from gate_plumbing import Refusal, emit_refusal, safe, safe_keeping_paths  # noqa: E402
 from slice_create import IntentLog, Write  # noqa: E402
 
 PROG = "plan_write.py"
@@ -278,7 +278,7 @@ def _load_plan(path: Path) -> tuple[dict, bytes]:
 
 
 def _one(text: str) -> str:
-    return safe(" ".join(text.split()))
+    return safe_keeping_paths(" ".join(text.split()))
 
 
 def _call_text(text: str) -> str:
@@ -296,7 +296,7 @@ def _slug(name: str) -> str:
 def _contract_text(text: str) -> str:
     lines, fenced = [], False
     for line in text.split("\n"):
-        line = safe(line)
+        line = safe_keeping_paths(line)
         if _FENCE_RE.match(line):
             fenced = not fenced
         elif not fenced and _STRUCTURE_RE.match(line):
@@ -311,7 +311,7 @@ def _child_body(task: dict, spec: str) -> str:
     resolves = "".join(f"\nResolves spec/{spec}#{entry}" for entry in task["resolves"])
     files = ", ".join(task["files"]) or "none"
     return (f"**Delivers:** {_one(task['delivers'])}{resolves}\n\n**Test contract:**\n\n"
-            f"{_contract_text(task['test_contract'])}\n\n**Files:** {safe(files)}\n")
+            f"{_contract_text(task['test_contract'])}\n\n**Files:** {safe_keeping_paths(files)}\n")
 
 
 def _plan_content(plan: dict) -> str:

@@ -36,8 +36,10 @@ import followups  # noqa: E402
 import found_work  # noqa: E402
 import maturity_bars  # noqa: E402
 import plan_council  # noqa: E402
+import plan_apply  # noqa: E402
 import plan_approve  # noqa: E402
 import plan_dispose  # noqa: E402
+import plan_mark  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
@@ -614,8 +616,11 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
     assert set(adapter_steps) <= set(plan_steps.OUTCOMES), "a step the adapter does not know"
     for name, step in adapter_steps.items():
         assert set(plan_steps.OUTCOMES[name]) <= set(step["outcomes"]), f"{name} prints an outcome it does not route"
-    assert {"prepare", "gather", "write", "council", "collect", "record"} <= set(adapter_steps)
+    assert {"prepare", "gather", "write", "council", "collect", "record", "mark", "apply"} <= set(adapter_steps)
     assert loaded["write"]["outcomes"]["written"] == "council"
+    assert {loaded["stop"]["outcomes"][kind] for kind in ("answer", "override", "change")} == {"mark"}
+    assert (loaded["mark"]["outcomes"]["marked"], loaded["revise"]["outcomes"]["revised"]) == ("revise", "apply")
+    assert [loaded["apply"]["outcomes"][o] for o in ("reshaped", "unchanged")] == ["council", "stop"]
     for step in loaded.values():
         assert set(step["outcomes"].values()) <= set(loaded), f"{step['name']} routes to a step the file lacks"
 
@@ -738,9 +743,11 @@ def test_the_design_and_prior_art_steps_load_with_their_agents_and_declared_tool
      ("prior-art-scout", "WebFetch", "agent-tool-not-declared"), ("prior-art-scout", "Grep", "agent-tool-not-declared"),
      ("council-reviewer", "Agent", "agent-can-start-agent"), ("council-reviewer", "Bash", "agent-tool-not-declared"),
      ("council-synthesizer", "WebSearch", "agent-tool-not-declared"),
-     ("council-synthesizer", "Agent", "agent-can-start-agent")],
+     ("council-synthesizer", "Agent", "agent-can-start-agent"), ("plan-reviser", "Agent", "agent-can-start-agent"),
+     ("plan-reviser", "Bash", "agent-tool-not-declared"), ("plan-reviser", "WebSearch", "agent-tool-not-declared")],
     ids=["designer-agent", "designer-websearch", "designer-webfetch", "designer-bash", "scout-webfetch", "scout-grep",
-         "reviewer-agent", "reviewer-bash", "synthesizer-websearch", "synthesizer-agent"],
+         "reviewer-agent", "reviewer-bash", "synthesizer-websearch", "synthesizer-agent", "reviser-agent",
+         "reviser-bash", "reviser-websearch"],
 )
 def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_refused(agent, added, code, tmp_path):
     current = ", ".join(steps.agent_tools(AGENTS / f"{agent}.md"))
@@ -1743,6 +1750,41 @@ GOOD_FINDINGS = {"findings": [finding("F1", "Critical", "A thing")], "confidence
 GOOD_COUNCIL = {"critical": [item("A thing", "builder/F1")], "important": [], "minor": [], "corrections": []}
 
 
+LONG_FILE = "tools/craft/plugins/craft/scripts/plan_apply.py"
+
+
+def test_a_long_real_file_path_survives_in_a_written_childs_files_line_and_delivers_sentence(
+    lore, capsys, tmp_path, target
+):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    tasks = three_task_plan()["tasks"]
+    tasks[0] = {**tasks[0], "files": [LONG_FILE, "tools/craft/tests/test_plan_steps.py"],
+                "delivers": f"First task changes {LONG_FILE} only."}
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(tasks=tasks), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), (fields, err)
+    name, _ = children_by_title(lore)["First task"]
+    body = shown(lore, f"task/{name}")["body"]
+    assert f"**Files:** {LONG_FILE}, tools/craft/tests/test_plan_steps.py" in body
+    assert f"**Delivers:** First task changes {LONG_FILE} only." in body
+
+
+def test_a_reviewer_finding_that_cites_a_long_real_path_is_accepted(tmp_path):
+    doc = {"findings": [finding("F1", "Minor", f"{LONG_FILE} is touched twice")], "confidence": "high: read the code"}
+
+    assert check(tmp_path, "findings.json", doc) is None
+
+
+def test_a_reviewer_finding_that_holds_a_token_shaped_value_is_still_refused(tmp_path):
+    doc = {"findings": [finding("F1", "Minor", "uses A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0 as the key")],
+           "confidence": "high: read the code"}
+
+    assert check(tmp_path, "findings.json", doc) == "unsafe-text"
+
+
 @pytest.mark.parametrize(
     "doc, code",
     [(GOOD_FINDINGS, None), ("not json", "file-not-readable"), ({"findings": []}, "bad-keys"),
@@ -2271,23 +2313,6 @@ def test_approval_of_a_settled_plan_ends_the_run_clears_the_mark_and_leaves_the_
     assert "craft/plan-awaiting-approval" not in labels_of(lore)
 
 
-@pytest.mark.parametrize("kind", ["answer", "override", "change"])
-def test_an_answer_override_or_change_is_stored_for_the_revision_and_the_run_goes_to_the_revise_step(
-    kind, plan_world, lore, capsys, tmp_path
-):
-    world = stop_world(plan_world, lore, capsys, tmp_path)
-    shown_stop(world)
-    before = vault_state(lore)
-
-    out = reply(world, tmp_path, kind, "Q1: no paging\n")
-    stored = (world.run_root() / out.json["stored"]).read_text()
-    ended = world.next().json
-
-    assert (ended["action"], ended["step"], ended["closed"]) == ("end", "revise", True)
-    assert stored == "Q1: no paging\n"
-    assert vault_state(lore) == before
-
-
 def test_a_council_reply_on_a_council_pending_plan_runs_the_council_again(plan_world, lore, capsys, tmp_path):
     world = stop_world(plan_world, lore, capsys, tmp_path, pending=True)
     _, message = shown_stop(world)
@@ -2341,3 +2366,518 @@ def test_a_disposition_may_name_a_critical_the_latest_stop_shows_that_an_earlier
     _, message = shown_stop(world)
 
     assert "Recorded against C3 (Secret in a log): disputed: not a secret" in message
+
+
+# -- the revision: the mark, the reviser, and the script that applies what it wrote ----------------------------------
+
+REVISE_RUN = "20261207T140000Z-fed987"
+PENDING = "craft/plan-council-pending"
+
+
+def claim(**over):
+    return {"answered": [], "overridden": [], "criticals": [], "spec_change": False, **over}
+
+
+def revised_plan(*, call=None, tasks=None, **over):
+    plan = three_task_plan(**over)
+    if call is not None:
+        plan["decisions"] = [{**plan["decisions"][0], "choice": call}]
+    if tasks is not None:
+        plan["tasks"] = tasks
+    return plan
+
+
+def with_a_fourth_task():
+    return three_task_plan()["tasks"] + [task("Fourth task", depends_on=["Third task"])]
+
+
+def with_second_files(files):
+    return [{**t, "files": files} if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
+
+
+def revising(world, lore, capsys, tmp_path, kind="change", words="tighten the second task\n", **stop):
+    """The stop answered with `kind`/`words`; the action the engine prints next (the reviser's)."""
+    stop_world(world, lore, capsys, tmp_path, **{"answered": False, **stop})
+    shown_stop(world)
+    out = reply(world, tmp_path, kind, words)
+    world.stored_words = world.run_root() / out.json["stored"]
+    return world.next().json
+
+
+def revised_returns(world, action, plan, revision, **over):
+    for name, content in {"plan.json": plan, "revision.json": revision}.items():
+        (attempt_dir(action) / name).write_text(json.dumps(content))
+    world.put_report(action, outcome="revised", files=["plan.json", "revision.json"], **over)
+    got = world.returned()
+    assert got.code == 0, got.err
+    return got
+
+
+def finish_council(world, action):
+    review_returns(world, action, FIRST)
+    synth = world.next().json
+    (attempt_dir(synth) / "council.json").write_text(json.dumps({**FIRST_COUNCIL, "corrections": []}))
+    world.put_report(synth, outcome="synthesized", files=["council.json"])
+    world.returned("w-synth", "worker")
+    return shown_stop(world)
+
+
+def task_revisions(lore):
+    return {title: shown(lore, f"task/{name}")["revision"] for title, (name, _) in children_by_title(lore).items()}
+
+
+@pytest.mark.parametrize(
+    "kind, words",
+    [("answer", "Q1: no paging\n"), ("override", "D1: use the database\n"), ("change", "split the third task in two\n")],
+)
+def test_an_answer_override_or_change_marks_the_plan_council_pending_before_the_reviser_starts_and_changes_no_task(
+    kind, words, plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+    shown_stop(world)
+    tasks_before, body_before = task_revisions(lore), parent_body(lore)
+    assert PENDING not in labels_of(lore)
+
+    out = reply(world, tmp_path, kind, words)
+    action = world.next().json
+
+    assert (action["action"], action["step"], action["agent"]) == ("worker", "revise", "plan-reviser")
+    assert [Path(p).name for p in action["procedure"]] == ["revise.md", "slice.md"]
+    assert PENDING in labels_of(lore)
+    assert task_revisions(lore) == tasks_before and parent_body(lore) == body_before
+    assert (world.run_root() / out.json["stored"]).read_text() == words
+    given = json.loads((Path(action["inputs"]["run_dir"]) / "revision-inputs.json").read_text())
+    assert (given["kind"], given["words"]) == (kind, words)
+    assert given["plan"] == three_task_plan()
+    assert [c["id"] for c in given["criticals"]] == ["C1", "C2"]
+
+
+UNREADABLE_REPLIES = [
+    ("answer", "no paging\n", "bad-reply"), ("answer", "Q1:\n", "bad-reply"),
+    ("answer", "Q1: no\nand more\n", "bad-reply"), ("answer", "Q9: no paging\n", "unknown-id"),
+    ("override", "Q1: no paging\n", "bad-reply"), ("override", "D9: x\n", "unknown-id"),
+    ("change", "  \n", "bad-reply"),
+]
+
+
+@pytest.mark.parametrize("kind, words, code", UNREADABLE_REPLIES,
+                         ids=[f"{k}-{c}-{i}" for i, (k, _, c) in enumerate(UNREADABLE_REPLIES)])
+def test_a_reply_the_revision_cannot_read_is_refused_at_the_mark_and_the_stop_says_why_with_nothing_set(
+    kind, words, code, plan_world, lore, capsys, tmp_path
+):
+    world = stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+    shown_stop(world)
+    before = vault_state(lore)
+
+    reply(world, tmp_path, kind, words)
+    _, message = shown_stop(world)
+
+    assert f"Your reply was not applied ({code}). Nothing was changed." in message
+    assert PENDING not in labels_of(lore) and vault_state(lore) == before
+
+
+def test_a_plan_the_run_never_wrote_or_already_approved_is_not_marked_for_revision(lore, capsys, tmp_path, target):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    words = tmp_path / "words.txt"
+    words.write_text("tighten it\n")
+    argv = ["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words), "--kind", "change"]
+
+    rc = plan_mark.main(argv, runner=lore)
+    unplanned = fields_of(capsys.readouterr().out)
+    apply_plan(lore, capsys, prepared(lore, capsys, tmp_path), three_task_plan(), repo=target)
+    assert lore(["record", "update", f"task/{PARENT}", "--unset-label", "craft/plan-awaiting-approval"]
+                ).returncode == 0
+    rc_approved = plan_mark.main(argv, runner=lore)
+    approved = fields_of(capsys.readouterr().out)
+
+    assert (rc, unplanned["outcome"], unplanned["reason-code"]) == (0, ["refused"], ["no-plan"])
+    assert (rc_approved, approved["outcome"], approved["reason-code"]) == (0, ["refused"], ["not-revisable"])
+    assert PENDING not in labels_of(lore)
+
+
+def test_the_current_plan_the_reviser_reads_carries_every_field_the_records_hold(lore, capsys, tmp_path, target):
+    seed_two_criteria(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    narrowed = three_task_plan(narrowing="dropped AC2 — the second can ship later")
+    rc, fields, err = apply_plan(lore, capsys, out_dir, narrowed, repo=target)
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    (out_dir / "answers").mkdir()
+    words = out_dir / "answers" / "0010-change-1.txt"
+    words.write_text("tighten it\n")
+
+    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words), "--kind", "change"],
+                        runner=lore)
+
+    given = json.loads((out_dir / "revision-inputs.json").read_text())
+    assert rc == 0 and given["plan"] == narrowed
+
+
+def test_a_revision_that_only_rewords_a_call_clears_the_mark_routes_unchanged_and_writes_no_task(
+    plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "override", "D1: use the database\n")
+    tasks_before, plan_before = task_revisions(lore), parent_body(lore)
+
+    revised_returns(plan_world, action, revised_plan(call="The database."), claim(overridden=["D1"]))
+    after = plan_world.next().json
+
+    stored = plan_world.stub.stored["apply-result.json"]
+    body = parent_body(lore)
+    assert (stored["outcome"], (after["action"], after["step"])) == ("unchanged", ("ask", "stop"))
+    assert PENDING not in labels_of(lore) and task_revisions(lore) == tasks_before
+    assert "- D1. Which store? | choice: The database. | reasoning: It is local." in body
+    assert plan_apply.read_overrides(body) == {"D1": "use the database"}
+    gone = [ln for ln in plan_before.splitlines() if ln not in body.splitlines()]
+    added = [ln for ln in body.splitlines() if ln not in plan_before.splitlines()]
+    assert gone == ["- D1. Which store? | choice: The file. | reasoning: It is local."]
+    assert added[0] == "- D1. Which store? | choice: The database. | reasoning: It is local."
+    assert added[1:3] == ["**Overrides:**", "- D1. use the database"]
+    assert "Your revision was applied" in Path(after["message_file"]).read_text()
+
+
+@pytest.mark.parametrize(
+    "words, plan, check",
+    [("add a fourth task\n", lambda: revised_plan(tasks=with_a_fourth_task()), "adds"),
+     ("move the second task's work to another file\n",
+      lambda: revised_plan(tasks=with_second_files(["tools/craft/plugins/craft/scripts/other.py"])), "files")],
+    ids=["adds-a-task", "edits-a-tasks-files"],
+)
+def test_a_revision_that_adds_or_reshapes_a_task_applies_it_keeps_the_mark_and_starts_the_council(
+    words, plan, check, plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "change", words)
+    before = task_revisions(lore)
+
+    revised_returns(plan_world, action, plan(), claim())
+    after = plan_world.next().json
+
+    stored = plan_world.stub.stored["apply-result.json"]
+    after_tasks = task_revisions(lore)
+    assert (stored["outcome"], (after["action"], after["step"])) == ("reshaped", ("workers", "review"))
+    assert PENDING in labels_of(lore)
+    if check == "adds":
+        assert sorted(after_tasks) == ["First task", "Fourth task", "Second task", "Third task"]
+        name, _ = children_by_title(lore)["Fourth task"]
+        assert shown(lore, f"task/{name}")["sidecar"]["depends-on"] == [children_by_title(lore)["Third task"][0]]
+        assert {t: r for t, r in after_tasks.items() if t != "Fourth task"} == before
+    else:
+        name, _ = children_by_title(lore)["Second task"]
+        assert "**Files:** tools/craft/plugins/craft/scripts/other.py" in shown(lore, f"task/{name}")["body"]
+        assert shown(lore, f"task/{name}")["sidecar"]["depends-on"] == [children_by_title(lore)["First task"][0]]
+        assert {t: r for t, r in after_tasks.items() if t != "Second task"} == {
+            t: r for t, r in before.items() if t != "Second task"}
+        assert after_tasks["Second task"] != before["Second task"]
+
+
+def test_an_answer_is_recorded_on_the_parent_as_the_operators_own_words_and_the_next_stop_shows_it_answered(
+    plan_world, lore, capsys, tmp_path
+):
+    words = "no  paging | ever -- it's `noisy`"
+    action = revising(plan_world, lore, capsys, tmp_path, "answer", f"Q1: {words}  \n")
+
+    revised_returns(plan_world, action, three_task_plan(), claim(answered=["Q1"]),
+                    summary="Q1 answered: paging is not needed")
+    after = plan_world.next().json
+
+    body, message = parent_body(lore), Path(after["message_file"]).read_text()
+    assert plan_approve.read_answers(body) == {"Q1": words}
+    assert "Q1 is unanswered" not in message and "- Q1. Should it also page? (answered: no paging" in message
+    assert "paging is not needed" not in body
+    trail = next(ln for ln in body.splitlines() if ln.startswith(f"- run {plan_world.run}"))
+    stored = plan_world.stored_words
+    assert f"words {stored.relative_to(plan_world.run_root())}" in trail and "answered Q1" in trail
+
+
+def test_a_revision_that_removes_a_task_drops_it_so_the_council_and_the_stop_no_longer_list_it(
+    plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "change", "drop the third task\n")
+
+    revised_returns(plan_world, action, revised_plan(tasks=three_task_plan()["tasks"][:2]), claim())
+    review = plan_world.next().json
+
+    stored = plan_world.stub.stored["apply-result.json"]
+    statuses = {title: task["status"] for title, (_, task) in children_by_title(lore).items()}
+    inputs = json.loads((plan_world.run_root() / "council-inputs.json").read_text())
+    assert stored["outcome"] == "reshaped"
+    assert "drop-child | task/third-task | removed at plan revision" in stored["fields"]["write"]
+    assert statuses == {"First task": "ready", "Second task": "ready", "Third task": "dropped"}
+    assert [c["title"] for c in inputs["children"]] == ["First task", "Second task"]
+    _, message = finish_council(plan_world, review)
+    assert [ln for ln in section_of(message, "Planned tasks").splitlines() if ln[:2] in ("1.", "2.", "3.")] == [
+        "1. First task: First task works.", "2. Second task: Second task works."]
+
+
+def test_a_dropped_child_is_left_out_of_the_reviewers_inputs(lore, capsys, tmp_path, target):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    name, _ = children_by_title(lore)["Third task"]
+    assert lore(["record", "update", f"task/{name}", "--status", "dropped"]).returncode == 0
+
+    rc, fields, err = make_inputs(lore, capsys, out_dir, target)
+
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert (rc, fields["outcome"]) == (0, ["inputs"]), err
+    assert [c["title"] for c in doc["children"]] == ["First task", "Second task"]
+
+
+def marked_run(lore, capsys, tmp_path, target, *, kind="change", words="tighten the second task\n"):
+    out_dir = two_open_criticals(lore, capsys, tmp_path, target)
+    (out_dir / "answers").mkdir()
+    words_file = out_dir / "answers" / f"0010-{kind}-1.txt"
+    words_file.write_text(words)
+    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words_file), "--kind", kind],
+                        runner=lore)
+    out = capsys.readouterr()
+    assert rc == 0 and fields_of(out.out)["outcome"] == ["marked"], out.err
+    return out_dir, words_file
+
+
+def apply_revision(lore, capsys, out_dir, words_file, plan, revision, *, repo, kind="change", runner=None,
+                   run=REVISE_RUN):
+    attempt = out_dir / "steps" / "0009-revise" / "worker" / "attempt-1"
+    attempt.mkdir(parents=True, exist_ok=True)
+    (attempt / "plan.json").write_text(json.dumps(plan))
+    (attempt / "revision.json").write_text(json.dumps(revision))
+    argv = ["--parent", PARENT, "--plan", str(attempt / "plan.json"), "--revision", str(attempt / "revision.json"),
+            "--reply", str(words_file), "--kind", kind, "--dir", str(out_dir), "--run", run, "--repo", str(repo)]
+    rc = plan_apply.main(argv, runner=runner or lore)
+    out = capsys.readouterr()
+    return rc, fields_of(out.out), out.err
+
+
+def three_more_tasks():
+    return three_task_plan()["tasks"] + [
+        task("Fourth task", depends_on=["Third task"]), task("Fifth task", depends_on=["Fourth task"]),
+        task("Sixth task", depends_on=["Fifth task"])]
+
+
+@pytest.mark.parametrize(
+    "nth, when, created",
+    [(2, "after", ["Sixth task"]), (3, "after", [])],
+    ids=["killed-after-the-second-of-three-task-writes", "killed-after-the-third-task-write"],
+)
+def test_a_crash_after_the_second_of_three_task_writes_resumes_and_lands_only_the_third(
+    nth, when, created, lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    plan = revised_plan(tasks=three_more_tasks())
+    with pytest.raises(Crash):
+        apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target, runner=CrashingRunner(lore, nth, when))
+    capsys.readouterr()
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+
+    made = [line.split(" | ")[2].split(";")[0] for line in fields["write"] if line.startswith("create-child")]
+    assert (rc, fields["outcome"]) == (0, ["reshaped"]), err
+    assert made == created
+    assert sorted(children_by_title(lore)) == sorted(t["title"] for t in plan["tasks"])
+    assert PENDING in labels_of(lore)
+
+
+def test_a_second_run_over_an_applied_revision_writes_nothing_more(lore, capsys, tmp_path, target):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    plan = revised_plan(tasks=three_more_tasks())
+    apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+
+    assert (rc, fields["outcome"], fields.get("write")) == (0, ["reshaped"], None), err
+    assert vault_state(lore) == before
+
+
+def test_a_parent_changed_after_the_mark_is_stale_and_nothing_is_written(lore, capsys, tmp_path, target):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    body = parent_body(lore)
+    assert lore(["record", "update", f"task/{PARENT}"], body + "\nA note added by someone else.\n").returncode == 0
+    before = vault_state(lore)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, revised_plan(tasks=with_a_fourth_task()), claim(),
+                                     repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["stale"]), err
+    assert fields["changed"] and vault_state(lore) == before
+
+
+def a_changed_call():
+    return revised_plan(call="The database.")
+
+
+def an_added_decision():
+    plan = three_task_plan()
+    plan["decisions"] += [{"id": "D2", "question": "Which queue?", "choice": "None.", "reasoning": "Not needed."}]
+    return plan
+
+
+def a_reworded_question():
+    plan = three_task_plan()
+    plan["questions"] = [{**plan["questions"][0], "recommendation": "yes"}]
+    return plan
+
+
+def a_narrowed_plan():
+    return three_task_plan(narrowing="dropped AC3 — it can ship later")
+
+
+def a_plan_with_prior_art():
+    return three_task_plan(prior_art=[{"name": "Kestra", "what": "pause tasks", "fit": "confirms the shape"}])
+
+
+def a_spec_change_not_parked():
+    return three_task_plan()
+
+
+def a_task_with_no_extends_line():
+    tasks = three_task_plan()["tasks"]
+    return revised_plan(tasks=[{**tasks[0], "test_contract": "- checked."}, *tasks[1:]])
+
+
+def a_task_with_an_unsafe_file():
+    tasks = three_task_plan()["tasks"]
+    return revised_plan(tasks=[{**tasks[0], "files": ["../outside.py"]}, *tasks[1:]])
+
+
+REFUSALS_AT_APPLY = [
+    ("override-claim-mismatch", "change", "x\n", three_task_plan, claim(overridden=["D1"])),
+    ("unclaimed-call-change", "change", "x\n", a_changed_call, claim()),
+    ("answer-claim-mismatch", "answer", "Q1: no\n", three_task_plan, claim()),
+    ("critical-not-found", "change", "x\n", three_task_plan, claim(criticals=["C9"])),
+    ("question-changed", "change", "x\n", a_reworded_question, claim()),
+    ("decision-ids-changed", "change", "x\n", an_added_decision, claim()),
+    ("narrowing-changed", "change", "x\n", a_narrowed_plan, claim()),
+    ("out-of-scope-change", "change", "x\n", a_plan_with_prior_art, claim()),
+    ("spec-change-not-parked", "change", "x\n", a_spec_change_not_parked, claim(spec_change=True)),
+    ("no-extends-line", "change", "x\n", a_task_with_no_extends_line, claim()),
+    ("unsafe-plan-field", "change", "x\n", a_task_with_an_unsafe_file, claim()),
+]
+
+
+@pytest.mark.parametrize("code, kind, words, plan, revision", REFUSALS_AT_APPLY,
+                         ids=[r[0] for r in REFUSALS_AT_APPLY])
+def test_a_revision_the_script_cannot_square_with_the_plan_diff_is_refused_with_its_own_code_and_writes_nothing(
+    code, kind, words, plan, revision, lore, capsys, tmp_path, target
+):
+    out_dir, words_file = marked_run(lore, capsys, tmp_path, target, kind=kind, words=words)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words_file, plan(), revision, repo=target, kind=kind)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
+    assert vault_state(lore) == before and PENDING in labels_of(lore)
+
+
+def test_a_revision_that_would_change_the_spec_is_parked_as_a_question_naming_lore_correct_and_never_applied(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target, words="make AC1 say something else\n")
+    spec_before = shown(lore, f"spec/{SPEC}")["revision"]
+    plan = three_task_plan()
+    plan["questions"] += [{"id": "Q2", "question": "AC1 would need rewording; correct the spec first?",
+                           "options": [{"option": "run /lore:correct on the spec", "cost": "a spec revision"},
+                                       {"option": "keep AC1 as it is", "cost": "the change is not made"}],
+                           "recommendation": "run /lore:correct on the spec"}]
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(spec_change=True), repo=target)
+
+    body = parent_body(lore)
+    assert (rc, fields["outcome"]) == (0, ["unchanged"]), err
+    assert [q["id"] for q in plan_write.read_plan_calls(body)[1]] == ["Q1", "Q2"]
+    assert "run /lore:correct on the spec" in body
+    assert shown(lore, f"spec/{SPEC}")["revision"] == spec_before
+
+
+BAD_REVISIONS = [
+    ("revision-keys", lambda r: {k: v for k, v in r.items() if k != "criticals"}),
+    ("revision-keys", lambda r: {**r, "extra": []}),
+    ("bad-type", lambda r: {**r, "answered": "Q1"}),
+    ("bad-type", lambda r: {**r, "spec_change": "no"}),
+    ("bad-id", lambda r: {**r, "answered": ["X1"]}),
+    ("bad-id", lambda r: {**r, "overridden": ["Q1"]}),
+    ("bad-id", lambda r: {**r, "criticals": ["C1", "C1"]}),
+]
+
+
+@pytest.mark.parametrize("code, change", BAD_REVISIONS, ids=[f"{c}-{i}" for i, (c, _) in enumerate(BAD_REVISIONS)])
+def test_a_revision_file_that_breaks_its_shape_is_judged_at_the_report_with_the_shape_checks_code(
+    code, change, tmp_path
+):
+    path = tmp_path / "revision.json"
+    path.write_text(json.dumps(change(claim(answered=["Q1"]))))
+
+    assert plan_apply.check_file(path)[0] == code
+    path.write_text(json.dumps(claim(answered=["Q1"], overridden=["D2"], criticals=["C1", "C2"])))
+    assert plan_apply.check_file(path) is None
+
+
+def test_a_reviser_that_fails_twice_parks_the_run_approval_stays_refused_and_a_fresh_run_offers_revise_and_council(
+    plan_world, lore, capsys, tmp_path
+):
+    world = plan_world
+    action = revising(world, lore, capsys, tmp_path, "answer", "Q1: no paging\n")
+    assert world.returned("w-rev1").json["verdict"] == "failed"
+    assert world.next().json["step"] == "revise"
+    assert world.returned("w-rev2").json["verdict"] == "failed"
+    parked = world.next().json
+
+    rc, refused, _ = approve(lore, capsys)
+    open_plan_run(world)
+    stop, message = shown_stop(world)
+
+    assert (parked["action"], parked["reason"], parked["step"]) == ("park", "second-failure", "revise")
+    assert (rc, refused["outcome"], "council-pending" in refused["reason-code"]) == (0, ["refused"], True)
+    assert {"answer", "override", "change", "council"} <= set(stop["answer_kinds"])
+    assert "council-pending" in section_of(message, "Blocking approval")
+    assert PENDING in labels_of(lore) and action["step"] == "revise"
+
+
+def test_a_revision_the_apply_step_refuses_returns_to_the_stop_saying_which_step_failed_and_that_no_task_changed(
+    plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "change", "tighten it\n")
+    tasks_before = task_revisions(lore)
+
+    revised_returns(plan_world, action, three_task_plan(), claim(overridden=["D1"]))
+    _, message = shown_stop(plan_world)
+
+    assert ("The revision stopped at the apply step (override-claim-mismatch). No task was changed and the plan "
+            "stays council-pending") in message
+    assert "council-pending" in section_of(message, "Blocking approval")
+    assert task_revisions(lore) == tasks_before and PENDING in labels_of(lore)
+
+
+def test_a_council_run_that_fails_after_a_reshaping_revision_says_the_revision_changed_the_tasks(
+    plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "change", "add a fourth task\n")
+    revised_returns(plan_world, action, revised_plan(tasks=with_a_fourth_task()), claim())
+    review_returns(plan_world, plan_world.next().json, FIRST)
+    synth = plan_world.next().json
+    (attempt_dir(synth) / "council.json").write_text(json.dumps(
+        {"critical": [], "important": [], "minor": [], "corrections": []}))
+    plan_world.put_report(synth, outcome="synthesized", files=["council.json"])
+    plan_world.returned("w-synth", "worker")
+
+    _, message = shown_stop(plan_world)
+
+    assert ("The council run stopped at the record step (critical-dropped) after your revision changed the plan's "
+            "tasks (1 created, 0 updated, 0 removed).") in message
+    assert "No task was changed" not in message
+    assert sorted(children_by_title(lore)) == ["First task", "Fourth task", "Second task", "Third task"]
+
+
+def test_a_revision_the_adapter_runs_without_an_operator_answer_to_a_revision_stop_fails_the_step(
+    plan_world, lore, capsys, tmp_path
+):
+    stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+    shown_stop(plan_world)
+    reply(plan_world, tmp_path, "disposition", "C2 accept: fine")
+
+    code = plan_steps.main(
+        ["--repo", str(plan_world.repo), "--run", plan_world.run, "--step", "mark", "--spec", PARENT,
+         "--vault", str(plan_world.vault)], runner=lore, env=plan_world.env)
+
+    err = capsys.readouterr().err
+    assert code == 2 and "reason-code: not-a-revision-answer" in err and PENDING not in labels_of(lore)

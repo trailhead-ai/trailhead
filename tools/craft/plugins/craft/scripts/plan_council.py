@@ -103,7 +103,7 @@ import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
-from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
+from gate_plumbing import Refusal, emit_refusal, safe_keeping_paths  # noqa: E402
 
 PROG = "plan_council.py"
 SECTION = "## Council Review"
@@ -160,7 +160,7 @@ def _text(value, where: str, limit: int = MAX_TEXT) -> str:
         raise _Bad("bad-type", f"{where} must be a non-empty string")
     if len(value) > limit:
         raise _Bad("bad-type", f"{where} is over {limit} characters")
-    if any(ord(c) < 32 or ord(c) == 127 for c in value) or safe(value) != value:
+    if any(ord(c) < 32 or ord(c) == 127 for c in value) or safe_keeping_paths(value) != value:
         raise _Bad("unsafe-text", f"{where} must be one line with no control character or credential-like text")
     return value
 
@@ -303,7 +303,7 @@ def read_criticals(body: str) -> list[dict]:
 
 
 def _one_line(text: str, limit: int) -> str:
-    return safe(" ".join(text.split()).replace("`", "'").replace("*", ""))[:limit].rstrip()
+    return safe_keeping_paths(" ".join(text.split()).replace("`", "'").replace("*", ""))[:limit].rstrip()
 
 
 def _raised_by(refs: list[str]) -> str:

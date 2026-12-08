@@ -46,6 +46,7 @@ SCRIPTS = REPO_ROOT / "plugins" / "craft" / "scripts"
 
 sys.path.insert(0, str(SCRIPTS))
 import criterion_gate  # noqa: E402
+import gate_plumbing  # noqa: E402
 
 
 def _fixture(name: str) -> str:
@@ -1319,3 +1320,43 @@ def test_default_mode_never_looks_a_stopgap_up(tmp_path):
     runner, env = _gap_world(tmp_path)
     shutil.rmtree(runner.vault_path("trailhead"))
     assert _run_args(_stopgap_spec("trailhead/task/gap-done"), env=env).returncode == 0
+
+
+LONG_PATH = "tools/craft/plugins/craft/scripts/plan_apply.py"
+TOKEN_SEGMENT = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0"
+
+
+@pytest.mark.parametrize(
+    "text, kept",
+    [(f"**Files:** {LONG_PATH}, tools/craft/tests/test_plan_steps.py", [LONG_PATH, "tools/craft/tests/test_plan_steps.py"]),
+     (f"Delivers the change in ({LONG_PATH}) and nothing else.", [LONG_PATH])],
+    ids=["a-files-line", "a-sentence"],
+)
+def test_a_long_real_path_survives_the_path_keeping_scrub(text, kept):
+    out = gate_plumbing.safe_keeping_paths(text)
+
+    assert out == text and all(path in out for path in kept)
+
+
+@pytest.mark.parametrize(
+    "text, secret",
+    [(f"tools/craft/{TOKEN_SEGMENT}/thing.py", TOKEN_SEGMENT), (f"see {TOKEN_SEGMENT}", TOKEN_SEGMENT),
+     (f"key sk_live_{TOKEN_SEGMENT} in tools/craft/thing.py", TOKEN_SEGMENT),
+     ("tools/AKIAABCDEFGHIJKLMNOP/thing.py", "AKIAABCDEFGHIJKLMNOP")],
+    ids=["a-token-shaped-segment-in-a-path", "a-plain-token-with-no-slash", "a-token-beside-a-path",
+        "a-short-key-shaped-segment-in-a-kept-path"],
+)
+def test_the_path_keeping_scrub_still_redacts_a_token_shaped_value(text, secret):
+    out = gate_plumbing.safe_keeping_paths(text)
+
+    assert secret not in out and "[redacted]" in out
+
+
+def test_the_path_keeping_scrub_neutralizes_control_characters_in_a_path():
+    assert "\x1b" not in gate_plumbing.safe_keeping_paths("tools/craft/a\x1bb.py")
+
+
+def test_a_path_with_a_segment_over_the_bound_is_scrubbed_whole_exactly_as_safe_does():
+    text = f"edit tools/craft/{TOKEN_SEGMENT}/thing.py today"
+
+    assert gate_plumbing.safe_keeping_paths(text) == gate_plumbing.safe(text)

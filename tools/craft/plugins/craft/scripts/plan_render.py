@@ -69,7 +69,7 @@ HEAD_DOWNGRADES = "Lowered by the council"
 HEAD_QUESTIONS = "Parked questions"
 HEAD_NARROWING = "Narrowing"
 HEAD_CHOICES = "Your choices"
-NOTICE_STEPS = ("council", "collect", "record", "approve", "dispose")
+NOTICE_STEPS = ("council", "collect", "record", "approve", "dispose", "mark", "apply")
 COUNCIL_STEPS = ("council", "collect", "record")
 
 
@@ -81,8 +81,38 @@ def _first(fields: dict, key: str, default: str = "") -> str:
     return plain(fields[key][0]) if fields.get(key) else default
 
 
-def render_notice(step: str, outcome: str, fields: dict) -> list[str]:
-    """The lines saying what the step the run came from did, when it failed or changed something."""
+def _written(revised: dict, kind: str) -> int:
+    return sum(1 for w in revised.get("write", []) if w.startswith(f"{kind} |"))
+
+
+def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = None) -> list[str]:
+    """The lines saying what the step the run came from did, when it failed or changed something. `revised` is the
+    apply step's stored fields when a revision that changed the plan's tasks came before this council step."""
+    if step == "mark" and outcome == "refused":
+        remedy = _first(fields, "remedy")
+        return [f"Your reply was not applied ({_first(fields, 'reason-code', outcome)}). Nothing was changed."
+                + (f" {remedy}" if remedy else "")]
+    if step == "apply" and outcome in ("refused", "stale"):
+        code = _first(fields, "reason-code", outcome)
+        remedy = _first(fields, "remedy") or _first(fields, "changed")
+        return [f"The revision stopped at the apply step ({code}). No task was changed and the plan stays "
+                f"council-pending: revise again or run the council again.{' ' + remedy if remedy else ''}"]
+    if step == "apply" and outcome == "unchanged":
+        parts = [f"answered {', '.join(_ids(fields, 'answered'))}" if fields.get("answered") else "",
+                 f"overridden {', '.join(_ids(fields, 'overridden'))}" if fields.get("overridden") else "",
+                 f"the reviser says it resolves {', '.join(_ids(fields, 'criticals'))} (that is its claim: a "
+                 f"Critical stays open until you disposition it)" if fields.get("criticals") else ""]
+        said = "; ".join(p for p in parts if p)
+        return [f"Your revision was applied{': ' + said if said else ''}. No task changed, so the council did not "
+                f"run."]
+    if step in COUNCIL_STEPS and outcome in ("refused", "stale") and revised is not None:
+        code = _first(fields, "reason-code", outcome)
+        remedy = _first(fields, "remedy") or _first(fields, "changed")
+        counts = (f"{_written(revised, 'create-child')} created, {_written(revised, 'update-child')} updated, "
+                  f"{_written(revised, 'drop-child')} removed")
+        return [f"The council run stopped at the {step} step ({code}) after your revision changed the plan's tasks "
+                f"({counts}). The council steps only read the plan and append a review, so choose council to run "
+                f"the council again.{' ' + remedy if remedy else ''}"]
     if step in COUNCIL_STEPS and outcome in ("refused", "stale"):
         code = _first(fields, "reason-code", outcome)
         remedy = _first(fields, "remedy") or _first(fields, "changed")
@@ -192,12 +222,26 @@ def _notice(run: steps.Run) -> list[str]:
     if came is None:
         return []
     stored = steps.read_json(run.root / plan_steps.RESULT_FILES[came], "result-missing")
-    return render_notice(came, stored["outcome"], stored["fields"])
+    return render_notice(came, stored["outcome"], stored["fields"], _reshaping_apply(run) if came in COUNCIL_STEPS
+                         else None)
+
+
+def _reshaping_apply(run: steps.Run) -> dict | None:
+    """The apply step's stored fields when it ran after the operator's latest answer and reshaped the plan."""
+    answered = [e["seq"] for e in run.state.events if steps._kind(e) == "operator-answer"]
+    applied = [e["seq"] for e in run.state.events if steps._kind(e) == "step-entered" and e["step"] == "apply"]
+    if not applied or (answered and max(applied) < max(answered)):
+        return None
+    stored = steps.read_json(run.root / plan_steps.RESULT_FILES["apply"], "result-missing")
+    return stored["fields"] if stored["outcome"] == "reshaped" else None
 
 
 def _tasks(runner, vault: str, parent: str) -> list[dict]:
+    """The planned tasks: each child task that is not dropped."""
     tasks = []
-    for child, _status in sorted(found_work._children_of(runner, vault, parent)):
+    for child, status in sorted(found_work._children_of(runner, vault, parent)):
+        if status == "dropped":
+            continue
         record = plan_write._read_in(runner, vault, child)
         tasks.append({"name": child, "title": str(record.sidecar.get("title", child)),
                       "delivers": sp._field(record.body, "Delivers") or "(no delivers line)"})

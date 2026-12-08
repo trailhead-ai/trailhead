@@ -52,7 +52,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from gate_plumbing import safe  # noqa: E402
+from gate_plumbing import safe, safe_keeping_paths  # noqa: E402
 
 PROG = "plan_shape.py"
 MAX_PLAN_BYTES = 256 * 1024
@@ -85,7 +85,7 @@ def _bad_type(where: str, what: str) -> _Bad:
 def _text(value, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise _bad_type(where, "a non-empty string")
-    if safe(value) != value or any(ord(c) < 32 and c not in "\n\t" for c in value):
+    if safe_keeping_paths(value) != value or any(ord(c) < 32 and c not in "\n\t" for c in value):
         raise _Bad("unsafe-text", f"{where} carries a control character or a credential-like string")
     return value
 

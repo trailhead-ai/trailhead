@@ -3,6 +3,8 @@
 
     Refusal         an exception carrying a stable reason code and an exit code
     safe(text)      control-character neutralizer, then credential scrub
+    safe_keeping_paths(text)
+                    `safe`, except that a file path of short segments is kept (see its docstring)
     clip(text, n)   text cut to n characters, so a scrub never sees unbounded input
     load_prior(p)   (body, revision) from a `lore record show <spec> --json` file
     read_stdin()    the proposed body, capped, UTF-8, non-empty
@@ -49,6 +51,28 @@ def clip(text: str, limit: int = ECHO_CHARS) -> str:
 
 def safe(text: str) -> str:
     return _scrub_credential_shaped(_neutralize_control_chars(text))
+
+
+_SEGMENT = r"[A-Za-z0-9._-]{1,31}"
+_PATH_TOKEN_RE = re.compile(rf"(?<![^\s(])({_SEGMENT}(?:/{_SEGMENT})+)(?=[\s,;:)]|$)")
+
+
+def safe_keeping_paths(text: str) -> str:
+    """`safe(text)`, except that a file path is kept: a whitespace-delimited token (a leading `(` and a trailing
+    `)`, `,`, `;` or `:` aside) that holds a `/` and whose every segment is 1 to 31 characters of
+    `[A-Za-z0-9._-]` is scrubbed segment by segment, so a long real path survives while a segment that is
+    credential-shaped is still redacted. Every other token, a path with a longer segment included, goes through
+    `safe` unchanged, and the text around a kept path is scrubbed as one piece so a pattern that spans a path is
+    still seen."""
+    text = _neutralize_control_chars(text)
+    kept: list[str] = []
+
+    def keep(match: re.Match) -> str:
+        kept.append("/".join(_scrub_credential_shaped(segment) for segment in match.group(1).split("/")))
+        return f"zpath{len(kept) - 1}z"
+
+    masked = _scrub_credential_shaped(_PATH_TOKEN_RE.sub(keep, text))
+    return re.sub(r"zpath([0-9]+)z", lambda m: kept[int(m.group(1))], masked)
 
 
 def load_prior(path_str: str) -> tuple[str, str]:

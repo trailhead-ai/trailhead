@@ -226,6 +226,47 @@ def test_a_refused_disposition_says_which_code_it_was_and_shows_the_form(code):
     assert f"Your reply was not recorded ({code})" in text and FORM in text
 
 
+def test_a_reply_the_revision_could_not_use_is_named_with_its_code_and_says_nothing_was_changed():
+    lines = pr.render_notice("mark", "refused", {"reason-code": ["bad-reply"],
+                                                 "remedy": ["reply with one line per answer, `Q<n>: <your words>`"]})
+
+    assert lines == ["Your reply was not applied (bad-reply). Nothing was changed. reply with one line per answer, "
+                     "`Q<n>: <your words>`"]
+
+
+@pytest.mark.parametrize("outcome, fields", [
+    ("refused", {"reason-code": ["unclaimed-call-change"], "remedy": ["list every call you changed"]}),
+    ("stale", {"changed": ["the parent changed after the revision started"], "remedy": ["revise again"]})])
+def test_a_revision_apply_that_stopped_is_named_with_its_code_and_says_no_task_changed(outcome, fields):
+    text = " ".join(pr.render_notice("apply", outcome, fields))
+
+    code = "unclaimed-call-change" if outcome == "refused" else "stale"
+    assert (f"The revision stopped at the apply step ({code}). No task was changed and the plan stays "
+            f"council-pending: revise again or run the council again.") in text
+    assert fields["remedy"][0] in text
+
+
+def test_a_revision_that_changed_no_task_says_what_it_recorded_and_that_no_council_ran():
+    lines = pr.render_notice("apply", "unchanged", {"answered": ["Q1"], "overridden": ["D2"], "criticals": ["C1"]})
+
+    assert lines == ["Your revision was applied: answered Q1; overridden D2; the reviser says it resolves C1 (that is "
+                     "its claim: a Critical stays open until you disposition it). No task changed, so the council "
+                     "did not run."]
+
+
+def test_a_council_step_that_failed_after_a_reshaping_revision_counts_the_tasks_the_revision_changed():
+    revised = {"write": ["create-child | task/<new> | Fourth task; depends on Third task",
+                         "update-child | task/second-task | Second task", "update-child | task/first-task | First task",
+                         "drop-child | task/third-task | removed at plan revision",
+                         "parent-plan | task/plan-parent | the plan sections"]}
+
+    text = " ".join(pr.render_notice("collect", "refused", {"reason-code": ["findings-missing"]}, revised))
+
+    assert ("The council run stopped at the collect step (findings-missing) after your revision changed the plan's "
+            "tasks (1 created, 2 updated, 1 removed).") in text
+    assert "No task was changed" not in text and "run the council again" in text
+
+
 @pytest.mark.parametrize("step, outcome", [("prepare", "stop"), ("prepare", "pending")])
 def test_a_step_with_nothing_to_report_adds_no_notice(step, outcome):
     assert pr.render_notice(step, outcome, {}) == []

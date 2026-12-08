@@ -234,9 +234,9 @@
       "outcomes": {
         "approve": "approve",
         "disposition": "dispose",
-        "answer": "revise",
-        "override": "revise",
-        "change": "revise",
+        "answer": "mark",
+        "override": "mark",
+        "change": "mark",
         "council": "council",
         "stop": "end"
       }
@@ -261,8 +261,55 @@
       }
     },
     {
+      "name": "mark",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "marked": "revise",
+        "refused": "stop"
+      }
+    },
+    {
       "name": "revise",
-      "kind": "end"
+      "kind": "worker",
+      "agent": "plan-reviser",
+      "procedure": [
+        "skills/plan/steps/revise.md",
+        "skills/_shared/slice.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "revised": "apply"
+      },
+      "success": [
+        "revised"
+      ],
+      "files": {
+        "revised": [
+          "plan.json",
+          "revision.json"
+        ]
+      },
+      "file_checks": {
+        "plan.json": "plan_shape",
+        "revision.json": "plan_apply"
+      }
+    },
+    {
+      "name": "apply",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "reshaped": "council",
+        "unchanged": "stop",
+        "stale": "stop",
+        "refused": "stop"
+      }
     },
     {
       "name": "end",

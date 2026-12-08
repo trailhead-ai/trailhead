@@ -35,6 +35,7 @@ ROLES = (
     "followup-checker",
     "log-sifter",
     "plan-designer",
+    "plan-reviser",
     "planner",
     "premise-attacker",
     "prior-art-scout",

@@ -25,7 +25,7 @@ neutralized and credential-scrubbed:
     value_claim     the parent's `**Value claim:**` text ("" when it has none)
     narrowed        the parent's `**Narrowed:**` line ("" when the slice was not narrowed)
     plan            the parent's `## Plan` section text; never an earlier council pass
-    children        [{name, title, body}] one per child task of the parent, in name order
+    children        [{name, title, body}] one per child task of the parent that is not dropped, in name order
     criteria        {ACn: the criterion's own words} for the ids on the parent's `**Covers:**` line
     maturity        {level, basis, block}: maturity_bars.py's calibration block for the spec
     cross_cutting   CROSS_CUTTING: the extra Critical bars a reviewer of any lens may raise
@@ -88,7 +88,9 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     agent_file, _ = plan_prepare._repo_files(args.repo)
     maturity = plan_prepare._maturity(read.body, agent_file)
     children = []
-    for child, _status in sorted(found_work._children_of(runner, vault, name)):
+    for child, status in sorted(found_work._children_of(runner, vault, name)):
+        if status == "dropped":
+            continue
         record = plan_write._read_in(runner, vault, child)
         children.append({"name": child, "title": gather.sanitize_title(str(record.sidecar.get("title", child))),
                          "body": plan_prepare._lines(record.body)})
