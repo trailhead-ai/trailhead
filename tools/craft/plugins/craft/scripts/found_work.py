@@ -13,6 +13,7 @@ Usage:
     found_work.py task-line task/<id> [--vault NAME]
     found_work.py check-files --spec spec/<id> --vault NAME --dir DIR [--held F3,F4]
     found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
+    found_work.py tally --vault NAME --since YYYY-MM-DD [--until YYYY-MM-DD]
 
 `decide` reads ONE JSON document on stdin — never a command-line argument:
 
@@ -395,6 +396,36 @@ that is empty, has no json block, has more than one, or is not `{"verdicts": [..
 (empty-reply, no-json-block, multiple-json-blocks, unreadable-reply). A verdict for an id not given adds no line.
 Exit 0 (the session carries on whatever the reply was); 2 `capture-failed` when the run line could not be captured,
 with the verdicts still printed.
+
+`tally --vault NAME --since YYYY-MM-DD [--until YYYY-MM-DD]` is read-only and prints one line on stdout:
+`tally: vault <NAME> | <since>T00:00:00Z to <until>T23:59:59Z | checked: <n> | unchecked: <n> | checker drops: <n> |
+restores of checker drops: <n> | operator overrules of drop verdicts: <n> | unattributed lines: <n>`. Both days are UTC
+and inclusive; `--until` defaults to today (UTC). It reads the default vault (the one `lore vault ls` lists with scope
+`default`), which holds every session note: `lore search 'kind:session and updated-at>=<since minus one day>'`, paged
+on `total` (`SEARCH_PAGE` notes a page), finds the notes of that vault, and each is read with `lore record show
+session/<id> --vault <default>`. A line is kept or left out by its own header time (`Logged.at`, the capture time of
+its decision line), never by the search; a header whose time does not parse is skipped like any other malformed line.
+A decision line counts only with a `written` result, once per decision identity within one session log (kind, parent,
+record, title, where):
+    checked: `check: keep <run>`, a held `check: drop <run>`, `checker-dropped`, `entry-checker-dropped`, and an
+        `entry-checked` with a keep or drop.
+    unchecked: `check: unchecked <code>` on a decision or an entry move.
+    checker drops: `checker-dropped` and `entry-checker-dropped` (merges included).
+    restores of checker drops: `entry-restored` lines whose why ends in the operator's answer (only a restore of a
+        checker drop carries one).
+    operator overrules of drop verdicts: a decision with `check: kept by operator`, and an `entry-kept` move.
+A line counts for `--vault` when its `parent:` task is a record of that vault: one `lore record show <parent> --vault
+NAME` per distinct parent, cached for the run. A parent NAME does not hold is looked up once more without `--vault`: a
+parent another vault holds counts for that vault only, and one that no configured vault holds (lore's not-found exit)
+puts its counted lines under `unattributed lines` for every vault.
+Refusals (the module's `reason:` and `reason-code:` stderr lines, no traceback): `malformed-input`, exit 1, for a date
+that is not a strict `YYYY-MM-DD` that names a day, `--since` after `--until`, or a vault name outside
+`^[A-Za-z0-9][A-Za-z0-9._-]*$` (the check `main` gives every command's `--vault`): values reach lore only re-formatted
+or validated, never as raw text. `lookup-failed`, exit 2, with no `tally:` line, for a vault listing, search, session
+read or parent lookup that fails for any reason other than not found: only the reason code is printed, never lore's
+stderr or a session body.
+The counts are derived from unauthenticated, synced log lines (not a gate) and cover only what this machine's default
+vault has synced.
 """
 
 from __future__ import annotations
@@ -413,6 +444,7 @@ import sys
 import tempfile
 import unicodedata
 from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -551,7 +583,8 @@ _CODE_RE = re.compile(r"[a-z0-9-]+")
 _LOCATION_RE = re.compile(r".+:[0-9]+(?:-[0-9]+)?")
 _PATH_SHAPE_RE = re.compile(r"[A-Za-z0-9._/-]+(?::[0-9]+(?:-[0-9]+)?)?")
 _LINE_SUFFIX_RE = re.compile(r":[0-9]+(?:-[0-9]+)?$")
-_ENTRY_HEADER_RE = re.compile(r"- candidate \S+ kind=(\S+) phase=(\S+)(?: label=\S+)*")
+_ENTRY_HEADER_RE = re.compile(r"- candidate (\S+) kind=(\S+) phase=(\S+)(?: label=\S+)*")
+_CAPTURE_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 _ENTRY_ID_RE = re.compile(r"F[1-9][0-9]*")
 _STATUS_LINE_RE = re.compile(r"^( {2,}- status:)(.*)$")
@@ -1307,6 +1340,16 @@ class Logged:
     result_line: str | None = None
     phase: str = "Build"
     what: str = ""
+    at: datetime | None = None  # the capture time in the decision line's candidate header; None when it does not parse
+
+
+def _capture_time(token: str) -> datetime | None:
+    if not _CAPTURE_TIME_RE.fullmatch(token):
+        return None
+    try:
+        return datetime.strptime(token, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 def _fields(line: str, prefix: str, keys: list[str], optional: str | None = None) -> list[str] | None:
@@ -1328,11 +1371,12 @@ def parse_log(body: str) -> list[Logged]:
     entries: list[Logged] = []
     kind = None
     phase = "Build"
+    at = None
     detailed: Logged | None = None
     for raw in body.splitlines():
         header = _ENTRY_HEADER_RE.fullmatch(raw)
         if header:
-            kind, phase = header.group(1), header.group(2)
+            at, kind, phase = _capture_time(header.group(1)), header.group(2), header.group(3)
             detailed = None
             continue
         if not raw.startswith("  "):
@@ -1344,7 +1388,8 @@ def parse_log(body: str) -> list[Logged]:
             known = f and f[0] in KNOWN_DECISIONS + ENTRY_KINDS
             if known and _ID_RE.fullmatch(f[1]) and _RECORD_RE.fullmatch(f[2]) and f[3]:
                 entries.append(
-                    Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase)
+                    Logged(f[0], f[1], f[2], f[3], f[4], f[5], assumption=f[6] if len(f) > 6 else "", phase=phase,
+                           at=at)
                 )
                 detailed = entries[-1] if f[0] == CHECKER_DROPPED else None
             elif detailed and not detailed.what and line.startswith(WHAT_PREFIX):
@@ -3016,6 +3061,153 @@ both targets are validated (an existing directory; no
     return EXIT_DONE
 
 
+# --- tally --------------------------------------------------------------------
+
+SEARCH_PAGE = 200
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_PARENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+_HELD_DROP_WHY_RE = re.compile(rf"check: drop {_RUN_RE.pattern}: ")
+_UNCHECKED_WHY_RE = re.compile(r"check: unchecked [a-z-]+")
+_ANSWERED_WHY_RE = re.compile(r'.*\(operator answered: ".*"\)', re.S)
+TALLY_FIGURES = (
+    "checked", "unchecked", "checker drops", "restores of checker drops", "operator overrules of drop verdicts",
+)
+
+
+def _tally_date(value: str, flag: str) -> date:
+    if not _DATE_RE.fullmatch(value):
+        raise Refusal(f"{flag} must be a day written YYYY-MM-DD", "malformed-input")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise Refusal(f"{flag} must be a day written YYYY-MM-DD", "malformed-input")
+
+
+def _tally_figures(e: Logged) -> list[str]:
+    """The figures a written decision line adds to: see the module docstring's `tally` rules."""
+    figures = []
+    if e.kind in (CHECKER_DROPPED, ENTRY_CHECKER_DROPPED):
+        figures += ["checked", "checker drops"]
+    elif e.why.startswith("check: keep ") or _HELD_DROP_WHY_RE.match(e.why):
+        figures.append("checked")
+    if _UNCHECKED_WHY_RE.match(e.why):
+        figures.append("unchecked")
+    if e.kind == "entry-kept" or e.why.startswith("check: kept by operator"):
+        figures.append("operator overrules of drop verdicts")
+    if e.kind == "entry-restored" and _ANSWERED_WHY_RE.fullmatch(e.why):
+        figures.append("restores of checker drops")
+    return figures
+
+
+def _tally_default_vault(runner) -> tuple[str, str]:
+    done = _call(runner, ["vault", "ls", "--json"])
+    try:
+        listing = json.loads(done.stdout) if done.returncode == 0 else None
+    except ValueError:
+        listing = None
+    default = [v for v in listing if isinstance(v, dict) and v.get("scope") == "default"] if isinstance(
+        listing, list) else []
+    if len(default) != 1 or not all(isinstance(default[0].get(k), str) for k in ("name", "path")):
+        raise _lookup_failed("the vault listing")
+    return default[0]["name"], default[0]["path"]
+
+
+def _tally_session_ids(runner, since: date, default_path: str) -> list[str]:
+    query = f"kind:session and updated-at>={(since - timedelta(days=1)).isoformat()}"
+    ids: list[str] = []
+    offset = 0
+    while True:
+        done = _call(runner, ["search", "--json", "--limit", str(SEARCH_PAGE), "--offset", str(offset), query])
+        try:
+            page = json.loads(done.stdout) if done.returncode == 0 else None
+        except ValueError:
+            page = None
+        hits = page.get("hits") if isinstance(page, dict) else None
+        total = page.get("total") if isinstance(page, dict) else None
+        if not isinstance(hits, list) or not isinstance(total, int) or isinstance(total, bool):
+            raise _lookup_failed("the session search")
+        for hit in hits:
+            if not isinstance(hit, dict) or not isinstance(hit.get("id"), str) or not isinstance(hit.get("vault"), str):
+                raise _lookup_failed("the session search")
+            if hit["vault"] == default_path:
+                ids.append(hit["id"].rsplit("/", 1)[-1])
+        offset += SEARCH_PAGE
+        if not hits or offset >= total:
+            return ids
+
+
+def _tally_not_found(done: subprocess.CompletedProcess, record: str) -> bool:
+    return done.returncode != 0 and f"record not found: {record}" in (done.stderr or "")
+
+
+def _tally_holder(runner, parent: str, vault: str) -> str:
+    """"mine" when `vault` holds the task `parent`, "other" when another vault does, "none" when no vault does."""
+    if not _PARENT_RE.fullmatch(parent):
+        return "none"
+    done = _call(runner, ["record", "show", parent, "--json", f"--vault={vault}"])
+    if done.returncode == 0:
+        return "mine"
+    if not _tally_not_found(done, parent):
+        raise _lookup_failed(f"the parent {parent}")
+    done = _call(runner, ["record", "show", parent, "--json"])
+    if done.returncode == 0:
+        return "other"
+    if not _tally_not_found(done, parent):
+        raise _lookup_failed(f"the parent {parent}")
+    return "none"
+
+
+def tally(vault: str, since: date, until: date, runner) -> str:
+    start = datetime(since.year, since.month, since.day, tzinfo=timezone.utc)
+    end = datetime(until.year, until.month, until.day, 23, 59, 59, tzinfo=timezone.utc)
+    default_name, default_path = _tally_default_vault(runner)
+    counts = dict.fromkeys(TALLY_FIGURES, 0)
+    unattributed = 0
+    holders: dict[str, str] = {}
+    for sid in _tally_session_ids(runner, since, default_path):
+        read = _read_record(runner, f"session/{sid}", default_name)
+        if read is None:
+            raise _lookup_failed(f"session/{sid}")
+        seen = set()
+        for e in parse_log(read[0]["body"]):
+            identity = (e.kind, e.parent, e.record, e.title, e.where)
+            if e.result_status != "written" or identity in seen:
+                continue
+            seen.add(identity)
+            if e.at is None or not start <= e.at <= end:
+                continue
+            figures = _tally_figures(e)
+            if not figures:
+                continue
+            if e.parent not in holders:
+                holders[e.parent] = _tally_holder(runner, e.parent, vault)
+            if holders[e.parent] == "none":
+                unattributed += 1
+            elif holders[e.parent] == "mine":
+                for name in figures:
+                    counts[name] += 1
+    return (
+        f"tally: vault {vault} | {since.isoformat()}T00:00:00Z to {until.isoformat()}T23:59:59Z"
+        f" | checked: {counts['checked']} | unchecked: {counts['unchecked']}"
+        f" | checker drops: {counts['checker drops']}"
+        f" | restores of checker drops: {counts['restores of checker drops']}"
+        f" | operator overrules of drop verdicts: {counts['operator overrules of drop verdicts']}"
+        f" | unattributed lines: {unattributed}"
+    )
+
+
+def _tally_command(args, runner, now: datetime | None) -> int:
+    since = _tally_date(args.since, "--since")
+    if args.until is None:
+        until = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+    else:
+        until = _tally_date(args.until, "--until")
+    if since > until:
+        raise Refusal("--since is after --until", "malformed-input")
+    print(tally(args.vault, since, until, runner))
+    return EXIT_DONE
+
+
 # --- CLI ----------------------------------------------------------------------
 
 
@@ -3065,6 +3257,10 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--held", default=None)
     sc = sub.add_parser("scrub")
     sc.add_argument("--cap", type=_cap, default=None)
+    ta = sub.add_parser("tally")
+    ta.add_argument("--vault", required=True)
+    ta.add_argument("--since", required=True)
+    ta.add_argument("--until", default=None)
     tl = sub.add_parser("task-line")
     tl.add_argument("task")
     tl.add_argument("--vault", default=None)
@@ -3165,6 +3361,7 @@ _LOOKUP_EXIT_CODES = {
     "reopen-abandoned": LOOKUP_CODES | GATE_CODES,
     "entry": LOOKUP_CODES,
     "task-line": LOOKUP_CODES,
+    "tally": LOOKUP_CODES,
 }
 
 
@@ -3181,7 +3378,7 @@ def _read_stdin(stdin: str | None) -> str:
 _EXIT_2_REFUSALS = frozenset({"session-unreadable", "reserved-security-prefix", "non-utf8-stdin"})
 
 
-def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env=None) -> int:
+def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env=None, now=None) -> int:
     runner = runner or lore_runner
     env = os.environ if env is None else env
     handlers = HANDLERS if handlers is None else handlers
@@ -3202,6 +3399,8 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
             if code == EXIT_CAPTURE_FAILED:
                 print("reason-code: capture-failed", file=sys.stderr)
             return code
+        if args.command == "tally":
+            return _tally_command(args, runner, now)
         if args.command == "verdicts":
             return verdicts_command(args, _read_stdin(stdin), runner)
         if args.command == "entries":
