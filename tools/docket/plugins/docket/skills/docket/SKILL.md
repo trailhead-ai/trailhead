@@ -1,11 +1,11 @@
 ---
 name: docket
 description: >
-  Keep and read the operator's docket, the ordered list of specs, tasks and notes they mean to work on:
+  Keep and read the operator's docket, the ordered list of specs, tasks and notes they mean to work on, in plain words:
   add a record at the place they say or at the bottom, turn a loose thought into a note, set, change or clear an entry's note, show what is next, pick an
   entry up, start one in a new workspace, remove entries or every finished one, reorder, and say that one entry waits on
   another or no longer does.
-  The docket is the operator's backlog under its new name: a backlog request naming no other tracker or product ("my backlog", "the backlog", "the team backlog", "the sprint backlog") is the operator's own, so a docket request, whatever tracker an item came from.
+  The docket is the operator's backlog under its new name: a backlog not said to be kept in another tracker or product ("my backlog", "the backlog", "the team backlog", "the sprint backlog") is theirs, and a request about it is a docket request, even when the item came from another tracker; a backlog, board or queue kept in another tracker or product (Jira, Linear, GitHub issues and the like) is not the docket.
   TRIGGER when: the user says "docket", "what's next", "what should I work on", "add this to my docket",
   "put this on my docket", "remove that from my docket", "clear the finished ones", "move that up", or asks to start
   or pick up something from the docket, and on dependencies: "X waits on Y", "X depends on Y", "X no longer waits on Y",
