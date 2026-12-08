@@ -939,6 +939,14 @@ def test_report_warns_first_only_when_more_than_half_of_the_checked_items_came_b
         assert not first.startswith("Warning:")
 
 
+@pytest.mark.parametrize("why", ["check: unchecked No-Verdict", "check: unchecked no-verdict and more"])
+def test_report_does_not_count_a_malformed_unchecked_line_as_unchecked(capsys, tmp_path, why):
+    lore = session_lore(tmp_path)
+    seed_checked(lore, why)
+    _, out, _ = run_report("task/A", lore, capsys)
+    assert not out.splitlines()[0].startswith("Warning:")
+
+
 def test_report_counts_checker_drops_among_the_items_sent_to_the_checker(capsys, tmp_path):
     lore = session_lore(tmp_path)
     seed_checked(lore, "check: unchecked no-verdict", title="U1")
@@ -6890,6 +6898,8 @@ TALLY_ROWS = [
     ("deferred", "check: unchecked no-verdict", {"unchecked": 1}),
     ("separate", "check: unchecked no-verdict; too big", {"unchecked": 1}),
     ("deferred", "check: kept by operator", {"operator overrules of drop verdicts": 1}),
+    ("deferred", "check: unchecked No-Verdict", {}),
+    ("deferred", "check: unchecked no-verdict and more", {}),
     ("checker-dropped", CHECKER_WHY, {"checked": 1, "checker drops": 1}),
     ("entry-checker-dropped", CHECKER_WHY, {"checked": 1, "checker drops": 1}),
     ("entry-checked", f"check: keep {RUN}", {"checked": 1}),

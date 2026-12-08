@@ -3119,7 +3119,6 @@ both targets are validated (an existing directory; no
 SEARCH_PAGE = 200
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _PARENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
-_UNCHECKED_WHY_RE = re.compile(r"check: unchecked [a-z-]+")
 TALLY_FIGURES = (
     "checked", "unchecked", "checker drops", "restores of checker drops", "operator overrules of drop verdicts",
 )
@@ -3141,7 +3140,7 @@ def _tally_figures(e: Logged) -> list[str]:
         figures += ["checked", "checker drops"]
     elif e.why.startswith("check: keep ") or _HELD_DROP_RE.match(e.why):
         figures.append("checked")
-    if _UNCHECKED_WHY_RE.match(e.why):
+    if _UNCHECKED_RE.match(e.why):
         figures.append("unchecked")
     if e.kind == "entry-kept" or e.why.startswith("check: kept by operator"):
         figures.append("operator overrules of drop verdicts")
