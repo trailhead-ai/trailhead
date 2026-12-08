@@ -923,8 +923,19 @@ class TestRetiredRole:
     def test_a_craft_role_no_open_run_started_stays_unjudged(self, world, pre_upgrade):
         allowed(world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent="craft:executor")))
 
-    def test_a_craft_role_in_a_repository_with_no_run_folder_is_judged_without_any_lore_call(self, world):
+    @pytest.mark.parametrize(
+        ("tool", "tool_input"),
+        [
+            ("Read", {"file_path": "f.txt"}),
+            ("WebSearch", {"query": "existing hook"}),
+            ("WebFetch", {"url": "https://example.com"}),
+        ],
+    )
+    def test_a_craft_role_in_a_repository_with_no_run_folder_is_judged_without_any_lore_call(
+        self, world, tool, tool_input
+    ):
         calls = []
+        tool_input = {k: str(world.repo / v) if k == "file_path" else v for k, v in tool_input.items()}
 
         def runner(argv, stdin=None):
             calls.append(argv)
@@ -932,9 +943,9 @@ class TestRetiredRole:
 
         allow, reason = worker_guard.decide(
             "executor",
-            "Read",
-            {"file_path": str(world.repo / "f.txt")},
-            world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:executor"),
+            tool,
+            tool_input,
+            world.payload(tool, tool_input, agent="craft:executor"),
             env=world.env,
             runner=runner,
         )
