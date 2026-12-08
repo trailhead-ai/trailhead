@@ -29,8 +29,11 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              `[a-z][a-z0-9-]{0,39}` (`bad-branch-name`), not one the engine uses itself (`branch-name-reserved`:
              all, run, script, ask, end, oneoff) and unique in the step (`duplicate-branch`); each branch's agent
              and procedure pass the same checks as a single worker's. Several branches may name one agent.
-    script   script, outcomes
-    ask      outcomes, render (a script that renders the ask's message; optional)
+    script   script, outcomes, item_limit (a loop only: the most consecutive `item` outcomes before the run is
+             parked `loop-cap`, an integer 1 to 100, never a boolean; the engine-wide 20 when absent)
+    ask      outcomes, render (a script that renders the ask's message; optional), form (`questions`: the
+             render script prints one JSON object holding the message and 1 to 4 questions of 2 to 4 options
+             each, which run_engine.py validates and presents; needs `render`; optional)
     end      nothing further
 
 `outcomes` maps an outcome name to the name of the step it leads to. A loop is a script step with an `item`
@@ -50,8 +53,8 @@ definition; the same fail-closed reading applies.
 
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
-     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "tools", "inputs", "branches",
-                      "outcomes", "success", "requires", "files", "file_keys", "file_checks"}}}
+    "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "form", "tools", "inputs", "branches",
+                      "outcomes", "success", "requires", "files", "file_keys", "file_checks", "item_limit"}}}
 in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the
 step's
 own agent, procedure and tools None, and None for any other step), with a field a kind does not take (or a step
@@ -92,8 +95,8 @@ _KIND_FIELDS = {
         "inputs",
         "branches",
     },
-    "script": {"script", "outcomes"},
-    "ask": {"outcomes", "render"},
+    "script": {"script", "outcomes", "item_limit"},
+    "ask": {"outcomes", "render", "form"},
     "end": set(),
 }
 _REQUIRED = {
@@ -373,6 +376,7 @@ def _check_step(raw, index, harness, agents_dir):
         "procedure": None,
         "script": None,
         "render": None,
+        "form": None,
         "tools": None,
         "inputs": None,
         "branches": None,
@@ -382,6 +386,7 @@ def _check_step(raw, index, harness, agents_dir):
         "files": {},
         "file_keys": {},
         "file_checks": {},
+        "item_limit": None,
     }
     for key in ("agent", "script", "render"):
         if key in raw:
@@ -392,6 +397,12 @@ def _check_step(raw, index, harness, agents_dir):
         if not isinstance(outs, dict) or not outs or not all(isinstance(v, str) and v for v in outs.values()):
             raise StepFileError("bad-type", name, "outcomes", "outcomes must map each outcome name to a step name")
         step["outcomes"] = dict(outs)
+    if kind == "ask" and "form" in raw:
+        if raw["form"] != "questions":
+            raise StepFileError("unknown-form", name, "form", "form must be 'questions'")
+        if step["render"] is None:
+            raise StepFileError("form-needs-render", name, "form", "a questions form needs a render script")
+        step["form"] = raw["form"]
     if kind == "script":
         outs = step["outcomes"]
         if "item" in outs and "none" not in outs:
@@ -400,6 +411,17 @@ def _check_step(raw, index, harness, agents_dir):
             raise StepFileError(
                 "loop-missing-item", name, "outcomes", "a loop needs an 'item' outcome into the loop body"
             )
+        if "item_limit" in raw:
+            limit = raw["item_limit"]
+            if "item" not in outs:
+                raise StepFileError("item-limit-not-loop", name, "item_limit", "only a loop step takes an item_limit")
+            if isinstance(limit, bool) or not isinstance(limit, int):
+                raise StepFileError("bad-type", name, "item_limit", "item_limit must be an integer")
+            if not 1 <= limit <= 100:
+                raise StepFileError(
+                    "item-limit-out-of-range", name, "item_limit", f"item_limit {limit} is not from 1 to 100"
+                )
+            step["item_limit"] = limit
     if kind == "worker":
         succ = raw["success"]
         if not isinstance(succ, list) or not succ or not all(isinstance(s, str) for s in succ):

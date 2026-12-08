@@ -16,10 +16,12 @@ field (version skew accepted, as for earlier optional v1 fields). The run engine
 `wkind` ordinary or forked), `worker-finished` (`workerid`, the worker's whole `usage`), `report-outcome` (the
 outcome the engine routes on, with the report's path and hash), `decision` (the option index chosen and its
 basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer),
-`preparation-step` (a script step's outcome and, for a loop, its item) and `ask` (the rendered message's path
-and hash). Every kind may also carry `opsession` (the operator session's id), `optotal` (its running usage
-per model) and `opusage` (what it used since the run's previous event); a usage value is `{model: {"in",
-"out", "cache_write", "cache_read"}}` or `{"unreadable": <reason-code>}`, never both.
+`preparation-step` (a script step's outcome and, for a loop, its item; a failed render adds an optional
+`reason`, a fixed code naming the broken rule, never content) and `ask` (the rendered message's path and hash;
+a questions-form ask adds `questionspath` and `questionssha`, the path and hash of the validated
+`questions.json` beside it). Every kind may also carry `opsession` (the operator session's id), `optotal`
+(its running usage per model) and `opusage` (what it used since the run's previous event); a usage value is
+`{model: {"in", "out", "cache_write", "cache_read"}}` or `{"unreadable": <reason-code>}`, never both.
 
 Scrub safety: `criterion_gate.scrub_credential_shaped` redacts any run of 40
 or more hex characters and any run of 32 or more of letters, digits, `+` and
@@ -104,6 +106,7 @@ VERSION = 1
 
 _NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
 NAME_RE = re.compile(rf"^{_NAME}$")
+CODE_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 WORKSPACE_RE = re.compile(rf"^(none|{_NAME}/{_NAME})$")
 SOURCE_RE = re.compile(rf"^craft/{_NAME}$")
@@ -135,6 +138,10 @@ def _path(v):
 
 def _hash(v):
     return isinstance(v, str) and HASH_RE.fullmatch(v) is not None
+
+
+def _code(v):
+    return isinstance(v, str) and CODE_RE.fullmatch(v) is not None
 
 
 def _enum(*values):
@@ -204,6 +211,7 @@ _KIND_FIELDS = {
                 "change",
                 "disposition",
                 "council",
+                "answers",
             ),
             True,
         ),
@@ -211,8 +219,13 @@ _KIND_FIELDS = {
         "answerpath": (_path, True),
         "answersha": (_hash, True),
     },
-    "preparation-step": {"outcome": (_name, True), "item": (_name, False)},
-    "ask": {"messagepath": (_path, True), "messagesha": (_hash, True)},
+    "preparation-step": {"outcome": (_name, True), "item": (_name, False), "reason": (_code, False)},
+    "ask": {
+        "messagepath": (_path, True),
+        "messagesha": (_hash, True),
+        "questionspath": (_path, False),
+        "questionssha": (_hash, False),
+    },
 }
 DATA_FIELDS = {kind: {**fields, **SESSION_FIELDS} for kind, fields in _KIND_FIELDS.items()}
 

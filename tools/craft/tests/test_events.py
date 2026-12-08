@@ -163,6 +163,9 @@ def test_an_extra_data_field_is_refused_naming_the_field(kind):
         ("operator-answer", "answersha", "yes, go ahead"),
         ("preparation-step", "item", "an item with spaces"),
         ("ask", "messagepath", "../ask.md"),
+        ("ask", "questionspath", "../questions.json"),
+        ("ask", "questionssha", "0123456789abcdef0"),
+        ("preparation-step", "reason", "Too many questions, sadly"),
     ],
 )
 def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, field, value):

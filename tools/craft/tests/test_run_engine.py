@@ -9,6 +9,7 @@ LoreRunner.
 from __future__ import annotations
 
 import ast
+import copy
 import io
 import json
 import os
@@ -212,6 +213,23 @@ COUNCIL = {
 }
 
 
+QUESTIONS_REVIEW = {
+    "steps": [
+        {**RENDERED_REVIEW["steps"][0]},
+        {**RENDERED_REVIEW["steps"][1], "form": "questions"},
+        RENDERED_REVIEW["steps"][2],
+    ],
+}
+
+GOOD_QUESTIONS = {
+    "message": "Two things to settle.",
+    "questions": [
+        {"id": "flavour", "question": "Which flavour?", "options": ["plain", "spicy"]},
+        {"id": "size.1", "question": "How big?", "options": ["small", "medium", "large", "huge"]},
+    ],
+}
+
+
 def load(doc):
     return steps.validate_steps(doc, agents_dir=AGENTS, harness_names=[])
 
@@ -382,12 +400,19 @@ def redirected_after(first_attempts):
             "propose", 1, n, verdict, "report-present" if verdict == "valid" else "report-missing"
         )
     hist.outcome("propose", 1, len(first_attempts), "DONE").entered("confirm", 2, "ask")
-    hist.add("ask", {"messagepath": "steps/0002-confirm/ask.md", "messagesha": "0123456789abcdef"},
-             step="confirm", seq=2, branch="ask")
+    hist.add(
+        "ask",
+        {"messagepath": "steps/0002-confirm/ask.md", "messagesha": "0123456789abcdef"},
+        step="confirm",
+        seq=2,
+        branch="ask",
+    )
     return hist.add(
         "operator-answer",
         {"akind": "redirect", "outcome": "redirect", "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
-        step="confirm", seq=2, branch="ask",
+        step="confirm",
+        seq=2,
+        branch="ask",
     )
 
 
@@ -1175,8 +1200,16 @@ def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_mov
     ]
 
 
-def test_a_loop_script_that_never_returns_none_parks_at_the_item_cap(world):
-    world.use(SELF_LOOP)
+def _self_loop_with_limit(limit):
+    doc = copy.deepcopy(SELF_LOOP)
+    if limit is not None:
+        doc["steps"][0]["item_limit"] = limit
+    return doc
+
+
+@pytest.mark.parametrize("limit,parks_after", [(None, 21), (3, 4), (25, 26)])
+def test_a_loop_script_that_never_returns_none_parks_at_the_item_cap(world, limit, parks_after):
+    world.use(_self_loop_with_limit(limit))
     world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
     world.open()
 
@@ -1184,7 +1217,39 @@ def test_a_loop_script_that_never_returns_none_parks_at_the_item_cap(world):
 
     assert action["action"] == "park" and action["reason"] == "loop-cap" and action["step"] == "each"
     items = [e for e in world.log("preparation-step") if e["data"]["outcome"] == "item"]
-    assert len(items) == run_engine.ITEM_CAP + 1
+    assert len(items) == parks_after
+
+
+def test_a_loop_returning_exactly_its_own_limit_of_items_then_none_reaches_its_end(world):
+    world.use(_self_loop_with_limit(3))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "x"}] * 3 + [{"outcome": "none"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["step"] == "wrap"
+
+
+def test_the_loop_cap_park_names_the_steps_own_limit(world):
+    world.use(_self_loop_with_limit(3))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["limit"] == 3
+    assert "more than 3 items" in action["message"] and "20" not in action["message"]
+
+
+def test_the_loop_cap_park_names_the_engine_limit_when_the_step_sets_none(world):
+    world.use(_self_loop_with_limit(None))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}]
+    world.open()
+
+    action = world.next().json
+
+    assert action["limit"] == run_engine.ITEM_CAP
+    assert "more than 20 items" in action["message"]
 
 
 def test_a_propose_stale_cycle_parks_at_the_step_visit_cap(world):
@@ -1242,9 +1307,10 @@ def test_a_script_that_fails_logs_a_preparation_step_with_the_failure_outcome_be
     assert "item" not in prep["data"]
 
 
-def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(world):
-    world.use(SELF_LOOP)
-    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}] * 5 + [1]
+@pytest.mark.parametrize("limit,parks_after", [(None, 21), (3, 4)])
+def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(world, limit, parks_after):
+    world.use(_self_loop_with_limit(limit))
+    world.stub.scripts["lister.py"] = [{"outcome": "item", "item": "again"}] * 2 + [1]
     world.open()
 
     assert world.next().json["reason"] == "script-failed"
@@ -1253,7 +1319,7 @@ def test_a_failed_loop_script_run_does_not_reset_the_item_count_toward_the_cap(w
 
     assert action["reason"] == "loop-cap"
     items = [e for e in world.log("preparation-step") if e["data"]["outcome"] == "item"]
-    assert len(items) == run_engine.ITEM_CAP + 1
+    assert len(items) == parks_after
 
 
 # -- records over the log ---------------------------------------------------
@@ -1414,22 +1480,34 @@ def test_the_ask_message_shows_the_decision_the_worker_reported(world):
 SECRET = "ghp_" + "A1b2C3d4" * 4 + "wxyz"
 
 
-def test_answer_stores_the_exact_bytes_and_the_event_holds_only_its_path_and_hash(world, tmp_path):
-    reach_the_ask(world)
+@pytest.mark.parametrize("kind", ["confirm", "answers"])
+def test_answer_stores_the_exact_bytes_and_the_event_holds_only_its_path_and_hash(world, tmp_path, kind):
+    if kind == "answers":
+        _reach_answers_ask(world)
+        raw = json.dumps(
+            {
+                "flavour": {"choice": "plain", "words": f"token: {SECRET}\r\né"},
+                "size.1": {"choice": None, "words": "bigger"},
+            }
+        ).encode()
+        nxt = "apply"
+    else:
+        reach_the_ask(world)
+        raw = f"go ahead\r\ntoken: {SECRET}\né\x00".encode()
+        nxt = "build"
     words = tmp_path / "words.txt"
-    raw = f"go ahead\r\ntoken: {SECRET}\né\x00".encode()
     words.write_bytes(raw)
 
-    r = world.engine("answer", "--kind", "confirm", "--file", str(words))
+    r = world.engine("answer", "--kind", kind, "--file", str(words))
 
     assert r.code == 0, r.err
     event = world.log("operator-answer")[0]
     stored = world.run_root() / event["data"]["answerpath"]
     assert stored.read_bytes() == raw
     assert event["data"]["answersha"] == events.short_hash(raw)
-    assert event["data"]["akind"] == "confirm" and event["data"]["outcome"] == "confirm"
+    assert event["data"]["akind"] == kind and event["data"]["outcome"] == kind
     assert SECRET not in "".join(p.read_text() for p in world.vault.rglob("*.jsonl"))
-    assert world.next().json["step"] == "build"
+    assert world.next().json["step"] == nxt
 
 
 def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_offer(world, tmp_path):
@@ -1439,6 +1517,10 @@ def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_
 
     bad = world.engine("answer", "--kind", "choose", "--outcome", "nowhere", "--file", str(words))
     assert bad.code == 2 and bad.reason == "outcome-unknown"
+    assert world.log("operator-answer") == []
+
+    plain = world.engine("answer", "--kind", "answers", "--file", str(words))
+    assert plain.code == 2 and plain.reason == "no-questions-asked"
     assert world.log("operator-answer") == []
 
     ok = world.engine("answer", "--kind", "redirect", "--file", str(words))
@@ -1987,6 +2069,444 @@ def test_an_ask_whose_render_script_fails_parks_with_script_failed_and_asks_noth
     assert prep["step"] == "review" and prep["data"]["outcome"] == "script-failed"
     world.stub.renders["shower.py"] = "now it works\n"
     assert Path(world.next().json["message_file"]).read_text() == "now it works\n"
+
+
+# -- an ask that presents questions ---------------------------------------------
+
+
+def _doc_with(**over):
+    return {**GOOD_QUESTIONS, **over}
+
+
+def _question(**over):
+    return {**GOOD_QUESTIONS["questions"][0], **over}
+
+
+def _questions_doc(*questions):
+    return {**GOOD_QUESTIONS, "questions": list(questions)}
+
+
+MALFORMED_QUESTIONS = [
+    ("not-json", "this is not json", "questions-not-json"),
+    ("not-an-object", "[1, 2]", "questions-not-json"),
+    ("extra-key", json.dumps({**GOOD_QUESTIONS, "extra": 1}), "questions-keys"),
+    ("missing-key", json.dumps({"message": "hi"}), "questions-keys"),
+    ("empty-message", json.dumps(_doc_with(message="  ")), "questions-message-empty"),
+    ("zero-questions", json.dumps(_questions_doc()), "questions-empty"),
+    ("five-questions", json.dumps(_questions_doc(*[_question(id=f"q{i}") for i in range(5)])), "questions-too-many"),
+    ("question-extra-key", json.dumps(_questions_doc(_question(extra=1))), "question-keys"),
+    ("one-option", json.dumps(_questions_doc(_question(options=["only"]))), "options-too-few"),
+    ("five-options", json.dumps(_questions_doc(_question(options=list("abcde")))), "options-too-many"),
+    ("duplicate-option", json.dumps(_questions_doc(_question(options=["a", "a"]))), "option-duplicate"),
+    ("duplicate-id", json.dumps(_questions_doc(_question(), _question())), "id-duplicate"),
+    ("id-not-name-shaped", json.dumps(_questions_doc(_question(id="has space"))), "id-bad"),
+    ("id-with-control", json.dumps(_questions_doc(_question(id="a\u0001b"))), "id-control"),
+    ("empty-question", json.dumps(_questions_doc(_question(question=""))), "question-empty"),
+    ("over-long-question", json.dumps(_questions_doc(_question(question="q" * 2001))), "question-too-long"),
+    ("control-in-question", json.dumps(_questions_doc(_question(question="a\u0085b"))), "question-control"),
+    ("esc-in-option", json.dumps(_questions_doc(_question(options=["a", "b\u001b[0m"]))), "option-control"),
+    ("empty-option", json.dumps(_questions_doc(_question(options=["a", ""]))), "option-empty"),
+    ("over-long-option", json.dumps(_questions_doc(_question(options=["a", "o" * 81]))), "option-too-long"),
+    ("trailing-space-option", json.dumps(_questions_doc(_question(options=["a", "b "]))), "option-whitespace"),
+    ("leading-space-option", json.dumps(_questions_doc(_question(options=["a", " b"]))), "option-whitespace"),
+    ("bidi-override-in-question", json.dumps(_questions_doc(_question(question="a\u202eb"))), "question-control"),
+    ("line-separator-in-question", json.dumps(_questions_doc(_question(question="a\u2028b"))), "question-control"),
+    (
+        "zero-width-space-in-option",
+        json.dumps(_questions_doc(_question(options=["a", "b\u200bc"]))),
+        "option-control",
+    ),
+    (
+        "paragraph-separator-in-option",
+        json.dumps(_questions_doc(_question(options=["a", "b\u2029"]))),
+        "option-control",
+    ),
+    ("zero-width-joiner-in-id", json.dumps(_questions_doc(_question(id="a\u200db"))), "id-control"),
+    ("esc-in-message", json.dumps(_doc_with(message="a\u001b[2Jb")), "questions-message-control"),
+    ("carriage-return-in-message", json.dumps(_doc_with(message="a\rb")), "questions-message-control"),
+    ("nul-in-message", json.dumps(_doc_with(message="a\u0000b")), "questions-message-control"),
+    ("bidi-override-in-message", json.dumps(_doc_with(message="a\u202eb")), "questions-message-control"),
+    ("deeply-nested-document", "[" * 100000 + "]" * 100000, "questions-not-json"),
+    ("lone-surrogate-in-message", json.dumps(_doc_with(message="a\ud800b")), "text-unencodable"),
+    ("lone-surrogate-in-question", json.dumps(_questions_doc(_question(question="a\udfffb"))), "text-unencodable"),
+    ("lone-surrogate-in-option", json.dumps(_questions_doc(_question(options=["a", "b\ud800"]))), "text-unencodable"),
+    (
+        "nfc-equal-options",
+        json.dumps(_questions_doc(_question(options=["caf\u00e9", "cafe\u0301"])), ensure_ascii=True),
+        "option-duplicate",
+    ),
+]
+
+
+def _reach_questions_ask(world, shown):
+    world.use(QUESTIONS_REVIEW)
+    world.stub.renders["shower.py"] = shown if isinstance(shown, (str, int, tuple)) else json.dumps(shown)
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+
+
+@pytest.mark.parametrize(
+    "shown,code", [(raw, code) for _, raw, code in MALFORMED_QUESTIONS], ids=[i for i, _, _ in MALFORMED_QUESTIONS]
+)
+def test_a_questions_render_that_breaks_a_rule_parks_with_that_rules_code_and_asks_nothing(world, shown, code):
+    # a sibling of the plain-render failure test: that one runs a step without `form`
+    _reach_questions_ask(world, shown)
+
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "review"
+    assert code in action["message"]
+    assert world.log("ask") == []
+    (prep,) = world.log("preparation-step")
+    assert prep["data"] == {
+        "outcome": "script-failed",
+        "reason": code,
+        **{k: v for k, v in prep["data"].items() if k.startswith("op")},
+    }
+    assert not list(world.repo.rglob("questions.json")) and not list(world.vault.rglob("questions.json"))
+    world.stub.renders["shower.py"] = json.dumps(GOOD_QUESTIONS)
+    assert world.next().json["action"] == "ask"
+
+
+@pytest.mark.parametrize(
+    "questions,options",
+    [(1, 2), (4, 4)],
+    ids=["one-question-two-options", "four-questions-four-options"],
+)
+def test_a_questions_render_at_the_count_boundaries_presents(world, questions, options):
+    doc = _questions_doc(*[_question(id=f"q{i}", options=list("abcd")[:options]) for i in range(questions)])
+    _reach_questions_ask(world, doc)
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["questions"] == doc["questions"]
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{"question": "q" * 2000}, {"options": ["a", "o" * 80]}],
+    ids=["question-of-exactly-the-limit", "option-of-exactly-the-limit"],
+)
+def test_a_questions_render_at_the_length_limits_presents(world, over):
+    doc = _questions_doc(_question(**over))
+    _reach_questions_ask(world, doc)
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["questions"] == doc["questions"]
+
+
+def test_a_questions_message_with_newlines_and_tabs_is_presented_unchanged(world):
+    message = "Line one\n\tindented line two\n"
+    _reach_questions_ask(world, _doc_with(message=message))
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and Path(action["message_file"]).read_text() == message
+
+
+def test_a_questions_ask_writes_the_message_and_the_questions_and_links_both_in_its_event(world):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["questions"] == GOOD_QUESTIONS["questions"]
+    assert Path(action["message_file"]).read_text() == GOOD_QUESTIONS["message"]
+    (ask,) = world.log("ask")
+    step_dir = Path(action["message_file"]).parent
+    kept = step_dir / "questions.json"
+    assert json.loads(kept.read_text()) == GOOD_QUESTIONS["questions"]
+    assert ask["data"]["questionssha"] == events.short_hash(kept.read_bytes())
+    assert ask["data"]["questionspath"] == f"steps/{step_dir.name}/questions.json"
+    assert ask["data"]["messagesha"] == events.short_hash(GOOD_QUESTIONS["message"].encode())
+
+
+def test_the_questions_file_is_written_durably_before_the_ask_event_is_written(world, monkeypatch):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+    writes = []
+    real_write = run_engine._write_file
+
+    def spy(path, content, sync=False):
+        real_write(path, content, sync)
+        writes.append((path.name, sync, len(world.log("ask"))))
+
+    monkeypatch.setattr(run_engine, "_write_file", spy)
+
+    world.next()
+
+    assert ("questions.json", True, 0) in writes
+
+
+def test_a_later_next_while_a_questions_ask_waits_returns_the_same_questions_without_rendering_again(world):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+    first = world.next().json
+    renders = len(world.stub.script_calls)
+    world.stub.renders["shower.py"] = json.dumps(_doc_with(questions=[_question(id="other")]))
+
+    again = world.next().json
+
+    assert again["action"] == "ask" and again["questions"] == first["questions"] == GOOD_QUESTIONS["questions"]
+    assert len(world.stub.script_calls) == renders
+    assert len(world.log("ask")) == 1
+
+
+@pytest.mark.parametrize("edit", ["rewrite", "delete"])
+def test_a_questions_ask_whose_questions_file_changed_is_refused_questions_changed(world, edit):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+    kept = Path(world.next().json["message_file"]).parent / "questions.json"
+    if edit == "rewrite":
+        kept.write_text(json.dumps([_question(id="sneaky")]))
+    else:
+        kept.unlink()
+    asks, calls = len(world.log("ask")), len(world.stub.script_calls)
+
+    r = world.engine("next")
+
+    assert r.code == 2 and r.reason == "questions-changed"
+    assert "restore the step directory" in r.err and "run_dir.py close --outcome abandoned" in r.err
+    assert len(world.log("ask")) == asks and len(world.stub.script_calls) == calls
+    if edit == "rewrite":
+        assert json.loads(kept.read_text()) == [_question(id="sneaky")]
+
+
+@pytest.mark.parametrize("command", ["next", "answer"])
+def test_a_questions_file_replaced_with_deeply_nested_json_is_refused_questions_changed(world, tmp_path, command):
+    kept = Path(_reach_answers_ask(world)["message_file"]).parent / "questions.json"
+    kept.write_bytes(b"[" * 100000)
+    reply = _reply(tmp_path, GOOD_REPLY)
+    args = ["next"] if command == "next" else ["answer", "--kind", "answers", "--file", str(reply)]
+
+    r = world.engine(*args)
+
+    assert r.code == 2 and r.reason == "questions-changed"
+
+
+def _park_the_questions_render_once(world):
+    _reach_questions_ask(world, 3)
+    assert world.next().json["reason"] == "script-failed"
+    world.stub.renders["shower.py"] = json.dumps(GOOD_QUESTIONS)
+    (step_dir,) = (world.run_root() / "steps").glob("*-review")
+    return step_dir
+
+
+def _assert_parked_unwritable_and_asked_nothing(world):
+    action = world.next().json
+
+    assert action["action"] == "park" and action["reason"] == "script-failed" and action["step"] == "review"
+    assert "ask-file-unwritable" in action["message"]
+    assert "render script" not in action["message"] and "Fix the script" not in action["message"]
+    assert "clear it" in action["message"] and "-review" in action["message"]
+    assert world.log("ask") == []
+    assert world.log("preparation-step")[-1]["data"]["reason"] == "ask-file-unwritable"
+
+
+@pytest.mark.parametrize("name", ["questions.json", "ask.md"])
+def test_a_symlink_planted_at_an_ask_file_parks_script_failed_and_is_not_followed(world, tmp_path, name):
+    step_dir = _park_the_questions_render_once(world)
+    target = tmp_path / "victim.txt"
+    target.write_text("untouched")
+    (step_dir / name).symlink_to(target)
+
+    _assert_parked_unwritable_and_asked_nothing(world)
+
+    assert target.read_text() == "untouched"
+
+
+def test_a_fifo_planted_at_an_ask_file_parks_script_failed_instead_of_blocking(world):
+    step_dir = _park_the_questions_render_once(world)
+    os.mkfifo(step_dir / "questions.json")
+
+    _assert_parked_unwritable_and_asked_nothing(world)
+
+
+def test_a_fifo_with_a_reader_at_an_ask_file_is_refused_as_not_a_regular_file(world):
+    step_dir = _park_the_questions_render_once(world)
+    os.mkfifo(step_dir / "questions.json")
+    reader = os.open(step_dir / "questions.json", os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        _assert_parked_unwritable_and_asked_nothing(world)
+        assert os.read(reader, 100) == b""
+    finally:
+        os.close(reader)
+
+
+@pytest.mark.parametrize("plant", ["symlink", "fifo"])
+def test_a_plain_ask_with_a_file_planted_at_ask_md_parks_then_asks_once_it_is_cleared(world, tmp_path, plant):
+    world.open()
+    action = world.next().json
+    world.put_report(action)
+    world.returned()
+    step_dir = world.run_root() / "steps" / "0002-confirm"
+    step_dir.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("untouched")
+    if plant == "symlink":
+        (step_dir / "ask.md").symlink_to(victim)
+    else:
+        os.mkfifo(step_dir / "ask.md")
+
+    parked = world.next().json
+
+    assert parked["action"] == "park" and parked["step"] == "confirm"
+    assert "ask-file-unwritable" in parked["message"] and "clear it" in parked["message"]
+    assert "0002-confirm" in parked["message"] and "script" not in parked["message"]
+    assert world.log("ask") == [] and victim.read_text() == "untouched"
+    (step_dir / "ask.md").unlink()
+
+    asked = world.next().json
+
+    assert asked["action"] == "ask" and Path(asked["message_file"]).read_text().strip()
+    assert len(world.log("ask")) == 1
+
+
+ANSWERS_REVIEW = {
+    "steps": [
+        QUESTIONS_REVIEW["steps"][0],
+        {
+            **QUESTIONS_REVIEW["steps"][1],
+            "outcomes": {"answers": "apply", "free": "propose", "stop": "finish"},
+        },
+        {
+            "name": "apply",
+            "kind": "worker",
+            "agent": "executor",
+            "procedure": ["agents/executor.md"],
+            "inputs": WEB_SAFE,
+            "outcomes": {"DONE": "finish"},
+            "success": ["DONE"],
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+GOOD_REPLY = {"flavour": {"choice": "spicy", "words": ""}, "size.1": {"choice": None, "words": "somewhere between"}}
+
+
+def _reach_answers_ask(world, shown=GOOD_QUESTIONS):
+    world.use(ANSWERS_REVIEW)
+    world.stub.renders["shower.py"] = json.dumps(shown)
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+    return world.next().json
+
+
+def _reply(tmp_path, content):
+    f = tmp_path / "reply.json"
+    f.write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+    return f
+
+
+def test_a_worker_after_the_questions_ask_receives_the_reply_as_its_answer_file(world, tmp_path):
+    _reach_answers_ask(world)
+    raw = json.dumps(GOOD_REPLY).encode()
+    world.engine("answer", "--kind", "answers", "--file", str(_reply(tmp_path, raw)))
+
+    worker = world.next().json
+
+    assert worker["action"] == "worker" and worker["inputs"]["answer_kind"] == "answers"
+    assert Path(worker["inputs"]["answer_file"]).read_bytes() == raw
+
+
+def _with(**over):
+    return {**GOOD_REPLY, **over}
+
+
+def _without(key):
+    return {k: v for k, v in GOOD_REPLY.items() if k != key}
+
+
+ANSWER_REFUSALS = [
+    ("not-json", b"this is not json", "answers-malformed", None),
+    ("not-utf8", b"\xff\xfe", "answers-malformed", None),
+    ("a-list", b"[]", "answers-malformed", None),
+    ("deeply-nested", b"[" * 100000, "answers-malformed", None),
+    ("duplicate-id", b'{"flavour": {"choice": "plain", "words": ""}, "flavour": {"choice": "plain", "words": ""}}',
+     "answers-malformed", "flavour"),
+    ("duplicate-field-in-entry", b'{"flavour": {"choice": "plain", "choice": "spicy", "words": ""}, "size.1": '
+     b'{"choice": null, "words": "x"}}', "answers-malformed", "flavour"),
+    ("entry-not-an-object", _with(flavour="plain"), "answers-malformed", "flavour"),
+    ("entry-extra-key", _with(flavour={"choice": "plain", "words": "", "x": 1}), "answers-malformed", "flavour"),
+    ("choice-not-a-string", _with(flavour={"choice": 1, "words": ""}), "answers-malformed", "flavour"),
+    ("words-not-a-string", _with(flavour={"choice": "plain", "words": None}), "answers-malformed", "flavour"),
+    ("missing-question", _without("size.1"), "answers-missing-question", "size.1"),
+    ("extra-question", _with(colour={"choice": None, "words": "red"}), "answers-unknown-question", "colour"),
+    ("not-an-option", _with(flavour={"choice": "sweet", "words": ""}), "answers-not-an-option", "flavour"),
+    ("null-choice-blank-words", _with(flavour={"choice": None, "words": " \n"}), "answers-empty", "flavour"),
+]
+
+
+@pytest.mark.parametrize(
+    "content,code,qid", [c[1:] for c in ANSWER_REFUSALS], ids=[c[0] for c in ANSWER_REFUSALS]
+)
+def test_a_reply_that_breaks_a_rule_is_refused_with_that_rules_code_and_records_nothing(
+    world, tmp_path, content, code, qid
+):
+    _reach_answers_ask(world)
+
+    r = world.engine("answer", "--kind", "answers", "--file", str(_reply(tmp_path, content)))
+
+    assert r.code == 2 and r.reason == code
+    assert "reason:" in r.err and "next:" in r.err
+    if qid:
+        assert qid in r.err
+    if code == "answers-not-an-option":
+        assert "plain" in r.err and "spicy" in r.err
+    assert world.log("operator-answer") == []
+    assert not (world.run_root() / "answers").exists() or not list((world.run_root() / "answers").iterdir())
+
+
+def test_a_reply_after_the_questions_file_was_edited_is_refused_questions_changed(world, tmp_path):
+    ask = _reach_answers_ask(world)
+    kept = Path(ask["message_file"]).parent / "questions.json"
+    kept.write_text(json.dumps([{"id": "flavour", "question": "?", "options": ["plain", "spicy", "sweet"]}]))
+    reply = _reply(tmp_path, _with(flavour={"choice": "sweet", "words": ""}, **{"size.1": GOOD_REPLY["size.1"]}))
+
+    r = world.engine("answer", "--kind", "answers", "--file", str(reply))
+
+    assert r.code == 2 and r.reason == "questions-changed"
+    assert world.log("operator-answer") == []
+
+
+def test_a_reply_before_any_questions_were_shown_is_refused_no_questions_asked_and_points_at_next(world, tmp_path):
+    world.use(ANSWERS_REVIEW)
+    world.stub.renders["shower.py"] = 3
+    world.open()
+    world.put_report(world.next().json)
+    world.returned()
+    assert world.next().json["reason"] == "script-failed"
+
+    r = world.engine("answer", "--kind", "answers", "--file", str(_reply(tmp_path, GOOD_REPLY)))
+
+    assert r.code == 2 and r.reason == "no-questions-asked"
+    assert "run next" in r.err and "abandon" not in r.err
+    assert world.log("operator-answer") == []
+
+
+@pytest.mark.parametrize("kind,target", [("stop", "finish"), ("free", "propose")])
+def test_stop_and_free_answers_at_a_questions_ask_are_recorded_and_route_to_their_outcomes(
+    world, tmp_path, kind, target
+):
+    _reach_answers_ask(world)
+    words = tmp_path / "w.txt"
+    words.write_text("undo that\n")
+
+    r = world.engine("answer", "--kind", kind, "--file", str(words))
+
+    assert r.code == 0, r.err
+    assert world.log("operator-answer")[0]["data"]["outcome"] == kind
+    assert world.next().json["step"] == target
+
+
+def test_answer_kinds_at_a_questions_ask_include_answers(world):
+    assert "answers" in _reach_answers_ask(world)["answer_kinds"]
+
+
+def test_a_plain_ask_does_not_offer_answers_as_an_answer_kind(world):
+    plain = reach_the_ask(world)
+
+    assert "answers" not in plain["answer_kinds"]
+    assert "answers" not in Path(plain["message_file"]).read_text()
 
 
 def test_a_render_script_name_that_could_leave_the_scripts_directory_is_refused(world):
