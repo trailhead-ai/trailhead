@@ -1531,7 +1531,7 @@ def validate_answers(raw: bytes, questions: list[dict]) -> None:
     fix = "write one JSON object keyed by question id, each value {\"choice\": an option or null, \"words\": text}"
     try:
         reply = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise EngineRefusal("answers-malformed", "the reply is not a JSON object", fix) from None
     if not isinstance(reply, dict):
         raise EngineRefusal("answers-malformed", "the reply is not a JSON object", fix)

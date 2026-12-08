@@ -1807,8 +1807,16 @@ MALFORMED_QUESTIONS = [
     ("leading-space-option", json.dumps(_questions_doc(_question(options=["a", " b"]))), "option-whitespace"),
     ("bidi-override-in-question", json.dumps(_questions_doc(_question(question="a\u202eb"))), "question-control"),
     ("line-separator-in-question", json.dumps(_questions_doc(_question(question="a\u2028b"))), "question-control"),
-    ("zero-width-space-in-option", json.dumps(_questions_doc(_question(options=["a", "b\u200bc"]))), "option-control"),
-    ("paragraph-separator-in-option", json.dumps(_questions_doc(_question(options=["a", "b\u2029"]))), "option-control"),
+    (
+        "zero-width-space-in-option",
+        json.dumps(_questions_doc(_question(options=["a", "b\u200bc"]))),
+        "option-control",
+    ),
+    (
+        "paragraph-separator-in-option",
+        json.dumps(_questions_doc(_question(options=["a", "b\u2029"]))),
+        "option-control",
+    ),
     ("zero-width-joiner-in-id", json.dumps(_questions_doc(_question(id="a\u200db"))), "id-control"),
     ("esc-in-message", json.dumps(_doc_with(message="a\u001b[2Jb")), "questions-message-control"),
     ("carriage-return-in-message", json.dumps(_doc_with(message="a\rb")), "questions-message-control"),
@@ -2064,6 +2072,7 @@ ANSWER_REFUSALS = [
     ("not-json", b"this is not json", "answers-malformed", None),
     ("not-utf8", b"\xff\xfe", "answers-malformed", None),
     ("a-list", b"[]", "answers-malformed", None),
+    ("deeply-nested", b"[" * 100000, "answers-malformed", None),
     ("duplicate-id", b'{"flavour": {"choice": "plain", "words": ""}, "flavour": {"choice": "plain", "words": ""}}',
      "answers-malformed", "flavour"),
     ("duplicate-field-in-entry", b'{"flavour": {"choice": "plain", "choice": "spicy", "words": ""}, "size.1": '
