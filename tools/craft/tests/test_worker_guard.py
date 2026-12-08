@@ -689,7 +689,261 @@ class TestUnresolvable:
         denied(world.call(payload), "Read", "unresolvable")
 
     def test_a_tool_the_guard_does_not_judge_is_allowed(self, world, attempt):
-        allowed(world.call(world.payload("WebFetch", {"url": "https://example.com"})))
+        allowed(world.call(world.payload("Bash", {"command": "true"})))
+
+
+# -- web search and fetch ---------------------------------------------------
+
+SCOUT = "craft:prior-art-scout"
+SCOUT_STEP_ARGS = ["--step", "prior-art", "--branches", "worker", "--outcomes", "surveyed", "--success", "surveyed"]
+SCOUT_INPUTS = {"title": "Guard the Pre Tool hook", "value_claim": "Scouts search safely for hooks"}
+COUNT_FILE = "web-search-attempts.log"
+
+
+@pytest.fixture
+def scout(world):
+    """A run whose prior-art step has the scout's attempt open and its web-safe input file in the run directory."""
+    world.open_run()
+    out = world.run_dir("begin", "--run", world.run, *SCOUT_STEP_ARGS)
+    (world.root / "prior-art-inputs.json").write_text(json.dumps(SCOUT_INPUTS))
+    return Path(out.split("dir: ")[1].split("\n")[0])
+
+
+def search(world, query, agent=SCOUT, **extra):
+    return world.payload("WebSearch", {"query": query, **extra}, agent=agent)
+
+
+class TestWebRules:
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "existing library hook",
+            "product service Pre Tool",
+            "EXISTING Library GUARD",
+            "existing hooks guards scout",
+            "existing Pre-Tool library",
+            "\uff45\uff58\uff49\uff53\uff54\uff49\uff4e\uff47 hook",
+            "existing pre tool OR hook",
+            '"pre tool" library',
+            "existing library",
+        ],
+        ids=[
+            "template and title words",
+            "template and title words again",
+            "case differs from the input",
+            "plural s on either side",
+            "hyphen split of a title phrase",
+            "full-width letters that normalise to a template word",
+            "OR between words",
+            "double quotes around a phrase",
+            "template words alone",
+        ],
+    )
+    def test_the_scout_search_built_from_template_and_input_words_is_allowed(self, world, scout, query):
+        allowed(world.call(search(world, query)))
+
+    def test_the_scout_search_with_the_optional_web_keys_is_allowed(self, world, scout):
+        allowed(world.call(search(world, "existing hook", allowed_domains=["example.com"], mode="standard")))
+
+    def test_a_scout_search_takes_value_claim_words_too(self, world, scout):
+        allowed(world.call(search(world, "scouts safely")))
+
+    def test_a_scout_search_matches_input_words_written_in_full_width_letters(self, world, scout):
+        title = "\uff27\uff55\uff41\uff52\uff44"
+        (world.root / "prior-art-inputs.json").write_text(json.dumps({"title": title, "value_claim": ""}))
+
+        allowed(world.call(search(world, "guard")))
+
+    def test_the_scouts_second_search_is_allowed(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+        allowed(world.call(search(world, "product service")))
+
+    @pytest.mark.parametrize(
+        "query",
+        ["existing /etc/passwd", "existing spec/a-spec", "existing library kubernetes"],
+        ids=["a path", "a record name", "a word in neither input field"],
+    )
+    def test_a_scout_search_with_a_word_outside_the_template_and_the_inputs_is_denied(self, world, scout, query):
+        denied(world.call(search(world, query)), "WebSearch", "web-query", role="prior-art-scout")
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "site:example.com hook",
+            "-hook existing",
+            "existing +hook",
+            "existing hook -library",
+            "existing:hook",
+            "hook: library",
+            "existing\uff1ahook",
+        ],
+        ids=[
+            "site operator",
+            "leading minus",
+            "plus on a word",
+            "minus on a later word",
+            "colon between allowed words",
+            "colon after an allowed word",
+            "full-width colon that normalises to a colon",
+        ],
+    )
+    def test_a_scout_search_carrying_an_operator_is_denied(self, world, scout, query):
+        denied(world.call(search(world, query)), "WebSearch", "web-query", role="prior-art-scout")
+
+    def test_a_scout_search_that_is_empty_or_has_no_query_is_denied(self, world, scout):
+        denied(world.call(search(world, "  ")), "WebSearch", "web-query", role="prior-art-scout")
+        payload = world.payload("WebSearch", {}, agent=SCOUT)
+        denied(world.call(payload), "WebSearch", "web-query", role="prior-art-scout")
+
+    def test_a_scouts_third_search_in_one_attempt_is_denied(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+        allowed(world.call(search(world, "existing hook")))
+
+        denied(world.call(search(world, "existing guard")), "WebSearch", "web-query", role="prior-art-scout")
+
+    def test_a_retry_attempt_starts_its_own_count_of_two(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+        allowed(world.call(search(world, "existing hook")))
+        world.retry()
+
+        allowed(world.call(search(world, "existing guard")))
+
+    def test_concurrent_searches_after_one_allowed_leave_exactly_one_more_allowed(self, world, scout):
+        from concurrent.futures import ThreadPoolExecutor
+
+        allowed(world.call(search(world, "existing library")))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            done = list(pool.map(lambda _: world.call(search(world, "existing hook")), range(6)))
+
+        assert [d.returncode for d in done].count(0) == 1, [d.stderr for d in done]
+        assert [d.returncode for d in done].count(2) == 5
+
+    def test_the_count_file_lives_in_the_run_directory_outside_every_attempt_folder(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+
+        assert (world.root / COUNT_FILE).read_text().count("\n") == 1
+        assert not list(scout.rglob(COUNT_FILE))
+
+    def test_a_search_with_no_run_open_is_denied(self, world):
+        denied(world.call(search(world, "existing library")), "WebSearch", "no-open-run", role="prior-art-scout")
+
+    def test_many_callers_racing_for_the_count_file_leave_exactly_two_allowed(self, world, scout, monkeypatch):
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        class SlowRead:
+            """The counter file, whose read takes long enough for every racer to be past its own read."""
+
+            def __init__(self, f):
+                self._f = f
+
+            def read(self, *args):
+                got = self._f.read(*args)
+                time.sleep(0.3)
+                return got
+
+            def __getattr__(self, name):
+                return getattr(self._f, name)
+
+            def __enter__(self):
+                self._f.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self._f.__exit__(*exc)
+
+        real = os.fdopen
+        monkeypatch.setattr(worker_guard.os, "fdopen", lambda *a, **k: SlowRead(real(*a, **k)))
+        key = "0001-prior-art/worker/attempt-1"
+        gate = threading.Barrier(8)
+
+        def race(_):
+            gate.wait()
+            return worker_guard._count_search(world.root, key)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            got = list(pool.map(race, range(8)))
+
+        assert got.count(True) == worker_guard.WEB_SEARCHES_PER_ATTEMPT == 2
+
+    def test_a_search_denied_for_its_words_is_not_counted(self, world, scout):
+        denied(world.call(search(world, "site:x.com")), "WebSearch", "web-query", role="prior-art-scout")
+
+        assert not (world.root / COUNT_FILE).exists()
+
+    @pytest.mark.parametrize("agent", [SCOUT, "craft:slice-proposer"])
+    def test_a_webfetch_by_a_run_worker_is_denied(self, world, scout, agent):
+        done = world.call(world.payload("WebFetch", {"url": "https://example.com", "prompt": "x"}, agent=agent))
+
+        denied(done, "WebFetch", "web-fetch", role=agent.split(":")[1])
+
+    def test_a_websearch_by_a_run_worker_whose_step_does_not_declare_it_is_denied(self, world, attempt):
+        done = world.call(search(world, "existing library", agent="craft:slice-proposer"))
+
+        denied(done, "WebSearch", "web-query")
+
+    def test_a_websearch_by_the_scout_outside_its_own_step_is_denied(self, world, attempt):
+        done = world.call(search(world, "existing library"))
+
+        denied(done, "WebSearch", "no-current-worker", role="prior-art-scout")
+
+    def test_the_operators_own_session_and_a_non_craft_agent_may_web_search_and_fetch(self, world, scout):
+        operator = json.loads(OPERATOR.read_text())
+        operator.update(tool_name="WebFetch", tool_input={"url": "https://example.com", "prompt": "x"})
+        allowed(world.call(operator))
+        operator.update(tool_name="WebSearch", tool_input={"query": "anything: at all"})
+        allowed(world.call(operator))
+        for tool, tool_input in (("WebFetch", {"url": "https://example.com"}), ("WebSearch", {"query": "-a b:c"})):
+            allowed(world.call(world.payload(tool, tool_input, agent="otherplugin:researcher")))
+        allowed(world.call(world.payload("WebFetch", {"url": "https://example.com"}, agent="craft:executor")))
+
+    @pytest.mark.parametrize(
+        "payload,rule",
+        [
+            (lambda w: w.payload("WebFetch", {"url": "https://example.com"}, agent=SCOUT), "web-fetch"),
+            (lambda w: search(w, "existing kubernetes"), "web-query"),
+        ],
+        ids=["web-fetch", "web-query"],
+    )
+    def test_with_the_off_switch_set_a_web_denial_is_allowed_and_its_line_is_still_written(
+        self, world, scout, payload, rule
+    ):
+        done = world.call(payload(world), {worker_guard.LOG_ONLY_ENV: "1"})
+
+        assert done.returncode == 0, done.stderr
+        (line,) = world.denials()
+        assert DENIAL_LINE.match(line).group(3) == rule
+        assert line.endswith(" log-only")
+
+    def test_a_web_denial_reaches_the_engine_as_the_latest_denial_with_no_path(self, world, scout):
+        world.call(search(world, "existing kubernetes"))
+        world.call(world.payload("WebFetch", {"url": "https://example.com/a/b"}, agent=SCOUT))
+
+        got = worker_guard.latest_denial(world.root, "prior-art-scout")
+
+        assert got == "role=prior-art-scout tool=WebFetch rule=web-fetch"
+        assert "/" not in got
+
+    def test_the_hook_matcher_names_the_web_tools_so_the_guard_sees_a_workers_web_calls(self):
+        hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+        matchers = [h["matcher"] for h in hooks]
+
+        for tool in ("WebSearch", "WebFetch", "Read", "Write"):
+            assert any(re.fullmatch(m, tool) for m in matchers), tool
+        assert not any(re.fullmatch(m, "Bash") for m in matchers)
+
+    def test_a_search_is_judged_well_inside_the_hooks_time_limit_against_a_large_input_file(self, world, scout):
+        import time
+
+        big = {"title": " ".join(f"w{i}" for i in range(20000)), "value_claim": "hook " * 20000}
+        (world.root / "prior-art-inputs.json").write_text(json.dumps(big))
+        started = time.monotonic()
+        done = world.call(search(world, "existing w19999 hook"))
+        elapsed = time.monotonic() - started
+
+        allowed(done)
+        assert elapsed < 10, elapsed
 
 
 class TestOffSwitchAndDenialsFile:

@@ -6,7 +6,7 @@ A run worker is an agent that some shipped step file (`skills/*/steps.json`) nam
 harness entry (trailhead/harness/claude_code_pre_tool_use.py) resolves the calling agent to a
 role and calls `decide(role, tool_name, tool_input, payload)` before every Read, Grep, Glob, Write, Edit,
 MultiEdit and NotebookEdit. A role no step file names (the executor, the planner) is not judged here, nor is
-any other tool.
+any other tool. The hook's matcher also names WebSearch and WebFetch.
 
 For a run worker the guard denies:
 
@@ -38,6 +38,14 @@ For a run worker the guard denies:
                           to is the one whose current step it is the open worker of; none such is this rule),
                           and a write inside the attempt folder of a branch of the current step that this
                           role is not the worker of;
+    web-fetch             any WebFetch;
+    web-query             a WebSearch by a role whose current step does not declare it in `tools`, whose
+                          query carries a `:` or a word led by `-` or `+` (OR and double quotes are the only
+                          syntax allowed), has a word that is neither a template word (existing, library,
+                          service, product) nor a word of the title or value claim in the step's declared
+                          web-safe input file (case, a trailing s and a hyphen split do not matter), or is the
+                          third search of one attempt. Each search that passes the word checks appends one
+                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder;
     unresolvable          a call whose paths, working directory or run state cannot be resolved.
 
 A group step's branches are judged by role: a role is the current worker of every open branch whose declared
@@ -72,6 +80,8 @@ import json
 import os
 import re
 import sys
+import unicodedata
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -84,6 +94,13 @@ LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
 READ_TOOLS = ("Read", "Grep", "Glob")
+WEB_FETCH = "WebFetch"
+WEB_SEARCH = "WebSearch"
+WEB_TEMPLATE_WORDS = frozenset({"existing", "library", "service", "product"})
+WEB_QUERY_KEYS = ("title", "value_claim")
+WEB_SEARCHES_PER_ATTEMPT = 2
+WEB_COUNT_FILE = "web-search-attempts.log"
+WORD_RE = re.compile(r"[^\W_]+")
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 ROLE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 TOOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
@@ -116,7 +133,7 @@ def _within(target: str, root: str) -> bool:
 
 def worker_steps(plugin_root: Path) -> list[dict]:
     """The worker branches every shipped step file declares, one entry per branch: {"name" (the step), "branch",
-    "agent", "procedure"} (absolute paths). A step without `branches` has the one branch `worker`."""
+    "agent", "procedure" (absolute paths), "tools", "inputs" (the lists the step declares, None when it declares none)}. A step without `branches` has the one branch `worker`."""
     out = []
     for path in sorted(Path(plugin_root).glob("skills/*/steps.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -134,6 +151,8 @@ def worker_steps(plugin_root: Path) -> list[dict]:
                         "branch": branch["name"],
                         "agent": agent,
                         "procedure": [str(Path(plugin_root) / rel) for rel in procedure],
+                        "tools": branch.get("tools"),
+                        "inputs": branch.get("inputs"),
                     }
                 )
     return out
@@ -372,7 +391,7 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
     steps = worker_steps(_plugin_root(env))
     if role not in {s["agent"] for s in steps}:
         return True, ""
-    if tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS:
+    if tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS and tool_name not in (WEB_FETCH, WEB_SEARCH):
         return True, ""
     lore = _Lore(runner)
     cwd = payload.get("cwd") if isinstance(payload, dict) else None
@@ -441,7 +460,76 @@ def _reads_plugin(role: str, targets: list[str], steps: list[dict], env) -> bool
     return False
 
 
+def _words(text: str) -> list[str]:
+    return WORD_RE.findall(unicodedata.normalize("NFKC", text))
+
+
+def _same_word(a: str, b: str) -> bool:
+    a, b = a.casefold(), b.casefold()
+    return a == b or a.removesuffix("s") == b or a == b.removesuffix("s")
+
+
+def _input_words(root: Path, entry: dict) -> list[str]:
+    """The words of the title and value claim in the input files the scout's step declares as web-safe."""
+    found = []
+    for name in entry["inputs"] or []:
+        data = json.loads((root / name).read_text(encoding="utf-8"))
+        for key in WEB_QUERY_KEYS:
+            if isinstance(data.get(key), str):
+                found += _words(data[key])
+    return found
+
+
+def _query_is_allowed(query, allowed_words: list[str]) -> bool:
+    if not isinstance(query, str) or not query.strip() or "\x00" in query:
+        return False
+    text = unicodedata.normalize("NFKC", query)
+    if ":" in text or any(t[0] in "-+" for t in text.split()):
+        return False
+    words = _words(query)
+    return bool(words) and all(
+        w == "OR" or w.casefold() in WEB_TEMPLATE_WORDS or any(_same_word(w, a) for a in allowed_words) for w in words
+    )
+
+
+def _count_search(root: Path, key: str) -> bool:
+    """Append one line for this search and say whether it is among the first WEB_SEARCHES_PER_ATTEMPT of its attempt.
+
+    The line is appended before anything is read back and carries a nonce, so the order of the lines in the file
+    (O_APPEND puts each at the end) decides which caller came first: two concurrent callers cannot both see a count
+    below the limit."""
+    nonce = uuid.uuid4().hex
+    fd = os.open(root / WEB_COUNT_FILE, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+", encoding="utf-8") as f:
+        f.write(f"{key} {nonce}\n")
+        f.flush()
+        f.seek(0)
+        mine = [line.split(" ")[1].strip() for line in f.read().splitlines() if line.split(" ")[0] == key]
+    return mine.index(nonce) < WEB_SEARCHES_PER_ATTEMPT
+
+
+def _web_rule(role, tool, tool_input, steps, root, state, run_rule) -> str | None:
+    if tool == WEB_FETCH:
+        return "web-fetch"
+    if run_rule:
+        return run_rule
+    open_here = _open_branches(state, role, steps)
+    mine = [s for s in steps if s["name"] == state.step and s["agent"] == role and s["branch"] in open_here]
+    if not mine:
+        return "no-current-worker"
+    entry = mine[0]
+    if WEB_SEARCH not in (entry["tools"] or []):
+        return "web-query"
+    query = tool_input.get("query") if isinstance(tool_input, dict) else None
+    if not _query_is_allowed(query, _input_words(root, entry)):
+        return "web-query"
+    parts = run_dir._attempt_parts(state, entry["branch"], state.branches[entry["branch"]].last)
+    return None if _count_search(root, "/".join(parts)) else "web-query"
+
+
 def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule, candidates=()) -> str | None:
+    if tool in (WEB_FETCH, WEB_SEARCH):
+        return _web_rule(role, tool, tool_input, steps, root, state, run_rule)
     if tool in READ_TOOLS:
         targets = _targets(tool, tool_input, cwd, env)
         vaults = _vault_roots(env, lore)
