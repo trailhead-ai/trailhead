@@ -12,8 +12,8 @@ run-directory path or a 16-hex hash (`step-entered` carries an optional `stepsha
 canonical step.json). The one free-text field is `attempt-verdict`'s `detail`: optional, the file check's own
 refusal message, credential-scrubbed, printable only, 1 to 400 characters (`DETAIL_MAX`). Neither operator nor
 worker text reaches an event through it, and a host on an older craft rejects an event carrying it as an unknown
-field (version skew accepted, as for earlier optional v1 fields). The run engine's kinds: `worker-started` (role, model, `wkind`
-ordinary or forked), `worker-finished` (`workerid`, the worker's whole `usage`), `report-outcome` (the
+field (version skew accepted, as for earlier optional v1 fields). The run engine's kinds: `worker-started` (role, model,
+`wkind` ordinary or forked), `worker-finished` (`workerid`, the worker's whole `usage`), `report-outcome` (the
 outcome the engine routes on, with the report's path and hash), `decision` (the option index chosen and its
 basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer),
 `preparation-step` (a script step's outcome and, for a loop, its item) and `ask` (the rendered message's path
