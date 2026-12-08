@@ -9,8 +9,10 @@ reader skips and reports a type whose version or kind it does not know.
 Closed fields: `data` holds only the fields listed for its kind in
 `DATA_FIELDS`, each an enum, a name-shaped string, an integer, a relative
 run-directory path or a 16-hex hash (`step-entered` carries an optional `stepsha`, the hash of the step's
-canonical step.json). There is no free-text field, so neither
-operator nor worker text reaches an event. The run engine's kinds: `worker-started` (role, model, `wkind`
+canonical step.json). The one free-text field is `attempt-verdict`'s `detail`: optional, the file check's own
+refusal message, credential-scrubbed, printable only, 1 to 400 characters (`DETAIL_MAX`). Neither operator nor
+worker text reaches an event through it, and a host on an older craft rejects an event carrying it as an unknown
+field (version skew accepted, as for earlier optional v1 fields). The run engine's kinds: `worker-started` (role, model, `wkind`
 ordinary or forked), `worker-finished` (`workerid`, the worker's whole `usage`), `report-outcome` (the
 outcome the engine routes on, with the report's path and hash), `decision` (the option index chosen and its
 basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer),
