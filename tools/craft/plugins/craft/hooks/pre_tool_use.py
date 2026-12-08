@@ -12,8 +12,8 @@ A payload with no agent_type is the operator's own session, and one whose agent_
 "craft:" is another plugin's agent: both exit 0 at once, before the entry runs or anything is imported. When
 the entry cannot be run (no stamp, a stamp outside HOME, no entry file), a call by a run worker is denied (a
 hook that fails without exit 2 does not block in Claude Code) and every other call is allowed; when the guard
-rules themselves are missing, the same holds (a craft agent is denied only when a step file names it, or when
-the step files cannot be read). Once the payload names a craft agent, any failure of this hook (an entry that
+rules themselves are missing, the same holds (a craft agent is denied only when a step file names it, when it is
+the one-off worker, or when the step files cannot be read). Once the payload names a craft agent, any failure of this hook (an entry that
 exits other than 0 or 2, times out or cannot start, a rules module that cannot be imported, any exception)
 exits 2 with a `rule=guard-unavailable` line.
 
@@ -33,6 +33,7 @@ from pathlib import Path
 ENTRY = Path("trailhead") / "harness" / "claude_code_pre_tool_use.py"
 ENTRY_TIMEOUT_SECONDS = 25
 LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
+ONEOFF_ROLE = "oneoff-worker"
 
 
 def _state_dir(env) -> Path | None:
@@ -118,7 +119,7 @@ def _judge(raw: str, env) -> int:
         return _deny(f"the guard entry exited with code {done.returncode}; rule=guard-unavailable", env)
     if not rules.is_file():
         roles = _worker_roles(plugin)
-        if roles is not None and agent_type[len("craft:") :] not in roles:
+        if roles is not None and agent_type[len("craft:") :] not in roles | {ONEOFF_ROLE}:
             return 0
         return _deny("the guard rules are missing; rule=guard-unavailable", env)
     sys.path.insert(0, str(rules.parent))

@@ -407,15 +407,24 @@ def _record(roots: list, role: str, tool: str, rule: str, now, log_only: bool) -
             pass
 
 
-def latest_denial(run_root, role: str) -> str | None:
+def denials_size(run_root) -> int:
+    """The byte length of a run directory's denial log (0 when there is none): a mark for `latest_denial`'s `since`."""
+    try:
+        return (Path(run_root) / DENIALS_FILE).stat().st_size
+    except OSError:
+        return 0
+
+
+def latest_denial(run_root, role: str, since: int = 0) -> str | None:
     """`role=<r> tool=<t> rule=<x>` of the last denial of `role` that blocked a call in a run directory, or None.
 
-    Another role's lines and the lines the off switch let through are not that role's blocking denials."""
+    Another role's lines and the lines the off switch let through are not that role's blocking denials. With
+    `since`, only lines written after that many bytes of the log (a `denials_size` mark) are read."""
     try:
         fd = os.open(Path(run_root) / DENIALS_FILE, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - DENIALS_TAIL_BYTES))
+            f.seek(max(since, f.tell() - DENIALS_TAIL_BYTES))
             text = f.read().decode("utf-8", "replace")
     except OSError:
         return None

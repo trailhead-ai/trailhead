@@ -1484,6 +1484,14 @@ class TestHookWithoutCheckout:
         assert executor.returncode == 0, executor.stderr
         assert operator.returncode == 0, operator.stderr
 
+    def test_with_the_rules_file_missing_the_oneoff_worker_is_denied(self, world, hook, tmp_path):
+        (tmp_path / "composed" / "craft" / "scripts" / "worker_guard.py").unlink()
+
+        done = hook(world.payload("Write", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF))
+
+        assert done.returncode == 2
+        assert "rule=guard-unavailable" in done.stderr
+
     @pytest.mark.parametrize("rules_present", [True, False])
     def test_a_group_step_file_makes_each_branch_agent_a_denied_run_worker_and_no_other_agent(
         self, world, hook, tmp_path, rules_present

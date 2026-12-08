@@ -1136,13 +1136,52 @@ def test_the_second_failure_park_message_names_the_read_outside_scope_rule_the_g
     assert str(outside.parent) not in message
 
 
-def test_a_returned_oneoff_names_the_oneoff_write_rule_the_guard_recorded_for_it(world, tmp_path):
-    world.open()
+HOOK_ENTRY = Path(__file__).resolve().parents[3] / "trailhead" / "harness" / "claude_code_pre_tool_use.py"
+SUBAGENT_PAYLOAD = (
+    Path(__file__).resolve().parents[3] / "trailhead" / "tests" / "fixtures" / "pre_tool_use" / "subagent.json"
+)
+
+
+def _hook_denies(world, role, tool, tool_input):
+    """Run the real pre-tool-use hook entry as a process for a worker of the run's repository, answering
+    `lore vault ls` with the test's vault, and require that it blocked the call (exit 2)."""
+    bin_dir = world.tmp_path / "hook-bin"
+    bin_dir.mkdir(exist_ok=True)
+    listing = [{"name": "default", "scope": "default", "shared": False, "path": str(world.vault), "records": []}]
+    lore = bin_dir / "lore"
+    lore.write_text('#!/bin/sh\n[ "$1 $2 $3" = "vault ls --json" ] || exit 1\ncat <<\'EOF\'\n' + json.dumps(listing) + "\nEOF\n")
+    lore.chmod(0o755)
+    payload = json.loads(SUBAGENT_PAYLOAD.read_text())
+    payload.update(agent_type=f"craft:{role}", tool_name=tool, tool_input=tool_input, cwd=str(world.repo))
+    done = subprocess.run(
+        [sys.executable, str(HOOK_ENTRY)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        env={
+            **world.env,
+            "TRAILHEAD_GUARD_RULES": str(SCRIPTS / "worker_guard.py"),
+            "TRAILHEAD_STATE_DIR": str(world.tmp_path / "state"),
+            "PATH": f"{bin_dir}{os.pathsep}{world.env['PATH']}",
+        },
+        cwd=world.tmp_path,
+        timeout=60,
+    )
+    assert done.returncode == 2, done.stderr
+
+
+def _start_oneoff(world, tmp_path):
     brief = tmp_path / "brief.md"
     brief.write_text("x\n")
-    world.engine("oneoff", "--file", str(brief), steps=False)
+    r = world.engine("oneoff", "--file", str(brief), steps=False)
+    assert r.code == 0, r.err
+
+
+def test_a_returned_oneoff_names_the_oneoff_write_rule_the_hook_recorded_for_it(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
     target = tmp_path / "repo" / "secret-target.txt"
-    _guard_denies(world, "oneoff-worker", "Write", {"file_path": str(target)})
+    _hook_denies(world, "oneoff-worker", "Write", {"file_path": str(target)})
 
     r = world.returned(worker_id="w9", branch="oneoff")
 
@@ -1151,15 +1190,53 @@ def test_a_returned_oneoff_names_the_oneoff_write_rule_the_guard_recorded_for_it
     assert str(target.parent) not in r.json["message"]
 
 
+def test_a_returned_oneoff_names_the_read_outside_scope_rule_the_hook_recorded_for_it(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    outside = tmp_path / "home" / ".ssh" / "id_stand_in"
+    _hook_denies(world, "oneoff-worker", "Read", {"file_path": str(outside)})
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 0, r.err
+    assert "role=oneoff-worker tool=Read rule=read-outside-scope" in r.json["message"]
+    assert str(outside.parent) not in r.json["message"]
+
+
 def test_a_returned_oneoff_names_no_denial_when_the_guard_denied_it_nothing(world, tmp_path):
     world.open()
-    brief = tmp_path / "brief.md"
-    brief.write_text("x\n")
-    world.engine("oneoff", "--file", str(brief), steps=False)
+    _start_oneoff(world, tmp_path)
 
     r = world.returned(worker_id="w9", branch="oneoff")
 
     assert "guard" not in r.json["message"]
+
+
+def test_a_returned_oneoff_does_not_name_a_denial_an_earlier_oneoff_of_the_same_run_was_given(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    _hook_denies(world, "oneoff-worker", "Write", {"file_path": str(tmp_path / "repo" / "secret-target.txt")})
+    world.returned(worker_id="w9", branch="oneoff")
+    _start_oneoff(world, tmp_path)
+
+    r = world.returned(worker_id="w10", branch="oneoff")
+
+    assert r.code == 0, r.err
+    assert "guard" not in r.json["message"] and "oneoff-write" not in r.json["message"]
+
+
+def test_a_returned_oneoff_names_the_denial_given_to_it_though_an_earlier_oneoff_was_denied_too(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    _hook_denies(world, "oneoff-worker", "Write", {"file_path": str(tmp_path / "repo" / "secret-target.txt")})
+    world.returned(worker_id="w9", branch="oneoff")
+    _start_oneoff(world, tmp_path)
+    outside = tmp_path / "home" / ".ssh" / "id_stand_in"
+    _hook_denies(world, "oneoff-worker", "Read", {"file_path": str(outside)})
+
+    r = world.returned(worker_id="w10", branch="oneoff")
+
+    assert "role=oneoff-worker tool=Read rule=read-outside-scope" in r.json["message"]
 
 
 # -- loops and caps ---------------------------------------------------------
@@ -1766,6 +1843,20 @@ def test_oneoff_refuses_a_role_holding_any_one_write_or_web_tool_beside_read_too
     r = world.engine("oneoff", "--file", str(brief), "--role", "probe", steps=False, agents_dir=agents)
 
     assert r.code == 2 and r.reason == "oneoff-role-not-read-only"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+def test_oneoff_refuses_a_role_whose_agent_file_has_no_tools_line(world, tmp_path):
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "probe.md").write_text("---\nname: probe\n---\nbody\n")
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "probe", steps=False, agents_dir=agents)
+
+    assert r.code == 2 and r.reason == "agent-tools-missing"
     assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 

@@ -1423,7 +1423,9 @@ class Engine:
             return self.still_running(ONEOFF_BRANCH, 0)
         usage = normalize_usage(self.seams.usage(worker_id))
         role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
-        latest = worker_guard.latest_denial(self.root, role)
+        marks = sorted((self.root / "oneoff").glob(f"{state.seq:04d}-denials-mark-*.txt"), key=_mark_number)
+        since = int(marks[-1].read_text()) if marks else 0
+        latest = worker_guard.latest_denial(self.root, role, since)
         denied = f" The worker guard's latest denial in this run: {latest}." if latest else ""
         self.emit(
             "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
@@ -1589,6 +1591,7 @@ class Engine:
             parked = _park("dispatch-refused", state.step, role=role)
             return self.say({"run": self.runid, **parked, "message": describe(parked)})
         rel = self.store("oneoff", f"{state.seq:04d}-brief", raw)
+        self.store("oneoff", f"{state.seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode())
         data = {"role": role, "wkind": kind, **({"model": model} if model else {})}
         self.emit("worker-started", data, state, branch=ONEOFF_BRANCH, attempt=0, step=state.step or "oneoff")
         return self.say(
@@ -1604,6 +1607,10 @@ class Engine:
                 "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
             }
         )
+
+
+def _mark_number(path: Path) -> int:
+    return int(path.stem.rsplit("-", 1)[1])
 
 
 def _adopt_message(action: dict) -> str:
