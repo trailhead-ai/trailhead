@@ -1028,11 +1028,35 @@ def test_the_end_action_names_no_parent_when_the_last_script_step_created_nothin
     world.use(CREATE_FIRST)
     world.stub.scripts["creator.py"] = [{"outcome": "created"}]
     world.open()
-    _leave_result(world, "create-result.json", "stale", {"parent": ["task/not-this-one"]})
+    _leave_result(world, "create-result.json", "stale", {"parent": ["task/not-this-one"], "continue": ["execute"]})
 
     action = world.next().json
 
     assert action["action"] == "end" and action["parent"] is None and action["closed_stuck"] == []
+    assert action["continue"] is None
+
+
+def test_the_end_action_after_an_approval_names_the_parent_and_what_comes_next(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "approved", {"parent": ["task/the-plan"], "continue": ["execute"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["closed"] is True
+    assert (action["parent"], action["continue"], action["closed_stuck"]) == ("task/the-plan", "execute", [])
+
+
+def test_the_end_action_has_no_continue_when_the_result_is_not_an_approval(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "created", {"parent": ["task/the-new-slice"], "continue": ["execute"]})
+
+    action = world.next().json
+
+    assert (action["parent"], action["continue"]) == ("task/the-new-slice", None)
 
 
 def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_moves_on(world):
@@ -1996,6 +2020,23 @@ def test_the_slice_skill_names_every_action_kind_the_engine_emits_and_every_answ
     assert wanted >= {"worker", "ask", "park", "end", "adopt", "confirm", "stop", "choose", "free", "redirect"}
     missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
     assert not missing, f"slice/SKILL.md never names {missing}"
+
+
+PLAN_STEPS = SCRIPTS.parent / "skills" / "plan" / "steps.json"
+PLAN_SKILL = SCRIPTS.parent / "skills" / "plan" / "SKILL.md"
+
+
+# inert-gate: allow code-vs-document consistency check
+def test_the_plan_skill_names_every_action_kind_the_engine_emits_and_every_answer_kind_its_asks_accept():
+    text = PLAN_SKILL.read_text(encoding="utf-8")
+    doc = steps.load_steps(PLAN_STEPS, agents_dir=AGENTS, harness_names=[])
+    plan_answer_kinds = {k for s in doc["steps"].values() if s["kind"] == "ask" for k in run_engine.answer_kinds(s)}
+    wanted = _printed_action_kinds() | plan_answer_kinds
+
+    assert wanted >= {"worker", "workers", "ask", "park", "end", "approve", "disposition", "answer", "override",
+                      "change", "council", "stop"}
+    missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
+    assert not missing, f"plan/SKILL.md never names {missing}"
 
 
 # -- returned while the worker still runs -----------------------------------

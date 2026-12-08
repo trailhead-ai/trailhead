@@ -2881,3 +2881,86 @@ def test_a_revision_the_adapter_runs_without_an_operator_answer_to_a_revision_st
 
     err = capsys.readouterr().err
     assert code == 2 and "reason-code: not-a-revision-answer" in err and PENDING not in labels_of(lore)
+
+
+# -- the whole ritual through the engine ------------------------------------------------------------------------
+
+
+def test_a_plan_runs_from_prepare_through_a_reshaping_change_and_an_approval_to_an_end_that_continues_into_execute(
+    plan_world, lore, capsys, tmp_path
+):
+    seed_design(lore)
+    open_plan_run(plan_world)
+    worker_returns(plan_world, plan_world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designer = plan_world.next().json
+    assert (designer["step"], designer["agent"]) == ("design", "plan-designer")
+    designed = three_task_plan()
+    worker_returns(plan_world, designer, "designed",
+                   {"plan.json": {**designed, "tasks": [{**t, "resolves": []} for t in designed["tasks"]]}})
+    assert PENDING not in labels_of(lore) and "craft/plan-awaiting-approval" not in labels_of(lore)
+
+    council = plan_world.next().json
+    assert (council["action"], council["step"], [b["branch"] for b in council["branches"]]) == (
+        "workers", "review", BRANCHES)
+    assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
+    assert "craft/plan-awaiting-approval" in labels_of(lore)
+    _, message = finish_council(plan_world, council)
+    assert "Approval was refused" not in message
+
+    reply(plan_world, tmp_path, "change", "add a fourth task after the third\n")
+    reviser = plan_world.next().json
+    assert (reviser["step"], reviser["agent"]) == ("revise", "plan-reviser")
+    assert PENDING in labels_of(lore)
+    revised_returns(plan_world, reviser, revised_plan(tasks=with_a_fourth_task()), claim())
+    again = plan_world.next().json
+    assert (again["action"], again["step"]) == ("workers", "review")
+    assert sorted(children_by_title(lore)) == ["First task", "Fourth task", "Second task", "Third task"]
+    assert PENDING in labels_of(lore)
+    _, message = finish_council(plan_world, again)
+    assert PENDING not in labels_of(lore)
+
+    reply(plan_world, tmp_path, "approve")
+    _, refused = shown_stop(plan_world)
+    assert "Approval was refused" in refused and "craft/plan-awaiting-approval" in labels_of(lore)
+
+    for ident in re.findall(r"^- (C\d+)\. ", refused, re.M):
+        disposition_of(lore, ident, "resolved")
+    answer_the_question(lore)
+    shown_stop(plan_world)
+    reply(plan_world, tmp_path, "approve")
+    ended = plan_world.next().json
+
+    assert (ended["action"], ended["closed"], ended["continue"], ended["parent"]) == (
+        "end", True, "execute", f"task/{PARENT}")
+    assert "craft/plan-awaiting-approval" not in labels_of(lore)
+
+
+# -- a name that is no slice parent: the run opens for a parent name, and a topic is refused --------------------------
+
+
+def test_a_run_opens_for_a_parent_name_in_the_spec_slot_and_for_a_description_it_refuses_and_opens_none(
+    plan_world, lore, capsys
+):
+    seed_design(lore)
+
+    opened = open_plan_run(plan_world)
+    code = run_dir.main(
+        ["open", "--repo", str(plan_world.repo), "--vault", str(plan_world.vault), "--spec",
+         "add a CSV export for invoices", "--ritual", "plan"], env=plan_world.env)
+    err = capsys.readouterr().err
+
+    assert opened and (plan_world.run_root() / "run.json").is_file()
+    assert code == 2 and "reason-code: unsafe-value" in err
+    assert len(list(plan_world.run_root().parent.iterdir())) == 1
+
+
+def test_a_run_for_a_name_that_is_no_task_ends_at_prepare_with_no_parent_and_nothing_to_continue_into(
+    plan_world, lore
+):
+    seed_spec(lore, SPEC, spec_body())
+
+    open_plan_run(plan_world, parent="no-such-parent")
+    ended = plan_world.next().json
+
+    assert plan_world.stub.results[0]["outcome"] == "refused"
+    assert (ended["action"], ended["parent"], ended["continue"]) == ("end", None, None)

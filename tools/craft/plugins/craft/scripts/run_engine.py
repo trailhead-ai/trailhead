@@ -34,10 +34,11 @@ starting a retry), then prints one JSON object, the first action the session mus
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [the outcome names that are answer kinds, and `stop`]}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
-    end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "message"}; `parent` and
-             `closed_stuck` come from the `<step>-result.json` the last script step left in the run directory
-             (read before the run closes): the created or adopted parent, or null, and the parents it closed
-             because only a manual check kept them open
+    end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "continue", "message"};
+             `parent`, `closed_stuck` and `continue` come from the `<step>-result.json` the last script step left
+             in the run directory (read before the run closes): the created, adopted or approved parent, or
+             null, the parents it closed because only a manual check kept them open, and (an approved result
+             only) the command's name its `continue` field gave, such as `execute`, else null
     adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
 
 A worker step that declares `branches` (see steps.py) is a group. `next` enters it once, with every branch
@@ -959,6 +960,7 @@ class Engine:
                 "closed": True,
                 "parent": made[0],
                 "closed_stuck": made[1],
+                "continue": made[2],
                 "message": "The ritual reached its end and the run is closed.",
             }
         if kind == "script-run":
@@ -969,21 +971,24 @@ class Engine:
             return self.perform_workers(action, sf, state)
         return self.perform_worker(action, sf, state)
 
-    def last_result(self, state) -> tuple[str | None, list[str]]:
-        """(parent, closed-stuck parents) from the result the last script step left in the run directory."""
+    def last_result(self, state) -> tuple[str | None, list[str], str | None]:
+        """(parent, closed-stuck parents, what comes next) from the result the last script step left in the run
+        directory. Only a created, adopted or approved result names a parent; only an approved one can name what
+        comes next, from its `continue` field."""
         ran = _ran(state.events)
         if not ran:
-            return None, []
+            return None, [], None
         try:
             doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
             fields = doc["fields"]
-            if doc["outcome"] not in ("created", "adopted"):
-                return None, []
+            if doc["outcome"] not in ("created", "adopted", "approved"):
+                return None, [], None
             parent = fields["parent"][0]
             stuck = [w.split(" | ")[1] for w in fields.get("write", []) if w.startswith("close-stuck | ")]
+            nxt = fields["continue"][0] if doc["outcome"] == "approved" and fields.get("continue") else None
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            return None, []
-        return parent, stuck
+            return None, [], None
+        return parent, stuck, nxt
 
     def run_script(self, script: str, step: dict, state) -> subprocess.CompletedProcess:
         """Run a step's script (its `script`, or an ask's `render`) with the argv every script gets."""

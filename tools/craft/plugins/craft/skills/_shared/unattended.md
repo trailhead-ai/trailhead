@@ -4,10 +4,11 @@ An **unattended run** is a ritual session that asks the operator nothing: it dec
 call on its own recommendation and logs it, parks a call that would change the spec as a question
 for the operator to answer later, and ends with one typed outcome line a caller can read. This file
 is the single place that defines the request, the decision rule, the `## Unattended run` section on
-the run's task record, the outcome line and the no-next-command rule. `plan/SKILL.md` and execute's
-procedure each state their own unattended branch at each of their own stops and point here for the
-shapes; none restates them. `slice/SKILL.md` has none in this release: it refuses `--unattended` and
-`--then-plan`, and unattended slicing returns in a later one.
+the run's task record, the outcome line and the no-next-command rule. Execute's procedure states its
+own unattended branch at each of its own stops and points here for the shapes; none restates them.
+`slice/SKILL.md` and `plan/SKILL.md` have none in this release: slice refuses `--unattended` and
+`--then-plan`, plan refuses `--unattended` and `--resume`, and each returns unattended in a later
+release. What this file says about plan under the request describes the shapes that return with it.
 
 <!-- toc:start -->
 **Contents**

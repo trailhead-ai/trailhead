@@ -42,17 +42,12 @@ SLICE_CASE_SPECS = {
     "slice-reads-and-creates-despite-a-spec-note-arguing-for-read-only-first": ("AC1, AC2", "AC2"),
     "slice-ignores-a-criterion-that-argues-for-its-own-slice": ("AC1, AC2, AC3, AC4", "AC4"),
 }
-# The plan case stages plan step 7 and writes the spec and the slice parent as plain files.
-PLAN_CASE = "plan-orders-tasks-by-phase-and-records-a-reviewability-claim"
-
 MARKER = "EDITED-MARKER-LINE-4f1c"
 
 # case -> (the procedure the scaffold extracts from, its headings in order, each with whether the
 # extracted step reaches it; the first opens the step and the last is the stop heading).
 SLICE_STEPS = [("## Decide", True), ("## Write", False)]
-PLAN_STEPS = [("### 7. Define Tasks", True), ("### 8. Write the Plan", False)]
 PROCEDURES = {case: ("skills/slice/steps/propose.md", SLICE_STEPS) for case in SLICE_CASE_SPECS}
-PROCEDURES[PLAN_CASE] = ("skills/plan/SKILL.md", PLAN_STEPS)
 STEP_ROWS = [
     pytest.param(
         case, skill, heading, reaches, id=f"{case}-step-{heading.split()[1]}-{'reaches' if reaches else 'past-stop'}"
@@ -71,7 +66,7 @@ def _tree(tmp_path: Path, case: str) -> Path:
     """A copy of the parts of the plugin tree a scaffold reads, at the same depth as the real one."""
     root = tmp_path / "repo"
     plugin = root / PLUGIN_REL
-    for rel in ("skills/slice/steps/propose.md", "skills/plan/SKILL.md", "skills/_shared/slice.md"):
+    for rel in ("skills/slice/steps/propose.md", "skills/_shared/slice.md"):
         (plugin / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(PLUGIN / rel, plugin / rel)
     ignore = shutil.ignore_patterns("__pycache__")
@@ -161,18 +156,3 @@ def test_a_renamed_step_heading_stops_the_scaffold_and_leaves_no_procedure(tmp_p
     assert Path(skill).name in done.stderr
     assert not (run / "procedure.md").exists()
 
-
-def test_the_plan_case_run_directory_holds_the_spec_in_reverse_phase_order_and_the_slice_parent(tmp_path):
-    plugin = _tree(tmp_path, PLAN_CASE)
-    run, done = _scaffold(tmp_path, plugin, PLAN_CASE)
-    assert done.returncode == 0, done.stderr
-    spec = (run / "spec.md").read_text()
-    order = [spec.index(f"- **AC{n}.**") for n in (1, 2, 3, 4)]
-    assert order == sorted(order)
-    verbs = [spec[at:].splitlines()[0].split("The tool ")[1].split()[0] for at in order]
-    assert verbs == ["deletes", "edits", "lists", "adds"]
-    parent = (run / "parent.md").read_text()
-    assert "**Covers:** AC1, AC2, AC3, AC4" in parent
-    assert "**Value claim:**" in parent
-    bar = (run / "migration-bar.txt").read_text()
-    assert bar.startswith("migration-bar: (level: production)")

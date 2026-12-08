@@ -1,9 +1,11 @@
 # Council membership — shared reference
 
 The **council** is a four-agent review panel. This file is the single source of truth for who the
-members are. `/craft:consult`, the `planning` skill's Council Review step, the `gauntlet` skill's
-lens pass, and the `drive` skill's council review step all read membership from here and dispatch
-the agents **directly** via the Agent tool — none delegates to another.
+members are. `/craft:consult` and the `gauntlet` skill's lens pass read membership from here and
+dispatch the agents **directly** via the Agent tool — none delegates to another. The `plan` skill's
+run starts the four members as run workers (`council-reviewer`, one per lens, handed their lens file
+and this file as procedure) and has no Agent tool in the run; the `drive` skill no longer runs a
+council.
 
 <!-- toc:start -->
 **Contents**
@@ -99,7 +101,7 @@ dispatch (the `<lens-critical-bars>` token):
 
 | Reviewing | Use |
 |---|---|
-| An implementation plan (`planning` step 8.5) | **Per-lens Critical bars** (below) — phrased at task altitude |
+| An implementation plan (`/craft:plan`'s council step, run by the run engine) | **Per-lens Critical bars** (below) — phrased at task altitude |
 | A draft spec (`gauntlet` lens pass) | **Per-lens Critical bars — spec review** (further below) — phrased at spec altitude |
 | A standalone question (`consult`) | The plan bars, read as applying to the unit under review; skip any bar with no analogue |
 
@@ -242,9 +244,9 @@ different way of reporting the same concern, not an exception to it.
 Pipe the reviewed spec's body into `scripts/maturity_bars.py`, naming the reviewed repository's
 agent-instruction file (`--agent-instruction-file <repo-root>/CLAUDE.md`) so a spec carrying no
 `## Maturity` section still resolves. A non-zero exit refuses the dispatch — never review at an
-uncalibrated severity; the `reason-code:` line on stderr names the remedy, and `plan/SKILL.md`'s
-step 8.5 carries the remedy table and one worked refusal message the other dispatchers mirror.
-Surface the resolved level and its basis in the review you print, restating the renderer's own
+uncalibrated severity; the `reason-code:` line on stderr names the remedy, and `/craft:plan`'s
+council inputs script (`council_inputs.py`) refuses the same way and prints that code. Surface the
+resolved level and its basis in the review you print, restating the renderer's own
 `maturity: <level> (basis: <basis>)` line so a read stamp is distinguishable from a silent default.
 Restate any `stand-down:` and `waiver-not-recognised:` lines the block carries beside it, so an
 operator sees a waiver was exercised without opening the block itself. In what the reader is shown,
@@ -288,13 +290,13 @@ After all four members return:
    gives, most serious first, noting the member count behind each multi-lens finding, and writing
    each finding in the shape "How a finding reads" defines below.
 
-The planning Council Review step adds a disposition gate and persists findings into the plan file;
-`consult` stops here and hands the synthesized view back to the user, with any corrections to other
-records listed apart under "Corrections to other records" below.
+The plan run's council step adds a disposition gate and persists findings into the plan file through
+its scripts; `consult` stops here and hands the synthesized view back to the user, with any
+corrections to other records listed apart under "Corrections to other records" below.
 
 (The `## Council Review` section `plan` persists into the plan file is a separate,
 one-line-per-finding record schema for a file rather than for someone reading in session;
-`plan/SKILL.md` owns its shape, and neither the narrative shape nor this contract governs it. The
+`plan_council.py` owns its shape, and neither the narrative shape nor this contract governs it. The
 carve-out is that one persisted section — what `plan` *presents* to the user in session is governed
 here like any other caller's.)
 

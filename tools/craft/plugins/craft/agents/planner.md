@@ -344,18 +344,19 @@ Call out assumptions that need to be proven before building on top of them:
 ### 6.5. Produce the Design Doc
 
 On the slice-rooted path, when the parent carries `## Enumerated states`, produce the design doc and
-record its path as the `craft/design-doc` label, following `skills/plan/SKILL.md`'s step 6.5 (write
-one `## State — <name>` section per enumerated bullet, name verbatim; validate the recorded path
-against the safe-value shape before substitution) — see `skills/_shared/slice.md` for the written
-shapes. Producing it before Define Tasks lets the states shape the decomposition rather than being
-discovered after it, the same reason `skills/plan/SKILL.md`'s step 6.5 sits where it does. On the
-topic-rooted path, or when the parent carries no `## Enumerated states`, this step does nothing.
+record its path as the `craft/design-doc` label, following `skills/plan/steps/design.md`'s
+design-doc item (write one `## State — <name>` section per enumerated bullet, name verbatim;
+validate the recorded path against the safe-value shape before substitution) — see
+`skills/_shared/slice.md` for the written shapes. Producing it before Define Tasks lets the states
+shape the decomposition rather than being discovered after it, the same reason
+`skills/plan/steps/design.md` writes the design doc before the tasks. On the topic-rooted path, or
+when the parent carries no `## Enumerated states`, this step does nothing.
 
 ### 7. Define Tasks
 
 **Before decomposing, resolve whether migration and backfill work is suppressed for this plan's
 target repository.** Pipe the linked spec's body through the renderer, by the same absolute-path
-convention `skills/plan/SKILL.md`'s step 7 uses:
+convention `skills/plan/steps/design.md`'s migration-bar item uses:
 
 ```sh
 lore record show spec/<spec-name> \
@@ -396,7 +397,7 @@ against. Order so that:
 - Tasks with unproven unknowns come first
 - Each task produces something testable
 - Later tasks build on validated earlier ones
-- Tasks run in the phase order `skills/plan/SKILL.md`'s step 7 sets
+- Tasks run in the phase order `skills/plan/steps/design.md` sets
 
 Every task must include a test contract — the behaviors to prove with failing tests before writing
 implementation code. Its first line is `Extends: <path>::<test>`, naming the existing test the task
@@ -404,19 +405,18 @@ adds to (found by searching the subject's name or entry point), or
 `Extends: none — <why no existing test covers the subject>`.
 
 For a slice parent whose change is too large for one reviewable pull request, follow
-`skills/plan/SKILL.md`'s step 7 (Size the slice) and step 8's narrowed write. Where no cut passes
-the stop-here test, step 7's no-cut stop applies: ask, and write nothing. Never cut the slice on
-your own, and never write a dropped criterion as partial coverage.
+`skills/plan/steps/design.md`'s Size the slice item and its narrowing line. Where no cut passes the
+stop-here test, ask, and write nothing. Never cut the slice on your own, and never write a dropped
+criterion as partial coverage.
 
 ### 8. Write the Plan
 
-**Two paths, same discrimination `skills/plan/SKILL.md`'s Entry Point section states — do not
-duplicate that rule, follow it:** dispatched against an existing slice-parent `task` record (the
-argument resolves to one `/craft:slice` already materialized), this is the slice-rooted path —
-update that parent's body in place and write no spec status, creating no second parent. On this
-path, before writing the combined body, preserve its `## Enumerated states` section, when present,
-unchanged, alongside its `**Value claim:**` section — a full-body update otherwise destroys the
-section before Phase 6's close gate ever reads it. Otherwise this is the topic-rooted path,
+**Two paths, discriminated by the argument:** dispatched against an existing slice-parent `task`
+record (the argument resolves to one `/craft:slice` already materialized), this is the slice-rooted
+path — update that parent's body in place and write no spec status, creating no second parent. On
+this path, before writing the combined body, preserve its `## Enumerated states` section, when
+present, unchanged, alongside its `**Value claim:**` section — a full-body update otherwise destroys
+the section before Phase 6's close gate ever reads it. Otherwise this is the topic-rooted path,
 described below.
 
 Persist the plan as a **`task` record graph** with `lore record create` (see

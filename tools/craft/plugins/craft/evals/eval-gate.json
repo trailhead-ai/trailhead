@@ -186,6 +186,17 @@
         "scripts/found_work.py"
       ]
     },
+    "plan-refuses-unattended-and-opens-no-run": {
+      "measures": [
+        "skills/plan/SKILL.md"
+      ]
+    },
+    "plan-approval-goes-on-into-execute-without-a-handoff-command": {
+      "measures": [
+        "skills/plan/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "plan-refuses-a-topic-unattended": {
       "measures": [
         "skills/plan/SKILL.md",

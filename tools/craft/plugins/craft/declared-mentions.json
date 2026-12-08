@@ -1,7 +1,4 @@
 {
-  "skills/_shared/council.md": [
-    "skills/plan/SKILL.md"
-  ],
   "skills/_shared/execute.md": [
     "agents/executor.md",
     "skills/execute/SKILL.md"
@@ -58,9 +55,6 @@
   ],
   "skills/gauntlet/dispositions.md": [
     "skills/gauntlet/SKILL.md"
-  ],
-  "skills/plan/SKILL.md": [
-    "skills/_shared/slice.md"
   ],
   "skills/polish/SKILL.md": [
     "skills/_shared/note-storage.md"
