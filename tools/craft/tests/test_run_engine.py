@@ -1858,6 +1858,20 @@ def test_a_questions_render_at_the_count_boundaries_presents(world, questions, o
     assert action["action"] == "ask" and action["questions"] == doc["questions"]
 
 
+@pytest.mark.parametrize(
+    "over",
+    [{"question": "q" * 2000}, {"options": ["a", "o" * 80]}],
+    ids=["question-of-exactly-the-limit", "option-of-exactly-the-limit"],
+)
+def test_a_questions_render_at_the_length_limits_presents(world, over):
+    doc = _questions_doc(_question(**over))
+    _reach_questions_ask(world, doc)
+
+    action = world.next().json
+
+    assert action["action"] == "ask" and action["questions"] == doc["questions"]
+
+
 def test_a_questions_ask_writes_the_message_and_the_questions_and_links_both_in_its_event(world):
     _reach_questions_ask(world, GOOD_QUESTIONS)
 
