@@ -308,12 +308,20 @@ def test_a_close_on_a_criterion_already_closed_leaves_no_take_back_in_the_batch_
     assert newly_closed == [] and take == "" and "--reopen" not in message
 
 
-def test_a_spec_or_vault_name_that_is_not_safe_never_reaches_the_take_back_command():
+def test_a_spec_or_vault_name_that_is_not_safe_never_reaches_the_take_back_command_and_a_sentence_says_so():
     text = render.takeback_text("my-spec; rm -rf /", "default", ["AC3"])
     other = render.takeback_text("my-spec", "va ult", ["AC3"])
 
     assert "rm -rf" not in text and "--reopen" not in text
     assert "va ult" not in other and "--reopen" not in other
+    for fallback in (text, other):
+        assert "AC3" in fallback and "cannot be shown here" in fallback and unsafe_chars(fallback) == []
+
+
+def test_a_spec_name_the_resolver_accepts_gets_its_take_back_command():
+    text = render.takeback_text("My-Spec.v2", "Default", ["AC3"])
+
+    assert "lore record amend spec/My-Spec.v2 --vault Default" in text and "--reopen AC3" in text
 
 
 # --- the follow-up --------------------------------------------------------------------------------------------

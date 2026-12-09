@@ -95,7 +95,7 @@ def _quoted(text) -> str:
 
 
 def _safe(name, what: str) -> str:
-    if not isinstance(name, str) or not _shape_ok(name) or not events.NAME_RE.fullmatch(name):
+    if not check_run.safe_name(name):
         raise Refusal(f"the {what} {_quoted(name)[:60]!r} is not a safe name", "unsafe-name",
                       f"use a {what} made of letters, digits, dots, dashes and underscores")
     return name
@@ -177,7 +177,7 @@ def _task_specs(ctx: Ctx, task: str) -> set[str]:
         linked = related.get("spec") if isinstance(related, dict) else None
         for value in linked if isinstance(linked, list) else ():
             name = value.removeprefix("spec/") if isinstance(value, str) else ""
-            if name and _shape_ok(name) and events.NAME_RE.fullmatch(name):
+            if name and check_run.safe_name(name):
                 specs.add(name)
     return specs
 

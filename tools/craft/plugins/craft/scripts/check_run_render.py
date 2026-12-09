@@ -14,7 +14,8 @@ Each function takes data and returns text; the run's steps adapter calls them.
 * `saved_line(outcomes)` -> the line listing each answer saved and each refused, with a fixed sentence per
   refusal code; `outcomes` are (criterion id, answer, `check_run_save.SaveResult`).
 * `takeback_text(spec_name, vault, closed)` -> the lore reopen command for each criterion the batch closed and
-  what the reopen costs; "" when `closed` is empty or a name is not safe. `closed` is the criteria that were
+  what the reopen costs; "" when `closed` is empty; when a name is not safe to print, a sentence per criterion
+  saying the command cannot be shown, never the name. `closed` is the criteria that were
   open before the batch and closed after it, so a close that only added its history line to an already
   closed criterion is not in it.
 * `followup_text(items, numbers, saved="")` -> the follow-up message asking the failed checks `numbers`
@@ -41,7 +42,6 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import check_run  # noqa: E402
-import followup_gather as gather  # noqa: E402
 import words_file  # noqa: E402
 
 QUESTION_IDS = ("q1", "q2", "q3", "q4")
@@ -49,7 +49,6 @@ CHOICES = ["passed", "failed", "close", "skip"]
 CHECK_COMMAND = "/craft:checks"
 MESSAGE_CUT = 500
 QUESTION_CUT = 200
-_BARE_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _CRITERION_RE = re.compile(r"AC[0-9]{1,6}")
 
 TEXT_REPLY = (
@@ -138,10 +137,6 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def _safe_name(name) -> bool:
-    return isinstance(name, str) and _BARE_RE.fullmatch(name) is not None and gather._shape_ok(name)
-
-
 def count_rows(rows) -> tuple[int, int]:
     kinds = [r.entry.kind for r in rows]
     pending = kinds.count(check_run.PENDING_CHECK)
@@ -172,11 +167,17 @@ def saved_line(outcomes) -> str:
 
 
 def _takeback_lines(spec_name, vault, closed) -> list[str]:
-    if not _safe_name(spec_name) or not _safe_name(vault) or "/" in vault:
-        return []
+    printable = check_run.safe_name(spec_name) and check_run.safe_name(vault) and "/" not in vault
     lines = []
     for criterion in closed:
         if not _CRITERION_RE.fullmatch(str(criterion)):
+            continue
+        if not printable:
+            lines.append(
+                f"Taking back the close of {criterion} voids every coverage {criterion} had before the close; the "
+                f"command to do it cannot be shown here because the spec or vault name is not safe to print, so "
+                f"reopen {criterion} with lore record amend on the spec by hand."
+            )
             continue
         command = (
             f"lore record amend {shlex.quote('spec/' + spec_name)} --vault {shlex.quote(vault)} "
@@ -286,7 +287,7 @@ def end_report(spec_name, *, saved, skipped, closed, stopped, pending_left, unsa
         )
     lines.extend(_takeback_lines(spec_name, vault, closed))
     if stopped:
-        if _safe_name(spec_name):
+        if check_run.safe_name(spec_name):
             lines.append(f"To carry on, run: {CHECK_COMMAND} {spec_name}")
         else:
             lines.append(f"To carry on, run {CHECK_COMMAND} again and name the spec.")

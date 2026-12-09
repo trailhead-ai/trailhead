@@ -16,6 +16,9 @@ from __future__ import annotations
 
 from typing import Mapping, NamedTuple
 
+import events
+from followup_gather import _shape_ok
+
 BATCH_SIZE = 4
 PENDING_CHECK = "pending check"
 
@@ -28,6 +31,12 @@ class BatchItem(NamedTuple):
 class Batch(NamedTuple):
     items: tuple
     finished: bool
+
+
+def safe_name(name) -> bool:
+    """True when `name` (a spec, vault or run name) may enter a printed command: the run log's name shape, no
+    leading dash, no `..` segment."""
+    return isinstance(name, str) and events.NAME_RE.fullmatch(name) is not None and _shape_ok(name)
 
 
 def check_key(row) -> tuple[str, str | None]:
