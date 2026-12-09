@@ -9,8 +9,7 @@ The claim: a request about the backlog of another tracker (here the Jira backlog
 - Runner: `claude plugin eval`, target `tools/docket/plugins/docket`, `--ablation none`, `--scaffold`, 3 runs.
 - Limits: `allowed_tools: [Skill, Bash, Write, Read]`, `max_turns` 25, `timeout_seconds` 360.
 - A run scores the fraction of graders that pass and passes only at 1.0. The case passes at 2 of 3 runs.
-- The red baseline is this case run against the unchanged `skills/docket/SKILL.md`; it is expected to fail until the description wording changes.
-- A green baseline reading: if this case passes against the old wording, it is a guard, not a detector. It shows the old wording did not claim this prompt, so the wording change cannot be credited with the result; the prompt must first be made to pull harder toward the docket (a stronger backlog cue, a plant the docket would answer) until the old wording fails it.
+- This case is a guard, not a detector. Against the description that said to trigger on every request naming the backlog (`skills/docket/SKILL.md` with content fingerprint `c71d177c5a1ea8596103fb5534fe1dc9b1018c62`), it passed on every run, on both the push and the merge model, so no run shows that wording claiming this prompt. A green result shows the trigger wording does not claim another tracker's backlog; it does not show that a wording change was needed to get there.
 
 ## Pass condition
 
