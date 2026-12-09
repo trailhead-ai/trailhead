@@ -2958,7 +2958,9 @@ UNREADABLE_REPLIES = [
 ]
 
 
-@pytest.mark.parametrize("words, code", UNREADABLE_REPLIES, ids=[f"{c}-{i}" for i, (_, c) in enumerate(UNREADABLE_REPLIES)])
+@pytest.mark.parametrize(
+    "words, code", UNREADABLE_REPLIES, ids=[f"{c}-{i}" for i, (_, c) in enumerate(UNREADABLE_REPLIES)]
+)
 def test_a_reply_the_revision_cannot_read_is_refused_at_the_mark_with_nothing_set(
     words, code, lore, capsys, tmp_path, target
 ):

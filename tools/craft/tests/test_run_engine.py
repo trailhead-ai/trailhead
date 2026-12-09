@@ -640,7 +640,9 @@ def _failed_attempts(hist, step, seq, failures, branch, *, role, first_started=F
 
 @pytest.mark.parametrize("failures,parks", FAILURE_RUNS, ids=FAILURE_RUN_IDS)
 def test_a_worker_parks_only_on_two_unrepairable_failures_or_four_failures_of_any_kind(failures, parks):
-    hist = _failed_attempts(Hist().opened().entered("propose", 1, "worker"), "propose", 1, failures, "worker", role="planner")
+    hist = _failed_attempts(
+        Hist().opened().entered("propose", 1, "worker"), "propose", 1, failures, "worker", role="planner"
+    )
 
     action = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
 

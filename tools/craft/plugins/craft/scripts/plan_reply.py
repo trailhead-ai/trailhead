@@ -6,7 +6,8 @@ lines are ignored and every other line is exactly one of:
 
     C<n> [:] accept|dispute|fix [:|-|—] [words]   a Critical. The verb is case-insensitive and so is the `C`. `accept`
                           records `accepted-as-risk: <words>` (`accepted` when there are none), `dispute` records
-                          `disputed: <words>` and `fix` records `fix requested: <words>`; `dispute` and `fix` need words.
+                          `disputed: <words>` and `fix` records `fix requested: <words>`; `dispute` and `fix` need
+                          words.
                           A `fix` line is also a change the reviser must make.
     Q<n>: <words>         the operator's answer to parked question Q<n>.
     D<n>: <words>         the operator's override of the call D<n> the worker made alone.

@@ -7,7 +7,8 @@
 (the shape plan_shape.py checks) and `FILE` after `--revision` its `revision.json`; the run's step adapter finds both
 through the run's own log and never takes a path from a worker. `--reply` is the operator's stored reply (the grammar
 of plan_reply.py), which the adapter checked against the hash the log recorded, and `K` is the answer kind it came
-with (`reply`, the only one). `DIR` is the run directory: it holds `plan-inputs.json` and `revision-base.json` (written by plan_mark.py)
+with (`reply`, the only one). `DIR` is the run directory: it holds `plan-inputs.json` and `revision-base.json` (written
+by plan_mark.py)
 and receives the intent log (`revise-intent.jsonl`). `RUNID` labels each task this script creates with
 `craft/plan-run=<RUNID>`.
 
@@ -66,7 +67,8 @@ The writes, in this order, each skipped when it has already landed:
 The blocks. `**Answers:**` holds `- Q<n>. <the operator's words>` (plan_approve.read_answers reads it) and
 `**Overrides:**` holds `- D<n>. <the operator's words>` (`read_overrides`), the words of the reply's `Q<n>:` and
 `D<n>:` lines as the operator wrote them (surrounding white space trimmed, credential-like text redacted and control
-characters escaped), taken from the stored reply and never from the reviser. `**Revisions:**` holds one line per applied revision,
+characters escaped), taken from the stored reply and never from the reviser. `**Revisions:**` holds one line per
+applied revision,
 `- run <RUNID>: words <path in the run directory> (hash <hash>); <kind> ...`, linking the recorded words to the stored
 file they came from.
 

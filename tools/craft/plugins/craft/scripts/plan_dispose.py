@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Plan dispose: the plan step file's `dispose` script step. It reads the operator's whole reply at the stop (the grammar
+"""Plan dispose: the plan step file's `dispose` script step. It reads the operator's whole reply at the stop (the
+grammar
 is plan_reply.py's), records the disposition of every Critical the reply names on the parent in one write, and says
 whether anything is left for a revision.
 

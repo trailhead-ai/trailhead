@@ -246,7 +246,8 @@ def clip_summary(summary: str) -> str:
 def render_decision(decision: dict, summary: str) -> str:
     question = plain(decision["question"])
     spec_changing = question.startswith(SPEC_CHANGING)
-    out = ["# A decision is needed before a slice can be proposed", "", plain(clip_summary(summary), lines=True).strip(), "",
+    out = ["# A decision is needed before a slice can be proposed", "",
+           plain(clip_summary(summary), lines=True).strip(), "",
            question.removeprefix(SPEC_CHANGING).strip(), ""]
     if spec_changing:
         out += ["Choosing here changes the spec itself. It is made as an amend of the spec with your reason, not "

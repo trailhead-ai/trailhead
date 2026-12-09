@@ -50,7 +50,8 @@ from it in one message and then calls `returned --branch B --worker-id ID` once 
 some branch is still open `next` prints a `workers` action naming only the branches still open (`resumed`), and the
 step has no outcome. A branch whose first attempt fails is retried on its own (on the stronger model when that
 attempt ran on Sonnet) and the run parks with `second-failure` and `branch` naming it once the branch's failures end
-its retries (the park rule below), while the other branches' reports stand. Once every branch has a valid report the step's outcome is the first outcome in the
+its retries (the park rule below), while the other branches' reports stand. Once every branch has a valid report the
+step's outcome is the first outcome in the
 step's declared order that some branch reported and that is not a success outcome, else the first success outcome in
 declared order that some branch reported. The worker guard is keyed on the agent, so one agent owns one branch: the
 step loader refuses a group step whose branches name one agent (`branches-share-agent`).
@@ -94,7 +95,8 @@ Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ord
 `second-failure` (the failed attempts at a step, or at one branch of a group step, ended its retries: a failure is
 repairable when its reason-code is a report-format one, REPAIRABLE_REASONS, or its attempt-verdict carries a `detail`
 because a step file check refused a required file; FAILURES_BEFORE_PARK unrepairable failures park the step, and so
-do MAX_FAILED_ATTEMPTS failures of any kind; the park action carries `attempts`, the count of attempts made), `agent-retired` (a
+do MAX_FAILED_ATTEMPTS failures of any kind; the park action carries `attempts`, the count of attempts made),
+`agent-retired` (a
 branch's open attempt was started as an agent the step file no longer names for that branch; `role` is the started
 agent), `loop-cap` (a loop script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets
 none; the park action carries `limit`), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since
@@ -476,8 +478,10 @@ def _parks_after(verdict_datas) -> bool:
 
 
 def _after_group(step, seq, here, history, stepfile, records) -> dict:
-    """Where a group step stands: parked when a branch's failures end its retries (_parks_after), a retry for each branch whose attempt failed
-    short of that, the branches still open, and, once every branch has a valid report, the route of the group outcome."""
+    """Where a group step stands: parked when a branch's failures end its retries (_parks_after), a retry for each
+    branch whose attempt failed
+    short of that, the branches still open, and, once every branch has a valid report, the route of the group
+    outcome."""
     pending, retries, reported = [], [], []
     for spec in step["branches"]:
         name = spec["name"]
@@ -769,7 +773,8 @@ PARK_MESSAGES = {
         "then run next again."
     ),
     "second-failure": (
-        "The worker at step {step} failed its check {attempts} times ({reason_code} the last time), so the run is parked. No record changed "
+        "The worker at step {step} failed its check {attempts} times ({reason_code} the last time), "
+        "so the run is parked. No record changed "
         "here (a blocked task, if the run has one, was set when the second report was checked). Read the "
         "reports under the run directory, then decide whether to restart the step."
     ),
@@ -1454,7 +1459,8 @@ class Engine:
         else:
             changed = "The run has no task, so no record changed."
         out["message"] = (
-            f"The worker at step {state.step}{label} failed its check {b.last} times (the last time: {reason}). {changed} "
+            f"The worker at step {state.step}{label} failed its check {b.last} times (the last time: {reason}). "
+            f"{changed} "
             "Tell the operator, read the reports under the run directory, then decide whether to restart the step."
         )
         return self.say(out)

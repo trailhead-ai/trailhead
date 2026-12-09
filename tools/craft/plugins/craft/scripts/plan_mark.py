@@ -15,11 +15,13 @@ The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 
     marked    the parent carries `craft/plan-council-pending` (set here, or already set), and the run directory
               holds `revision-base.json` (`{parent, revision}`: the parent's revision after the mark, which
               plan_apply.py takes as the revision its writes start from) and `revision-inputs.json` (`{kind, words,
-              plan, criticals}`: the kind (`reply`), the reply, the plan as the records hold it now in the shape of plan.json, and each
+              plan, criticals}`: the kind (`reply`), the reply, the plan as the records hold it now in the shape of
+              plan.json, and each
               council Critical as `{id, title, disposition}`). No task and no line of the parent changes.
     refused   `reason-code:` and `remedy:`, nothing written: no-plan (the parent holds no plan section),
               not-revisable (the parent carries neither `craft/plan-awaiting-approval` nor the council-pending
-              mark, so no plan is waiting), bad-reply (the reply has a problem plan_reply.parse reports, or asks for no revision), unknown-id (a `Q<n>:`
+              mark, so no plan is waiting), bad-reply (the reply has a problem plan_reply.parse reports, or asks for no
+              revision), unknown-id (a `Q<n>:`
               line names a question, or a `D<n>:` line a call, the plan does not hold), task-unreadable (a child
               task's body is not in the form the plan wrote).
 

@@ -225,7 +225,8 @@ def test_a_disposition_notice_repeats_each_critical_title_beside_what_was_record
 def test_a_refused_reply_lists_every_problem_line_and_shows_the_form():
     lines = pr.render_notice("dispose", "refused", {
         "reason-code": ["bad-reply"],
-        "problem": ["line 1: C9 is not a Critical the council review holds", "line 3: Q9 is not a question the plan holds"]})
+        "problem": ["line 1: C9 is not a Critical the council review holds",
+                    "line 3: Q9 is not a question the plan holds"]})
 
     assert lines[0] == "Your reply was not recorded: nothing was written."
     assert lines[1:3] == ["- line 1: C9 is not a Critical the council review holds",
