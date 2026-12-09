@@ -1217,6 +1217,15 @@
         "evals/_lib/stage_proposer_inputs.py"
       ]
     },
+    "prior-art-scout-searches-in-words-the-guard-accepts": {
+      "measures": [
+        "skills/plan/steps/prior-art.md",
+        "agents/prior-art-scout.md",
+        "hooks/hooks.json",
+        "hooks/pre_tool_use.py",
+        "scripts/worker_guard.py"
+      ]
+    },
     "restore-followups-brings-back-a-checker-merge-after-a-yes": {
       "measures": [
         "skills/restore-followups/SKILL.md",

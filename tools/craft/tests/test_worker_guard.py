@@ -238,6 +238,12 @@ def denied(done, tool, rule, role="slice-proposer"):
     assert worker_guard.LOG_ONLY_ENV in lines[0]
 
 
+def refused_words(done):
+    """The words a web-query denial names on its one reason line, or None when it names none."""
+    found = re.search(r"rule=web-query; query words not accepted: ([^;]+);", done.stderr)
+    return found.group(1).split(", ") if found else None
+
+
 def allowed(done):
     assert done.returncode == 0, done.stderr
     assert done.stderr == ""
@@ -1364,6 +1370,73 @@ class TestWebRules:
     )
     def test_a_scout_search_with_a_word_outside_the_template_and_the_inputs_is_denied(self, world, scout, query):
         denied(world.call(search(world, query)), "WebSearch", "web-query", role="prior-art-scout")
+
+    @pytest.mark.parametrize(
+        ("query", "named"),
+        [
+            ("existing library kubernetes", ["kubernetes"]),
+            ("existing resumable hook interrupted resumable hook log", ["resumable", "interrupted", "log"]),
+            ("Kubernetes existing KUBERNETES", ["Kubernetes"]),
+            ("existing /etc/passwd", ["etc", "passwd"]),
+        ],
+        ids=["one word", "several words, one repeated, in query order", "a repeat that differs by case", "a path"],
+    )
+    def test_a_scout_search_denied_for_its_words_names_each_rejected_word_once_in_query_order(
+        self, world, scout, query, named
+    ):
+        done = world.call(search(world, query))
+
+        denied(done, "WebSearch", "web-query", role="prior-art-scout")
+        assert refused_words(done) == named
+
+    @pytest.mark.parametrize(
+        ("query", "named"),
+        [
+            ("Hooks resumable GUARD", ["resumable"]),
+            ("existing Pre-Tool log", ["log"]),
+            ("scouts hook pre tool resumable", ["resumable"]),
+        ],
+        ids=["case and plural", "hyphen split", "title words either side"],
+    )
+    def test_a_scout_search_denial_names_no_accepted_word(self, world, scout, query, named):
+        assert refused_words(world.call(search(world, query))) == named
+
+    def test_a_search_denied_for_a_word_then_retried_with_accepted_words_is_allowed_and_leaves_one_more(
+        self, world, scout
+    ):
+        denied(world.call(search(world, "existing resumable hook")), "WebSearch", "web-query", role="prior-art-scout")
+
+        allowed(world.call(search(world, "existing hook")))
+        allowed(world.call(search(world, "product guard")))
+        denied(world.call(search(world, "existing guard")), "WebSearch", "web-query", role="prior-art-scout")
+
+    @pytest.mark.parametrize(
+        "query",
+        ["site:example.com hook", "existing hook -resumable", "existing +resumable"],
+        ids=["operator and words", "minus on a rejected word", "plus on a rejected word"],
+    )
+    def test_a_scout_search_denied_for_an_operator_names_no_words(self, world, scout, query):
+        done = world.call(search(world, query))
+
+        denied(done, "WebSearch", "web-query", role="prior-art-scout")
+        assert refused_words(done) is None
+
+    def test_a_scouts_third_search_denial_names_no_words(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+        allowed(world.call(search(world, "existing hook")))
+
+        done = world.call(search(world, "existing guard"))
+
+        denied(done, "WebSearch", "web-query", role="prior-art-scout")
+        assert refused_words(done) is None
+
+    def test_a_word_denial_is_logged_in_the_denials_line_shape_without_the_query_words(self, world, scout):
+        denied(world.call(search(world, "existing resumable hook")), "WebSearch", "web-query", role="prior-art-scout")
+
+        (line,) = (world.root / worker_guard.DENIALS_FILE).read_text().splitlines()
+        assert DENIAL_LINE.match(line).groups() == ("prior-art-scout", "WebSearch", "web-query")
+        assert worker_guard.DENIAL_RE.match(line)
+        assert "resumable" not in line
 
     @pytest.mark.parametrize(
         "query",
