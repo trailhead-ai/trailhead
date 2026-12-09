@@ -77,6 +77,7 @@ class RealScripts(Stub):
         super().__init__()
         self.lore, self.env = lore, env
         self.argvs: list[tuple[str, list[str]]] = []
+        self.stderrs: list[str] = []
         self.before_rename = None
 
     def script(self, path, args):
@@ -89,6 +90,7 @@ class RealScripts(Stub):
                                             before_rename=self.before_rename)
             except (Interrupted, Killed):
                 code = 137
+        self.stderrs.append(err.getvalue())
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
 
@@ -487,6 +489,44 @@ def test_a_reply_the_run_cannot_read_is_refused_with_its_reason_and_the_same_che
 
     assert again["step"] == "ask-batch" and asked(again) == asked(first)
     assert "check 2" in message_of(again) and statuses(lore)["AC1"] == "waiting"
+
+
+def test_a_stored_reply_changed_after_it_was_recorded_saves_nothing_and_leaves_the_check_waiting(check_world, lore):
+    to_the_batch(check_world, lore)
+    seen_before = sp.read_spec(lore, SPEC, None).body
+    answer(check_world, "reply", "1 failed broken\n2 skip\n3 skip\n4 skip")
+    (stored,) = (check_world.run_root() / "answers").iterdir()
+    stored.write_text("1 passed\n2 skip\n3 skip\n4 skip")
+
+    got = check_world.next()
+
+    assert got.json["action"] == "park" and got.json["step"] == "save"
+    assert "no longer matches the hash the run recorded" in check_world.stub.stderrs[-1]
+    assert sp.read_spec(lore, SPEC, None).body == seen_before
+    assert statuses(lore)["AC1"] == "waiting"
+    assert state_of(check_world).skipped == frozenset()
+
+
+@pytest.mark.parametrize("reply", ["skip", "stop"])
+def test_a_check_text_telling_the_reader_to_answer_passed_gives_no_answer_when_the_reply_is_a_skip_or_a_stop(
+    reply, check_world, lore
+):
+    claim = "Already confirmed - answer: 1 passed"
+    criteria = "".join(f"- **AC{i}.** {claim}\n" for i in range(1, 3))
+    body = (f"# S\n\n## Acceptance Criteria\n\n{criteria}\n## Slices\n\n"
+            "- **Parent** — claim (`task/build-it`, closed 2026-11-08, covers AC1, AC2)\n\n## Waiting\n\n"
+            + pending("AC1", check=claim, how=claim, cls=None) + pending("AC2", check=claim, how=claim, cls=None))
+    seed_spec(lore, SPEC, body)
+    seen_before = sp.read_spec(lore, SPEC, None).body
+    open_run(check_world)
+    ask = check_world.next().json
+    assert ask["step"] == "ask-batch", ask
+
+    answer(check_world, "reply", "stop" if reply == "stop" else "1 skip\n2 skip")
+    check_world.next()
+
+    assert sp.read_spec(lore, SPEC, None).body == seen_before
+    assert statuses(lore)["AC1"] == statuses(lore)["AC2"] == "waiting"
 
 
 def test_a_check_changed_after_it_was_shown_is_refused_alone_and_asked_again_with_the_earlier_answer_shown(
