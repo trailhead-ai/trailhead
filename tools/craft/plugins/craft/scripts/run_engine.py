@@ -1523,8 +1523,7 @@ class Engine:
         out = {"verdict": verdict, "reason": reason, "branch": branch, "attempt": attempt}
         state = self.read()
         if verdict == "valid":
-            outcome, data = self.checked_report_outcome(state, branch, attempt)
-            self.emit("report-outcome", data, state, branch=branch, attempt=attempt)
+            outcome = self.record_outcome(branch, attempt, settle_changed=False)
             out.update(outcome=outcome, message=f"The report is valid and says {outcome}. Run next.")
             return self.say(out)
         label = f" (branch {branch})" if branch != WORKER_BRANCH else ""
@@ -1597,18 +1596,15 @@ class Engine:
         }
         return outcome, data
 
-    def checked_report_outcome(self, state, branch: str, attempt: int) -> tuple[str, dict]:
-        """`verdict_report_outcome`, refused when the report is no longer the one the verdict checked."""
-        found = self.verdict_report_outcome(state, branch, attempt)
-        if found is None:
-            raise EngineRefusal(
-                REPORT_CHANGED,
-                f"the report of branch {branch} attempt {attempt} changed after its check or cannot be read; "
-                "no outcome was recorded",
-                f"run resume --confirm: it counts the attempt as failed ({REPORT_CHANGED}), and next then starts the "
-                "step again",
-            )
-        return found
+    def report_changed_refusal(self, branch: str, attempt: int) -> EngineRefusal:
+        """What `returned` refuses with when the report is no longer the one the verdict checked."""
+        return EngineRefusal(
+            REPORT_CHANGED,
+            f"the report of branch {branch} attempt {attempt} changed after its check or cannot be read; "
+            "no outcome was recorded",
+            f"run resume --confirm: it counts the attempt as failed ({REPORT_CHANGED}), and next then starts the "
+            "step again",
+        )
 
     def still_running(self, branch: str, attempt: int) -> int:
         """The answer to a `returned` that came while the harness says the worker still runs: nothing is
@@ -1975,12 +1971,13 @@ class Engine:
             recorded.append(_settlement(item["branch"], item["attempt"], verdict, reason, outcome))
         return recorded
 
-    def record_outcome(self, branch: str, attempt: int) -> str | None:
+    def record_outcome(self, branch: str, attempt: int, *, settle_changed: bool = True) -> str | None:
         """Write the `report-outcome` of a valid attempt, once: the run lock is taken, the log read again inside it and
         an outcome already recorded for the attempt is left alone. Returns the outcome. A report that no longer
-        matches the verdict's `reportsha` records no outcome: the attempt is made `failed` with the reason
-        `report-changed` (see `fail_report_changed`) and None is returned, so a caller settling several things carries
-        on with the rest."""
+        matches the verdict's `reportsha` records no outcome: with `settle_changed` the attempt is made `failed` with
+        the reason `report-changed` (see `fail_report_changed`) and None is returned, so a caller settling several
+        things carries on with the rest; without it (`returned`) the call is refused `report-changed` and nothing is
+        written."""
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
             already = [
@@ -1994,6 +1991,8 @@ class Engine:
                 return already[-1]["data"]["outcome"]
             found = self.verdict_report_outcome(state, branch, attempt)
             if found is None:
+                if not settle_changed:
+                    raise self.report_changed_refusal(branch, attempt)
                 if self.outcome_missing(state, branch, attempt):
                     self.fail_report_changed(state, branch, attempt)
                 return None

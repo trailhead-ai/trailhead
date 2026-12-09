@@ -4709,6 +4709,20 @@ def test_a_report_nested_too_deeply_to_parse_after_its_verdict_is_previewed_as_f
     assert preview["settlements"] == [REPORT_CHANGED_FAILURE]
 
 
+def test_returned_records_one_outcome_when_resume_recorded_it_between_returneds_check_and_its_write(
+    world, monkeypatch
+):
+    _cut_off(world, "valid")
+    _after_the_check(
+        monkeypatch, lambda: _append_at_the_current_step(world, "report-outcome", {"outcome": "DONE"}, "worker", 1)
+    )
+
+    r = world.returned(attempt=1)
+
+    assert (r.code, r.json["verdict"], r.json["outcome"]) == (0, "valid", "DONE")
+    assert [(e["attempt"], e["data"]["outcome"]) for e in world.log("report-outcome")] == [(1, "DONE")]
+
+
 def test_a_fifo_put_at_the_report_after_its_check_is_refused_by_returned_and_does_not_block(world, monkeypatch):
     action = _cut_off(world, "valid")
     report = Path(action["inputs"]["report_file"])
