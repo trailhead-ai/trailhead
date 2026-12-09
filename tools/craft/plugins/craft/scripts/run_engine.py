@@ -38,14 +38,16 @@ starting a retry), then prints one JSON object, the first action the session mus
              "outcomes": [...], "answer_kinds": [the outcome names that are answer kinds, and `stop`;
              `answers` too for a questions-form ask], "questions" (a questions-form ask only)}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
-    end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "continue", "message"};
+    end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "continue", "report", "message"};
              `parent`, `closed_stuck` and `continue` come from the `<step>-result.json` the last script step left
              in the run directory (read before the run closes): the created, adopted or approved parent, or
              null, the parents it closed because only a manual check kept them open, and (an approved result
              only) the command's name its `continue` field gave, such as `execute`, else null. When that result's
              outcome is `refused` or `stale`, `message` also says which step ended the run that way, with the
              result's `reason-code`, `changed` and `remedy` lines (scrubbed, each at most 400 characters), so a run
-             a script stopped never closes without saying why
+             a script stopped never closes without saying why. `report` is the text of that result's `report`
+             field (its first value), or null when it has none, is not a text, or holds a control, format or
+             line/paragraph-separator character
     adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
 
 A worker step that declares `branches` (see steps.py) is a group. `next` enters it once, with every branch
@@ -1188,7 +1190,7 @@ class Engine:
                     "attempt-verdict", {"verdict": "valid", "reason": "step-ended"}, state, branch=END_BRANCH, attempt=1
                 )
                 return None
-            made, why = self.last_result(state), self.ended_by(state)
+            made, why, report = self.last_result(state), self.ended_by(state), self.last_report(state)
             if phase == "entered":
                 self.rd("close")
             return {
@@ -1198,6 +1200,7 @@ class Engine:
                 "parent": made[0],
                 "closed_stuck": made[1],
                 "continue": made[2],
+                "report": report,
                 "message": "The ritual reached its end and the run is closed." + why,
             }
         if kind == "script-run":
@@ -1224,6 +1227,22 @@ class Engine:
                 if isinstance(value, str) and value.strip():
                     lines.append(f"{key}: {safe(value)[:400]}")
         return "\n".join(lines)
+
+    def last_report(self, state) -> str | None:
+        """The `report` text the last script step left in its result, or None when it left none that is a
+        text free of control characters."""
+        ran = _ran(state.events)
+        if not ran:
+            return None
+        try:
+            doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
+            values = doc["fields"]["report"]
+            text = values[0]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            return None
+        if not isinstance(values, list) or not isinstance(text, str) or any(unicodedata.category(c) in UNSAFE_CATEGORIES for c in text):
+            return None
+        return text
 
     def last_result(self, state) -> tuple[str | None, list[str], str | None]:
         """(parent, closed-stuck parents, what comes next) from the result the last script step left in the run
