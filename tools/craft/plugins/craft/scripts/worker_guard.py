@@ -91,7 +91,8 @@ exactly, so a case variant of the attempt folder on a case-sensitive filesystem 
 the run through run_dir.py's own reader
 (the event log), so "open run" and "current worker" mean what the engine means; it never writes run state.
 
-A deny prints one line naming role, tool and rule (never a path or content) and appends
+A deny prints one line naming role, tool and rule (never a path or content, except that a `web-query` refusal for
+a word also names the agent's own rejected query words, as the web-query entry says) and appends
 `<UTC time> role=<role> tool=<tool> rule=<rule>` to `<run directory>/worker-denials.log` (DENIALS_FILE), with
 ` log-only` appended to a line the off switch let through; `latest_denial(run, role)` reads the last blocking
 line of that role back, and the run engine names it when it parks a run after the worker's second failure. A
