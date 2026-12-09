@@ -5,7 +5,8 @@
 batch order. A reply that starts with `{` is the engine's choice-form answers ({question_id: {choice, words}});
 anything else is text mode, one line per check: its number in the batch (from 1), the answer word, then the note.
 It returns `Answered` (one `Answer` per check, in batch order), `Stopped`, or `Refused` (a reason and what to do
-to ask again; the whole reply is refused, nothing is read from it).
+to ask again; the whole reply is refused, nothing is read from it). A refusal names the line number or the
+question, never the operator's text. A check number is plain ASCII digits, at most `MAX_NUMBER_DIGITS` of them.
 
 An answer word is the whole first word of the reply or line: passed, failed, close or skip. A reply is a stop
 only when its whole trimmed text is `stop`; in choice form, any question with no choice whose words, trimmed,
@@ -26,6 +27,7 @@ ANSWER_WORDS = ("passed", "failed", "close", "skip")
 STOP = "stop"
 TEXT_SHAPE = "answer with one line per check: its number, then passed, failed, close or skip, then your note"
 FORM_SHAPE = "answer each question with a choice, or type passed, failed, close or skip first, then your note"
+MAX_NUMBER_DIGITS = 4
 FOLLOWUP_SHAPE = "write one line per check: its number, then what failed; leave one blank to skip it"
 
 
@@ -93,7 +95,7 @@ def _read_form(reply: str, ids) -> Answered | Stopped | Refused:
     for number, (qid, choice, words) in enumerate(entries, 1):
         if choice is not None:
             if choice.strip().lower() not in ANSWER_WORDS:
-                return Refused(f"check {number}: {choice[:40]!r} is not passed, failed, close or skip", FORM_SHAPE)
+                return Refused(f"check {number}: the choice is not passed, failed, close or skip", FORM_SHAPE)
             answers.append(Answer(choice.strip().lower(), words.strip()))
             continue
         typed = _typed(words)
@@ -107,12 +109,12 @@ def _numbered_lines(reply: str, numbers, shape: str):
     """Yields (number, rest) per non-blank line, or a Refused for a line that does not start with a listed number."""
     lines = []
     seen = set()
-    for line in reply.splitlines():
+    for line_number, line in enumerate(reply.splitlines(), 1):
         if not line.strip():
             continue
         head, rest = _split_first_word(line)
-        if not head.isdigit() or int(head) not in numbers:
-            return Refused(f"the line {line.strip()[:40]!r} does not start with the number of a check asked", shape)
+        if not (head.isascii() and head.isdigit() and len(head) <= MAX_NUMBER_DIGITS) or int(head) not in numbers:
+            return Refused(f"line {line_number} does not start with the number of a check asked", shape)
         if int(head) in seen:
             return Refused(f"check {int(head)} is answered more than once", shape)
         seen.add(int(head))

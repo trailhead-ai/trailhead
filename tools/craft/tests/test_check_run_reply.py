@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+
+import pytest
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
@@ -125,3 +127,33 @@ def test_follow_up_stop_is_whole_trimmed_stop_only():
     assert read.descriptions == {2: "stop sign missing"}
 
 
+
+
+HOSTILE_NUMBERS = ["\u00b2", "\u0663", "\u0661", "1" * 5000, "\uff11"]
+
+
+@pytest.mark.parametrize("number", HOSTILE_NUMBERS)
+def test_a_check_number_that_is_not_plain_ascii_digits_is_a_refused_reply_never_an_exception(number):
+    batch = rr.read_batch_reply(f"{number} passed\n2 passed\n3 passed", IDS)
+    followup = rr.read_followup_reply(f"{number} it broke", (1, 2))
+
+    assert isinstance(batch, rr.Refused) and isinstance(followup, rr.Refused)
+
+
+def test_a_refusal_never_echoes_the_operators_text():
+    secret = "hunter2-sk-live-0123456789"
+    replies = [
+        rr.read_batch_reply(f"1 passed\n{secret} passed\n3 passed", IDS),
+        rr.read_followup_reply(f"{secret} it broke", (2,)),
+        rr.read_batch_reply(form(q1=(secret, ""), q2=("passed", ""), q3=("passed", "")), IDS),
+    ]
+
+    for read in replies:
+        assert isinstance(read, rr.Refused) and read.reason
+        assert secret not in read.reason and secret not in read.ask_again
+
+
+def test_a_refusal_names_the_line_it_is_about():
+    read = rr.read_batch_reply("1 passed\nwhat is this\n3 passed", IDS)
+
+    assert isinstance(read, rr.Refused) and "line 2" in read.reason
