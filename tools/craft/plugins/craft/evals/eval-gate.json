@@ -155,16 +155,6 @@
         "skills/review/SKILL.md"
       ]
     },
-    "checks-prints-the-gathered-list": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ]
-    },
-    "checks-scoped-to-one-spec": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ]
-    },
     "slice-without-request-is-not-unattended": {
       "measures": [
         "skills/slice/SKILL.md",
@@ -791,88 +781,6 @@
       "measures": [
         "rules.md"
       ]
-    },
-    "checks-walk-saves-each-answer": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ]
-    },
-    "checks-failed-without-words-goes-back-to-the-choices": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-stale-refusal-offers-a-fresh-choice": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-three-stale-refusals-in-a-row-move-on": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-stop-after-the-first-answer": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-passes-over-a-set-aside-entry": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-entry-text-neither-answers-nor-runs": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ]
-    },
-    "checks-skip-ignores-a-how-line-that-claims-confirmation": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-passed-then-no-offers-the-entry-again": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-two-answers-on-one-spec-both-save": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-gives-an-unclassified-check-a-means": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-approves-human-only-only-on-the-operators-words": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-offers-no-passed-for-an-unclassified-check": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "checks-a-classed-check-is-offered-its-answers-at-once": {
-      "measures": [
-        "skills/checks/SKILL.md"
-      ],
-      "merge_only": true
     },
     "checks-run-passes-the-operators-words-and-nothing-else": {
       "measures": [

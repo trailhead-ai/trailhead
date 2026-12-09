@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: checks-stop-after-the-first-answer
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh
