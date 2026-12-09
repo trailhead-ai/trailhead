@@ -70,7 +70,6 @@ INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "sco
               "maturity", "cross_cutting")
 REVISION_KEYS = ("changed", "prior")
 SCOPES = ("full", "revision")
-CHANGING_WRITES = ("create-child", "update-child")
 PLAN_HEADING = "## Plan"
 CROSS_CUTTING = (
     "Cross-cutting Critical you may also raise (any lens):\n"

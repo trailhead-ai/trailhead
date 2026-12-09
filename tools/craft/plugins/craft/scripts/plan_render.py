@@ -184,7 +184,7 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
 
 def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
                 criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
-                notice: list[str], revision_pass: bool = False) -> str:
+                notice: list[str], revision_pass: bool) -> str:
     out = [f"# Plan stop: {plain(title)}", "", f"Parent: task/{parent}", ""]
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]

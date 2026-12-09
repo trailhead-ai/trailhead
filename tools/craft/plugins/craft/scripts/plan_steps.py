@@ -187,7 +187,7 @@ def _council_scope(run: slice_steps.Run) -> str:
 
 
 def _council(run: slice_steps.Run, repo: str, runner, step: str) -> str:
-    if step == "council":
+    if step == COUNCIL_STEP:
         scope = _council_scope(run)
         argv = ["--parent", run.spec, "--dir", str(run.root), "--repo", repo, "--scope", scope]
         if scope == "revision":
