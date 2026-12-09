@@ -62,7 +62,8 @@ For a run worker the guard denies:
 The one-off worker. `oneoff-worker` is the agent the engine starts for an operator's one-off request in a run
 (`run_engine.py oneoff`); no step file names it, and it is judged by that role name alone, before and
 apart from the step-file roles above, so no rule about "a role no step file names" applies to it. It holds Read,
-Grep and Glob and nothing else (the engine refuses a one-off role that holds more). Its reads obey vault-read, plugin-read (only its own agent file is declared) and
+Grep and Glob and nothing else (the engine refuses a one-off role that holds more). Its reads obey vault-read,
+plugin-read (only its own agent file is declared) and
 read-outside-scope, the last scoped to the runs of the working directory's repository whose `oneoff` branch has a
 worker started and not finished (with none, to the working tree alone, and a run with no open one-off is outside
 its scope); every file-tool write is `oneoff-write`; WebFetch is `web-fetch` and WebSearch `web-query`. Its denials

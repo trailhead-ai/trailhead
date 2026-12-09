@@ -112,7 +112,8 @@ that blocked a call of the parked role, as the worker guard recorded it in the r
 A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
 its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch the run parks
 `dispatch-refused`. Only `oneoff-worker` is accepted as the role: a --role whose tools line grants any tool
-other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool included) is refused `oneoff-role-not-read-only`, and any other role is
+other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool included) is refused
+`oneoff-role-not-read-only`, and any other role is
 refused `oneoff-role-not-oneoff-worker`. The one-off answers in
 its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
 blocking denial of that role in the run directory, when there is one.
