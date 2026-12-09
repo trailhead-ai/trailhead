@@ -516,9 +516,9 @@ def answered(*lines, ac="AC7", slice_="a", base_hist=WAITING):
     return pending(ac, slice_, hist=base_hist + tuple(lines))
 
 
-def answer_code(proposed, prior, today=ANSWER_DAY):
+def answer_code(proposed, prior, today=ANSWER_DAY, allow_closed=True):
     try:
-        waiting_gate.certify_answer(prior, proposed, today)
+        waiting_gate.certify_answer(prior, proposed, today, allow_closed=allow_closed)
     except Refusal as r:
         return r.reason_code
     return None
@@ -542,6 +542,18 @@ def test_one_answer_to_a_waiting_pending_check_certifies_on_the_answer_path(tmp_
     with pytest.raises(Refusal) as e:
         waiting_gate.certify(PRIOR_ONE, proposed)
     assert e.value.reason_code == "status-transition"
+
+
+def test_a_closed_line_is_refused_on_the_answer_path_unless_the_caller_opts_in_to_closing():
+    proposed = with_section(answered((TODAY, "closed", waiting.CLOSED_WORDING)))
+
+    assert answer_code(proposed, PRIOR_ONE, allow_closed=False) == "closed-not-allowed"
+    assert answer_code(proposed, PRIOR_ONE, allow_closed=True) is None
+
+
+def test_a_passed_or_failed_line_certifies_without_the_closing_opt_in():
+    for line in ((TODAY, "passed", "ok"), (TODAY, "failed", "broke")):
+        assert answer_code(with_section(answered(line)), PRIOR_ONE, allow_closed=False) is None
 
 
 def test_the_closed_line_builder_certifies_with_and_without_a_reason():

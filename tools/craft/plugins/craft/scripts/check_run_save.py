@@ -180,7 +180,7 @@ def _attempt(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer:
     words = _words_for(answer, notes)
     today = waiting_gate._today()
     proposed = _append_history(body, entry, f"  - {today.isoformat()} {answer}: {words}")
-    waiting_gate.certify_answer(body, proposed, today)
+    waiting_gate.certify_answer(body, proposed, today, allow_closed=True)
 
     history_only = answer == "failed" or force_history_only or entry.criterion_id in closed_criteria(
         runner, vault, spec_id

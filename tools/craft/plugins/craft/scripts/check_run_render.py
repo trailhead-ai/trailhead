@@ -118,6 +118,7 @@ REFUSAL_SENTENCES = {
     "unmarked-prose": "the waiting section holds unmarked prose",
     "unterminated-fence": "the waiting section holds an unterminated code fence",
     "closed-wording-invalid": "the closed line's wording was not accepted",
+    "closed-not-allowed": "only the check run closes a check",
 }
 _GENERIC_REFUSAL = "the writer refused it"
 

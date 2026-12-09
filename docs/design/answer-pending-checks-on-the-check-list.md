@@ -194,8 +194,8 @@ cover a group of codes, and names each code it covers:
 - `write-failed`: the write to the spec failed.
 - `lore-too-old`: this lore is too old to make a guarded write (`trailhead update`).
 - `invalid-arguments`, `answer-missing`, `answer-status-invalid`, `answer-not-dated-today`,
-  `answer-adds-entry`, `more-than-one-answer`, `invalid-today`, `unknown-status` and
-  `closed-wording-invalid`: the save
+  `answer-adds-entry`, `more-than-one-answer`, `invalid-today`, `unknown-status`,
+  `closed-wording-invalid` and `closed-not-allowed` (a `closed` answer from anywhere but the check run's save): the save
   request was malformed, which is a fault in the check list and not in the operator's answer.
 - `entry-changed`, `history-rewritten` and `change-outside-waiting`: the save would have changed
   more than the operator's answer.
