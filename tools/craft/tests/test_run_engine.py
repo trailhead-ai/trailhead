@@ -1953,6 +1953,148 @@ def test_oneoff_starts_the_oneoff_worker_as_an_ordinary_worker_even_where_dispat
     assert world.log("worker-started")[0]["data"]["wkind"] == "ordinary"
 
 
+def _brief(tmp_path, text="x\n"):
+    brief = tmp_path / "brief.md"
+    brief.write_text(text)
+    return brief
+
+
+def _append_oneoff_started(world):
+    opened = world.log("run-opened")[0]
+    events.append_event(
+        "worker-started",
+        {"role": "oneoff-worker", "wkind": "ordinary"},
+        runid=opened["runid"],
+        workspace=opened["workspace"],
+        session=opened["session"],
+        ritual=opened["ritual"],
+        step="oneoff",
+        seq=0,
+        branch="oneoff",
+        attempt=0,
+        spec=opened["spec"],
+        host="other-host",
+        now=lambda: datetime.now(timezone.utc),
+        vault_root=world.vault,
+        env=world.env,
+    )
+
+
+def test_oneoff_parks_dispatch_refused_when_the_dispatch_returned_is_a_fork(world, tmp_path):
+    ordinary = world.stub.dispatch
+
+    def fork_for_all(role, kind, model):
+        return {**ordinary(role, "ordinary", model), "kind": "forked"}
+
+    world.stub.dispatch = fork_for_all
+    world.open()
+
+    r = world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False)
+
+    assert r.code == 0, r.err
+    assert r.json["action"] == "park" and r.json["reason"] == "dispatch-refused" and r.json["role"] == "oneoff-worker"
+    assert world.log("worker-started") == []
+    assert not (world.run_root() / "oneoff").exists()
+
+
+def test_a_second_oneoff_while_one_is_open_is_refused_and_the_first_can_still_be_returned_once(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+
+    second = world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False)
+
+    assert second.code == 2 and second.reason == "oneoff-already-open"
+    assert len(world.log("worker-started")) == 1
+    assert len(list((world.run_root() / "oneoff").glob("*-brief-*.txt"))) == 1
+    assert len(list((world.run_root() / "oneoff").glob("*-denials-mark-*.txt"))) == 1
+    assert world.returned(worker_id="w1", branch="oneoff").code == 0
+    assert len(world.log("worker-finished")) == 1
+    again = world.returned(worker_id="w2", branch="oneoff")
+    assert again.code == 2 and again.reason == "no-open-attempt"
+
+
+def test_a_oneoff_starts_normally_once_the_earlier_one_has_returned(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    world.returned(worker_id="w1", branch="oneoff")
+
+    second = world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False)
+
+    assert second.code == 0, second.err
+    assert second.json["action"] == "worker"
+    assert len(world.log("worker-started")) == 2
+
+
+def test_oneoff_dispatches_before_the_lock_and_checks_the_log_after_it(world, tmp_path):
+    ordinary = world.stub.dispatch
+    dispatched = threading.Event()
+
+    def seen(role, kind, model):
+        dispatched.set()
+        return ordinary(role, kind, model)
+
+    world.stub.dispatch = seen
+    world.open()
+    root = world.run_root()
+    answered = []
+
+    def start():
+        answered.append(world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False))
+
+    worker = threading.Thread(target=start)
+    saw_dispatch = False
+    try:
+        with run_dir._locked(root, "other-host", lambda: datetime.now(timezone.utc)):
+            worker.start()
+            saw_dispatch = dispatched.wait(5)
+            _append_oneoff_started(world)
+    finally:
+        worker.join(30)
+
+    assert saw_dispatch
+    assert answered[0].code == 2 and answered[0].reason == "oneoff-already-open"
+    assert len(world.log("worker-started")) == 1
+    assert not (root / "oneoff").exists()
+
+
+def test_a_refused_oneoff_dispatch_takes_no_lock(world, tmp_path):
+    world.stub.no_dispatch.add(("oneoff-worker", "ordinary"))
+    world.open()
+    root = world.run_root()
+    answered = []
+
+    def start():
+        answered.append(world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False))
+
+    worker = threading.Thread(target=start)
+    returned_at_once = False
+    try:
+        with run_dir._locked(root, "other-host", lambda: datetime.now(timezone.utc)):
+            worker.start()
+            worker.join(10)
+            returned_at_once = not worker.is_alive()
+    finally:
+        worker.join(30)
+
+    assert returned_at_once
+    assert answered[0].json["reason"] == "dispatch-refused"
+    assert world.log("worker-started") == []
+
+
+@pytest.mark.parametrize(
+    "started, finished, open_count",
+    [(0, 0, 0), (1, 0, 1), (1, 1, 0), (2, 1, 1)],
+)
+def test_open_oneoffs_counts_the_started_oneoffs_not_yet_finished(started, finished, open_count):
+    def ev(kind, branch="oneoff", seq=3):
+        return {"type": f"craft.run.{kind}.v1", "seq": seq, "branch": branch, "data": {}}
+
+    log = [ev("worker-started")] * started + [ev("worker-finished")] * finished
+    log += [ev("worker-started", seq=2), ev("worker-started", branch="worker")]
+
+    assert len(run_engine.open_oneoffs(log, 3)) == open_count
+
+
 def test_oneoff_starts_the_oneoff_worker_when_it_is_named(world, tmp_path):
     world.open()
     brief = tmp_path / "brief.md"

@@ -110,8 +110,11 @@ that blocked a call of the parked role, as the worker guard recorded it in the r
 (`worker_guard.latest_denial`), when there is one.
 
 A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
-its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch the run parks
-`dispatch-refused`. Only `oneoff-worker` is accepted as the role: a --role whose tools line grants any tool
+its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch (or returns a dispatch of any other kind) the
+run parks `dispatch-refused`, with nothing recorded. A second one-off while one is open at the step visit (more
+`worker-started` than `worker-finished` events on the oneoff branch, see `open_oneoffs`) is refused
+`oneoff-already-open`; the dispatch is made before the run lock is taken, and the open check, the brief, the denial
+mark and the `worker-started` event all happen under one hold of the lock. Only `oneoff-worker` is accepted as the role: a --role whose tools line grants any tool
 other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool included) is refused
 `oneoff-role-not-read-only`, and any other role is
 refused `oneoff-role-not-oneoff-worker`. The one-off answers in
@@ -944,16 +947,21 @@ class Engine:
     def emit(self, kind, data, state, *, branch, attempt, step=None, seq=None):
         root = run_dir._ensure_root(self.ctx, self.placement, state.opened)
         with run_dir._locked(root, self.ctx.host, self.ctx.now):
-            return self.ctx.emit(
-                kind,
-                data,
-                state.opened,
-                step=step or state.step or "run",
-                seq=state.seq if seq is None else seq,
-                branch=branch,
-                attempt=attempt,
-                task=state.task,
-            )
+            return self.emit_locked(kind, data, state, branch=branch, attempt=attempt, step=step, seq=seq)
+
+    def emit_locked(self, kind, data, state, *, branch, attempt, step=None, seq=None):
+        """`emit` for a caller that already holds the run lock (the lock is not re-entrant)."""
+        run_dir._ensure_root(self.ctx, self.placement, state.opened)
+        return self.ctx.emit(
+            kind,
+            data,
+            state.opened,
+            step=step or state.step or "run",
+            seq=state.seq if seq is None else seq,
+            branch=branch,
+            attempt=attempt,
+            task=state.task,
+        )
 
     # -- usage -------------------------------------------------------------
 
@@ -1507,7 +1515,7 @@ class Engine:
         """Record the usage of a one-off worker the session started: a `worker-finished` event on the oneoff
         branch, nothing else (a one-off has no report to check and no step to route)."""
         here = [e for e in state.events if e["seq"] == state.seq and e["branch"] == ONEOFF_BRANCH]
-        if sum(_kind(e) == "worker-started" for e in here) <= sum(_kind(e) == "worker-finished" for e in here):
+        if not open_oneoffs(state.events, state.seq):
             raise EngineRefusal(
                 "no-open-attempt",
                 "no one-off worker is waiting to be recorded as returned",
@@ -1692,13 +1700,25 @@ class Engine:
         raw = self.read_file(self.a.file)
         kind, model = "ordinary", DEFAULT_MODEL
         dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
-        if dispatch is None:
+        if not isinstance(dispatch, dict) or dispatch.get("kind") != "ordinary":
             parked = _park("dispatch-refused", state.step, role=role)
             return self.say({"run": self.runid, **parked, "message": describe(parked)})
-        rel = self.store("oneoff", f"{state.seq:04d}-brief", raw)
-        self.store("oneoff", f"{state.seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode())
-        data = {"role": role, "wkind": kind, **({"model": model} if model else {})}
-        self.emit("worker-started", data, state, branch=ONEOFF_BRANCH, attempt=0, step=state.step or "oneoff")
+        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+            state = self.read()
+            if open_oneoffs(state.events, state.seq):
+                raise EngineRefusal(
+                    "oneoff-already-open",
+                    "a one-off worker is already open at this step",
+                    "wait for it to finish and run returned --branch oneoff for it, then start the next",
+                )
+            rel = self.store("oneoff", f"{state.seq:04d}-brief", raw)
+            self.store(
+                "oneoff", f"{state.seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode()
+            )
+            data = {"role": role, "wkind": kind, **({"model": model} if model else {})}
+            self.emit_locked(
+                "worker-started", data, state, branch=ONEOFF_BRANCH, attempt=0, step=state.step or "oneoff"
+            )
         return self.say(
             {
                 "run": self.runid,
@@ -1712,6 +1732,14 @@ class Engine:
                 "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
             }
         )
+
+
+def open_oneoffs(events_: list[dict], seq: int) -> list[dict]:
+    """The one-offs of a log still open at step visit `seq`: their `worker-started` events, oldest first, beyond
+    the count of `worker-finished` events on the oneoff branch there."""
+    here = [e for e in events_ if e["seq"] == seq and e["branch"] == ONEOFF_BRANCH]
+    started = [e for e in here if _kind(e) == "worker-started"]
+    return started[sum(_kind(e) == "worker-finished" for e in here) :]
 
 
 def _mark_number(path: Path) -> int:
