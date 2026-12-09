@@ -4190,11 +4190,11 @@ ABANDONED = {"unreadable": "worker-abandoned"}
 ONEOFF_STARTED = {"role": "oneoff-worker", "wkind": "ordinary"}
 
 
-def _check(world, branch="worker", attempt=1):
+def _check(world, branch="worker", attempt=1, context="returned"):
     argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run]
     with contextlib.redirect_stdout(io.StringIO()):
         code = run_dir.main(
-            ["check", *argv, "--branch", branch, "--attempt", str(attempt), "--context", "returned"], env=world.env
+            ["check", *argv, "--branch", branch, "--attempt", str(attempt), "--context", context], env=world.env
         )
     assert code == 0
 
@@ -4285,7 +4285,13 @@ def test_a_cut_off_at_one_branch_of_a_group_step_gets_only_that_branchs_outcome(
     for n in ("north", "south"):
         _check(world, n)
     for n in ("east", "west"):
-        _check(world, n)
+        _check(world, n, context="resume")
+    assert {e["branch"]: e["data"]["verdict"] for e in world.log("attempt-verdict")} == {
+        "north": "valid",
+        "south": "valid",
+        "east": "interrupted",
+        "west": "interrupted",
+    }
     _append_at_the_current_step(world, "report-outcome", {"outcome": "DONE"}, "south", 1)
     south_report = Path(by_branch["south"]["inputs"]["report_file"])
     reports = {n: Path(by_branch[n]["inputs"]["report_file"]).read_bytes() for n in ("north", "south")}
