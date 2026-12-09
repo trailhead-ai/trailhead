@@ -502,16 +502,55 @@ def test_a_check_changed_after_it_was_shown_is_refused_alone_and_asked_again_wit
     assert "the banner shows 4" in text
 
 
-def test_an_answer_refused_for_a_reason_that_may_pass_is_named_and_that_check_is_asked_again(check_world, lore):
-    to_the_batch(check_world, lore)
+def _how_of_ac6(body, n):
+    head, block = body.split("- **AC6.** pending check", 1)
+    return head + "- **AC6.** pending check" + block.replace("how: open the app", f"how: open the app v{n}", 1)
 
-    form(check_world, q1=("passed", ""), q2=("failed", f"the key was {SECRET}"), q3=("passed", ""), q4=("passed", ""))
+
+def _provoke_refusal(code, check_world, lore):
+    """Make the save of AC1 (the first answer of the batch) refuse for `code`; returns the note given for AC1."""
+    note = ""
+    if code == "credential-shaped-text":
+        note = f"the key was {SECRET}"
+    elif code == "field-too-long":
+        note = "x" * 1200
+    elif code == "write-failed":
+        lore.inject(lambda argv, stdin: argv[:2] in (["record", "update"], ["record", "amend"])
+                    and "--help" not in argv, returncode=1, stderr="boom", times=1)
+    elif code == "spec-unreadable":
+        lore.inject(["record", "show"], raises=FileNotFoundError(), times=1)
+    else:
+        def race(argv, stdin):
+            if argv[:2] in (["record", "update"], ["record", "amend"]) and "--help" not in argv and not race.busy \
+                    and race.count < 3:
+                race.busy = True
+                try:
+                    race.count += 1
+                    edit_spec(lore, lambda body: _how_of_ac6(body, race.count))
+                finally:
+                    race.busy = False
+            return False
+
+        race.busy, race.count = False, 0
+        lore.inject(race)
+    return note
+
+
+@pytest.mark.parametrize(
+    "code", ["credential-shaped-text", "write-failed", "stale", "spec-unreadable", "field-too-long"]
+)
+def test_an_answer_refused_for_any_reason_but_a_changed_check_is_named_and_not_asked_again(code, check_world, lore):
+    to_the_batch(check_world, lore)
+    note = _provoke_refusal(code, check_world, lore)
+
+    form(check_world, q1=("failed", note) if note else ("passed", ""), q2=("passed", ""), q3=("passed", ""),
+         q4=("passed", ""))
     second = check_world.next().json
 
-    assert "AC2 was not saved: your note looks like a credential." in message_of(second)
-    assert statuses(lore)["AC2"] == "waiting" and statuses(lore)["AC1"] == "passed"
-    assert asked(second) == ["AC2", "AC5", "AC6"]
-    assert keys("AC2").isdisjoint(state_of(check_world).not_to_ask_again)
+    assert "AC1 was not saved: " in message_of(second)
+    assert statuses(lore)["AC1"] == "waiting" and statuses(lore)["AC2"] == "passed"
+    assert asked(second) == ["AC5", "AC6"]
+    assert keys("AC1") <= state_of(check_world).not_to_ask_again
     assert SECRET not in json.dumps(check_world.stub.argvs) and SECRET not in json.dumps(check_world.lore.calls[-60:])
 
 

@@ -44,9 +44,7 @@ Ordering, saving and refusal handling are scripts and the step file. The skill h
   the one that does.
 - **Refusal handling.** A refusal on one answer never stops the batch's other answers. A check refused
   because it changed is asked again with the earlier answer shown. A check refused for any other reason
-  is named, with a fixed sentence per reason code, in the saved line and is not asked again in the run,
-  except a refusal that a retry could clear (a note that looks like a credential, a failed write, a
-  spec that kept changing, a spec that could not be read), which stays askable.
+  is named, with a fixed sentence per reason code, in the saved line and is not asked again in the run.
 - **Take-back.** The checks a batch closed are listed with the lore command that reopens each, and what
   a reopen costs. The command is printed for the operator, never run by the session.
 - **State and progress.** The run's state file holds the skipped, settled and awaiting-description

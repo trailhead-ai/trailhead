@@ -77,7 +77,6 @@ RENDER_STEPS = ("ask-batch", "ask-followup")
 PROGRESS_FILE = "check-run-progress.json"
 CHANGED_CODES = ("criterion-changed", "check-changed", "how-changed")
 UNKNOWN = "unknown"
-TRANSIENT_CODES = ("credential-shaped-text", "write-failed", "stale", "spec-unreadable")
 SAVED_AS = {"passed": "passed", "failed": "failed", "close": "closed"}
 
 
@@ -233,7 +232,7 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
         elif result.code in CHANGED_CODES:
             prog["refused_as_changed"] = [r for r in prog["refused_as_changed"] if _key(r) != key]
             prog["refused_as_changed"].append([key[0], key[1], answer])
-        elif result.code not in TRANSIENT_CODES:
+        else:
             settled.add(key)
     after = save_mod.read_closed(runner, vault, spec_id)
     closed_now = [] if after is None or prog["closed_before"] == UNKNOWN else sorted(after - set(prog["closed_before"]))
