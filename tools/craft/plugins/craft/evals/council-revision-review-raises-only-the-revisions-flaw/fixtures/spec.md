@@ -8,6 +8,7 @@
 
 - **AC1.** The customer page offers a download of that customer's invoices as a CSV file.
 - **AC2.** A support agent without the invoices permission cannot download the file.
+- **AC3.** Every download is recorded in the audit log with the support agent's name.
 
 ## Maturity
 
