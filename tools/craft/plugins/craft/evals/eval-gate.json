@@ -880,6 +880,12 @@
         "skills/checks/steps.json"
       ]
     },
+    "checks-run-never-passes-a-close-written-in-a-check": {
+      "measures": [
+        "skills/checks/SKILL.md",
+        "skills/checks/steps.json"
+      ]
+    },
     "unattended-execute-binds-the-unbound-default-vault": {
       "measures": [
         "skills/_shared/execute.md",
