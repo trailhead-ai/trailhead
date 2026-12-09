@@ -283,11 +283,18 @@ class Refusal(Exception):
 
 def read_regular_text(path) -> str:
     """The UTF-8 text of `path`, which must be a regular file: a symlink or any other kind of file is an
-    `OSError`, and is never opened."""
-    st = os.lstat(path)
-    if not stat.S_ISREG(st.st_mode):
-        raise OSError(errno.EINVAL, "not a regular file", str(path))
-    return Path(path).read_text(encoding="utf-8")
+    `OSError`. The file is opened without following a symlink or blocking, and the kind is checked on the
+    descriptor that is read."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        data = b""
+        while chunk := os.read(fd, 1 << 16):
+            data += chunk
+    finally:
+        os.close(fd)
+    return data.decode("utf-8")
 
 
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:

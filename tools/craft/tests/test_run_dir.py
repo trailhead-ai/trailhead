@@ -8,6 +8,7 @@ install. Host identity is a hosts.toml in a per-host camp config directory.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -1882,3 +1883,60 @@ class TestEvidenceBacksSuccess:
         assert (r.code, r.reason) == (2, "symlink")
         (root / "steps" / "stray").unlink()
         assert call("retry", "--run", run, "--branch", "a", repo=repo).code == 0
+
+
+@pytest.fixture
+def hang_guard():
+    """Fails the test, rather than hanging the suite, when a read blocks on a FIFO."""
+    import signal
+
+    def fire(signum, frame):
+        raise AssertionError("the read blocked")
+
+    previous = signal.signal(signal.SIGALRM, fire)
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, previous)
+
+
+def test_read_regular_text_returns_the_text_of_a_regular_file(tmp_path):
+    target = tmp_path / "f.json"
+    target.write_text("héllo", encoding="utf-8")
+
+    assert run_dir.read_regular_text(target) == "héllo"
+
+
+@pytest.mark.parametrize("kind", ["symlink-to-a-regular-file", "directory", "fifo"])
+def test_read_regular_text_refuses_a_file_that_is_not_a_plain_regular_file(kind, tmp_path, hang_guard):
+    path = tmp_path / "f.json"
+    if kind == "symlink-to-a-regular-file":
+        (tmp_path / "real.json").write_text("{}")
+        path.symlink_to(tmp_path / "real.json")
+    elif kind == "directory":
+        path.mkdir()
+    else:
+        os.mkfifo(path)
+
+    with pytest.raises(OSError):
+        run_dir.read_regular_text(path)
+
+
+def test_read_regular_text_does_not_block_on_a_file_swapped_for_a_fifo_after_it_was_checked(
+    tmp_path, monkeypatch, hang_guard
+):
+    path = tmp_path / "f.json"
+    path.write_text("{}")
+    real_lstat = os.lstat
+
+    def lstat_then_swap(target, *args, **kwargs):
+        done = real_lstat(target, *args, **kwargs)
+        if str(target) == str(path) and path.exists() and not path.is_symlink() and path.is_file():
+            path.unlink()
+            os.mkfifo(path)
+        return done
+
+    monkeypatch.setattr(os, "lstat", lstat_then_swap)
+
+    with contextlib.suppress(OSError):
+        run_dir.read_regular_text(path)
