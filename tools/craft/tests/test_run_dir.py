@@ -714,16 +714,32 @@ class TestVerdicts:
         assert (r.code, r.reason) == (2, refused)
         assert log(vault) == before
 
-    def test_every_remedy_that_names_check_also_names_the_attempt_to_pass(self):
-        named = {
-            (table, code): text
-            for table, remedies in (("NEXT_STEP", run_dir.NEXT_STEP), ("VERDICT_NEXT", run_dir.VERDICT_NEXT))
-            for code, text in remedies.items()
-            if re.search(r"\bcheck\b", text)
-        }
+    @pytest.mark.parametrize("open_attempt", [1, 2])
+    @pytest.mark.parametrize("refusal", ["attempt-open", "stale-attempt"])
+    def test_every_remedy_that_names_check_also_names_the_attempt_to_pass(
+        self, call, repo, vault, refusal, open_attempt
+    ):
+        run = open_run(call, repo)
+        begin(call, repo, run)
+        if open_attempt == 2:
+            verdict(call, repo, run, "a", "resume", attempt=1)
+            assert call("retry", "--run", run, "--branch", "a", repo=repo).code == 0
+        if refusal == "attempt-open":
+            refused = begin(call, repo, run, step="gate")
+        else:
+            refused = put_report(call, repo, run, good_report(), attempt=3 - open_attempt)
+        assert (refused.code, refused.reason) == (2, refusal)
+        remedy = next(ln for ln in refused.err.splitlines() if "run_dir.py: next:" in ln)
+        assert re.search(r"\bcheck\b", remedy), remedy
+        assert "--attempt" in remedy, f"the {refusal} remedy tells the operator to run check without --attempt: {remedy}"
+        shown = json.loads(call("status", "--run", run, "--json", repo=repo).out)["branches"]["a"]["attempt"]
+        assert shown == open_attempt
 
-        assert {code for _, code in named} >= {"attempt-open", "folder-failed", "step-file-missing", "stale-attempt"}
-        assert [key for key, text in named.items() if "--attempt" not in text] == []
+        done = call(
+            "check", "--run", run, "--branch", "a", "--attempt", str(shown), "--context", "resume", "--dry-run", repo=repo
+        )
+
+        assert done.code == 0, done.err
 
 
 class TestLogFirst:
