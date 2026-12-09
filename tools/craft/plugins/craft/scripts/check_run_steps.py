@@ -88,7 +88,7 @@ def _fresh_progress() -> dict:
     return {
         "vault": None, "opened": False, "pending_last": 0, "stopped": False, "problem": None,
         "saved": [], "skipped": [], "closed": [], "unsaved": [], "awaiting": [], "refused_as_changed": [],
-        "closed_before": None, "carry": {"saved": "", "takeback": ""}, "batch": {"items": [], "opening": "", "saved": "", "takeback": "",
+        "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""}, "batch": {"items": [], "opening": "", "saved": "", "takeback": "",
                                                            "notice": ""},
     }
 
@@ -205,9 +205,9 @@ def _next(run, runner) -> str:
 # -- saving --------------------------------------------------------------------------------------------------
 
 
-def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
-    """Save each job `(key, shown, answer, note)`; returns the saved-line outcomes, the keys to ask no more and the
-    criteria the jobs closed."""
+def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list, bool]:
+    """Save each job `(key, shown, answer, note)`; returns the saved-line outcomes, the keys to ask no more, the
+    criteria the jobs closed and whether lore could not say which criteria the batch closed."""
     spec_id = f"spec/{run.spec}"
     vault = prog["vault"]
     if prog["closed_before"] is None:
@@ -239,8 +239,10 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
     closed_now = [] if after is None or prog["closed_before"] == UNKNOWN else sorted(
         (after - set(prog["closed_before"])) & ours
     )
+    unknown = bool(ours) and (after is None or prog["closed_before"] == UNKNOWN)
+    prog["closed_unknown"] = prog["closed_unknown"] or unknown
     prog["closed"] = sorted({*prog["closed"], *closed_now})
-    return outcomes, settled, closed_now
+    return outcomes, settled, closed_now, unknown
 
 
 def _write_state(run, prog: dict, new_state, before_rename) -> bool:
@@ -255,9 +257,12 @@ def _write_state(run, prog: dict, new_state, before_rename) -> bool:
     return True
 
 
-def _carry(prog: dict, run, outcomes: list, closed_now: list) -> None:
+def _carry(prog: dict, run, outcomes: list, closed_now: list, unknown: bool) -> None:
     prog["carry"]["saved"] = render.saved_line(outcomes)
-    take = render.takeback_text(run.spec, prog["vault"] or "", closed_now)
+    take = "\n".join(
+        t for t in (render.takeback_text(run.spec, prog["vault"] or "", closed_now),
+                    render.NO_TAKE_BACK_NOTICE if unknown else "") if t
+    )
     prog["carry"]["takeback"] = "\n".join(t for t in (prog["carry"]["takeback"], take) if t)
     prog["closed_before"] = None
 
@@ -290,11 +295,11 @@ def _save(run, runner, before_rename) -> str:
             skips.add(key)
         elif number not in wait:
             jobs.append((key, shown, SAVED_AS[answer.kind], answer.note))
-    outcomes, settled, closed_now = _apply_saves(run, runner, prog, jobs)
+    outcomes, settled, closed_now, unknown = _apply_saves(run, runner, prog, jobs)
     awaiting = {_key(items[n - 1]["key"]) for n in wait}
     prog["skipped"] = sorted({*map(tuple, prog["skipped"]), *skips})
     prog["awaiting"] = [[n, items[n - 1]["key"]] for n in wait]
-    _carry(prog, run, outcomes, closed_now)
+    _carry(prog, run, outcomes, closed_now, unknown)
     _store_progress(run, prog)
     new = check_run_state.RunState(
         state.skipped | skips, state.not_to_ask_again | settled, state.awaiting_description | awaiting
@@ -322,11 +327,11 @@ def _save_followup(run, runner, before_rename) -> str:
         return "refused"
     shown = {_key(i["key"]): save_mod.Shown(**i["shown"]) for i in prog["batch"]["items"]}
     jobs = [(asked[n], shown[asked[n]], "failed", words) for n, words in sorted(read.descriptions.items())]
-    outcomes, settled, closed_now = _apply_saves(run, runner, prog, jobs)
+    outcomes, settled, closed_now, unknown = _apply_saves(run, runner, prog, jobs)
     blanks = {asked[n] for n in read.unsaved}
     prog["unsaved"] += [[n, list(asked[n])] for n in read.unsaved]
     prog["awaiting"] = []
-    _carry(prog, run, outcomes, closed_now)
+    _carry(prog, run, outcomes, closed_now, unknown)
     prog["batch"]["notice"] = ""
     _store_progress(run, prog)
     new = check_run_state.RunState(
@@ -363,6 +368,8 @@ def _finish(run, runner) -> list[str]:
         run.spec, saved=saved, skipped=len(prog["skipped"]), closed=prog["closed"], stopped=stopped,
         pending_left=pending_left, unsaved=unsaved, vault=prog["vault"] or "", last_saved="" if shown_in_followup else prog["carry"]["saved"],
     )
+    if prog["closed_unknown"]:
+        lines.append(render.NO_TAKE_BACK_NOTICE)
     return [prog["problem"], *lines] if prog["problem"] else lines
 
 

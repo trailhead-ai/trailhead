@@ -166,6 +166,12 @@ def saved_line(outcomes) -> str:
     return " ".join(parts)
 
 
+NO_TAKE_BACK_NOTICE = (
+    "Which criteria this batch closed could not be worked out, so no way to take them back is shown; "
+    "check the spec's criteria by hand."
+)
+
+
 def _takeback_lines(spec_name, vault, closed) -> list[str]:
     printable = check_run.safe_name(spec_name) and check_run.safe_name(vault) and "/" not in vault
     lines = []

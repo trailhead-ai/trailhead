@@ -39,6 +39,10 @@ import waiting_gate  # noqa: E402
 
 STEP_FILE = SCRIPTS.parent / "skills" / "checks" / "steps.json"
 TAKE_BACK = "--reopen AC4"
+NO_TAKE_BACK_NOTICE = (
+    "Which criteria this batch closed could not be worked out, so no way to take them back is shown; "
+    "check the spec's criteria by hand."
+)
 
 
 class Interrupted(Exception):
@@ -607,9 +611,11 @@ def test_a_batch_whose_closed_criteria_cannot_be_read_offers_no_take_back(failin
     text = message_of(second)
     assert text.startswith("Saved: AC1 passed, AC2 passed, AC3 passed, AC4 passed.")
     assert "--reopen" not in text and "Taking back" not in text
+    assert NO_TAKE_BACK_NOTICE in text
     passed_all(check_world, 2)
     end = check_world.next().json
     assert "--reopen AC1" not in end["report"] and "--reopen AC2" not in end["report"]
+    assert NO_TAKE_BACK_NOTICE in end["report"].splitlines()
 
 
 def test_a_criterion_closed_by_another_writer_during_the_batch_gets_no_take_back(check_world, lore):

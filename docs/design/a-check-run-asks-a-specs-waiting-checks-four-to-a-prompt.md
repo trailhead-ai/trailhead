@@ -46,7 +46,7 @@ Ordering, saving and refusal handling are scripts and the step file. The skill h
   because it changed is asked again with the earlier answer shown. A check refused for any other reason
   is named, with a fixed sentence per reason code, in the saved line and is not asked again in the run.
 - **Take-back.** The checks a batch closed are listed with the lore command that reopens each, and what
-  a reopen costs. The command is printed for the operator, never run by the session.
+  a reopen costs. The command is printed for the operator, never run by the session. Only criteria the batch's own passed or close answers closed are listed; when lore cannot say which criteria a batch closed, the next batch's message and the end report carry a fixed notice to check the spec's criteria by hand instead.
 - **State and progress.** The run's state file holds the skipped, settled and awaiting-description
   checks and is written only through `check_run_state.write_state`. The batch on show, the saved
   answers and the pending saved line live in a progress file in the run directory, written before the
