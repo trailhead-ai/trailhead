@@ -149,6 +149,14 @@ inside it, skips an outcome already recorded for the attempt and otherwise write
 re-read and write happen under the lock. `settlements` then lists what was recorded, and `then` is `next`. Only
 `next` names the step to go on with, and it never settles anything, because it also runs while a worker still works.
 
+Resume then says where the run stands. `standing` is at most five plain lines built by `Engine.standing` from the
+run state, the settlements and `next_action` only, never from a report, answer or record body: ritual and spec, the
+step, what the run waits on or what was cut off, how long since the last event (`since_seconds`, taken before any
+write) and, only without --confirm and with settlements to record, how many verdicts and outcomes are still to be
+confirmed. The line about what comes next is read from `next_action` over the log after the writes with --confirm,
+and without it over the log with the planned events added in memory (`planned_events`), so the preview and the
+confirmed run describe the same state apart from the sentence about what is to be confirmed.
+
 Two more settlements join the plan, `settlements` entries of kind `outcome` and `oneoff`, under the same --confirm.
 A worker branch whose last verdict is valid and has no `report-outcome` (the session stopped between the two) gets
 the outcome recorded from its report, only when the report's hash still equals the verdict's `reportsha`; a report
@@ -1029,16 +1037,19 @@ class Engine:
 
     # -- step file and records ---------------------------------------------
 
-    def stepfile(self) -> dict:
+    def stepfile(self, harness_names: list[str] | None = None) -> dict:
+        """The loaded step file; `harness_names` stands in for the harness registry's, for a caller (resume) that
+        must not depend on the registry being readable."""
         if self._stepfile is None:
-            self._stepfile = self._load_stepfile()
+            self._stepfile = self._load_stepfile(harness_names)
         return self._stepfile
 
-    def _load_stepfile(self) -> dict:
+    def _load_stepfile(self, harness_names: list[str] | None = None) -> dict:
         if not self.a.steps:
             raise EngineRefusal("usage", "--steps is required", "pass --steps naming the ritual's step file")
         try:
-            sf = steps.load_steps(self.a.steps, agents_dir=self.agents_dir, harness_names=self.harness_reader())
+            names = self.harness_reader() if harness_names is None else harness_names
+            sf = steps.load_steps(self.a.steps, agents_dir=self.agents_dir, harness_names=names)
         except steps.StepFileError as e:
             raise EngineRefusal(e.code, e.message, "repair the step file") from None
         except steps.HarnessNamesUnavailable as e:
@@ -1761,6 +1772,7 @@ class Engine:
         changed = [p for p in plan if p["reason"] == REPORT_CHANGED]
         plan = [p for p in plan if p["reason"] != REPORT_CHANGED]
         settlements = self.record_settlements(plan) if confirmed else plan
+        standing = self.standing(state, steps_file, settlements, since, confirmed)
         message = f"Resuming run {state.opened['runid']}, last active {since} seconds ago."
         if changed:
             names = ", ".join(f"{p['branch']} attempt {p['attempt']}" for p in changed)
@@ -1779,11 +1791,32 @@ class Engine:
                 run=state.opened["runid"],
                 since_seconds=since,
                 steps_file=str(steps_file),
+                standing=standing,
                 settlements=settlements,
                 then="confirm" if plan and not confirmed else "next",
                 message=message,
             )
         )
+
+    def standing(self, state, steps_file: Path, settlements: list[dict], since: int, confirmed: bool) -> list[str]:
+        """Where the run stands once the settlements are applied, in at most five plain lines: the log read again
+        after the writes when `confirmed`, else the log with the planned events added in memory, so the preview and
+        the confirmed run describe the same state. Built from the run state, the settlements and `next_action`
+        only: no report, answer or record body is read."""
+        self.a.steps = str(steps_file)
+        sf = self.stepfile([])
+        events_ = self.read().events if confirmed else state.events + planned_events(state, settlements)
+        action = next_action(events_, sf)
+        opened = state.opened
+        lines = [
+            f"Ritual {opened['ritual']} on spec {opened['spec']}.",
+            f"At step {state.step}." if state.step else "No step has been entered yet.",
+            _say_action(action, events_, sf, state),
+            f"The last event was {since} seconds ago.",
+        ]
+        if not confirmed and settlements:
+            lines.append(_say_to_confirm(settlements))
+        return lines
 
     def settlement_plan(self, state) -> list[dict]:
         """What resume would record for the attempts a dead session left open: for each branch of the current step
@@ -2057,6 +2090,104 @@ def _settlement(
         "reason": reason,
         "outcome": outcome,
     }
+
+
+def planned_events(state, settlements: list[dict]) -> list[dict]:
+    """The events recording `settlements` would add to the log, in memory and never written, built on the run's
+    last event so `next_action` can read them: a verdict, and for a valid one the outcome of its report."""
+    template = state.events[-1]
+    added = []
+
+    def add(kind: str, data: dict, branch: str, attempt: int) -> None:
+        added.append(
+            {
+                **template,
+                "type": f"{events.TYPE_PREFIX}{kind}.v{events.VERSION}",
+                "step": state.step,
+                "seq": state.seq,
+                "branch": branch,
+                "attempt": attempt,
+                "data": data,
+            }
+        )
+
+    for s in settlements:
+        if s["kind"] == "oneoff":
+            continue
+        if s["kind"] == "verdict":
+            add("attempt-verdict", {"verdict": s["verdict"], "reason": s["reason"]}, s["branch"], s["attempt"])
+        if s["outcome"]:
+            add("report-outcome", {"outcome": s["outcome"]}, s["branch"], s["attempt"])
+    return added
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _say_to_confirm(settlements: list[dict]) -> str:
+    verdicts = sum(s["kind"] == "verdict" for s in settlements)
+    outcomes = sum(bool(s["outcome"]) for s in settlements)
+    oneoffs = sum(s["kind"] == "oneoff" for s in settlements)
+    text = f"{_count(verdicts, 'verdict')} and {_count(outcomes, 'outcome')}"
+    if oneoffs:
+        text += f" and {_count(oneoffs, 'one-off worker')} to close"
+    return f"{text} are still to be confirmed: run resume --confirm to record them."
+
+
+def _why_retried(history: list[dict], seq, branch: str, attempt: int) -> str:
+    """How the attempt before `attempt` of `branch` ended at step visit `seq`: cut off, or failed with its reason."""
+    verdict = next(
+        e["data"]
+        for e in history
+        if _kind(e) == "attempt-verdict" and (e["seq"], e["branch"], e["attempt"]) == (seq, branch, attempt - 1)
+    )
+    return "was cut off" if verdict["verdict"] == "interrupted" else f"failed ({verdict['reason']})"
+
+
+def _say_worker_entry(entry: dict, history: list[dict], seq) -> str:
+    phase = entry["phase"]
+    if phase == "retry":
+        return f"{_why_retried(history, seq, entry['branch'], entry['attempt'])}, so it will be retried"
+    if phase == "resume":
+        return "has not reported"
+    return "is to be started"
+
+
+def _say_action(action: dict, history: list[dict], sf: dict, state) -> str:
+    """The line that says what the run waits on or what comes next, from the action `next_action` names."""
+    kind, phase, step = action["action"], action["phase"], action.get("step")
+    kind_of_step = sf["steps"][step]["kind"] if step in sf["steps"] else None
+    if kind == "park":
+        reason = action["reason"] + (f" ({action['reason_code']})" if action.get("reason_code") else "")
+        return f"The run is parked at step {step}: {reason}."
+    if phase == "begin":
+        lead = f"Moving on to step {step}" if state.step else f"Starting at step {step}"
+        what = {
+            "worker": "a worker will be started",
+            "ask": "the operator will be asked",
+            "script": "its script will be run",
+        }.get(kind_of_step, "the ritual ends")
+        return f"{lead}, where {what}."
+    if kind == "ask":
+        if phase == "waiting":
+            form = sf["steps"][step]["form"]
+            if form == "questions":
+                return f"Questions are waiting on the operator at step {step}."
+            return f"Waiting on the operator to answer step {step}."
+        return f"Step {step} is about to ask the operator."
+    if kind == "script-run":
+        return f"Step {step} is about to run its script."
+    if kind == "end":
+        return f"The run is at its end step {step}."
+    entries = action["branches"] if kind == "workers" else [action | {"branch": WORKER_BRANCH}]
+    if kind == "worker":
+        entry = entries[0]
+        if entry["phase"] == "dispatch":
+            return f"A worker is to be started for step {step} (attempt {entry['attempt']})."
+        return f"A worker was started for step {step} and {_say_worker_entry(entry, history, action['seq'])}."
+    parts = [f"{e['branch']} {_say_worker_entry(e, history, action['seq'])}" for e in entries]
+    return f"Workers were started for step {step}: " + "; ".join(parts) + "."
 
 
 def _say_settlements(settlements: list[dict]) -> str:

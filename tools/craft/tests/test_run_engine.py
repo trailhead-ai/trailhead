@@ -17,7 +17,7 @@ import os
 import subprocess
 import sys
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -4375,3 +4375,256 @@ def test_a_report_behind_a_symlink_records_no_outcome_though_its_bytes_match_the
         assert r.json["settlements"] == []
         assert "report-changed" in r.json["message"]
     assert _log_bytes(world) == before
+
+
+# -- resume says where the run stands ------------------------------------------
+
+
+def _standing_root(world, doc, ritual):
+    """A craft folder whose skills/<ritual>/steps.json is `doc`, so resume finds the step file the run was driven
+    with; its scripts folder, the one resume takes the steps file's place from."""
+    craft = world.tmp_path / "craft"
+    (craft / "skills" / ritual).mkdir(parents=True, exist_ok=True)
+    (craft / "skills" / ritual / "steps.json").write_text(json.dumps(doc))
+    (craft / "scripts").mkdir(exist_ok=True)
+    return craft / "scripts"
+
+
+def _resume_standing(world, doc, ritual, *args, **kw):
+    r = world.engine("resume", *args, steps=False, scripts_dir=_standing_root(world, doc, ritual), **kw)
+    assert r.code == 0, r.err
+    return r.json
+
+
+def _apart_from_the_confirm_sentence(standing):
+    return [ln for ln in standing if "to be confirmed" not in ln]
+
+
+def _check_now(world, attempt=1):
+    argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--branch", "worker"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert run_dir.main(["check", *argv, "--attempt", str(attempt), "--context", "returned"], env=world.env) == 0
+
+
+def _retry_now(world):
+    argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--branch", "worker"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert run_dir.main(["retry", *argv], env=world.env) == 0
+
+
+def _answer_confirm(world):
+    reply = world.tmp_path / "confirm.txt"
+    reply.write_text("go ahead")
+    assert world.engine("answer", "--kind", "confirm", "--file", str(reply)).code == 0
+
+
+def _world_shape_fresh(world, ok):
+    pass
+
+
+def _world_shape_worker_started(world, ok):
+    engine = _engine(world)
+    engine.begin(load(world.doc)["steps"][next(iter(load(world.doc)["steps"]))], "worker", engine.read())
+
+
+def _world_shape_worker_running(world, ok):
+    world.next()
+
+
+def _world_shape_worker_returned_valid(world, ok):
+    world.put_report(world.next().json, ok)
+    world.returned()
+
+
+def _world_shape_failed_once(world, ok):
+    world.next()
+    _check_now(world)
+
+
+def _world_shape_failed_once_and_retried(world, ok):
+    _world_shape_failed_once(world, ok)
+    _retry_now(world)
+
+
+def _world_shape_failed_twice(world, ok):
+    _world_shape_failed_once(world, ok)
+    world.next()
+    _check_now(world, 2)
+
+
+def _world_shape_waiting_on_answer(world, ok):
+    _world_shape_worker_returned_valid(world, ok)
+    world.next()
+
+
+def _world_shape_answered(world, ok):
+    _world_shape_waiting_on_answer(world, ok)
+    _answer_confirm(world)
+
+
+NEXT_WORKER = {"propose": "build", "draft": "ship"}
+STANDS = {
+    "shape_fresh": lambda w, a: [f"starting at step {w}", "a worker will be started"],
+    "shape_worker_started": lambda w, a: [f"a worker is to be started for step {w}"],
+    "shape_worker_running": lambda w, a: [f"a worker was started for step {w}", "cut off", "will be retried"],
+    "shape_worker_returned_valid": lambda w, a: [f"moving on to step {a}"],
+    "shape_failed_once": lambda w, a: [f"a worker was started for step {w}", "failed (report-missing)", "retried"],
+    "shape_failed_once_and_retried": lambda w, a: [f"a worker is to be started for step {w}"],
+    "shape_failed_twice": lambda w, a: [f"parked at step {w}", "second-failure (report-missing)"],
+    "shape_waiting_on_answer": lambda w, a: [f"waiting on the operator to answer step {a}"],
+    "shape_answered": lambda w, a: [f"moving on to step {NEXT_WORKER[w]}"],
+}
+
+
+@pytest.mark.parametrize("shape, kind, phase", SHAPES, ids=lambda v: getattr(v, "__name__", v))
+@pytest.mark.parametrize("doc, worker, ask, ok, other", FILES, ids=["alpha", "beta"])
+def test_resume_says_where_the_run_stands_at_each_history_shape_for_every_step_file(
+    world, doc, worker, ask, ok, other, shape, kind, phase
+):
+    world.use(doc).open(doc["ritual"])
+    globals()[f"_world_{shape.__name__}"](world, ok)
+
+    standing = _resume_standing(world, doc, doc["ritual"])["standing"]
+
+    text = " ".join(standing).lower()
+    for fragment in STANDS[shape.__name__](worker, ask):
+        assert fragment in text, standing
+    assert 1 <= len(standing) <= 5 and all(isinstance(ln, str) and ln for ln in standing)
+
+
+@pytest.mark.parametrize("mode", [[], ["--confirm"]], ids=["preview", "confirmed"])
+def test_a_valid_report_with_no_verdict_is_described_as_moving_on_never_as_a_worker_still_running(world, mode):
+    _cut_off(world, "valid")
+
+    standing = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice", *mode)["standing"]
+
+    text = " ".join(standing).lower()
+    assert "moving on to step confirm" in text
+    assert "has not reported" not in text and "cut off" not in text
+
+
+@pytest.mark.parametrize("mode", [[], ["--confirm"]], ids=["preview", "confirmed"])
+def test_a_run_with_no_report_is_described_as_cut_off_and_about_to_be_retried(world, mode):
+    _cut_off(world)
+
+    standing = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice", *mode)["standing"]
+
+    text = " ".join(standing).lower()
+    assert "cut off" in text and "will be retried" in text
+    assert "moving on" not in text
+
+
+@pytest.mark.parametrize("case", ["a-valid-report", "no-report", "a-council-with-two-reports"])
+def test_the_preview_and_the_confirmed_run_print_the_same_standing_apart_from_what_is_to_be_confirmed(world, case):
+    doc = COUNCIL if case == "a-council-with-two-reports" else PROPOSE_CONFIRM_BUILD
+    SETTLE_CASES[case][0](world)
+
+    preview = _resume_standing(world, doc, "slice")["standing"]
+    confirmed = _resume_standing(world, doc, "slice", "--confirm")["standing"]
+
+    assert "to be confirmed" in " ".join(preview)
+    assert "to be confirmed" not in " ".join(confirmed)
+    assert _apart_from_the_confirm_sentence(preview) == _apart_from_the_confirm_sentence(confirmed)
+
+
+def test_the_sentence_about_what_is_to_be_confirmed_counts_the_verdicts_and_outcomes_it_would_record(world):
+    _cut_off_council(world)
+
+    preview = _resume_standing(world, COUNCIL, "slice")["standing"]
+
+    (sentence,) = [ln for ln in preview if "to be confirmed" in ln]
+    assert "4 verdicts and 2 outcomes" in sentence and "resume --confirm" in sentence
+
+
+def test_a_run_with_nothing_to_settle_has_no_sentence_about_what_is_to_be_confirmed(world):
+    _cut_off(world)
+    world.next()
+
+    standing = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice", "--confirm")["standing"]
+    again = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")["standing"]
+
+    assert "to be confirmed" not in " ".join(standing + again)
+
+
+def test_a_report_body_planted_in_the_run_directory_never_appears_in_the_standing(world):
+    planted = "PLANTED-REPORT-BODY-7f3a"
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    world.put_report(world.next().json, summary=planted)
+    (world.run_root() / "notes.txt").write_text(planted)
+
+    out = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")
+
+    assert planted not in json.dumps(out["standing"])
+    assert "moving on" in " ".join(out["standing"]).lower()
+
+
+def test_an_operator_answer_planted_in_the_run_directory_never_appears_in_the_standing(world):
+    planted = "PLANTED-ANSWER-9c1d"
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    _world_shape_waiting_on_answer(world, "DONE")
+    reply = world.tmp_path / "reply.txt"
+    reply.write_text(planted)
+    assert world.engine("answer", "--kind", "confirm", "--file", str(reply)).code == 0
+    assert planted in "".join(p.read_text() for p in (world.run_root() / "answers").iterdir())
+
+    out = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")
+
+    assert planted not in json.dumps(out["standing"])
+    assert "moving on to step build" in " ".join(out["standing"]).lower()
+
+
+@pytest.mark.parametrize("mode", [[], ["--confirm"]], ids=["preview", "confirmed"])
+def test_a_questions_ask_waiting_on_the_operator_says_questions_are_waiting_and_leaves_them_unchanged(world, mode):
+    _reach_questions_ask(world, GOOD_QUESTIONS)
+    world.next()
+    engine = _engine(world)
+    before = engine.shown_questions(engine.read())
+
+    standing = _resume_standing(world, QUESTIONS_REVIEW, "alpha", *mode)["standing"]
+
+    engine = _engine(world)
+    assert engine.shown_questions(engine.read()) == before == GOOD_QUESTIONS["questions"]
+    assert "questions are waiting on the operator at step review" in " ".join(standing).lower()
+
+
+def test_since_seconds_is_the_age_of_the_last_event_before_any_write_the_command_made(world):
+    _cut_off(world)
+    last = max(events.parse_time(e["time"]) for e in world.log())
+    clock = lambda: last + timedelta(seconds=90)  # noqa: E731
+    before = len(world.log())
+
+    out = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice", "--confirm", now=clock)
+
+    assert len(world.log()) > before
+    assert out["since_seconds"] == 90
+    assert "90 seconds" in " ".join(out["standing"])
+
+
+@pytest.mark.parametrize("mode", [[], ["--confirm"]], ids=["preview", "confirmed"])
+def test_a_council_with_two_reports_names_the_two_branches_that_will_be_retried_and_not_the_others(world, mode):
+    _cut_off_council(world)
+
+    standing = _resume_standing(world, COUNCIL, "slice", *mode)["standing"]
+
+    (line,) = [ln for ln in standing if ln.startswith("Workers were started for step council")]
+    assert "east was cut off, so it will be retried" in line and "west was cut off, so it will be retried" in line
+    assert "north" not in line and "south" not in line
+
+
+def test_the_sentence_about_what_is_to_be_confirmed_counts_a_missing_outcome_apart_from_a_verdict(world):
+    _cut_off_after_the_verdict(world)
+
+    preview = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")["standing"]
+
+    (sentence,) = [ln for ln in preview if "to be confirmed" in ln]
+    assert sentence.startswith("0 verdicts and 1 outcome are still to be confirmed")
+    assert "moving on to step confirm" in " ".join(preview).lower()
+
+
+def test_the_sentence_about_what_is_to_be_confirmed_counts_a_oneoff_that_will_be_closed(world, tmp_path):
+    _open_slice_with_a_oneoff(world, tmp_path)
+
+    preview = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")["standing"]
+
+    (sentence,) = [ln for ln in preview if "to be confirmed" in ln]
+    assert sentence.startswith("0 verdicts and 0 outcomes and 1 one-off worker to close are still to be confirmed")
