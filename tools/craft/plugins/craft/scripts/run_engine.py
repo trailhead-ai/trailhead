@@ -121,6 +121,16 @@ refused `oneoff-role-not-oneoff-worker`. The one-off answers in
 its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
 blocking denial of that role in the run directory, when there is one.
 
+Resume (`resume [--run R] [--confirm]`) prints exactly one JSON object with the keys of `resume_output`: action
+(`none` when no run is open here, `choose-run` when more than one is and none is named, else `resume`), run,
+confirmed (true only when --confirm was passed; the flag does nothing else yet), runs (the open runs as {run,
+ritual, spec, since_seconds}, filled for `choose-run`), since_seconds (read before anything is written), steps_file
+(`skills/<ritual>/steps.json` of the ritual the run-opened event recorded, so the session passes no --steps),
+standing, settlements, then (`stop`, `confirm` or `next`) and message. `none` and `choose-run` exit 0 and write
+nothing to the log. Going on refuses `run-closed` for a closed run, `unsafe-value` for a ritual that is not
+step-name-shaped and `steps-file-missing` (the reason names the file) for a ritual with no steps file; a run held by
+another host is refused `not-run-holder` as the other commands refuse it.
+
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
 records.
@@ -1665,6 +1675,60 @@ class Engine:
             }
         )
 
+    def cmd_resume(self) -> int:
+        confirmed = bool(self.a.confirm)
+        if self.a.run is None:
+            runs = run_dir.list_open_runs(self.ctx, self.a.repo)
+            if not runs:
+                return self.say(
+                    resume_output(
+                        "none",
+                        confirmed=confirmed,
+                        then="stop",
+                        message="No run is open here. Start the ritual you want to run.",
+                    )
+                )
+            if len(runs) > 1:
+                return self.say(
+                    resume_output(
+                        "choose-run",
+                        confirmed=confirmed,
+                        runs=runs,
+                        then="stop",
+                        message=f"{len(runs)} runs are open here. Say which one to resume, then run resume --run <run>.",
+                    )
+                )
+        state = self.read()
+        if state.closed:
+            raise EngineRefusal("run-closed", "the run is closed", "open a new run")
+        since = run_dir._since(self.ctx, state.last_time())
+        steps_file = self.ritual_steps_file(state.opened["ritual"])
+        return self.say(
+            resume_output(
+                "resume",
+                confirmed=confirmed,
+                run=state.opened["runid"],
+                since_seconds=since,
+                steps_file=str(steps_file),
+                then="next",
+                message=f"Resuming run {state.opened['runid']}, last active {since} seconds ago.",
+            )
+        )
+
+    def ritual_steps_file(self, ritual: str) -> Path:
+        if not RESUME_RITUAL_RE.fullmatch(ritual):
+            raise EngineRefusal(
+                "unsafe-value",
+                f"ritual {ritual[:40]!r} is not a safe ritual name ({RESUME_RITUAL_RE.pattern})",
+                "open the run again with a ritual named after a shipped skill",
+            )
+        path = self.scripts_dir.parent / "skills" / ritual / "steps.json"
+        if not path.is_file():
+            raise EngineRefusal(
+                "steps-file-missing", f"the ritual {ritual} has no steps file: {path}", "resume a run of a shipped ritual"
+            )
+        return path
+
     def cmd_decide(self) -> int:
         state = self.read()
         self.emit("decision", {"option": self.a.option, "basis": self.a.basis}, state, branch="run", attempt=0)
@@ -1734,6 +1798,40 @@ class Engine:
                 "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
             }
         )
+
+
+RESUME_THEN = ("stop", "confirm", "next")
+RESUME_RITUAL_RE = run_dir.STEP_RE
+
+
+def resume_output(
+    action: str,
+    *,
+    confirmed: bool,
+    run: str | None = None,
+    runs: list[dict] | None = None,
+    since_seconds: int | None = None,
+    steps_file: str | None = None,
+    standing: list[str] | None = None,
+    settlements: list[dict] | None = None,
+    then: str,
+    message: str,
+) -> dict:
+    """The one object `resume` prints, always with these keys in this order; the later resume work fills fields
+    and adds or renames none. `settlements` are {kind, branch, attempt, verdict, reason, outcome} with the
+    fields that do not apply None; `standing` is at most five plain lines."""
+    return {
+        "action": action,
+        "run": run,
+        "confirmed": confirmed,
+        "runs": runs or [],
+        "since_seconds": since_seconds,
+        "steps_file": steps_file,
+        "standing": standing or [],
+        "settlements": settlements or [],
+        "then": then,
+        "message": message,
+    }
 
 
 def open_oneoffs(events_: list[dict], seq: int) -> list[dict]:
@@ -2012,12 +2110,15 @@ def render_ask(step: dict, state, root: Path, steps_file: str | None) -> str:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("next", "returned", "answer", "decide", "oneoff"):
+    for name in ("next", "returned", "answer", "decide", "oneoff", "resume"):
         s = sub.add_parser(name, exit_on_error=False)
         s.add_argument("--repo", default=".")
         s.add_argument("--vault")
         s.add_argument("--run")
-        s.add_argument("--steps")
+        if name != "resume":
+            s.add_argument("--steps")
+        if name == "resume":
+            s.add_argument("--confirm", action="store_true")
         if name == "next":
             s.add_argument("--task")
         if name == "returned":

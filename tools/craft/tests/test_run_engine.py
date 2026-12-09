@@ -3364,3 +3364,192 @@ def test_a_retired_agent_park_names_no_denial_when_the_guard_denied_nothing(worl
 
     assert action["reason"] == "agent-retired" and "latest denial" not in action["message"]
 
+
+
+# -- resume: which run, and the pinned output --------------------------------
+
+RESUME_KEYS = {
+    "action",
+    "run",
+    "confirmed",
+    "runs",
+    "since_seconds",
+    "steps_file",
+    "standing",
+    "settlements",
+    "then",
+    "message",
+}
+
+
+def _open_ritual(world, ritual, token, spec=SPEC, repo=None, env=None):
+    argv = ["open", "--repo", str(repo or world.repo), "--vault", str(world.vault), "--spec", spec, "--ritual", ritual]
+    code = run_dir.main(argv, env=env or world.env, token=lambda: token)
+    world.capsys.readouterr()
+    assert code == 0
+    found, _ = events.read_events(world.vault)
+    return next(e["runid"] for e in found if e["ritual"] == ritual and e["spec"] == spec and token in e["runid"])
+
+
+def _resume(world, *args) -> Out:
+    return world.engine("resume", *args, steps=False)
+
+
+def _log_bytes(world) -> dict[str, bytes]:
+    return {str(p): p.read_bytes() for p in sorted(world.vault.rglob("*")) if p.is_file()}
+
+
+def test_two_open_runs_without_run_are_listed_for_choosing_and_nothing_is_written(world):
+    first = _open_ritual(world, "plan", "aaaaaa", spec="spec-one")
+    second = _open_ritual(world, "slice", "bbbbbb", spec="spec-two")
+    before = _log_bytes(world)
+
+    r = _resume(world)
+
+    assert r.code == 0, r.err
+    out = r.json
+    assert (out["action"], out["run"], out["then"]) == ("choose-run", None, "stop")
+    assert [(x["run"], x["ritual"], x["spec"]) for x in out["runs"]] == [
+        (first, "plan", "spec-one"),
+        (second, "slice", "spec-two"),
+    ]
+    assert _log_bytes(world) == before
+
+
+def test_no_open_run_prints_none_and_says_to_start_the_ritual(world):
+    r = _resume(world)
+
+    assert r.code == 0, r.err
+    out = r.json
+    assert (out["action"], out["run"], out["runs"], out["then"]) == ("none", None, [], "stop")
+    assert "start the ritual" in out["message"].lower()
+
+
+def test_one_open_run_is_gone_on_with_without_naming_it(world):
+    run = _open_ritual(world, "slice", "aaaaaa")
+
+    out = _resume(world).json
+
+    assert (out["action"], out["run"], out["runs"], out["then"]) == ("resume", run, [], "next")
+
+
+def test_three_open_runs_are_all_listed(world):
+    runs = [_open_ritual(world, "slice", t, spec=f"spec-{t}") for t in ("aaaaaa", "bbbbbb", "cccccc")]
+
+    out = _resume(world).json
+
+    assert out["action"] == "choose-run"
+    assert [x["run"] for x in out["runs"]] == runs
+
+
+def test_run_naming_one_of_two_goes_on_with_that_run_only(world):
+    _open_ritual(world, "plan", "aaaaaa")
+    second = _open_ritual(world, "slice", "bbbbbb")
+
+    out = _resume(world, "--run", second).json
+
+    assert (out["action"], out["run"], out["runs"]) == ("resume", second, [])
+    assert out["steps_file"] == str(SCRIPTS.parent / "skills" / "slice" / "steps.json")
+
+
+def test_run_naming_a_closed_run_is_refused_run_closed(world):
+    run = _open_ritual(world, "slice", "aaaaaa")
+    code = run_dir.main(["close", "--repo", str(world.repo), "--vault", str(world.vault), "--run", run], env=world.env)
+    world.capsys.readouterr()
+    assert code == 0
+
+    r = _resume(world, "--run", run)
+
+    assert (r.code, r.reason) == (2, "run-closed")
+
+
+def test_a_closed_run_and_a_run_of_another_repository_are_not_offered(world, tmp_path):
+    closed = _open_ritual(world, "plan", "aaaaaa")
+    run_dir.main(["close", "--repo", str(world.repo), "--vault", str(world.vault), "--run", closed], env=world.env)
+    world.capsys.readouterr()
+    kept = [_open_ritual(world, "slice", t, spec=f"spec-{t}") for t in ("bbbbbb", "cccccc")]
+    foreign = make_repo(tmp_path / "other")
+    _open_ritual(world, "slice", "dddddd", spec="spec-d", repo=foreign)
+
+    out = _resume(world).json
+
+    assert out["action"] == "choose-run"
+    assert [x["run"] for x in out["runs"]] == kept
+
+
+def test_a_run_held_by_another_host_is_refused_not_run_holder(world, tmp_path):
+    _open_ritual(world, "slice", "aaaaaa")
+    argv = ["resume", "--repo", str(world.repo), "--vault", str(world.vault)]
+
+    code = run_engine.main(
+        argv, seams=world.stub.seams(), agents_dir=AGENTS, env=env_for(tmp_path, host="hostb"), runner=world.lore
+    )
+
+    assert code == 2
+    assert "reason-code: not-run-holder" in world.capsys.readouterr().err
+
+
+@pytest.mark.parametrize("ritual", ["plan", "slice"])
+def test_the_steps_file_is_the_shipped_one_of_the_runs_ritual(world, ritual):
+    _open_ritual(world, ritual, "aaaaaa")
+
+    out = _resume(world).json
+
+    assert out["steps_file"] == str(SCRIPTS.parent / "skills" / ritual / "steps.json")
+    assert Path(out["steps_file"]).is_file()
+
+
+def test_a_ritual_that_is_not_name_shaped_is_refused_unsafe_value(world):
+    _open_ritual(world, "Not.Shaped", "aaaaaa")
+
+    r = _resume(world)
+
+    assert (r.code, r.reason) == (2, "unsafe-value")
+
+
+def test_a_ritual_with_no_steps_file_is_refused_naming_the_missing_file(world):
+    _open_ritual(world, "nosuchritual", "aaaaaa")
+
+    r = _resume(world)
+
+    assert (r.code, r.reason) == (2, "steps-file-missing")
+    assert str(SCRIPTS.parent / "skills" / "nosuchritual" / "steps.json") in r.err
+
+
+def test_confirm_is_accepted_and_reported_but_writes_nothing_yet(world):
+    _open_ritual(world, "slice", "aaaaaa")
+    before = _log_bytes(world)
+
+    plain = _resume(world).json
+    confirmed = _resume(world, "--confirm").json
+
+    assert (plain["confirmed"], confirmed["confirmed"]) == (False, True)
+    assert _log_bytes(world) == before
+
+
+@pytest.mark.parametrize("action", ["none", "choose-run", "resume"])
+def test_every_resume_action_prints_exactly_the_pinned_keys_with_their_types(world, action):
+    if action == "choose-run":
+        _open_ritual(world, "plan", "aaaaaa")
+        _open_ritual(world, "slice", "bbbbbb")
+    elif action == "resume":
+        _open_ritual(world, "slice", "aaaaaa")
+
+    out = _resume(world).json
+
+    assert set(out) == RESUME_KEYS and out["action"] == action
+    assert isinstance(out["confirmed"], bool)
+    assert isinstance(out["runs"], list) and isinstance(out["standing"], list)
+    assert isinstance(out["settlements"], list)
+    assert out["then"] in ("stop", "confirm", "next")
+    assert isinstance(out["message"], str) and out["message"] and "\n" not in out["message"]
+    assert (out["run"] is None) == (action != "resume")
+    assert (out["since_seconds"] is None) == (action != "resume")
+    assert (out["steps_file"] is None) == (action != "resume")
+    assert bool(out["runs"]) == (action == "choose-run")
+    for listed in out["runs"]:
+        assert set(listed) == {"run", "ritual", "spec", "since_seconds"}
+        assert isinstance(listed["since_seconds"], int)
+    if action == "resume":
+        assert isinstance(out["run"], str) and isinstance(out["since_seconds"], int)
+        assert isinstance(out["steps_file"], str)

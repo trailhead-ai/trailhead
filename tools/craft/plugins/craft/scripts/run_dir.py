@@ -654,6 +654,17 @@ def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
     return out
 
 
+def list_open_runs(ctx: Ctx, repo: str) -> list[dict]:
+    """The open runs of the placement `repo` is in, oldest run id first, as {run, ritual, spec, since_seconds}
+    (seconds since the run's last event). Reads only: a skipped log line is warned about on stderr, as `status`
+    does, and every command that then acts on a run re-reads its log and fails closed."""
+    pl = _place(ctx.git, repo, ctx.env)
+    return [
+        {"run": o["runid"], "ritual": o["ritual"], "spec": o["spec"], "since_seconds": _since(ctx, last)}
+        for o, last in _open_runs(ctx, pl)
+    ]
+
+
 def _choose(ctx: Ctx, pl: Placement, run_arg: str | None, gaps_ok: bool = False) -> RunState:
     read = (lambda v, r: _read_log(v, r)[0]) if gaps_ok else _read
     if run_arg is not None:
@@ -1344,10 +1355,7 @@ def _branch_report(ctx: Ctx, state: RunState) -> dict:
 def _cmd_status(ctx: Ctx, a) -> int:
     pl = _place(ctx.git, a.repo, ctx.env)
     if a.run is None:
-        listing = [
-            {"run": o["runid"], "spec": o["spec"], "since_seconds": _since(ctx, last)}
-            for o, last in _open_runs(ctx, pl)
-        ]
+        listing = list_open_runs(ctx, a.repo)
         if a.json:
             print(json.dumps({"open_runs": listing}))
         elif not listing:

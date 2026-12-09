@@ -868,6 +868,39 @@ class TestStatusAndChoosing:
         assert first in r.err and second in r.err and "pass --run" in r.err
         listing = call("status", repo=repo)
         assert first in listing.out and second in listing.out
+        offered = json.loads(call("status", "--json", repo=repo).out)["open_runs"]
+        assert [(r["run"], r["ritual"], r["spec"]) for r in offered] == [
+            (first, "craft", SPEC),
+            (second, "craft", SPEC),
+        ]
+        assert all(isinstance(r["since_seconds"], int) for r in offered)
+        assert all(set(r) == {"run", "ritual", "spec", "since_seconds"} for r in offered)
+
+    def test_the_open_run_listing_names_each_runs_ritual_and_leaves_out_closed_and_foreign_runs(
+        self, call, repo, tmp_path
+    ):
+        closed = open_run(call, repo, token=lambda: "aaaaaa")
+        call("close", "--run", closed, repo=repo)
+        slice_run = call("open", "--spec", "s-spec", "--ritual", "slice", repo=repo, token=lambda: "bbbbbb")
+        plan_run = call("open", "--spec", "p-spec", "--ritual", "plan", repo=repo, token=lambda: "cccccc")
+        foreign = make_repo(tmp_path / "other")
+        open_run(call, foreign, token=lambda: "dddddd")
+
+        offered = json.loads(call("status", "--json", repo=repo).out)["open_runs"]
+
+        assert [(r["run"], r["ritual"], r["spec"]) for r in offered] == [
+            (slice_run.fields()["run"], "slice", "s-spec"),
+            (plan_run.fields()["run"], "plan", "p-spec"),
+        ]
+
+    def test_the_open_run_listing_leaves_out_a_run_of_another_workspace(self, call, repo, ws):
+        open_run(call, repo, token=lambda: "aaaaaa")
+        _, member = ws
+        mine = open_run(call, member, token=lambda: "bbbbbb")
+
+        offered = json.loads(call("status", "--json", repo=member).out)["open_runs"]
+
+        assert [r["run"] for r in offered] == [mine]
 
     def test_a_damaged_log_line_is_warned_about_when_listing_runs_but_still_stops_a_write(self, call, repo, vault):
         run = open_run(call, repo)
