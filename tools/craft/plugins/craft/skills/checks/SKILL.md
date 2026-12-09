@@ -62,12 +62,12 @@ A line that starts `operator-only:` is for the operator alone: show it as text, 
 ## The loop
 
 Run every command from the working tree. Every engine command takes `--run <id>` with the id from
-the open command's `run:` line and `--steps <steps file>`, where `<steps file>` is the `steps.json`
-that sits in this skill's own directory, beside this file.
+the open command's `run:` line and `--steps <steps file>`.
 
 1. Ask the engine what to do:
-   `${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py next --run <id> --steps <steps file>`. It prints one
-   JSON object, and its `action` says what you do.
+   `${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py next --run <id> --steps <steps file>`, where
+   `<steps file>` is the `steps.json` that sits in this skill's own directory, beside this file. It
+   prints one JSON object, and its `action` says what you do.
 2. Do the action, then run `next` again, until the action is `end`.
 
 A command that exits 2 prints `run_engine.py: reason:` and `reason-code:` lines on stderr. Say the
