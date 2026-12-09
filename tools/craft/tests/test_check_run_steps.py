@@ -682,6 +682,28 @@ def test_a_save_step_run_again_after_a_partial_save_keeps_each_saved_answer_and_
     assert "--reopen AC1" in text and "--reopen AC2" in text and "--reopen AC4" in text
 
 
+@pytest.mark.parametrize("make", ["symlink", "directory"])
+def test_a_progress_file_that_is_not_a_regular_file_is_refused_like_a_state_file(make, check_world, lore, capsys):
+    to_the_batch(check_world, lore)
+    progress = check_world.run_root() / check_run_steps.PROGRESS_FILE
+    linked = check_world.tmp_path / "linked-progress.json"
+    linked.write_bytes(progress.read_bytes())
+    progress.unlink()
+    if make == "symlink":
+        progress.symlink_to(linked)
+    else:
+        progress.mkdir()
+
+    code = check_run_steps.main(
+        ["--repo", str(check_world.repo), "--run", check_world.run, "--step", "next", "--spec", SPEC,
+         "--vault", str(check_world.vault)],
+        runner=lore, env=check_world.env,
+    )
+
+    err = capsys.readouterr().err
+    assert code == 2 and "reason-code: progress-unreadable" in err
+
+
 def close_run(world):
     code = run_dir.main(
         ["close", "--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--outcome",

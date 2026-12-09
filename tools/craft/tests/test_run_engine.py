@@ -1574,6 +1574,22 @@ def test_the_end_action_has_no_report_when_the_result_holds_none_that_is_valid(w
     assert action["report"] is None
 
 
+@pytest.mark.parametrize("outcome", ["created", "refused"])
+def test_the_end_action_reads_nothing_from_a_result_that_is_a_symlink(outcome, world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    elsewhere = world.tmp_path / "elsewhere-result.json"
+    elsewhere.write_text(json.dumps({"step": "create", "outcome": outcome, "fields": {
+        "report": ["from a linked file"], "parent": ["task/linked"], "reason-code": ["linked-code"]}}))
+    (world.run_root() / "create-result.json").symlink_to(elsewhere)
+
+    action = world.next().json
+
+    assert action["action"] == "end"
+    assert action["report"] is None and action["parent"] is None and "linked-code" not in action["message"]
+
+
 def test_the_end_action_has_no_report_when_the_result_file_is_not_valid(world):
     world.use(CREATE_FIRST)
     world.stub.scripts["creator.py"] = [{"outcome": "created"}]

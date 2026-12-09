@@ -281,6 +281,15 @@ class Refusal(Exception):
         super().__init__(message)
 
 
+def read_regular_text(path) -> str:
+    """The UTF-8 text of `path`, which must be a regular file: a symlink or any other kind of file is an
+    `OSError`, and is never opened."""
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(errno.EINVAL, "not a regular file", str(path))
+    return Path(path).read_text(encoding="utf-8")
+
+
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_STRIP}
     env["GIT_TERMINAL_PROMPT"] = "0"

@@ -1215,7 +1215,7 @@ class Engine:
         """Why the last script step sent the run to its end, when it refused or found its inputs stale; else ""."""
         ran = _ran(state.events)
         try:
-            doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
+            doc = json.loads(run_dir.read_regular_text(self.root / f"{ran[-1]['step']}-result.json"))
             outcome, fields = doc["outcome"], doc["fields"]
         except (IndexError, OSError, ValueError, KeyError, TypeError):
             return ""
@@ -1235,7 +1235,7 @@ class Engine:
         if not ran:
             return None
         try:
-            doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
+            doc = json.loads(run_dir.read_regular_text(self.root / f"{ran[-1]['step']}-result.json"))
             values = doc["fields"]["report"]
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -1254,7 +1254,7 @@ class Engine:
         if not ran:
             return None, [], None
         try:
-            doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
+            doc = json.loads(run_dir.read_regular_text(self.root / f"{ran[-1]['step']}-result.json"))
             fields = doc["fields"]
             if doc["outcome"] not in ("created", "adopted", "approved"):
                 return None, [], None

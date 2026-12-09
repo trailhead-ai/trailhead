@@ -96,10 +96,10 @@ def _fresh_progress() -> dict:
 
 def _load_progress(run) -> dict:
     path = run.root / PROGRESS_FILE
-    if not path.exists():
+    if not os.path.lexists(path):
         return _fresh_progress()
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(run_dir.read_regular_text(path))
     except (OSError, ValueError):
         raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} is not JSON") from None
     if not isinstance(doc, dict) or set(doc) != set(_fresh_progress()):
