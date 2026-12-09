@@ -11,9 +11,11 @@ from __future__ import annotations
 import ast
 import contextlib
 import copy
+import inspect
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1029,6 +1031,8 @@ def test_next_asks_again_for_the_same_worker_without_writing_when_it_has_not_ret
     first = world.next().json
     before = world.log()
 
+    previewed = world.engine("resume", steps=False, scripts_dir=_standing_root(world, PROPOSE_CONFIRM_BUILD, "alpha"))
+    assert previewed.code == 0 and previewed.json["then"] == "confirm" and world.log() == before
     again = world.next().json
 
     assert again["action"] == "worker" and again["attempt"] == first["attempt"]
@@ -4628,3 +4632,247 @@ def test_the_sentence_about_what_is_to_be_confirmed_counts_a_oneoff_that_will_be
 
     (sentence,) = [ln for ln in preview if "to be confirmed" in ln]
     assert sentence.startswith("0 verdicts and 0 outcomes and 1 one-off worker to close are still to be confirmed")
+
+
+# -- a resumed run goes on from where it stopped, to the end of the ritual ----------------------------------------
+
+BOTH_FILES = pytest.mark.parametrize("doc, worker, ask, ok, other", FILES, ids=["alpha", "beta"])
+
+
+def _new_session(world):
+    """A new session: a stub with no memory of the earlier one, so only the log carries the run's state."""
+    world.stub = Stub()
+    world.printed = {}
+
+
+def _resume_in_a_new_session(world, doc, ritual, *args):
+    _new_session(world)
+    out = _resume_standing(world, doc, ritual, *args)
+    _new_session(world)
+    return out
+
+
+def _to_the_ask(world, ok):
+    """The first worker reports `ok` and returns; `next` then prints the ask. Returns the ask action."""
+    world.put_report(world.next().json, ok)
+    assert world.returned().code == 0
+    return world.next().json
+
+
+def _confirm_and_finish(world, worker, ok):
+    """From the waiting ask: the operator confirms, the second worker runs once, and the run ends."""
+    _answer_confirm(world)
+    second = world.next().json
+    assert (second["action"], second["step"]) == ("worker", NEXT_WORKER[worker])
+    world.put_report(second, ok)
+    assert world.returned().code == 0
+    end = world.next().json
+    assert end["action"] == "end"
+    assert [e["step"] for e in world.log("worker-started")].count(NEXT_WORKER[worker]) == 1
+    return end
+
+
+def _worker_events(world, kind, step):
+    return [e for e in world.log(kind) if e["step"] == step]
+
+
+@BOTH_FILES
+def test_a_run_waiting_on_the_operator_shows_the_same_ask_after_resume_and_accepts_the_answer(
+    world, doc, worker, ask, ok, other
+):
+    world.use(doc).open(doc["ritual"])
+    shown = _to_the_ask(world, ok)
+    before = world.log()
+
+    resumed = _resume_in_a_new_session(world, doc, doc["ritual"])
+    again = world.next().json
+
+    assert resumed["then"] == "next" and resumed["settlements"] == []
+    assert again == shown and again["action"] == "ask" and again["step"] == ask
+    assert world.log() == before and len(world.log("ask")) == 1
+    _confirm_and_finish(world, worker, ok)
+
+
+def test_a_questions_ask_waiting_returns_its_questions_unchanged_after_resume_and_accepts_an_answers_reply(
+    world, tmp_path
+):
+    shown = _reach_answers_ask(world)
+    before = world.log()
+
+    resumed = _resume_in_a_new_session(world, ANSWERS_REVIEW, "alpha")
+    again = world.next().json
+
+    assert resumed["then"] == "next" and resumed["settlements"] == []
+    assert again == shown and again["questions"] == GOOD_QUESTIONS["questions"]
+    assert world.log() == before
+    reply = _reply(tmp_path, GOOD_REPLY)
+    assert world.engine("answer", "--kind", "answers", "--file", str(reply)).code == 0
+    apply = world.next().json
+    assert (apply["action"], apply["step"]) == ("worker", "apply")
+    world.put_report(apply)
+    assert world.returned().code == 0
+    assert world.next().json["action"] == "end"
+
+
+@BOTH_FILES
+def test_an_ask_message_written_before_its_ask_event_is_shown_again_and_the_ask_event_recorded_once(
+    world, monkeypatch, doc, worker, ask, ok, other
+):
+    world.use(doc).open(doc["ritual"])
+    world.put_report(world.next().json, ok)
+    assert world.returned().code == 0
+    real_emit = run_engine.Engine.emit
+
+    def die_on_ask(self, kind, data, state, **kw):
+        if kind == "ask":
+            raise KeyboardInterrupt("the session died between the message and the ask event")
+        return real_emit(self, kind, data, state, **kw)
+
+    with monkeypatch.context() as cut:
+        cut.setattr(run_engine.Engine, "emit", die_on_ask)
+        with pytest.raises(KeyboardInterrupt):
+            world.next()
+    message = next(world.run_root().glob("steps/*-" + ask + "/ask.md"))
+    assert message.read_text().strip() and world.log("ask") == []
+    before = world.log()
+
+    resumed = _resume_in_a_new_session(world, doc, doc["ritual"])
+    assert resumed["then"] == "next" and resumed["settlements"] == [] and world.log() == before
+    shown = world.next().json
+
+    assert (shown["action"], shown["step"], shown["message_file"]) == ("ask", ask, str(message))
+    (recorded,) = world.log("ask")
+    assert recorded["data"]["messagesha"] == events.short_hash(message.read_bytes())
+    assert world.next().json == shown and len(world.log("ask")) == 1
+    _confirm_and_finish(world, worker, ok)
+
+
+@BOTH_FILES
+def test_a_run_cut_off_mid_step_is_previewed_confirmed_retried_and_runs_on_to_the_end_with_one_extra_attempt(
+    world, doc, worker, ask, ok, other
+):
+    world.use(doc).open(doc["ritual"])
+    first = world.next().json
+    before = world.log()
+
+    preview = _resume_in_a_new_session(world, doc, doc["ritual"])
+    assert world.log() == before
+    assert (preview["then"], preview["confirmed"]) == ("confirm", False)
+    assert preview["settlements"] == [_settled("worker", 1, "interrupted", "report-missing")]
+    confirmed = _resume_in_a_new_session(world, doc, doc["ritual"], "--confirm")
+    assert (confirmed["then"], confirmed["confirmed"]) == ("next", True)
+    assert confirmed["settlements"] == preview["settlements"]
+    retry = world.next().json
+
+    assert (retry["action"], retry["step"], retry["attempt"], retry["retry"]) == ("worker", worker, 2, True)
+    assert retry["model"] == first["model"]
+    world.put_report(retry, ok)
+    assert world.returned().code == 0
+    assert world.next().json["step"] == ask
+    _confirm_and_finish(world, worker, ok)
+    assert [e["attempt"] for e in _worker_events(world, "attempt-started", worker)] == [1, 2]
+    assert [e["data"]["verdict"] for e in _worker_events(world, "attempt-verdict", worker)] == ["interrupted", "valid"]
+
+
+@BOTH_FILES
+def test_a_run_cut_off_after_a_valid_report_is_confirmed_and_runs_on_to_the_end_with_the_step_run_once(
+    world, doc, worker, ask, ok, other
+):
+    world.use(doc).open(doc["ritual"])
+    world.put_report(world.next().json, ok)
+
+    confirmed = _resume_in_a_new_session(world, doc, doc["ritual"], "--confirm")
+    shown = world.next().json
+
+    assert confirmed["settlements"] == [_settled("worker", 1, "valid", "report-present", ok)]
+    assert (shown["action"], shown["step"]) == ("ask", ask)
+    _confirm_and_finish(world, worker, ok)
+    assert len(_worker_events(world, "worker-started", worker)) == 1
+    assert len(_worker_events(world, "attempt-started", worker)) == 1
+
+
+@BOTH_FILES
+def test_a_run_cut_off_after_its_valid_verdict_and_before_its_outcome_is_confirmed_and_runs_on_with_the_step_run_once(
+    world, doc, worker, ask, ok, other
+):
+    world.use(doc).open(doc["ritual"])
+    world.put_report(world.next().json, ok)
+    _check_resume(world, "worker")
+    _worker_finished(world)
+    assert world.log("report-outcome") == []
+
+    confirmed = _resume_in_a_new_session(world, doc, doc["ritual"], "--confirm")
+    shown = world.next().json
+
+    assert [(s["kind"], s["outcome"]) for s in confirmed["settlements"]] == [("outcome", ok)]
+    assert len(world.log("report-outcome")) == 1
+    assert (shown["action"], shown["step"]) == ("ask", ask)
+    _confirm_and_finish(world, worker, ok)
+    assert len(_worker_events(world, "worker-started", worker)) == 1
+    assert len(_worker_events(world, "attempt-started", worker)) == 1
+
+
+@BOTH_FILES
+def test_with_two_runs_open_resume_stops_and_resume_run_carries_only_that_run_on(
+    world, doc, worker, ask, ok, other
+):
+    elsewhere = next(f[0] for f in FILES if f[0] is not doc)
+    chosen = _open_ritual(world, doc["ritual"], "aaaaaa", spec="spec-one")
+    left = _open_ritual(world, elsewhere["ritual"], "bbbbbb", spec="spec-two")
+    root = _standing_root(world, doc, doc["ritual"])
+    _standing_root(world, elsewhere, elsewhere["ritual"])
+    world.use(doc).run = chosen
+    world.next()
+    before = _log_bytes(world)
+
+    world.run = None
+    listed = world.engine("resume", steps=False, scripts_dir=root).json
+    assert (listed["action"], listed["then"]) == ("choose-run", "stop")
+    assert sorted(r["run"] for r in listed["runs"]) == sorted([chosen, left])
+    assert _log_bytes(world) == before
+
+    _new_session(world)
+    confirmed = world.engine("resume", "--run", chosen, "--confirm", steps=False, scripts_dir=root).json
+    assert (confirmed["run"], confirmed["then"]) == (chosen, "next")
+    assert confirmed["settlements"] == [_settled("worker", 1, "interrupted", "report-missing")]
+    world.run = chosen
+    retry = world.next().json
+    assert (retry["run"], retry["attempt"]) == (chosen, 2)
+    world.put_report(retry, ok)
+    assert world.returned().code == 0
+    assert world.next().json["step"] == ask
+    _confirm_and_finish(world, worker, ok)
+    other_run = [e for e in world.log() if e["runid"] == left]
+    assert [e["type"].split(".")[-2] for e in other_run] == ["run-opened"]
+
+
+def _resume_docstring_paragraph() -> str:
+    doc = run_engine.__doc__
+    start = doc.index("Resume (`resume")
+    return doc[start : doc.index("Records over the log.")]
+
+
+def test_the_module_docstring_names_resume_its_flags_and_output_keys_and_every_settlement_kind_as_the_code_has_them():
+    doc = run_engine.__doc__
+    resume = run_engine._parser()._subparsers._group_actions[0].choices["resume"]
+    flags = {f for a in resume._actions for f in a.option_strings if f.startswith("--") and f != "--help"}
+    usage = next(ln for ln in doc.splitlines() if ln.strip().startswith("run_engine.py resume"))
+    named = set(re.findall(r"--[a-z-]+", usage))
+    assert named <= flags and {"--run", "--confirm"} <= named
+    for flag in flags:
+        assert flag in doc
+    keys = list(run_engine.resume_output("none", confirmed=False, then="stop", message="x"))
+    keys_sentence = _resume_docstring_paragraph().split("`resume_output`:", 1)[1].split("`none` and", 1)[0]
+    for key in keys:
+        assert key in keys_sentence, key
+    tree = ast.parse(Path(run_engine.__file__).read_text())
+    kinds = {
+        kw.value.value
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "_settlement"
+        for kw in call.keywords
+        if kw.arg == "kind"
+    } | {inspect.signature(run_engine._settlement).parameters["kind"].default}
+    assert kinds == {"verdict", "outcome", "oneoff"}
+    for kind in kinds:
+        assert f"`{kind}`" in _resume_docstring_paragraph(), kind

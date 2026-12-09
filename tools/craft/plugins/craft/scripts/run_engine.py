@@ -125,12 +125,19 @@ refused `oneoff-role-not-oneoff-worker`. The one-off answers in
 its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
 blocking denial of that role in the run directory, when there is one.
 
-Resume (`resume [--run R] [--confirm]`) prints exactly one JSON object with the keys of `resume_output`: action
+Resume (`resume [--run R] [--confirm]`) is how a fresh session takes up an open run whose session stopped: use it
+first, before `next`, whenever a run is open and nothing in this session started it. By default it is a preview
+and writes nothing; `--confirm` is the only way it writes, and what it then records is exactly the `settlements`
+it listed: a verdict for each worker attempt the dead session left open, the outcome of a valid report that has
+none, and the close of a one-off that never returned. It never starts a worker, runs a script, writes an ask or an
+answer, retries an attempt, or names the step to go on with: that is `next`, which it hands over to (`then`
+`next`). It prints exactly one JSON object with the keys of `resume_output`: action
 (`none` when no run is open here, `choose-run` when more than one is and none is named, else `resume`), run,
-confirmed (true only when --confirm was passed; the flag does nothing else yet), runs (the open runs as {run,
+confirmed (true only when --confirm was passed, and then the settlements were recorded), runs (the open runs as {run,
 ritual, spec, since_seconds}, filled for `choose-run`), since_seconds (read before anything is written), steps_file
 (`skills/<ritual>/steps.json` of the ritual the run-opened event recorded, so the session passes no --steps),
-standing, settlements, then (`stop`, `confirm` or `next`) and message. `none` and `choose-run` exit 0 and write
+standing, settlements ({kind, branch, attempt, verdict, reason, outcome} with the fields that do not apply null;
+kind is `verdict`, `outcome` or `oneoff`), then (`stop`, `confirm` or `next`) and message. `none` and `choose-run` exit 0 and write
 nothing to the log. Going on refuses `run-closed` for a closed run, `unsafe-value` for a ritual that is not
 step-name-shaped and `steps-file-missing` (the reason names the file) for a ritual with no steps file; a run held by
 another host is refused `not-run-holder` as the other commands refuse it.
