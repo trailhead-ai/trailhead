@@ -448,7 +448,7 @@ CASES = {
 }
 
 
-def test_a_case_provokes_every_refusal_code_the_writer_names_of_its_own():
+def test_a_case_provokes_every_refusal_code_the_writer_names_of_its_own():  # inert-gate: allow completeness check: every own refusal code has a provoking case above
     assert set(CASES) == set(crs.OWN_CODES)
     assert set(crs.OWN_CODES) <= set(crs.REASON_CODES)
     assert "credential-shaped-text" in crs.REASON_CODES
