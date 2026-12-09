@@ -26,8 +26,10 @@ for both) and returns None when it holds, or (reason-code, reason).
     unsafe-text.
 
 collect   writes `synthesis-inputs.json` into DIR for the synthesizer: every finding of the four files
-          (`{ref, lens, severity, issue, what_fails, suggested}`, in branch order), each branch's confidence line, and
-          the calibration block of DIR's `council-inputs.json`. Outcomes: collected, refused (a missing or malformed
+          (`{ref, lens, severity, issue, what_fails, suggested}`, in branch order), each branch's confidence line, the
+          calibration block of DIR's `council-inputs.json`, its `scope` and, in revision scope, its `prior` (the
+          earlier council passes' Criticals and Important and Minor titles, for the synthesizer to lower a restated
+          prior Critical). Outcomes: collected, refused (a missing or malformed
           findings file, a missing inputs file).
 
 record    appends one pass to the parent's `## Council Review` section and clears the `craft/plan-council-pending`
@@ -384,7 +386,7 @@ def _read_findings(files: dict[str, Path]) -> tuple[dict[str, list[dict]], dict[
 def _read_inputs(run_dir: Path) -> dict:
     try:
         doc = json.loads((run_dir / INPUTS_FILE).read_text(encoding="utf-8"))
-        doc["maturity"]["level"], doc["maturity"]["basis"], doc["maturity"]["block"]
+        doc["maturity"]["level"], doc["maturity"]["basis"], doc["maturity"]["block"], doc["scope"]
     except (OSError, ValueError, KeyError, TypeError):
         raise Refusal("the run directory holds no readable council-inputs.json", "inputs-missing", 1) from None
     return doc
@@ -398,7 +400,10 @@ def _collect(args, files: dict[str, Path]) -> list[str]:
              "what_fails": f["what_fails"], "suggested": f["suggested"]}
             for branch in MEMBERS for f in found[branch]]
     path = run_dir / SYNTHESIS_INPUTS_FILE
-    sp.write_json_atomically(str(path), {"findings": rows, "confidence": confidence, "maturity": inputs["maturity"]})
+    doc = {"findings": rows, "confidence": confidence, "maturity": inputs["maturity"], "scope": inputs["scope"]}
+    if inputs["scope"] == "revision":
+        doc["prior"] = inputs["prior"]
+    sp.write_json_atomically(str(path), doc)
     return [f"inputs: {path}"]
 
 

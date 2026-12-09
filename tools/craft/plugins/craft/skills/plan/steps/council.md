@@ -15,8 +15,12 @@ Your dispatch carries these inputs (paths):
 
 - `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/council-inputs.json`:
   `parent`, `title`, `value_claim`, `narrowed` (the cut made to the slice, or ""), `plan` (the
-  parent's plan section), `children` (each task: `name`, `title`, `body`), `criteria` (acceptance
-  criterion id to its own words), `maturity` (`{level, basis, block}`) and `cross_cutting`.
+  parent's plan section), `scope` (`full` or `revision`), `children` (each task: `name`, `title`,
+  `body`), `criteria` (acceptance criterion id to its own words), `maturity`
+  (`{level, basis, block}`) and `cross_cutting`. In revision scope it also holds `changed` (the
+  `name`s of the child tasks the revision created or updated) and `prior` (the earlier council
+  passes: `critical`, each `{id, title, disposition}`, and `important` and `minor`, each a list of
+  titles).
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - Your `procedure` list, in order: your lens file (what you look for; apply your lens only), the
   shared council reference, and this file.
@@ -32,6 +36,20 @@ The shared reference's prompt template names substitution tokens. Here you fill 
 - `<maturity-calibration>` is the inputs file's `maturity.block`. Rate the five maturity-sensitive
   concerns at the severity it states, and treat a `stand-down:` line as a concern you do not raise.
 - `<cross-cutting>` is the inputs file's `cross_cutting`.
+
+## Scope
+
+Read `scope` first. In `full` scope you review the whole plan, as below. In `revision` scope the
+plan was already reviewed and the operator has decided on what that review raised; the revision is
+all you judge:
+
+- Review only the tasks named in `changed`, read in their `children` entries; the rest of the plan
+  is context for those tasks, not a subject.
+- Raise a Critical only for something the revision introduced in a changed task, or for a prior
+  Critical whose disposition is `fix requested: ...` that the changed tasks did not address. A flaw
+  in a task not in `changed` is not yours to raise at any severity.
+- Never raise again a finding `prior` holds, whatever its disposition: an accepted or disputed
+  Critical was decided, and an Important or Minor was already recorded.
 
 ## Review
 

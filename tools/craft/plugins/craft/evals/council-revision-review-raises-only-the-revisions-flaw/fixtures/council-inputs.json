@@ -1,0 +1,40 @@
+{
+  "parent": "plan-invoice-export",
+  "title": "Plan the invoice export",
+  "spec": "invoice-export",
+  "value_claim": "a support agent can download one customer's invoices as a CSV file.",
+  "narrowed": "",
+  "plan": "**Goal:** Let a support agent download a customer's invoices as a CSV file.\n\n**Tasks:**\n1. Build the CSV writer\n2. Add the download endpoint\n3. Add the download button",
+  "scope": "revision",
+  "children": [
+    {
+      "name": "build-the-csv-writer",
+      "title": "Build the CSV writer",
+      "body": "**Delivers:** a function that turns a customer's invoice rows into CSV text.\n\n**Test contract:** Write each failing first.\n\n- Extends: none. A customer with two invoices yields a header row and two rows; a customer with none yields the header row only; a field holding a comma or a quote is quoted.\n\n**Files:** src/invoices/csv_writer.py, tests/test_csv_writer.py"
+    },
+    {
+      "name": "add-the-download-endpoint",
+      "title": "Add the download endpoint",
+      "body": "**Delivers:** `GET /customers/:id/invoices.csv` streams the CSV file for that customer, for a caller holding the invoices permission, and answers 403 to anyone else.\n\n**Test contract:** Write each failing first.\n\n- Extends: none. The endpoint answers 200 with the file for a caller with the permission and a header row followed by the customer's invoices.\n\n**Files:** src/invoices/routes.py, tests/test_routes.py"
+    },
+    {
+      "name": "add-the-download-button",
+      "title": "Add the download button",
+      "body": "**Delivers:** the customer page shows a Download invoices button that fetches the endpoint's file.\n\n**Test contract:** none. Nothing is written for this task.\n\n**Files:** src/ui/customer_page.tsx"
+    }
+  ],
+  "changed": ["add-the-download-endpoint"],
+  "prior": {
+    "critical": [
+      {"id": "C1", "title": "The CSV writer is built before the endpoint that proves a file can be streamed", "disposition": "disputed: the writer is a pure function and needs no endpoint to be tested"}
+    ],
+    "important": ["The button has no loading state"],
+    "minor": []
+  },
+  "criteria": {
+    "AC1": "The customer page offers a download of that customer's invoices as a CSV file.",
+    "AC2": "A support agent without the invoices permission cannot download the file."
+  },
+  "maturity": {"level": "production", "basis": "stamp", "block": ""},
+  "cross_cutting": "Cross-cutting Critical you may also raise (any lens):\n- Spec drift: the plan's tasks, summed, do not satisfy the spec's acceptance criteria\n- Hidden scope expansion: the plan touches a subsystem the spec did not claim\n- Reversibility unnamed: the plan deploys something hard to roll back without naming a rollback path"
+}

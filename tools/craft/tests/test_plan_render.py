@@ -35,7 +35,8 @@ FORM = plan_reply.CRITICAL_FORM
 
 def shown(**over):
     base = dict(parent="plan-parent", title="Plan the notes", tasks=TASKS, calls=CALLS, questions=[QUESTION],
-                criticals=[DISPOSED, OPEN], downgrades=[], narrowing=None, pending=False, notice=[])
+                criticals=[DISPOSED, OPEN], downgrades=[], narrowing=None, pending=False, notice=[],
+                revision_pass=False)
     base.update(over)
     return pr.render_stop(**base)
 
@@ -119,9 +120,12 @@ def test_the_critical_line_form_is_shown_whenever_a_critical_is_still_open(criti
     assert (FORM in section(text, pr.HEAD_CHOICES)) is shows_form
 
 
-def test_the_choices_list_council_only_while_the_plan_is_council_pending():
-    assert "answer kind `council`" in section(shown(pending=True), pr.HEAD_CHOICES)
-    assert "answer kind `council`" not in section(shown(pending=False), pr.HEAD_CHOICES)
+def test_the_choices_list_council_while_the_plan_is_council_pending_or_after_a_revision_scope_pass_only():
+    pending = section(shown(pending=True), pr.HEAD_CHOICES)
+    revised = section(shown(pending=False, revision_pass=True), pr.HEAD_CHOICES)
+    assert "- council: run the council review again (answer kind `council`)" in pending
+    assert "- council: run the full council review again (answer kind `council`)" in revised
+    assert "answer kind `council`" not in section(shown(pending=False, revision_pass=False), pr.HEAD_CHOICES)
 
 
 def test_the_choices_list_the_question_and_call_lines_only_when_there_is_a_question_or_a_call_to_answer_them_for():

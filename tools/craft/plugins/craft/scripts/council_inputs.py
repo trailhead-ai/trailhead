@@ -2,12 +2,17 @@
 """Council inputs: the plan step file's `council` script step. It gathers what the four reviewers read into one
 file, so a reviewer is handed that file's path and nothing else.
 
-    council_inputs.py --parent P --dir DIR [--repo R]
+    council_inputs.py --parent P --dir DIR [--repo R] [--scope full|revision --apply-result FILE]
 
 `P` is the slice parent's task name, bare or `task/<name>`. `DIR` is the run directory the file lands in. `R` is the
 repository the plan builds in: its `CLAUDE.md`, when it has one, is the agent-instruction file the maturity
 resolution falls back on. The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every
 outcome. Exit 2 (stderr `council_inputs.py: reason-code: ...`) is a script that could not run.
+
+`--scope` is `full` (the default: the council reviews the whole plan) or `revision` (the council reviews only what
+the revision just applied changed). The plan step adapter decides it from the step that routed into the council step
+and never from a worker; `--apply-result` is then the apply step's stored result (`apply-result.json`), whose
+`write:` lines name the child tasks the revision created or updated.
 
     inputs    `inputs: <path>`: `council-inputs.json` was written.
     refused   `reason-code: <code>` and `remedy: <words>`, nothing written. Codes: no-plan (the parent holds no
@@ -17,7 +22,7 @@ outcome. Exit 2 (stderr `council_inputs.py: reason-code: ...`) is a script that 
               (a council is never run at an uncalibrated severity).
 
 `council-inputs.json` is written atomically with mode 0600 and holds exactly these keys (INPUT_KEYS), each text
-neutralized and credential-scrubbed:
+neutralized and credential-scrubbed, and in revision scope also REVISION_KEYS:
 
     parent          the bare parent task name
     title           the parent's title
@@ -25,10 +30,17 @@ neutralized and credential-scrubbed:
     value_claim     the parent's `**Value claim:**` text ("" when it has none)
     narrowed        the parent's `**Narrowed:**` line ("" when the slice was not narrowed)
     plan            the parent's `## Plan` section text; never an earlier council pass
+    scope           `full` or `revision`
     children        [{name, title, body}] one per child task of the parent that is not dropped, in name order
     criteria        {ACn: the criterion's own words} for the ids on the parent's `**Covers:**` line
     maturity        {level, basis, block}: maturity_bars.py's calibration block for the spec
     cross_cutting   CROSS_CUTTING: the extra Critical bars a reviewer of any lens may raise
+
+    changed         revision scope only: the names of the child tasks the revision created or updated, read from
+                    the apply step's own `write:` lines
+    prior           revision scope only, the one place the inputs carry an earlier council pass: {critical: [{id,
+                    title, disposition}] (each earlier Critical at its latest line, disposition null while it has
+                    none), important: [title], minor: [title]}
 
 Nothing is written to a record.
 """
@@ -36,6 +48,7 @@ Nothing is written to a record.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -45,6 +58,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
+import plan_council  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -52,8 +66,11 @@ from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
 
 PROG = "council_inputs.py"
 INPUTS_FILE = "council-inputs.json"
-INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "children", "criteria", "maturity",
-              "cross_cutting")
+INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "scope", "children", "criteria",
+              "maturity", "cross_cutting")
+REVISION_KEYS = ("changed", "prior")
+SCOPES = ("full", "revision")
+CHANGING_WRITES = ("create-child", "update-child")
 PLAN_HEADING = "## Plan"
 CROSS_CUTTING = (
     "Cross-cutting Critical you may also raise (any lens):\n"
@@ -66,6 +83,34 @@ CROSS_CUTTING = (
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Refusal(message, "invalid-arguments", 2)
+
+
+def _changed(result: str, children: list[dict]) -> list[str]:
+    """The names of the child tasks the apply step's `write:` lines say were created or updated."""
+    try:
+        writes = json.loads(Path(result).read_text(encoding="utf-8"))["fields"]["write"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise plan_prepare._refused("apply-result-missing", "run the revision's apply step before the council")
+    titles = {c["title"]: c["name"] for c in children}
+    names: list[str] = []
+    for line in writes:
+        kind, _, rest = line.partition(" | ")
+        target, _, detail = rest.partition(" | ")
+        if kind == "update-child":
+            names.append(target.removeprefix("task/"))
+        elif kind == "create-child":
+            names.append(titles.get(gather.sanitize_title(detail.rpartition("; depends on ")[0]), ""))
+    return sorted({n for n in names if n})
+
+
+def _prior(body: str) -> dict:
+    passes = plan_council.read_passes(body)
+    return {
+        "critical": [{"id": c["id"], "title": safe(c["title"]), "disposition": safe(c["disposition"])
+                      if c["disposition"] else None} for c in plan_council.read_criticals(body)],
+        "important": [safe(t["title"]) for one in passes for t in one["important"]],
+        "minor": [safe(t["title"]) for one in passes for t in one["minor"]],
+    }
 
 
 def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
@@ -96,9 +141,11 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     doc = {
         "parent": name, "title": gather.sanitize_title(str(sidecar.get("title", name))), "spec": spec,
         "value_claim": safe(sp._field(body, "Value claim") or ""), "narrowed": safe(sp._field(body, "Narrowed") or ""),
-        "plan": plan_prepare._lines(plan), "children": children, "criteria": criteria, "maturity": maturity,
+        "plan": plan_prepare._lines(plan), "scope": args.scope, "children": children, "criteria": criteria, "maturity": maturity,
         "cross_cutting": CROSS_CUTTING,
     }
+    if args.scope == "revision":
+        doc["changed"], doc["prior"] = _changed(args.apply_result, children), _prior(body)
     path = out_dir / INPUTS_FILE
     sp.write_json_atomically(str(path), doc)
     return plan_prepare._Outcome("inputs", f"inputs: {path}")
@@ -111,7 +158,11 @@ def main(argv: list[str], runner=None) -> int:
         ap.add_argument("--parent", required=True)
         ap.add_argument("--dir", required=True)
         ap.add_argument("--repo")
+        ap.add_argument("--scope", choices=SCOPES, default="full")
+        ap.add_argument("--apply-result")
         args = ap.parse_args(argv)
+        if args.scope == "revision" and not args.apply_result:
+            raise Refusal("--scope revision needs --apply-result", "invalid-arguments", 2)
         out_dir = Path(args.dir)
         if not out_dir.is_dir():
             raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)

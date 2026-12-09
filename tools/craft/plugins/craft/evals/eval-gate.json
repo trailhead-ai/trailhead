@@ -1296,6 +1296,21 @@
         "evals/_lib/stage_designer_inputs.py"
       ],
       "merge_only": true
+    },
+    "council-revision-review-raises-only-the-revisions-flaw": {
+      "measures": [
+        "skills/plan/steps/council.md",
+        "skills/_shared/council.md",
+        "agents/breaker.md",
+        "scripts/maturity_bars.py"
+      ]
+    },
+    "council-synthesis-lowers-a-restated-prior-critical": {
+      "measures": [
+        "skills/plan/steps/synthesize.md",
+        "skills/_shared/council.md",
+        "scripts/maturity_bars.py"
+      ]
     }
   }
 }

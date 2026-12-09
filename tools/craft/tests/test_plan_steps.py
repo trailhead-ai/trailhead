@@ -2072,6 +2072,7 @@ def test_the_inputs_file_holds_the_plan_each_childs_body_and_the_criteria_the_pa
     doc = json.loads((out_dir / "council-inputs.json").read_text())
     assert (rc, fields["outcome"]) == (0, ["inputs"]), err
     assert set(doc) == set(council_inputs.INPUT_KEYS)
+    assert doc["scope"] == "full" and "changed" not in doc and "prior" not in doc
     assert (doc["parent"], doc["title"], doc["spec"], doc["value_claim"]) == (PARENT, TITLE, SPEC, CLAIM)
     assert "**Goal:** Ship the thing." in doc["plan"] and "## Council Review" not in doc["plan"]
     assert {c["title"] for c in doc["children"]} == {"First task", "Second task", "Third task"}
@@ -2276,6 +2277,85 @@ def test_a_downgraded_critical_with_a_reason_is_written_with_the_reason_beside_i
         "- Task order breaks (raised by: Builder) (downgraded from Critical: speculative: no concrete failure named)"
         in sp_section(parent_body(lore), "## Council Review").splitlines()
     )
+
+
+def collected(lore, capsys, out_dir, tmp_path, per_branch):
+    rc = plan_council.main(["collect", "--dir", str(out_dir), *[
+        a for b, p in findings_files(tmp_path / "collect", per_branch).items() for a in ("--findings", f"{b}={p}")]],
+        runner=lore)
+    out = capsys.readouterr()
+    assert (rc, fields_of(out.out)["outcome"]) == (0, ["collected"]), out.err
+    return json.loads((out_dir / "synthesis-inputs.json").read_text())
+
+
+def revision_inputs(lore, capsys, out_dir, target, tmp_path):
+    name = children_by_title(lore)["Second task"][0]
+    result = tmp_path / "apply-result.json"
+    result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {
+        "write": [f"update-child | task/{name} | Second task"]}}))
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+                              "--apply-result", str(result)], runner=lore)
+    assert rc == 0, capsys.readouterr().err
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("scope", ["full", "revision"])
+def test_collect_hands_the_synthesizer_the_scope_and_in_revision_scope_the_prior_findings(
+    scope, lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    per_branch, doc = two_criticals()
+    per_branch["builder"].append(finding("F2", "Important", "Names drift"))
+    per_branch["attacker"] = [finding("F1", "Minor", "Log line names a user")]
+    doc.update(important=[item("Names drift", "builder/F2")], minor=[item("Log line names a user", "attacker/F1")])
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
+    disposition_of(lore, "C1", "accepted-as-risk: the order is fine")
+    if scope == "revision":
+        revision_inputs(lore, capsys, out_dir, target, tmp_path)
+    else:
+        make_inputs(lore, capsys, out_dir, target)
+
+    got = collected(lore, capsys, out_dir, tmp_path, {"builder": [finding("F1", "Critical", "Task order is wrong")]})
+
+    assert got["scope"] == scope
+    if scope == "revision":
+        assert got["prior"] == {
+            "critical": [{"id": "C1", "title": "Task order breaks", "disposition": "accepted-as-risk: the order is fine"},
+                         {"id": "C2", "title": "No test contract", "disposition": None}],
+            "important": ["Names drift"], "minor": ["Log line names a user"]}
+    else:
+        assert "prior" not in got
+
+
+def second_pass_restating_an_accepted_critical(lore, capsys, tmp_path, target):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    per_branch, doc = two_criticals()
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
+    disposition_of(lore, "C1", "accepted-as-risk: the order is fine")
+    return out_dir, findings_files(tmp_path / "two", {"builder": [finding("F1", "Critical", "Task order breaks")]})
+
+
+def test_a_restated_prior_critical_lowered_with_a_reason_naming_it_is_recorded(lore, capsys, tmp_path, target):
+    out_dir, restated = second_pass_restating_an_accepted_critical(lore, capsys, tmp_path, target)
+    lowered = council_file(tmp_path, important=[item("Task order breaks", "builder/F1", reason="restates C1")],
+                           name="lowered.json")
+
+    rc, fields, err = record_pass(lore, capsys, out_dir, restated, lowered, seq=11)
+
+    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
+    assert "- Task order breaks (raised by: Builder) (downgraded from Critical: restates C1)" in sp_section(
+        parent_body(lore), "## Council Review").splitlines()
+
+
+def test_a_restated_prior_critical_dropped_without_a_reason_is_refused_as_critical_dropped(
+    lore, capsys, tmp_path, target
+):
+    out_dir, restated = second_pass_restating_an_accepted_critical(lore, capsys, tmp_path, target)
+
+    rc, fields, _ = record_pass(lore, capsys, out_dir, restated, council_file(tmp_path, name="dropped.json"), seq=11)
+
+    assert (rc, fields["outcome"], fields["reason-code"], fields["finding"]) == (
+        0, ["refused"], ["critical-dropped"], ["builder/F1"])
 
 
 def test_a_synthesis_naming_a_finding_no_reviewer_wrote_is_refused_and_nothing_is_written(
@@ -3141,6 +3221,22 @@ def test_a_council_reply_on_a_council_pending_plan_runs_the_council_again(plan_w
     action = world.next().json
 
     assert (action["action"], action["step"]) == ("workers", "review")
+    assert json.loads((world.run_root() / "council-inputs.json").read_text())["scope"] == "full"
+
+
+def test_a_council_reply_after_a_revision_scope_pass_runs_a_full_scope_pass(plan_world, lore, capsys, tmp_path):
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "add a fourth task\n")
+    revised_returns(plan_world, action, revised_plan(tasks=with_a_fourth_task()), claim())
+    _, message = finish_council(plan_world, plan_world.next().json)
+    assert json.loads((plan_world.run_root() / "council-inputs.json").read_text())["scope"] == "revision"
+    assert "- council: run the full council review again (answer kind `council`)" in message
+
+    reply(plan_world, tmp_path, "council")
+    again = plan_world.next().json
+
+    inputs = json.loads((plan_world.run_root() / "council-inputs.json").read_text())
+    assert (again["action"], again["step"]) == ("workers", "review")
+    assert inputs["scope"] == "full" and "changed" not in inputs and "prior" not in inputs
 
 
 def test_a_council_run_that_fails_returns_to_the_stop_saying_which_step_failed_and_that_no_task_changed(
@@ -3387,7 +3483,7 @@ def test_one_reply_with_dispositions_an_answer_an_override_and_a_fix_is_applied_
 
 @pytest.mark.parametrize(
     "words, plan, check",
-    [("add a fourth task\n", lambda: revised_plan(tasks=with_a_fourth_task()), "adds"),
+    [("C1 accept: the order is fine\nadd a fourth task\n", lambda: revised_plan(tasks=with_a_fourth_task()), "adds"),
      ("move the second task's work to another file\n",
       lambda: revised_plan(tasks=with_second_files(["tools/craft/plugins/craft/scripts/other.py"])), "files")],
     ids=["adds-a-task", "edits-a-tasks-files"],
@@ -3410,6 +3506,7 @@ def test_a_revision_that_adds_or_reshapes_a_task_applies_it_keeps_the_mark_and_s
         name, _ = children_by_title(lore)["Fourth task"]
         assert shown(lore, f"task/{name}")["sidecar"]["depends-on"] == [children_by_title(lore)["Third task"][0]]
         assert {t: r for t, r in after_tasks.items() if t != "Fourth task"} == before
+        touched, first_disposition = [name], "accepted-as-risk: the order is fine"
     else:
         name, _ = children_by_title(lore)["Second task"]
         assert "**Files:** tools/craft/plugins/craft/scripts/other.py" in shown(lore, f"task/{name}")["body"]
@@ -3417,6 +3514,13 @@ def test_a_revision_that_adds_or_reshapes_a_task_applies_it_keeps_the_mark_and_s
         assert {t: r for t, r in after_tasks.items() if t != "Second task"} == {
             t: r for t, r in before.items() if t != "Second task"}
         assert after_tasks["Second task"] != before["Second task"]
+        touched, first_disposition = [name], None
+    inputs = json.loads((plan_world.run_root() / "council-inputs.json").read_text())
+    assert (inputs["scope"], inputs["changed"]) == ("revision", touched)
+    assert inputs["prior"] == {
+        "critical": [{"id": "C1", "title": "Task order breaks", "disposition": first_disposition},
+                     {"id": "C2", "title": "No test contract", "disposition": None}],
+        "important": [], "minor": []}
 
 
 def test_an_answer_is_recorded_on_the_parent_as_the_operators_own_words_and_the_next_stop_shows_it_answered(
