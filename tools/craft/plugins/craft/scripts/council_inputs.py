@@ -112,8 +112,9 @@ def _revision(result: str, held: list[tuple[str, str]], children: list[dict], ti
             changed.add(name)
         elif kind == "create-child":
             made = by_title.get(gather.sanitize_title(detail.rpartition("; depends on ")[0]), [])
-            if len(made) == 1:
-                changed.add(made[0])
+            if len(made) != 1:
+                return None
+            changed.add(made[0])
         elif kind == "drop-child":
             dropped.append({"name": name, "title": titles_of(name)})
     return sorted(changed), sorted(dropped, key=lambda d: d["name"])

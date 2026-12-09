@@ -3554,6 +3554,30 @@ def test_a_revision_that_removes_a_task_drops_it_so_the_council_and_the_stop_no_
         "1. First task: First task works.", "2. Second task: Second task works."]
 
 
+@pytest.mark.parametrize(
+    "line, retitle_first",
+    [("create-child | task/<new> | Invented task; depends on nothing", False),
+     ("create-child | task/<new> | Second task; depends on First task", True)],
+    ids=["created-task-matches-no-child", "created-task-matches-two-children"],
+)
+def test_an_apply_result_naming_a_task_the_council_cannot_place_makes_the_pass_review_the_whole_plan(
+    line, retitle_first, lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    if retitle_first:
+        first = children_by_title(lore)["First task"][0]
+        assert lore(["record", "update", f"task/{first}", "--title", "Second task"]).returncode == 0
+    result = tmp_path / "apply-result.json"
+    result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {"write": [line]}}))
+
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+                              "--apply-result", str(result)], runner=lore)
+
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert rc == 0, capsys.readouterr().err
+    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
+
+
 def test_a_dropped_child_is_left_out_of_the_reviewers_inputs(lore, capsys, tmp_path, target):
     out_dir = seed_written_plan(lore, capsys, tmp_path, target)
     name, _ = children_by_title(lore)["Third task"]
