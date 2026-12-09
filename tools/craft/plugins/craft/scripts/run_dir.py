@@ -667,12 +667,19 @@ def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
 
 
 def list_open_runs(ctx: Ctx, repo: str) -> list[dict]:
-    """The open runs of the placement `repo` is in, oldest run id first, as {run, ritual, spec, since_seconds}
-    (seconds since the run's last event). Reads only: a skipped log line is warned about on stderr, as `status`
+    """The open runs of the placement `repo` is in, oldest run id first, as {run, ritual, spec, since_seconds,
+    holder, held_here} (seconds since the run's last event; the host holding the run, and whether it is this one). Reads only: a skipped log line is warned about on stderr, as `status`
     does, and every command that then acts on a run re-reads its log and fails closed."""
     pl = _place(ctx.git, repo, ctx.env)
     return [
-        {"run": o["runid"], "ritual": o["ritual"], "spec": o["spec"], "since_seconds": _since(ctx, last)}
+        {
+            "run": o["runid"],
+            "ritual": o["ritual"],
+            "spec": o["spec"],
+            "since_seconds": _since(ctx, last),
+            "holder": _holder(ctx, pl, o),
+            "held_here": _held_here(ctx, pl, o),
+        }
         for o, last in _open_runs(ctx, pl)
     ]
 
@@ -706,6 +713,18 @@ def _holder(ctx: Ctx, pl: Placement, opened: dict | None) -> str | None:
         owner = pl.manifest["owner"]
         return owner if isinstance(owner, str) and owner else "an unreadable owner"
     return opened["source"][len("craft/") :]
+
+
+def _held_here(ctx: Ctx, pl: Placement, opened: dict) -> bool:
+    """Whether this host holds the run, as _assert_holder judges it; a host identity it cannot read holds nothing."""
+    holder = _holder(ctx, pl, opened)
+    if holder is None:
+        return True
+    try:
+        here = events.declared_host_name(ctx.env) if pl.kind == "workspace" else ctx.host
+    except events.EventRefused:
+        return False
+    return here == holder
 
 
 def _assert_holder(ctx: Ctx, pl: Placement, opened: dict | None) -> None:
