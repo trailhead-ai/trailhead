@@ -1229,20 +1229,22 @@ class Engine:
         return "\n".join(lines)
 
     def last_report(self, state) -> str | None:
-        """The `report` text the last script step left in its result, or None when it left none that is a
-        text free of control characters."""
+        """The `report` lines the last script step left in its result, joined by a newline in order, or None when
+        it left none, or any value is not a text free of control, format and separator characters."""
         ran = _ran(state.events)
         if not ran:
             return None
         try:
             doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
             values = doc["fields"]["report"]
-            text = values[0]
-        except (OSError, ValueError, KeyError, IndexError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError):
             return None
-        if not isinstance(values, list) or not isinstance(text, str) or any(unicodedata.category(c) in UNSAFE_CATEGORIES for c in text):
+        if not isinstance(values, list) or not values:
             return None
-        return text
+        for text in values:
+            if not isinstance(text, str) or any(unicodedata.category(c) in UNSAFE_CATEGORIES for c in text):
+                return None
+        return "\n".join(values)
 
     def last_result(self, state) -> tuple[str | None, list[str], str | None]:
         """(parent, closed-stuck parents, what comes next) from the result the last script step left in the run

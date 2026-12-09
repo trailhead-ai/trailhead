@@ -1531,6 +1531,17 @@ def test_the_end_action_names_no_parent_when_the_last_script_step_created_nothin
     assert action["report"] is None
 
 
+def test_the_end_action_carries_every_report_line_in_order(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "created", {"report": ["First line.", "Second line."]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["report"] == "First line.\nSecond line."
+
+
 def test_the_end_action_carries_the_report_the_last_script_step_left(world):
     world.use(CREATE_FIRST)
     world.stub.scripts["creator.py"] = [{"outcome": "created"}]
@@ -1546,8 +1557,10 @@ def test_the_end_action_carries_the_report_the_last_script_step_left(world):
 
 @pytest.mark.parametrize(
     "fields",
-    [{}, {"report": []}, {"report": "bare text"}, {"report": [7]}, {"report": ["bad\x1b[31mred"]}, {"report": ["two\nlines"]}],
-    ids=["absent", "empty-list", "not-a-list", "not-text", "escape-character", "line-break"],
+    [{}, {"report": []}, {"report": "bare text"}, {"report": [7]}, {"report": ["bad\x1b[31mred"]}, {"report": ["two\nlines"]},
+     {"report": ["fine", "bad\x1b[31mred"]}, {"report": ["fine", 7]}, {"report": ["fine", "a\u2028b"]}],
+    ids=["absent", "empty-list", "not-a-list", "not-text", "escape-character", "line-break",
+         "second-value-control", "second-value-not-text", "second-value-separator"],
 )
 def test_the_end_action_has_no_report_when_the_result_holds_none_that_is_valid(world, fields):
     world.use(CREATE_FIRST)
