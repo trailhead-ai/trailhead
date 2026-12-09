@@ -2341,6 +2341,24 @@ def test_a_prior_critical_disposition_is_cut_to_the_title_cap_in_the_revision_in
     assert prior[0]["disposition"].startswith("accepted-as-risk: the order is fine the") and 300 <= len(prior[0]["disposition"]) < 310
 
 
+def test_collect_and_record_treat_an_inputs_file_without_a_scope_as_a_full_scope_pass(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    make_inputs(lore, capsys, out_dir, target)
+    inputs_path = out_dir / "council-inputs.json"
+    doc = json.loads(inputs_path.read_text())
+    del doc["scope"]
+    inputs_path.write_text(json.dumps(doc))
+
+    got = collected(lore, capsys, out_dir, tmp_path, {"builder": [finding("F1", "Critical", "Task order is wrong")]})
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path, FIRST), council_file(
+        tmp_path, **FIRST_COUNCIL))
+
+    assert got["scope"] == "full" and "prior" not in got
+    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
+
+
 def test_a_synthesis_naming_a_finding_no_reviewer_wrote_is_refused_and_nothing_is_written(
     lore, capsys, tmp_path, target
 ):
