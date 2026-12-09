@@ -4243,6 +4243,7 @@ MISSING_OUTCOME = {
     "reason": "report-present",
     "outcome": "DONE",
 }
+REPORT_CHANGED_FAILURE = {**MISSING_OUTCOME, "verdict": "failed", "reason": "report-changed", "outcome": None}
 ABANDONED_ONEOFF = {
     "kind": "oneoff",
     "branch": "oneoff",
@@ -4317,13 +4318,27 @@ def test_a_report_changed_since_its_check_records_no_outcome_and_the_message_say
     before = _log_bytes(world)
 
     preview = _resume(world)
-    confirmed = _resume(world, "--confirm")
 
-    for r in (preview, confirmed):
-        assert r.code == 0, r.err
-        assert r.json["settlements"] == []
-        assert "report-changed" in r.json["message"]
+    assert (preview.code, preview.json["settlements"], preview.json["then"]) == (0, [REPORT_CHANGED_FAILURE], "confirm")
+    assert "report-changed" in preview.json["message"]
+    assert "failed (report-changed), so it will be retried" in preview.json["standing"][2]
     assert _log_bytes(world) == before
+
+    confirmed = _resume(world, "--confirm")
+    assert confirmed.json["standing"][2] == preview.json["standing"][2]
+    assert preview.json["standing"][-1].startswith("1 verdict and 0 outcomes are still to be confirmed")
+
+    assert (confirmed.code, confirmed.json["settlements"], confirmed.json["then"]) == (
+        0,
+        [REPORT_CHANGED_FAILURE],
+        "next",
+    )
+    assert "report-changed" in confirmed.json["message"]
+    assert world.log("report-outcome") == []
+    assert [(e["data"]["verdict"], e["data"]["reason"]) for e in world.log("attempt-verdict")] == [
+        ("valid", "report-present"),
+        ("failed", "report-changed"),
+    ]
 
 
 def test_a_valid_verdict_that_already_has_its_outcome_plans_nothing(world):
@@ -4500,13 +4515,14 @@ def test_a_report_behind_a_symlink_records_no_outcome_though_its_bytes_match_the
     before = _log_bytes(world)
 
     preview = _resume(world)
+    assert _log_bytes(world) == before
     confirmed = _resume(world, "--confirm")
 
     for r in (preview, confirmed):
         assert r.code == 0, r.err
-        assert r.json["settlements"] == []
+        assert r.json["settlements"] == [REPORT_CHANGED_FAILURE]
         assert "report-changed" in r.json["message"]
-    assert _log_bytes(world) == before
+    assert world.log("report-outcome") == []
 
 
 def _after_the_check(monkeypatch, act):
@@ -4551,6 +4567,44 @@ def test_a_report_rewritten_after_its_check_is_not_recorded_as_the_outcome_by_re
     assert (r.code, r.reason) == (2, "report-changed")
     assert world.log("report-outcome") == []
     assert [e["data"]["verdict"] for e in world.log("attempt-verdict")] == ["valid"]
+
+
+def _rewrite_once(report: Path, outcome: str):
+    done = []
+
+    def rewrite():
+        if not done:
+            done.append(1)
+            report.write_text(
+                json.dumps({"outcome": outcome, "summary": "Edited.", "decision": None, "files": [], "evidence": []}),
+                encoding="utf-8",
+            )
+
+    return rewrite
+
+
+@pytest.mark.parametrize("doc, worker, ask, ok, other", FILES, ids=["alpha", "beta"])
+def test_a_report_rewritten_after_returned_checked_it_is_counted_failed_by_resume_confirm_and_next_retries_the_step(
+    world, monkeypatch, doc, worker, ask, ok, other
+):
+    world.use(doc).open(doc["ritual"])
+    action = world.next().json
+    world.put_report(action, ok)
+    _after_the_check(monkeypatch, _rewrite_once(Path(action["inputs"]["report_file"]), other))
+    refused = world.returned(attempt=1)
+    assert (refused.code, refused.reason) == (2, "report-changed")
+
+    confirmed = _resume_standing(world, doc, doc["ritual"], "--confirm")
+
+    assert [(s["branch"], s["attempt"], s["verdict"], s["reason"]) for s in confirmed["settlements"]] == [
+        ("worker", 1, "failed", "report-changed")
+    ]
+    assert confirmed["then"] == "next"
+    retry = world.next().json
+    assert (retry["action"], retry["step"], retry["attempt"], retry["retry"]) == ("worker", worker, 2, True)
+    failure = retry["inputs"]["previous_failure"]
+    assert (failure["reason_code"], bool(failure["remedy"])) == ("report-changed", True)
+    assert world.log("report-outcome") == []
 
 
 def test_a_fifo_put_at_the_report_after_its_check_is_refused_by_returned_and_does_not_block(world, monkeypatch):

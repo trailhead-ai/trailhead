@@ -206,6 +206,7 @@ NEXT_STEP = {
     "unknown-run": "pass --run <runid> naming a run the event log shows",
     "no-open-run": "run open to start a run, or pass --run <runid>",
     "run-closed": "open a new run",
+    "report-changed": "put the report again for the new attempt and leave it alone once it is put and checked",
     "attempt-open": (
         "run check --context resume --attempt N for each open attempt (N is the attempt status shows open), "
         "then begin or retry"
