@@ -53,9 +53,9 @@ def test_typed_reply_starting_with_another_word_is_refused_and_asks_again():
 
 
 def test_text_mode_reads_one_line_per_check():
-    read = rr.read_batch_reply("1 passed fine\n2 failed the label is wrong\n3 close legal\n", IDS)
+    read = rr.read_batch_reply("1 passed fine\n2 failed the label is wrong\n3 close legal said so\n", IDS)
     assert read.answers == (rr.Answer("passed", "fine"), rr.Answer("failed", "the label is wrong"),
-                            rr.Answer("close", "legal"))
+                            rr.Answer("close", "legal said so"))
 
 
 def test_text_mode_reply_that_misses_a_check_is_refused_whole():
@@ -125,5 +125,3 @@ def test_follow_up_stop_is_whole_trimmed_stop_only():
     assert read.descriptions == {2: "stop sign missing"}
 
 
-def test_close_note_is_the_reason():
-    assert rr.read_batch_reply("1 close legal said so\n2 passed\n3 passed", IDS).answers[0].note == "legal said so"

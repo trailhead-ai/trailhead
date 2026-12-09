@@ -1129,7 +1129,7 @@ class TestStatusAndChoosing:
 
         assert [r["run"] for r in offered] == [mine]
 
-    def test_status_of_one_named_run_prints_the_same_lines_as_before_the_ritual_field(self, call, repo):
+    def test_status_of_one_named_run_shows_its_placement_and_state_and_a_fixed_set_of_json_fields(self, call, repo):
         run = call("open", "--spec", SPEC, "--ritual", "plan", repo=repo).fields()["run"]
         text = call("status", "--run", run, repo=repo).out
         assert text.splitlines()[0] == f"run: {run} spec: {SPEC} placement: cache state: open"

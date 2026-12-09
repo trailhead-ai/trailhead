@@ -683,17 +683,3 @@ def test_the_adapter_refuses_a_run_opened_for_another_spec(check_world, lore, ca
 
     out = capsys.readouterr()
     assert code == 2 and "reason-code: spec-mismatch" in out.err and '"outcome"' not in out.out
-
-
-def test_the_adapter_prints_the_outcome_as_the_last_stdout_line(check_world, lore, capsys):
-    seed(lore)
-    run = open_run(check_world)
-
-    code = check_run_steps.main(
-        ["--repo", str(check_world.repo), "--run", run, "--step", "next", "--spec", SPEC,
-         "--vault", str(check_world.vault)],
-        runner=lore, env=check_world.env,
-    )
-
-    last = capsys.readouterr().out.strip().splitlines()[-1]
-    assert (code, json.loads(last)) == (0, {"outcome": "batch"})

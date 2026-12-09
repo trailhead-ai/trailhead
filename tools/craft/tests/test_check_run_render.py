@@ -268,7 +268,7 @@ def test_the_take_back_command_reopens_the_criterion_a_close_closed_and_no_other
 
     assert done.returncode == 0, done.stderr
     state = world.criteria()[0]
-    assert state["reopened"] == {"AC2": [] } or list(state["reopened"]) == ["AC2"]
+    assert list(state["reopened"]) == ["AC2"]
     assert "AC2" not in state.get("closed", []) and "AC1" in state["closed"]
 
 
@@ -292,23 +292,20 @@ def test_a_batch_that_closed_a_criterion_shows_the_take_back_after_the_saved_lin
     assert message.index(saved) < message.index("--reopen AC3") < message.index("Check 1 of")
 
 
-def test_only_a_close_that_closes_a_criterion_shows_a_take_back(
-    tmp_path, monkeypatch
-):
+def test_a_close_on_a_criterion_already_closed_leaves_no_take_back_in_the_batch_message(tmp_path, monkeypatch):
     world = _world(tmp_path, monkeypatch, pending("AC1"), pending("AC2"), pending("AC2", slice_="second"))
     name = world.spec.split("/", 1)[1]
     _save(world, "AC2", "passed")
     before = _closed(world)
-    first = render.takeback_text(name, world.vault, sorted(before))
-    assert before == {"AC2"} and "--reopen AC2" in first
+    assert before == {"AC2"}
 
     _save(world, "AC2", "closed", slice_="second", notes="the same criterion")
     newly_closed = sorted(_closed(world) - before)
+    take = render.takeback_text(name, world.vault, newly_closed)
     message, _ = validated(render.batch_questions(
-        four(), saved=render.saved_line([("AC2", "closed", OK)]),
-        takeback=render.takeback_text(world.spec.split("/", 1)[1], world.vault, newly_closed)))
+        four(), saved=render.saved_line([("AC2", "closed", OK)]), takeback=take))
 
-    assert newly_closed == [] and "--reopen" not in message
+    assert newly_closed == [] and take == "" and "--reopen" not in message
 
 
 def test_a_spec_or_vault_name_that_is_not_safe_never_reaches_the_take_back_command():

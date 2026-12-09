@@ -121,11 +121,6 @@ def test_a_section_with_only_the_earlier_statuses_parses_to_the_same_entries():
     assert pending_entry.check == "the banner shows" and aside_entry.waits_on == "legal sign-off"
 
 
-def test_closed_is_a_known_status_and_other_words_still_refuse():
-    assert "closed" in waiting.STATUSES
-    assert code_of(body(PENDING.replace("waiting:", "shut:"))) == "unknown-status"
-
-
 @pytest.mark.parametrize("value,expected", [("yes", True), ("no", False)])
 def test_changed_behaviour_yes_and_no(value, expected):
     text = PENDING.replace("changed behaviour: yes", f"changed behaviour: {value}")

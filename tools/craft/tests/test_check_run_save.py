@@ -270,35 +270,6 @@ def test_the_retry_after_a_stale_write_compares_the_shown_criterion_check_and_ho
     assert world.entry("AC2").history[-1][1] == "waiting"
 
 
-@pytest.mark.parametrize(
-    "edit, code",
-    [(edit_words, "criterion-changed"), (edit_check, "check-changed"), (edit_how, "how-changed")],
-)
-def test_a_criterion_check_or_how_changed_since_it_was_shown_is_refused_with_its_own_code_and_nothing_written(
-    world, edit, code
-):
-    edit(world, 0)
-    before = world.revision
-
-    res = save(world)
-
-    assert (res.saved, res.code) == (False, code)
-    assert res.line.startswith(f"refused: AC2 {code}")
-    assert world.writes() == []
-    assert world.revision == before
-
-
-def test_an_entry_no_longer_waiting_is_refused_and_nothing_written(world):
-    before = world.revision
-
-    res = save(world, cid="AC4")
-
-    assert (res.saved, res.code) == (False, "entry-not-waiting")
-    assert "latest status 'failed'" in res.line
-    assert world.writes() == []
-    assert world.revision == before
-
-
 def test_an_entry_no_longer_waiting_is_refused_as_such_even_when_its_how_also_changed(world):
     res = save(world, cid="AC4", shown=shown_for("AC4")._replace(how="a different how"))
 
@@ -466,6 +437,10 @@ def test_each_refusal_code_is_provoked_by_its_own_case_and_leaves_no_write_behin
     assert res.code in crs.REASON_CODES
     assert res.line.startswith("refused: ")
     assert "\n" not in res.line
+    if code in {"criterion-changed", "check-changed", "how-changed"}:
+        assert res.line.startswith(f"refused: AC2 {code}")
+    if code == "entry-not-waiting":
+        assert "latest status 'failed'" in res.line
     if code in {"entry-not-found", "entry-not-waiting", "criterion-changed", "check-changed", "how-changed",
                 "words-required", "close-refused", "malformed-section", "invalid-answer"}:
         assert target.revision == before
