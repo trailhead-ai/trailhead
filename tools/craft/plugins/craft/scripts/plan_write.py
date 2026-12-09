@@ -289,8 +289,9 @@ def _check_fields(doc: dict, repo: Path) -> None:
         if not all(_FOLD_RE.fullmatch(r) for r in _strings(task.get("resolves"))):
             raise bad("a resolves id")
         contract = task.get("test_contract")
-        if isinstance(contract, str) and _ends_inside_masked_region(_COMMONMARK_LINE_RE.split(contract)):
-            raise Refusal(f"the test contract of task {task['title']!r} leaves a code fence or an HTML comment open; "
+        if isinstance(contract, str) and _ends_inside_masked_region(_contract_lines(contract)):
+            title = task["title"] if isinstance(task.get("title"), str) else "(untitled)"
+            raise Refusal(f"the test contract of task {title!r} leaves a code fence or an HTML comment open; "
                           "close it", "unsafe-plan-field", 1)
     backs = doc.get("give_backs")
     for back in backs if isinstance(backs, list) else ():
@@ -338,10 +339,14 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")
 
 
+def _contract_lines(text: str) -> list[str]:
+    return [safe_keeping_paths(line) for line in _COMMONMARK_LINE_RE.split(text)]
+
+
 def _contract_text(text: str) -> str:
     """The test contract as the record holds it: a heading or label-shaped line the readers' masker leaves visible
     is escaped; a line inside a fence or comment, as the same masker reads it, is left as written."""
-    lines = [safe_keeping_paths(line) for line in _COMMONMARK_LINE_RE.split(text)]
+    lines = _contract_lines(text)
     masked = _mask_fenced_lines(lines)
     return "\n".join(line if hidden or not _STRUCTURE_RE.match(line) else "\\" + line.lstrip()
                      for line, hidden in zip(lines, masked))

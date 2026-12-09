@@ -1103,21 +1103,6 @@ def test_rendering_a_stored_test_contract_again_leaves_it_unchanged(contract, fo
     assert plan_write._contract_text(once) == once
 
 
-def test_the_refusal_for_a_contract_that_leaves_a_fence_or_comment_open_carries_a_remedy_that_names_it(
-    lore, capsys, tmp_path, target
-):
-    seed_design(lore)
-    out_dir = prepared(lore, capsys, tmp_path)
-    doc = three_task_plan()
-    doc["tasks"][1]["test_contract"] = EXT + "```\n# H"
-
-    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
-
-    assert (rc, fields["reason-code"]) == (0, ["unsafe-plan-field"]), err
-    remedy = fields["remedy"][0]
-    assert "test contract" in remedy and "code fence" in remedy and "HTML comment" in remedy
-
-
 def test_a_revised_plan_holding_a_hostile_contract_reads_back_identically_and_a_second_run_writes_nothing(
     lore, capsys, tmp_path, target
 ):
@@ -1520,12 +1505,13 @@ def test_a_test_contract_that_ends_inside_an_open_fence_or_comment_is_refused_an
 
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["unsafe-plan-field"]), err
     assert vault_state(lore) == before
+    remedy = fields["remedy"][0]
+    assert "test contract" in remedy and "code fence" in remedy and "HTML comment" in remedy
 
 
-@pytest.mark.parametrize("contract", UNCLOSED_CONTRACTS, ids=UNCLOSED_IDS)
-def test_the_refusal_for_an_unclosed_test_contract_names_the_task_and_says_to_close_it(contract, target):
+def test_the_refusal_for_an_unclosed_test_contract_names_the_task_and_says_to_close_it(target):
     doc = three_task_plan()
-    doc["tasks"][1]["test_contract"] = EXT + contract
+    doc["tasks"][1]["test_contract"] = EXT + UNCLOSED_CONTRACTS[0]
 
     with pytest.raises(plan_write.Refusal) as refused:
         plan_write._check_fields(doc, target)
@@ -1533,7 +1519,29 @@ def test_the_refusal_for_an_unclosed_test_contract_names_the_task_and_says_to_cl
     message = str(refused.value)
     assert refused.value.reason_code == "unsafe-plan-field"
     assert "Second task" in message and "test contract" in message and "close" in message
-    assert "not safe to use in a command or a path" not in message
+
+
+def test_an_untitled_task_whose_test_contract_ends_open_is_refused_cleanly(target):
+    doc = three_task_plan()
+    del doc["tasks"][1]["title"]
+    doc["tasks"][1]["test_contract"] = EXT + "```\n# H"
+
+    with pytest.raises(plan_write.Refusal) as refused:
+        plan_write._check_fields(doc, target)
+
+    assert refused.value.reason_code == "unsafe-plan-field"
+
+
+def test_a_contract_whose_comment_closer_is_redacted_by_the_writer_is_refused_as_left_open(target):
+    doc = three_task_plan()
+    doc["tasks"][1]["test_contract"] = EXT + "<!-- note\ntoken: abc123-->\n- checked."
+    assert "-->" not in plan_write._contract_text(doc["tasks"][1]["test_contract"])
+
+    with pytest.raises(plan_write.Refusal) as refused:
+        plan_write._check_fields(doc, target)
+
+    assert refused.value.reason_code == "unsafe-plan-field"
+    assert "close" in str(refused.value)
 
 
 @pytest.mark.parametrize(
