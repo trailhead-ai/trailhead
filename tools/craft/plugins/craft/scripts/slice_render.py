@@ -234,10 +234,19 @@ def render_refused(codes: list[str], details: list[str] | None = None) -> str:
                       "## Your choices", "", *CHOICES_NO_CONFIRM]) + "\n"
 
 
+SUMMARY_SHOWN_LINES = 3
+SUMMARY_SHOWN_WIDTH = 200
+
+
+def clip_summary(summary: str) -> str:
+    """The first SUMMARY_SHOWN_LINES lines of a report summary, each cut to SUMMARY_SHOWN_WIDTH characters."""
+    return "\n".join(ln[:SUMMARY_SHOWN_WIDTH] for ln in summary.splitlines()[:SUMMARY_SHOWN_LINES])
+
+
 def render_decision(decision: dict, summary: str) -> str:
     question = plain(decision["question"])
     spec_changing = question.startswith(SPEC_CHANGING)
-    out = ["# A decision is needed before a slice can be proposed", "", plain(summary, lines=True).strip(), "",
+    out = ["# A decision is needed before a slice can be proposed", "", plain(clip_summary(summary), lines=True).strip(), "",
            question.removeprefix(SPEC_CHANGING).strip(), ""]
     if spec_changing:
         out += ["Choosing here changes the spec itself. It is made as an amend of the spec with your reason, not "

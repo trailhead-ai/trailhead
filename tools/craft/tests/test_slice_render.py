@@ -159,6 +159,12 @@ def test_a_decision_lists_numbered_options_and_the_recommendation_by_number():
     assert "Two surfaces fit." in text and "- choose:" in text and "- free:" in text and "- stop:" in text
 
 
+def test_a_decision_shows_a_long_summary_clipped_to_three_lines_of_200_characters():
+    summary = "\n".join([f"{n}" * 300 for n in (1, 2, 3, 4)])
+    text = sr.render_decision(DECISION, summary)
+    assert "1" * 200 in text and "1" * 201 not in text and "3" * 200 in text and "4" not in text.split("## Options")[0]
+
+
 def test_a_spec_changing_decision_says_choosing_amends_the_spec():
     text = sr.render_decision({**DECISION, "question": "SPEC-CHANGING: drop AC3?"}, "Summary.")
     assert "drop AC3?" in text and "SPEC-CHANGING" not in text and "changes the spec itself" in text
