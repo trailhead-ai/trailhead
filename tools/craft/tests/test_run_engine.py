@@ -4074,3 +4074,279 @@ def test_in_a_group_step_returned_judges_the_attempt_branch_by_branch(world):
     assert world.returned("w-north", "north", attempt=1).json["verdict"] == "valid"
     world.put_report({**retried["south"], "seq": 1})
     assert world.returned("w-south", "south", attempt=2).json["verdict"] == "valid"
+
+
+# -- resume records the outcome a cut-off left out and closes a one-off that never returned ------------------
+
+
+ABANDONED = {"unreadable": "worker-abandoned"}
+ONEOFF_STARTED = {"role": "oneoff-worker", "wkind": "ordinary"}
+
+
+def _check_resume(world, branch, attempt=1):
+    argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run]
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = run_dir.main(
+            ["check", *argv, "--branch", branch, "--attempt", str(attempt), "--context", "resume"], env=world.env
+        )
+    assert code == 0
+
+
+def _append_at_the_current_step(world, kind, data, branch, attempt):
+    opened = world.log("run-opened")[0]
+    entered = (world.log("step-entered") or [{"step": "run", "seq": 0}])[-1]
+    events.append_event(
+        kind,
+        data,
+        runid=opened["runid"],
+        workspace=opened["workspace"],
+        session=opened["session"],
+        ritual=opened["ritual"],
+        step=entered["step"],
+        seq=entered["seq"],
+        branch=branch,
+        attempt=attempt,
+        spec=opened["spec"],
+        host="other-host",
+        now=lambda: datetime.now(timezone.utc),
+        vault_root=world.vault,
+        env=world.env,
+    )
+
+
+def _worker_finished(world, branch="worker", attempt=1):
+    _append_at_the_current_step(
+        world, "worker-finished", {"workerid": "w-dead", "usage": {"unreadable": "usage-unavailable"}}, branch, attempt
+    )
+
+
+def _cut_off_after_the_verdict(world):
+    """The worker finished and its valid verdict is recorded; the session died before the report-outcome."""
+    action = _cut_off(world, "valid")
+    _check_resume(world, "worker")
+    _worker_finished(world)
+    return action
+
+
+MISSING_OUTCOME = {
+    "kind": "outcome",
+    "branch": "worker",
+    "attempt": 1,
+    "verdict": "valid",
+    "reason": "report-present",
+    "outcome": "DONE",
+}
+ABANDONED_ONEOFF = {
+    "kind": "oneoff",
+    "branch": "oneoff",
+    "attempt": 0,
+    "verdict": None,
+    "reason": "worker-abandoned",
+    "outcome": None,
+}
+
+
+def test_resume_without_confirm_lists_the_outcome_a_valid_verdict_lacks_and_writes_nothing(world):
+    _cut_off_after_the_verdict(world)
+    before = _log_bytes(world)
+
+    r = _resume(world)
+
+    assert r.code == 0, r.err
+    assert (r.json["settlements"], r.json["then"], r.json["confirmed"]) == ([MISSING_OUTCOME], "confirm", False)
+    assert _log_bytes(world) == before
+
+
+def test_resume_confirm_records_the_missing_outcome_from_the_report_on_disk_and_next_routes_on(world):
+    _cut_off_after_the_verdict(world)
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert (r.json["settlements"], r.json["then"]) == ([MISSING_OUTCOME], "next")
+    (outcome,) = world.log("report-outcome")
+    (verdict,) = world.log("attempt-verdict")
+    assert (outcome["attempt"], outcome["data"]["outcome"]) == (1, "DONE")
+    assert outcome["data"]["reportpath"].endswith("attempt-1/report.json")
+    assert outcome["data"]["reportsha"] == verdict["data"]["reportsha"]
+    ask = world.next().json
+    assert (ask["action"], ask["step"]) == ("ask", "confirm")
+
+
+def test_a_cut_off_at_one_branch_of_a_group_step_gets_only_that_branchs_outcome(world):
+    by_branch = _cut_off_council(world)
+    for n in ("north", "south"):
+        _check_resume(world, n)
+    for n in ("east", "west"):
+        _check_resume(world, n)
+    _append_at_the_current_step(world, "report-outcome", {"outcome": "DONE"}, "south", 1)
+    south_report = Path(by_branch["south"]["inputs"]["report_file"])
+    reports = {n: Path(by_branch[n]["inputs"]["report_file"]).read_bytes() for n in ("north", "south")}
+    before = world.log("report-outcome")
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert r.json["settlements"] == [
+        {**MISSING_OUTCOME, "branch": "north", "attempt": 1},
+    ]
+    assert [e["branch"] for e in world.log("report-outcome")] == [e["branch"] for e in before] + ["north"]
+    assert south_report.read_bytes() == reports["south"]
+    assert Path(by_branch["north"]["inputs"]["report_file"]).read_bytes() == reports["north"]
+
+
+def test_a_report_changed_since_its_check_records_no_outcome_and_the_message_says_report_changed(world):
+    action = _cut_off_after_the_verdict(world)
+    Path(action["inputs"]["report_file"]).write_text(
+        json.dumps({"outcome": "BLOCKED", "summary": "Edited.", "decision": None, "files": [], "evidence": []}),
+        encoding="utf-8",
+    )
+    before = _log_bytes(world)
+
+    preview = _resume(world)
+    confirmed = _resume(world, "--confirm")
+
+    for r in (preview, confirmed):
+        assert r.code == 0, r.err
+        assert r.json["settlements"] == []
+        assert "report-changed" in r.json["message"]
+    assert _log_bytes(world) == before
+
+
+def test_a_valid_verdict_that_already_has_its_outcome_plans_nothing(world):
+    _cut_off(world, "valid")
+    assert world.returned(attempt=1).code == 0
+    before = _log_bytes(world)
+
+    plain = _resume(world)
+    confirmed = _resume(world, "--confirm")
+
+    assert [(r.json["settlements"], r.json["then"]) for r in (plain, confirmed)] == [([], "next")] * 2
+    assert _log_bytes(world) == before
+
+
+def _open_slice_with_a_oneoff(world, tmp_path):
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    _start_oneoff(world, tmp_path)
+
+
+def test_resume_confirm_closes_a_oneoff_that_never_returned_so_a_new_one_starts(world, tmp_path):
+    _open_slice_with_a_oneoff(world, tmp_path)
+    refused = world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False)
+    assert (refused.code, refused.reason) == (2, "oneoff-already-open")
+    before = _log_bytes(world)
+
+    preview = _resume(world)
+
+    assert (preview.json["settlements"], preview.json["then"]) == ([ABANDONED_ONEOFF], "confirm")
+    assert _log_bytes(world) == before
+    still = world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False)
+    assert (still.code, still.reason) == (2, "oneoff-already-open")
+
+    confirmed = _resume(world, "--confirm")
+
+    assert (confirmed.json["settlements"], confirmed.json["then"]) == ([ABANDONED_ONEOFF], "next")
+    late = world.returned(worker_id="w-late", branch="oneoff")
+    assert (late.code, late.reason) == (2, "no-open-attempt")
+    assert world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False).code == 0
+    assert len(world.log("worker-started")) == 2
+
+
+def test_the_close_of_an_abandoned_oneoff_is_a_schema_valid_worker_finished_with_the_marker_and_usage(world, tmp_path):
+    _open_slice_with_a_oneoff(world, tmp_path)
+
+    _resume(world, "--confirm")
+
+    found, skips = events.read_events(world.vault)
+    assert skips == []
+    (finished,) = [e for e in found if e["type"].endswith(".worker-finished.v1")]
+    assert (finished["branch"], finished["attempt"]) == ("oneoff", 0)
+    assert (finished["data"]["workerid"], finished["data"]["usage"]) == ("oneoff-abandoned", ABANDONED)
+
+
+def test_a_oneoff_that_returned_is_not_listed_for_closing(world, tmp_path):
+    _open_slice_with_a_oneoff(world, tmp_path)
+    assert world.returned(worker_id="w1", branch="oneoff").code == 0
+    before = _log_bytes(world)
+
+    r = _resume(world, "--confirm")
+
+    assert (r.json["settlements"], r.json["then"]) == ([], "next")
+    assert _log_bytes(world) == before
+
+
+def test_oneoffs_left_open_at_an_older_step_visit_are_not_closed_by_a_resume_at_a_later_one(world, tmp_path):
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    action = world.next().json
+    for _ in range(2):
+        _append_at_the_current_step(world, "worker-started", ONEOFF_STARTED, "oneoff", 0)
+    world.put_report(action)
+    assert world.returned().code == 0
+    assert world.next().json["action"] == "ask"
+    before = _log_bytes(world)
+
+    r = _resume(world, "--confirm")
+
+    assert (r.json["settlements"], r.json["then"]) == ([], "next")
+    assert _log_bytes(world) == before
+
+
+def test_two_oneoffs_open_at_this_step_visit_are_both_closed(world, tmp_path):
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    world.next()
+    for _ in range(2):
+        _append_at_the_current_step(world, "worker-started", ONEOFF_STARTED, "oneoff", 0)
+
+    r = _resume(world, "--confirm")
+
+    assert [s["kind"] for s in r.json["settlements"] if s["kind"] == "oneoff"] == ["oneoff", "oneoff"]
+    assert len(world.log("worker-finished")) == 2
+
+
+def test_resume_confirm_twice_records_nothing_the_second_time_for_the_outcome_and_the_oneoff(world, tmp_path):
+    _cut_off_after_the_verdict(world)
+    _start_oneoff(world, tmp_path)
+    first = _resume(world, "--confirm")
+    assert [s["kind"] for s in first.json["settlements"]] == ["outcome", "oneoff"]
+    before = _log_bytes(world)
+
+    second = _resume(world, "--confirm")
+
+    assert (second.json["settlements"], second.json["then"]) == ([], "next")
+    assert _log_bytes(world) == before
+
+
+def test_an_outcome_another_session_recorded_after_the_plan_is_not_recorded_again(world, monkeypatch):
+    _cut_off_after_the_verdict(world)
+    planned = run_engine.Engine.settlement_plan
+
+    def plan_then_another_session_records_the_outcome(self, state):
+        plan = planned(self, state)
+        _append_at_the_current_step(world, "report-outcome", {"outcome": "DONE"}, "worker", 1)
+        return plan
+
+    monkeypatch.setattr(run_engine.Engine, "settlement_plan", plan_then_another_session_records_the_outcome)
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert len(world.log("report-outcome")) == 1
+
+
+def test_a_oneoff_another_session_closed_after_the_plan_is_not_closed_again(world, tmp_path, monkeypatch):
+    _open_slice_with_a_oneoff(world, tmp_path)
+    planned = run_engine.Engine.settlement_plan
+
+    def plan_then_another_session_closes_the_oneoff(self, state):
+        plan = planned(self, state)
+        _append_at_the_current_step(
+            world, "worker-finished", {"workerid": "w-other", "usage": ABANDONED}, "oneoff", 0
+        )
+        return plan
+
+    monkeypatch.setattr(run_engine.Engine, "settlement_plan", plan_then_another_session_closes_the_oneoff)
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert len(world.log("worker-finished")) == 1

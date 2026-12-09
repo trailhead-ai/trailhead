@@ -149,6 +149,15 @@ inside it, skips an outcome already recorded for the attempt and otherwise write
 re-read and write happen under the lock. `settlements` then lists what was recorded, and `then` is `next`. Only
 `next` names the step to go on with, and it never settles anything, because it also runs while a worker still works.
 
+Two more settlements join the plan, `settlements` entries of kind `outcome` and `oneoff`, under the same --confirm.
+A worker branch whose last verdict is valid and has no `report-outcome` (the session stopped between the two) gets
+the outcome recorded from its report, only when the report's hash still equals the verdict's `reportsha`; a report
+that changed since its check records nothing and the message names it with `report-changed`. A one-off started and
+never returned (`open_oneoffs`) is closed by a `worker-finished` event on the oneoff branch with the worker id
+`oneoff-abandoned` and the usage `{unreadable: worker-abandoned}`, so the refusal of a second one-off cannot stick
+after a session dies. Both are recorded under the run lock on the log read inside it, and skipped when another
+session settled them first.
+
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
 records.
@@ -250,6 +259,9 @@ HARNESS_TIMEOUT_SECONDS = 60
 SCRIPT_TIMEOUT_SECONDS = 600
 DEFAULT_ONEOFF_ROLE = worker_guard.ONEOFF_ROLE
 ONEOFF_ALLOWED_TOOLS = ("Read", "Grep", "Glob")
+REPORT_CHANGED = "report-changed"
+ONEOFF_ABANDONED = "worker-abandoned"
+ONEOFF_ABANDONED_ID = "oneoff-abandoned"
 ALREADY_SETTLED = ("stale-attempt", "attempt-not-open")
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
@@ -1740,8 +1752,16 @@ class Engine:
         since = run_dir._since(self.ctx, state.last_time())
         steps_file = self.ritual_steps_file(state.opened["ritual"])
         plan = self.settlement_plan(state)
+        changed = [p for p in plan if p["reason"] == REPORT_CHANGED]
+        plan = [p for p in plan if p["reason"] != REPORT_CHANGED]
         settlements = self.record_settlements(plan) if confirmed else plan
         message = f"Resuming run {state.opened['runid']}, last active {since} seconds ago."
+        if changed:
+            names = ", ".join(f"{p['branch']} attempt {p['attempt']}" for p in changed)
+            message += (
+                f" The report of {names} changed after its check ({REPORT_CHANGED}); no outcome was recorded for it."
+                " Read the report, then run the step again."
+            )
         if settlements:
             message += (" Recorded: " if confirmed else " Not yet recorded: ") + _say_settlements(settlements) + "."
             if not confirmed:
@@ -1781,7 +1801,43 @@ class Engine:
                 raise
             outcome = self.report_outcome(state, name, b.last)[0] if fields["verdict"] == "valid" else None
             plan.append(_settlement(name, b.last, fields["verdict"], fields["reason"], outcome))
+        for name, b in state.branches.items():
+            if b.open or not self.outcome_missing(state, name, b.last):
+                continue
+            outcome = self.verdict_report_outcome(state, name, b.last)
+            if outcome is None:
+                plan.append(_settlement(name, b.last, "valid", REPORT_CHANGED, None, kind="outcome"))
+            else:
+                plan.append(_settlement(name, b.last, "valid", "report-present", outcome[0], kind="outcome"))
+        for _ in open_oneoffs(state.events, state.seq):
+            plan.append(_settlement(ONEOFF_BRANCH, 0, None, ONEOFF_ABANDONED, None, kind="oneoff"))
         return plan
+
+    def outcome_missing(self, state, branch: str, attempt: int) -> bool:
+        """Whether `attempt` of `branch` has a valid verdict at this step visit and no `report-outcome` after it."""
+        verdict = state.branches[branch].verdicts.get(attempt)
+        return (
+            verdict is not None
+            and verdict["data"]["verdict"] == "valid"
+            and not any(
+                _kind(e) == "report-outcome"
+                and e["seq"] == state.seq
+                and (e["branch"], e["attempt"]) == (branch, attempt)
+                for e in state.events
+            )
+        )
+
+    def verdict_report_outcome(self, state, branch: str, attempt: int) -> tuple[str, dict] | None:
+        """The outcome of the report a valid verdict named, or None when the report on disk is no longer the one the
+        verdict checked (its hash differs) or cannot be read."""
+        verdict = state.branches[branch].verdicts[attempt]["data"]
+        try:
+            outcome, data = self.report_outcome(state, branch, attempt)
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if data["reportsha"] != verdict.get("reportsha"):
+            return None
+        return outcome, data
 
     def record_settlements(self, plan: list[dict]) -> list[dict]:
         """Record each planned verdict through `run_dir.py check --context resume`, which judges the attempt as it is
@@ -1790,6 +1846,17 @@ class Engine:
         was recorded."""
         recorded = []
         for item in plan:
+            if item["kind"] == "outcome":
+                outcome = self.record_missing_outcome(item["branch"], item["attempt"])
+                if outcome is not None:
+                    recorded.append(
+                        _settlement(item["branch"], item["attempt"], "valid", "report-present", outcome, kind="outcome")
+                    )
+                continue
+            if item["kind"] == "oneoff":
+                if self.close_abandoned_oneoff():
+                    recorded.append(item)
+                continue
             args = ("--branch", item["branch"], "--attempt", str(item["attempt"]), "--context", "resume")
             try:
                 fields = self.rd("check", *args)
@@ -1818,6 +1885,38 @@ class Engine:
             if not recorded:
                 self.emit_locked("report-outcome", data, state, branch=branch, attempt=attempt)
         return outcome
+
+    def record_missing_outcome(self, branch: str, attempt: int) -> str | None:
+        """Write the `report-outcome` a valid verdict lacks, from the report the verdict names, once: under the run
+        lock, on the log read inside it. Nothing is written when the outcome is there already or the report no longer
+        hashes to the verdict's `reportsha`. Returns the outcome written, else None."""
+        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+            state = self.read()
+            if branch not in state.branches or attempt not in state.branches[branch].verdicts:
+                return None
+            if not self.outcome_missing(state, branch, attempt):
+                return None
+            found = self.verdict_report_outcome(state, branch, attempt)
+            if found is None:
+                return None
+            self.emit_locked("report-outcome", found[1], state, branch=branch, attempt=attempt)
+            return found[0]
+
+    def close_abandoned_oneoff(self) -> bool:
+        """Close the oldest one-off still open with a `worker-finished` carrying the abandoned-worker marker, under
+        the run lock and on the log read inside it. False when none is open any more."""
+        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+            state = self.read()
+            if not open_oneoffs(state.events, state.seq):
+                return False
+            self.emit_locked(
+                "worker-finished",
+                {"workerid": ONEOFF_ABANDONED_ID, "usage": {"unreadable": ONEOFF_ABANDONED}},
+                state,
+                branch=ONEOFF_BRANCH,
+                attempt=0,
+            )
+            return True
 
     def ritual_steps_file(self, ritual: str) -> Path:
         if not RESUME_RITUAL_RE.fullmatch(ritual):
@@ -1938,11 +2037,14 @@ def resume_output(
     }
 
 
-def _settlement(branch: str, attempt: int, verdict: str, reason: str, outcome: str | None) -> dict:
+def _settlement(
+    branch: str, attempt: int, verdict: str | None, reason: str, outcome: str | None, *, kind: str = "verdict"
+) -> dict:
     """One entry of resume's `settlements`: the verdict recorded (or to record) for an attempt, with the outcome of
-    its report when the verdict is valid."""
+    its report when the verdict is valid; `kind` `outcome` is the outcome a valid verdict lacked, `oneoff` the close
+    of a one-off that never returned (no verdict)."""
     return {
-        "kind": "verdict",
+        "kind": kind,
         "branch": branch,
         "attempt": attempt,
         "verdict": verdict,
@@ -1953,7 +2055,11 @@ def _settlement(branch: str, attempt: int, verdict: str, reason: str, outcome: s
 
 def _say_settlements(settlements: list[dict]) -> str:
     return "; ".join(
-        f"{s['branch']} attempt {s['attempt']} {s['verdict']} ({s['reason']})"
+        (
+            f"one-off closed ({s['reason']})"
+            if s["kind"] == "oneoff"
+            else f"{s['branch']} attempt {s['attempt']} {s['verdict']} ({s['reason']})"
+        )
         + (f", outcome {s['outcome']}" if s["outcome"] else "")
         for s in settlements
     )
