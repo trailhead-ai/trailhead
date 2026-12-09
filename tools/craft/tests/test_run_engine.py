@@ -4801,6 +4801,50 @@ def test_a_resume_write_refuses_run_closed_and_writes_nothing_when_the_run_close
     assert len(world.log()) == before + 1
 
 
+def _start_a_oneoff_call(world, tmp_path):
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    brief = _brief(tmp_path)
+    return lambda: world.engine("oneoff", "--file", str(brief), steps=False)
+
+
+def _engine_call(setup, write):
+    def prepare(world, tmp_path):
+        setup(world, tmp_path)
+        engine = _engine(world)
+        engine.read()
+        return lambda: write(engine)
+
+    return prepare
+
+
+@pytest.mark.parametrize(
+    "prepare",
+    [
+        _returned_worker,
+        _returned_oneoff,
+        _start_a_oneoff_call,
+        _engine_call(lambda world, tmp_path: _cut_off_after_the_verdict(world), _record_outcome),
+        _engine_call(lambda world, tmp_path: _cut_off_after_the_verdict(world), _record_missing_outcome),
+        _engine_call(lambda world, tmp_path: _open_slice_with_a_oneoff(world, tmp_path), _close_abandoned_oneoff),
+    ],
+    ids=["returned", "returned-oneoff", "oneoff", "record_outcome", "record_missing_outcome", "close_abandoned_oneoff"],
+)
+def test_a_run_root_that_is_a_symlink_is_refused_before_the_run_lock_is_created_through_it(
+    world, tmp_path, prepare
+):
+    call = prepare(world, tmp_path)
+    root = world.run_root()
+    elsewhere = tmp_path / "elsewhere"
+    root.rename(elsewhere)
+    (elsewhere / ".lock").unlink(missing_ok=True)
+    root.symlink_to(elsewhere)
+
+    with contextlib.suppress(run_engine.EngineRefusal, run_dir.Refusal):
+        call()
+
+    assert not (elsewhere / ".lock").exists()
+
+
 def test_a_fifo_put_at_the_report_after_its_check_is_refused_by_returned_and_does_not_block(world, monkeypatch):
     action = _cut_off(world, "valid")
     report = Path(action["inputs"]["report_file"])

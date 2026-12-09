@@ -176,7 +176,8 @@ refuses such a report with `report-changed` and records nothing; resume --confir
 never returned (`open_oneoffs`) is closed by a `worker-finished` event on the oneoff branch with the worker id
 `oneoff-abandoned` and the usage `{unreadable: worker-abandoned}`, so the refusal of a second one-off cannot stick
 after a session dies. Both are recorded under the run lock on the log read inside it, and skipped when another
-session settled them first.
+session settled them first. Every write made under the run lock refuses `run-closed` on the log it read inside the lock, and the run root is
+verified before the lock file is created in it.
 
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
@@ -969,6 +970,7 @@ class Engine:
         self._records = None
         self.root = None
         self.placement = None
+        self.opened = None
 
     # -- run_dir -----------------------------------------------------------
 
@@ -1008,11 +1010,18 @@ class Engine:
         self.runid = state.opened["runid"]
         self.root = root
         self.placement = pl
+        self.opened = state.opened
         return state
 
+    def run_locked(self):
+        """The run lock, taken only once the run root has been verified: `_ensure_root` refuses a root that is a
+        symlink or not ours, and the lock file is created inside the root, so the check comes first. Needs `read` to
+        have run."""
+        root = run_dir._ensure_root(self.ctx, self.placement, self.opened)
+        return run_dir._locked(root, self.ctx.host, self.ctx.now)
+
     def emit(self, kind, data, state, *, branch, attempt, step=None, seq=None):
-        root = run_dir._ensure_root(self.ctx, self.placement, state.opened)
-        with run_dir._locked(root, self.ctx.host, self.ctx.now):
+        with self.run_locked():
             return self.emit_locked(kind, data, state, branch=branch, attempt=attempt, step=step, seq=seq)
 
     def emit_locked(self, kind, data, state, *, branch, attempt, step=None, seq=None):
@@ -1518,7 +1527,7 @@ class Engine:
         if self.seams.running(worker_id) is True:
             return self.still_running(branch, b.last)
         usage = normalize_usage(self.seams.usage(worker_id))
-        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+        with self.run_locked():
             state = self.read()
             self.refuse_closed(state)
             self.check_attempt_open(state, sf, branch, attempt)
@@ -1652,7 +1661,7 @@ class Engine:
         if self.seams.running(worker_id) is True:
             return self.still_running(ONEOFF_BRANCH, 0)
         usage = normalize_usage(self.seams.usage(worker_id))
-        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+        with self.run_locked():
             state = self.read()
             self.refuse_closed(state)
             self.check_oneoff_returnable(worker_id, state)
@@ -1986,7 +1995,7 @@ class Engine:
         the reason `report-changed` (see `fail_report_changed`) and None is returned, so a caller settling several
         things carries on with the rest; without it (`returned`) the call is refused `report-changed` and nothing is
         written."""
-        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+        with self.run_locked():
             state = self.read()
             self.refuse_closed(state)
             already = [
@@ -2021,7 +2030,7 @@ class Engine:
         `reportsha` (or cannot be read) makes the attempt `failed` with the reason `report-changed` by a second
         verdict, so the step retries. Nothing is written when the outcome is there already. Returns the settlement
         entry of what was written, else None."""
-        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+        with self.run_locked():
             state = self.read()
             self.refuse_closed(state)
             if branch not in state.branches or attempt not in state.branches[branch].verdicts:
@@ -2038,7 +2047,7 @@ class Engine:
     def close_abandoned_oneoff(self) -> bool:
         """Close the oldest one-off still open with a `worker-finished` carrying the abandoned-worker marker, under
         the run lock and on the log read inside it. False when none is open any more."""
-        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+        with self.run_locked():
             state = self.read()
             self.refuse_closed(state)
             if not open_oneoffs(state.events, state.seq):
@@ -2106,7 +2115,7 @@ class Engine:
         if not isinstance(dispatch, dict) or dispatch.get("kind") != "ordinary":
             parked = _park("dispatch-refused", state.step, role=role)
             return self.say({"run": self.runid, **parked, "message": describe(parked)})
-        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+        with self.run_locked():
             state = self.read()
             self.refuse_closed(state)
             if open_oneoffs(state.events, state.seq):
