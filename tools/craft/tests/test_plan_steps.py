@@ -999,23 +999,16 @@ def test_a_plan_with_three_tasks_creates_three_ready_children_with_the_plans_dep
 
 EXT = "Extends: none\n"
 FENCE_ROWS = [
-    ("```a`b\n# H\n**Files:** x", "```a`b\n\\# H\n\\**Files:** x"),
     ("```\n# H\n**Files:** x\n```\n# After", "```\n# H\n**Files:** x\n```\n\\# After"),
     ("````\n```\n# H\n````\n# After", "````\n```\n# H\n````\n\\# After"),
     ("```\n~~~\n# H\n```\n# After", "```\n~~~\n# H\n```\n\\# After"),
-    ("```\n``` x\n# H\n```\n# After", "```\n``` x\n# H\n```\n\\# After"),
-    ("```\n    ```\n# H\n```\n# After", "```\n    ```\n# H\n```\n\\# After"),
     ("```\n# H\n`````\n# After", "```\n# H\n`````\n\\# After"),
     ("~~~\n# H\n~~~\n# After", "~~~\n# H\n~~~\n\\# After"),
-    ("~~~~\n# H", "~~~~\n# H\n~~~~"),
-    ("`````\n# H", "`````\n# H\n`````"),
-    ("    ```\n# H", "    ```\n\\# H"),
     ("- ```\n# H", "- ```\n\\# H"),
     ("> ```\n# H", "> ```\n\\# H"),
 ]
-FENCE_IDS = ["backtick-in-info", "real-fence-stays", "shorter-closer", "other-char-closer", "closer-with-text",
-             "indented-closer", "longer-closer", "tilde", "unclosed-tilde", "unclosed-five",
-             "four-space-indent", "list-item", "blockquote"]
+FENCE_IDS = ["real-fence-stays", "shorter-closer", "other-char-closer", "longer-closer", "tilde", "list-item",
+             "blockquote"]
 
 
 @pytest.mark.parametrize("contract, written", FENCE_ROWS, ids=FENCE_IDS)
@@ -1367,6 +1360,70 @@ def test_a_plan_with_a_hostile_field_is_refused_as_unsafe_and_no_record_is_writt
 
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["unsafe-plan-field"]), err
     assert vault_state(lore) == before
+
+
+UNCLOSED_CONTRACTS = [
+    "```\n# H\n**Files:** x",
+    "````\n```\n# H\n**Files:** x",
+    "~~~\n# H\n**Files:** x",
+    "<!--\n**Files:** x",
+    "```a`b\n# H\n**Files:** x",
+    "```\n``` x\n# H\n```\n# After",
+    "```\n    ```\n# H\n```\n# After",
+    "~~~~\n# H",
+    "`````\n# H",
+    "    ```\n# H",
+]
+UNCLOSED_IDS = ["backtick-fence", "four-backtick-fence", "tilde-fence", "html-comment", "backtick-in-info",
+                "closer-with-text", "indented-closer", "unclosed-tilde", "unclosed-five", "four-space-indent"]
+
+
+@pytest.mark.parametrize("contract", UNCLOSED_CONTRACTS, ids=UNCLOSED_IDS)
+def test_a_test_contract_that_ends_inside_an_open_fence_or_comment_is_refused_and_no_record_is_written(
+    contract, lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    doc["tasks"][1]["test_contract"] = EXT + contract
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["unsafe-plan-field"]), err
+    assert vault_state(lore) == before
+
+
+@pytest.mark.parametrize("contract", UNCLOSED_CONTRACTS, ids=UNCLOSED_IDS)
+def test_the_refusal_for_an_unclosed_test_contract_names_the_task_and_says_to_close_it(contract, target):
+    doc = three_task_plan()
+    doc["tasks"][1]["test_contract"] = EXT + contract
+
+    with pytest.raises(plan_write.Refusal) as refused:
+        plan_write._check_fields(doc, target)
+
+    message = str(refused.value)
+    assert refused.value.reason_code == "unsafe-plan-field"
+    assert "Second task" in message and "test contract" in message and "close" in message
+    assert "not safe to use in a command or a path" not in message
+
+
+@pytest.mark.parametrize(
+    "contract",
+    ["```\n# H\n```", "````\n```\n````", "~~~\n# H\n~~~~~", "<!-- one line -->\n- checked.",
+     "<!--\nspans\n-->\n- checked.", "- checked."],
+    ids=["closed-backtick", "closed-by-the-opener-length", "closed-by-a-longer-tilde", "comment-closed-same-line",
+         "comment-closed-later-line", "no-fence"],
+)
+def test_a_test_contract_whose_fence_or_comment_is_closed_is_written(contract, lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    doc["tasks"][0]["test_contract"] = EXT + contract
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
 
 
 def test_a_files_entry_that_resolves_outside_the_target_repository_is_refused_and_no_record_is_written(
@@ -3436,6 +3493,11 @@ def a_task_with_no_extends_line():
     return revised_plan(tasks=[{**tasks[0], "test_contract": "- checked."}, *tasks[1:]])
 
 
+def a_task_with_an_unclosed_fence():
+    tasks = three_task_plan()["tasks"]
+    return revised_plan(tasks=[{**tasks[0], "test_contract": EXT + "```\n**Files:** x"}, *tasks[1:]])
+
+
 def a_task_with_an_unsafe_file():
     tasks = three_task_plan()["tasks"]
     return revised_plan(tasks=[{**tasks[0], "files": ["../outside.py"]}, *tasks[1:]])
@@ -3455,6 +3517,7 @@ REFUSALS_AT_APPLY = [
     ("spec-change-not-parked", "x\n", a_spec_change_not_parked, claim(spec_change=True)),
     ("no-extends-line", "x\n", a_task_with_no_extends_line, claim()),
     ("unsafe-plan-field", "x\n", a_task_with_an_unsafe_file, claim()),
+    ("unsafe-plan-field", "x\n", a_task_with_an_unclosed_fence, claim()),
 ]
 
 
