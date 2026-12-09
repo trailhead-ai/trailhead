@@ -4111,6 +4111,36 @@ def test_a_retry_landing_after_returneds_read_is_refused_stale_attempt_by_check_
     assert {e["attempt"] for e in world.log("worker-finished")} <= {1}
 
 
+def _another_session_settles(world):
+    argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--branch", "worker"]
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert run_dir.main(["check", *argv, "--attempt", "1", "--context", "resume"], env=world.env) == 0
+
+
+@pytest.mark.parametrize(
+    "interleaved, reason",
+    [(_another_session_settles_and_retries, "stale-attempt"), (_another_session_settles, "no-open-attempt")],
+    ids=["retried", "settled"],
+)
+def test_returned_for_an_attempt_another_session_closed_while_the_harness_was_asked_writes_no_worker_finished(
+    world, interleaved, reason
+):
+    _cut_off(world)
+    asked = world.stub.usage
+
+    def usage_then_another_session_acts(worker_id=None):
+        if worker_id == "w1":
+            interleaved(world)
+        return asked(worker_id)
+
+    world.stub.usage = usage_then_another_session_acts
+
+    r = world.returned(attempt=1)
+
+    assert world.log("worker-finished") == []
+    assert (r.code, r.reason) == (2, reason)
+
+
 def test_returned_for_an_attempt_above_the_newest_is_refused_stale_attempt_and_records_nothing(world):
     _cut_off(world)
     before = world.log()

@@ -1502,24 +1502,16 @@ class Engine:
             raise EngineRefusal("run-closed", "the run is closed", "open a new run")
         if branch == ONEOFF_BRANCH:
             return self.oneoff_returned(worker_id, state)
-        b = state.branches.get(branch)
-        step = sf["steps"].get(state.step)
-        if b is not None and attempt != b.last:
-            raise EngineRefusal(
-                "stale-attempt",
-                f"attempt {attempt} of branch {branch} is not its newest attempt ({b.last}); nothing was recorded",
-                "run next to see the attempt now open; a worker of an earlier attempt records nothing",
-            )
-        if b is None or not b.open or step is None:
-            raise EngineRefusal(
-                "no-open-attempt",
-                f"branch {branch} has no open attempt at the current step",
-                "run next to see where the run is",
-            )
+        b = self.check_attempt_open(state, sf, branch, attempt)
         if self.seams.running(worker_id) is True:
             return self.still_running(branch, b.last)
         usage = normalize_usage(self.seams.usage(worker_id))
-        self.emit("worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=branch, attempt=attempt)
+        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+            state = self.read()
+            self.check_attempt_open(state, sf, branch, attempt)
+            self.emit_locked(
+                "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=branch, attempt=attempt
+            )
         fields = self.rd("check", "--branch", branch, "--attempt", str(attempt), "--context", "returned")
         verdict, reason = fields["verdict"], fields["reason"]
         out = {"verdict": verdict, "reason": reason, "branch": branch, "attempt": attempt}
@@ -1558,6 +1550,25 @@ class Engine:
             "Tell the operator, read the reports under the run directory, then decide whether to restart the step."
         )
         return self.say(out)
+
+    def check_attempt_open(self, state, sf, branch: str, attempt: int):
+        """The branch of `state` when `attempt` is its newest attempt and still open at the current step; else the
+        refusal `returned` gives. `returned` asks it again under the lock it writes under."""
+        b = state.branches.get(branch)
+        step = sf["steps"].get(state.step)
+        if b is not None and attempt != b.last:
+            raise EngineRefusal(
+                "stale-attempt",
+                f"attempt {attempt} of branch {branch} is not its newest attempt ({b.last}); nothing was recorded",
+                "run next to see the attempt now open; a worker of an earlier attempt records nothing",
+            )
+        if b is None or not b.open or step is None:
+            raise EngineRefusal(
+                "no-open-attempt",
+                f"branch {branch} has no open attempt at the current step",
+                "run next to see where the run is",
+            )
+        return b
 
     def report_outcome(self, state, branch: str, attempt: int) -> tuple[str, dict]:
         """The outcome the valid report of `branch`'s `attempt` names, and the data of its `report-outcome` event."""
