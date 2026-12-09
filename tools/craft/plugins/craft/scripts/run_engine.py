@@ -1860,11 +1860,13 @@ class Engine:
         return plan
 
     def outcome_missing(self, state, branch: str, attempt: int) -> bool:
-        """Whether `attempt` of `branch` has a valid verdict at this step visit and no `report-outcome` after it."""
+        """Whether `attempt` of `branch` has a worker's valid verdict (one that names the report it checked) at this
+        step visit and no `report-outcome` after it. An ask, script or settled branch's verdict never has one."""
         verdict = state.branches[branch].verdicts.get(attempt)
         return (
             verdict is not None
             and verdict["data"]["verdict"] == "valid"
+            and verdict["data"].get("reportsha") is not None
             and not any(
                 _kind(e) == "report-outcome"
                 and e["seq"] == state.seq

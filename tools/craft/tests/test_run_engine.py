@@ -4229,6 +4229,25 @@ def test_a_valid_verdict_that_already_has_its_outcome_plans_nothing(world):
     assert _log_bytes(world) == before
 
 
+@pytest.mark.parametrize("mode", [[], ["--confirm"]], ids=["preview", "confirmed"])
+@pytest.mark.parametrize("doc, worker, ask, ok, other", FILES, ids=["alpha", "beta"])
+def test_resume_after_an_answered_ask_that_next_has_not_yet_left_settles_nothing_and_says_so(
+    world, doc, worker, ask, ok, other, mode
+):
+    world.use(doc).open(doc["ritual"])
+    _world_shape_answered(world, ok)
+    before = _log_bytes(world)
+
+    r = world.engine("resume", *mode, steps=False, scripts_dir=_standing_root(world, doc, doc["ritual"]))
+
+    assert r.code == 0, r.err
+    assert r.json["settlements"] == []
+    assert "no outcome was recorded" not in r.json["message"]
+    assert "report-changed" not in r.json["message"]
+    if not mode:
+        assert _log_bytes(world) == before
+
+
 def _open_slice_with_a_oneoff(world, tmp_path):
     world.use(PROPOSE_CONFIRM_BUILD).open("slice")
     _start_oneoff(world, tmp_path)
