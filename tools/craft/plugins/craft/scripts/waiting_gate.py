@@ -5,7 +5,7 @@ against the body it was composed from.
 Three paths share one set of checks. The command line and `certify` allow no status
 transition and no change to an existing entry's `class`. `certify_answer` is the in-process
 path the check-list answer writer (`checklist_answer.py`) owns: it additionally accepts
-exactly one new dated `passed` or `failed` history line appended to one existing waiting
+exactly one new dated `passed`, `failed` or `closed` history line appended to one existing waiting
 pending check, and refuses new entries. `certify_class` is the path the class writer
 (`checklist_classify.py`) owns: it accepts exactly one existing waiting pending check gaining a
 `class` field or having it replaced, and nothing else changing.
@@ -30,8 +30,8 @@ grow through it. It refuses a proposed body that:
     - changes an existing entry's check, how, changed behaviour, waits on or class (the class
       path only may change the class)
     (answer path only, besides the above: an answer must be the single new line on
-    one waiting pending check, `passed` or `failed`, dated the `today` passed in,
-    with words for `failed`; a new entry or a body with no answer is refused)
+    one waiting pending check, `passed`, `failed` or `closed`, dated the `today` passed in,
+    with words for `failed` and the fixed closed wording for `closed`; a new entry or a body with no answer is refused)
     - adds an entry whose history is not exactly one `waiting` line
     - adds an entry carrying a `class` (the class path writes classes, on existing entries)
     - carries a `## Waiting` line longer than `MAX_LINE_CHARS`
@@ -117,6 +117,7 @@ ANSWER_NOT_PENDING_CHECK = "answer-not-pending-check"
 ENTRY_NOT_WAITING = "entry-not-waiting"
 ANSWER_STATUS_INVALID = "answer-status-invalid"
 ANSWER_NOT_DATED_TODAY = "answer-not-dated-today"
+CLOSED_WORDING_INVALID = "closed-wording-invalid"
 ANSWER_WORDS_REQUIRED = "answer-words-required"
 NEW_ENTRY_CLASSED = "new-entry-classed"
 CLASS_MISSING = "class-missing"
@@ -132,6 +133,7 @@ ANSWER_REASON_CODES = (
     ANSWER_STATUS_INVALID,
     ANSWER_NOT_DATED_TODAY,
     ANSWER_WORDS_REQUIRED,
+    CLOSED_WORDING_INVALID,
 )
 
 
@@ -257,9 +259,10 @@ def _check_answers(
             1,
         )
     when, status, words = new.history[-1]
-    if status not in ("passed", "failed"):
+    if status not in ("passed", "failed", "closed"):
         raise Refusal(
-            f"entry {label} was given a '{status}' line — an answer is 'passed' or 'failed'",
+            f"entry {label} was given a '{status}' line — an answer is 'passed', 'failed' or "
+            "'closed'",
             ANSWER_STATUS_INVALID,
             1,
         )
@@ -267,6 +270,14 @@ def _check_answers(
         raise Refusal(
             f"the answer to {label} is not dated today — date it {today.isoformat()}",
             ANSWER_NOT_DATED_TODAY,
+            1,
+        )
+    if status == "closed" and not (
+        words == waiting.CLOSED_WORDING or words.startswith(waiting.CLOSED_WORDING + " ")
+    ):
+        raise Refusal(
+            f"a 'closed' line on {label} must open with '{waiting.CLOSED_WORDING}'",
+            CLOSED_WORDING_INVALID,
             1,
         )
     if status == "failed" and not words:
@@ -504,7 +515,7 @@ def certify(prior_body: str, proposed: str) -> None:
 
 def certify_answer(prior_body: str, proposed: str, today: date) -> None:
     """Certify `proposed` as one operator answer to `prior_body`: it differs from the
-    prior only by one new dated `passed`/`failed` history line appended to one existing
+    prior only by one new dated `passed`/`failed`/`closed` history line appended to one existing
     waiting pending check, dated `today` (the caller computes it once; the clock
     variable is not read here). Returns None when every rule holds, raises
     `gate_plumbing.Refusal` otherwise, with a code from `ANSWER_REASON_CODES` for the
