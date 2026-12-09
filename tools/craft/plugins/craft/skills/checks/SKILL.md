@@ -86,7 +86,9 @@ name no other file has, made with the file tool and never with a command):
 
 - `answers`: the operator picked a choice for each question, and gave words for some. The file holds
   one JSON object keyed by question id, each value
-  `{"choice": <their pick>, "words": <their words, or "">}`.
+  `{"choice": <their pick>, "words": <their words, or "">}`. A question the operator answered by
+  typing in place of a choice (the harness's free-text answer, including a typed `stop`) goes as
+  `{"choice": null, "words": <their text>}`; never invent a choice for it.
 - `reply`: the operator typed their answer as text. The file holds their text, character for
   character. A failed answer typed as plain text goes through as it was typed.
 - `stop`: the operator ends the run. The file holds their words.
