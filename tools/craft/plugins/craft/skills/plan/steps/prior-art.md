@@ -28,9 +28,9 @@ Your dispatch carries these inputs (paths):
    `"<title and value claim words>" existing library OR service OR product`, built only from those
    words, the template words, OR and double quotes, with no name, path, colon, minus or plus sign or
    other detail from outside the title and value claim. Fetch no page. A search the guard refuses
-   for words names the words it did not accept and does not use up one of your two searches: rebuild the
-   query without the named words and search again. A refusal that names no words
-   gives you none to remove: a refusal of a third search is the limit, so do not search again.
+   for words names the words it did not accept and does not use up one of your two searches: rebuild
+   the query without the named words and search again. A refusal that names no words gives you none
+   to remove: a refusal of a third search is the limit, so do not search again.
 3. Keep at most three candidates. For each, give its name, what it does, and how well it fits the
    capability (what it would cover and what it would not). A search that finds nothing useful leaves
    the list empty.
