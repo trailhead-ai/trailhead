@@ -7,9 +7,13 @@ which way the step goes.
 
 `P` is the slice parent's task name, bare or `task/<name>`; it must match the safe-name shape with no `..` segment
 and no leading `-` (give such a value as `--parent=<value>`). `DIR` is the run directory the inputs file lands in.
-`R` is the repository the plan builds in: its `CLAUDE.md`, when it has one, is the agent-instruction file the
-maturity resolution falls back on, and its directory name is the migration bar's target repository when the
-spec's stamp names several.
+`R` is where the run started: a repository the plan builds in, or a camp workspace root (a directory whose
+`manifest.json` lists a member checkout directly inside it, run_dir.workspace_root), which is not itself a repository.
+In a repository, its `CLAUDE.md`, when it has one, is the agent-instruction file the maturity resolution falls back
+on, and its directory name is the migration bar's target repository when the spec's stamp names several. At a
+workspace root the workspace's own `CLAUDE.md` is never read: the target is the one workspace member the spec's
+`## Maturity` stamp names, and that member's `CLAUDE.md` is the agent-instruction file; when the stamp names no
+member, or more than one, there is no target and no agent-instruction file.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome, a refusal
 included, so the engine branches on the line alone. Exit 2 (stderr `plan_prepare.py: reason-code: ...`) is a
@@ -60,6 +64,9 @@ alone and nothing is written for it. These are the only record writes this scrip
     maturity           {level, basis, block}: maturity_bars.py's calibration block for the spec
     hits               {lessons, decisions, dropped_tasks}: each a list of {id, title} from `lore search` on the
                        title's terms, at most HIT_LIMIT per list
+    members            the directory names of the workspace members, in manifest order, when `R` is a camp
+                       workspace root; empty otherwise. A plan's design doc is committed in one of them
+                       (plan_shape.py's `design_doc_repo`)
 
 No other part of the spec body is copied into the file. Everything read from the vault is neutralized and
 credential-scrubbed before it is written.
@@ -86,7 +93,9 @@ import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
 import maturity_bars  # noqa: E402
 import markdown_section  # noqa: E402
+import maturity_stamp  # noqa: E402
 import migration_bar  # noqa: E402
+import run_dir  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
@@ -97,7 +106,7 @@ PRIOR_ART_FILE = "prior-art-inputs.json"
 PRIOR_ART_KEYS = ("title", "value_claim")
 INPUT_KEYS = (
     "parent", "title", "spec", "value_claim", "covers", "partial_covers", "enumerated_states", "criteria",
-    "open_questions", "folded_entries", "migration_bar", "maturity", "hits",
+    "open_questions", "folded_entries", "migration_bar", "maturity", "hits", "members",
 )
 PARENT_LABEL = "craft/slice-parent"
 AWAITING_LABEL = "craft/plan-awaiting-approval"
@@ -205,9 +214,32 @@ def _criteria(spec_body: str, ids: list[str]) -> dict[str, str]:
     return {c: checklist_gather._clean(words[c]) for c in ids}
 
 
-def _repo_files(repo: str | None) -> tuple[str | None, str | None]:
+def workspace_members(repo: str | None) -> list[str]:
+    """The names of the member checkouts directly inside `repo` when it is a camp workspace root, else empty."""
+    found = run_dir.workspace_root(repo) if repo else None
+    listed = run_dir._member_paths(found[0]) if found is not None else None
+    if found is None or listed is None:
+        return []
+    return list(dict.fromkeys(Path(p).name for p in listed[1] if Path(p).parent == found[0]))
+
+
+def _stamped(spec_body: str) -> list[str]:
+    try:
+        return list(maturity_stamp.parse_entries(spec_body))
+    except maturity_stamp.StampError:
+        return []
+
+
+def _repo_files(repo: str | None, spec_body: str) -> tuple[str | None, str | None]:
+    """(agent-instruction file, target repository name) for the run started at `repo` (see the module docstring)."""
     if not repo:
         return None, None
+    members = workspace_members(repo)
+    if members:
+        targets = [m for m in _stamped(spec_body) if m in members]
+        if len(targets) != 1:
+            return None, None
+        repo = str(Path(repo) / targets[0])
     path = Path(repo) / "CLAUDE.md"
     return (str(path) if path.is_file() else None), Path(repo).resolve().name
 
@@ -343,7 +375,7 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
         )
     covers, partial = _ids(body, "Covers"), _ids(body, "Partially covers")
     criteria = _criteria(read.body, covers)
-    agent_file, repo_name = _repo_files(args.repo)
+    agent_file, repo_name = _repo_files(args.repo, read.body)
     bar = _migration_bar(read.body, agent_file, repo_name)
     maturity = _maturity(read.body, agent_file)
     title = gather.sanitize_title(str(sidecar.get("title", name)))
@@ -355,7 +387,7 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
         "enumerated_states": _lines(sp._section_text(body, STATES_HEADING)), "criteria": criteria,
         "open_questions": _lines(sp._section_text(read.body, sp.OPEN_QUESTIONS_HEADING)),
         "folded_entries": _folded_text(runner, spec, name, vault), "migration_bar": bar, "maturity": maturity,
-        "hits": hits,
+        "hits": hits, "members": workspace_members(args.repo),
     }
     if outcome == "design" and not args.gather:
         path = out_dir / PRIOR_ART_FILE

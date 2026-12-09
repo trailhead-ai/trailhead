@@ -481,6 +481,68 @@ def test_the_same_planned_parent_with_the_awaiting_approval_mark_routes_to_the_s
 # -- the adapter and the shipped step file ----------------------------------------------------------------------
 
 
+# -- a run started at a camp workspace root ---------------------------------------------------------------------
+
+
+def workspace(tmp_path, *names, claude=None, member_claude=None):
+    """A camp workspace root holding one git checkout per name; it is not itself a git repository."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    for name in names:
+        make_repo(root / name)
+    manifest = {"group": "grp", "slug": "engine", "members": [{"worktree_path": str(root / n)} for n in names]}
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    if claude is not None:
+        (root / "CLAUDE.md").write_text(claude)
+    for name, text in (member_claude or {}).items():
+        (root / name / "CLAUDE.md").write_text(text)
+    return root
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+@pytest.mark.parametrize("where, members", [("workspace", ["app", "site"]), ("checkout", []), ("nowhere", [])])
+def test_the_inputs_file_names_the_workspace_members_a_design_doc_can_go_into(where, members, lore, capsys, tmp_path):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore)
+    repo = {"workspace": lambda: workspace(tmp_path, "app", "site"), "checkout": lambda: make_repo(tmp_path / "repo"),
+            "nowhere": lambda: None}[where]()
+
+    prepare(lore, capsys, tmp_path, repo=repo)
+    _, fields, err, out_dir = prepare(lore, capsys, tmp_path, repo=repo, gather=True)
+
+    assert fields["outcome"] == ["gathered"], err
+    assert inputs_of(out_dir)["members"] == members
+
+
+PROTOTYPE_PROJECT = "# x\n\n## Project Maturity\n\nprototype\n"
+EARLY_PROJECT = "# x\n\n## Project Maturity\n\nearly\n"
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+@pytest.mark.parametrize(
+    "stamp, member_claude, level, basis",
+    [("", {}, "production", "default"),
+     ("", {"app": PROTOTYPE_PROJECT}, "production", "default"),
+     ("\n## Maturity\n\n- app: prototype\n", {"app": EARLY_PROJECT}, "early", "agent-instruction-file-override"),
+     ("\n## Maturity\n\n- app: prototype\n", {}, "prototype", "stamp")],
+    ids=["no-stamp-workspace-file-ignored", "no-stamp-no-target-member", "stamped-member-file-read",
+         "stamped-member-without-file"],
+)
+def test_a_workspace_root_reads_the_stamped_members_project_file_and_never_its_own(
+    stamp, member_claude, level, basis, lore, capsys, tmp_path
+):
+    seed_spec(lore, SPEC, spec_body() + stamp)
+    seed_parent(lore)
+    root = workspace(tmp_path, "app", "site", claude=PROTOTYPE_PROJECT, member_claude=member_claude)
+
+    prepare(lore, capsys, tmp_path, repo=root)
+    _, fields, err, out_dir = prepare(lore, capsys, tmp_path, repo=root, gather=True)
+
+    assert fields["outcome"] == ["gathered"], err
+    bar = inputs_of(out_dir)["migration_bar"]
+    assert (bar["level"], bar["basis"]) == (level, basis)
+
+
 class RealScripts(Stub):
     """The engine's script seam running the real plan adapter in-process, recording the argv each got."""
 
@@ -566,6 +628,16 @@ def test_each_prepare_outcome_is_routed_by_the_shipped_step_file_and_stored_for_
     assert (result["step"], result["outcome"]) == ("prepare", outcome)
     assert first["step"] == steps.load_steps(
         STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]["prepare"]["outcomes"][outcome]
+
+
+def test_a_run_a_refusal_ends_says_why_and_what_to_do(plan_world, lore):
+    seed_refused(lore)
+    open_plan_run(plan_world)
+
+    end = plan_world.next().json
+
+    assert end["action"] == "end"
+    assert "spec-not-ready" in end["message"] and "/craft:gauntlet" in end["message"]
 
 
 def test_a_failed_fold_is_reported_in_the_stored_result_and_the_run_goes_on(plan_world, lore):
@@ -861,8 +933,9 @@ def three_task_plan(**over):
     return doc
 
 
-def prepared(lore, capsys, tmp_path):
-    rc, fields, err, out_dir = gathered(lore, capsys, tmp_path)
+def prepared(lore, capsys, tmp_path, *, repo=None):
+    prepare(lore, capsys, tmp_path, repo=repo)
+    rc, fields, err, out_dir = prepare(lore, capsys, tmp_path, repo=repo, gather=True)
     assert fields["outcome"] == ["gathered"], err
     plan_write.snapshot_parent(lore, PARENT, out_dir)
     return out_dir
@@ -1271,7 +1344,12 @@ def with_give_back(doc, value):
     doc["give_backs"] = [{"entry": value, "reason": "too big"}]
 
 
-FIELDS = [with_title, with_dependency, with_file, with_design_doc, with_resolves, with_give_back]
+def with_design_doc_repo(doc, value):
+    doc["design_doc"] = "states.md"
+    doc["design_doc_repo"] = value
+
+
+FIELDS = [with_title, with_dependency, with_file, with_design_doc, with_design_doc_repo, with_resolves, with_give_back]
 
 
 @pytest.mark.parametrize("value", HOSTILE, ids=["dotdot", "absolute", "dash", "quote", "subshell"])
@@ -1389,6 +1467,58 @@ def test_a_design_doc_has_credential_shaped_text_redacted_before_it_is_committed
     committed = git(target, "show", "HEAD:docs/design/states.md")
     assert rc == 0, err
     assert "AKIAABCDEFGHIJKLMNOP" not in committed and "key [redacted] here" in committed
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_design_doc_from_a_workspace_root_is_committed_in_the_member_the_plan_names(lore, capsys, tmp_path):
+    root = workspace(tmp_path, "app", "site")
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path, repo=root)
+    site_head = git(root / "site", "rev-parse", "HEAD")
+
+    rc, _, err = apply_plan(lore, capsys, out_dir, three_task_plan(design_doc="states.md", design_doc_repo="app"),
+                            repo=root, attachments={"states.md": DOC_TEXT})
+
+    assert rc == 0, err
+    assert git(root / "app", "show", "--name-only", "--format=%s", "HEAD").splitlines() == [
+        f"docs(app): design doc for {PARENT}", "", "docs/design/states.md"]
+    assert (root / "app/docs/design/states.md").read_text() == DOC_TEXT
+    assert git(root / "site", "rev-parse", "HEAD") == site_head and not (root / "docs").exists()
+    assert shown(lore, f"task/{PARENT}")["sidecar"]["labels"]["craft/design-doc"] == "app/docs/design/states.md"
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+def test_a_design_doc_bound_for_a_member_on_its_default_branch_is_refused_and_nothing_is_written(
+    lore, capsys, tmp_path
+):
+    root = workspace(tmp_path, "app")
+    git(root / "app", "branch", "-m", "main")
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path, repo=root)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(design_doc="states.md", design_doc_repo="app"),
+                                 repo=root, attachments={"states.md": DOC_TEXT})
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["design-doc-on-default-branch"]), err
+    assert vault_state(lore) == before and not (root / "app/docs").exists()
+
+
+@pytest.mark.usefixtures("hermetic_git_env")
+@pytest.mark.parametrize("where, member", [("workspace", "app"), ("checkout", None)])
+def test_the_plan_the_records_hold_names_the_repository_its_design_doc_was_committed_in(
+    where, member, lore, capsys, tmp_path
+):
+    repo = workspace(tmp_path, "app") if where == "workspace" else make_repo(tmp_path / "repo")
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path, repo=repo)
+    rc, _, err = apply_plan(lore, capsys, out_dir, three_task_plan(design_doc="states.md", design_doc_repo=member),
+                            repo=repo, attachments={"states.md": DOC_TEXT})
+    assert rc == 0, err
+
+    held = plan_apply.read_current(lore, PARENT).plan
+
+    assert (held["design_doc"], held["design_doc_repo"]) == ("states.md", member)
 
 
 def on_branch(name):

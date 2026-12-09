@@ -247,10 +247,10 @@ def read_current(runner, parent: str) -> Current:
     ordered = plan_write._order(tasks)
     decisions, questions = plan_write.read_plan_calls(read.body)
     fields = _plan_fields(section)
-    doc = gather._labels(read.sidecar).get(plan_write.DESIGN_LABEL, "")
+    design_doc, design_doc_repo = plan_write.read_doc_label(gather._labels(read.sidecar).get(plan_write.DESIGN_LABEL))
     plan = {**fields, "narrowing": sp._field(read.body, "Narrowed"), "tasks": ordered, "decisions": decisions,
-            "questions": questions, "give_backs": [], "prior_art": [],
-            "design_doc": doc.removeprefix(f"{plan_write.DESIGN_DIR}/") or None}
+            "questions": questions, "give_backs": [], "prior_art": [], "design_doc": design_doc,
+            "design_doc_repo": design_doc_repo}
     return Current(read, plan, {title: n for n, title in titles.items()}, [])
 
 
@@ -314,7 +314,8 @@ def _check_scope(cur: Current, plan: dict) -> None:
     wanted = plan_write._one(plan["narrowing"]) if plan["narrowing"] is not None else None
     if (now or None) != wanted:
         raise _bad("narrowing-changed", "the revised plan changes the narrowing")
-    if plan["give_backs"] or plan["prior_art"] or plan["design_doc"] != cur.plan["design_doc"]:
+    if (plan["give_backs"] or plan["prior_art"] or plan["design_doc"] != cur.plan["design_doc"]
+            or plan["design_doc_repo"] != cur.plan["design_doc_repo"]):
         raise _bad(
             "out-of-scope-change", "the revised plan gives back an entry, adds prior art or changes the design doc"
         )

@@ -84,7 +84,7 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     except Refusal as r:
         raise plan_prepare._refused(r.reason_code, "name a spec record that exists in exactly one vault")
     criteria = plan_prepare._criteria(read.body, plan_prepare._ids(body, "Covers"))
-    agent_file, _ = plan_prepare._repo_files(args.repo)
+    agent_file, _ = plan_prepare._repo_files(args.repo, read.body)
     maturity = plan_prepare._maturity(read.body, agent_file)
     children = []
     for child, status in sorted(found_work._children_of(runner, vault, name)):

@@ -28,6 +28,10 @@ is written. The file is one JSON object of at most MAX_PLAN_BYTES with exactly t
     give_backs      list of {entry `F<n>`, reason}: folded entries handed back to the spec's follow-ups
     prior_art       list of at most MAX_PRIOR_ART {name, what, fit}
     design_doc      null | str   a plain file name ending `.md`, the design doc beside plan.json
+    design_doc_repo null | str   the workspace member the design doc is committed in. It names one of the
+                                 `members` of the run directory's `plan-inputs.json` exactly when the plan names a
+                                 design doc and that list is not empty (the run started at a camp workspace root),
+                                 and is null otherwise (bad-design-doc-repo)
 
 Every string is non-empty and carries no control character or credential-like text (a files path is only
 checked for control characters). Task titles are unique.
@@ -41,7 +45,7 @@ placed (resolved by a task or given back); a plan that places any entry with no 
 
 Reason-codes: plan-not-readable, plan-keys, bad-type, unsafe-title, no-extends-line, unknown-dependency,
 dependency-cycle, duplicate-title, bad-narrowing, resolve-not-folded, entry-unplaced, entry-placed-twice,
-inputs-missing, bad-delivers, bad-id, too-much-prior-art, bad-design-doc,
+inputs-missing, bad-delivers, bad-id, too-much-prior-art, bad-design-doc, bad-design-doc-repo,
 unsafe-path, unsafe-text.
 """
 
@@ -67,7 +71,7 @@ _NARROWING = re.compile(r"dropped (AC[1-9][0-9]*(?:, AC[1-9][0-9]*)*) — (\S[^\
 INPUTS_FILE = "plan-inputs.json"
 KEYS = (
     "goal", "delta_design", "axioms", "unknowns", "reviewability", "narrowing", "tasks", "decisions", "questions",
-    "give_backs", "prior_art", "design_doc",
+    "give_backs", "prior_art", "design_doc", "design_doc_repo",
 )
 TASK_KEYS = ("title", "delivers", "test_contract", "files", "depends_on", "resolves")
 _FOLD_ID = re.compile(r"F[1-9][0-9]*")
@@ -169,6 +173,28 @@ def _folded_ids(run_dir: Path | None) -> set[str] | None:
     except (OSError, ValueError, AttributeError):
         return None
     return set(_FOLDED_LINE.findall(text)) if isinstance(text, str) else set()
+
+
+def workspace_members(run_dir: Path | None) -> list[str]:
+    """The `members` list of the run directory's `plan-inputs.json`: the camp workspace members a design doc can be
+    committed in, empty when the run did not start at a workspace root or the file has no usable list."""
+    if run_dir is None:
+        return []
+    try:
+        members = json.loads((Path(run_dir) / INPUTS_FILE).read_text(encoding="utf-8")).get("members", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [m for m in members if isinstance(m, str)] if isinstance(members, list) else []
+
+
+def _check_doc_repo(doc: dict, run_dir: Path | None) -> None:
+    members = workspace_members(run_dir)
+    repo = doc["design_doc_repo"]
+    if doc["design_doc"] is not None and members:
+        if repo not in members:
+            raise _Bad("bad-design-doc-repo", "design_doc_repo must name the workspace member the design doc goes in")
+    elif repo is not None:
+        raise _Bad("bad-design-doc-repo", "design_doc_repo must be null when no design doc goes in a workspace member")
 
 
 def _check_placement(resolved: list[str], given: list[str], run_dir: Path | None) -> None:
@@ -293,6 +319,7 @@ def _judge(path: Path, run_dir: Path | None) -> None:
         isinstance(doc["design_doc"], str) and _DOC_NAME.fullmatch(doc["design_doc"])
     ):
         raise _Bad("bad-design-doc", "design_doc must be null or a plain file name ending .md")
+    _check_doc_repo(doc, run_dir)
 
 
 def check_file(path: Path, run_dir: Path | None = None) -> tuple[str, str] | None:

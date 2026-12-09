@@ -700,11 +700,14 @@ equals the task's bare name. A dirty working tree stops the switch, and the run,
 stops the cut below.
 
 Run this step once, before the [Workspace preflight](#workspace-preflight), in the **target
-repository** only: the repository this run builds in and the design-doc label's path is relative to
-— the camp member the plan builds against, or the single current repo in vanilla usage. Every other
-camp member stays on the branch it is on. Attended, nothing below writes the task record, so a stop
-here leaves the task untouched; under `--unattended` the run block is already open and a stop here
-is written to it first (see [Branch cut and preflight stops](#branch-cut-and-preflight-stops)).
+repository** only: the repository this run builds in — the camp member the plan builds against, or
+the single current repo in vanilla usage. When the run starts at a camp workspace root and the
+parent's `craft/design-doc` label reads `<member>/docs/design/<file>`, that member is the target
+repository and `<path>` below is the label with its `<member>/` prefix removed (see [the design-doc
+check](#workspace-preflight) for how the member is validated). Every other camp member stays on the
+branch it is on. Attended, nothing below writes the task record, so a stop here leaves the task
+untouched; under `--unattended` the run block is already open and a stop here is written to it first
+(see [Branch cut and preflight stops](#branch-cut-and-preflight-stops)).
 
 1. **Name and base.** The branch name is the task's bare name — `<name>` from `task/<name>` (the
    parent's name on the plan shape). The base is resolved exactly as the preflight resolves it — the
@@ -806,18 +809,20 @@ structurally — `lore record show task/<parent-name> --vault <elected-vault> --
 the plain render prints the body only and shows no labels. When the label is present, validate its
 value against the same shape, leading-slash, `..`-segment, and inside-the-working-directory rules
 the state-coverage gate applies to that same label at close (Phase 6), anchored where that gate
-anchors: the working directory the run started in, which is the repository working directory the
-label's path is relative to. The check never picks a member worktree on its own — a session that
-starts at a workspace root rather than inside the target repository resolves the path against a
-directory that is not a git repository, and that is reported as the stop, not guessed around. A
-value that fails validation, or names a file that does not exist there, is reported and stops, the
-same way the close gate treats it. A parent with no `craft/design-doc` label passes this check: a
-plan with no enumerated states has no design doc. Once the value is validated, run
-`git -C <working-directory> ls-files --error-unmatch <path>` and
-`git -C <working-directory> diff --quiet HEAD -- <path>`. Untracked — stop here, before the claim on
-a fresh run or before the next dispatch on a resumed one — and report the path with the remedy:
-commit it — plan's write step owns that commit, and a plan already written is not re-run, so commit
-by hand. Tracked with uncommitted changes — stop the same way, with "commit by hand" as the remedy,
+anchors: the working directory the run started in, which is what the label's path is relative to. In
+a single repository the label reads `docs/design/<file>` and the doc's repository is that working
+directory. At a camp workspace root plan commits the doc in a workspace member and the label reads
+`<member>/docs/design/<file>`: the doc's repository is `<working-directory>/<member>`, which must be
+a member worktree the workspace's `manifest.json` lists directly inside the root — a first segment
+naming anything else is reported and stops — and `<path>` is the label with its `<member>/` prefix
+removed. A value that fails validation, or names a file that does not exist, is reported and stops,
+the same way the close gate treats it. A parent with no `craft/design-doc` label passes this check:
+a plan with no enumerated states has no design doc. Once the value is validated, run
+`git -C <doc-repository> ls-files --error-unmatch <path>` and
+`git -C <doc-repository> diff --quiet HEAD -- <path>`. Untracked — stop here, before the claim on a
+fresh run or before the next dispatch on a resumed one — and report the path with the remedy: commit
+it — plan's write step owns that commit, and a plan already written is not re-run, so commit by
+hand. Tracked with uncommitted changes — stop the same way, with "commit by hand" as the remedy,
 since a mid-run edit to the doc is this run's own work and plan's step is not the one to re-run for
 it. Tracked and unchanged — pass. Run this check in the same pass as the drift read so one stop
 reports every finding, drift lines and the design-doc line together, rather than surfacing the doc

@@ -8,7 +8,9 @@ plan_shape.py checks); the run's step adapter finds it through the run's own log
 worker. `DIR` is the run directory: it holds `plan-inputs.json` and `plan-base.json` (written when the inputs were
 gathered, see `snapshot_parent`) and receives the intent log (`write-intent.jsonl`). `RUNID` is the run's id
 (events.RUNID_RE): each child task and decision record this script creates carries the label `craft/plan-run=<RUNID>`,
-so a re-run adopts what this run already created. `R` is the repository the plan builds in.
+so a re-run adopts what this run already created. `R` is where the run started: the repository the plan builds in, or a
+camp workspace root, which is not a repository. The design doc's repository is `R` itself, or, at a workspace root,
+the member `R/<design_doc_repo>` the plan names.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome. Exit 2 (stderr
 `plan_write.py: reason-code: ...`) is a script that could not run or a failure after a write began; the message then
@@ -28,8 +30,9 @@ Every worker-written field that reaches a command or a path is checked before th
 refuses the whole plan `unsafe-plan-field`: a task title and each `depends_on` name pass plan_shape.valid_title (the
 one title rule, which check_file applies at the design step too); each `files` entry matches
 `[A-Za-z0-9._/-]+`, is relative, has no `..` segment and no leading `-`, and resolves inside the repository; each
-`resolves` id and each give-back `entry` is `F<n>`; `design_doc` is a plain `*.md` file name that resolves inside the
-repository under DESIGN_DIR. The shape check then judges the rest of the file.
+`resolves` id and each give-back `entry` is `F<n>`; `design_doc_repo`, when set, is one of the workspace members
+`R` holds (plan_prepare.workspace_members); `design_doc` is a plain `*.md` file name that resolves inside the design
+doc's repository (below) under DESIGN_DIR. The shape check then judges the rest of the file.
 
 The writes, in this order, each skipped when it has already landed:
 
@@ -52,10 +55,12 @@ The writes, in this order, each skipped when it has already landed:
     prior-art       one `decision` record per prior-art candidate (title `<capability>: <candidate>` with only letters,
                     digits, spaces, `.` and `-` kept), labelled `craft/prior-art=<slug>`, and
     prior-art-links each related to the others.
-    design-doc-label  `craft/design-doc=docs/design/<file>` on the parent, when the plan names a design doc.
-    design-doc-commit the file, credential-scrubbed, written to that path and committed alone (`git -C <repo> add --`
-                    then `commit --only -- <path>`) on the repository's current branch, which must not be its default
-                    branch. The default is the one origin's HEAD names; when origin exists but its HEAD
+    design-doc-label  `craft/design-doc=docs/design/<file>` on the parent, when the plan names a design doc, or
+                    `craft/design-doc=<member>/docs/design/<file>` when it is committed in a workspace member: the
+                    path relative to `R` (read_doc_label reads it back).
+    design-doc-commit the file, credential-scrubbed, written to `docs/design/<file>` in the design doc's repository and
+                    committed alone there (`git -C <doc repo> add --` then `commit --only -- <path>`) on that
+                    repository's current branch, which must not be its default branch. The default is the one origin's HEAD names; when origin exists but its HEAD
                     is unset, or HEAD is detached, the default cannot be told and the write refuses
                     `design-doc-default-unknown`; with no origin the defaults are `main`, `master` and a valid
                     `init.defaultBranch`. The commit is signed or not as the repository's git configuration says. The
@@ -280,9 +285,13 @@ def _check_fields(doc: dict, repo: Path) -> None:
     for back in backs if isinstance(backs, list) else ():
         if isinstance(back, dict) and isinstance(back.get("entry"), str) and not _FOLD_RE.fullmatch(back["entry"]):
             raise bad("a give-back entry")
+    member = doc.get("design_doc_repo")
+    if member is not None and member not in plan_prepare.workspace_members(str(repo)):
+        raise bad("the design doc's repository")
+    root = repo / member if isinstance(member, str) else repo
     name = doc.get("design_doc")
     if isinstance(name, str) and not (_DOC_RE.fullmatch(name) and ".." not in name
-                                      and _in_repo(repo, f"{DESIGN_DIR}/{name}")):
+                                      and _in_repo(root, f"{DESIGN_DIR}/{name}")):
         raise bad("the design doc name")
 
 
@@ -533,7 +542,21 @@ class Ctx:
 
     @property
     def doc_path(self) -> str | None:
+        """The design doc's path inside the repository it is committed in (`doc_root`)."""
         return f"{DESIGN_DIR}/{self.plan['design_doc']}" if self.plan["design_doc"] else None
+
+    @property
+    def doc_root(self) -> Path:
+        """The repository the design doc is committed in: the workspace member the plan names when the run started
+        at a camp workspace root, else the repository the run started in."""
+        member = self.plan.get("design_doc_repo")
+        return self.repo / member if member else self.repo
+
+    @property
+    def doc_label(self) -> str | None:
+        """The `craft/design-doc` label's value: the doc's path relative to where the run started."""
+        member, path = self.plan.get("design_doc_repo"), self.doc_path
+        return f"{member}/{path}" if member and path else path
 
     def need_doc_path(self) -> str:
         path = self.doc_path
@@ -671,6 +694,16 @@ def _linked(ctx: Ctx, name: str) -> bool:
     return set(_siblings(ctx, name)) <= set(held)
 
 
+def read_doc_label(label) -> tuple[str | None, str | None]:
+    """(design_doc, design_doc_repo) of a `craft/design-doc` label value (Ctx.doc_label): `docs/design/<file>`, or
+    `<member>/docs/design/<file>` for a doc committed in a workspace member. No label is (None, None)."""
+    if not isinstance(label, str) or not label:
+        return None, None
+    head, sep, name = label.partition(f"{DESIGN_DIR}/")
+    member = head.removesuffix("/") if sep else ""
+    return (name if sep else label) or None, member or None
+
+
 def _apply_links(ctx: Ctx) -> None:
     for name in ctx.decisions.values():
         if _linked(ctx, name):
@@ -702,22 +735,22 @@ def _git(repo: Path, args: list[str]) -> subprocess.CompletedProcess:
 
 
 def _check_branch(ctx: Ctx) -> None:
-    if ctx.git(ctx.repo, ["rev-parse", "--is-inside-work-tree"]).stdout.strip() != "true":
+    if ctx.git(ctx.doc_root, ["rev-parse", "--is-inside-work-tree"]).stdout.strip() != "true":
         raise Refusal("the target repository is not a git work tree", "design-doc-no-repository", 1)
-    branch = ctx.git(ctx.repo, ["branch", "--show-current"]).stdout.strip()
+    branch = ctx.git(ctx.doc_root, ["branch", "--show-current"]).stdout.strip()
     if not branch:
         raise Refusal("the target repository is on a detached HEAD, so there is no branch to judge",
                       "design-doc-default-unknown", 1)
-    head = ctx.git(ctx.repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+    head = ctx.git(ctx.doc_root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
     if head.returncode == 0 and head.stdout.strip():
         defaults = {head.stdout.strip().removeprefix("origin/")}
-    elif "origin" in ctx.git(ctx.repo, ["remote"]).stdout.split():
+    elif "origin" in ctx.git(ctx.doc_root, ["remote"]).stdout.split():
         raise Refusal("origin is set but its HEAD is not, so the default branch cannot be told",
                       "design-doc-default-unknown", 1)
     else:
         defaults = {"main", "master"}
-        configured = ctx.git(ctx.repo, ["config", "--get", "init.defaultBranch"]).stdout.strip()
-        if configured and ctx.git(ctx.repo, ["check-ref-format", "--branch", configured]).returncode == 0:
+        configured = ctx.git(ctx.doc_root, ["config", "--get", "init.defaultBranch"]).stdout.strip()
+        if configured and ctx.git(ctx.doc_root, ["check-ref-format", "--branch", configured]).returncode == 0:
             defaults.add(configured)
     if branch in defaults:
         raise Refusal(f"the design doc would land on the default branch {branch}", "design-doc-on-default-branch", 1)
@@ -725,10 +758,10 @@ def _check_branch(ctx: Ctx) -> None:
 
 def _doc_landed(ctx: Ctx) -> bool:
     path = ctx.need_doc_path()
-    target = ctx.repo / path
-    if ctx.git(ctx.repo, ["ls-files", "--error-unmatch", "--", path]).returncode != 0:
+    target = ctx.doc_root / path
+    if ctx.git(ctx.doc_root, ["ls-files", "--error-unmatch", "--", path]).returncode != 0:
         return False
-    if ctx.git(ctx.repo, ["diff", "--quiet", "HEAD", "--", path]).returncode != 0:
+    if ctx.git(ctx.doc_root, ["diff", "--quiet", "HEAD", "--", path]).returncode != 0:
         return False
     try:
         return target.read_text(encoding="utf-8") == _doc_text(ctx)
@@ -740,12 +773,12 @@ def _check_doc_target(ctx: Ctx, log: IntentLog) -> None:
     """Refuse a design doc path that is, or sits under, a symlink, or that a tracked file this run did not write
     already holds. The run wrote it when the intent log shows an intent for the doc commit."""
     path = ctx.need_doc_path()
-    here = ctx.repo
+    here = ctx.doc_root
     for part in Path(path).parts:
         here = here / part
         if here.is_symlink():
             raise Refusal("the design doc's path is, or runs through, a symlink", "design-doc-target-symlink", 1)
-    tracked = ctx.git(ctx.repo, ["ls-files", "--error-unmatch", "--", path]).returncode == 0
+    tracked = ctx.git(ctx.doc_root, ["ls-files", "--error-unmatch", "--", path]).returncode == 0
     if tracked and not any(e["event"] == "intent" and e["key"] == f"{ctx.digest}:design-doc-commit"
                            for e in log.events):
         raise Refusal("a tracked file this run did not write already holds the design doc's path",
@@ -754,12 +787,12 @@ def _check_doc_target(ctx: Ctx, log: IntentLog) -> None:
 
 def _apply_doc_commit(ctx: Ctx) -> None:
     path = ctx.need_doc_path()
-    target = ctx.repo / path
+    target = ctx.doc_root / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(_doc_text(ctx), encoding="utf-8")
-    message = f"docs({ctx.repo.resolve().name}): design doc for {ctx.name}"
+    message = f"docs({ctx.doc_root.resolve().name}): design doc for {ctx.name}"
     for args in (["add", "--", path], ["commit", "--only", "-m", message, "--", path]):
-        done = ctx.git(ctx.repo, args)
+        done = ctx.git(ctx.doc_root, args)
         if done.returncode != 0:
             raise Refusal(f"git {args[0]} of the design doc failed", "design-doc-commit-failed", 2)
 
@@ -825,7 +858,7 @@ def build_writes(ctx: Ctx) -> list[Write]:
             pending=lambda: not all(_linked(ctx, n) for n in ctx.decisions.values()),
             landed=lambda: all(_linked(ctx, n) for n in ctx.decisions.values()),
         ))
-    doc_path = ctx.doc_path
+    doc_path = ctx.doc_label
     if doc_path:
         labelled = lambda: ctx.labels().get(DESIGN_LABEL) == doc_path  # noqa: E731
         writes.append(Write(

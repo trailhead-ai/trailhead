@@ -41,7 +41,10 @@ starting a retry), then prints one JSON object, the first action the session mus
              `parent`, `closed_stuck` and `continue` come from the `<step>-result.json` the last script step left
              in the run directory (read before the run closes): the created, adopted or approved parent, or
              null, the parents it closed because only a manual check kept them open, and (an approved result
-             only) the command's name its `continue` field gave, such as `execute`, else null
+             only) the command's name its `continue` field gave, such as `execute`, else null. When that result's
+             outcome is `refused` or `stale`, `message` also says which step ended the run that way, with the
+             result's `reason-code`, `changed` and `remedy` lines (scrubbed, each at most 400 characters), so a run
+             a script stopped never closes without saying why
     adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
 
 A worker step that declares `branches` (see steps.py) is a group. `next` enters it once, with every branch
@@ -163,6 +166,7 @@ import events
 import run_dir
 import steps
 import worker_guard
+from gate_plumbing import safe
 
 PROG = "run_engine.py"
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -1090,7 +1094,7 @@ class Engine:
                     "attempt-verdict", {"verdict": "valid", "reason": "step-ended"}, state, branch=END_BRANCH, attempt=1
                 )
                 return None
-            made = self.last_result(state)
+            made, why = self.last_result(state), self.ended_by(state)
             if phase == "entered":
                 self.rd("close")
             return {
@@ -1100,7 +1104,7 @@ class Engine:
                 "parent": made[0],
                 "closed_stuck": made[1],
                 "continue": made[2],
-                "message": "The ritual reached its end and the run is closed.",
+                "message": "The ritual reached its end and the run is closed." + why,
             }
         if kind == "script-run":
             return self.perform_script(action, sf, state)
@@ -1109,6 +1113,23 @@ class Engine:
         if kind == "workers":
             return self.perform_workers(action, sf, state)
         return self.perform_worker(action, sf, state)
+
+    def ended_by(self, state) -> str:
+        """Why the last script step sent the run to its end, when it refused or found its inputs stale; else ""."""
+        ran = _ran(state.events)
+        try:
+            doc = json.loads((self.root / f"{ran[-1]['step']}-result.json").read_text(encoding="utf-8"))
+            outcome, fields = doc["outcome"], doc["fields"]
+        except (IndexError, OSError, ValueError, KeyError, TypeError):
+            return ""
+        if outcome not in ("refused", "stale") or not isinstance(fields, dict):
+            return ""
+        lines = [f" The {ran[-1]['step']} step ended it: {outcome}."]
+        for key in ("reason-code", "changed", "remedy"):
+            for value in fields.get(key) or []:
+                if isinstance(value, str) and value.strip():
+                    lines.append(f"{key}: {safe(value)[:400]}")
+        return "\n".join(lines)
 
     def last_result(self, state) -> tuple[str | None, list[str], str | None]:
         """(parent, closed-stuck parents, what comes next) from the result the last script step left in the run
