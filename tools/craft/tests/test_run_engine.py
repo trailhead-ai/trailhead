@@ -4087,11 +4087,11 @@ ABANDONED = {"unreadable": "worker-abandoned"}
 ONEOFF_STARTED = {"role": "oneoff-worker", "wkind": "ordinary"}
 
 
-def _check_resume(world, branch, attempt=1):
+def _check(world, branch="worker", attempt=1):
     argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run]
     with contextlib.redirect_stdout(io.StringIO()):
         code = run_dir.main(
-            ["check", *argv, "--branch", branch, "--attempt", str(attempt), "--context", "resume"], env=world.env
+            ["check", *argv, "--branch", branch, "--attempt", str(attempt), "--context", "returned"], env=world.env
         )
     assert code == 0
 
@@ -4127,7 +4127,7 @@ def _worker_finished(world, branch="worker", attempt=1):
 def _cut_off_after_the_verdict(world):
     """The worker finished and its valid verdict is recorded; the session died before the report-outcome."""
     action = _cut_off(world, "valid")
-    _check_resume(world, "worker")
+    _check(world)
     _worker_finished(world)
     return action
 
@@ -4180,9 +4180,9 @@ def test_resume_confirm_records_the_missing_outcome_from_the_report_on_disk_and_
 def test_a_cut_off_at_one_branch_of_a_group_step_gets_only_that_branchs_outcome(world):
     by_branch = _cut_off_council(world)
     for n in ("north", "south"):
-        _check_resume(world, n)
+        _check(world, n)
     for n in ("east", "west"):
-        _check_resume(world, n)
+        _check(world, n)
     _append_at_the_current_step(world, "report-outcome", {"outcome": "DONE"}, "south", 1)
     south_report = Path(by_branch["south"]["inputs"]["report_file"])
     reports = {n: Path(by_branch[n]["inputs"]["report_file"]).read_bytes() for n in ("north", "south")}
@@ -4404,12 +4404,6 @@ def _apart_from_the_confirm_sentence(standing):
     return [ln for ln in standing if "to be confirmed" not in ln]
 
 
-def _check_now(world, attempt=1):
-    argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--branch", "worker"]
-    with contextlib.redirect_stdout(io.StringIO()):
-        assert run_dir.main(["check", *argv, "--attempt", str(attempt), "--context", "returned"], env=world.env) == 0
-
-
 def _retry_now(world):
     argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--branch", "worker"]
     with contextlib.redirect_stdout(io.StringIO()):
@@ -4442,7 +4436,7 @@ def _world_shape_worker_returned_valid(world, ok):
 
 def _world_shape_failed_once(world, ok):
     world.next()
-    _check_now(world)
+    _check(world)
 
 
 def _world_shape_failed_once_and_retried(world, ok):
@@ -4453,7 +4447,7 @@ def _world_shape_failed_once_and_retried(world, ok):
 def _world_shape_failed_twice(world, ok):
     _world_shape_failed_once(world, ok)
     world.next()
-    _check_now(world, 2)
+    _check(world, attempt=2)
 
 
 def _world_shape_waiting_on_answer(world, ok):
@@ -4797,7 +4791,7 @@ def test_a_run_cut_off_after_its_valid_verdict_and_before_its_outcome_is_confirm
 ):
     world.use(doc).open(doc["ritual"])
     world.put_report(world.next().json, ok)
-    _check_resume(world, "worker")
+    _check(world)
     _worker_finished(world)
     assert world.log("report-outcome") == []
 

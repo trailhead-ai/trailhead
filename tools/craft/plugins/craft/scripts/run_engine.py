@@ -2049,7 +2049,6 @@ class Engine:
         )
 
 
-RESUME_THEN = ("stop", "confirm", "next")
 RESUME_RITUAL_RE = run_dir.STEP_RE
 
 
@@ -2066,8 +2065,7 @@ def resume_output(
     then: str,
     message: str,
 ) -> dict:
-    """The one object `resume` prints, always with these keys in this order; the later resume work fills fields
-    and adds or renames none. `settlements` are {kind, branch, attempt, verdict, reason, outcome} with the
+    """The one object `resume` prints, always with these keys in this order. `settlements` are {kind, branch, attempt, verdict, reason, outcome} with the
     fields that do not apply None; `standing` is at most five plain lines."""
     return {
         "action": action,
@@ -2490,10 +2488,10 @@ def _parser() -> argparse.ArgumentParser:
         s.add_argument("--repo", default=".")
         s.add_argument("--vault")
         s.add_argument("--run")
-        if name != "resume":
-            s.add_argument("--steps")
         if name == "resume":
             s.add_argument("--confirm", action="store_true")
+        else:
+            s.add_argument("--steps")
         if name == "next":
             s.add_argument("--task")
         if name == "returned":
