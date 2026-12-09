@@ -187,6 +187,12 @@ def edit_check_of(cid):
     return transform
 
 
+def remove_entry_of(cid):
+    def transform(body):
+        return re.sub(rf"- \*\*{cid}\.\*\* pending check.*?(?=^- \*\*|\Z)", "", body, count=1, flags=re.S | re.M)
+    return transform
+
+
 def fail_state_writes(world):
     """Between the state file's temp write and its rename, put a directory where the state file belongs, so the
     rename fails on the real disk as it does when the target cannot be replaced."""
@@ -462,7 +468,7 @@ def test_a_check_changed_after_it_was_shown_is_refused_alone_and_asked_again_wit
     assert "the banner shows 4" in text
 
 
-def test_an_answer_refused_for_another_reason_is_named_and_that_check_is_not_asked_again(check_world, lore):
+def test_an_answer_refused_for_a_reason_that_may_pass_is_named_and_that_check_is_asked_again(check_world, lore):
     to_the_batch(check_world, lore)
 
     form(check_world, q1=("passed", ""), q2=("failed", f"the key was {SECRET}"), q3=("passed", ""), q4=("passed", ""))
@@ -470,8 +476,45 @@ def test_an_answer_refused_for_another_reason_is_named_and_that_check_is_not_ask
 
     assert "AC2 was not saved: your note looks like a credential." in message_of(second)
     assert statuses(lore)["AC2"] == "waiting" and statuses(lore)["AC1"] == "passed"
-    assert asked(second) == ["AC5", "AC6"]
+    assert asked(second) == ["AC2", "AC5", "AC6"]
+    assert keys("AC2").isdisjoint(state_of(check_world).not_to_ask_again)
     assert SECRET not in json.dumps(check_world.stub.argvs) and SECRET not in json.dumps(check_world.lore.calls[-60:])
+
+
+def test_an_answer_refused_because_the_spec_no_longer_holds_the_check_is_not_asked_again(check_world, lore):
+    to_the_batch(check_world, lore)
+    edit_spec(lore, remove_entry_of("AC2"))
+
+    passed_all(check_world, 4)
+    second = check_world.next().json
+
+    assert "AC2 was not saved: the spec no longer holds this check." in message_of(second)
+    assert keys("AC2") <= state_of(check_world).not_to_ask_again
+
+
+def test_the_end_report_after_a_last_batch_names_what_was_saved_and_each_refused_answer(check_world, lore):
+    to_the_second_batch(check_world, lore)
+    edit_spec(lore, remove_entry_of("AC6"))
+
+    passed_all(check_world, 2)
+    end = check_world.next().json
+
+    lines = end["report"].splitlines()
+    assert end["action"] == "end"
+    assert "Saved: AC5 passed. AC6 was not saved: the spec no longer holds this check." in lines
+
+
+def test_the_end_report_of_a_finished_run_names_a_failed_check_left_without_a_description(check_world, lore):
+    to_the_followup(check_world, lore)
+    answer(check_world, "reply", "2 the banner showed 2\n3")
+    check_world.next()
+
+    passed_all(check_world, 2)
+    end = check_world.next().json
+
+    lines = end["report"].splitlines()
+    assert "The run was stopped." not in lines
+    assert 'Not saved, no description given: check 3, AC3: "Thing 3 works."' in lines
 
 
 def test_a_close_answer_gives_its_take_back_command_in_the_next_batch(check_world, lore):
@@ -539,7 +582,8 @@ def test_the_run_ends_when_every_pending_check_is_answered_skipped_or_unsaved_wi
 
     assert end["action"] == "end" and end["closed"] is True
     lines = end["report"].splitlines()
-    assert lines[:2] == ["Saved 5 answers: 3 passed, 1 failed, 1 closed.", "Skipped 1 check."]
+    assert lines[:3] == ["Saved: AC5 passed, AC6 passed.", "Saved 5 answers: 3 passed, 1 failed, 1 closed.",
+                         "Skipped 1 check."]
     assert any(TAKE_BACK in ln for ln in lines)
     assert "The run was stopped." not in lines
 

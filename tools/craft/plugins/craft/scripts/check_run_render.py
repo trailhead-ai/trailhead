@@ -18,9 +18,11 @@ Each function takes data and returns text; the run's steps adapter calls them.
   closed criterion is not in it.
 * `followup_text(items, numbers, saved="")` -> the follow-up message asking the failed checks `numbers`
   (1-based, in the batch) what failed.
-* `end_report(spec_name, saved=, skipped=, closed=, stopped=, pending_left=, unsaved=, vault=)` -> the report
-  lines for the engine's report field; no line holds a control, format or line-separator character.
-  `saved` maps passed/failed/closed to counts; `unsaved` is (number, row) of failed checks left undescribed.
+* `end_report(spec_name, saved=, skipped=, closed=, stopped=, pending_left=, unsaved=, vault=, last_saved=)` -> the
+  report lines for the engine's report field; no line holds a control, format or line-separator character.
+  `saved` maps passed/failed/closed to counts; `unsaved` is (number, row) of failed checks left undescribed, named
+  on a normal end as well as a stopped one; `last_saved` is the last batch's saved line (what was saved and each
+  refused answer with its sentence), which no later batch showed, and follows the stopped lines when it is not empty.
 
 Text from the spec (criterion words, check, how) is untrusted: it is flattened to one line, stripped of control
 and format characters, cut to a fixed length and shown inside double quotes as data, never as instruction.
@@ -255,11 +257,13 @@ def followup_text(items, numbers, saved: str = "") -> str:
     return "\n".join(parts[:1] + [""] + parts[1:]) if saved else "\n".join(parts)
 
 
-def end_report(spec_name, *, saved, skipped, closed, stopped, pending_left, unsaved, vault) -> list[str]:
+def end_report(spec_name, *, saved, skipped, closed, stopped, pending_left, unsaved, vault, last_saved="") -> list[str]:
     lines = []
     if stopped:
         lines.append("The run was stopped.")
         lines.append(f"{_plural(pending_left, 'pending check is', 'pending checks are')} still waiting.")
+    if last_saved:
+        lines.append(last_saved)
     kinds = [(kind, saved.get(kind, 0)) for kind in ("passed", "failed", "closed") if saved.get(kind, 0)]
     total = sum(count for _, count in kinds)
     if total:
@@ -269,7 +273,7 @@ def end_report(spec_name, *, saved, skipped, closed, stopped, pending_left, unsa
         lines.append("Nothing was saved.")
     if skipped:
         lines.append(f"Skipped {_plural(skipped, 'check', 'checks')}.")
-    for number, row in unsaved if stopped else ():
+    for number, row in unsaved:
         lines.append(
             f"Not saved, no description given: check {number}, {_clean(row.entry.criterion_id, 12)}: "
             f"{_quoted(row.words, MESSAGE_CUT)}"

@@ -74,6 +74,7 @@ SCRIPT_STEPS = ("next", "save", "save-followup", "finish")
 RENDER_STEPS = ("ask-batch", "ask-followup")
 PROGRESS_FILE = "check-run-progress.json"
 CHANGED_CODES = ("criterion-changed", "check-changed", "how-changed")
+TRANSIENT_CODES = ("credential-shaped-text", "write-failed", "stale", "spec-unreadable")
 SAVED_AS = {"passed": "passed", "failed": "failed", "close": "closed"}
 
 
@@ -225,7 +226,7 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
         elif result.code in CHANGED_CODES:
             prog["refused_as_changed"] = [r for r in prog["refused_as_changed"] if _key(r) != key]
             prog["refused_as_changed"].append([key[0], key[1], answer])
-        else:
+        elif result.code not in TRANSIENT_CODES:
             settled.add(key)
     closed_now = sorted(save_mod.closed_criteria(runner, vault, spec_id) - before)
     prog["closed"] = sorted({*prog["closed"], *closed_now})
@@ -348,7 +349,7 @@ def _finish(run, runner) -> list[str]:
     unsaved = [(n, by_key[_key(k)]) for n, k in [*prog["unsaved"], *prog["awaiting"]] if _key(k) in by_key]
     lines = render.end_report(
         run.spec, saved=saved, skipped=len(prog["skipped"]), closed=prog["closed"], stopped=stopped,
-        pending_left=pending_left, unsaved=unsaved, vault=prog["vault"] or "",
+        pending_left=pending_left, unsaved=unsaved, vault=prog["vault"] or "", last_saved=prog["carry"]["saved"],
     )
     return [prog["problem"], *lines] if prog["problem"] else lines
 

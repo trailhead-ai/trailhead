@@ -427,9 +427,10 @@ def test_a_stopped_report_with_no_unsaved_failed_check_carries_no_such_list():
     assert not [ln for ln in report(stopped=True, pending_left=1) if "no description" in ln]
 
 
-def test_the_report_of_a_run_that_finished_carries_no_stopped_line_no_carry_on_and_no_unsaved_list():
+def test_the_report_of_a_run_that_finished_carries_no_stopped_line_and_no_carry_on_but_names_the_unsaved_checks():
     lines = report(saved={"passed": 2}, skipped=1, unsaved=[(2, row("AC3"))])
 
     text = "\n".join(lines)
-    assert "stopped" not in text and "carry on" not in text and "no description" not in text
+    assert "stopped" not in text and "carry on" not in text
+    assert 'Not saved, no description given: check 2, AC3: "The banner shows the count."' in lines
     assert "come back next time" not in text and "still waiting" not in text
