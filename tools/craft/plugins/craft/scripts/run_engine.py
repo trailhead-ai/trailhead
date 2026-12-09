@@ -45,9 +45,9 @@ starting a retry), then prints one JSON object, the first action the session mus
              only) the command's name its `continue` field gave, such as `execute`, else null. When that result's
              outcome is `refused` or `stale`, `message` also says which step ended the run that way, with the
              result's `reason-code`, `changed` and `remedy` lines (scrubbed, each at most 400 characters), so a run
-             a script stopped never closes without saying why. `report` is the text of that result's `report`
-             field (its first value), or null when it has none, is not a text, or holds a control, format or
-             line/paragraph-separator character
+             a script stopped never closes without saying why. `report` is every line of that result's `report`
+             field joined by a newline, in order, or null when it has none, a value is not a text, or any value
+             holds a control, format or line/paragraph-separator character
     adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
 
 A worker step that declares `branches` (see steps.py) is a group. `next` enters it once, with every branch
