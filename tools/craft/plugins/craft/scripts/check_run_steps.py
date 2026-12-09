@@ -30,7 +30,9 @@ written, ends the run the same way with a report line naming why.
 The run's state (`check-run-state.json`) holds the skipped, not-to-be-asked-again and awaiting-description checks
 and is written only through `check_run_state.write_state`. Everything else the steps hand each other lives in
 `check-run-progress.json`: the batch on show, the saved answers by kind, the skips, the closes and the pending
-checks left without a description. It is written before the state file, so an interruption between a save and the
+checks left without a description. Each saved key is recorded in it the moment its save succeeds, and the
+criteria closed before the batch are kept until the batch's take-back is built, so a save step run again after a
+partial save keeps every saved answer and its take-back. It is written before the state file, so an interruption between a save and the
 state write leaves no answer unrecorded, and a step run again does not save a check twice. What was saved is
 never read from here to decide what to ask: the spec is read fresh for every batch.
 
@@ -86,7 +88,7 @@ def _fresh_progress() -> dict:
     return {
         "vault": None, "opened": False, "pending_last": 0, "stopped": False, "problem": None,
         "saved": [], "skipped": [], "closed": [], "unsaved": [], "awaiting": [], "refused_as_changed": [],
-        "carry": {"saved": "", "takeback": ""}, "batch": {"items": [], "opening": "", "saved": "", "takeback": "",
+        "closed_before": None, "carry": {"saved": "", "takeback": ""}, "batch": {"items": [], "opening": "", "saved": "", "takeback": "",
                                                            "notice": ""},
     }
 
@@ -208,7 +210,10 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
     criteria the jobs closed."""
     spec_id = f"spec/{run.spec}"
     vault = prog["vault"]
-    before = save_mod.closed_criteria(runner, vault, spec_id)
+    if prog["closed_before"] is None:
+        prog["closed_before"] = sorted(save_mod.closed_criteria(runner, vault, spec_id))
+        _store_progress(run, prog)
+    before = frozenset(prog["closed_before"])
     done = {_key(s): s[2] for s in prog["saved"]}
     outcomes, settled = [], set()
     for key, shown, answer, note in jobs:
@@ -221,6 +226,7 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
         if result.saved:
             if key not in done:
                 prog["saved"].append([key[0], key[1], answer])
+                _store_progress(run, prog)
             prog["refused_as_changed"] = [r for r in prog["refused_as_changed"] if _key(r) != key]
             settled.add(key)
         elif result.code in CHANGED_CODES:
@@ -249,6 +255,7 @@ def _carry(prog: dict, run, outcomes: list, closed_now: list) -> None:
     prog["carry"]["saved"] = render.saved_line(outcomes)
     take = render.takeback_text(run.spec, prog["vault"] or "", closed_now)
     prog["carry"]["takeback"] = "\n".join(t for t in (prog["carry"]["takeback"], take) if t)
+    prog["closed_before"] = None
 
 
 def _notice(read) -> str:

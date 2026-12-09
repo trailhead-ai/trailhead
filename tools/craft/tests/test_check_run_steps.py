@@ -45,6 +45,27 @@ class Interrupted(Exception):
     """A script killed between the state file's temp write and its rename."""
 
 
+class Killed(BaseException):
+    """A script process killed part way through saving a batch."""
+
+
+class KillAfterWrites:
+    """The lore runner, killing the script when it is about to write the close after the first `after`."""
+
+    def __init__(self, lore, after):
+        self.lore, self.after, self.closes = lore, after, 0
+
+    def __call__(self, argv, stdin=None):
+        if "--close" in argv:
+            self.closes += 1
+            if self.closes > self.after:
+                raise Killed()
+        return self.lore(argv, stdin)
+
+    def __getattr__(self, name):
+        return getattr(self.lore, name)
+
+
 class RealScripts(Stub):
     """The engine's script seam running the real check-run adapter in-process, recording the argv each got."""
 
@@ -62,7 +83,7 @@ class RealScripts(Stub):
             try:
                 code = check_run_steps.main(list(args), runner=self.lore, env=self.env,
                                             before_rename=self.before_rename)
-            except Interrupted:
+            except (Interrupted, Killed):
                 code = 137
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
@@ -621,6 +642,22 @@ def test_the_state_file_is_left_as_it_was_by_an_interruption_between_its_temp_wr
     assert end["action"] == "end" and statuses(lore)["AC6"] == "passed" and statuses(lore)["AC5"] == "waiting"
     assert [e["step"] for e in check_world.log("ask")].count("ask-batch") == 2
     assert "Skipped 1 check." in end["report"].splitlines()
+
+
+def test_a_save_step_run_again_after_a_partial_save_keeps_each_saved_answer_and_its_take_back(check_world, lore):
+    to_the_batch(check_world, lore)
+    check_world.stub.lore = KillAfterWrites(lore, after=2)
+
+    passed_all(check_world, 4)
+    parked = check_world.next().json
+    check_world.stub.lore = lore
+    second = check_world.next().json
+
+    assert parked["action"] == "park" and statuses(lore)["AC2"] == "passed"
+    text = message_of(second)
+    assert text.startswith("Saved: AC1 passed, AC2 passed, AC3 passed, AC4 passed.")
+    assert "was not saved" not in text
+    assert "--reopen AC1" in text and "--reopen AC2" in text and "--reopen AC4" in text
 
 
 def close_run(world):
