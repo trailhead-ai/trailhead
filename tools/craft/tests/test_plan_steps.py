@@ -937,8 +937,8 @@ FENCE_ROWS = [
     ("> ```\n# H", "> ```\n\\# H"),
 ]
 FENCE_IDS = ["backtick-in-info", "real-fence-stays", "shorter-closer", "other-char-closer", "closer-with-text",
-             "indented-closer", "longer-closer", "tilde", "unclosed-tilde", "unclosed-five", "four-space-indent", "list-item",
-             "blockquote"]
+             "indented-closer", "longer-closer", "tilde", "unclosed-tilde", "unclosed-five",
+             "four-space-indent", "list-item", "blockquote"]
 
 
 @pytest.mark.parametrize("contract, written", FENCE_ROWS, ids=FENCE_IDS)

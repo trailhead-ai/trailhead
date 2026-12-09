@@ -139,8 +139,10 @@ class World:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = run_engine.main(
-                ["oneoff", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run, "--file", str(brief),
-                 *(["--role", role] if role else [])],
+                [
+                    "oneoff", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run,
+                    "--file", str(brief), *(["--role", role] if role else []),
+                ],
                 seams=seams,
                 harness_reader=lambda: [],
                 env=self.env,
@@ -171,7 +173,7 @@ class World:
         return {ln.split()[1]: Path(ln.split("dir: ")[1]) for ln in out.splitlines() if ln.startswith("branch: ")}
 
     def record_started(self, branch: str, role: str, step: str = "review") -> None:
-        """Record a `worker-started` event for `role` on the open run's branch, as the engine does when it starts one."""
+        """Record a `worker-started` event for `role` on the open run's branch, as the engine does on a start."""
         ctx = run_dir.Ctx(
             SimpleNamespace(vault=str(self.vault)), run_dir._git, self.env, lambda: datetime.now(timezone.utc),
             events.lore_runner, None, lambda: "000000",
@@ -511,7 +513,7 @@ class TestReadScope:
 
         denied(world.call(read(world, variant / "f.txt")), "Read", "read-outside-scope")
 
-    def test_a_proposer_read_of_a_sibling_folder_whose_name_starts_like_its_working_tree_is_denied(self, world, attempt):
+    def test_a_proposer_read_of_a_sibling_folder_named_like_its_working_tree_prefix_is_denied(self, world, attempt):
         sibling = world.tmp / "repo-sibling"
         sibling.mkdir()
         (sibling / "f.txt").write_text("x\n")
@@ -544,7 +546,7 @@ class TestReadScope:
             "glob whose base climbs to the root and back",
         ],
     )
-    def test_a_proposer_search_that_reaches_outside_its_scope_is_denied(self, world, attempt, far_home, tool, tool_input):
+    def test_a_proposer_search_reaching_outside_its_scope_is_denied(self, world, attempt, far_home, tool, tool_input):
         home, env = far_home
 
         done = world.call(world.payload(tool, tool_input(home)), env)
@@ -571,7 +573,8 @@ class TestReadScope:
     def test_the_scout_may_read_its_declared_input_file_and_its_own_attempt_folder(self, world, scout):
         (scout / "notes.md").write_text("n\n")
 
-        allowed(world.call(world.payload("Read", {"file_path": str(world.root / "prior-art-inputs.json")}, agent=SCOUT)))
+        inputs = world.root / "prior-art-inputs.json"
+        allowed(world.call(world.payload("Read", {"file_path": str(inputs)}, agent=SCOUT)))
         allowed(world.call(world.payload("Read", {"file_path": str(scout / "notes.md")}, agent=SCOUT)))
         allowed(
             world.call(
@@ -807,7 +810,9 @@ class TestGroupStepWrites:
         env, _ = council
         plugin = Path(env["CLAUDE_PLUGIN_ROOT"])
         (plugin / "agents").mkdir()
-        (plugin / "agents" / "shared-reviewer.md").write_text("---\nname: shared-reviewer\ntools: Read, Write\n---\nbody\n")
+        (plugin / "agents" / "shared-reviewer.md").write_text(
+            "---\nname: shared-reviewer\ntools: Read, Write\n---\nbody\n"
+        )
         doc = {
             "steps": [
                 {
@@ -982,7 +987,7 @@ class TestRetiredRole:
     def test_the_oneoff_worker_stays_judged_by_its_own_rules_while_a_retired_role_is_open(self, world, pre_upgrade):
         world.start_oneoff()
 
-        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:oneoff-worker")))
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF)))
         denied(
             world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent="craft:oneoff-worker")),
             "Read",
@@ -1099,7 +1104,8 @@ class TestOneoffWorker:
         allowed(world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)))
 
     def test_a_oneoff_worker_may_read_its_own_agent_file(self, world, brief):
-        allowed(world.call(world.payload("Read", {"file_path": str(PLUGIN / "agents" / "oneoff-worker.md")}, agent=ONEOFF)))
+        own = PLUGIN / "agents" / "oneoff-worker.md"
+        allowed(world.call(world.payload("Read", {"file_path": str(own)}, agent=ONEOFF)))
 
     def test_a_oneoff_worker_with_no_run_open_may_read_its_working_tree_only(self, world):
         allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF)))

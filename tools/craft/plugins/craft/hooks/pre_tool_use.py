@@ -13,9 +13,9 @@ A payload with no agent_type is the operator's own session, and one whose agent_
 the entry cannot be run (no stamp, a stamp outside HOME, no entry file), a call by a run worker is denied (a
 hook that fails without exit 2 does not block in Claude Code) and every other call is allowed; when the guard
 rules themselves are missing, the same holds (a craft agent is denied only when a step file names it, when it is
-the one-off worker, or when the step files cannot be read). Once the payload names a craft agent, any failure of this hook (an entry that
-exits other than 0 or 2, times out or cannot start, a rules module that cannot be imported, any exception)
-exits 2 with a `rule=guard-unavailable` line.
+the one-off worker, or when the step files cannot be read). Once the payload names a craft agent, any failure of
+this hook (an entry that exits other than 0 or 2, times out or cannot start, a rules module that cannot be
+imported, any exception) exits 2 with a `rule=guard-unavailable` line.
 
 Off switch. Every deny line this hook prints names CRAFT_WORKER_GUARD_LOG_ONLY; when the operator sets it
 (1, true, yes or on) the hook's own denials print their line and exit 0. An entry's own deny (exit 2) is the

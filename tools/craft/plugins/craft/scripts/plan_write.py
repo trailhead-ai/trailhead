@@ -58,9 +58,10 @@ The writes, in this order, each skipped when it has already landed:
                     branch. The default is the one origin's HEAD names; when origin exists but its HEAD
                     is unset, or HEAD is detached, the default cannot be told and the write refuses
                     `design-doc-default-unknown`; with no origin the defaults are `main`, `master` and a valid
-                    `init.defaultBranch`. The commit is signed or not as the repository's git configuration says. The path may not be, or run
-                    through, a symlink (`design-doc-target-symlink`), and may not already be a tracked file this run
-                    did not write (`design-doc-path-taken`; the intent log shows a resumed run's own doc).
+                    `init.defaultBranch`. The commit is signed or not as the repository's git configuration says. The
+                    path may not be, or run through, a symlink (`design-doc-target-symlink`), and may not already be a
+                    tracked file this run did not write (`design-doc-path-taken`; the intent log shows a resumed run's
+                    own doc).
     write-done      the label `craft/plan-write-run` removed, after every other write has landed. The two other marks
                     stay: only the council's record step clears the pending one.
 

@@ -93,13 +93,13 @@ answer's kind.
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
 `second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `agent-retired` (a
 branch's open attempt was started as an agent the step file no longer names for that branch; `role` is the started
-agent), `loop-cap` (a loop script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets none; the park action
-carries `limit`), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since the last
-operator answer in the log),
-`script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
-step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
-event of its own. The `second-failure` and `agent-retired` messages also name the latest denial that blocked a call of the parked
-role, as the worker guard recorded it in the run directory (`worker_guard.latest_denial`), when there is one.
+agent), `loop-cap` (a loop script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets
+none; the park action carries `limit`), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since
+the last operator answer in the log), `script-failed`, `operator-stopped` (a stop answer the step has no outcome for),
+`no-route` (an outcome the step does not lead anywhere for) and `unknown-step`. A park is derived from the log each
+time and is not an event of its own. The `second-failure` and `agent-retired` messages also name the latest denial
+that blocked a call of the parked role, as the worker guard recorded it in the run directory
+(`worker_guard.latest_denial`), when there is one.
 
 A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
 its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch the run parks

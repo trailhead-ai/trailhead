@@ -205,7 +205,12 @@ COUNCIL = {
             "name": "council",
             "kind": "worker",
             "branches": [
-                {"name": n, "agent": COUNCIL_AGENTS[n], "procedure": [f"agents/{COUNCIL_AGENTS[n]}.md"], "inputs": WEB_SAFE}
+                {
+                    "name": n,
+                    "agent": COUNCIL_AGENTS[n],
+                    "procedure": [f"agents/{COUNCIL_AGENTS[n]}.md"],
+                    "inputs": WEB_SAFE,
+                }
                 for n in COUNCIL_BRANCHES
             ],
             "outcomes": {"DONE": "finish", "CONCERNS": "recheck", "BLOCKED": "stopped", "STUCK": "stuck"},
@@ -1173,7 +1178,7 @@ def _guard_denies(world, role, tool, tool_input):
 
 def test_the_second_failure_park_message_names_the_read_outside_scope_rule_the_guard_recorded(world, tmp_path):
     world.use(PROPOSE_BY_THE_SLICE_PROPOSER)
-    root = _park_after_two_failures(world)
+    _park_after_two_failures(world)
     outside = tmp_path / "home" / ".ssh" / "id_stand_in"
     _guard_denies(world, "slice-proposer", "Read", {"file_path": str(outside)})
 
@@ -1196,7 +1201,9 @@ def _hook_denies(world, role, tool, tool_input):
     bin_dir.mkdir(exist_ok=True)
     listing = [{"name": "default", "scope": "default", "shared": False, "path": str(world.vault), "records": []}]
     lore = bin_dir / "lore"
-    lore.write_text('#!/bin/sh\n[ "$1 $2 $3" = "vault ls --json" ] || exit 1\ncat <<\'EOF\'\n' + json.dumps(listing) + "\nEOF\n")
+    lore.write_text(
+        '#!/bin/sh\n[ "$1 $2 $3" = "vault ls --json" ] || exit 1\ncat <<\'EOF\'\n' + json.dumps(listing) + "\nEOF\n"
+    )
     lore.chmod(0o755)
     payload = json.loads(SUBAGENT_PAYLOAD.read_text())
     payload.update(agent_type=f"craft:{role}", tool_name=tool, tool_input=tool_input, cwd=str(world.repo))

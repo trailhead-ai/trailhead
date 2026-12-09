@@ -99,8 +99,8 @@ environment to make the guard log-only: a call that would be denied is allowed a
 written. Every deny message names this variable. A worker cannot set it.
 
 Not covered: a Bash call (a run worker has no Bash tool; the one-off worker has one and the guard does not see
-it, so its shell commands are bounded only by the harness sandbox where one runs), and a search from a working tree that holds a
-symlink into a vault (the symlink is only followed when it is the search root or part of the pattern base).
+it, so its shell commands are bounded only by the harness sandbox where one runs), and a search from a working tree
+that holds a symlink into a vault (the symlink is only followed when it is the search root or part of the pattern base).
 A vault outside the lists above is not known to the guard.
 """
 
@@ -166,7 +166,8 @@ def _within(target: str, root: str) -> bool:
 
 def worker_steps(plugin_root: Path) -> list[dict]:
     """The worker branches every shipped step file declares, one entry per branch: {"name" (the step), "branch",
-    "agent", "procedure" (absolute paths), "tools", "inputs" (the lists the step declares, None when it declares none)}. A step without `branches` has the one branch `worker`."""
+    "agent", "procedure" (absolute paths), "tools", "inputs" (the lists the step declares, None when it declares
+    none)}. A step without `branches` has the one branch `worker`."""
     out = []
     for path in sorted(Path(plugin_root).glob("skills/*/steps.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -567,7 +568,8 @@ def _repository_root(cwd: str) -> str | None:
 
 
 def _declared_procedure(role: str, steps: list[dict], env) -> set[str]:
-    """The real paths of the files the role's steps declare as procedure, under the composed plugin and the stamped source copy."""
+    """The real paths of the files the role's steps declare as procedure, under the composed plugin and the stamped
+    source copy."""
     plugin = _plugin_root(env)
     roots = [plugin]
     checkout = _stamped_checkout(env)
