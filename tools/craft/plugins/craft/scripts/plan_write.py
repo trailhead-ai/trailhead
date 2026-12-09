@@ -48,7 +48,10 @@ The writes, in this order, each skipped when it has already landed:
     create-child    one task per plan task, status `ready`, parent set, `--depends-on` its dependencies' records, in an
                     order that creates a task after what it depends on. A task's body is `**Delivers:**` (one line),
                     one `Resolves spec/<spec>#F<n>` line per folded entry the task resolves, `**Test contract:**` and
-                    `**Files:**`.
+                    `**Files:**`. In the contract, a heading or `**Label:**` line that the record readers' masker
+                    (covers_gate._mask_fenced_lines) leaves visible is escaped with a leading backslash, so it cannot
+                    forge a field or a section; a line inside a fence or comment, as that masker reads it, is kept
+                    as written. A contract that ends inside a fence or comment is refused (above).
     reopen-entry    one per give-back: the entry goes from `folded into` the parent back to `open`, through
     found_work.py
                     `entry`, with the give-back's reason (cut to followups.REASON_MAX characters).
@@ -125,7 +128,9 @@ import plan_shape  # noqa: E402
 import slice_create  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
+from covers_gate import _COMMONMARK_LINE_RE, _mask_fenced_lines  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal, safe, safe_keeping_paths  # noqa: E402
+from observation_gate import _ends_inside_masked_region  # noqa: E402
 from slice_create import IntentLog, Write  # noqa: E402
 
 PROG = "plan_write.py"
@@ -151,11 +156,12 @@ _AC_RE = re.compile(r"AC[1-9][0-9]*")
 _FOLD_REF_RE = re.compile(r"^spec/([^#\s]+)#(F[1-9][0-9]*)$")
 _LABEL_LINE_RE = re.compile(r"^\*\*([^*\n:]+):\*\*[ \t]*(.*)$")
 _BLOCK_LINE_RE = re.compile(r"^- ([DQ][1-9][0-9]*)\. (.*)$")
-_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _STRUCTURE_RE = re.compile(r"^\s{0,3}(?:#{1,6}(?:[ \t]|$)|\*\*[^*\n]+:\*\*)")
 _REMEDIES = {
-    "unsafe-plan-field": "the designer's plan holds a value that cannot be used in a command or a path; design again",
+    "unsafe-plan-field": (
+        "the designer's plan holds a value that cannot be used in a command or a path, or a test contract that "
+        "leaves a code fence or an HTML comment open (close it); design again"
+    ),
     "inputs-missing": "the run holds no plan-inputs.json; run the gather step again",
     "no-preparation": "the run recorded no parent revision when the inputs were gathered; run the gather step again",
     "already-planned": "the parent already holds a plan this run did not write; continue with execute",
@@ -282,6 +288,11 @@ def _check_fields(doc: dict, repo: Path) -> None:
                 raise bad("a files entry")
         if not all(_FOLD_RE.fullmatch(r) for r in _strings(task.get("resolves"))):
             raise bad("a resolves id")
+        contract = task.get("test_contract")
+        if isinstance(contract, str) and _ends_inside_masked_region(_contract_lines(contract)):
+            title = task["title"] if isinstance(task.get("title"), str) else "(untitled)"
+            raise Refusal(f"the test contract of task {title!r} leaves a code fence or an HTML comment open; "
+                          "close it", "unsafe-plan-field", 1)
     backs = doc.get("give_backs")
     for back in backs if isinstance(backs, list) else ():
         if isinstance(back, dict) and isinstance(back.get("entry"), str) and not _FOLD_RE.fullmatch(back["entry"]):
@@ -328,24 +339,17 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")
 
 
+def _contract_lines(text: str) -> list[str]:
+    return [safe_keeping_paths(line) for line in _COMMONMARK_LINE_RE.split(text)]
+
+
 def _contract_text(text: str) -> str:
-    lines, opener = [], ""
-    for line in text.split("\n"):
-        line = safe_keeping_paths(line)
-        if opener:
-            closing = _FENCE_CLOSE_RE.match(line)
-            if closing and closing.group(1)[0] == opener[0] and len(closing.group(1)) >= len(opener):
-                opener = ""
-        else:
-            opening = _FENCE_OPEN_RE.match(line)
-            if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
-                opener = opening.group(1)
-            elif _STRUCTURE_RE.match(line):
-                line = "\\" + line.lstrip()
-        lines.append(line)
-    if opener:
-        lines.append(opener)
-    return "\n".join(lines)
+    """The test contract as the record holds it: a heading or label-shaped line the readers' masker leaves visible
+    is escaped; a line inside a fence or comment, as the same masker reads it, is left as written."""
+    lines = _contract_lines(text)
+    masked = _mask_fenced_lines(lines)
+    return "\n".join(line if hidden or not _STRUCTURE_RE.match(line) else "\\" + line.lstrip()
+                     for line, hidden in zip(lines, masked))
 
 
 def _child_body(task: dict, spec: str) -> str:

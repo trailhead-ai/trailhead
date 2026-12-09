@@ -1965,7 +1965,7 @@ def test_oneoff_starts_the_oneoff_worker_when_it_is_named(world, tmp_path):
     assert world.stub.dispatch_calls == [("oneoff-worker", "ordinary", "sonnet")]
 
 
-@pytest.mark.parametrize("role", ["code-reviewer", "drift-gate"])
+@pytest.mark.parametrize("role", ["consistency-auditor", "followup-checker"])
 def test_oneoff_refuses_a_read_only_role_the_guard_does_not_confine(role, world, tmp_path):
     world.open()
     brief = tmp_path / "brief.md"
@@ -1988,11 +1988,13 @@ def test_oneoff_refuses_the_executor_role(world, tmp_path):
     assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 
-@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"])
-def test_oneoff_refuses_a_role_holding_any_one_write_or_web_tool_beside_read_tools_and_bash(tool, world, tmp_path):
+@pytest.mark.parametrize(
+    "tool", ["Bash", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"]
+)
+def test_oneoff_refuses_a_role_holding_any_tool_beyond_read_grep_and_glob(tool, world, tmp_path):
     agents = tmp_path / "agents"
     agents.mkdir()
-    (agents / "probe.md").write_text(f"---\nname: probe\ntools: Read, Grep, Bash, {tool}\n---\nbody\n")
+    (agents / "probe.md").write_text(f"---\nname: probe\ntools: Read, Grep, Glob, {tool}\n---\nbody\n")
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("x\n")
