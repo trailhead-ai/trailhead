@@ -1817,7 +1817,7 @@ def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_
     assert world.next().json["step"] == "propose"
 
 
-PLAN_KINDS = ["approve", "answer", "override", "change", "disposition", "council"]
+PLAN_KINDS = ["approve", "reply", "council"]
 
 
 def plan_ask_doc(*outcomes):
@@ -1862,12 +1862,12 @@ def test_an_answer_kind_the_step_does_not_route_is_refused_and_stores_nothing(wo
 
 
 def test_an_ask_lists_as_answer_kinds_only_the_outcomes_it_routes_that_are_answer_kinds_plus_stop(world):
-    world.use(plan_ask_doc("approve", "change"))
+    world.use(plan_ask_doc("approve", "reply"))
     world.open()
 
     action = world.next().json
 
-    assert action["answer_kinds"] == ["stop", "approve", "change"]
+    assert action["answer_kinds"] == ["stop", "approve", "reply"]
 
 
 def test_an_ask_with_no_stop_outcome_still_offers_stop_as_an_answer_kind():
@@ -2979,8 +2979,7 @@ def test_the_plan_skill_names_every_action_kind_the_engine_emits_and_every_answe
     plan_answer_kinds = {k for s in doc["steps"].values() if s["kind"] == "ask" for k in run_engine.answer_kinds(s)}
     wanted = _printed_action_kinds() | plan_answer_kinds
 
-    assert wanted >= {"worker", "workers", "ask", "park", "end", "approve", "disposition", "answer", "override",
-                      "change", "council", "stop"}
+    assert wanted >= {"worker", "workers", "ask", "park", "end", "approve", "reply", "council", "stop"}
     missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
     assert not missing, f"plan/SKILL.md never names {missing}"
 

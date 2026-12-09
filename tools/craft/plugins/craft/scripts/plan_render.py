@@ -25,10 +25,10 @@ Critical's own line does, which is what plan_dispose.py's `shown_ids` reads.
 The replies, by answer kind (the engine routes each to its step):
 
     approve       no words. Refused while anything blocks approval.
-    answer        one line per answer, `Q<n>: <your words>`, for the revision step to read.
-    override      one line per override, `D<n>: <your words>`, for the revision step to read.
-    change        the operator's own words, for the revision step to read.
-    disposition   `C<n> accept|dispute: <reason>` (plan_dispose.FORM); listed only while a Critical is open.
+    reply         the operator's whole message, in the grammar of plan_reply.py: one line each `C<n> accept|dispute|fix:
+                  <words>` (listed only while a Critical is open), `Q<n>: <words>` (only while a question is parked)
+                  and `D<n>: <words>` (only while a call was made alone); any other line is a change to the plan.
+                  A refused reply's notice lists every problem line.
     council       no words; listed only while the plan is council-pending. Runs the council review again.
     stop          ends the run and changes nothing.
 
@@ -50,7 +50,7 @@ import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
 import plan_approve  # noqa: E402
 import plan_council  # noqa: E402
-import plan_dispose  # noqa: E402
+import plan_reply  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
@@ -140,11 +140,14 @@ def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = 
             reasons.append("the plan is not waiting for approval")
         return [f"Approval was refused: {'; '.join(plain(r) for r in reasons) or 'see the blockers below'}."]
     if step == "dispose" and outcome == "disposed":
-        return [f"Recorded against {_first(fields, 'critical')} ({_first(fields, 'title')}): "
-                f"{_first(fields, 'disposition')}"]
+        return [f"Recorded against {c} ({t}): {d}" for c, t, d in zip(
+            fields.get("critical", []), fields.get("title", []), fields.get("disposition", []))]
+    if step == "dispose" and outcome == "refused":
+        return ["Your reply was not recorded: nothing was written.", *(f"- {p}" for p in fields.get("problem", [])),
+                f"Reply in this form: {plan_reply.FORM}"]
     if step == "dispose":
-        code = _first(fields, "reason-code", "stale" if outcome == "stale" else outcome)
-        return [f"Your reply was not recorded ({code}). Reply in this form: {plan_dispose.FORM}"]
+        return [f"Your reply was not recorded ({_first(fields, 'reason-code', outcome)}). "
+                f"Reply in this form: {plan_reply.FORM}"]
     return []
 
 
@@ -159,15 +162,15 @@ def _blockers(criticals: list[dict], questions: list[dict], pending: bool) -> li
 
 
 def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls: bool) -> list[str]:
-    out = ["- approve: hand the plan to execute (answer kind `approve`); refused while anything above blocks it"]
-    if has_questions:
-        out.append("- answer: reply with one line per answer, `Q<n>: <your words>` (answer kind `answer`)")
-    if has_calls:
-        out.append("- override: reply with one line per call you change, `D<n>: <your words>` "
-                   "(answer kind `override`)")
-    out.append("- change: ask for a change to the plan in your own words (answer kind `change`)")
+    out = ["- approve: hand the plan to execute (answer kind `approve`); refused while anything above blocks it",
+           "- reply: send your whole message as one reply (answer kind `reply`), one line each:"]
     if open_critical:
-        out.append(f"- disposition: settle one Critical, `{plan_dispose.FORM}` (answer kind `disposition`)")
+        out.append(f"  - `{plan_reply.CRITICAL_FORM}` settles a Critical; `fix` also asks for the change")
+    if has_questions:
+        out.append("  - `Q<n>: <your words>` answers a parked question")
+    if has_calls:
+        out.append("  - `D<n>: <your words>` overrides a call the worker made alone")
+    out.append("  - any other line is a change to the plan, in your own words")
     if pending:
         out.append("- council: run the council review again (answer kind `council`)")
     out.append("- stop: end the run here and change nothing (answer kind `stop`)")

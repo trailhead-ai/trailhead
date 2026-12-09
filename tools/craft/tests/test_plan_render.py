@@ -13,6 +13,7 @@ import pytest
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import plan_dispose  # noqa: E402
+import plan_reply  # noqa: E402
 import plan_render as pr  # noqa: E402
 
 TASKS = [
@@ -29,7 +30,7 @@ DISPOSED = {"id": "C1", "title": "The endpoint has no admin guard", "raised_by":
             "disposition": "accepted-as-risk: it is behind the VPN"}
 OPEN = {"id": "C2", "title": "Task two has no test contract", "raised_by": ["Builder", "Reliability"],
         "disposition": None}
-FORM = "C<n> accept|dispute: <reason>"
+FORM = plan_reply.CRITICAL_FORM
 
 
 def shown(**over):
@@ -112,7 +113,7 @@ def test_a_plan_with_nothing_to_settle_has_no_blockers_section_and_no_council_pe
 
 @pytest.mark.parametrize("criticals, shows_form", [([DISPOSED, OPEN], True), ([OPEN], True), ([DISPOSED], False),
                                                    ([], False)], ids=["one-open", "all-open", "none-open", "none"])
-def test_the_disposition_form_is_shown_whenever_a_critical_is_still_open(criticals, shows_form):
+def test_the_critical_line_form_is_shown_whenever_a_critical_is_still_open(criticals, shows_form):
     text = shown(criticals=criticals)
 
     assert (FORM in section(text, pr.HEAD_CHOICES)) is shows_form
@@ -123,20 +124,22 @@ def test_the_choices_list_council_only_while_the_plan_is_council_pending():
     assert "answer kind `council`" not in section(shown(pending=False), pr.HEAD_CHOICES)
 
 
-def test_the_choices_list_answer_and_override_only_when_there_is_a_question_or_a_call_to_answer_them_for():
-    bare = section(shown(questions=[], calls=[]), pr.HEAD_CHOICES)
+def test_the_choices_list_the_question_and_call_lines_only_when_there_is_a_question_or_a_call_to_answer_them_for():
+    bare = section(shown(questions=[], calls=[], criticals=[]), pr.HEAD_CHOICES)
     full = section(shown(), pr.HEAD_CHOICES)
 
-    assert "answer kind `answer`" not in bare and "answer kind `override`" not in bare
-    assert "answer kind `answer`" in full and "answer kind `override`" in full
-    for kind in ("approve", "change", "stop"):
-        assert f"answer kind `{kind}`" in bare
+    assert "`Q<n>: <your words>`" not in bare and "`D<n>: <your words>`" not in bare
+    assert "`Q<n>: <your words>`" in full and "`D<n>: <your words>`" in full
 
 
-def test_the_answer_and_override_replies_are_stated_in_the_form_the_revision_reads():
+def test_the_choices_teach_one_reply_beside_approve_and_stop_and_name_no_other_reply_kind():
     choices = section(shown(), pr.HEAD_CHOICES)
 
-    assert "`Q<n>: <your words>`" in choices and "`D<n>: <your words>`" in choices
+    for kind in ("approve", "reply", "stop"):
+        assert f"answer kind `{kind}`" in choices
+    for gone in ("answer", "override", "change", "disposition"):
+        assert f"answer kind `{gone}`" not in choices
+    assert "any other line is a change" in choices
 
 
 def test_a_narrowing_is_shown_and_its_absence_leaves_no_section():
@@ -209,21 +212,31 @@ def test_a_refused_approval_names_every_reason_by_id():
     assert "council-pending" in text and "C2, C4 have no disposition" in text and "Q1 is unanswered" in text
 
 
-def test_a_disposition_notice_repeats_the_critical_title_beside_what_was_recorded():
+def test_a_disposition_notice_repeats_each_critical_title_beside_what_was_recorded():
     lines = pr.render_notice("dispose", "disposed", {
-        "critical": ["C2"], "title": ["Task two has no test contract"],
-        "disposition": ["accepted-as-risk: the endpoint is behind the admin guard"]})
+        "critical": ["C2", "C1"], "title": ["Task two has no test contract", "The endpoint has no admin guard"],
+        "disposition": ["accepted-as-risk: the endpoint is behind the admin guard", "disputed: it is guarded"]})
 
     assert lines == ["Recorded against C2 (Task two has no test contract): "
-                     "accepted-as-risk: the endpoint is behind the admin guard"]
+                     "accepted-as-risk: the endpoint is behind the admin guard",
+                     "Recorded against C1 (The endpoint has no admin guard): disputed: it is guarded"]
 
 
-@pytest.mark.parametrize("code", ["bad-reply", "critical-missing", "critical-not-shown",
-                                  "critical-already-dispositioned"])
-def test_a_refused_disposition_says_which_code_it_was_and_shows_the_form(code):
-    text = " ".join(pr.render_notice("dispose", "refused", {"reason-code": [code], "critical": ["C9"]}))
+def test_a_refused_reply_lists_every_problem_line_and_shows_the_form():
+    lines = pr.render_notice("dispose", "refused", {
+        "reason-code": ["bad-reply"],
+        "problem": ["line 1: C9 is not a Critical the council review holds", "line 3: Q9 is not a question the plan holds"]})
 
-    assert f"Your reply was not recorded ({code})" in text and FORM in text
+    assert lines[0] == "Your reply was not recorded: nothing was written."
+    assert lines[1:3] == ["- line 1: C9 is not a Critical the council review holds",
+                          "- line 3: Q9 is not a question the plan holds"]
+    assert lines[3] == f"Reply in this form: {plan_reply.FORM}"
+
+
+def test_a_reply_that_went_stale_says_nothing_was_recorded_and_shows_the_form():
+    text = " ".join(pr.render_notice("dispose", "stale", {"changed": ["the parent changed after it was read"]}))
+
+    assert "Your reply was not recorded (stale)" in text and plan_reply.FORM in text
 
 
 def test_a_reply_the_revision_could_not_use_is_named_with_its_code_and_says_nothing_was_changed():

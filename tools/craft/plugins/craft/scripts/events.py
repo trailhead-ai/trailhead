@@ -15,7 +15,9 @@ worker text reaches an event through it, and a host on an older craft rejects an
 field (version skew accepted, as for earlier optional v1 fields). The run engine's kinds: `worker-started` (role, model,
 `wkind` ordinary or forked), `worker-finished` (`workerid`, the worker's whole `usage`), `report-outcome` (the
 outcome the engine routes on, with the report's path and hash), `decision` (the option index chosen and its
-basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer),
+basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer; `akind` still
+reads `answer`, `override`, `change` and `disposition`, which no step file routes any more, only so the log of a plan
+run parked before they were replaced by `reply` still reads),
 `preparation-step` (a script step's outcome and, for a loop, its item; a failed render adds an optional
 `reason`, a fixed code naming the broken rule, never content) and `ask` (the rendered message's path and hash;
 a questions-form ask adds `questionspath` and `questionssha`, the path and hash of the validated
@@ -210,6 +212,7 @@ _KIND_FIELDS = {
                 "override",
                 "change",
                 "disposition",
+                "reply",
                 "council",
                 "answers",
             ),

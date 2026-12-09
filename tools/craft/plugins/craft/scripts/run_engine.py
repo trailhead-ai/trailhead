@@ -193,10 +193,7 @@ ANSWER_KINDS = (
     "choose",
     "free",
     "approve",
-    "answer",
-    "override",
-    "change",
-    "disposition",
+    "reply",
     "council",
     "answers",
 )

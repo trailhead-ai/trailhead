@@ -228,10 +228,7 @@
       "render": "plan_render.py",
       "outcomes": {
         "approve": "approve",
-        "disposition": "dispose",
-        "answer": "mark",
-        "override": "mark",
-        "change": "mark",
+        "reply": "dispose",
         "council": "council",
         "stop": "end"
       }
@@ -251,6 +248,7 @@
       "script": "plan_steps.py",
       "outcomes": {
         "disposed": "stop",
+        "revise": "mark",
         "refused": "stop",
         "stale": "stop"
       }

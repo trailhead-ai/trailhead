@@ -2,12 +2,12 @@
 """Plan mark: the first thing a revision does. It checks the operator's reply can be used, marks the plan
 council-pending, and stores what the reviser reads.
 
-    plan_mark.py --parent P --dir DIR --reply FILE --kind answer|override|change
+    plan_mark.py --parent P --dir DIR --reply FILE --kind reply
 
 `P` is the slice parent's task name, bare or `task/<name>`. `DIR` is the run directory. `FILE` is the operator's
-stored words and the kind is the answer kind they came with: `answer` is one line `Q<n>: <words>` per question,
-`override` one line `D<n>: <words>` per call, and `change` the operator's own words (plan_apply.parse_reply reads
-them).
+stored reply, in the grammar of plan_reply.py, and the kind is the answer kind it came with (`reply`, the only one).
+plan_apply.parse_reply reads it: the `Q<n>:` lines are answers, the `D<n>:` lines overrides, and the Critical lines
+were settled by plan_dispose.py before this step and are not looked at again.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome. Exit 2 (stderr
 `plan_mark.py: reason-code: ...`) is a script that could not run.
@@ -15,12 +15,12 @@ The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 
     marked    the parent carries `craft/plan-council-pending` (set here, or already set), and the run directory
               holds `revision-base.json` (`{parent, revision}`: the parent's revision after the mark, which
               plan_apply.py takes as the revision its writes start from) and `revision-inputs.json` (`{kind, words,
-              plan, criticals}`: the reply, the plan as the records hold it now in the shape of plan.json, and each
+              plan, criticals}`: the kind (`reply`), the reply, the plan as the records hold it now in the shape of plan.json, and each
               council Critical as `{id, title, disposition}`). No task and no line of the parent changes.
     refused   `reason-code:` and `remedy:`, nothing written: no-plan (the parent holds no plan section),
               not-revisable (the parent carries neither `craft/plan-awaiting-approval` nor the council-pending
-              mark, so no plan is waiting), bad-reply (the words are not in the form of the kind), unknown-id (an
-              answer names a question, or an override a call, the plan does not hold), task-unreadable (a child
+              mark, so no plan is waiting), bad-reply (the reply has a problem plan_reply.parse reports, or asks for no revision), unknown-id (a `Q<n>:`
+              line names a question, or a `D<n>:` line a call, the plan does not hold), task-unreadable (a child
               task's body is not in the form the plan wrote).
 
 The checks run in that order and all of them before the mark is set, so a reply that cannot be used leaves the
@@ -43,6 +43,7 @@ import followup_gather as gather  # noqa: E402
 import plan_apply  # noqa: E402
 import plan_council  # noqa: E402
 import plan_prepare  # noqa: E402
+import plan_reply  # noqa: E402
 import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
@@ -64,7 +65,7 @@ class _Parser(argparse.ArgumentParser):
         raise Refusal(message, "invalid-arguments", 2)
 
 
-def _check(runner, parent: str, kind: str, said: dict[str, str] | None):
+def _check(runner, parent: str, said: plan_reply.Reply | None):
     read = plan_write._read_parent(runner, parent)
     if not sp._section_text(read.body, plan_write.PLAN_HEADING):
         raise Refusal("the parent holds no plan section", "no-plan", 1)
@@ -74,9 +75,8 @@ def _check(runner, parent: str, kind: str, said: dict[str, str] | None):
     if said is None:
         raise Refusal("the words are not in the form of this kind of reply", "bad-reply", 1)
     current = plan_apply.read_current(runner, parent)
-    known = {"answer": {q["id"] for q in current.plan["questions"]},
-             "override": {d["id"] for d in current.plan["decisions"]}}.get(kind)
-    if known is not None and not set(said) <= known:
+    if (not set(said.answers) <= {q["id"] for q in current.plan["questions"]}
+            or not set(said.overrides) <= {d["id"] for d in current.plan["decisions"]}):
         raise Refusal("the reply names an id the plan does not hold", "unknown-id", 1)
     return read, current
 
@@ -101,10 +101,10 @@ def _run(args, runner) -> list[str]:
         raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
     try:
         text = plan_apply._read_words(Path(args.reply))
-        said = plan_apply.parse_reply(args.kind, text)
+        said = plan_apply.parse_reply(text)
     except Refusal:
         text, said = "", None
-    read, current = _check(runner, parent, args.kind, said)
+    read, current = _check(runner, parent, said)
     revision = _mark(runner, read, parent)
     criticals = [{"id": c["id"], "title": c["title"], "disposition": c["disposition"]}
                  for c in plan_council.read_criticals(read.body)]
