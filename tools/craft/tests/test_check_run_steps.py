@@ -661,6 +661,7 @@ def test_stopping_at_the_follow_up_keeps_the_batch_saved_and_names_the_failed_ch
         'Not saved, no description given: check 2, AC2: "Thing 2 works."',
         'Not saved, no description given: check 3, AC3: "Thing 3 works."',
     ]
+    assert not any(ln.startswith("Saved: AC1 passed") for ln in lines)
     assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC2"] == "waiting"
     assert skipped == keys("AC4")
 

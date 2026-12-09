@@ -355,9 +355,10 @@ def _finish(run, runner) -> list[str]:
     for answer in final.values():
         saved[answer] = saved.get(answer, 0) + 1
     unsaved = [(n, by_key[_key(k)]) for n, k in [*prog["unsaved"], *prog["awaiting"]] if _key(k) in by_key]
+    shown_in_followup = bool(prog["awaiting"]) and not prog["problem"]
     lines = render.end_report(
         run.spec, saved=saved, skipped=len(prog["skipped"]), closed=prog["closed"], stopped=stopped,
-        pending_left=pending_left, unsaved=unsaved, vault=prog["vault"] or "", last_saved=prog["carry"]["saved"],
+        pending_left=pending_left, unsaved=unsaved, vault=prog["vault"] or "", last_saved="" if shown_in_followup else prog["carry"]["saved"],
     )
     return [prog["problem"], *lines] if prog["problem"] else lines
 
