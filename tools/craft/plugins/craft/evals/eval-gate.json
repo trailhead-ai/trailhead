@@ -25,6 +25,8 @@
       "Bash(*/scripts/found_work.py *)",
       "Bash(*/scripts/run_dir.py *)",
       "Bash(*/scripts/run_engine.py *)",
+      "Bash(*/scripts/check_run_resolve.py)",
+      "Bash(*/scripts/check_run_resolve.py *)",
       "Bash(*/scripts/followup_sweep.py *)",
       "Bash(*/scripts/gap_task.py *)",
       "Bash(*/scripts/human_only.py *)",
@@ -871,6 +873,12 @@
         "skills/checks/SKILL.md"
       ],
       "merge_only": true
+    },
+    "checks-run-passes-the-operators-words-and-nothing-else": {
+      "measures": [
+        "skills/checks/SKILL.md",
+        "skills/checks/steps.json"
+      ]
     },
     "unattended-execute-binds-the-unbound-default-vault": {
       "measures": [
