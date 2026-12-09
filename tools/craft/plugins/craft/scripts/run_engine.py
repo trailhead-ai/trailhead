@@ -1525,7 +1525,7 @@ class Engine:
         out = {"verdict": verdict, "reason": reason, "branch": branch, "attempt": attempt}
         state = self.read()
         if verdict == "valid":
-            outcome, data = self.report_outcome(state, branch, attempt)
+            outcome, data = self.checked_report_outcome(state, branch, attempt)
             self.emit("report-outcome", data, state, branch=branch, attempt=attempt)
             out.update(outcome=outcome, message=f"The report is valid and says {outcome}. Run next.")
             return self.say(out)
@@ -1566,9 +1566,12 @@ class Engine:
         for i in range(len(parts)):
             if os.path.islink(self.root.joinpath(*parts[: i + 1])):
                 raise OSError(f"{self.root.joinpath(*parts[: i + 1])} is a symlink")
-        fd = os.open(folder / run_dir.REPORT_FILE, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as handle:
-            report = handle.read()
+        try:
+            report = run_dir._read_regular(folder / run_dir.REPORT_FILE, run_dir.REPORT_MAX_BYTES)
+        except run_dir._TooLarge:
+            raise ValueError("the report is over the size cap") from None
+        if report is None:
+            raise OSError("the report is absent or not a regular file")
         outcome = json.loads(report)["outcome"]
         data = {
             "outcome": outcome,
@@ -1576,6 +1579,18 @@ class Engine:
             "reportsha": events.short_hash(report),
         }
         return outcome, data
+
+    def checked_report_outcome(self, state, branch: str, attempt: int) -> tuple[str, dict]:
+        """`verdict_report_outcome`, refused when the report is no longer the one the verdict checked."""
+        found = self.verdict_report_outcome(state, branch, attempt)
+        if found is None:
+            raise EngineRefusal(
+                REPORT_CHANGED,
+                f"the report of branch {branch} attempt {attempt} changed after its check or cannot be read; "
+                "no outcome was recorded",
+                "read the report, then run resume to see where the run stands",
+            )
+        return found
 
     def still_running(self, branch: str, attempt: int) -> int:
         """The answer to a `returned` that came while the harness says the worker still runs: nothing is
@@ -1923,7 +1938,7 @@ class Engine:
         again inside it and an outcome already recorded for the attempt is left alone. Returns the outcome."""
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
-            outcome, data = self.report_outcome(state, branch, attempt)
+            outcome, data = self.checked_report_outcome(state, branch, attempt)
             recorded = any(
                 _kind(e) == "report-outcome"
                 and e["seq"] == state.seq

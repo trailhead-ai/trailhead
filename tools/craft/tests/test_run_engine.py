@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -4398,6 +4399,78 @@ def test_a_report_behind_a_symlink_records_no_outcome_though_its_bytes_match_the
         assert r.json["settlements"] == []
         assert "report-changed" in r.json["message"]
     assert _log_bytes(world) == before
+
+
+def _after_the_check(monkeypatch, act):
+    """Run `act()` once the engine's `check` call has recorded its verdict, before the engine reads the report."""
+    real = run_engine.Engine.rd
+
+    def rd(self, cmd, *args):
+        fields = real(self, cmd, *args)
+        if cmd == "check":
+            act()
+        return fields
+
+    monkeypatch.setattr(run_engine.Engine, "rd", rd)
+
+
+class StillBlocked(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def _within(seconds):
+    def expired(*_):
+        raise StillBlocked(f"still blocked after {seconds} seconds")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def test_a_report_rewritten_after_its_check_is_not_recorded_as_the_outcome_by_returned(world, monkeypatch):
+    action = _cut_off(world, "valid")
+    report = Path(action["inputs"]["report_file"])
+    rewritten = json.dumps({"outcome": "BLOCKED", "summary": "Edited.", "decision": None, "files": [], "evidence": []})
+    _after_the_check(monkeypatch, lambda: report.write_text(rewritten, encoding="utf-8"))
+
+    r = world.returned(attempt=1)
+
+    assert (r.code, r.reason) == (2, "report-changed")
+    assert world.log("report-outcome") == []
+    assert [e["data"]["verdict"] for e in world.log("attempt-verdict")] == ["valid"]
+
+
+def test_a_fifo_put_at_the_report_after_its_check_is_refused_by_returned_and_does_not_block(world, monkeypatch):
+    action = _cut_off(world, "valid")
+    report = Path(action["inputs"]["report_file"])
+
+    def plant():
+        report.unlink()
+        os.mkfifo(report)
+
+    _after_the_check(monkeypatch, plant)
+
+    with _within(20):
+        r = world.returned(attempt=1)
+
+    assert (r.code, r.reason) == (2, "report-changed")
+    assert world.log("report-outcome") == []
+
+
+def test_a_report_over_the_size_cap_is_refused_when_its_outcome_is_read(world):
+    action = _cut_off(world, "valid")
+    Path(action["inputs"]["report_file"]).write_text(
+        json.dumps({"outcome": "DONE", "pad": "x" * (run_dir.REPORT_MAX_BYTES + 1)}), encoding="utf-8"
+    )
+    engine = _engine(world)
+
+    with pytest.raises(ValueError):
+        engine.report_outcome(engine.read(), "worker", 1)
 
 
 # -- resume says where the run stands ------------------------------------------
