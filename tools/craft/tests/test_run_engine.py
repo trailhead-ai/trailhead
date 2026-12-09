@@ -2130,20 +2130,80 @@ def test_oneoff_refuses_the_executor_role(world, tmp_path):
     assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 
-@pytest.mark.parametrize(
-    "tool", ["Bash", "Monitor", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"]
-)
-def test_oneoff_refuses_a_role_holding_any_tool_beyond_read_grep_and_glob(tool, world, tmp_path):
+def _probe_oneoff(world, tmp_path, tools):
     agents = tmp_path / "agents"
     agents.mkdir()
-    (agents / "probe.md").write_text(f"---\nname: probe\ntools: Read, Grep, Glob, {tool}\n---\nbody\n")
+    (agents / "probe.md").write_text(f"---\nname: probe\ntools: {tools}\n---\nbody\n")
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+    return world.engine("oneoff", "--file", str(brief), "--role", "probe", steps=False, agents_dir=agents)
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "Bash",
+        "Bash(*)",
+        "Bash(ls)",
+        "Bash(git status:*)",
+        "Bash(git blame:*)",
+        "Bash (ls:*)",
+        "Monitor",
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "WebFetch",
+        "WebSearch",
+        "Write (src/*)",
+        "Edit (x)",
+        "WebFetch (domain:x)",
+        "mcp__server__write",
+        "Skill",
+        "TodoWrite",
+    ],
+)
+def test_oneoff_refuses_a_role_holding_any_tool_beyond_read_grep_and_glob(tool, world, tmp_path):
+    r = _probe_oneoff(world, tmp_path, f"Read, Grep, Glob, {tool}")
+
+    assert r.code == 2 and r.reason == "oneoff-role-not-read-only"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+@pytest.mark.parametrize("tools", ["Read, Grep, Glob", "Read(src/*), Grep, Glob", "Read (src/*), Grep, Glob"])
+def test_oneoff_dispatches_a_role_holding_only_read_grep_and_glob(tools, world, tmp_path):
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "oneoff-worker.md").write_text(f"---\nname: oneoff-worker\ntools: {tools}\n---\nbody\n")
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("x\n")
 
-    r = world.engine("oneoff", "--file", str(brief), "--role", "probe", steps=False, agents_dir=agents)
+    r = world.engine("oneoff", "--file", str(brief), steps=False, agents_dir=agents)
 
-    assert r.code == 2 and r.reason == "oneoff-role-not-read-only"
+    assert r.code == 0 and r.json["action"] == "worker" and r.json["agent"] == "oneoff-worker"
+    assert len(world.log("worker-started")) == 1
+
+
+def test_oneoff_remedy_names_read_grep_and_glob_only(world, tmp_path):
+    r = _probe_oneoff(world, tmp_path, "Read, Bash")
+
+    (remedy,) = [ln for ln in r.err.splitlines() if "next:" in ln]
+    assert "Read, Grep and Glob" in remedy and "Bash" not in remedy
+
+
+def test_a_oneoff_on_a_closed_run_is_refused_run_closed_and_starts_nothing(world, tmp_path):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    world.next()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), steps=False)
+
+    assert r.code == 2 and r.reason == "run-closed", r.err
     assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 

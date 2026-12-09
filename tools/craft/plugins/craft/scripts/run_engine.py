@@ -1683,7 +1683,7 @@ class Engine:
                 "agent-can-start-agent", f"agent {role!r} can start another agent", "pass a role that cannot"
             )
         tools = steps.agent_tools(self.agents_dir / f"{role}.md")
-        held = [t for t in tools if t.split("(")[0] not in ONEOFF_ALLOWED_TOOLS]
+        held = [t for t in tools if steps.tool_name(t) not in ONEOFF_ALLOWED_TOOLS]
         if held:
             raise EngineRefusal(
                 "oneoff-role-not-read-only",
@@ -1697,6 +1697,8 @@ class Engine:
                 "pass --role oneoff-worker, or omit --role",
             )
         state = self.read()
+        if state.closed:
+            raise EngineRefusal("run-closed", "the run is closed", "open a new run")
         raw = self.read_file(self.a.file)
         kind, model = "ordinary", DEFAULT_MODEL
         dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
