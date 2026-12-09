@@ -10,10 +10,8 @@ test_slice_steps.test_prepare_outcome_routes_to_the_step_the_ritual_names for th
 from __future__ import annotations
 
 import contextlib
-import errno
 import io
 import json
-import os
 import re
 import subprocess
 import sys
@@ -31,7 +29,6 @@ sys.path.insert(0, str(SCRIPTS))
 import check_run_reply  # noqa: E402
 import check_run_state  # noqa: E402
 import check_run_steps  # noqa: E402
-import events  # noqa: E402
 import run_dir  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import waiting  # noqa: E402
@@ -538,7 +535,8 @@ def test_a_check_changed_after_it_was_shown_is_refused_alone_and_asked_again_wit
     passed_all(check_world, 4)
     second = check_world.next().json
 
-    assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC3"] == "passed" and statuses(lore)["AC2"] == "waiting"
+    got = statuses(lore)
+    assert got["AC1"] == "passed" and got["AC3"] == "passed" and got["AC2"] == "waiting"
     text = message_of(second)
     assert text.startswith("Saved: AC1 passed, AC3 passed, AC4 passed. AC2 was not saved: the check changed")
     assert asked(second) == ["AC2", "AC5", "AC6"]
@@ -891,7 +889,10 @@ def test_a_state_file_that_cannot_be_read_ends_the_run_through_the_finish_step_n
     assert end["action"] == "end" and entered(check_world)[-2:] == ["finish", "end"]
     assert check_world.log("ask") == []
     why = "not-json" if make == "garbage" else "not-a-file"
-    assert f"The run's state file could not be read ({why}), so the run ended and nothing more was asked." in end["report"]
+    assert (
+        f"The run's state file could not be read ({why}), so the run ended and nothing more was asked."
+        in end["report"]
+    )
 
 
 def test_a_check_run_beside_a_plan_run_on_the_same_spec_runs_to_its_end_when_every_command_names_it(

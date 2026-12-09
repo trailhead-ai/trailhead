@@ -6,9 +6,10 @@ Three paths share one set of checks. The command line and `certify` allow no sta
 transition and no change to an existing entry's `class`. `certify_answer` is the in-process
 path the check-list answer writer (`checklist_answer.py`) owns: it additionally accepts
 exactly one new dated `passed` or `failed` history line, or a `closed` one only when the caller
-opts in with `allow_closed`, appended to one existing waiting pending check, and refuses new entries. `certify_class` is the path the class writer
-(`checklist_classify.py`) owns: it accepts exactly one existing waiting pending check gaining a
-`class` field or having it replaced, and nothing else changing.
+opts in with `allow_closed`, appended to one existing waiting pending check, and refuses new entries.
+`certify_class` is the path the class writer (`checklist_classify.py`) owns: it accepts
+exactly one existing waiting pending check gaining a `class` field or having it replaced, and
+nothing else changing.
 
 Usage:
     waiting_gate.py --prior <path> < proposed-body
@@ -30,7 +31,8 @@ grow through it. It refuses a proposed body that:
     - changes an existing entry's check, how, changed behaviour, waits on or class (the class
       path only may change the class)
     (answer path only, besides the above: an answer must be the single new line on
-    one waiting pending check, `passed`, `failed` or, only when the caller opts in with `allow_closed`, `closed`, dated the `today` passed in,
+    one waiting pending check, `passed`, `failed` or, only when the caller opts in with `allow_closed`, `closed`,
+    dated the `today` passed in,
     with words for `failed` and the fixed closed wording for `closed`; a new entry or a body with no answer is refused)
     - adds an entry whose history is not exactly one `waiting` line
     - adds an entry carrying a `class` (the class path writes classes, on existing entries)

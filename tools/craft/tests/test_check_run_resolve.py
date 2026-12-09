@@ -8,7 +8,6 @@ runs it closes are closed through run_dir's own `close`. Two cases run the print
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import subprocess
 import sys
@@ -186,7 +185,8 @@ def test_a_named_spec_no_vault_holds_is_refused_and_starts_nothing(rig, lore):
 
 
 def test_a_workspace_whose_open_slice_run_is_on_one_spec_takes_that_spec(rig, lore):
-    first, other = lore.spec("first spec"), lore.spec("second spec")
+    first = lore.spec("first spec")
+    lore.spec("second spec")
     slice_run = rig.open(first, "slice")
 
     r = rig.resolve()
@@ -199,7 +199,8 @@ def test_a_workspace_whose_open_slice_run_is_on_one_spec_takes_that_spec(rig, lo
 
 
 def test_a_workspace_whose_open_plan_run_is_on_a_parent_of_one_spec_takes_that_spec(rig, lore):
-    first, other = lore.spec("first spec"), lore.spec("second spec")
+    first = lore.spec("first spec")
+    lore.spec("second spec")
     parent = lore.task("the parent", first)
     rig.open(parent, "plan")
 
@@ -223,7 +224,7 @@ def test_open_runs_on_two_different_specs_give_no_association_and_the_pending_ch
 
 
 def test_a_plan_parent_naming_an_unsafe_spec_gives_no_association(rig, lore):
-    first = lore.spec("first spec")
+    lore.spec("first spec")
     lore.spec("second spec")
     parent = lore.task("the parent", "bad name; x")
     rig.open(parent, "plan")

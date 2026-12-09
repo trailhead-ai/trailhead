@@ -1557,7 +1557,8 @@ def test_the_end_action_carries_the_report_the_last_script_step_left(world):
 
 @pytest.mark.parametrize(
     "fields",
-    [{}, {"report": []}, {"report": "bare text"}, {"report": [7]}, {"report": ["bad\x1b[31mred"]}, {"report": ["two\nlines"]},
+    [{}, {"report": []}, {"report": "bare text"}, {"report": [7]}, {"report": ["bad\x1b[31mred"]},
+     {"report": ["two\nlines"]},
      {"report": ["fine", "bad\x1b[31mred"]}, {"report": ["fine", 7]}, {"report": ["fine", "a\u2028b"]}],
     ids=["absent", "empty-list", "not-a-list", "not-text", "escape-character", "line-break",
          "second-value-control", "second-value-not-text", "second-value-separator"],

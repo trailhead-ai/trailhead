@@ -166,7 +166,9 @@ def closed_criteria(runner, vault: str, spec_id: str) -> frozenset:
     return read_closed(runner, vault, spec_id) or frozenset()
 
 
-def _attempt(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str, notes: str, force_history_only: bool):
+def _attempt(
+    runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str, notes: str, force_history_only: bool
+):
     """One read, compare and write. Raises `Refusal` (`stale` when lore says the spec moved after the
     read) or `_AlreadyClosed`."""
     body, revision = _read_spec(runner, vault, spec_id)

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from test_checklist_answer import SLICE, TODAY, World, pending, set_aside, spec_body
+from test_checklist_answer import SLICE, TODAY, World, pending
 
 SCRIPTS_DIR = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:

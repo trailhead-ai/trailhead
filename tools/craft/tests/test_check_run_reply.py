@@ -32,7 +32,9 @@ def test_each_choice_maps_to_its_answer_with_its_words_as_the_note():
     raw = form(q1=("passed", "looks right"), q2=("failed", "label wrong"), q3=("skip", ""))
     read = rr.read_batch_reply(raw, IDS)
     assert isinstance(read, rr.Answered)
-    assert read.answers == (rr.Answer("passed", "looks right"), rr.Answer("failed", "label wrong"), rr.Answer("skip", ""))
+    assert read.answers == (
+        rr.Answer("passed", "looks right"), rr.Answer("failed", "label wrong"), rr.Answer("skip", ""),
+    )
     close = rr.read_batch_reply(form(q1=("close", "legal said no"), q2=("passed", ""), q3=("passed", "")), IDS)
     assert close.answers[0] == rr.Answer("close", "legal said no")
 

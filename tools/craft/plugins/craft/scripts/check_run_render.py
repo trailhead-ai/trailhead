@@ -13,9 +13,10 @@ Each function takes data and returns text; the run's steps adapter calls them.
   earlier answer when it was refused because the check changed).
 * `saved_line(outcomes)` -> the line listing each answer saved and each refused, with a fixed sentence per
   refusal code; `outcomes` are (criterion id, answer, `check_run_save.SaveResult`).
-* `takeback_text(spec_name, vault, closed)` -> the lore reopen command for each criterion (each line starts with the `operator-only:` marker the resolver uses) the batch closed and
-  what the reopen costs; "" when `closed` is empty; when a name is not safe to print, a sentence per criterion
-  saying the command cannot be shown, never the name. `closed` is the criteria that were
+* `takeback_text(spec_name, vault, closed)` -> the lore reopen command for each criterion
+  (each line starts with the `operator-only:` marker the resolver uses) the batch closed and what the
+  reopen costs; "" when `closed` is empty; when a name is not safe to print, a sentence per
+  criterion saying the command cannot be shown, never the name. `closed` is the criteria that were
   open before the batch and closed after it, so a close that only added its history line to an already
   closed criterion is not in it.
 * `followup_text(items, numbers, saved="")` -> the follow-up message asking the failed checks `numbers`
@@ -190,7 +191,8 @@ def _takeback_lines(spec_name, vault, closed) -> list[str]:
             f"--initiated-by operator --reopen {criterion} --reason \"<your reason>\" < /dev/null"
         )
         lines.append(
-            f"{check_run.OPERATOR_ONLY}Taking back the close of {criterion} voids every coverage {criterion} had before the close, so it "
+            f"{check_run.OPERATOR_ONLY}Taking back the close of {criterion} voids every coverage "
+            f"{criterion} had before the close, so it "
             f"counts as uncovered until a slice covers it again, and its closed line stays in the waiting "
             f"section, since no craft command takes a history line back. To do it, type your reason in place "
             f"of the placeholder and run: {command}"

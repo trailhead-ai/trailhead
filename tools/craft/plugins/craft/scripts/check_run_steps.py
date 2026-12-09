@@ -31,10 +31,12 @@ The run's state (`check-run-state.json`) holds the skipped, not-to-be-asked-agai
 and is written only through `check_run_state.write_state`. Everything else the steps hand each other lives in
 `check-run-progress.json`: the batch on show, the saved answers by kind, the skips, the closes and the pending
 checks left without a description. Each saved key is recorded in it the moment its save succeeds, and the
-criteria closed before the batch (or that lore could not say, which leaves the batch no take-back) are kept until the batch's take-back is built, so a save step run again after a
-partial save keeps every saved answer and its take-back. It is written before the state file, so an interruption between a save and the
-state write leaves no answer unrecorded, and a step run again does not save a check twice. What was saved is
-never read from here to decide what to ask: the spec is read fresh for every batch.
+criteria closed before the batch (or that lore could not say, which leaves the batch no take-back)
+are kept until the batch's take-back is built, so a save step run again after a partial save keeps
+every saved answer and its take-back. It is written before the state file, so an interruption
+between a save and the state write leaves no answer unrecorded, and a step run again does not
+save a check twice. What was saved is never read from here to decide what to ask: the spec is
+read fresh for every batch.
 
 The operator's words are read only from the engine's stored answer file, after its hash is checked against the one
 the log recorded, and reach lore only on stdin. Each script step's own result is kept in the run directory as
@@ -47,9 +49,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -88,8 +88,8 @@ def _fresh_progress() -> dict:
     return {
         "vault": None, "opened": False, "pending_last": 0, "stopped": False, "problem": None,
         "saved": [], "skipped": [], "closed": [], "unsaved": [], "awaiting": [], "refused_as_changed": [],
-        "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""}, "batch": {"items": [], "opening": "", "saved": "", "takeback": "",
-                                                           "notice": ""},
+        "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""},
+        "batch": {"items": [], "opening": "", "saved": "", "takeback": "", "notice": ""},
     }
 
 
@@ -366,7 +366,8 @@ def _finish(run, runner) -> list[str]:
     shown_in_followup = bool(prog["awaiting"]) and not prog["problem"]
     lines = render.end_report(
         run.spec, saved=saved, skipped=len(prog["skipped"]), closed=prog["closed"], stopped=stopped,
-        pending_left=pending_left, unsaved=unsaved, vault=prog["vault"] or "", last_saved="" if shown_in_followup else prog["carry"]["saved"],
+        pending_left=pending_left, unsaved=unsaved, vault=prog["vault"] or "",
+        last_saved="" if shown_in_followup else prog["carry"]["saved"],
     )
     if prog["closed_unknown"]:
         lines.append(render.NO_TAKE_BACK_NOTICE)
