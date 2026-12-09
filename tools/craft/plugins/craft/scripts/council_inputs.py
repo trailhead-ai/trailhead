@@ -112,7 +112,7 @@ def _revision(result: str, held: list[tuple[str, str]], children: list[dict], ti
               run_dir: Path) -> tuple[list[str], list[dict]] | None:
     """What the apply step's `write:` lines say the revision created, updated and dropped: the names of the changed
     child tasks and the {name, title} of the dropped ones. None when a line names a task that is not one of the
-    parent's children, or a created task whose title matches no child or matches two, or when the apply invocation
+    parent's children (a drop-child line: not one of its dropped children), or a created task whose title matches no child or matches two, or when the apply invocation
     did not make every write of the revision (it resumed): the council then reviews the whole plan, so nothing the
     revision did goes unreviewed."""
     try:
@@ -142,6 +142,8 @@ def _revision(result: str, held: list[tuple[str, str]], children: list[dict], ti
                 return None
             changed.add(made[0])
         elif kind == "drop-child":
+            if name not in gone:
+                return None
             dropped.append({"name": name, "title": titles_of(name)})
     return sorted(changed), sorted(dropped, key=lambda d: d["name"])
 

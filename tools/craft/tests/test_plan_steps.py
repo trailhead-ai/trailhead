@@ -2288,14 +2288,20 @@ def collected(lore, capsys, out_dir, tmp_path, per_branch):
     return json.loads((out_dir / "synthesis-inputs.json").read_text())
 
 
+def done_log(out_dir, writes):
+    """The intent log an uninterrupted apply leaves: its route and one done line per write."""
+    keys = ["abc123:route"] + [f"abc123:write-{n}" for n in range(writes)]
+    (out_dir / plan_apply.INTENT_FILE).write_text("".join(json.dumps(
+        {"event": "done", "key": key, "write": "route:reshaped" if key.endswith("route") else "write",
+         "records": {}}) + "\n" for key in keys))
+
+
 def revision_inputs(lore, capsys, out_dir, target, tmp_path):
     name = children_by_title(lore)["Second task"][0]
     result = tmp_path / "apply-result.json"
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {
         "write": [f"update-child | task/{name} | Second task"]}}))
-    (out_dir / plan_apply.INTENT_FILE).write_text("".join(json.dumps(
-        {"event": "done", "key": key, "write": kind, "records": {}}) + "\n" for key, kind in (
-        ("abc123:route", "route:reshaped"), ("abc123:update-child:Second task", "update-child"))))
+    done_log(out_dir, 1)
     rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
     assert rc == 0, capsys.readouterr().err
@@ -3594,9 +3600,11 @@ def test_a_revision_that_removes_a_task_drops_it_so_the_council_and_the_stop_no_
     [("create-child | task/<new> | Invented task; depends on nothing", False),
      ("create-child | task/<new> | Second task; depends on First task", True),
      ("update-child | task/not-a-child-of-the-plan | Second task", False),
-     ("update-child | task/../second-task | Second task", False)],
+     ("update-child | task/../second-task | Second task", False),
+     ("drop-child | task/first-task | removed at plan revision", False),
+     ("drop-child | task/not-a-child-of-the-plan | removed at plan revision", False)],
     ids=["created-task-matches-no-child", "created-task-matches-two-children", "updated-name-is-no-child",
-         "updated-name-is-a-path"],
+         "updated-name-is-a-path", "dropped-name-is-a-live-child", "dropped-name-is-no-child"],
 )
 def test_an_apply_result_naming_a_task_the_council_cannot_place_makes_the_pass_review_the_whole_plan(
     line, retitle_first, lore, capsys, tmp_path, target
@@ -3607,6 +3615,7 @@ def test_an_apply_result_naming_a_task_the_council_cannot_place_makes_the_pass_r
         assert lore(["record", "update", f"task/{first}", "--title", "Second task"]).returncode == 0
     result = tmp_path / "apply-result.json"
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {"write": [line]}}))
+    done_log(out_dir, 1)
 
     rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
