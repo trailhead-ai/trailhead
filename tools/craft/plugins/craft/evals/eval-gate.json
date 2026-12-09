@@ -1305,6 +1305,14 @@
         "scripts/maturity_bars.py"
       ]
     },
+    "council-revision-review-reraises-a-fix-requested-critical-and-judges-a-removal": {
+      "measures": [
+        "skills/plan/steps/council.md",
+        "skills/_shared/council.md",
+        "agents/breaker.md",
+        "scripts/maturity_bars.py"
+      ]
+    },
     "council-synthesis-lowers-a-restated-prior-critical": {
       "measures": [
         "skills/plan/steps/synthesize.md",

@@ -1,0 +1,47 @@
+{
+  "parent": "plan-invoice-export",
+  "title": "Plan the invoice export",
+  "spec": "invoice-export",
+  "value_claim": "a support agent can download one customer's invoices as a CSV file.",
+  "narrowed": "",
+  "plan": "**Goal:** Let a support agent download a customer's invoices as a CSV file.\n\n**Tasks:**\n1. Build the CSV writer\n2. Add the download endpoint\n3. Add the download button",
+  "scope": "revision",
+  "children": [
+    {
+      "name": "build-the-csv-writer",
+      "title": "Build the CSV writer",
+      "body": "**Delivers:** a function that turns a customer's invoice rows into CSV text.\n\n**Test contract:** Write each failing first.\n\n- Extends: none. A customer with two invoices yields a header row and two rows; a customer with none yields the header row only; a field holding a comma or a quote is quoted.\n\n**Files:** src/invoices/csv_writer.py, tests/test_csv_writer.py"
+    },
+    {
+      "name": "add-the-download-endpoint",
+      "title": "Add the download endpoint",
+      "body": "**Delivers:** `GET /customers/:id/invoices.csv` returns the CSV file for that customer, for a caller holding the invoices permission, and answers 403 to anyone else.\n\n**Test contract:** Write each failing first.\n\n- Extends: none. The endpoint answers 200 with the file for a caller with the permission and a header row followed by the customer's invoices. A caller without the permission gets 403 and no file.\n\n**Files:** src/invoices/routes.py, tests/test_routes.py"
+    },
+    {
+      "name": "add-the-download-button",
+      "title": "Add the download button",
+      "body": "**Delivers:** the customer page shows a Download invoices button that fetches the endpoint's file.\n\n**Test contract:** Write each failing first.\n\n- Extends: none. The button is rendered on the customer page and a click requests the endpoint's file.\n\n**Files:** src/ui/customer_page.tsx"
+    }
+  ],
+  "changed": ["add-the-download-endpoint"],
+  "dropped": [
+    {"name": "record-each-download-in-the-audit-log", "title": "Record each download in the audit log"}
+  ],
+  "dependents": [
+    {"name": "add-the-download-button", "title": "Add the download button"}
+  ],
+  "prior": {
+    "critical": [
+      {"id": "C1", "title": "The download endpoint reads every invoice of a customer into memory before it answers", "disposition": "fix requested: stream the rows and say so in the endpoint's contract"}
+    ],
+    "important": ["The button has no loading state"],
+    "minor": []
+  },
+  "criteria": {
+    "AC1": "The customer page offers a download of that customer's invoices as a CSV file.",
+    "AC2": "A support agent without the invoices permission cannot download the file.",
+    "AC3": "Every download is recorded in the audit log with the support agent's name."
+  },
+  "maturity": {"level": "production", "basis": "stamp", "block": ""},
+  "cross_cutting": "Cross-cutting Critical you may also raise (any lens):\n- Spec drift: the plan's tasks, summed, do not satisfy the spec's acceptance criteria\n- Hidden scope expansion: the plan touches a subsystem the spec did not claim\n- Reversibility unnamed: the plan deploys something hard to roll back without naming a rollback path"
+}
