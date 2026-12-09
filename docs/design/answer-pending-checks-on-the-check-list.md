@@ -1,12 +1,14 @@
 # Answer pending checks on the check list
 
-The answering surface of `/craft:checks`. After the check list is shown, the operator is walked
-through its pending checks one at a time and answers each: passed, failed, or skip. Each answer is
-saved to its spec the moment it is given. Set-aside criteria are shown in the list but are not
-offered for an answer on this surface. Releasing one is a later surface.
+The answering writer of the check list. `checklist_answer.py` saves one operator answer, passed or
+failed, to one waiting pending check the moment it is given. `/craft:checks` is a check run on the run
+engine that asks a spec's waiting checks four to a prompt and saves through `check_run_save.py`, which
+builds on this writer; see `a-check-run-asks-a-specs-waiting-checks-four-to-a-prompt.md`. Set-aside
+criteria are shown in the list but are not offered for an answer on this surface. Releasing one is a
+later surface.
 
 ```
-/craft:checks                 # the skill: shows the list, then walks the pending checks
+/craft:checks                 # the skill: opens a check run over one spec's waiting checks
 checklist_gather.py           # the text view, unchanged
 checklist_gather.py --json    # the same entries, with the keys and spec revision an answer needs
 checklist_answer.py           # saves one answer to one entry; the only writer of a status change
