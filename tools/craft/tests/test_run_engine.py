@@ -4350,3 +4350,28 @@ def test_a_oneoff_another_session_closed_after_the_plan_is_not_closed_again(worl
 
     assert r.code == 0, r.err
     assert len(world.log("worker-finished")) == 1
+
+
+@pytest.mark.parametrize("planted", ["the-report-file", "the-attempt-folder"])
+def test_a_report_behind_a_symlink_records_no_outcome_though_its_bytes_match_the_verdict(world, planted):
+    action = _cut_off_after_the_verdict(world)
+    report = Path(action["inputs"]["report_file"])
+    elsewhere = world.tmp_path / "elsewhere"
+    if planted == "the-report-file":
+        elsewhere.mkdir()
+        (elsewhere / "report.json").write_bytes(report.read_bytes())
+        report.unlink()
+        report.symlink_to(elsewhere / "report.json")
+    else:
+        report.parent.rename(elsewhere)
+        report.parent.symlink_to(elsewhere)
+    before = _log_bytes(world)
+
+    preview = _resume(world)
+    confirmed = _resume(world, "--confirm")
+
+    for r in (preview, confirmed):
+        assert r.code == 0, r.err
+        assert r.json["settlements"] == []
+        assert "report-changed" in r.json["message"]
+    assert _log_bytes(world) == before

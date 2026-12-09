@@ -1544,7 +1544,13 @@ class Engine:
     def report_outcome(self, state, branch: str, attempt: int) -> tuple[str, dict]:
         """The outcome the valid report of `branch`'s `attempt` names, and the data of its `report-outcome` event."""
         parts = run_dir._attempt_parts(state, branch, attempt)
-        report = (self.root.joinpath(*parts) / run_dir.REPORT_FILE).read_bytes()
+        folder = self.root.joinpath(*parts)
+        for i in range(len(parts)):
+            if os.path.islink(self.root.joinpath(*parts[: i + 1])):
+                raise OSError(f"{self.root.joinpath(*parts[: i + 1])} is a symlink")
+        fd = os.open(folder / run_dir.REPORT_FILE, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as handle:
+            report = handle.read()
         outcome = json.loads(report)["outcome"]
         data = {
             "outcome": outcome,
