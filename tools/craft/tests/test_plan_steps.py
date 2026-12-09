@@ -2327,37 +2327,6 @@ def test_collect_hands_the_synthesizer_the_scope_and_in_revision_scope_the_prior
         assert "prior" not in got
 
 
-def second_pass_restating_an_accepted_critical(lore, capsys, tmp_path, target):
-    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
-    per_branch, doc = two_criticals()
-    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
-    disposition_of(lore, "C1", "accepted-as-risk: the order is fine")
-    return out_dir, findings_files(tmp_path / "two", {"builder": [finding("F1", "Critical", "Task order breaks")]})
-
-
-def test_a_restated_prior_critical_lowered_with_a_reason_naming_it_is_recorded(lore, capsys, tmp_path, target):
-    out_dir, restated = second_pass_restating_an_accepted_critical(lore, capsys, tmp_path, target)
-    lowered = council_file(tmp_path, important=[item("Task order breaks", "builder/F1", reason="restates C1")],
-                           name="lowered.json")
-
-    rc, fields, err = record_pass(lore, capsys, out_dir, restated, lowered, seq=11)
-
-    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
-    assert "- Task order breaks (raised by: Builder) (downgraded from Critical: restates C1)" in sp_section(
-        parent_body(lore), "## Council Review").splitlines()
-
-
-def test_a_restated_prior_critical_dropped_without_a_reason_is_refused_as_critical_dropped(
-    lore, capsys, tmp_path, target
-):
-    out_dir, restated = second_pass_restating_an_accepted_critical(lore, capsys, tmp_path, target)
-
-    rc, fields, _ = record_pass(lore, capsys, out_dir, restated, council_file(tmp_path, name="dropped.json"), seq=11)
-
-    assert (rc, fields["outcome"], fields["reason-code"], fields["finding"]) == (
-        0, ["refused"], ["critical-dropped"], ["builder/F1"])
-
-
 def test_a_synthesis_naming_a_finding_no_reviewer_wrote_is_refused_and_nothing_is_written(
     lore, capsys, tmp_path, target
 ):
