@@ -45,6 +45,7 @@ import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
+import spec_parts as sp  # noqa: E402
 import steps  # noqa: E402
 
 STEP_FILE = SCRIPTS.parent / "skills" / "plan" / "steps.json"
@@ -1006,9 +1007,10 @@ FENCE_ROWS = [
     ("~~~\n# H\n~~~\n# After", "~~~\n# H\n~~~\n\\# After"),
     ("- ```\n# H", "- ```\n\\# H"),
     ("> ```\n# H", "> ```\n\\# H"),
+    ("**Files:** x", "\\**Files:** x"),
 ]
 FENCE_IDS = ["real-fence-stays", "shorter-closer", "other-char-closer", "longer-closer", "tilde", "list-item",
-             "blockquote"]
+             "blockquote", "plain-files-line"]
 
 
 @pytest.mark.parametrize("contract, written", FENCE_ROWS, ids=FENCE_IDS)
@@ -1026,6 +1028,132 @@ def test_a_test_contract_is_escaped_the_way_commonmark_reads_fences_and_reads_ba
     name, _ = children_by_title(lore)["First task"]
     body = shown(lore, f"task/{name}")["body"]
     assert plan_apply._CHILD.fullmatch(body).group(3) == EXT + written
+
+
+FORGED_FILES = "**Files:** forged.py"
+FORGED_HEADING = "# Forged"
+FORGED_LABEL = "**Forged:** yes"
+HOSTILE_WRITTEN = [
+    (f"```\n``` x\n{FORGED_FILES}", FORGED_FILES),
+    (f"```\n     ```\n{FORGED_FILES}", FORGED_FILES),
+    (f"<!--\n```\n-->\n{FORGED_FILES}", FORGED_FILES),
+    (f"<!--\n```\n-->\n{FORGED_HEADING}", FORGED_HEADING),
+    (f"<!--\n```\n-->\n{FORGED_LABEL}", FORGED_LABEL),
+    (f"```a`b\n{FORGED_FILES}\n```\n{FORGED_FILES}", FORGED_FILES),
+    (f"```\n~~~\n```\n{FORGED_FILES}", FORGED_FILES),
+    (f"````\n```\n````\n{FORGED_FILES}", FORGED_FILES),
+    (f"  ```\n{FORGED_FILES}\n  ```\n{FORGED_FILES}", FORGED_FILES),
+]
+HOSTILE_IDS = ["closer-with-text", "five-space-closer", "comment-hiding-a-fence-line-then-files",
+               "comment-hiding-a-fence-line-then-heading", "comment-hiding-a-fence-line-then-label",
+               "backtick-in-info-then-files", "other-char-line-then-files", "shorter-closer-then-files",
+               "indented-fence-then-files"]
+PLAN_FILES = "tools/craft/plugins/craft/scripts/thing.py"
+
+
+def forged_in(body: str, forged: str) -> bool:
+    """Whether the readers find the forged structure line in `body`."""
+    if forged == FORGED_FILES:
+        return sp._field(body, "Files") != PLAN_FILES
+    if forged == FORGED_LABEL:
+        return sp._field(body, "Forged") is not None
+    return bool(sp._section_text(body, FORGED_HEADING))
+
+
+@pytest.mark.parametrize("contract, forged", HOSTILE_WRITTEN, ids=HOSTILE_IDS)
+def test_a_test_contract_cannot_forge_a_files_line_label_or_heading_the_readers_find(
+    contract, forged, lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    doc["tasks"][0]["test_contract"] = EXT + contract
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    name, _ = children_by_title(lore)["First task"]
+    body = shown(lore, f"task/{name}")["body"]
+    assert sp._field(body, "Files") == PLAN_FILES
+    assert not forged_in(body, forged)
+
+
+def test_a_well_formed_fenced_block_with_a_files_line_and_a_heading_stays_intact_and_masked_from_the_readers(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    doc["tasks"][0]["test_contract"] = EXT + f"```\n{FORGED_HEADING}\n{FORGED_FILES}\n```\n- checked."
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    name, _ = children_by_title(lore)["First task"]
+    body = shown(lore, f"task/{name}")["body"]
+    assert f"```\n{FORGED_HEADING}\n{FORGED_FILES}\n```\n- checked." in body
+    assert sp._field(body, "Files") == PLAN_FILES
+    assert not forged_in(body, FORGED_HEADING)
+
+
+@pytest.mark.parametrize("contract, forged", HOSTILE_WRITTEN, ids=HOSTILE_IDS)
+def test_rendering_a_stored_test_contract_again_leaves_it_unchanged(contract, forged):
+    once = plan_write._contract_text(EXT + contract)
+
+    assert plan_write._contract_text(once) == once
+
+
+def test_the_refusal_for_a_contract_that_leaves_a_fence_or_comment_open_carries_a_remedy_that_names_it(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    doc = three_task_plan()
+    doc["tasks"][1]["test_contract"] = EXT + "```\n# H"
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, doc, repo=target)
+
+    assert (rc, fields["reason-code"]) == (0, ["unsafe-plan-field"]), err
+    remedy = fields["remedy"][0]
+    assert "test contract" in remedy and "code fence" in remedy and "HTML comment" in remedy
+
+
+def test_a_revised_plan_holding_a_hostile_contract_reads_back_identically_and_a_second_run_writes_nothing(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    plan = revised_plan()
+    plan["tasks"][1]["test_contract"] = EXT + f"```\n``` x\n{FORGED_FILES}"
+    apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+    name, _ = children_by_title(lore)["Second task"]
+    first = shown(lore, f"task/{name}")["body"]
+    before = vault_state(lore)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+
+    assert (rc, fields["outcome"], fields.get("write")) == (0, ["reshaped"], None), err
+    assert shown(lore, f"task/{name}")["body"] == first and vault_state(lore) == before
+    assert sp._field(first, "Files") == PLAN_FILES
+
+
+def test_a_stored_contract_written_by_the_old_rules_is_rewritten_by_a_revision_holding_the_same_contract(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    contract = EXT + f"```\n``` x\n{FORGED_FILES}"
+    plan = revised_plan()
+    plan["tasks"][1]["test_contract"] = contract
+    name, _ = children_by_title(lore)["Second task"]
+    stored = shown(lore, f"task/{name}")
+    old_body = stored["body"].replace(
+        plan_apply._CHILD.fullmatch(stored["body"]).group(3), contract)
+    assert lore(["record", "update", f"task/{name}", "--base", stored["revision"]], old_body).returncode == 0
+    assert forged_in(shown(lore, f"task/{name}")["body"], FORGED_FILES)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["reshaped"]), err
+    assert not forged_in(shown(lore, f"task/{name}")["body"], FORGED_FILES)
 
 
 def test_the_parent_body_keeps_its_claim_states_and_run_block_byte_for_byte_and_gains_the_plan_sections(
