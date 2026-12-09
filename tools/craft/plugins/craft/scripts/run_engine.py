@@ -1608,10 +1608,7 @@ class Engine:
             }
         )
 
-    def oneoff_returned(self, worker_id: str, state) -> int:
-        """Record the usage of a one-off worker the session started: a `worker-finished` event on the oneoff
-        branch, nothing else (a one-off has no report to check and no step to route)."""
-        here = [e for e in state.events if e["seq"] == state.seq and e["branch"] == ONEOFF_BRANCH]
+    def check_oneoff_returnable(self, worker_id: str, state) -> None:
         if not open_oneoffs(state.events, state.seq):
             raise EngineRefusal(
                 "no-open-attempt",
@@ -1624,17 +1621,28 @@ class Engine:
                 "that worker id already has its usage recorded in this run",
                 "pass the id the harness gave the one-off worker",
             )
+
+    def oneoff_returned(self, worker_id: str, state) -> int:
+        """Record the usage of a one-off worker the session started: a `worker-finished` event on the oneoff
+        branch, nothing else (a one-off has no report to check and no step to route). The harness is asked before
+        the lock; the one-off still being open and the worker id not yet recorded are checked again on the log read
+        inside it."""
+        self.check_oneoff_returnable(worker_id, state)
         if self.seams.running(worker_id) is True:
             return self.still_running(ONEOFF_BRANCH, 0)
         usage = normalize_usage(self.seams.usage(worker_id))
-        role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
-        marks = sorted((self.root / "oneoff").glob(f"{state.seq:04d}-denials-mark-*.txt"), key=_mark_number)
-        since = int(marks[-1].read_text()) if marks else 0
-        denied = _denial_sentence(worker_guard.latest_denial(self.root, role, since))
-        self.emit(
-            "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
-            step=state.step or "oneoff",
-        )
+        with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
+            state = self.read()
+            self.check_oneoff_returnable(worker_id, state)
+            here = [e for e in state.events if e["seq"] == state.seq and e["branch"] == ONEOFF_BRANCH]
+            role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
+            marks = sorted((self.root / "oneoff").glob(f"{state.seq:04d}-denials-mark-*.txt"), key=_mark_number)
+            since = int(marks[-1].read_text()) if marks else 0
+            denied = _denial_sentence(worker_guard.latest_denial(self.root, role, since))
+            self.emit_locked(
+                "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
+                step=state.step or "oneoff",
+            )
         return self.say(
             {
                 "run": self.runid,

@@ -2394,6 +2394,57 @@ def test_a_second_return_of_the_same_worker_id_for_a_second_oneoff_is_refused(wo
     assert len(world.log("worker-finished")) == 1
 
 
+def test_a_oneoff_returned_while_another_returned_for_it_is_recorded_first_is_refused_and_writes_nothing(
+    world, tmp_path
+):
+    world.stub.worker_usage["w1"] = model_usage(input_tokens=10, output_tokens=40)
+    world.open()
+    _start_oneoff(world, tmp_path)
+    asked = world.stub.usage
+    other = []
+    seen = []
+
+    def usage_then_the_other_returned_lands(worker_id=None):
+        if worker_id == "w1" and not seen:
+            seen.append(worker_id)
+            other.append(world.returned(worker_id="w1", branch="oneoff"))
+        return asked(worker_id)
+
+    world.stub.usage = usage_then_the_other_returned_lands
+
+    r = world.returned(worker_id="w1", branch="oneoff")
+
+    assert other[0].code == 0, other[0].err
+    assert (r.code, r.reason) == (2, "no-open-attempt")
+    assert len(world.log("worker-finished")) == 1
+
+
+def test_a_oneoff_returned_with_a_worker_id_another_returned_recorded_meanwhile_is_refused_worker_already_recorded(
+    world, tmp_path
+):
+    world.stub.worker_usage["w1"] = model_usage(input_tokens=10, output_tokens=40)
+    world.open()
+    _start_oneoff(world, tmp_path)
+    asked = world.stub.usage
+    started_again = []
+    seen = []
+
+    def usage_then_the_oneoff_is_returned_and_a_new_one_starts(worker_id=None):
+        if worker_id == "w1" and not seen:
+            seen.append(worker_id)
+            started_again.append(world.returned(worker_id="w1", branch="oneoff"))
+            started_again.append(world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False))
+        return asked(worker_id)
+
+    world.stub.usage = usage_then_the_oneoff_is_returned_and_a_new_one_starts
+
+    r = world.returned(worker_id="w1", branch="oneoff")
+
+    assert [o.code for o in started_again] == [0, 0], [o.err for o in started_again]
+    assert (r.code, r.reason) == (2, "worker-already-recorded")
+    assert len(world.log("worker-finished")) == 1
+
+
 def test_returned_for_a_oneoff_that_was_never_started_is_refused_and_writes_nothing(world):
     world.open()
 
