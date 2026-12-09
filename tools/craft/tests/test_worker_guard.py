@@ -1401,7 +1401,7 @@ class TestWebRules:
     def test_a_scout_search_denial_names_no_accepted_word(self, world, scout, query, named):
         assert refused_words(world.call(search(world, query))) == named
 
-    def test_a_search_denied_for_a_word_then_retried_with_accepted_words_is_allowed_and_leaves_one_more(
+    def test_a_search_refused_for_its_words_does_not_use_up_either_of_the_two_allowed_searches(
         self, world, scout
     ):
         denied(world.call(search(world, "existing resumable hook")), "WebSearch", "web-query", role="prior-art-scout")

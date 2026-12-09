@@ -55,7 +55,7 @@ def _grader_matches(world) -> bool:
     return log.exists() and re.search(found.group(1), log.read_text(encoding="utf-8"), flags) is not None
 
 
-def test_a_search_in_title_and_value_claim_words_passes_and_lands_a_line_where_the_grader_reads(world):
+def test_a_search_in_title_words_passes_and_lands_a_line_where_the_grader_reads(world):
     done = _search(world, '"interrupted work" existing library OR service OR product')
     assert (done.returncode, done.stderr) == (0, "")
     assert len((world[0] / "run-dir" / "web-search-attempts.log").read_text().splitlines()) == 1
