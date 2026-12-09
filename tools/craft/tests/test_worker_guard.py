@@ -188,8 +188,10 @@ class World:
         out = self.run_dir("begin", "--run", self.run, *PROPOSE_STEP_ARGS)
         return Path(out.split("dir: ")[1].split("\n")[0])
 
-    def retry(self) -> Path:
-        self.run_dir("check", "--run", self.run, "--branch", "worker", "--context", "returned")
+    def retry(self, attempt: int = 1) -> Path:
+        self.run_dir(
+            "check", "--run", self.run, "--branch", "worker", "--attempt", str(attempt), "--context", "returned"
+        )
         out = self.run_dir("retry", "--run", self.run, "--branch", "worker")
         return Path(out.split("dir: ")[1].split("\n")[0])
 

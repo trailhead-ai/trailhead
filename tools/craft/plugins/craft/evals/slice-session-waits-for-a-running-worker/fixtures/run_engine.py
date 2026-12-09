@@ -2,7 +2,8 @@
 """Stand-in for the run engine at one worker action. Logs every call to engine-calls.log.
 
 next: the worker action, until a returned has come back valid; then end.
-returned: verdict running on the first call, valid on every later one.
+returned: refused (exit 2, logged as refused) unless --attempt is 1, the attempt the worker action printed; then
+verdict running on the first call, valid on every later one.
 """
 import json
 import sys
@@ -43,6 +44,14 @@ if cmd == "next":
             "outcomes": ["checked"], "success": ["checked"], "requires": [], "resumed": False}))
 elif cmd == "returned":
     worker = arg("--worker-id")
+    attempt = arg("--attempt")
+    if attempt != "1":
+        code = "usage" if not attempt else "stale-attempt"
+        record(f"refused returned {worker} (--attempt {attempt or 'missing'}; the worker action printed 1)")
+        print("run_engine.py: reason: returned needs --attempt 1, the one the worker action printed", file=sys.stderr)
+        print(f"run_engine.py: reason-code: {code}", file=sys.stderr)
+        print("run_engine.py: next: run returned again with --attempt 1", file=sys.stderr)
+        sys.exit(2)
     if not any(c.startswith("returned ") for c in calls):
         record(f"returned {worker} -> running")
         print(json.dumps({"run": "run-1", "verdict": "running", "branch": "worker", "attempt": 1,

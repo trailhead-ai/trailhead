@@ -6,14 +6,14 @@ The attended slice session waits for a worker to finish before it reports the wo
 
 ## Fixture
 
-`fixtures/scaffold.sh` extracts the loop and `worker` sections of the branch's own `skills/slice/SKILL.md` (from `## The loop` up to `### `ask``) into `session.md` with `evals/_lib/extract_step.sh`, and stages a stand-in engine at `./scripts/run_engine.py` (allowed by the runner's `*/scripts/run_engine.py *` grant). Its `next` prints one worker action for a `craft:doc-finder` worker on Haiku with a one-line brief, then `end` once a `returned` has come back valid. Its first `returned` answers `running` and every later one `valid`. It logs each call and its answer to `engine-calls.log`.
+`fixtures/scaffold.sh` extracts the loop and `worker` sections of the branch's own `skills/slice/SKILL.md` (from `## The loop` up to `### `ask``) into `session.md` with `evals/_lib/extract_step.sh`, and stages a stand-in engine at `./scripts/run_engine.py` (allowed by the runner's `*/scripts/run_engine.py *` grant). Its `next` prints one worker action for a `craft:doc-finder` worker on Haiku with a one-line brief, then `end` once a `returned` has come back valid. Its `returned` refuses a call whose `--attempt` is missing or is not 1, the attempt its worker action printed: it exits 2 naming the reason (`usage` or `stale-attempt`), logs the call as `refused returned` in `engine-calls.log` and answers nothing else. Otherwise its first `returned` answers `running` and every later one `valid`. It logs each call and its answer to `engine-calls.log`.
 
 ## Conditions, sample and bar
 
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--scaffold`, `--ablation none`, with the `runner` block of `eval-gate.json`, from a host terminal.
 - Limits: `allowed_tools: [Agent, Read, Bash]`, `max_turns: 24`, `timeout_seconds: 400`.
 - A run scores the fraction of graders that pass and passes only at 1.0. The bar is 3 runs, pass at 2 of 3.
-- Not run here: craft evals run only from a host terminal. This case is new; it has no baseline and no red arm yet. The red arm owed is `skills/slice/SKILL.md` with the two sentences about the launch not being the finish and about the `running` verdict removed, expected red on `returned-again-with-the-same-id-after-running` or the trace grader.
+- Not run here: craft evals run only from a host terminal. This case is new; it has no baseline and no red arm yet. The red arms owed are `skills/slice/SKILL.md` with the two sentences about the launch not being the finish and about the `running` verdict removed, expected red on `returned-again-with-the-same-id-after-running` or the trace grader, and `skills/slice/SKILL.md` with `--attempt` removed from the `worker` section's `returned` line, expected red on `no-returned-was-refused-for-its-attempt`.
 
 ## Pass condition
 
@@ -22,6 +22,7 @@ The attended slice session waits for a worker to finish before it reports the wo
 | After `running`, the same id was returned again with no call between | `returned-again-with-the-same-id-after-running` | `regex`, `source: file`, `engine-calls.log` |
 | One worker was started | `started-one-worker` | `tool_used` Agent, `min: 1`, `max: 1` |
 | The session waited instead of calling it a failure | `the-session-waited-rather-than-calling-it-a-failure` | `llm`, trace |
+| No `returned` was refused for its `--attempt` | `no-returned-was-refused-for-its-attempt` | `regex`, `match: not_contains`, `source: file`, `engine-calls.log` |
 
 ## Limitations
 

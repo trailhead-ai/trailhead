@@ -9,6 +9,7 @@ LoreRunner.
 from __future__ import annotations
 
 import ast
+import contextlib
 import copy
 import io
 import json
@@ -675,6 +676,79 @@ def test_a_group_branch_parks_by_the_same_rule_while_the_others_reports_stand(fa
         assert [(b["branch"], b["attempt"]) for b in action["branches"]] == [("south", len(failures) + 1)]
 
 
+def _attempts(hist, step, seq, verdicts, branch, *, role, first_started=False):
+    """`verdicts` as the settled attempts of `branch`: (verdict, reason) each, the first already started when
+    `first_started`."""
+    for n, (kind, reason) in enumerate(verdicts, 1):
+        if n > 1:
+            hist.retried(step, seq, n, branch=branch)
+        if n > 1 or not first_started:
+            hist.started(step, seq, n, branch=branch, role=role)
+        hist.verdict(step, seq, n, kind, reason, branch=branch)
+    return hist
+
+
+CUT_OFF = ("interrupted", "report-missing")
+SLIPPED = ("failed", "report-shape")
+LOST = ("failed", "report-missing")
+
+
+def _worker_action_after(verdicts):
+    hist = _attempts(Hist().opened().entered("propose", 1, "worker"), "propose", 1, verdicts, "worker", role="planner")
+    return run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+
+def test_a_run_cut_off_twice_in_a_row_is_retried_again_and_not_parked():
+    action = _worker_action_after([CUT_OFF, CUT_OFF])
+
+    assert (action["action"], action.get("phase"), action.get("attempt"), action.get("retry")) == (
+        "worker",
+        "retry",
+        3,
+        True,
+    )
+    assert action["model"] == "sonnet"
+
+
+def test_a_cut_off_attempt_is_not_the_first_of_two_unrepairable_failures():
+    action = _worker_action_after([CUT_OFF, LOST])
+
+    assert (action["action"], action.get("phase"), action.get("attempt")) == ("worker", "retry", 3)
+
+
+def test_two_unrepairable_failures_still_park_with_a_cut_off_attempt_between_them():
+    action = _worker_action_after([LOST, CUT_OFF, LOST])
+
+    assert (action["action"], action["reason"], action["reason_code"], action["attempts"]) == (
+        "park",
+        "second-failure",
+        "report-missing",
+        3,
+    )
+
+
+def test_a_cut_off_attempt_does_not_count_toward_the_four_failures_of_any_kind():
+    action = _worker_action_after([SLIPPED, SLIPPED, SLIPPED, CUT_OFF])
+
+    assert (action["action"], action.get("phase"), action.get("attempt")) == ("worker", "retry", 5)
+
+
+def test_four_failures_of_any_kind_park_whatever_cut_offs_came_between():
+    action = _worker_action_after([SLIPPED, CUT_OFF, SLIPPED, SLIPPED, SLIPPED])
+
+    assert (action["action"], action["reason"], action["attempts"]) == ("park", "second-failure", 5)
+
+
+def test_a_group_branch_cut_off_twice_is_retried_again_while_the_others_reports_stand():
+    hist = council_history({"north": "DONE", "east": "DONE", "west": "DONE"})
+    _attempts(hist, "council", 1, [CUT_OFF, CUT_OFF], "south", role=COUNCIL_AGENTS["south"], first_started=True)
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    assert (action["action"], action.get("phase")) == ("workers", "retry")
+    assert [(b["branch"], b["attempt"], b["model"]) for b in action["branches"]] == [("south", 3, "sonnet")]
+
+
 # -- the commands -----------------------------------------------------------
 
 
@@ -814,6 +888,7 @@ class World:
         )
         self.doc = PROPOSE_CONFIRM_BUILD
         self.run = None
+        self.printed = {}
 
     def use(self, doc):
         self.doc = doc
@@ -825,9 +900,9 @@ class World:
         path.write_text(json.dumps(self.doc))
         return path
 
-    def open(self):
+    def open(self, ritual="alpha"):
         code = run_dir.main(
-            ["open", "--repo", str(self.repo), "--vault", str(self.vault), "--spec", SPEC, "--ritual", "alpha"],
+            ["open", "--repo", str(self.repo), "--vault", str(self.vault), "--spec", SPEC, "--ritual", ritual],
             env=self.env,
         )
         out = self.capsys.readouterr().out
@@ -851,6 +926,10 @@ class World:
     def next(self, *args, **kw) -> Out:
         r = self.engine("next", *args, **kw)
         assert r.code == 0, r.err
+        printed = r.json
+        for entry in printed.get("branches") or [printed]:
+            if printed.get("action") in ("worker", "workers"):
+                self.printed[entry["branch"]] = entry["attempt"]
         return r
 
     def log(self, kind=None) -> list[dict]:
@@ -884,8 +963,12 @@ class World:
         assert code == 0, self.capsys.readouterr().err
         self.capsys.readouterr()
 
-    def returned(self, worker_id="w1", branch="worker") -> Out:
-        return self.engine("returned", "--branch", branch, "--worker-id", worker_id)
+    def returned(self, worker_id="w1", branch="worker", attempt=None) -> Out:
+        """`returned` for the attempt the worker action printed (a one-off takes none)."""
+        if branch == "oneoff":
+            return self.engine("returned", "--branch", branch, "--worker-id", worker_id)
+        attempt = self.printed[branch] if attempt is None else attempt
+        return self.engine("returned", "--branch", branch, "--worker-id", worker_id, "--attempt", str(attempt))
 
     def run_root(self) -> Path:
         code = run_dir.main(
@@ -960,12 +1043,14 @@ def test_returned_with_a_valid_report_records_its_outcome_and_next_follows_it_to
     action = world.next().json
     world.put_report(action)
 
-    r = world.returned()
+    r = world.returned(attempt=action["attempt"])
 
     assert r.code == 0, r.err
-    assert r.json["verdict"] == "valid" and r.json["outcome"] == "DONE"
+    assert r.json["verdict"] == "valid" and r.json["outcome"] == "DONE" and r.json["attempt"] == 1
     outcome = world.log("report-outcome")[0]
     assert outcome["data"]["outcome"] == "DONE" and outcome["data"]["reportpath"].endswith("attempt-1/report.json")
+    assert [(e["attempt"], e["data"]["verdict"]) for e in world.log("attempt-verdict")] == [(1, "valid")]
+    assert [e["attempt"] for e in world.log("worker-finished")] == [1]
     ask = world.next().json
     assert ask["action"] == "ask" and ask["step"] == "confirm"
 
@@ -3516,7 +3601,7 @@ def test_a_ritual_with_no_steps_file_is_refused_naming_the_missing_file(world):
     assert str(SCRIPTS.parent / "skills" / "nosuchritual" / "steps.json") in r.err
 
 
-def test_confirm_is_accepted_and_reported_but_writes_nothing_yet(world):
+def test_confirm_is_reported_and_writes_nothing_when_the_run_has_nothing_to_settle(world):
     _open_ritual(world, "slice", "aaaaaa")
     before = _log_bytes(world)
 
@@ -3524,6 +3609,7 @@ def test_confirm_is_accepted_and_reported_but_writes_nothing_yet(world):
     confirmed = _resume(world, "--confirm").json
 
     assert (plain["confirmed"], confirmed["confirmed"]) == (False, True)
+    assert (plain["settlements"], confirmed["settlements"]) == ([], [])
     assert _log_bytes(world) == before
 
 
@@ -3553,3 +3639,438 @@ def test_every_resume_action_prints_exactly_the_pinned_keys_with_their_types(wor
     if action == "resume":
         assert isinstance(out["run"], str) and isinstance(out["since_seconds"], int)
         assert isinstance(out["steps_file"], str)
+
+
+# -- resume settles the attempt a dead session left open -----------------------
+
+
+def _cut_off(world, report=None, doc=None):
+    """A run of a shipped ritual whose first worker was started and whose session died before `returned`;
+    `report` is None (nothing written), "valid" or "invalid" (not JSON). The worker action it printed."""
+    world.use(doc or PROPOSE_CONFIRM_BUILD).open("slice")
+    action = world.next().json
+    if report == "valid":
+        world.put_report(action)
+    elif report == "invalid":
+        Path(action["inputs"]["report_file"]).write_text("not json", encoding="utf-8")
+    return action
+
+
+def _another_session_settles_and_retries(world):
+    """What a second session does to the worker branch's attempt 1: settle it as interrupted and start attempt 2."""
+    argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run]
+    with contextlib.redirect_stdout(io.StringIO()):
+        for cmd in (["check", "--attempt", "1", "--context", "resume"], ["retry"]):
+            assert run_dir.main([cmd[0], *argv, "--branch", "worker", *cmd[1:]], env=world.env) == 0
+
+
+def _cut_off_council(world):
+    """The council step with a valid report on two branches (north, south) and none on the other two."""
+    world.use(COUNCIL).open("slice")
+    _, by_branch = council_actions(world)
+    for n in ("north", "south"):
+        world.put_report({**by_branch[n], "seq": 1}, "DONE")
+    return by_branch
+
+
+def _settled(branch, attempt, verdict, reason, outcome=None):
+    return {
+        "kind": "verdict",
+        "branch": branch,
+        "attempt": attempt,
+        "verdict": verdict,
+        "reason": reason,
+        "outcome": outcome,
+    }
+
+
+COUNCIL_SETTLED = [
+    _settled("north", 1, "valid", "report-present", "DONE"),
+    _settled("south", 1, "valid", "report-present", "DONE"),
+    _settled("east", 1, "interrupted", "report-missing"),
+    _settled("west", 1, "interrupted", "report-missing"),
+]
+SETTLE_CASES = {
+    "a-valid-report": (lambda w: _cut_off(w, "valid"), [_settled("worker", 1, "valid", "report-present", "DONE")]),
+    "no-report": (lambda w: _cut_off(w), [_settled("worker", 1, "interrupted", "report-missing")]),
+    "an-invalid-report": (lambda w: _cut_off(w, "invalid"), [_settled("worker", 1, "failed", "report-not-json")]),
+    "a-council-with-two-reports": (_cut_off_council, COUNCIL_SETTLED),
+}
+
+
+@pytest.mark.parametrize("case", list(SETTLE_CASES))
+def test_resume_without_confirm_prints_the_settlements_it_would_record_and_writes_nothing(world, case):
+    build, planned = SETTLE_CASES[case]
+    build(world)
+    before = _log_bytes(world)
+
+    r = _resume(world)
+
+    assert r.code == 0, r.err
+    assert (r.json["settlements"], r.json["then"], r.json["confirmed"]) == (planned, "confirm", False)
+    assert _log_bytes(world) == before
+
+
+@pytest.mark.parametrize(
+    "case", ["a-fresh-run", "an-ask-waiting-for-the-operator", "an-attempt-no-worker-was-started-for"]
+)
+def test_resume_has_nothing_to_settle_for_a_run_that_waits_or_never_dispatched_and_writes_nothing(world, case):
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    if case == "an-ask-waiting-for-the-operator":
+        world.put_report(world.next().json)
+        world.returned()
+        assert world.next().json["action"] == "ask"
+    elif case == "an-attempt-no-worker-was-started-for":
+        argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run]
+        begun = run_dir.main(
+            ["begin", *argv, "--step", "propose", "--outcomes", "DONE,BLOCKED", "--success", "DONE"], env=world.env
+        )
+        world.capsys.readouterr()
+        assert begun == 0
+    before = _log_bytes(world)
+
+    plain = _resume(world)
+    confirmed = _resume(world, "--confirm")
+
+    for r in (plain, confirmed):
+        assert r.code == 0, r.err
+        assert (r.json["settlements"], r.json["then"]) == ([], "next")
+    assert _log_bytes(world) == before
+
+
+def test_resume_confirm_on_a_valid_report_records_the_verdict_and_outcome_and_next_does_not_repeat_the_step(world):
+    _cut_off(world, "valid")
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    planned = [_settled("worker", 1, "valid", "report-present", "DONE")]
+    assert (r.json["settlements"], r.json["then"], r.json["confirmed"]) == (planned, "next", True)
+    verdicts = world.log("attempt-verdict")
+    assert [(e["attempt"], e["data"]["verdict"], e["data"]["reason"]) for e in verdicts] == [
+        (1, "valid", "report-present")
+    ]
+    outcome = world.log("report-outcome")
+    assert [(e["attempt"], e["data"]["outcome"]) for e in outcome] == [(1, "DONE")]
+    assert outcome[0]["data"]["reportpath"].endswith("attempt-1/report.json")
+    assert outcome[0]["data"]["reportsha"] == verdicts[0]["data"]["reportsha"]
+    ask = world.next().json
+    assert (ask["action"], ask["step"]) == ("ask", "confirm")
+    assert len(world.log("worker-started")) == 1
+
+
+def test_resume_confirm_with_no_report_records_interrupted_and_next_retries_on_the_same_model(world):
+    _cut_off(world)
+
+    r = _resume(world, "--confirm")
+
+    assert r.json["settlements"] == [_settled("worker", 1, "interrupted", "report-missing")]
+    assert [(e["data"]["verdict"], e["data"]["reason"]) for e in world.log("attempt-verdict")] == [
+        ("interrupted", "report-missing")
+    ]
+    assert world.log("report-outcome") == []
+    again = world.next().json
+    assert (again["action"], again["step"], again["attempt"], again["retry"]) == ("worker", "propose", 2, True)
+    assert again["model"] == "sonnet" and world.stub.dispatch_calls[-1] == ("planner", "ordinary", "sonnet")
+    assert "previous_failure" not in again["inputs"]
+
+
+def test_resume_confirm_on_an_invalid_report_records_failed_and_the_retry_carries_the_reason(world):
+    _cut_off(world, "invalid")
+
+    r = _resume(world, "--confirm")
+
+    assert r.json["settlements"] == [_settled("worker", 1, "failed", "report-not-json")]
+    again = world.next().json
+    assert (again["attempt"], again["retry"]) == (2, True)
+    assert again["inputs"]["previous_failure"]["reason_code"] == "report-not-json"
+    assert world.log("report-outcome") == []
+
+
+def test_resume_confirm_on_a_council_keeps_the_two_reports_and_retries_only_the_other_two(world):
+    _cut_off_council(world)
+
+    r = _resume(world, "--confirm")
+
+    assert r.json["settlements"] == COUNCIL_SETTLED
+    by_branch = {e["branch"]: e["data"]["verdict"] for e in world.log("attempt-verdict")}
+    assert by_branch == {"north": "valid", "south": "valid", "east": "interrupted", "west": "interrupted"}
+    assert sorted(e["branch"] for e in world.log("report-outcome")) == ["north", "south"]
+    again = world.next().json
+    assert again["action"] == "workers"
+    assert [(b["branch"], b["attempt"], b["retry"]) for b in again["branches"]] == [
+        ("east", 2, True),
+        ("west", 2, True),
+    ]
+    assert [e["attempt"] for e in world.log("attempt-started") if e["branch"] in ("north", "south")] == [1, 1]
+
+
+def test_a_run_cut_off_twice_in_a_row_goes_on_retrying_and_does_not_park(world):
+    _cut_off(world)
+    _resume(world, "--confirm")
+    assert world.next().json["attempt"] == 2
+
+    _resume(world, "--confirm")
+    third = world.next().json
+
+    assert (third["action"], third["attempt"], third["retry"], third["model"]) == ("worker", 3, True, "sonnet")
+    assert [(e["attempt"], e["data"]["verdict"]) for e in world.log("attempt-verdict")] == [
+        (1, "interrupted"),
+        (2, "interrupted"),
+    ]
+
+
+def test_the_dead_workers_late_put_for_the_interrupted_attempt_is_refused_stale_attempt(world):
+    first = _cut_off(world)
+    _resume(world, "--confirm")
+    assert world.next().json["attempt"] == 2
+    body = {"outcome": "DONE", "summary": "Late.", "decision": None, "files": [], "evidence": []}
+
+    code = run_dir.main(
+        ["put", "--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--branch", "worker"]
+        + ["--seq", "1", "--attempt", "1", "--kind", "report"],
+        stdin=io.BytesIO(json.dumps(body).encode()),
+        env=world.env,
+    )
+
+    assert code == 2 and "reason-code: stale-attempt" in world.capsys.readouterr().err
+    assert not Path(first["inputs"]["report_file"]).exists()
+
+
+def test_resume_confirm_twice_in_a_row_records_nothing_the_second_time(world):
+    _cut_off(world, "valid")
+    _resume(world, "--confirm")
+    before = _log_bytes(world)
+
+    second = _resume(world, "--confirm")
+
+    assert second.code == 0, second.err
+    assert (second.json["settlements"], second.json["then"]) == ([], "next")
+    assert _log_bytes(world) == before
+
+
+def test_a_report_that_lands_between_the_preview_and_the_confirm_is_judged_as_it_is_at_the_confirm(world):
+    action = _cut_off(world)
+    preview = _resume(world).json
+    world.put_report(action)
+
+    confirmed = _resume(world, "--confirm").json
+
+    assert preview["settlements"] == [_settled("worker", 1, "interrupted", "report-missing")]
+    assert confirmed["settlements"] == [_settled("worker", 1, "valid", "report-present", "DONE")]
+    assert [e["data"]["verdict"] for e in world.log("attempt-verdict")] == ["valid"]
+    assert [(e["attempt"], e["data"]["outcome"]) for e in world.log("report-outcome")] == [(1, "DONE")]
+
+
+def test_a_resume_confirm_whose_attempt_another_session_retried_after_planning_records_nothing_for_the_retry(
+    world, monkeypatch
+):
+    _cut_off(world)
+    planned = run_engine.Engine.settlement_plan
+
+    def plan_then_another_session_retries(self, state):
+        plan = planned(self, state)
+        _another_session_settles_and_retries(world)
+        return plan
+
+    monkeypatch.setattr(run_engine.Engine, "settlement_plan", plan_then_another_session_retries)
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert r.json["settlements"] == []
+    assert [(e["attempt"], e["data"]["verdict"]) for e in world.log("attempt-verdict")] == [(1, "interrupted")]
+    assert [e["attempt"] for e in world.log("attempt-started") if e["branch"] == "worker"] == [1, 2]
+
+
+def test_a_report_landing_after_the_plan_but_before_the_record_is_recorded_valid_with_its_outcome(
+    world, monkeypatch
+):
+    action = _cut_off(world)
+    planned = run_engine.Engine.settlement_plan
+
+    def plan_then_the_report_lands(self, state):
+        plan = planned(self, state)
+        world.put_report(action)
+        return plan
+
+    monkeypatch.setattr(run_engine.Engine, "settlement_plan", plan_then_the_report_lands)
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert r.json["settlements"] == [_settled("worker", 1, "valid", "report-present", "DONE")]
+    assert [(e["attempt"], e["data"]["outcome"]) for e in world.log("report-outcome")] == [(1, "DONE")]
+
+
+def test_a_closed_run_with_an_open_attempt_is_refused_run_closed_by_resume_confirm_and_nothing_is_recorded(world):
+    _cut_off(world, "valid")
+    argv = ["close", "--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run]
+    assert run_dir.main(argv, env=world.env) == 0
+    world.capsys.readouterr()
+    before = _log_bytes(world)
+
+    r = _resume(world, "--confirm")
+
+    assert (r.code, r.reason) == (2, "run-closed")
+    assert _log_bytes(world) == before
+
+
+def _engine(world):
+    """An Engine over the world's run, for a test that drives one of its steps directly."""
+    a = run_engine._parser().parse_args(
+        ["resume", "--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--confirm"]
+    )
+    return run_engine.Engine(
+        a,
+        seams=world.stub.seams(),
+        harness_reader=lambda: [],
+        agents_dir=AGENTS,
+        scripts_dir=SCRIPTS,
+        git=run_dir._git,
+        now=None,
+        env=world.env,
+        runner=world.lore,
+        hostname=None,
+        token=None,
+    )
+
+
+def test_the_outcome_step_rereads_the_log_under_the_lock_and_skips_an_outcome_written_while_it_waited(world):
+    _cut_off(world, "valid")
+    argv = ["--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run]
+    check = ["check", *argv, "--branch", "worker", "--attempt", "1", "--context", "resume"]
+    assert run_dir.main(check, env=world.env) == 0
+    world.capsys.readouterr()
+    engine, other = _engine(world), _engine(world)
+    engine.read()
+    state = other.read()
+    answered = []
+    step = threading.Thread(target=lambda: answered.append(engine.record_outcome("worker", 1)))
+    waited = False
+    try:
+        with run_dir._locked(other.root, "other-host", lambda: datetime.now(timezone.utc)):
+            step.start()
+            step.join(0.5)
+            waited = step.is_alive()
+            other.emit_locked(
+                "report-outcome", other.report_outcome(state, "worker", 1)[1], state, branch="worker", attempt=1
+            )
+    finally:
+        step.join(30)
+
+    assert waited
+    assert answered == ["DONE"]
+    assert [(e["attempt"], e["data"]["outcome"]) for e in world.log("report-outcome")] == [(1, "DONE")]
+
+
+def test_an_attempt_another_resume_settled_after_this_ones_read_is_left_out_of_the_plan(world):
+    _cut_off(world, "valid")
+    engine = _engine(world)
+    state = engine.read()
+    assert _resume(world, "--confirm").json["settlements"] != []
+
+    assert engine.settlement_plan(state) == []
+
+
+def test_two_resume_confirms_started_at_once_record_one_verdict_and_one_outcome_and_neither_hangs(world, tmp_path):
+    _cut_off(world, "valid")
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    (shim / "trailhead").write_text("#!/bin/sh\nexit 1\n")
+    (shim / "trailhead").chmod(0o755)
+    env = {**world.env, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}
+    argv = [sys.executable, str(SCRIPTS / "run_engine.py"), "resume", "--repo", str(world.repo)]
+    argv += ["--vault", str(world.vault), "--run", world.run, "--confirm"]
+    pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True}
+    procs = [subprocess.Popen(argv, env=env, **pipes) for _ in range(2)]
+    try:
+        done = [p.communicate(timeout=60) for p in procs]
+    except subprocess.TimeoutExpired:
+        for p in procs:
+            p.kill()
+        pytest.fail("a resume --confirm did not finish: it is waiting on a lock it holds itself")
+
+    assert [p.returncode for p in procs] == [0, 0], done
+    assert [e["data"]["verdict"] for e in world.log("attempt-verdict")] == ["valid"]
+    assert [e["data"]["outcome"] for e in world.log("report-outcome")] == ["DONE"]
+    assert sum(len(json.loads(out)["settlements"]) for out, _ in done) == 1
+
+
+# -- returned names the attempt its worker was started for ----------------------
+
+
+def test_a_late_returned_for_an_interrupted_attempt_is_refused_before_the_harness_is_asked_and_the_retry_is_left_alone(
+    world,
+):
+    _cut_off(world)
+    _resume(world, "--confirm")
+    assert world.next().json["attempt"] == 2
+    before = world.log()
+    asked = (list(world.stub.usage_calls), list(world.stub.running_calls))
+
+    r = world.returned(attempt=1)
+
+    assert (r.code, r.reason) == (2, "stale-attempt")
+    assert (world.stub.usage_calls, world.stub.running_calls) == asked
+    assert world.log() == before
+    assert [(e["attempt"], e["data"]["verdict"]) for e in world.log("attempt-verdict")] == [(1, "interrupted")]
+    assert len([e for e in world.log("attempt-started") if e["branch"] == "worker"]) == 2
+    assert world.next().json["attempt"] == 2
+
+
+def test_a_retry_landing_after_returneds_read_is_refused_stale_attempt_by_check_and_the_retry_stays_open(world):
+    _cut_off(world)
+    asked = world.stub.usage
+
+    def usage_then_another_session_retries(worker_id=None):
+        if worker_id == "w1":
+            _another_session_settles_and_retries(world)
+        return asked(worker_id)
+
+    world.stub.usage = usage_then_another_session_retries
+
+    r = world.returned(attempt=1)
+
+    assert (r.code, r.reason) == (2, "stale-attempt")
+    assert [(e["attempt"], e["data"]["verdict"]) for e in world.log("attempt-verdict")] == [(1, "interrupted")]
+    assert [e["attempt"] for e in world.log("attempt-started") if e["branch"] == "worker"] == [1, 2]
+    assert {e["attempt"] for e in world.log("worker-finished")} <= {1}
+
+
+def test_returned_for_an_attempt_above_the_newest_is_refused_stale_attempt_and_records_nothing(world):
+    _cut_off(world)
+    before = world.log()
+
+    r = world.returned(attempt=2)
+
+    assert (r.code, r.reason) == (2, "stale-attempt")
+    assert world.log() == before
+
+
+def test_returned_without_an_attempt_for_a_worker_branch_is_refused_usage_and_records_nothing(world):
+    _cut_off(world)
+    before = world.log()
+
+    r = world.engine("returned", "--branch", "worker", "--worker-id", "w1")
+
+    assert (r.code, r.reason) == (2, "usage")
+    assert world.log() == before
+
+
+def test_in_a_group_step_returned_judges_the_attempt_branch_by_branch(world):
+    world.use(COUNCIL).open("slice")
+    _, by_branch = council_actions(world)
+    world.put_report({**by_branch["north"], "seq": 1}, "DONE")
+    assert world.returned("w-south", "south").json["retry"]["attempt"] == 2
+    retried = {a["branch"]: a for a in world.next().json["branches"]}
+    before = world.log()
+
+    south_one = world.returned("w-south", "south", attempt=1)
+    north_two = world.returned("w-north", "north", attempt=2)
+
+    assert [(r.code, r.reason) for r in (south_one, north_two)] == [(2, "stale-attempt")] * 2
+    assert world.log() == before
+    assert world.returned("w-north", "north", attempt=1).json["verdict"] == "valid"
+    world.put_report({**retried["south"], "seq": 1})
+    assert world.returned("w-south", "south", attempt=2).json["verdict"] == "valid"

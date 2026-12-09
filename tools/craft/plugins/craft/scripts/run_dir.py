@@ -9,7 +9,7 @@ step and attempt positions that come from the event log, never from the disk.
     run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...
                       --require-file A=name+name ... --clean-allow PATH ...]
     run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
-    run_dir.py check  [--run R] --branch B --context returned|resume
+    run_dir.py check  [--run R] --branch B --attempt N --context returned|resume [--dry-run]
     run_dir.py acknowledge [--run R] --file F --line N
     run_dir.py status [--run R] [--json]
     run_dir.py close  [--run R] [--outcome completed|failed|abandoned]
@@ -45,7 +45,7 @@ attempt-verdict for it. The directory is a cache of files named by numbers the
 log assigned. begin and retry write the event first and create the folder
 second, under an exclusive flock on .lock held for the whole command, put
 included. A crash between the two leaves an open attempt with no folder; check
---context resume records it interrupted and retry then proceeds. put writes
+--context resume --attempt N records it interrupted and retry then proceeds. put writes
 only into an attempt the log shows as open (stale-attempt otherwise), so a
 worker left over from an earlier attempt cannot overwrite the current one.
 
@@ -92,9 +92,14 @@ put --kind report refuses a report that breaks the shape. The summary and
 decision are free text and stay in the run directory; an event carries only
 the report's path and hash.
 
-check --branch B --context returned|resume records the attempt's verdict: a
+check --branch B --attempt N --context returned|resume records the attempt's verdict: a
 missing report is failed (returned) or interrupted (resume); a report that
-breaks the shape is failed with the shape's reason-code. A success outcome must
+breaks the shape is failed with the shape's reason-code. --attempt is required and names the attempt the
+caller means: under the run lock, in the callback that refuses attempt-not-open, check refuses stale-attempt when N
+is not the branch's newest attempt (below it or not started yet), before any verdict is written; the newest
+attempt that already holds a verdict is attempt-not-open, and a check without --attempt is refused usage, so a
+late check from a session whose attempt was settled and retried cannot judge the retry. --dry-run judges the
+same way and prints the verdict and reason it would record, writing no event. A success outcome must
 list every claim step.json requires for it, and each listed claim needs the
 file evidence.py wrote at <attempt>/evidence/<claim>.json with ok true; for
 committed and clean its head must equal the checkout's HEAD at check time.
@@ -201,19 +206,25 @@ NEXT_STEP = {
     "unknown-run": "pass --run <runid> naming a run the event log shows",
     "no-open-run": "run open to start a run, or pass --run <runid>",
     "run-closed": "open a new run",
-    "attempt-open": "run check for the open attempts of this step, then begin or retry",
+    "attempt-open": (
+        "run check --context resume --attempt N for each open attempt (N is the attempt status shows open), "
+        "then begin or retry"
+    ),
     "attempt-not-open": "begin or retry to start an attempt",
     "attempt-valid": "nothing to retry; begin the next step",
     "unknown-branch": "pass a branch the current step began with",
-    "stale-attempt": "put into the attempt status shows as open",
+    "stale-attempt": "put, or run check --attempt N, for the attempt status shows as open (N is that attempt)",
     "log-gap": "stop and report the file and line the reason names to the operator; do not edit the log",
     "credential-shaped": "rename the field the reason names so the scrub leaves it unchanged",
-    "folder-failed": "clear what blocks the folder, then run check --context resume and retry",
+    "folder-failed": (
+        "clear what blocks the folder, then run check --context resume --attempt N (N is the attempt status "
+        "shows open) and retry"
+    ),
     "bad-manifest": "repair the workspace manifest",
     "step-mismatch": "pass --outcomes, --success and --require exactly as begin had them",
     "step-file-missing": (
-        "run check --context resume, then retry the branch again passing --outcomes, --success and --require "
-        "as begin had them"
+        "run check --context resume --attempt N (N is the attempt status shows open), then retry the branch "
+        "again passing --outcomes, --success and --require as begin had them"
     ),
     "report-missing": "write the report at report_file before you finish",
     "report-not-json": "write the report as one JSON object and put it again",
@@ -925,7 +936,7 @@ def _cmd_begin(ctx: Ctx, a) -> int:
             raise Refusal(
                 f"{e.reason}; the log already holds {', '.join(landed)}",
                 e.code,
-                "run check --context resume for each branch named above, "
+                "run check --context resume --attempt 1 for each branch named above, "
                 "then begin the step again; it takes the next seq",
             ) from None
         step_dir = _mkdir_inside(root, step_parts)
@@ -1301,6 +1312,10 @@ def _cmd_check(ctx: Ctx, a) -> int:
         b = state.branches.get(branch)
         if b is None:
             raise Refusal(f"the current step has no branch {branch}", "unknown-branch")
+        if a.attempt != b.last:
+            raise Refusal(
+                f"attempt {a.attempt} of branch {branch} is not its newest attempt ({b.last})", "stale-attempt"
+            )
         if not b.open:
             raise Refusal(f"branch {branch} attempt {b.last} already has a verdict", "attempt-not-open")
         parts = _attempt_parts(state, branch, b.last)
@@ -1315,16 +1330,17 @@ def _cmd_check(ctx: Ctx, a) -> int:
         if report is not None:
             data["reportpath"] = _rel(parts, REPORT_FILE)
             data["reportsha"] = events.short_hash(report)
-        ctx.emit(
-            "attempt-verdict",
-            data,
-            state.opened,
-            step=state.step,
-            seq=state.seq,
-            branch=branch,
-            attempt=b.last,
-            task=state.task,
-        )
+        if not a.dry_run:
+            ctx.emit(
+                "attempt-verdict",
+                data,
+                state.opened,
+                step=state.step,
+                seq=state.seq,
+                branch=branch,
+                attempt=b.last,
+                task=state.task,
+            )
         print(f"branch: {branch} attempt: {b.last}")
         print(f"verdict: {verdict}")
         print(f"reason: {reason}")
@@ -1517,6 +1533,8 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--text")
         if name == "check":
             s.add_argument("--context", required=True)
+            s.add_argument("--attempt", required=True, type=int)
+            s.add_argument("--dry-run", action="store_true")
         if name == "status":
             s.add_argument("--json", action="store_true")
         if name == "close":
