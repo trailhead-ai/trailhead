@@ -280,6 +280,7 @@ SCRIPT_TIMEOUT_SECONDS = 600
 DEFAULT_ONEOFF_ROLE = worker_guard.ONEOFF_ROLE
 ONEOFF_ALLOWED_TOOLS = ("Read", "Grep", "Glob")
 REPORT_CHANGED = "report-changed"
+REPORT_UNREADABLE = (OSError, ValueError, KeyError, TypeError, RecursionError)
 ONEOFF_ABANDONED = "worker-abandoned"
 ONEOFF_ABANDONED_ID = "oneoff-abandoned"
 ALREADY_SETTLED = ("stale-attempt", "attempt-not-open")
@@ -1819,7 +1820,14 @@ class Engine:
         settlements = self.record_settlements(plan) if confirmed else plan
         standing = self.standing(state, steps_file, settlements, since, confirmed)
         message = f"Resuming run {state.opened['runid']}, last active {since} seconds ago."
-        changed = [s for s in settlements if s["reason"] == REPORT_CHANGED]
+        reread = [s for s in settlements if s["reason"] == REPORT_CHANGED and s["verdict"] != "failed"]
+        if reread:
+            names = ", ".join(f"{s['branch']} attempt {s['attempt']}" for s in reread)
+            message += (
+                f" The report of {names} changed or went missing while resume was reading it ({REPORT_CHANGED}); "
+                "resume --confirm judges the attempt again and records what it finds."
+            )
+        changed = [s for s in settlements if s["reason"] == REPORT_CHANGED and s["verdict"] == "failed"]
         if changed:
             names = ", ".join(f"{s['branch']} attempt {s['attempt']}" for s in changed)
             message += (
@@ -1888,7 +1896,13 @@ class Engine:
                 if refused.code in ALREADY_SETTLED:
                     continue
                 raise
-            outcome = self.report_outcome(state, name, b.last)[0] if fields["verdict"] == "valid" else None
+            outcome = None
+            if fields["verdict"] == "valid":
+                try:
+                    outcome = self.report_outcome(state, name, b.last)[0]
+                except REPORT_UNREADABLE:
+                    plan.append(_settlement(name, b.last, "valid", REPORT_CHANGED, None))
+                    continue
             plan.append(_settlement(name, b.last, fields["verdict"], fields["reason"], outcome))
         for name, b in state.branches.items():
             if b.open or not self.outcome_missing(state, name, b.last):
@@ -1924,7 +1938,7 @@ class Engine:
         verdict = state.branches[branch].verdicts[attempt]["data"]
         try:
             outcome, data = self.report_outcome(state, branch, attempt)
-        except (OSError, ValueError, KeyError, TypeError):
+        except REPORT_UNREADABLE:
             return None
         if data["reportsha"] != verdict.get("reportsha"):
             return None
@@ -2184,7 +2198,7 @@ def planned_events(state, settlements: list[dict]) -> list[dict]:
         )
 
     for s in settlements:
-        if s["kind"] == "oneoff":
+        if s["kind"] == "oneoff" or (s["reason"] == REPORT_CHANGED and s["verdict"] == "valid"):
             continue
         if s["kind"] == "verdict" or s["verdict"] == "failed":
             add("attempt-verdict", {"verdict": s["verdict"], "reason": s["reason"]}, s["branch"], s["attempt"])

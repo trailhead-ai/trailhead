@@ -4667,6 +4667,48 @@ def test_a_report_change_another_session_already_settled_as_failed_is_not_failed
     ]
 
 
+def test_a_report_removed_between_the_dry_run_check_and_the_outcome_read_is_previewed_as_report_changed(
+    world, monkeypatch
+):
+    action = _cut_off(world, "valid")
+    _after_the_check(monkeypatch, lambda: Path(action["inputs"]["report_file"]).unlink(missing_ok=True))
+    before = _log_bytes(world)
+
+    preview = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")
+
+    assert preview["settlements"] == [
+        {**MISSING_OUTCOME, "kind": "verdict", "verdict": "valid", "reason": "report-changed", "outcome": None}
+    ]
+    assert (preview["then"], "report-changed" in preview["message"]) == ("confirm", True)
+    assert "has not reported" in preview["standing"][2]
+    assert _log_bytes(world) == before
+
+    confirmed = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice", "--confirm")
+
+    assert confirmed["settlements"] == [_settled("worker", 1, "interrupted", "report-missing")]
+
+
+def test_a_report_nested_too_deeply_to_parse_after_the_dry_run_check_is_previewed_as_report_changed(
+    world, monkeypatch
+):
+    action = _cut_off(world, "valid")
+    report = Path(action["inputs"]["report_file"])
+    _after_the_check(monkeypatch, lambda: report.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8"))
+
+    preview = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")
+
+    assert [(s["verdict"], s["reason"]) for s in preview["settlements"]] == [("valid", "report-changed")]
+
+
+def test_a_report_nested_too_deeply_to_parse_after_its_verdict_is_previewed_as_failed_report_changed(world):
+    action = _cut_off_after_the_verdict(world)
+    Path(action["inputs"]["report_file"]).write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+
+    preview = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")
+
+    assert preview["settlements"] == [REPORT_CHANGED_FAILURE]
+
+
 def test_a_fifo_put_at_the_report_after_its_check_is_refused_by_returned_and_does_not_block(world, monkeypatch):
     action = _cut_off(world, "valid")
     report = Path(action["inputs"]["report_file"])
