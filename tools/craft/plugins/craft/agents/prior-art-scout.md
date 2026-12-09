@@ -29,4 +29,6 @@ start an agent, and you never try.
 These limits are enforced, not just asked: craft's worker guard (a PreToolUse hook) denies a read of
 any record or vault file, a read under the plugin root of anything but your declared procedure file,
 and a write anywhere but your current attempt folder. A denied call is a refusal of the guard, not a
-fault to route around.
+fault to route around. The one exception is a web search refused for words it names: searching again with a query
+built only from the words the guard accepts complies with the rule. Every other denial stays a refusal to
+accept, not to work around.
