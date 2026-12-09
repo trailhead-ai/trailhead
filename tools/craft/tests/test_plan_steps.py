@@ -3625,6 +3625,28 @@ def test_an_apply_result_naming_a_task_the_council_cannot_place_makes_the_pass_r
     assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
 
 
+@pytest.mark.parametrize(
+    "write",
+    ["create-child | task/<new> | Invented task; depends on nothing", [7], ["not a write line"], None, []],
+    ids=["a-string-not-a-list", "a-line-that-is-not-text", "a-line-with-no-parts", "no-lines-at-all",
+         "an-empty-list"],
+)
+def test_an_apply_result_whose_write_lines_are_malformed_makes_the_pass_review_the_whole_plan(
+    write, lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    result = tmp_path / "apply-result.json"
+    result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {"write": write}}))
+    done_log(out_dir, len(write) if isinstance(write, (list, str)) else 1)
+
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+                              "--apply-result", str(result)], runner=lore)
+
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert rc == 0, capsys.readouterr().err
+    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
+
+
 def test_a_dropped_child_is_left_out_of_the_reviewers_inputs(lore, capsys, tmp_path, target):
     out_dir = seed_written_plan(lore, capsys, tmp_path, target)
     name, _ = children_by_title(lore)["Third task"]

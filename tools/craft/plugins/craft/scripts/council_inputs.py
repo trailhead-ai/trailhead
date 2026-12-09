@@ -108,18 +108,24 @@ def _all_writes_made(run_dir: Path, lines: list[str]) -> bool:
     return len(done) == len(lines)
 
 
+def _well_formed(writes) -> bool:
+    return isinstance(writes, list) and bool(writes) and all(
+        isinstance(line, str) and line.count(" | ") >= 2 for line in writes)
+
+
 def _revision(result: str, held: list[tuple[str, str]], children: list[dict], titles_of,
               run_dir: Path) -> tuple[list[str], list[dict]] | None:
     """What the apply step's `write:` lines say the revision created, updated and dropped: the names of the changed
     child tasks and the {name, title} of the dropped ones. None when a line names a task that is not one of the
-    parent's children (a drop-child line: not one of its dropped children), or a created task whose title matches no child or matches two, or when the apply invocation
-    did not make every write of the revision (it resumed): the council then reviews the whole plan, so nothing the
-    revision did goes unreviewed."""
+    parent's children (a drop-child line: not one of its dropped children), or a created task whose title matches no
+    child or matches two, or when `write:` is not a non-empty list of `kind | record | detail` lines, or when the
+    apply invocation did not make every write of the revision (it resumed): the council then reviews the whole plan,
+    so nothing the revision did goes unreviewed."""
     try:
         writes = json.loads(Path(result).read_text(encoding="utf-8"))["fields"]["write"]
     except (OSError, ValueError, KeyError, TypeError):
         raise plan_prepare._refused("apply-result-missing", "run the revision's apply step before the council")
-    if not _all_writes_made(run_dir, writes):
+    if not _well_formed(writes) or not _all_writes_made(run_dir, writes):
         return None
     live = {c["name"] for c in children}
     gone = {name for name, status in held if status == "dropped"}
