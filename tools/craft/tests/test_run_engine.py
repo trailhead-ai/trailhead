@@ -193,13 +193,24 @@ RENDERED_REVIEW = {
 }
 
 COUNCIL_BRANCHES = ["north", "south", "east", "west"]
+COUNCIL_AGENTS = {
+    "north": "council-builder",
+    "south": "council-breaker",
+    "east": "council-attacker",
+    "west": "council-advocate",
+}
 COUNCIL = {
     "steps": [
         {
             "name": "council",
             "kind": "worker",
             "branches": [
-                {"name": n, "agent": "executor", "procedure": ["agents/executor.md"], "inputs": WEB_SAFE}
+                {
+                    "name": n,
+                    "agent": COUNCIL_AGENTS[n],
+                    "procedure": [f"agents/{COUNCIL_AGENTS[n]}.md"],
+                    "inputs": WEB_SAFE,
+                }
                 for n in COUNCIL_BRANCHES
             ],
             "outcomes": {"DONE": "finish", "CONCERNS": "recheck", "BLOCKED": "stopped", "STUCK": "stuck"},
@@ -270,10 +281,10 @@ class Hist:
         self.add("step-entered", step=step, seq=seq, branch="all")
         return self.add("attempt-started", step=step, seq=seq, branch=branch, attempt=1)
 
-    def started(self, step, seq, attempt, model="sonnet", branch="worker"):
+    def started(self, step, seq, attempt, model="sonnet", branch="worker", role="executor"):
         return self.add(
             "worker-started",
-            {"role": "executor", "model": model, "wkind": "ordinary"},
+            {"role": role, "model": model, "wkind": "ordinary"},
             step=step,
             seq=seq,
             branch=branch,
@@ -305,8 +316,11 @@ def shape_worker_started(w, a, o1, o2):
     return shape_fresh(w, a, o1, o2).entered(w, 1, "worker")
 
 
+WORKER_AGENTS = {"propose": "planner", "draft": "executor"}
+
+
 def shape_worker_running(w, a, o1, o2):
-    return shape_worker_started(w, a, o1, o2).started(w, 1, 1)
+    return shape_worker_started(w, a, o1, o2).started(w, 1, 1, role=WORKER_AGENTS[w])
 
 
 def shape_worker_returned_valid(w, a, o1, o2):
@@ -466,13 +480,14 @@ def test_an_operator_answer_routes_by_the_outcome_it_picked():
 # -- a step that starts several workers at once ------------------------------
 
 
-def council_history(reports, *, failed=()):
-    """The council step entered with every branch started; `reports` maps a branch to the outcome of its valid
-    first attempt, `failed` lists branches whose first attempt failed."""
+def council_history(reports, *, failed=(), started_as=None):
+    """The council step entered with every branch started as the branch's agent (or the role `started_as` maps
+    the branch to); `reports` maps a branch to the outcome of its valid first attempt, `failed` lists branches
+    whose first attempt failed."""
     hist = Hist().opened().add("step-entered", step="council", seq=1, branch="all")
     for b in COUNCIL_BRANCHES:
         hist.add("attempt-started", step="council", seq=1, branch=b, attempt=1)
-        hist.started("council", 1, 1, branch=b)
+        hist.started("council", 1, 1, branch=b, role=(started_as or {}).get(b, COUNCIL_AGENTS[b]))
     for b, out in reports.items():
         hist.verdict("council", 1, 1, "valid", "report-present", branch=b).outcome("council", 1, 1, out, branch=b)
     for b in failed:
@@ -480,12 +495,49 @@ def council_history(reports, *, failed=()):
     return hist
 
 
+def test_next_action_parks_a_group_step_whose_open_branch_started_an_agent_it_no_longer_names():
+    hist = council_history({}, started_as={"east": "council-reviewer"})
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    assert (action["action"], action["reason"], action["step"], action["branch"], action["role"]) == (
+        "park", "agent-retired", "council", "east", "council-reviewer"
+    )
+
+
+def test_next_action_parks_a_single_worker_step_whose_open_attempt_started_a_retired_agent():
+    hist = Hist().opened().entered("build", 1, "worker").started("build", 1, 1, role="council-reviewer")
+
+    action = run_engine.next_action(hist.evs, load(ONE_WORKER))
+
+    assert (action["action"], action["reason"], action["branch"], action["role"]) == (
+        "park", "agent-retired", "worker", "council-reviewer"
+    )
+
+
+def test_next_action_retries_a_failed_attempt_that_started_a_retired_agent():
+    hist = council_history(
+        {n: "DONE" for n in ("north", "east", "west")}, failed=["south"], started_as={"south": "council-reviewer"}
+    )
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    assert (action["action"], action["phase"]) == ("workers", "retry")
+    assert [b["branch"] for b in action["branches"]] == ["south"]
+
+
+def test_next_action_does_not_park_a_branch_that_was_never_started_by_the_retired_agent():
+    action = run_engine.next_action(council_history({"north": "DONE"}).evs, load(COUNCIL))
+
+    assert (action["action"], action["phase"]) == ("workers", "resume")
+
+
 def test_next_action_for_a_group_step_not_yet_entered_lists_every_branch_in_declared_order():
     action = run_engine.next_action(Hist().opened().evs, load(COUNCIL))
 
     assert (action["action"], action["phase"], action["step"]) == ("workers", "begin", "council")
     assert [(b["branch"], b["attempt"], b["agent"], b["model"]) for b in action["branches"]] == [
-        (n, 1, "executor", "sonnet") for n in COUNCIL_BRANCHES
+        (n, 1, COUNCIL_AGENTS[n], "sonnet") for n in COUNCIL_BRANCHES
     ]
 
 
@@ -713,7 +765,8 @@ class World:
             argv += ["--steps", str(self.stepfile)]
         argv += list(args)
         kw.setdefault("seams", self.stub.seams())
-        code = run_engine.main(argv, harness_reader=lambda: [], agents_dir=AGENTS, env=self.env, runner=self.lore, **kw)
+        kw.setdefault("agents_dir", AGENTS)
+        code = run_engine.main(argv, harness_reader=lambda: [], env=self.env, runner=self.lore, **kw)
         c = self.capsys.readouterr()
         return Out(code, c.out, c.err)
 
@@ -1091,6 +1144,153 @@ def test_the_second_failure_park_message_names_no_denial_when_the_guard_denied_n
     message = world.next().json["message"]
 
     assert "guard" not in message
+
+
+PROPOSE_BY_THE_SLICE_PROPOSER = {
+    "ritual": "alpha",
+    "steps": [
+        {
+            "name": "propose",
+            "kind": "worker",
+            "agent": "slice-proposer",
+            "procedure": ["skills/slice/steps/propose.md"],
+            "outcomes": {"DONE": "finish", "BLOCKED": "finish"},
+            "success": ["DONE"],
+        },
+        {"name": "finish", "kind": "end"},
+    ],
+}
+
+
+def _guard_denies(world, role, tool, tool_input):
+    """Run the real guard rules for a worker of the run's repository, answering `lore vault ls` with the test's
+    vault, and require that it blocked the call."""
+    listing = [{"name": "default", "scope": "default", "shared": False, "path": str(world.vault), "records": []}]
+
+    def runner(argv, stdin=None):
+        if list(argv[:3]) == ["vault", "ls", "--json"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(listing), "")
+        return world.lore(argv)
+
+    allow, why = worker_guard.decide(role, tool, tool_input, {"cwd": str(world.repo)}, env=world.env, runner=runner)
+    assert allow is False, why
+
+
+def test_the_second_failure_park_message_names_the_read_outside_scope_rule_the_guard_recorded(world, tmp_path):
+    world.use(PROPOSE_BY_THE_SLICE_PROPOSER)
+    _park_after_two_failures(world)
+    outside = tmp_path / "home" / ".ssh" / "id_stand_in"
+    _guard_denies(world, "slice-proposer", "Read", {"file_path": str(outside)})
+
+    message = world.next().json["message"]
+
+    assert "role=slice-proposer tool=Read rule=read-outside-scope" in message
+    assert str(outside.parent) not in message
+
+
+HOOK_ENTRY = Path(__file__).resolve().parents[3] / "trailhead" / "harness" / "claude_code_pre_tool_use.py"
+SUBAGENT_PAYLOAD = (
+    Path(__file__).resolve().parents[3] / "trailhead" / "tests" / "fixtures" / "pre_tool_use" / "subagent.json"
+)
+
+
+def _hook_denies(world, role, tool, tool_input):
+    """Run the real pre-tool-use hook entry as a process for a worker of the run's repository, answering
+    `lore vault ls` with the test's vault, and require that it blocked the call (exit 2)."""
+    bin_dir = world.tmp_path / "hook-bin"
+    bin_dir.mkdir(exist_ok=True)
+    listing = [{"name": "default", "scope": "default", "shared": False, "path": str(world.vault), "records": []}]
+    lore = bin_dir / "lore"
+    lore.write_text(
+        '#!/bin/sh\n[ "$1 $2 $3" = "vault ls --json" ] || exit 1\ncat <<\'EOF\'\n' + json.dumps(listing) + "\nEOF\n"
+    )
+    lore.chmod(0o755)
+    payload = json.loads(SUBAGENT_PAYLOAD.read_text())
+    payload.update(agent_type=f"craft:{role}", tool_name=tool, tool_input=tool_input, cwd=str(world.repo))
+    done = subprocess.run(
+        [sys.executable, str(HOOK_ENTRY)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        env={
+            **world.env,
+            "TRAILHEAD_GUARD_RULES": str(SCRIPTS / "worker_guard.py"),
+            "TRAILHEAD_STATE_DIR": str(world.tmp_path / "state"),
+            "PATH": f"{bin_dir}{os.pathsep}{world.env['PATH']}",
+        },
+        cwd=world.tmp_path,
+        timeout=60,
+    )
+    assert done.returncode == 2, done.stderr
+
+
+def _start_oneoff(world, tmp_path):
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+    r = world.engine("oneoff", "--file", str(brief), steps=False)
+    assert r.code == 0, r.err
+
+
+def test_a_returned_oneoff_names_the_oneoff_write_rule_the_hook_recorded_for_it(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    target = tmp_path / "repo" / "secret-target.txt"
+    _hook_denies(world, "oneoff-worker", "Write", {"file_path": str(target)})
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 0, r.err
+    assert "role=oneoff-worker tool=Write rule=oneoff-write" in r.json["message"]
+    assert str(target.parent) not in r.json["message"]
+
+
+def test_a_returned_oneoff_names_the_read_outside_scope_rule_the_hook_recorded_for_it(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    outside = tmp_path / "home" / ".ssh" / "id_stand_in"
+    _hook_denies(world, "oneoff-worker", "Read", {"file_path": str(outside)})
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert r.code == 0, r.err
+    assert "role=oneoff-worker tool=Read rule=read-outside-scope" in r.json["message"]
+    assert str(outside.parent) not in r.json["message"]
+
+
+def test_a_returned_oneoff_names_no_denial_when_the_guard_denied_it_nothing(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+
+    r = world.returned(worker_id="w9", branch="oneoff")
+
+    assert "guard" not in r.json["message"]
+
+
+def test_a_returned_oneoff_does_not_name_a_denial_an_earlier_oneoff_of_the_same_run_was_given(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    _hook_denies(world, "oneoff-worker", "Write", {"file_path": str(tmp_path / "repo" / "secret-target.txt")})
+    world.returned(worker_id="w9", branch="oneoff")
+    _start_oneoff(world, tmp_path)
+
+    r = world.returned(worker_id="w10", branch="oneoff")
+
+    assert r.code == 0, r.err
+    assert "guard" not in r.json["message"] and "oneoff-write" not in r.json["message"]
+
+
+def test_a_returned_oneoff_names_the_denial_given_to_it_though_an_earlier_oneoff_was_denied_too(world, tmp_path):
+    world.open()
+    _start_oneoff(world, tmp_path)
+    _hook_denies(world, "oneoff-worker", "Write", {"file_path": str(tmp_path / "repo" / "secret-target.txt")})
+    world.returned(worker_id="w9", branch="oneoff")
+    _start_oneoff(world, tmp_path)
+    outside = tmp_path / "home" / ".ssh" / "id_stand_in"
+    _hook_denies(world, "oneoff-worker", "Read", {"file_path": str(outside)})
+
+    r = world.returned(worker_id="w10", branch="oneoff")
+
+    assert "role=oneoff-worker tool=Read rule=read-outside-scope" in r.json["message"]
 
 
 # -- loops and caps ---------------------------------------------------------
@@ -1645,7 +1845,7 @@ def test_decide_refuses_a_basis_outside_the_closed_set(world):
     assert world.log("decision") == []
 
 
-def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path):
+def test_oneoff_starts_the_oneoff_worker_as_an_ordinary_worker_even_where_dispatch_offers_a_fork(world, tmp_path):
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("look into this\n")
@@ -1654,28 +1854,76 @@ def test_oneoff_starts_a_forked_worker_where_dispatch_offers_one(world, tmp_path
 
     assert r.code == 0, r.err
     action = r.json
-    assert action["action"] == "worker" and action["dispatch"]["kind"] == "forked"
+    assert action["action"] == "worker" and action["dispatch"]["kind"] == "ordinary"
+    assert action["dispatch"]["arguments"] == {"subagent_type": "craft:oneoff-worker", "model": "sonnet"}
     assert Path(action["inputs"]["brief"]).read_text() == "look into this\n"
-    assert action["procedure"] == [str(AGENTS / "executor.md")]
-    assert world.stub.dispatch_calls == [("executor", "forked", None)]
-    assert world.log("worker-started")[0]["data"]["wkind"] == "forked"
+    assert action["procedure"] == [str(AGENTS / "oneoff-worker.md")]
+    assert world.stub.dispatch_calls == [("oneoff-worker", "ordinary", "sonnet")]
+    assert world.log("worker-started")[0]["data"]["wkind"] == "ordinary"
 
 
-def test_oneoff_starts_an_ordinary_worker_when_dispatch_offers_no_fork(world, tmp_path):
-    world.stub.no_dispatch.add(("executor", "forked"))
+def test_oneoff_starts_the_oneoff_worker_when_it_is_named(world, tmp_path):
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("look into this\n")
 
-    r = world.engine("oneoff", "--file", str(brief), steps=False)
+    r = world.engine("oneoff", "--file", str(brief), "--role", "oneoff-worker", steps=False)
 
-    assert r.json["dispatch"]["kind"] == "ordinary"
-    assert world.stub.dispatch_calls == [("executor", "forked", None), ("executor", "ordinary", "sonnet")]
-    assert world.log("worker-started")[0]["data"] == {
-        **world.log("worker-started")[0]["data"],
-        "wkind": "ordinary",
-        "model": "sonnet",
-    }
+    assert r.code == 0, r.err
+    assert r.json["agent"] == "oneoff-worker" and r.json["dispatch"]["kind"] == "ordinary"
+    assert world.stub.dispatch_calls == [("oneoff-worker", "ordinary", "sonnet")]
+
+
+@pytest.mark.parametrize("role", ["code-reviewer", "drift-gate"])
+def test_oneoff_refuses_a_read_only_role_the_guard_does_not_confine(role, world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", role, steps=False)
+
+    assert r.code == 2 and r.reason == "oneoff-role-not-oneoff-worker"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+def test_oneoff_refuses_the_executor_role(world, tmp_path):
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("look into this\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "executor", steps=False)
+
+    assert r.code == 2 and r.reason == "oneoff-role-not-read-only"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"])
+def test_oneoff_refuses_a_role_holding_any_one_write_or_web_tool_beside_read_tools_and_bash(tool, world, tmp_path):
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "probe.md").write_text(f"---\nname: probe\ntools: Read, Grep, Bash, {tool}\n---\nbody\n")
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "probe", steps=False, agents_dir=agents)
+
+    assert r.code == 2 and r.reason == "oneoff-role-not-read-only"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
+
+
+def test_oneoff_refuses_a_role_whose_agent_file_has_no_tools_line(world, tmp_path):
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "probe.md").write_text("---\nname: probe\n---\nbody\n")
+    world.open()
+    brief = tmp_path / "brief.md"
+    brief.write_text("x\n")
+
+    r = world.engine("oneoff", "--file", str(brief), "--role", "probe", steps=False, agents_dir=agents)
+
+    assert r.code == 2 and r.reason == "agent-tools-missing"
+    assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 
 @pytest.mark.parametrize("role", ["builder", "advocate", "breaker", "researcher"])
@@ -1701,15 +1949,16 @@ def test_oneoff_refuses_a_role_that_has_no_agent_definition(world, tmp_path):
     assert world.stub.dispatch_calls == []
 
 
-def test_oneoff_parks_when_dispatch_offers_neither_kind(world, tmp_path):
-    world.stub.no_dispatch.update({("executor", "forked"), ("executor", "ordinary")})
+def test_oneoff_parks_when_dispatch_offers_no_ordinary_worker_whatever_it_offers_for_a_fork(world, tmp_path):
+    world.stub.no_dispatch.add(("oneoff-worker", "ordinary"))
     world.open()
     brief = tmp_path / "brief.md"
     brief.write_text("x\n")
 
     r = world.engine("oneoff", "--file", str(brief), steps=False)
 
-    assert r.json["action"] == "park" and r.json["reason"] == "dispatch-refused" and r.json["role"] == "executor"
+    assert r.json["action"] == "park" and r.json["reason"] == "dispatch-refused" and r.json["role"] == "oneoff-worker"
+    assert world.stub.dispatch_calls == [("oneoff-worker", "ordinary", "sonnet")]
     assert world.log("worker-started") == []
 
 
@@ -2716,9 +2965,9 @@ def test_next_on_a_group_step_prints_one_workers_action_naming_every_branch_with
     for n, b in by_branch.items():
         attempt_dir = Path(b["inputs"]["attempt_dir"])
         assert attempt_dir.is_dir() and (attempt_dir.parent.name, attempt_dir.name) == (n, "attempt-1")
-    for b in by_branch.values():
-        assert b["dispatch"]["arguments"] == {"subagent_type": "craft:executor", "model": "sonnet"}
-        assert b["procedure"] == [str(AGENTS / "executor.md")]
+    for n, b in by_branch.items():
+        assert b["dispatch"]["arguments"] == {"subagent_type": f"craft:{COUNCIL_AGENTS[n]}", "model": "sonnet"}
+        assert b["procedure"] == [str(AGENTS / f"{COUNCIL_AGENTS[n]}.md")]
         assert Path(b["inputs"]["report_file"]).parent == Path(b["inputs"]["attempt_dir"])
     assert len(world.log("step-entered")) == 1
     assert [e["branch"] for e in world.log("attempt-started")] == COUNCIL_BRANCHES
@@ -2777,10 +3026,47 @@ def test_one_branch_failing_its_first_attempt_is_retried_alone_and_a_second_fail
 
 
 def test_a_group_step_whose_agent_is_not_offered_a_dispatch_parks_and_starts_no_branch(world):
-    world.stub.no_dispatch.add(("executor", "ordinary"))
+    world.stub.no_dispatch.add(("council-builder", "ordinary"))
     world.use(COUNCIL).open()
 
     action = world.next().json
 
-    assert (action["action"], action["reason"], action["role"]) == ("park", "dispatch-refused", "executor")
+    assert (action["action"], action["reason"], action["role"]) == ("park", "dispatch-refused", "council-builder")
     assert world.log("attempt-started") == []
+
+def test_a_run_whose_open_branch_started_a_retired_agent_parks_with_the_guards_latest_denial(world):
+    world.use(COUNCIL).open()
+    world.next()
+    swapped = json.loads(json.dumps(COUNCIL))
+    for b in swapped["steps"][0]["branches"]:
+        b["agent"] = {"council-builder": "council-breaker", "council-breaker": "council-builder"}.get(
+            b["agent"], b["agent"]
+        )
+        b["procedure"] = [f"agents/{b['agent']}.md"]
+    world.use(swapped)
+    denials = world.run_root() / worker_guard.DENIALS_FILE
+    denials.write_text("2026-12-06T10:00:00Z role=council-builder tool=Read rule=retired-role\n")
+
+    action = world.next().json
+
+    assert (action["action"], action["reason"], action["branch"], action["role"]) == (
+        "park", "agent-retired", "north", "council-builder"
+    )
+    assert "no longer exists" in action["message"] and "restart" in action["message"].lower()
+    assert "branch north" in action["message"]
+    assert "role=council-builder tool=Read rule=retired-role" in action["message"]
+    assert str(world.run_root()) not in action["message"]
+
+
+def test_a_retired_agent_park_names_no_denial_when_the_guard_denied_nothing(world):
+    world.use(COUNCIL).open()
+    world.next()
+    swapped = json.loads(json.dumps(COUNCIL))
+    swapped["steps"][0]["branches"][0].update(agent="council-attacker", procedure=["agents/council-attacker.md"])
+    swapped["steps"][0]["branches"][2].update(agent="council-builder", procedure=["agents/council-builder.md"])
+    world.use(swapped)
+
+    action = world.next().json
+
+    assert action["reason"] == "agent-retired" and "latest denial" not in action["message"]
+

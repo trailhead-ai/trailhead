@@ -102,7 +102,7 @@
       "branches": [
         {
           "name": "builder",
-          "agent": "council-reviewer",
+          "agent": "council-builder",
           "procedure": [
             "agents/builder.md",
             "skills/_shared/council.md",
@@ -117,7 +117,7 @@
         },
         {
           "name": "breaker",
-          "agent": "council-reviewer",
+          "agent": "council-breaker",
           "procedure": [
             "agents/breaker.md",
             "skills/_shared/council.md",
@@ -132,7 +132,7 @@
         },
         {
           "name": "attacker",
-          "agent": "council-reviewer",
+          "agent": "council-attacker",
           "procedure": [
             "agents/attacker.md",
             "skills/_shared/council.md",
@@ -147,7 +147,7 @@
         },
         {
           "name": "advocate",
-          "agent": "council-reviewer",
+          "agent": "council-advocate",
           "procedure": [
             "agents/advocate.md",
             "skills/_shared/council.md",

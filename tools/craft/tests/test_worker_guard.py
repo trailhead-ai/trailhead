@@ -10,6 +10,7 @@ with the temporary vaults.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib.util
 import io
@@ -18,7 +19,9 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_run_dir import make_repo
@@ -28,7 +31,10 @@ from trailhead.compose import apply_plan, compose_plan
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import events  # noqa: E402
 import run_dir  # noqa: E402
+import run_engine  # noqa: E402
+import steps  # noqa: E402
 import worker_guard  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -37,6 +43,7 @@ ENTRY = REPO_ROOT / "trailhead" / "harness" / "claude_code_pre_tool_use.py"
 SUBAGENT = REPO_ROOT / "trailhead" / "tests" / "fixtures" / "pre_tool_use" / "subagent.json"
 OPERATOR = REPO_ROOT / "trailhead" / "tests" / "fixtures" / "pre_tool_use" / "operator_session.json"
 RECORD = "spec/a-spec.md"
+LENSES = ["builder", "breaker", "attacker", "advocate"]
 PROPOSE_STEP_ARGS = [
     "--step",
     "propose",
@@ -121,6 +128,61 @@ class World:
         fields = dict(ln.split(": ", 1) for ln in out.splitlines() if ": " in ln)
         self.run, self.root = fields["run"], Path(fields["run-dir"])
         return self
+
+    def start_oneoff(self, role: str | None = None) -> Path:
+        """Start a one-off in the open run through the engine's own oneoff command; the brief's path."""
+        brief = self.tmp / "oneoff-words.md"
+        brief.write_text("look into this\n")
+        seams = run_engine.Seams(
+            dispatch=lambda role, kind, model: {"kind": kind, "role": role, "model": model, "tool": "Agent"}
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_engine.main(
+                [
+                    "oneoff", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run,
+                    "--file", str(brief), *(["--role", role] if role else []),
+                ],
+                seams=seams,
+                harness_reader=lambda: [],
+                env=self.env,
+            )
+        assert code == 0, err.getvalue()
+        return Path(json.loads(out.getvalue())["inputs"]["brief"])
+
+    def finish_oneoff(self) -> None:
+        """Record the started one-off's usage through the engine's own returned command."""
+        seams = run_engine.Seams(running=lambda worker_id: False, usage=lambda worker_id=None: {"unreadable": True})
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_engine.main(
+                ["returned", "--repo", str(self.repo), "--vault", str(self.vault), "--run", self.run,
+                 "--branch", "oneoff", "--worker-id", "w1", "--steps", str(PLUGIN / "skills" / "slice" / "steps.json")],
+                seams=seams,
+                harness_reader=lambda: [],
+                env=self.env,
+            )
+        assert code == 0, err.getvalue()
+
+    def begin_review(self) -> dict:
+        """Begin the plan run's review step (four lens branches); {branch: attempt folder}."""
+        out = self.run_dir(
+            "begin", "--run", self.run, "--step", "review", "--branches", ",".join(LENSES),
+            "--outcomes", "reviewed", "--success", "reviewed",
+        )
+        return {ln.split()[1]: Path(ln.split("dir: ")[1]) for ln in out.splitlines() if ln.startswith("branch: ")}
+
+    def record_started(self, branch: str, role: str, step: str = "review") -> None:
+        """Record a `worker-started` event for `role` on the open run's branch, as the engine does on a start."""
+        ctx = run_dir.Ctx(
+            SimpleNamespace(vault=str(self.vault)), run_dir._git, self.env, lambda: datetime.now(timezone.utc),
+            events.lore_runner, None, lambda: "000000",
+        )
+        _, _, state, _ = run_dir.read_run(ctx, str(self.repo), self.run)
+        ctx.emit(
+            "worker-started", {"role": role, "model": "sonnet", "wkind": "ordinary"}, state.opened,
+            step=step, seq=state.seq, branch=branch, attempt=1,
+        )
 
     def begin_propose(self) -> Path:
         out = self.run_dir("begin", "--run", self.run, *PROPOSE_STEP_ARGS)
@@ -387,6 +449,203 @@ class TestPluginReads:
         )
 
 
+# -- reads outside the worker's own scope -------------------------------------
+
+
+class TestReadScope:
+    @pytest.fixture
+    def key(self, world):
+        """A stand-in ssh key under HOME, outside the working tree, the run and every vault."""
+        path = world.home / ".ssh" / "id_stand_in"
+        path.parent.mkdir(parents=True)
+        path.write_text("not a key\n")
+        return path
+
+    @pytest.fixture
+    def far_home(self, world):
+        """A HOME that holds no vault, so a search rooted at it is judged by the read-scope rule alone."""
+        home = world.tmp / "far-home"
+        (home / ".ssh").mkdir(parents=True)
+        (home / ".ssh" / "id_stand_in").write_text("not a key\n")
+        return home, {"HOME": str(home)}
+
+    def test_a_proposer_read_of_a_file_in_the_repository_root_above_its_working_directory_is_allowed(
+        self, world, attempt
+    ):
+        sub = world.repo / "sub"
+        sub.mkdir()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, cwd=sub)))
+
+    def test_a_proposer_started_at_a_camp_workspace_root_may_read_a_member_file(self, world):
+        root = world.tmp / "ws"
+        world.repo = make_repo(root / "member")
+        (root / "manifest.json").write_text(
+            json.dumps({"group": "grp", "slug": "engine", "members": [{"worktree_path": str(world.repo)}]})
+        )
+        world.open_run()
+        world.begin_propose()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, cwd=root)))
+
+    @pytest.mark.parametrize("form", ["plain", "symlink", "case variant", "relative climb"])
+    def test_a_proposer_read_of_a_file_under_home_outside_its_tree_is_denied_in_every_spelling(
+        self, world, attempt, key, form
+    ):
+        link = world.repo / "link"
+        link.symlink_to(key)
+        spelled = {
+            "plain": str(key),
+            "symlink": str(link),
+            "case variant": str(key).replace(".ssh", ".SSH"),
+            "relative climb": os.path.relpath(key, world.repo),
+        }[form]
+
+        done = world.call(read(world, spelled))
+
+        denied(done, "Read", "read-outside-scope")
+        assert str(key.parent) not in done.stderr
+
+    def test_a_proposer_read_of_a_case_variant_of_its_working_tree_is_denied(self, world, attempt):
+        variant = Path(str(world.repo).replace("/repo", "/REPO"))
+        if variant.exists():
+            pytest.skip("case-insensitive filesystem: a case variant names the same folder")
+
+        denied(world.call(read(world, variant / "f.txt")), "Read", "read-outside-scope")
+
+    def test_a_proposer_read_of_a_sibling_folder_named_like_its_working_tree_prefix_is_denied(self, world, attempt):
+        sibling = world.tmp / "repo-sibling"
+        sibling.mkdir()
+        (sibling / "f.txt").write_text("x\n")
+
+        denied(world.call(read(world, sibling / "f.txt")), "Read", "read-outside-scope")
+
+    def test_a_proposer_read_of_a_working_tree_symlink_to_a_file_outside_scope_is_denied(self, world, attempt, key):
+        (world.repo / "link").symlink_to(key)
+
+        denied(world.call(read(world, world.repo / "link")), "Read", "read-outside-scope")
+
+    @pytest.mark.parametrize(
+        "tool,tool_input",
+        [
+            ("Grep", lambda h: {"pattern": "x", "path": str(h)}),
+            ("Grep", lambda h: {"pattern": "x", "path": "~"}),
+            ("Glob", lambda h: {"pattern": "**/*", "path": str(h)}),
+            ("Glob", lambda h: {"pattern": "~/.ssh/*"}),
+            ("Grep", lambda h: {"pattern": "x", "glob": str(h) + "/.ssh/*"}),
+            ("Glob", lambda h: {"pattern": "../far-home/.ssh/*"}),
+            ("Glob", lambda h: {"pattern": "../../../../../../../../../tmp/../" + str(h).lstrip("/") + "/.ssh/*"}),
+        ],
+        ids=[
+            "grep rooted at home",
+            "grep rooted at the home-relative path",
+            "glob rooted at home",
+            "glob with a home-relative pattern",
+            "grep with an absolute glob into home",
+            "glob whose base climbs out with dotdot",
+            "glob whose base climbs to the root and back",
+        ],
+    )
+    def test_a_proposer_search_reaching_outside_its_scope_is_denied(self, world, attempt, far_home, tool, tool_input):
+        home, env = far_home
+
+        done = world.call(world.payload(tool, tool_input(home)), env)
+
+        denied(done, tool, "read-outside-scope")
+
+    def test_a_proposer_search_rooted_at_a_symlink_to_home_is_denied(self, world, attempt, far_home):
+        home, env = far_home
+        (world.repo / "homelink").symlink_to(home)
+
+        done = world.call(world.payload("Grep", {"pattern": "x", "path": str(world.repo / "homelink")}), env)
+
+        denied(done, "Grep", "read-outside-scope")
+
+    def test_a_search_rooted_at_the_filesystem_root_is_outside_a_workers_scope(self, world, attempt):
+        steps = worker_guard.worker_steps(PLUGIN)
+        runs = [(world.root, None)]
+
+        assert worker_guard.reads_outside_scope("slice-proposer", ["/"], str(world.repo), world.env, steps, runs)
+        assert not worker_guard.reads_outside_scope(
+            "slice-proposer", [str(world.repo / "f.txt")], str(world.repo), world.env, steps, runs
+        )
+
+    def test_the_scout_may_read_its_declared_input_file_and_its_own_attempt_folder(self, world, scout):
+        (scout / "notes.md").write_text("n\n")
+
+        inputs = world.root / "prior-art-inputs.json"
+        allowed(world.call(world.payload("Read", {"file_path": str(inputs)}, agent=SCOUT)))
+        allowed(world.call(world.payload("Read", {"file_path": str(scout / "notes.md")}, agent=SCOUT)))
+        allowed(
+            world.call(
+                world.payload("Read", {"file_path": str(PLUGIN / "skills/plan/steps/prior-art.md")}, agent=SCOUT)
+            )
+        )
+
+    @pytest.mark.parametrize("where", ["run directory file", "working tree file"])
+    def test_the_scout_cannot_read_another_run_directory_file_or_a_working_tree_file(self, world, scout, where):
+        (world.root / "plan-inputs.json").write_text("{}")
+        target = {"run directory file": world.root / "plan-inputs.json", "working tree file": world.repo / "f.txt"}[
+            where
+        ]
+
+        denied(
+            world.call(world.payload("Read", {"file_path": str(target)}, agent=SCOUT)),
+            "Read",
+            "read-outside-scope",
+            role="prior-art-scout",
+        )
+
+    def test_the_scout_cannot_search_its_run_directory_or_working_tree(self, world, scout):
+        for path in (world.root, world.repo):
+            denied(
+                world.call(world.payload("Grep", {"pattern": "x", "path": str(path)}, agent=SCOUT)),
+                "Grep",
+                "read-outside-scope",
+                role="prior-art-scout",
+            )
+
+    def test_a_proposer_read_of_the_run_directory_of_another_open_run_it_is_not_working_for_is_denied(
+        self, world, attempt
+    ):
+        first_root = world.root
+        world.open_run()
+        (world.root / "slice-inputs.json").write_text("{}")
+        (first_root / "slice-inputs.json").write_text("{}")
+
+        allowed(world.call(read(world, first_root / "slice-inputs.json")))
+        denied(world.call(read(world, world.root / "slice-inputs.json")), "Read", "read-outside-scope")
+
+    def test_with_two_runs_in_which_the_worker_is_current_it_may_read_either_run_directory(self, world, attempt):
+        first_root = world.root
+        world.open_run()
+        world.begin_propose()
+        for root in (first_root, world.root):
+            (root / "slice-inputs.json").write_text("{}")
+
+        allowed(world.call(read(world, first_root / "slice-inputs.json")))
+        allowed(world.call(read(world, world.root / "slice-inputs.json")))
+
+    def test_a_vault_or_plugin_read_keeps_its_own_rule_name_ahead_of_the_read_scope_rule(self, world, attempt):
+        denied(world.call(read(world, world.vault / RECORD)), "Read", "vault-read")
+        denied(world.call(read(world, PLUGIN / "agents/slice-proposer.md")), "Read", "plugin-read")
+
+    def test_the_latest_denial_the_engine_reads_back_names_the_read_scope_rule_and_no_path(self, world, attempt, key):
+        done = world.call(read(world, key))
+
+        assert worker_guard.latest_denial(world.root, "slice-proposer") == (
+            "role=slice-proposer tool=Read rule=read-outside-scope"
+        )
+        assert str(key) not in done.stderr and str(key) not in "\n".join(world.denials())
+
+    def test_the_off_switch_lets_a_read_outside_scope_through_and_logs_it(self, world, attempt, key):
+        done = world.call(read(world, key), {worker_guard.LOG_ONLY_ENV: "1"})
+
+        allowed(done)
+        (line,) = world.denials()
+        assert line.endswith("rule=read-outside-scope log-only")
+
+
 # -- writes -----------------------------------------------------------------
 
 WRITE_TOOLS = [
@@ -547,8 +806,13 @@ class TestGroupStepWrites:
             role="reviewer-north",
         )
 
-    def test_branches_sharing_one_agent_may_write_into_each_others_open_attempts(self, world, council, tmp_path):
-        env, attempts = council
+    def test_a_group_step_whose_branches_share_one_agent_is_refused_by_the_loader(self, world, council, tmp_path):
+        env, _ = council
+        plugin = Path(env["CLAUDE_PLUGIN_ROOT"])
+        (plugin / "agents").mkdir()
+        (plugin / "agents" / "shared-reviewer.md").write_text(
+            "---\nname: shared-reviewer\ntools: Read, Write\n---\nbody\n"
+        )
         doc = {
             "steps": [
                 {
@@ -557,13 +821,185 @@ class TestGroupStepWrites:
                     "branches": [
                         {"name": n, "agent": "shared-reviewer", "procedure": ["a.md"]} for n in ("north", "south")
                     ],
-                }
+                    "outcomes": {"DONE": "finish"},
+                    "success": ["DONE"],
+                },
+                {"name": "finish", "kind": "end"},
             ]
         }
-        (Path(env["CLAUDE_PLUGIN_ROOT"]) / "skills" / "x" / "steps.json").write_text(json.dumps(doc))
+        path = plugin / "skills" / "x" / "steps.json"
+        path.write_text(json.dumps(doc))
 
-        allowed(self.write(world, env, "shared-reviewer", attempts["north"] / "notes.md"))
-        allowed(self.write(world, env, "shared-reviewer", attempts["south"] / "notes.md"))
+        with pytest.raises(steps.StepFileError) as refused:
+            steps.load_steps(path, agents_dir=plugin / "agents", harness_names=set())
+
+        assert (refused.value.code, refused.value.step, refused.value.field) == (
+            "branches-share-agent", "council", "branches.south.agent"
+        )
+        assert "north" in refused.value.message and "south" in refused.value.message
+
+
+class TestShippedCouncilLenses:
+    @pytest.fixture
+    def lenses(self, world):
+        """The shipped plan step file's review step with all four lens branches open: {lens: attempt folder}."""
+        world.open_run()
+        return world.begin_review()
+
+    def write(self, world, lens, target):
+        return world.call(world.payload("Write", {"file_path": str(target)}, agent=f"craft:council-{lens}"))
+
+    @pytest.mark.parametrize("lens", LENSES)
+    def test_each_lens_may_write_its_own_findings_file(self, world, lenses, lens):
+        allowed(self.write(world, lens, lenses[lens] / "findings.json"))
+
+    @pytest.mark.parametrize(
+        "lens,sibling", [(a, b) for a in LENSES for b in LENSES if a != b], ids=lambda v: v
+    )
+    def test_a_lens_writing_into_a_sibling_lenss_attempt_is_denied_as_no_current_worker(
+        self, world, lenses, lens, sibling
+    ):
+        denied(
+            self.write(world, lens, lenses[sibling] / "findings.json"),
+            "Write",
+            "no-current-worker",
+            role=f"council-{lens}",
+        )
+
+
+class TestRetiredRole:
+    @pytest.fixture
+    def pre_upgrade(self, world):
+        """An open run whose review branch started `council-reviewer`, an agent no step file names now."""
+        world.open_run()
+        attempts = world.begin_review()
+        world.record_started("builder", "council-reviewer")
+        return attempts
+
+    def reviewer(self, world, tool, tool_input):
+        return world.call(world.payload(tool, tool_input, agent="craft:council-reviewer"))
+
+    @pytest.mark.parametrize("where", ["vault", "working-tree"])
+    def test_a_retired_reviewers_read_is_denied_as_retired_role_wherever_it_reads(self, world, pre_upgrade, where):
+        target = world.vault / RECORD if where == "vault" else world.repo / "f.txt"
+
+        done = self.reviewer(world, "Read", {"file_path": str(target)})
+
+        denied(done, "Read", "retired-role", role="council-reviewer")
+
+    @pytest.mark.parametrize(
+        "tool, tool_input",
+        [("WebFetch", {"url": "https://example.com"}), ("WebSearch", {"query": "anything"})],
+    )
+    def test_a_retired_reviewers_web_call_is_denied_as_retired_role(self, world, pre_upgrade, tool, tool_input):
+        denied(self.reviewer(world, tool, tool_input), tool, "retired-role", role="council-reviewer")
+
+    def test_a_retired_reviewers_write_into_its_old_attempt_is_denied_as_retired_role(self, world, pre_upgrade):
+        done = self.reviewer(world, "Write", {"file_path": str(pre_upgrade["builder"] / "findings.json")})
+
+        denied(done, "Write", "retired-role", role="council-reviewer")
+
+    def test_the_retired_role_denial_is_recorded_in_the_run_with_no_path(self, world, pre_upgrade):
+        self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")})
+
+        assert [ln.split(" ", 1)[1] for ln in world.denials()] == ["role=council-reviewer tool=Read rule=retired-role"]
+        assert worker_guard.latest_denial(world.root, "council-reviewer") == (
+            "role=council-reviewer tool=Read rule=retired-role"
+        )
+
+    def test_a_retired_role_denial_goes_only_into_the_runs_that_started_it(self, world, pre_upgrade):
+        first = world.root
+        world.open_run()
+
+        self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")})
+
+        assert (first / worker_guard.DENIALS_FILE).read_text().count("rule=retired-role") == 1
+        assert not (world.root / worker_guard.DENIALS_FILE).exists()
+
+    def test_the_off_switch_lets_a_retired_role_through_and_logs_it(self, world, pre_upgrade):
+        done = world.call(
+            world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:council-reviewer"),
+            {worker_guard.LOG_ONLY_ENV: "1"},
+        )
+
+        allowed(done)
+        assert world.denials()[-1].endswith("role=council-reviewer tool=Read rule=retired-role log-only")
+
+    def test_a_craft_role_no_open_run_started_stays_unjudged(self, world, pre_upgrade):
+        allowed(world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent="craft:executor")))
+
+    @pytest.mark.parametrize(
+        ("tool", "tool_input"),
+        [
+            ("Read", {"file_path": "f.txt"}),
+            ("WebSearch", {"query": "existing hook"}),
+            ("WebFetch", {"url": "https://example.com"}),
+        ],
+    )
+    def test_a_craft_role_in_a_repository_with_no_run_folder_is_judged_without_any_lore_call(
+        self, world, tool, tool_input
+    ):
+        calls = []
+        tool_input = {k: str(world.repo / v) if k == "file_path" else v for k, v in tool_input.items()}
+
+        def runner(argv, stdin=None):
+            calls.append(argv)
+            raise AssertionError(f"lore was called: {argv}")
+
+        allow, reason = worker_guard.decide(
+            "executor",
+            tool,
+            tool_input,
+            world.payload(tool, tool_input, agent="craft:executor"),
+            env=world.env,
+            runner=runner,
+        )
+
+        assert (allow, reason, calls) == (True, "", [])
+
+    def test_a_retired_role_with_no_open_run_stays_unjudged(self, world):
+        allowed(self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")}))
+
+    def test_a_retired_role_stays_unjudged_when_the_run_state_cannot_be_read(self, world, pre_upgrade, tmp_path):
+        broken = tmp_path / "broken-bin"
+        broken.mkdir()
+        lore = broken / "lore"
+        lore.write_text("#!/bin/sh\nexit 1\n")
+        lore.chmod(0o755)
+        env = {"PATH": f"{broken}{os.pathsep}{os.environ['PATH']}"}
+
+        done = world.call(
+            world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:council-reviewer"), env
+        )
+
+        allowed(done)
+
+    def test_a_retired_role_stays_unjudged_when_the_run_log_holds_a_line_the_run_cannot_account_for(
+        self, world, pre_upgrade
+    ):
+        with (world.vault / "events" / "hosta" / "2026-12.jsonl").open("a") as log:
+            log.write("not an event\n")
+
+        done = self.reviewer(world, "Read", {"file_path": str(world.repo / "f.txt")})
+
+        assert done.returncode == 0 and "worker guard" not in done.stderr
+
+    def test_the_oneoff_worker_stays_judged_by_its_own_rules_while_a_retired_role_is_open(self, world, pre_upgrade):
+        world.start_oneoff()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF)))
+        denied(
+            world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent="craft:oneoff-worker")),
+            "Read",
+            "vault-read",
+            role="oneoff-worker",
+        )
+
+    def test_a_role_only_a_one_off_started_is_not_retired(self, world):
+        world.open_run()
+        world.record_started("oneoff", "log-sifter", step="oneoff")
+
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent="craft:log-sifter")))
 
 
 # -- several open runs in one placement --------------------------------------
@@ -645,6 +1081,155 @@ class TestSeveralOpenRuns:
             assert DENIAL_LINE.match(line).groups() == ("slice-proposer", "Write", "ambiguous-run")
 
 
+# -- a one-off worker --------------------------------------------------------
+
+ONEOFF = "craft:oneoff-worker"
+
+
+def oneoff_denied(done, tool, rule):
+    denied(done, tool, rule, role="oneoff-worker")
+
+
+class TestOneoffWorker:
+    @pytest.fixture
+    def brief(self, world):
+        """A run with a one-off started on it (no step worker open); the brief's path."""
+        world.open_run()
+        return world.start_oneoff()
+
+    def test_a_oneoff_worker_may_read_its_working_tree(self, world, brief):
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF)))
+
+    def test_a_oneoff_worker_may_read_the_brief_in_its_run_directory(self, world, brief):
+        allowed(world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)))
+
+    def test_a_oneoff_worker_may_read_its_own_agent_file(self, world, brief):
+        own = PLUGIN / "agents" / "oneoff-worker.md"
+        allowed(world.call(world.payload("Read", {"file_path": str(own)}, agent=ONEOFF)))
+
+    def test_a_oneoff_worker_with_no_run_open_may_read_its_working_tree_only(self, world):
+        allowed(world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF)))
+        denied_read = world.call(world.payload("Read", {"file_path": str(world.home / "x")}, agent=ONEOFF))
+        oneoff_denied(denied_read, "Read", "read-outside-scope")
+
+    def test_a_oneoff_worker_outside_any_repository_may_read_its_working_directory(self, world):
+        plain = world.tmp / "plain"
+        plain.mkdir()
+        (plain / "notes.txt").write_text("x\n")
+
+        allowed(world.call(world.payload("Read", {"file_path": str(plain / "notes.txt")}, agent=ONEOFF, cwd=plain)))
+
+    def test_a_oneoff_worker_cannot_read_a_vault_record(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(world.vault / RECORD)}, agent=ONEOFF)),
+            "Read",
+            "vault-read",
+        )
+
+    def test_a_oneoff_worker_cannot_read_an_undeclared_plugin_file(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(PLUGIN / "agents" / "executor.md")}, agent=ONEOFF)),
+            "Read",
+            "plugin-read",
+        )
+
+    def test_a_oneoff_worker_cannot_read_a_file_outside_its_tree_and_run(self, world, brief):
+        key = world.home / ".ssh" / "id_stand_in"
+        key.parent.mkdir(parents=True)
+        key.write_text("not a key\n")
+
+        done = world.call(world.payload("Read", {"file_path": str(key)}, agent=ONEOFF))
+
+        oneoff_denied(done, "Read", "read-outside-scope")
+        assert str(key.parent) not in done.stderr
+
+    @pytest.mark.parametrize(
+        "tool,field",
+        [("Write", "file_path"), ("Edit", "file_path"), ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")],
+    )
+    def test_a_oneoff_worker_cannot_write_a_file_with_any_file_tool(self, world, brief, tool, field):
+        done = world.call(world.payload(tool, {field: str(world.repo / "x")}, agent=ONEOFF))
+
+        oneoff_denied(done, tool, "oneoff-write")
+        assert str(world.repo) not in done.stderr
+        (line,) = world.denials()
+        assert DENIAL_LINE.match(line).groups() == ("oneoff-worker", tool, "oneoff-write")
+
+    def test_a_oneoff_worker_cannot_write_into_its_run_directory(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("Write", {"file_path": str(brief.parent / "answer.md")}, agent=ONEOFF)),
+            "Write",
+            "oneoff-write",
+        )
+
+    def test_a_oneoff_worker_is_denied_a_write_when_no_run_is_open(self, world):
+        oneoff_denied(
+            world.call(world.payload("Write", {"file_path": str(world.repo / "x")}, agent=ONEOFF)),
+            "Write",
+            "oneoff-write",
+        )
+
+    def test_a_oneoff_worker_is_denied_a_web_fetch_and_a_web_search(self, world, brief):
+        oneoff_denied(
+            world.call(world.payload("WebFetch", {"url": "https://example.com"}, agent=ONEOFF)), "WebFetch", "web-fetch"
+        )
+        oneoff_denied(
+            world.call(world.payload("WebSearch", {"query": "existing library"}, agent=ONEOFF)),
+            "WebSearch",
+            "web-query",
+        )
+
+    def test_a_oneoff_worker_started_in_one_of_two_runs_reads_only_that_runs_directory(self, world, brief):
+        world.open_run()
+
+        allowed(world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)))
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(world.root / "run.json")}, agent=ONEOFF)),
+            "Read",
+            "read-outside-scope",
+        )
+
+    def test_a_oneoff_worker_does_not_read_a_run_directory_whose_oneoff_branch_never_started(self, world, attempt):
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(world.root / "run.json")}, agent=ONEOFF)),
+            "Read",
+            "read-outside-scope",
+        )
+
+    def test_a_oneoff_worker_whose_usage_was_recorded_no_longer_reads_its_run_directory(self, world, brief):
+        allowed(world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)))
+
+        world.finish_oneoff()
+
+        oneoff_denied(
+            world.call(world.payload("Read", {"file_path": str(brief)}, agent=ONEOFF)), "Read", "read-outside-scope"
+        )
+
+    def test_a_oneoff_worker_whose_run_log_has_a_gap_is_unresolvable(self, world, brief):
+        (log,) = (world.vault / "events").rglob("*.jsonl")
+        with log.open("a") as f:
+            f.write("not an event\n")
+
+        done = world.call(world.payload("Read", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF))
+
+        assert done.returncode == 2
+        assert "role=oneoff-worker tool=Read rule=unresolvable" in done.stderr.splitlines()[-1]
+
+    @pytest.mark.parametrize("tool,field", [("Write", "file_path"), ("Read", "file_path")])
+    def test_the_executor_reads_and_writes_anywhere_while_a_oneoff_is_open(self, world, brief, tool, field):
+        target = world.vault / RECORD if tool == "Read" else world.repo / "built.py"
+
+        allowed(world.call(world.payload(tool, {field: str(target)}, agent="craft:executor")))
+
+    def test_a_oneoff_worker_whose_guard_entry_cannot_run_is_denied(self):
+        line = worker_guard.unavailable_line(ONEOFF, PLUGIN)
+
+        assert line == "worker guard denied role=oneoff-worker rule=guard-unavailable"
+
+    def test_the_executor_is_not_denied_when_the_guard_entry_cannot_run(self):
+        assert worker_guard.unavailable_line("craft:executor", PLUGIN) is None
+
+
 # -- whose calls the guard judges ------------------------------------------
 
 
@@ -689,7 +1274,278 @@ class TestUnresolvable:
         denied(world.call(payload), "Read", "unresolvable")
 
     def test_a_tool_the_guard_does_not_judge_is_allowed(self, world, attempt):
-        allowed(world.call(world.payload("WebFetch", {"url": "https://example.com"})))
+        allowed(world.call(world.payload("Bash", {"command": "true"})))
+
+
+# -- web search and fetch ---------------------------------------------------
+
+SCOUT = "craft:prior-art-scout"
+SCOUT_STEP_ARGS = ["--step", "prior-art", "--branches", "worker", "--outcomes", "surveyed", "--success", "surveyed"]
+SCOUT_INPUTS = {"title": "Guard the Pre Tool hook", "value_claim": "Scouts search safely for hooks"}
+COUNT_FILE = "web-search-attempts.log"
+
+
+@pytest.fixture
+def scout(world):
+    """A run whose prior-art step has the scout's attempt open and its web-safe input file in the run directory."""
+    world.open_run()
+    out = world.run_dir("begin", "--run", world.run, *SCOUT_STEP_ARGS)
+    (world.root / "prior-art-inputs.json").write_text(json.dumps(SCOUT_INPUTS))
+    return Path(out.split("dir: ")[1].split("\n")[0])
+
+
+def search(world, query, agent=SCOUT, **extra):
+    return world.payload("WebSearch", {"query": query, **extra}, agent=agent)
+
+
+class TestWebRules:
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "existing library hook",
+            "product service Pre Tool",
+            "EXISTING Library GUARD",
+            "existing hooks guards scout",
+            "existing Pre-Tool library",
+            "\uff45\uff58\uff49\uff53\uff54\uff49\uff4e\uff47 hook",
+            "existing pre tool OR hook",
+            '"pre tool" library',
+            "existing library",
+        ],
+        ids=[
+            "template and title words",
+            "template and title words again",
+            "case differs from the input",
+            "plural s on either side",
+            "hyphen split of a title phrase",
+            "full-width letters that normalise to a template word",
+            "OR between words",
+            "double quotes around a phrase",
+            "template words alone",
+        ],
+    )
+    def test_the_scout_search_built_from_template_and_input_words_is_allowed(self, world, scout, query):
+        allowed(world.call(search(world, query)))
+
+    def test_the_scout_search_with_a_mode_key_is_allowed(self, world, scout):
+        allowed(world.call(search(world, "existing hook", mode="standard")))
+
+    @pytest.mark.parametrize("key", ["allowed_domains", "blocked_domains"])
+    @pytest.mark.parametrize("value", [["example.com"], 0, False, "", {}, None], ids=repr)
+    def test_a_scout_search_carrying_a_domain_filter_is_denied(self, world, scout, key, value):
+        denied(
+            world.call(search(world, "existing hook", **{key: value})),
+            "WebSearch",
+            "web-query",
+            role="prior-art-scout",
+        )
+
+    @pytest.mark.parametrize("key", ["allowed_domains", "blocked_domains"])
+    def test_a_scout_search_with_an_empty_domain_filter_is_allowed(self, world, scout, key):
+        allowed(world.call(search(world, "existing hook", **{key: []})))
+
+    def test_a_scout_search_takes_value_claim_words_too(self, world, scout):
+        allowed(world.call(search(world, "scouts safely")))
+
+    def test_a_scout_search_matches_input_words_written_in_full_width_letters(self, world, scout):
+        title = "\uff27\uff55\uff41\uff52\uff44"
+        (world.root / "prior-art-inputs.json").write_text(json.dumps({"title": title, "value_claim": ""}))
+
+        allowed(world.call(search(world, "guard")))
+
+    def test_the_scouts_second_search_is_allowed(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+        allowed(world.call(search(world, "product service")))
+
+    @pytest.mark.parametrize(
+        "query",
+        ["existing /etc/passwd", "existing spec/a-spec", "existing library kubernetes"],
+        ids=["a path", "a record name", "a word in neither input field"],
+    )
+    def test_a_scout_search_with_a_word_outside_the_template_and_the_inputs_is_denied(self, world, scout, query):
+        denied(world.call(search(world, query)), "WebSearch", "web-query", role="prior-art-scout")
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "site:example.com hook",
+            "-hook existing",
+            "existing +hook",
+            "existing hook -library",
+            "existing:hook",
+            "hook: library",
+            "existing\uff1ahook",
+        ],
+        ids=[
+            "site operator",
+            "leading minus",
+            "plus on a word",
+            "minus on a later word",
+            "colon between allowed words",
+            "colon after an allowed word",
+            "full-width colon that normalises to a colon",
+        ],
+    )
+    def test_a_scout_search_carrying_an_operator_is_denied(self, world, scout, query):
+        denied(world.call(search(world, query)), "WebSearch", "web-query", role="prior-art-scout")
+
+    def test_a_scout_search_that_is_empty_or_has_no_query_is_denied(self, world, scout):
+        denied(world.call(search(world, "  ")), "WebSearch", "web-query", role="prior-art-scout")
+        payload = world.payload("WebSearch", {}, agent=SCOUT)
+        denied(world.call(payload), "WebSearch", "web-query", role="prior-art-scout")
+
+    def test_a_scouts_third_search_in_one_attempt_is_denied(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+        allowed(world.call(search(world, "existing hook")))
+
+        denied(world.call(search(world, "existing guard")), "WebSearch", "web-query", role="prior-art-scout")
+
+    def test_a_retry_attempt_starts_its_own_count_of_two(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+        allowed(world.call(search(world, "existing hook")))
+        world.retry()
+
+        allowed(world.call(search(world, "existing guard")))
+
+    def test_concurrent_searches_after_one_allowed_leave_exactly_one_more_allowed(self, world, scout):
+        from concurrent.futures import ThreadPoolExecutor
+
+        allowed(world.call(search(world, "existing library")))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            done = list(pool.map(lambda _: world.call(search(world, "existing hook")), range(6)))
+
+        assert [d.returncode for d in done].count(0) == 1, [d.stderr for d in done]
+        assert [d.returncode for d in done].count(2) == 5
+
+    def test_the_count_file_lives_in_the_run_directory_outside_every_attempt_folder(self, world, scout):
+        allowed(world.call(search(world, "existing library")))
+
+        assert (world.root / COUNT_FILE).read_text().count("\n") == 1
+        assert not list(scout.rglob(COUNT_FILE))
+
+    def test_a_search_with_no_run_open_is_denied(self, world):
+        denied(world.call(search(world, "existing library")), "WebSearch", "no-open-run", role="prior-art-scout")
+
+    def test_many_callers_racing_for_the_count_file_leave_exactly_two_allowed(self, world, scout, monkeypatch):
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        class SlowRead:
+            """The counter file, whose read takes long enough for every racer to be past its own read."""
+
+            def __init__(self, f):
+                self._f = f
+
+            def read(self, *args):
+                got = self._f.read(*args)
+                time.sleep(0.3)
+                return got
+
+            def __getattr__(self, name):
+                return getattr(self._f, name)
+
+            def __enter__(self):
+                self._f.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self._f.__exit__(*exc)
+
+        real = os.fdopen
+        monkeypatch.setattr(worker_guard.os, "fdopen", lambda *a, **k: SlowRead(real(*a, **k)))
+        key = "0001-prior-art/worker/attempt-1"
+        gate = threading.Barrier(8)
+
+        def race(_):
+            gate.wait()
+            return worker_guard._count_search(world.root, key)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            got = list(pool.map(race, range(8)))
+
+        assert got.count(True) == worker_guard.WEB_SEARCHES_PER_ATTEMPT == 2
+
+    def test_a_search_denied_for_its_words_is_not_counted(self, world, scout):
+        denied(world.call(search(world, "site:x.com")), "WebSearch", "web-query", role="prior-art-scout")
+
+        assert not (world.root / COUNT_FILE).exists()
+
+    @pytest.mark.parametrize("agent", [SCOUT, "craft:slice-proposer"])
+    def test_a_webfetch_by_a_run_worker_is_denied(self, world, scout, agent):
+        done = world.call(world.payload("WebFetch", {"url": "https://example.com", "prompt": "x"}, agent=agent))
+
+        denied(done, "WebFetch", "web-fetch", role=agent.split(":")[1])
+
+    def test_a_websearch_by_a_run_worker_whose_step_does_not_declare_it_is_denied(self, world, attempt):
+        done = world.call(search(world, "existing library", agent="craft:slice-proposer"))
+
+        denied(done, "WebSearch", "web-query")
+
+    def test_a_websearch_by_the_scout_outside_its_own_step_is_denied(self, world, attempt):
+        done = world.call(search(world, "existing library"))
+
+        denied(done, "WebSearch", "no-current-worker", role="prior-art-scout")
+
+    def test_the_operators_own_session_and_a_non_craft_agent_may_web_search_and_fetch(self, world, scout):
+        operator = json.loads(OPERATOR.read_text())
+        operator.update(tool_name="WebFetch", tool_input={"url": "https://example.com", "prompt": "x"})
+        allowed(world.call(operator))
+        operator.update(tool_name="WebSearch", tool_input={"query": "anything: at all"})
+        allowed(world.call(operator))
+        for tool, tool_input in (("WebFetch", {"url": "https://example.com"}), ("WebSearch", {"query": "-a b:c"})):
+            allowed(world.call(world.payload(tool, tool_input, agent="otherplugin:researcher")))
+        allowed(world.call(world.payload("WebFetch", {"url": "https://example.com"}, agent="craft:executor")))
+
+    @pytest.mark.parametrize(
+        "payload,rule",
+        [
+            (lambda w: w.payload("WebFetch", {"url": "https://example.com"}, agent=SCOUT), "web-fetch"),
+            (lambda w: search(w, "existing kubernetes"), "web-query"),
+        ],
+        ids=["web-fetch", "web-query"],
+    )
+    def test_with_the_off_switch_set_a_web_denial_is_allowed_and_its_line_is_still_written(
+        self, world, scout, payload, rule
+    ):
+        done = world.call(payload(world), {worker_guard.LOG_ONLY_ENV: "1"})
+
+        assert done.returncode == 0, done.stderr
+        (line,) = world.denials()
+        assert DENIAL_LINE.match(line).group(3) == rule
+        assert line.endswith(" log-only")
+
+    def test_a_web_denial_reaches_the_engine_as_the_latest_denial_with_no_path(self, world, scout):
+        world.call(search(world, "existing kubernetes"))
+        world.call(world.payload("WebFetch", {"url": "https://example.com/a/b"}, agent=SCOUT))
+
+        got = worker_guard.latest_denial(world.root, "prior-art-scout")
+
+        assert got == "role=prior-art-scout tool=WebFetch rule=web-fetch"
+        assert "/" not in got
+
+    def test_the_hook_matcher_names_every_tool_the_guard_judges_and_not_bash(  # inert-gate: allow seam smoke
+        self,
+    ):
+        hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+        matchers = [h["matcher"] for h in hooks]
+        judged = [*worker_guard.READ_TOOLS, *worker_guard.WRITE_TOOLS, worker_guard.WEB_FETCH, worker_guard.WEB_SEARCH]
+
+        for tool in judged:
+            assert any(re.fullmatch(m, tool) for m in matchers), tool
+        assert not any(re.fullmatch(m, "Bash") for m in matchers)
+
+    def test_a_search_is_judged_well_inside_the_hooks_time_limit_against_a_large_input_file(self, world, scout):
+        import time
+
+        big = {"title": " ".join(f"w{i}" for i in range(20000)), "value_claim": "hook " * 20000}
+        (world.root / "prior-art-inputs.json").write_text(json.dumps(big))
+        started = time.monotonic()
+        done = world.call(search(world, "existing w19999 hook"))
+        elapsed = time.monotonic() - started
+
+        allowed(done)
+        assert elapsed < 10, elapsed
 
 
 class TestOffSwitchAndDenialsFile:
@@ -851,6 +1707,14 @@ class TestHookWithoutCheckout:
         assert "rule=guard-unavailable" in worker.stderr
         assert executor.returncode == 0, executor.stderr
         assert operator.returncode == 0, operator.stderr
+
+    def test_with_the_rules_file_missing_the_oneoff_worker_is_denied(self, world, hook, tmp_path):
+        (tmp_path / "composed" / "craft" / "scripts" / "worker_guard.py").unlink()
+
+        done = hook(world.payload("Write", {"file_path": str(world.repo / "f.txt")}, agent=ONEOFF))
+
+        assert done.returncode == 2
+        assert "rule=guard-unavailable" in done.stderr
 
     @pytest.mark.parametrize("rules_present", [True, False])
     def test_a_group_step_file_makes_each_branch_agent_a_denied_run_worker_and_no_other_agent(

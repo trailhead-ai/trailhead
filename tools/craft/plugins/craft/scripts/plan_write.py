@@ -22,7 +22,7 @@ says how many writes had landed, and a re-run resumes.
               check's own codes, inputs-missing, no-preparation, inputs-mismatch, already-planned,
               bad-narrowing, narrowing-not-on-coverage, narrowing-drops-everything, covers-refused (or the covers
               gate's own code), entry-not-folded-here, design-doc-missing, design-doc-no-repository,
-              design-doc-detached-head, design-doc-on-default-branch.
+              design-doc-default-unknown, design-doc-on-default-branch.
 
 Every worker-written field that reaches a command or a path is checked before the first write, and one failing value
 refuses the whole plan `unsafe-plan-field`: a task title and each `depends_on` name pass plan_shape.valid_title (the
@@ -55,10 +55,13 @@ The writes, in this order, each skipped when it has already landed:
     design-doc-label  `craft/design-doc=docs/design/<file>` on the parent, when the plan names a design doc.
     design-doc-commit the file, credential-scrubbed, written to that path and committed alone (`git -C <repo> add --`
                     then `commit --only -- <path>`) on the repository's current branch, which must not be its default
-                    branch (the one origin's HEAD names, else `main` or `master`) and must not be a detached HEAD. The
-                    commit is signed or not as the repository's git configuration says. The path may not be, or run
-                    through, a symlink (`design-doc-target-symlink`), and may not already be a tracked file this run
-                    did not write (`design-doc-path-taken`; the intent log shows a resumed run's own doc).
+                    branch. The default is the one origin's HEAD names; when origin exists but its HEAD
+                    is unset, or HEAD is detached, the default cannot be told and the write refuses
+                    `design-doc-default-unknown`; with no origin the defaults are `main`, `master` and a valid
+                    `init.defaultBranch`. The commit is signed or not as the repository's git configuration says. The
+                    path may not be, or run through, a symlink (`design-doc-target-symlink`), and may not already be a
+                    tracked file this run did not write (`design-doc-path-taken`; the intent log shows a resumed run's
+                    own doc).
     write-done      the label `craft/plan-write-run` removed, after every other write has landed. The two other marks
                     stay: only the council's record step clears the pending one.
 
@@ -142,7 +145,8 @@ _AC_RE = re.compile(r"AC[1-9][0-9]*")
 _FOLD_REF_RE = re.compile(r"^spec/([^#\s]+)#(F[1-9][0-9]*)$")
 _LABEL_LINE_RE = re.compile(r"^\*\*([^*\n:]+):\*\*[ \t]*(.*)$")
 _BLOCK_LINE_RE = re.compile(r"^- ([DQ][1-9][0-9]*)\. (.*)$")
-_FENCE_RE = re.compile(r"^\s{0,3}(?:```|~~~)")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _STRUCTURE_RE = re.compile(r"^\s{0,3}(?:#{1,6}(?:[ \t]|$)|\*\*[^*\n]+:\*\*)")
 _REMEDIES = {
     "unsafe-plan-field": "the designer's plan holds a value that cannot be used in a command or a path; design again",
@@ -156,7 +160,10 @@ _REMEDIES = {
     "entry-not-folded-here": "give back only entries folded into this parent; design again",
     "design-doc-missing": "the design step's attempt left no readable design doc; design again",
     "design-doc-no-repository": "the target repository is not a git work tree",
-    "design-doc-detached-head": "switch the target repository to a branch and run this step again",
+    "design-doc-default-unknown": (
+        "run `git remote set-head origin --auto` in the target repository (a detached HEAD: switch to a branch) "
+        "and run this step again"
+    ),
     "design-doc-on-default-branch": (
         "move the work to a branch that is not the repository's default and run this step again"
     ),
@@ -312,16 +319,22 @@ def _slug(name: str) -> str:
 
 
 def _contract_text(text: str) -> str:
-    lines, fenced = [], False
+    lines, opener = [], ""
     for line in text.split("\n"):
         line = safe_keeping_paths(line)
-        if _FENCE_RE.match(line):
-            fenced = not fenced
-        elif not fenced and _STRUCTURE_RE.match(line):
-            line = "\\" + line.lstrip()
+        if opener:
+            closing = _FENCE_CLOSE_RE.match(line)
+            if closing and closing.group(1)[0] == opener[0] and len(closing.group(1)) >= len(opener):
+                opener = ""
+        else:
+            opening = _FENCE_OPEN_RE.match(line)
+            if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+                opener = opening.group(1)
+            elif _STRUCTURE_RE.match(line):
+                line = "\\" + line.lstrip()
         lines.append(line)
-    if fenced:
-        lines.append("```")
+    if opener:
+        lines.append(opener)
     return "\n".join(lines)
 
 
@@ -693,10 +706,19 @@ def _check_branch(ctx: Ctx) -> None:
         raise Refusal("the target repository is not a git work tree", "design-doc-no-repository", 1)
     branch = ctx.git(ctx.repo, ["branch", "--show-current"]).stdout.strip()
     if not branch:
-        raise Refusal("the target repository is on a detached HEAD", "design-doc-detached-head", 1)
+        raise Refusal("the target repository is on a detached HEAD, so there is no branch to judge",
+                      "design-doc-default-unknown", 1)
     head = ctx.git(ctx.repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-    defaults = {head.stdout.strip().removeprefix("origin/")} if head.returncode == 0 and head.stdout.strip() else {
-        "main", "master"}
+    if head.returncode == 0 and head.stdout.strip():
+        defaults = {head.stdout.strip().removeprefix("origin/")}
+    elif "origin" in ctx.git(ctx.repo, ["remote"]).stdout.split():
+        raise Refusal("origin is set but its HEAD is not, so the default branch cannot be told",
+                      "design-doc-default-unknown", 1)
+    else:
+        defaults = {"main", "master"}
+        configured = ctx.git(ctx.repo, ["config", "--get", "init.defaultBranch"]).stdout.strip()
+        if configured and ctx.git(ctx.repo, ["check-ref-format", "--branch", configured]).returncode == 0:
+            defaults.add(configured)
     if branch in defaults:
         raise Refusal(f"the design doc would land on the default branch {branch}", "design-doc-on-default-branch", 1)
 

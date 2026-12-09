@@ -6,7 +6,7 @@ A run worker is an agent that some shipped step file (`skills/*/steps.json`) nam
 harness entry (trailhead/harness/claude_code_pre_tool_use.py) resolves the calling agent to a
 role and calls `decide(role, tool_name, tool_input, payload)` before every Read, Grep, Glob, Write, Edit,
 MultiEdit and NotebookEdit. A role no step file names (the executor, the planner) is not judged here, nor is
-any other tool.
+any other tool. The hook's matcher also names WebSearch and WebFetch.
 
 For a run worker the guard denies:
 
@@ -26,6 +26,14 @@ For a run worker the guard denies:
     write-outside-attempt a Write, Edit, MultiEdit or NotebookEdit whose target is not inside the attempt
                           folder of the open run's current worker, or when that folder is or sits under a
                           symlink;
+    read-outside-scope    a Read, Grep or Glob whose target, search root or pattern base is not under the
+                          working directory or that directory's git repository root, under the run directory
+                          of the run the worker belongs to (the union of its candidate runs' directories when
+                          several are open), or one of the role's declared procedure files; a worker whose
+                          step holds a web tool may read only its step's declared input files in the run
+                          directory, its own attempt folder and its procedure. Compared after
+                          `os.path.realpath` and case-sensitively, never casefolded to allow. The vault and
+                          plugin rules are judged first and keep their names;
     no-open-run           any call when no run is open for the working directory's repository;
     ambiguous-run         a write by a role that is the current worker of more than one open run of the
                           working directory's repository when its target is inside none of those runs' open
@@ -38,11 +46,40 @@ For a run worker the guard denies:
                           to is the one whose current step it is the open worker of; none such is this rule),
                           and a write inside the attempt folder of a branch of the current step that this
                           role is not the worker of;
+    web-fetch             any WebFetch;
+    web-query             a WebSearch by a role whose current step does not declare it in `tools`, whose
+                          query carries a `:` or a word led by `-` or `+` (OR and double quotes are the only
+                          syntax allowed), has a word that is neither a template word (existing, library,
+                          service, product) nor a word of the title or value claim in the step's declared
+                          web-safe input file (case, a trailing s and a hyphen split do not matter), or is the
+                          third search of one attempt. Each search that passes the word checks appends one
+                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder;
+    retired-role          any Read, Grep, Glob or write by a role no step file names that an open run started
+                          (below);
+    oneoff-write          any Write, Edit, MultiEdit or NotebookEdit by the one-off worker (below);
     unresolvable          a call whose paths, working directory or run state cannot be resolved.
 
+The one-off worker. `oneoff-worker` is the agent the engine starts for an operator's one-off request in a run
+(`run_engine.py oneoff`); no step file names it, and it is judged by that role name alone, before and
+apart from the step-file roles above, so no rule about "a role no step file names" applies to it. It holds Read,
+Grep, Glob and Bash. Its reads obey vault-read, plugin-read (only its own agent file is declared) and
+read-outside-scope, the last scoped to the runs of the working directory's repository whose `oneoff` branch has a
+worker started and not finished (with none, to the working tree alone, and a run with no open one-off is outside
+its scope); every file-tool write is `oneoff-write`; WebFetch is `web-fetch` and WebSearch `web-query`. Its denials
+are recorded in the runs it is scoped to. Every other role, the executor included, is untouched by it.
+
 A group step's branches are judged by role: a role is the current worker of every open branch whose declared
-agent it is, and a write is allowed inside the open attempt of any of them. Branches that share one agent can
-therefore write into each other's open attempt folders; only branches with different agents are kept apart.
+agent it is, and a write is allowed inside the open attempt of any of them. The invariant is one agent per branch:
+the step loader refuses a group step whose branches name one agent (`branches-share-agent`), so a branch's
+worker can write only into its own attempt and a write into a sibling branch's attempt is `no-current-worker`.
+
+The retired role. A role that no step file names and that is not the one-off worker is not judged, with one
+exception: when some open run of the working directory's repository has a `worker-started` event of that role
+on a step branch (a run that began before its agent was removed from the step file), the role is denied every
+Read, Grep, Glob, Write, Edit, MultiEdit and NotebookEdit as `retired-role`, and the denial is recorded in each of
+those runs' denials files. A role that only a one-off started (events on the `oneoff` branch), a run whose state
+cannot be read and a repository with no open run leave the role unjudged. The one-off worker is judged first, by
+its own rules, so this rule never reaches it.
 
 Paths are resolved on every call: `~` and relative paths first (relative to the payload's `cwd`), then
 `os.path.realpath`, so a symlink or a `..` cannot name a protected place another way. Read denials also
@@ -61,8 +98,9 @@ Off switch. The operator sets CRAFT_WORKER_GUARD_LOG_ONLY=1 (also true, yes, on)
 environment to make the guard log-only: a call that would be denied is allowed and its line is still
 written. Every deny message names this variable. A worker cannot set it.
 
-Not covered: a Bash call (a run worker has no Bash tool), and a search from a working tree that holds a
-symlink into a vault (the symlink is only followed when it is the search root or part of the pattern base).
+Not covered: a Bash call (a run worker has no Bash tool; the one-off worker has one and the guard does not see
+it, so its shell commands are bounded only by the harness sandbox where one runs), and a search from a working tree
+that holds a symlink into a vault (the symlink is only followed when it is the search root or part of the pattern base).
 A vault outside the lists above is not known to the guard.
 """
 
@@ -72,6 +110,8 @@ import json
 import os
 import re
 import sys
+import unicodedata
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -83,7 +123,17 @@ import run_dir  # noqa: E402
 LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
+ONEOFF_ROLE = "oneoff-worker"
+WEB_DOMAIN_FILTERS = ("allowed_domains", "blocked_domains")
+ONEOFF_BRANCH = "oneoff"
 READ_TOOLS = ("Read", "Grep", "Glob")
+WEB_FETCH = "WebFetch"
+WEB_SEARCH = "WebSearch"
+WEB_TEMPLATE_WORDS = frozenset({"existing", "library", "service", "product"})
+WEB_QUERY_KEYS = ("title", "value_claim")
+WEB_SEARCHES_PER_ATTEMPT = 2
+WEB_COUNT_FILE = "web-search-attempts.log"
+WORD_RE = re.compile(r"[^\W_]+")
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 ROLE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
 TOOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,39}$")
@@ -116,7 +166,8 @@ def _within(target: str, root: str) -> bool:
 
 def worker_steps(plugin_root: Path) -> list[dict]:
     """The worker branches every shipped step file declares, one entry per branch: {"name" (the step), "branch",
-    "agent", "procedure"} (absolute paths). A step without `branches` has the one branch `worker`."""
+    "agent", "procedure" (absolute paths), "tools", "inputs" (the lists the step declares, None when it declares
+    none)}. A step without `branches` has the one branch `worker`."""
     out = []
     for path in sorted(Path(plugin_root).glob("skills/*/steps.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -134,6 +185,8 @@ def worker_steps(plugin_root: Path) -> list[dict]:
                         "branch": branch["name"],
                         "agent": agent,
                         "procedure": [str(Path(plugin_root) / rel) for rel in procedure],
+                        "tools": branch.get("tools"),
+                        "inputs": branch.get("inputs"),
                     }
                 )
     return out
@@ -148,6 +201,8 @@ def unavailable_line(agent_type, plugin_root: Path | None = None) -> str | None:
     if not (isinstance(agent_type, str) and agent_type.startswith("craft:")):
         return None
     role = agent_type[len("craft:") :]
+    if role == ONEOFF_ROLE:
+        return f"worker guard denied role={role} rule=guard-unavailable"
     try:
         named = {s["agent"] for s in worker_steps(plugin_root or _plugin_root(os.environ))}
     except Exception:
@@ -283,19 +338,27 @@ def _is_current_worker(state, role: str, steps: list[dict]) -> bool:
     return bool(_open_branches(state, role, steps))
 
 
+def _open_run_reads(cwd: str, env, lore: _Lore, now, skip_empty: bool = False) -> list:
+    """`run_dir.read_run`'s (runid, run root, state, gaps) for every open run of the working directory's repository,
+    raising `run_dir.Refusal` as run_dir does. With skip_empty, a runs folder that holds no run folder answers none
+    without the event log being read."""
+    ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
+    pl = run_dir._place(ctx.git, cwd, env)
+    if skip_empty and not _holds_a_run_folder(pl.runs_root):
+        return []
+    return [run_dir.read_run(ctx, cwd, o["runid"]) for o, _ in run_dir._open_runs(ctx, pl)]
+
+
 def _open_run(role: str, cwd: str, env, lore: _Lore, now, steps: list[dict]):
     """(run root, state) of the run `role` is working for: the one open run, else the open run whose current
     step has this role's worker branch open. More than one such run is ambiguous-run, carrying each one's
     (run root, state, gaps) as candidates for a write to be placed by its target."""
-    ctx = run_dir.Ctx(SimpleNamespace(vault=None), run_dir._git, env, now, lore, None, lambda: "000000")
     try:
-        pl = run_dir._place(ctx.git, cwd, env)
-        ids = [o["runid"] for o, _ in run_dir._open_runs(ctx, pl)]
-        if not ids:
-            raise run_dir.Refusal("no run is open here", "no-open-run")
-        reads = [run_dir.read_run(ctx, cwd, runid) for runid in ids]
+        reads = _open_run_reads(cwd, env, lore, now)
     except run_dir.Refusal as refusal:
         raise _Deny("no-open-run" if refusal.code in ("no-open-run", "not-a-repo") else "unresolvable") from None
+    if not reads:
+        raise _Deny("no-open-run")
     if len(reads) > 1:
         reads = [r for r in reads if _is_current_worker(r[2], role, steps)]
         if not reads:
@@ -306,6 +369,57 @@ def _open_run(role: str, cwd: str, env, lore: _Lore, now, steps: list[dict]):
     if gaps:
         raise _Deny("unresolvable")
     return root, state
+
+
+def _oneoff_is_open(state) -> bool:
+    here = [e["type"] for e in state.events if e["branch"] == ONEOFF_BRANCH]
+    return sum(t.endswith(".worker-started.v1") for t in here) > sum(t.endswith(".worker-finished.v1") for t in here)
+
+
+def _oneoff_runs(cwd: str, env, lore: _Lore, now) -> list:
+    """(run root, state) of every open run of the working directory's repository with a one-off worker started on
+    its `oneoff` branch and not yet finished; none when no run is open."""
+    try:
+        reads = _open_run_reads(cwd, env, lore, now)
+    except run_dir.Refusal as refusal:
+        if refusal.code in ("no-open-run", "not-a-repo"):
+            return []
+        raise _Deny("unresolvable") from None
+    mine = [r for r in reads if _oneoff_is_open(r[2])]
+    if any(r[3] for r in mine):
+        raise _Deny("unresolvable")
+    return [(r[1], r[2]) for r in mine]
+
+
+def _holds_a_run_folder(runs_root: Path) -> bool:
+    """Whether runs_root holds any directory: every run is opened with its folder, so none means no open run,
+    and the event log need not be read to know it."""
+    try:
+        with os.scandir(runs_root) as entries:
+            return any(e.is_dir(follow_symlinks=False) for e in entries)
+    except OSError:
+        return False
+
+
+def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
+    """The run directories of the open runs of the working directory's repository that started `role` on a step
+    branch; none when no run is open, a run's state cannot be read, or only a one-off started it."""
+    if not (isinstance(cwd, str) and os.path.isabs(cwd) and "\x00" not in cwd):
+        return []
+    try:
+        reads = _open_run_reads(cwd, env, lore, now, skip_empty=True)
+    except Exception:
+        return []
+    started = [
+        r
+        for r in reads
+        if not r[3]
+        and any(
+            e["type"].endswith(".worker-started.v1") and e["branch"] != ONEOFF_BRANCH and e["data"].get("role") == role
+            for e in r[2].events
+        )
+    ]
+    return [r[1] for r in started]
 
 
 def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, state, steps: list[dict]) -> str | None:
@@ -343,15 +457,24 @@ def _record(roots: list, role: str, tool: str, rule: str, now, log_only: bool) -
             pass
 
 
-def latest_denial(run_root, role: str) -> str | None:
+def denials_size(run_root) -> int:
+    """The byte length of a run directory's denial log (0 when there is none): a mark for `latest_denial`'s `since`."""
+    try:
+        return (Path(run_root) / DENIALS_FILE).stat().st_size
+    except OSError:
+        return 0
+
+
+def latest_denial(run_root, role: str, since: int = 0) -> str | None:
     """`role=<r> tool=<t> rule=<x>` of the last denial of `role` that blocked a call in a run directory, or None.
 
-    Another role's lines and the lines the off switch let through are not that role's blocking denials."""
+    Another role's lines and the lines the off switch let through are not that role's blocking denials. With
+    `since`, only lines written after that many bytes of the log (a `denials_size` mark) are read."""
     try:
         fd = os.open(Path(run_root) / DENIALS_FILE, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - DENIALS_TAIL_BYTES))
+            f.seek(max(since, f.tell() - DENIALS_TAIL_BYTES))
             text = f.read().decode("utf-8", "replace")
     except OSError:
         return None
@@ -370,32 +493,46 @@ def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now
     env = os.environ if env is None else env
     now = now or (lambda: datetime.now(timezone.utc))
     steps = worker_steps(_plugin_root(env))
-    if role not in {s["agent"] for s in steps}:
-        return True, ""
-    if tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS:
+    oneoff = role == ONEOFF_ROLE
+    unnamed = not oneoff and role not in {s["agent"] for s in steps}
+    if tool_name not in READ_TOOLS and tool_name not in WRITE_TOOLS and tool_name not in (WEB_FETCH, WEB_SEARCH):
         return True, ""
     lore = _Lore(runner)
     cwd = payload.get("cwd") if isinstance(payload, dict) else None
+    if unnamed:
+        retired = _retired_run_roots(role, cwd, env, lore, now)
+        if not retired:
+            return True, ""
+        return _verdict("retired-role", role, tool_name, retired, env, now)
     root = state = run_rule = None
     record_roots: list = []
     candidates: list = []
     try:
         if not (isinstance(cwd, str) and os.path.isabs(cwd) and "\x00" not in cwd):
             raise _Deny("unresolvable")
-        try:
-            root, state = _open_run(role, cwd, env, lore, now, steps)
-            record_roots = [root]
-        except _Deny as e:
-            run_rule, record_roots, candidates = e.rule, e.roots, e.candidates
-        except Exception:
-            run_rule = "unresolvable"
-        rule = _judge(role, tool_name, tool_input, cwd, env, lore, steps, root, state, run_rule, candidates)
+        if oneoff:
+            runs = _oneoff_runs(cwd, env, lore, now)
+            record_roots = [r for r, _ in runs]
+            rule = _judge_oneoff(tool_name, tool_input, cwd, env, lore, steps, runs)
+        else:
+            try:
+                root, state = _open_run(role, cwd, env, lore, now, steps)
+                record_roots = [root]
+            except _Deny as e:
+                run_rule, record_roots, candidates = e.rule, e.roots, e.candidates
+            except Exception:
+                run_rule = "unresolvable"
+            rule = _judge(role, tool_name, tool_input, cwd, env, lore, steps, root, state, run_rule, candidates)
     except _Deny as e:
         rule = e.rule
     except Exception:
         rule = "unresolvable"
     if rule is None:
         return True, ""
+    return _verdict(rule, role, tool_name, record_roots, env, now)
+
+
+def _verdict(rule: str, role: str, tool_name, record_roots: list, env, now):
     shown = tool_name if isinstance(tool_name, str) and TOOL_RE.fullmatch(tool_name) else "unknown"
     log_only = env.get(LOG_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
     _record(record_roots, role, shown, rule, now, log_only)
@@ -417,6 +554,67 @@ def _stamped_checkout(env) -> Path | None:
         return Path(checkout) if isinstance(checkout, str) and os.path.isabs(checkout) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _repository_root(cwd: str) -> str | None:
+    here = os.path.realpath(cwd)
+    while True:
+        if os.path.exists(os.path.join(here, ".git")):
+            return here
+        parent = os.path.dirname(here)
+        if parent == here:
+            return None
+        here = parent
+
+
+def _declared_procedure(role: str, steps: list[dict], env) -> set[str]:
+    """The real paths of the files the role's steps declare as procedure, under the composed plugin and the stamped
+    source copy."""
+    plugin = _plugin_root(env)
+    roots = [plugin]
+    checkout = _stamped_checkout(env)
+    if checkout is not None:
+        roots.append(checkout / PLUGIN_SOURCE)
+    return {
+        os.path.realpath(str(root / os.path.relpath(p, plugin)))
+        for root in roots
+        for s in steps
+        if s["agent"] == role
+        for p in s["procedure"]
+    }
+
+
+def _holds_web_tool(role: str, state, steps: list[dict]) -> bool:
+    mine = [s for s in steps if s["agent"] == role]
+    here = [s for s in mine if state is not None and s["name"] == state.step] or mine
+    return any(WEB_SEARCH in (s["tools"] or []) for s in here)
+
+
+def reads_outside_scope(role: str, targets: list[str], cwd: str, env, steps: list[dict], runs: list) -> bool:
+    """Whether a read of `targets` (real paths) reaches beyond what a worker of `role` may read.
+
+    `runs` is a list of (run directory, run state) the worker belongs to. The scope is the union over the runs."""
+    procedure = _declared_procedure(role, steps, env)
+    trees, run_roots, files = [], [], set()
+    for root, state in runs:
+        real = os.path.realpath(root)
+        if not _holds_web_tool(role, state, steps):
+            run_roots.append(real)
+            continue
+        here = [s for s in steps if s["agent"] == role and state is not None and s["name"] == state.step]
+        for entry in here:
+            files.update(os.path.realpath(os.path.join(real, name)) for name in entry["inputs"] or [])
+            branch = state.branches.get(entry["branch"])
+            if branch is not None and branch.open:
+                parts = run_dir._attempt_parts(state, entry["branch"], branch.last)
+                run_roots.append(os.path.join(real, *parts))
+    if not any(_holds_web_tool(role, state, steps) for _, state in runs):
+        trees = [os.path.realpath(cwd)]
+        top = _repository_root(cwd)
+        if top is not None:
+            trees.append(top)
+    allowed = trees + run_roots
+    return not all(t in procedure or t in files or any(_within(t, a) for a in allowed) for t in targets)
 
 
 def _reads_plugin(role: str, targets: list[str], steps: list[dict], env) -> bool:
@@ -441,7 +639,105 @@ def _reads_plugin(role: str, targets: list[str], steps: list[dict], env) -> bool
     return False
 
 
+def _words(text: str) -> list[str]:
+    return WORD_RE.findall(unicodedata.normalize("NFKC", text))
+
+
+def _same_word(a: str, b: str) -> bool:
+    a, b = a.casefold(), b.casefold()
+    return a == b or a.removesuffix("s") == b or a == b.removesuffix("s")
+
+
+def _input_words(root: Path, entry: dict) -> list[str]:
+    """The words of the title and value claim in the input files the scout's step declares as web-safe."""
+    found = []
+    for name in entry["inputs"] or []:
+        data = json.loads((root / name).read_text(encoding="utf-8"))
+        for key in WEB_QUERY_KEYS:
+            if isinstance(data.get(key), str):
+                found += _words(data[key])
+    return found
+
+
+def _query_is_allowed(query, allowed_words: list[str]) -> bool:
+    if not isinstance(query, str) or not query.strip() or "\x00" in query:
+        return False
+    text = unicodedata.normalize("NFKC", query)
+    if ":" in text or any(t[0] in "-+" for t in text.split()):
+        return False
+    words = _words(query)
+    return bool(words) and all(
+        w == "OR" or w.casefold() in WEB_TEMPLATE_WORDS or any(_same_word(w, a) for a in allowed_words) for w in words
+    )
+
+
+def _count_search(root: Path, key: str) -> bool:
+    """Append one line for this search and say whether it is among the first WEB_SEARCHES_PER_ATTEMPT of its attempt.
+
+    The line is appended before anything is read back and carries a nonce, so the order of the lines in the file
+    (O_APPEND puts each at the end) decides which caller came first: two concurrent callers cannot both see a count
+    below the limit."""
+    nonce = uuid.uuid4().hex
+    fd = os.open(root / WEB_COUNT_FILE, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+", encoding="utf-8") as f:
+        f.write(f"{key} {nonce}\n")
+        f.flush()
+        f.seek(0)
+        mine = [line.split(" ")[1].strip() for line in f.read().splitlines() if line.split(" ")[0] == key]
+    return mine.index(nonce) < WEB_SEARCHES_PER_ATTEMPT
+
+
+def _web_rule(role, tool, tool_input, steps, root, state, run_rule) -> str | None:
+    if tool == WEB_FETCH:
+        return "web-fetch"
+    if run_rule:
+        return run_rule
+    open_here = _open_branches(state, role, steps)
+    mine = [s for s in steps if s["name"] == state.step and s["agent"] == role and s["branch"] in open_here]
+    if not mine:
+        return "no-current-worker"
+    entry = mine[0]
+    if WEB_SEARCH not in (entry["tools"] or []):
+        return "web-query"
+    if isinstance(tool_input, dict) and any(k in tool_input and tool_input[k] != [] for k in WEB_DOMAIN_FILTERS):
+        return "web-query"
+    query = tool_input.get("query") if isinstance(tool_input, dict) else None
+    if not _query_is_allowed(query, _input_words(root, entry)):
+        return "web-query"
+    parts = run_dir._attempt_parts(state, entry["branch"], state.branches[entry["branch"]].last)
+    return None if _count_search(root, "/".join(parts)) else "web-query"
+
+
+def _judge_oneoff(tool, tool_input, cwd, env, lore, steps, runs) -> str | None:
+    """The one-off worker is judged by its role name, not by a step file: it has no step, no attempt folder and
+    no writes. Its agent file is its only declared procedure."""
+    if tool == WEB_FETCH:
+        return "web-fetch"
+    if tool == WEB_SEARCH:
+        return "web-query"
+    if tool in WRITE_TOOLS:
+        return "oneoff-write"
+    own = [
+        {
+            "name": ONEOFF_BRANCH,
+            "branch": WORKER_BRANCH,
+            "agent": ONEOFF_ROLE,
+            "procedure": [str(_plugin_root(env) / "agents" / f"{ONEOFF_ROLE}.md")],
+            "tools": None,
+            "inputs": None,
+        }
+    ]
+    targets = _targets(tool, tool_input, cwd, env)
+    if any(_touches_a_vault(t, _vault_roots(env, lore)) for t in targets):
+        return "vault-read"
+    if _reads_plugin(ONEOFF_ROLE, targets, own, env):
+        return "plugin-read"
+    return "read-outside-scope" if reads_outside_scope(ONEOFF_ROLE, targets, cwd, env, own, runs) else None
+
+
 def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule, candidates=()) -> str | None:
+    if tool in (WEB_FETCH, WEB_SEARCH):
+        return _web_rule(role, tool, tool_input, steps, root, state, run_rule)
     if tool in READ_TOOLS:
         targets = _targets(tool, tool_input, cwd, env)
         vaults = _vault_roots(env, lore)
@@ -449,7 +745,13 @@ def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule,
             return "vault-read"
         if _reads_plugin(role, targets, steps, env):
             return "plugin-read"
-        return None if run_rule == "ambiguous-run" else run_rule
+        if run_rule == "ambiguous-run":
+            runs = [(c[0], c[1]) for c in candidates]
+        elif run_rule:
+            return run_rule
+        else:
+            runs = [(root, state)]
+        return "read-outside-scope" if reads_outside_scope(role, targets, cwd, env, steps, runs) else None
     if not isinstance(tool_input, dict):
         raise _Deny("unresolvable")
     _text(tool_input.get(WRITE_TOOLS[tool]))

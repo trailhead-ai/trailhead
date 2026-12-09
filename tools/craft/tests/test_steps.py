@@ -680,9 +680,12 @@ def test_a_group_step_loads_with_each_branch_holding_its_own_agent_procedure_and
         ([("a", "safe", {}), ("oneoff", "reader", {})], "branch-name-reserved", "branches.oneoff.name"),
         ([("a", "safe", {}), ("Not Ok", "reader", {})], "bad-branch-name", "branches.Not Ok.name"),
         ([("a", "safe", {"procedure": ["procedures/missing.md"]})], "procedure-not-a-file", "procedure"),
+        ([("a", "safe", {}), ("b", "safe", {})], "branches-share-agent", "branches.b.agent"),
+        ([("a", "reader", {}), ("b", "safe", {}), ("c", "reader", {})], "branches-share-agent", "branches.c.agent"),
+        ([("a", "spawner", {}), ("b", "spawner", {})], "branches-share-agent", "branches.b.agent"),
     ],
     ids=["repeated-name", "agent-starts-agents", "tool-not-declared", "no-tools-line", "reserved", "bad-name",
-         "missing-procedure"],
+         "missing-procedure", "shared-agent", "shared-agent-not-adjacent", "shared-agent-before-tool-checks"],
 )
 def test_a_group_step_with_a_bad_branch_is_refused_before_a_run_starts(tmp_path, agents, branches, code, field):
     err = _refusal(tmp_path, agents, _doc(_group(*branches)))

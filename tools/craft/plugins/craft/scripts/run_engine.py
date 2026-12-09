@@ -5,7 +5,7 @@
     run_engine.py returned --steps FILE --branch B --worker-id ID     (--branch oneoff: records usage only)
     run_engine.py answer   --steps FILE --kind KIND --file F [--outcome O]     (KIND: one of ANSWER_KINDS)
     run_engine.py decide   --option N --basis operator|recommendation|session
-    run_engine.py oneoff   --file F [--role R]
+    run_engine.py oneoff   --file F [--role R]     (R must be oneoff-worker, the default; see below)
 
 Every command takes --repo (default: the current directory), --vault (the vault root holding events/;
 default: the personal vault) and --run (default: the one open run here). The operator session's id, stored
@@ -52,8 +52,8 @@ step has no outcome. A branch whose first attempt fails is retried on its own (o
 attempt ran on Sonnet) and a second failure parks the run with `second-failure` and `branch` naming it, while the
 other branches' reports stand. Once every branch has a valid report the step's outcome is the first outcome in the
 step's declared order that some branch reported and that is not a success outcome, else the first success outcome in
-declared order that some branch reported. The worker guard is keyed on the agent: branches sharing one agent may
-write into each other's open attempt folders (see worker_guard.py).
+declared order that some branch reported. The worker guard is keyed on the agent, so one agent owns one branch: the
+step loader refuses a group step whose branches name one agent (`branches-share-agent`).
 
 `script-run` is never printed: the engine runs the step's script itself. A script is a file in the scripts
 directory named `<name>.py`; it is run as `python <script> --repo R --run RUN --step S --spec SPEC
@@ -91,14 +91,23 @@ answer) gets two more inputs: `answer_file`, the absolute path of the stored wor
 answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
-`second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `loop-cap` (a loop
-script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets none; the park action
-carries `limit`), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since the last
-operator answer in the log),
-`script-failed`, `operator-stopped` (a stop answer the step has no outcome for), `no-route` (an outcome the
-step does not lead anywhere for) and `unknown-step`. A park is derived from the log each time and is not an
-event of its own. The `second-failure` message also names the latest denial that blocked a call of the parked
-role, as the worker guard recorded it in the run directory (`worker_guard.latest_denial`), when there is one.
+`second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `agent-retired` (a
+branch's open attempt was started as an agent the step file no longer names for that branch; `role` is the started
+agent), `loop-cap` (a loop script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets
+none; the park action carries `limit`), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since
+the last operator answer in the log), `script-failed`, `operator-stopped` (a stop answer the step has no outcome for),
+`no-route` (an outcome the step does not lead anywhere for) and `unknown-step`. A park is derived from the log each
+time and is not an event of its own. The `second-failure` and `agent-retired` messages also name the latest denial
+that blocked a call of the parked role, as the worker guard recorded it in the run directory
+(`worker_guard.latest_denial`), when there is one.
+
+A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
+its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch the run parks
+`dispatch-refused`. Only `oneoff-worker` is accepted as the role: a --role that holds a write or web tool (Write,
+Edit, MultiEdit, NotebookEdit, WebFetch, WebSearch) is refused `oneoff-role-not-read-only`, and any other role is
+refused `oneoff-role-not-oneoff-worker`. The one-off answers in
+its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
+blocking denial of that role in the run directory, when there is one.
 
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
@@ -180,7 +189,8 @@ MAX_INPUT_BYTES = 1 << 20
 MAX_STEPS_PER_COMMAND = 500
 HARNESS_TIMEOUT_SECONDS = 60
 SCRIPT_TIMEOUT_SECONDS = 600
-DEFAULT_ONEOFF_ROLE = "executor"
+DEFAULT_ONEOFF_ROLE = worker_guard.ONEOFF_ROLE
+ONEOFF_FORBIDDEN_TOOLS = (*worker_guard.WRITE_TOOLS, *steps.WEB_TOOLS)
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
@@ -418,12 +428,30 @@ def next_action(history: list[dict], stepfile: dict, records=None) -> dict:
     return {"action": "end", "phase": "entered", "step": step["name"], "seq": cur["seq"]}
 
 
+def _retired(spec: dict, here: list[dict], branch: str, step_name: str) -> dict | None:
+    """A park when the branch's open attempt was started as an agent other than the one the step file names for
+    it now (the agent was removed or renamed after the run began)."""
+    started = _of_branch(here, "attempt-started", branch)
+    if not started:
+        return None
+    last = max(started)
+    if last in _of_branch(here, "attempt-verdict", branch):
+        return None
+    began = _of_branch(here, "worker-started", branch).get(last)
+    if began is None or began["data"]["role"] == spec["agent"]:
+        return None
+    return _park("agent-retired", step_name, branch=branch, role=began["data"]["role"])
+
+
 def _after_group(step, seq, here, history, stepfile, records) -> dict:
     """Where a group step stands: parked when a branch failed twice, a retry for each branch whose attempt failed
     once, the branches still open, and, once every branch has a valid report, the route of the group outcome."""
     pending, retries, reported = [], [], []
     for spec in step["branches"]:
         name = spec["name"]
+        retired = _retired(spec, here, name, step["name"])
+        if retired:
+            return retired
         started = _of_branch(here, "attempt-started", name)
         if not started:
             continue
@@ -467,6 +495,9 @@ def _after_group(step, seq, here, history, stepfile, records) -> dict:
 def _after_worker(step, seq, here, history, stepfile, records) -> dict:
     if step["branches"]:
         return _after_group(step, seq, here, history, stepfile, records)
+    retired = _retired(step, here, WORKER_BRANCH, step["name"])
+    if retired:
+        return retired
     started = _of_branch(here, "attempt-started", WORKER_BRANCH)
     verdicts = _of_branch(here, "attempt-verdict", WORKER_BRANCH)
     dispatched = _of_branch(here, "worker-started", WORKER_BRANCH)
@@ -707,6 +738,11 @@ PARK_MESSAGES = {
         "here (a blocked task, if the run has one, was set when the second report was checked). Read the "
         "reports under the run directory, then decide whether to restart the step."
     ),
+    "agent-retired": (
+        "The {role} agent that step {step} started no longer exists in the step file, so the run is parked. No "
+        "record changed. Restart the run: a worker of a removed agent is denied by the worker guard, and the run "
+        "cannot go on without it."
+    ),
     "loop-cap": (
         "The loop at step {step} returned more than {limit} items, so the run is parked. "
         "No record changed. Look at the script's output for why it never says none, then run next again."
@@ -761,9 +797,16 @@ def describe(action: dict, denial: str | None = None) -> str:
     )
     if action.get("reason") == "second-failure" and action.get("branch"):
         message += f" It was branch {action['branch']} that failed."
-    if denial and action.get("reason") == "second-failure":
-        message += f" The worker guard's latest denial in this run: {denial}."
+    if action.get("reason") == "agent-retired":
+        message += f" It was branch {action['branch']} that started it."
+    if action.get("reason") in ("second-failure", "agent-retired"):
+        message += _denial_sentence(denial)
     return message
+
+
+def _denial_sentence(denial: str | None) -> str:
+    """The sentence naming the worker guard's latest blocking denial (`worker_guard.latest_denial`), or nothing."""
+    return f" The worker guard's latest denial in this run: {denial}." if denial else ""
 
 
 # -- the commands -----------------------------------------------------------
@@ -992,6 +1035,8 @@ class Engine:
                 specs = _branch_specs(parked) if parked and parked["kind"] == "worker" else []
                 named = [b for b in specs if b["name"] == action.get("branch", WORKER_BRANCH)]
                 role = (named or specs or [{"agent": None}])[0]["agent"]
+                if action.get("reason") == "agent-retired":
+                    role = action["role"]
                 message = describe(action, worker_guard.latest_denial(self.root, role) if role else None)
             else:
                 message = _adopt_message(action)
@@ -1414,6 +1459,10 @@ class Engine:
         if self.seams.running(worker_id) is True:
             return self.still_running(ONEOFF_BRANCH, 0)
         usage = normalize_usage(self.seams.usage(worker_id))
+        role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
+        marks = sorted((self.root / "oneoff").glob(f"{state.seq:04d}-denials-mark-*.txt"), key=_mark_number)
+        since = int(marks[-1].read_text()) if marks else 0
+        denied = _denial_sentence(worker_guard.latest_denial(self.root, role, since))
         self.emit(
             "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
             step=state.step or "oneoff",
@@ -1423,7 +1472,7 @@ class Engine:
                 "run": self.runid,
                 "verdict": "recorded",
                 "branch": ONEOFF_BRANCH,
-                "message": "The one-off worker's usage is recorded. Nothing to run next for it.",
+                "message": "The one-off worker's usage is recorded. Nothing to run next for it." + denied,
             }
         )
 
@@ -1562,17 +1611,29 @@ class Engine:
             raise EngineRefusal(
                 "agent-can-start-agent", f"agent {role!r} can start another agent", "pass a role that cannot"
             )
+        tools = steps.agent_tools(self.agents_dir / f"{role}.md")
+        held = [t for t in tools if t.split("(")[0] in ONEOFF_FORBIDDEN_TOOLS]
+        if held:
+            raise EngineRefusal(
+                "oneoff-role-not-read-only",
+                f"agent {role!r} holds {', '.join(held)}, and a one-off may hold no write or web tool",
+                "pass a role that holds only read tools and Bash",
+            )
+        if role != worker_guard.ONEOFF_ROLE:
+            raise EngineRefusal(
+                "oneoff-role-not-oneoff-worker",
+                f"agent {role!r} is not oneoff-worker, and the worker guard confines only oneoff-worker",
+                "pass --role oneoff-worker, or omit --role",
+            )
         state = self.read()
         raw = self.read_file(self.a.file)
-        kind, model = "forked", None
-        dispatch = self.dispatch(role, "forked", None)
-        if dispatch is None:
-            kind, model = "ordinary", DEFAULT_MODEL
-            dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
+        kind, model = "ordinary", DEFAULT_MODEL
+        dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
         if dispatch is None:
             parked = _park("dispatch-refused", state.step, role=role)
             return self.say({"run": self.runid, **parked, "message": describe(parked)})
         rel = self.store("oneoff", f"{state.seq:04d}-brief", raw)
+        self.store("oneoff", f"{state.seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode())
         data = {"role": role, "wkind": kind, **({"model": model} if model else {})}
         self.emit("worker-started", data, state, branch=ONEOFF_BRANCH, attempt=0, step=state.step or "oneoff")
         return self.say(
@@ -1588,6 +1649,10 @@ class Engine:
                 "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
             }
         )
+
+
+def _mark_number(path: Path) -> int:
+    return int(path.stem.rsplit("-", 1)[1])
 
 
 def _adopt_message(action: dict) -> str:

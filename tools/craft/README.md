@@ -44,8 +44,17 @@ standalone via `/craft:review` before merge, and again as execute's
 After-All-Tasks correctness phase against the full `base..HEAD` diff. Not a
 per-task reviewer; per-task conformance is `drift-gate`'s job.
 
+**One-off:** `craft:oneoff-worker` answers an operator's request made while a run waits (the run
+engine's `oneoff` command). It holds Read, Grep, Glob and Bash and nothing else, always runs as an ordinary
+subagent (never a fork), and answers in its final message; it writes no file and has no report. The worker guard
+confines it by its role name: it reads only its working tree, its run's directory and its own agent file, and every
+file-tool write by it is denied (`oneoff-write`). The guard does not see Bash, so a one-off's shell commands are
+bounded only by the harness sandbox where one runs; this residual risk is accepted because the operator requests and
+watches each one-off. A one-off does not inherit the session's conversation: its brief is all it knows.
+`oneoff --role` refuses every role other than `oneoff-worker`.
+
 **Council** — four-lens review panel dispatched as a parallel quartet by a
-the plan run's council step (four `council-reviewer` workers), and each member is also dispatchable
+the plan run's council step (four lens workers: `council-builder`, `council-breaker`, `council-attacker` and `council-advocate`), and each member is also dispatchable
 standalone:
 - `craft:builder` (architecture)
 - `craft:breaker` (tests/failure modes)
