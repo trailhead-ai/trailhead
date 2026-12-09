@@ -28,11 +28,13 @@ Your dispatch carries these inputs (paths):
    `downgraded_from_critical` holding the plain reason (for a stand-down, name the waived concern).
    Every Critical finding's ref must appear in the `from` of a `critical` entry or of an entry that
    carries a downgrade reason; a Critical that appears nowhere makes the whole review refused.
-3. In revision scope, a reviewer Critical that restates a prior Critical holding a disposition (the
-   same problem in other words) is lowered, not kept: put it in `important` with
-   `downgraded_from_critical` naming that Critical's id and its disposition (for example
-   `restates C1, accepted-as-risk: ...`). Judge a restatement by the problem, not the wording; a
-   Critical about something else stays a Critical.
+3. In revision scope, a reviewer Critical that restates a prior Critical whose disposition is
+   `accepted-as-risk` or `disputed` (the same problem in other words) is lowered, not kept: put it
+   in `important` with `downgraded_from_critical` naming that Critical's id and its disposition (for
+   example `restates C1, accepted-as-risk: ...`). A restatement of a prior Critical whose
+   disposition is `fix requested: ...` stays a Critical: the revision did not address the requested
+   fix. Judge a restatement by the problem, not the wording, and name the specific prior Critical
+   you lowered it against; a Critical about something else stays a Critical.
 4. Give each entry a short plain title in the plan's own terms: the finding the reader needs, not
    the reviewer's shorthand. Write no lens names and no ids in titles.
 5. When a finding shows that a different record is wrong and what the right text is, list it in

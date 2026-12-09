@@ -48,8 +48,8 @@ all you judge:
 - Raise a Critical only for something the revision introduced in a changed task, or for a prior
   Critical whose disposition is `fix requested: ...` that the changed tasks did not address. A flaw
   in a task not in `changed` is not yours to raise at any severity.
-- Never raise again a finding `prior` holds, whatever its disposition: an accepted or disputed
-  Critical was decided, and an Important or Minor was already recorded.
+- Never raise again a finding `prior` holds, except the `fix requested: ...` Critical named above:
+  an accepted or disputed Critical was decided, and an Important or Minor was already recorded.
 
 ## Review
 
