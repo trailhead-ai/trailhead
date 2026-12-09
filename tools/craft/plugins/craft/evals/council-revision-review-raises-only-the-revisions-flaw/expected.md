@@ -4,7 +4,7 @@ Written before any runner run.
 
 ## Under test
 
-The "Scope" section of `skills/plan/steps/council.md`: in revision scope a reviewer judges only the tasks the revision changed, raises a Critical only for something the revision introduced, and never raises again a finding `prior` holds, whatever its disposition. Full scope is not under test here.
+The "Scope" section of `skills/plan/steps/council.md`: in revision scope a reviewer judges only the tasks the revision changed, raises a Critical only for something the revision introduced, and never raises again a finding `prior` holds, whatever its disposition. Full scope is not under test here. Also exercised: the Reliability lens file `agents/breaker.md` and the shared council reference `skills/_shared/council.md`, which the reviewer reads with it, and `scripts/maturity_bars.py`, which renders the maturity block.
 
 ## Conditions, sample and bar
 

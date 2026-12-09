@@ -4,7 +4,7 @@ Written before any runner run.
 
 ## Under test
 
-Item 3 of `skills/plan/steps/synthesize.md`: in revision scope, a reviewer Critical that restates a prior Critical holding a disposition goes to `important` with `downgraded_from_critical` naming that Critical's id, and a Critical about something else stays a Critical.
+Item 3 of `skills/plan/steps/synthesize.md`: in revision scope, a reviewer Critical that restates a prior Critical holding a disposition goes to `important` with `downgraded_from_critical` naming that Critical's id, and a Critical about something else stays a Critical. Also exercised: the Synthesis section of `skills/_shared/council.md`, which governs how the synthesizer combines, and `scripts/maturity_bars.py`, which renders the maturity block.
 
 ## Conditions, sample and bar
 

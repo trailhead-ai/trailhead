@@ -11,9 +11,9 @@ Your dispatch carries these inputs (paths):
 
 - `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/synthesis-inputs.json`:
   `findings` (each `{ref, lens, severity, issue, what_fails, suggested}`; `ref` is `<branch>/F<n>`),
-  `confidence` (per branch), `maturity` (`{level, basis, block}`) and `scope` (`full` or `revision`).
-  In revision scope it also holds `prior`: the earlier passes' `critical` (each `{id, title,
-  disposition}`, the disposition null while the Critical has none) and the titles of earlier
+  `confidence` (per branch), `maturity` (`{level, basis, block}`) and `scope` (`full` or
+  `revision`). In revision scope it also holds `prior`: the earlier passes' `critical` (each `{id,
+  title, disposition}`, the disposition null while the Critical has none) and the titles of earlier
   `important` and `minor` findings.
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - Your `procedure` list: this file and the shared council reference `skills/_shared/council.md`,
@@ -28,8 +28,8 @@ Your dispatch carries these inputs (paths):
    `downgraded_from_critical` holding the plain reason (for a stand-down, name the waived concern).
    Every Critical finding's ref must appear in the `from` of a `critical` entry or of an entry that
    carries a downgrade reason; a Critical that appears nowhere makes the whole review refused.
-3. In revision scope, a reviewer Critical that restates a prior Critical holding a disposition
-   (the same problem in other words) is lowered, not kept: put it in `important` with
+3. In revision scope, a reviewer Critical that restates a prior Critical holding a disposition (the
+   same problem in other words) is lowered, not kept: put it in `important` with
    `downgraded_from_critical` naming that Critical's id and its disposition (for example
    `restates C1, accepted-as-risk: ...`). Judge a restatement by the problem, not the wording; a
    Critical about something else stays a Critical.
