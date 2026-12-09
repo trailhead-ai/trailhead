@@ -3557,8 +3557,11 @@ def test_a_revision_that_removes_a_task_drops_it_so_the_council_and_the_stop_no_
 @pytest.mark.parametrize(
     "line, retitle_first",
     [("create-child | task/<new> | Invented task; depends on nothing", False),
-     ("create-child | task/<new> | Second task; depends on First task", True)],
-    ids=["created-task-matches-no-child", "created-task-matches-two-children"],
+     ("create-child | task/<new> | Second task; depends on First task", True),
+     ("update-child | task/not-a-child-of-the-plan | Second task", False),
+     ("update-child | task/../second-task | Second task", False)],
+    ids=["created-task-matches-no-child", "created-task-matches-two-children", "updated-name-is-no-child",
+         "updated-name-is-a-path"],
 )
 def test_an_apply_result_naming_a_task_the_council_cannot_place_makes_the_pass_review_the_whole_plan(
     line, retitle_first, lore, capsys, tmp_path, target

@@ -109,6 +109,8 @@ def _revision(result: str, held: list[tuple[str, str]], children: list[dict], ti
         target, _, detail = rest.partition(" | ")
         name = target.removeprefix("task/")
         if kind == "update-child":
+            if name not in live:
+                return None
             changed.add(name)
         elif kind == "create-child":
             made = by_title.get(gather.sanitize_title(detail.rpartition("; depends on ")[0]), [])
