@@ -30,9 +30,10 @@ Your dispatch carries these inputs (paths):
    `downgraded_from_critical` holding the plain reason (for a stand-down, name the waived concern).
    Every Critical finding's ref must appear in the `from` of a `critical` entry or of an entry that
    carries a downgrade reason; a Critical that appears nowhere makes the whole review refused.
-3. In revision scope, a reviewer Critical that restates a prior Critical whose disposition is
-   `accepted-as-risk` or `disputed` (the same problem in other words) is lowered, not kept: put it
-   in `important` with `downgraded_from_critical` naming that Critical's id and its disposition (for
+3. In revision scope, a reviewer Critical that restates a prior Critical that has any disposition
+   other than `fix requested: ...` (the same problem in other words; the disposition reads
+   `accepted-as-risk: ...`, `disputed: ...` or a bare `accepted`) is lowered, not kept: put it in
+   `important` with `downgraded_from_critical` naming that Critical's id and its disposition (for
    example `restates C1, accepted-as-risk: ...`). The reason opens with the word `restates`, one
    space and the id exactly as `prior` holds it (`C1`, never `C1.` or `c1`), then a comma, colon or
    space; the record step refuses a reason that opens this way when that id is not in `prior` or its

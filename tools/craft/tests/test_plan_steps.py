@@ -2327,9 +2327,11 @@ def a_second_pass_lowering_a_critical_as(lore, capsys, tmp_path, target, scope, 
     "scope, disposition, reason",
     [("revision", "accepted-as-risk: the order is fine", "restates C1, accepted-as-risk: the order is fine"),
      ("revision", "disputed: the order is fine", "restates C1: disputed"),
+     ("revision", "accepted", "restates C1, accepted"),
      ("revision", "accepted-as-risk: the order is fine", "speculative: no concrete failure named"),
      ("revision", "accepted-as-risk: the order is fine", "speculative: a guess that restates C9 only loosely")],
-    ids=["a-restated-accepted-critical", "a-restated-disputed-critical", "a-reason-that-is-not-a-restatement",
+    ids=["a-restated-accepted-critical", "a-restated-disputed-critical", "a-restated-critical-accepted-with-no-words",
+         "a-reason-that-is-not-a-restatement",
          "a-reason-that-mentions-restating-after-its-opening"],
 )
 def test_a_reviewer_critical_lowered_as_a_restatement_of_a_critical_the_operator_took_on_is_recorded(
