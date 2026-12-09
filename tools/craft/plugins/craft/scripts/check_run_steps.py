@@ -129,9 +129,13 @@ def _read_state(run, prog: dict):
     return state
 
 
+def _operator_answers(run) -> list:
+    return [e for e in run.state.events if e["type"].split(".")[-2] == "operator-answer"]
+
+
 def _latest_answer(run) -> tuple[str, str]:
     """(kind, words) of the latest answer the engine stored, its file checked against the recorded hash."""
-    answers = [e for e in run.state.events if e["type"].split(".")[-2] == "operator-answer"]
+    answers = _operator_answers(run)
     if not answers:
         raise StepFailed("no-answer", "no answer was recorded for this ask")
     data = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))["data"]
@@ -145,10 +149,6 @@ def _latest_answer(run) -> tuple[str, str]:
     if events.short_hash(raw) != data.get("answersha"):
         raise StepFailed("operator-answer-tampered", "the stored answer no longer matches the hash the run recorded")
     return data["akind"], raw.decode("utf-8", errors="replace")
-
-
-def _closed(runner, vault: str, spec_id: str) -> frozenset:
-    return save_mod._closed_criteria(runner, vault, spec_id)
 
 
 def _row(item: dict):
@@ -207,7 +207,7 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
     criteria the jobs closed."""
     spec_id = f"spec/{run.spec}"
     vault = prog["vault"]
-    before = _closed(runner, vault, spec_id)
+    before = save_mod.closed_criteria(runner, vault, spec_id)
     done = {_key(s): s[2] for s in prog["saved"]}
     outcomes, settled = [], set()
     for key, shown, answer, note in jobs:
@@ -227,7 +227,7 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
             prog["refused_as_changed"].append([key[0], key[1], answer])
         else:
             settled.add(key)
-    closed_now = sorted(_closed(runner, vault, spec_id) - before)
+    closed_now = sorted(save_mod.closed_criteria(runner, vault, spec_id) - before)
     prog["closed"] = sorted({*prog["closed"], *closed_now})
     return outcomes, settled, closed_now
 
@@ -329,8 +329,7 @@ def _save_followup(run, runner, before_rename) -> str:
 
 
 def _stop_answered(run) -> bool:
-    return any(e["type"].split(".")[-2] == "operator-answer" and e["data"].get("akind") == "stop"
-               for e in run.state.events)
+    return any(e["data"].get("akind") == "stop" for e in _operator_answers(run))
 
 
 def _finish(run, runner) -> list[str]:

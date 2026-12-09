@@ -37,6 +37,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import check_run  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import words_file  # noqa: E402
 
@@ -135,7 +136,7 @@ def _safe_name(name) -> bool:
 
 def count_rows(rows) -> tuple[int, int]:
     kinds = [r.entry.kind for r in rows]
-    pending = kinds.count("pending check")
+    pending = kinds.count(check_run.PENDING_CHECK)
     return pending, len(kinds) - pending
 
 

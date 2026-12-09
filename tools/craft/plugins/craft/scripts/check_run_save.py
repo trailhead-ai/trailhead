@@ -57,6 +57,7 @@ from checklist_answer import (  # noqa: E402
     _CLOSE_REFUSED_TEXTS,
     _CRITERION_RE,
     _DEFAULT_PASSED_WORDS,
+    _GATE_CODES,
     _append_history,
     _bare,
     _guarded_write,
@@ -87,20 +88,6 @@ OWN_CODES = (
     "close-refused",
     "write-failed",
     "stale",
-)
-_GATE_CODES = (
-    "removed-entry",
-    "history-rewritten",
-    "entry-changed",
-    "masked-content",
-    "credential-shaped-text",
-    "control-characters",
-    "field-too-long",
-    "change-outside-waiting",
-    "section-not-at-end",
-    "malformed-prior-section",
-    "unterminated-masked-region",
-    "invalid-today",
 )
 REASON_CODES = tuple(
     dict.fromkeys((*OWN_CODES, *waiting_gate.ANSWER_REASON_CODES, *_GATE_CODES, *sorted(waiting.REASON_CODES)))
@@ -161,7 +148,7 @@ def _words_for(answer: str, notes: str) -> str:
     return _DEFAULT_PASSED_WORDS
 
 
-def _closed_criteria(runner, vault: str, spec_id: str) -> frozenset:
+def closed_criteria(runner, vault: str, spec_id: str) -> frozenset:
     """The criteria lore reports as closed for `spec_id`; empty when lore cannot say."""
     try:
         done = runner(["record", "criteria", spec_id, "--vault", vault], stdin="")
@@ -195,7 +182,7 @@ def _attempt(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer:
     proposed = _append_history(body, entry, f"  - {today.isoformat()} {answer}: {words}")
     waiting_gate.certify_answer(body, proposed, today)
 
-    history_only = answer == "failed" or force_history_only or entry.criterion_id in _closed_criteria(
+    history_only = answer == "failed" or force_history_only or entry.criterion_id in closed_criteria(
         runner, vault, spec_id
     )
     if history_only:

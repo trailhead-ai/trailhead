@@ -121,6 +121,10 @@ class Ctx:
     def command(self, *args: str, repo: bool = True) -> str:
         return shlex.join([sys.executable, self.script, *args, *self.pass_through(repo)])
 
+    def command_for_spec(self, spec: str) -> str:
+        """The command that runs this resolver again on `spec`."""
+        return shlex.join([sys.executable, str(Path(__file__).resolve()), "--spec", spec, *self.pass_through()])
+
     def run_dir(self, *args: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -304,14 +308,6 @@ def _resolve(ctx: Ctx, named: str | None, out: list[str]) -> int:
     return EXIT_NOT_STARTED
 
 
-def _command_for_spec(self: Ctx, spec: str) -> str:
-    return shlex.join([sys.executable, str(Path(__file__).resolve()), "--spec", spec,
-                       *self.pass_through()])
-
-
-Ctx.command_for_spec = _command_for_spec
-
-
 def _refuse(r: Refusal) -> int:
     print(f"{PROG}: reason: {r.reason}", file=sys.stderr)
     print(f"{PROG}: reason-code: {r.code}", file=sys.stderr)
@@ -332,11 +328,8 @@ def main(argv=None, *, runner=None, env=None) -> int:
             args = parser.parse_args(sys.argv[1:] if argv is None else argv)
         except (argparse.ArgumentError, SystemExit):
             raise Refusal("bad arguments", "usage", "pass at most --spec NAME, --repo DIR and --vault DIR") from None
-        named = None
-        if args.spec is not None:
-            named = args.spec
         ctx = Ctx(args.repo, args.vault, runner or lore_runner, os.environ if env is None else env)
-        code = _resolve(ctx, named, out)
+        code = _resolve(ctx, args.spec, out)
     except Refusal as r:
         for line in out:
             print(line)

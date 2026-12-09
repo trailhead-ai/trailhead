@@ -27,11 +27,6 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 STATE_FILE = "check-run-state.json"
-_FIELDS = (
-    ("skipped", "skipped"),
-    ("not_to_ask_again", "not_to_ask_again"),
-    ("awaiting_description", "awaiting_description"),
-)
 
 
 class RunState(NamedTuple):
@@ -93,7 +88,7 @@ def read_state(run_dir) -> RunState | Unreadable:
     if not isinstance(doc, dict):
         return Unreadable("wrong-shape", "top level is not an object")
     try:
-        return RunState(*(_decode(doc[name]) for name, _ in _FIELDS))
+        return RunState(*(_decode(doc[name]) for name in RunState._fields))
     except (KeyError, ValueError) as e:
         return Unreadable("wrong-shape", f"{type(e).__name__}: {e}")
 
@@ -101,7 +96,7 @@ def read_state(run_dir) -> RunState | Unreadable:
 def write_state(run_dir, state: RunState, before_rename: Callable[[], None] | None = None) -> Path:
     directory = Path(run_dir)
     target = directory / STATE_FILE
-    doc = {name: _encode(getattr(state, attr)) for name, attr in _FIELDS}
+    doc = {name: _encode(getattr(state, name)) for name in RunState._fields}
     data = (json.dumps(doc, indent=2) + "\n").encode("utf-8")
     try:
         fd, tmp = tempfile.mkstemp(dir=directory, prefix=".check-run-state-", suffix=".tmp")
