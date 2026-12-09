@@ -60,8 +60,9 @@ The writes, in this order, each skipped when it has already landed:
                     path relative to `R` (read_doc_label reads it back).
     design-doc-commit the file, credential-scrubbed, written to `docs/design/<file>` in the design doc's repository and
                     committed alone there (`git -C <doc repo> add --` then `commit --only -- <path>`) on that
-                    repository's current branch, which must not be its default branch. The default is the one origin's HEAD names; when origin exists but its HEAD
-                    is unset, or HEAD is detached, the default cannot be told and the write refuses
+                    repository's current branch, which must not be its default branch. The default is the one
+                    origin's HEAD names; when origin exists but its HEAD is unset, or HEAD is detached, the default
+                    cannot be told and the write refuses
                     `design-doc-default-unknown`; with no origin the defaults are `main`, `master` and a valid
                     `init.defaultBranch`. The commit is signed or not as the repository's git configuration says. The
                     path may not be, or run through, a symlink (`design-doc-target-symlink`), and may not already be a
