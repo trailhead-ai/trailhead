@@ -62,7 +62,7 @@ For a run worker the guard denies:
 The one-off worker. `oneoff-worker` is the agent the engine starts for an operator's one-off request in a run
 (`run_engine.py oneoff`); no step file names it, and it is judged by that role name alone, before and
 apart from the step-file roles above, so no rule about "a role no step file names" applies to it. It holds Read,
-Grep, Glob and Bash. Its reads obey vault-read, plugin-read (only its own agent file is declared) and
+Grep and Glob and nothing else (the engine refuses a one-off role that holds more). Its reads obey vault-read, plugin-read (only its own agent file is declared) and
 read-outside-scope, the last scoped to the runs of the working directory's repository whose `oneoff` branch has a
 worker started and not finished (with none, to the working tree alone, and a run with no open one-off is outside
 its scope); every file-tool write is `oneoff-write`; WebFetch is `web-fetch` and WebSearch `web-query`. Its denials
@@ -98,8 +98,8 @@ Off switch. The operator sets CRAFT_WORKER_GUARD_LOG_ONLY=1 (also true, yes, on)
 environment to make the guard log-only: a call that would be denied is allowed and its line is still
 written. Every deny message names this variable. A worker cannot set it.
 
-Not covered: a Bash call (a run worker has no Bash tool; the one-off worker has one and the guard does not see
-it, so its shell commands are bounded only by the harness sandbox where one runs), and a search from a working tree
+Not covered: a Bash call (neither a run worker nor the one-off worker holds a Bash tool: the one-off worker holds
+only Read, Grep and Glob, and the engine refuses a one-off role that holds more), and a search from a working tree
 that holds a symlink into a vault (the symlink is only followed when it is the search root or part of the pattern base).
 A vault outside the lists above is not known to the guard.
 """

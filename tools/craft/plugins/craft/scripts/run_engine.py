@@ -111,8 +111,8 @@ that blocked a call of the parked role, as the worker guard recorded it in the r
 
 A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
 its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch the run parks
-`dispatch-refused`. Only `oneoff-worker` is accepted as the role: a --role that holds a write or web tool (Write,
-Edit, MultiEdit, NotebookEdit, WebFetch, WebSearch) is refused `oneoff-role-not-read-only`, and any other role is
+`dispatch-refused`. Only `oneoff-worker` is accepted as the role: a --role whose tools line grants any tool
+other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool included) is refused `oneoff-role-not-read-only`, and any other role is
 refused `oneoff-role-not-oneoff-worker`. The one-off answers in
 its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
 blocking denial of that role in the run directory, when there is one.
@@ -213,7 +213,7 @@ MAX_STEPS_PER_COMMAND = 500
 HARNESS_TIMEOUT_SECONDS = 60
 SCRIPT_TIMEOUT_SECONDS = 600
 DEFAULT_ONEOFF_ROLE = worker_guard.ONEOFF_ROLE
-ONEOFF_FORBIDDEN_TOOLS = (*worker_guard.WRITE_TOOLS, *steps.WEB_TOOLS)
+ONEOFF_ALLOWED_TOOLS = ("Read", "Grep", "Glob")
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
@@ -1674,12 +1674,12 @@ class Engine:
                 "agent-can-start-agent", f"agent {role!r} can start another agent", "pass a role that cannot"
             )
         tools = steps.agent_tools(self.agents_dir / f"{role}.md")
-        held = [t for t in tools if t.split("(")[0] in ONEOFF_FORBIDDEN_TOOLS]
+        held = [t for t in tools if t.split("(")[0] not in ONEOFF_ALLOWED_TOOLS]
         if held:
             raise EngineRefusal(
                 "oneoff-role-not-read-only",
-                f"agent {role!r} holds {', '.join(held)}, and a one-off may hold no write or web tool",
-                "pass a role that holds only read tools and Bash",
+                f"agent {role!r} holds {', '.join(held)}, and a one-off may hold only Read, Grep and Glob",
+                "pass a role whose tools line grants only Read, Grep and Glob",
             )
         if role != worker_guard.ONEOFF_ROLE:
             raise EngineRefusal(
