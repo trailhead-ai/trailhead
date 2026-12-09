@@ -18,9 +18,9 @@ Your dispatch carries these inputs (paths):
   parent's plan section), `scope` (`full` or `revision`), `children` (each task: `name`, `title`,
   `body`), `criteria` (acceptance criterion id to its own words), `maturity`
   (`{level, basis, block}`) and `cross_cutting`. In revision scope it also holds `changed` (the
-  `name`s of the child tasks the revision created or updated) and `prior` (the earlier council
-  passes: `critical`, each `{id, title, disposition}`, and `important` and `minor`, each a list of
-  titles).
+  `name`s of the child tasks the revision created or updated), `dropped` (the `name` and `title` of
+  each child task the revision removed) and `prior` (the earlier council passes: `critical`, each
+  `{id, title, disposition}`, and `important` and `minor`, each a list of titles).
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - Your `procedure` list, in order: your lens file (what you look for; apply your lens only), the
   shared council reference, and this file.
@@ -48,6 +48,8 @@ all you judge:
 - Raise a Critical only for something the revision introduced in a changed task, or for a prior
   Critical whose disposition is `fix requested: ...` that the changed tasks did not address. A flaw
   in a task not in `changed` is not yours to raise at any severity.
+- Judge each removal in `dropped` as well: raise a Critical when an acceptance criterion is left
+  uncovered by the remaining tasks, or when a remaining task still depends on a dropped one.
 - Never raise again a finding `prior` holds, except the `fix requested: ...` Critical named above:
   an accepted or disputed Critical was decided, and an Important or Minor was already recorded.
 

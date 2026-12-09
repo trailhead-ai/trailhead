@@ -3454,14 +3454,16 @@ def test_one_reply_with_dispositions_an_answer_an_override_and_a_fix_is_applied_
     "words, plan, check",
     [("C1 accept: the order is fine\nadd a fourth task\n", lambda: revised_plan(tasks=with_a_fourth_task()), "adds"),
      ("move the second task's work to another file\n",
-      lambda: revised_plan(tasks=with_second_files(["tools/craft/plugins/craft/scripts/other.py"])), "files")],
-    ids=["adds-a-task", "edits-a-tasks-files"],
+      lambda: revised_plan(tasks=with_second_files(["tools/craft/plugins/craft/scripts/other.py"])), "files"),
+     ("drop the third task\n", lambda: revised_plan(tasks=three_task_plan()["tasks"][:2]), "removes")],
+    ids=["adds-a-task", "edits-a-tasks-files", "removes-a-task"],
 )
-def test_a_revision_that_adds_or_reshapes_a_task_applies_it_keeps_the_mark_and_starts_the_council(
+def test_a_revision_that_adds_reshapes_or_removes_a_task_applies_it_keeps_the_mark_and_starts_the_council(
     words, plan, check, plan_world, lore, capsys, tmp_path
 ):
     action = revising(plan_world, lore, capsys, tmp_path, "reply", words)
     before = task_revisions(lore)
+    third = children_by_title(lore)["Third task"][0]
 
     revised_returns(plan_world, action, plan(), claim())
     after = plan_world.next().json
@@ -3475,17 +3477,22 @@ def test_a_revision_that_adds_or_reshapes_a_task_applies_it_keeps_the_mark_and_s
         name, _ = children_by_title(lore)["Fourth task"]
         assert shown(lore, f"task/{name}")["sidecar"]["depends-on"] == [children_by_title(lore)["Third task"][0]]
         assert {t: r for t, r in after_tasks.items() if t != "Fourth task"} == before
-        touched, first_disposition = [name], "accepted-as-risk: the order is fine"
-    else:
+        touched, dropped, first_disposition = [name], [], "accepted-as-risk: the order is fine"
+    elif check == "files":
         name, _ = children_by_title(lore)["Second task"]
         assert "**Files:** tools/craft/plugins/craft/scripts/other.py" in shown(lore, f"task/{name}")["body"]
         assert shown(lore, f"task/{name}")["sidecar"]["depends-on"] == [children_by_title(lore)["First task"][0]]
         assert {t: r for t, r in after_tasks.items() if t != "Second task"} == {
             t: r for t, r in before.items() if t != "Second task"}
         assert after_tasks["Second task"] != before["Second task"]
-        touched, first_disposition = [name], None
+        touched, dropped, first_disposition = [name], [], None
+    else:
+        assert children_by_title(lore)["Third task"][1]["status"] == "dropped"
+        assert {t: r for t, r in after_tasks.items() if t != "Third task"} == {
+            t: r for t, r in before.items() if t != "Third task"}
+        touched, dropped, first_disposition = [], [{"name": third, "title": "Third task"}], None
     inputs = json.loads((plan_world.run_root() / "council-inputs.json").read_text())
-    assert (inputs["scope"], inputs["changed"]) == ("revision", touched)
+    assert (inputs["scope"], inputs["changed"], inputs["dropped"]) == ("revision", touched, dropped)
     assert inputs["prior"] == {
         "critical": [{"id": "C1", "title": "Task order breaks", "disposition": first_disposition},
                      {"id": "C2", "title": "No test contract", "disposition": None}],

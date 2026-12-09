@@ -24,6 +24,7 @@
     }
   ],
   "changed": ["add-the-download-endpoint"],
+  "dropped": [],
   "prior": {
     "critical": [
       {"id": "C1", "title": "The CSV writer is built before the endpoint that proves a file can be streamed", "disposition": "disputed: the writer is a pure function and needs no endpoint to be tested"}

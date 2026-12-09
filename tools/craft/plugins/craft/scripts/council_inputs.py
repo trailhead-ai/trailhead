@@ -12,7 +12,9 @@ outcome. Exit 2 (stderr `council_inputs.py: reason-code: ...`) is a script that 
 `--scope` is `full` (the default: the council reviews the whole plan) or `revision` (the council reviews only what
 the revision just applied changed). The plan step adapter decides it from the step that routed into the council step
 and never from a worker; `--apply-result` is then the apply step's stored result (`apply-result.json`), whose
-`write:` lines name the child tasks the revision created or updated.
+`write:` lines name the child tasks the revision created, updated or dropped. When a line names a task that is not
+one of the parent's children, or a created task whose title matches no child or two, the pass is written as `scope:
+full` with no `changed`, `dropped` or `prior`: the council reviews the whole plan rather than skip what it cannot place.
 
     inputs    `inputs: <path>`: `council-inputs.json` was written.
     refused   `reason-code: <code>` and `remedy: <words>`, nothing written. Codes: no-plan (the parent holds no
@@ -38,6 +40,8 @@ neutralized and credential-scrubbed, and in revision scope also REVISION_KEYS:
 
     changed         revision scope only: the names of the child tasks the revision created or updated, read from
                     the apply step's own `write:` lines
+    dropped         revision scope only: [{name, title}] the child tasks the revision dropped, read from the apply
+                    step's `drop-child` lines
     prior           revision scope only, the one place the inputs carry an earlier council pass: {critical: [{id,
                     title, disposition}] (each earlier Critical at its latest line, disposition null while it has
                     none), important: [title], minor: [title]}
@@ -68,7 +72,7 @@ PROG = "council_inputs.py"
 INPUTS_FILE = "council-inputs.json"
 INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "scope", "children", "criteria",
               "maturity", "cross_cutting")
-REVISION_KEYS = ("changed", "prior")
+REVISION_KEYS = ("changed", "dropped", "prior")
 SCOPES = ("full", "revision")
 PLAN_HEADING = "## Plan"
 CROSS_CUTTING = (
@@ -84,31 +88,45 @@ class _Parser(argparse.ArgumentParser):
         raise Refusal(message, "invalid-arguments", 2)
 
 
-def _changed(result: str, children: list[dict]) -> list[str]:
-    """The names of the child tasks the apply step's `write:` lines say were created or updated."""
+def _revision(result: str, held: list[tuple[str, str]], children: list[dict], titles_of) -> tuple[list[str], list[dict]] | None:
+    """What the apply step's `write:` lines say the revision created, updated and dropped: the names of the changed
+    child tasks and the {name, title} of the dropped ones. None when a line names a task that is not one of the
+    parent's children, or a created task whose title matches no child or matches two: the council then reviews the
+    whole plan, so nothing the revision did goes unreviewed."""
     try:
         writes = json.loads(Path(result).read_text(encoding="utf-8"))["fields"]["write"]
     except (OSError, ValueError, KeyError, TypeError):
         raise plan_prepare._refused("apply-result-missing", "run the revision's apply step before the council")
-    titles = {c["title"]: c["name"] for c in children}
-    names: list[str] = []
+    live = {c["name"] for c in children}
+    gone = {name for name, status in held if status == "dropped"}
+    by_title: dict[str, list[str]] = {}
+    for c in children:
+        by_title.setdefault(c["title"], []).append(c["name"])
+    changed: set[str] = set()
+    dropped: list[dict] = []
     for line in writes:
         kind, _, rest = line.partition(" | ")
         target, _, detail = rest.partition(" | ")
+        name = target.removeprefix("task/")
         if kind == "update-child":
-            names.append(target.removeprefix("task/"))
+            changed.add(name)
         elif kind == "create-child":
-            names.append(titles.get(gather.sanitize_title(detail.rpartition("; depends on ")[0]), ""))
-    return sorted({n for n in names if n})
+            made = by_title.get(gather.sanitize_title(detail.rpartition("; depends on ")[0]), [])
+            if len(made) == 1:
+                changed.add(made[0])
+        elif kind == "drop-child":
+            dropped.append({"name": name, "title": titles_of(name)})
+    return sorted(changed), sorted(dropped, key=lambda d: d["name"])
 
 
 def _prior(body: str) -> dict:
     passes = plan_council.read_passes(body)
     return {
-        "critical": [{"id": c["id"], "title": safe(c["title"]), "disposition": safe(c["disposition"])
-                      if c["disposition"] else None} for c in plan_council.read_criticals(body)],
-        "important": [safe(t["title"]) for one in passes for t in one["important"]],
-        "minor": [safe(t["title"]) for one in passes for t in one["minor"]],
+        "critical": [{"id": c["id"], "title": gather.sanitize_title(c["title"]), "disposition":
+                      gather.sanitize_title(c["disposition"]) if c["disposition"] else None}
+                     for c in plan_council.read_criticals(body)],
+        "important": [gather.sanitize_title(t["title"]) for one in passes for t in one["important"]],
+        "minor": [gather.sanitize_title(t["title"]) for one in passes for t in one["minor"]],
     }
 
 
@@ -130,21 +148,26 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     criteria = plan_prepare._criteria(read.body, plan_prepare._ids(body, "Covers"))
     agent_file, _ = plan_prepare._repo_files(args.repo, read.body)
     maturity = plan_prepare._maturity(read.body, agent_file)
+    held = sorted(found_work._children_of(runner, vault, name))
     children = []
-    for child, status in sorted(found_work._children_of(runner, vault, name)):
+    for child, status in held:
         if status == "dropped":
             continue
         record = plan_write._read_in(runner, vault, child)
         children.append({"name": child, "title": gather.sanitize_title(str(record.sidecar.get("title", child))),
                          "body": plan_prepare._lines(record.body)})
+    revised = None
+    if args.scope == "revision":
+        revised = _revision(args.apply_result, held, children, lambda child: gather.sanitize_title(
+            str(plan_write._read_in(runner, vault, child).sidecar.get("title", child))))
     doc = {
         "parent": name, "title": gather.sanitize_title(str(sidecar.get("title", name))), "spec": spec,
         "value_claim": safe(sp._field(body, "Value claim") or ""), "narrowed": safe(sp._field(body, "Narrowed") or ""),
-        "plan": plan_prepare._lines(plan), "scope": args.scope, "children": children, "criteria": criteria, "maturity": maturity,
+        "plan": plan_prepare._lines(plan), "scope": "revision" if revised else "full", "children": children, "criteria": criteria, "maturity": maturity,
         "cross_cutting": CROSS_CUTTING,
     }
-    if args.scope == "revision":
-        doc["changed"], doc["prior"] = _changed(args.apply_result, children), _prior(body)
+    if revised:
+        doc["changed"], doc["dropped"], doc["prior"] = revised[0], revised[1], _prior(body)
     path = out_dir / INPUTS_FILE
     sp.write_json_atomically(str(path), doc)
     return plan_prepare._Outcome("inputs", f"inputs: {path}")
