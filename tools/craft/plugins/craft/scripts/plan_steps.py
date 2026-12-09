@@ -30,13 +30,14 @@ find the run and is never passed on.
     approve   runs plan_approve.py: refuses while the council-pending mark stands, a Critical has no disposition or
               a parked question is unanswered; otherwise clears the awaiting-approval mark. Outcomes: approved,
               refused. A refusal goes back to the stop, which says why.
-    dispose   runs plan_dispose.py over the words the operator's latest `disposition` answer stored and the message
-              of the stop they answered (both found through the run's log, each checked against the hash the log
-              recorded). Outcomes: disposed, refused, stale. Every outcome goes back to the stop.
+    dispose   runs plan_dispose.py over the words the operator's latest `reply` answer stored and the message of the
+              stop they answered (both found through the log, each checked against the hash the log recorded):
+              records every Critical disposition the reply holds in one write. Outcomes: disposed (nothing but
+              `accept` and `dispute` lines: back to the stop), revise (the reply also asks for a revision: on to
+              `mark`), refused, stale (both back to the stop).
 
-    mark      runs plan_mark.py over the words the operator's latest `answer`, `override` or `change` reply stored
-    (found
-              through the log and hash-checked): marks the plan council-pending before anything else of a revision
+    mark      runs plan_mark.py over the words the operator's latest `reply` answer stored (found through the log and
+              hash-checked): marks the plan council-pending before anything else of a revision
               changes. Outcomes: marked, refused. Writes `mark-result.json`.
     apply     runs plan_apply.py over the `plan.json` and `revision.json` the latest accepted revise attempt left
               and the same words: compares the plan the records hold with the revised plan itself. Outcomes: reshaped
@@ -89,7 +90,7 @@ OUTCOMES = {
     "collect": ("collected", "refused"),
     "record": ("recorded", "stale", "refused"),
     "approve": ("approved", "refused"),
-    "dispose": ("disposed", "refused", "stale"),
+    "dispose": ("disposed", "revise", "refused", "stale"),
     "mark": ("marked", "refused"),
     "apply": ("reshaped", "unchanged", "stale", "refused"),
 }
@@ -203,7 +204,7 @@ def _stored_file(run: slice_steps.Run, event: dict, path_key: str, hash_key: str
 
 
 def _stop_files(run: slice_steps.Run) -> tuple[Path, Path]:
-    """(the operator's disposition words, the stop message they answered), both through the log."""
+    """(the operator's reply words, the stop message they answered), both through the log."""
     answers = [e for e in run.state.events if slice_steps._kind(e) == "operator-answer"]
     asks = [e for e in run.state.events if slice_steps._kind(e) == "ask" and e["step"] == STOP_STEP]
     if not answers or not asks:
@@ -226,8 +227,8 @@ def _decide(run: slice_steps.Run, runner, step: str) -> str:
 
 
 def _revision_words(run: slice_steps.Run) -> tuple[Path, str]:
-    """(the operator's words, their answer kind) of the latest operator answer, which must be an answer, an
-    override or a change, read through the log and checked against the hash it recorded."""
+    """(the operator's words, their answer kind) of the latest operator answer, which must be a `reply`, read
+    through the log and checked against the hash it recorded."""
     answers = [e for e in run.state.events if slice_steps._kind(e) == "operator-answer"]
     if not answers:
         raise StepFailed("not-a-revision-answer", "the log shows no operator answer to a stop")

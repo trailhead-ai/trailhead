@@ -49,8 +49,9 @@ started (`run_dir.py begin --branches`), and prints one `workers` action; the se
 from it in one message and then calls `returned --branch B --worker-id ID` once per branch, each checked alone. While
 some branch is still open `next` prints a `workers` action naming only the branches still open (`resumed`), and the
 step has no outcome. A branch whose first attempt fails is retried on its own (on the stronger model when that
-attempt ran on Sonnet) and a second failure parks the run with `second-failure` and `branch` naming it, while the
-other branches' reports stand. Once every branch has a valid report the step's outcome is the first outcome in the
+attempt ran on Sonnet) and the run parks with `second-failure` and `branch` naming it once the branch's failures end
+its retries (the park rule below), while the other branches' reports stand. Once every branch has a valid report the
+step's outcome is the first outcome in the
 step's declared order that some branch reported and that is not a success outcome, else the first success outcome in
 declared order that some branch reported. The worker guard is keyed on the agent, so one agent owns one branch: the
 step loader refuses a group step whose branches name one agent (`branches-share-agent`).
@@ -91,7 +92,11 @@ answer) gets two more inputs: `answer_file`, the absolute path of the stored wor
 answer's kind.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
-`second-failure` (a worker's second attempt at a step, or at one branch of a group step, failed), `agent-retired` (a
+`second-failure` (the failed attempts at a step, or at one branch of a group step, ended its retries: a failure is
+repairable when its reason-code is a report-format one, REPAIRABLE_REASONS, or its attempt-verdict carries a `detail`
+because a step file check refused a required file; FAILURES_BEFORE_PARK unrepairable failures park the step, and so
+do MAX_FAILED_ATTEMPTS failures of any kind; the park action carries `attempts`, the count of attempts made),
+`agent-retired` (a
 branch's open attempt was started as an agent the step file no longer names for that branch; `role` is the started
 agent), `loop-cap` (a loop script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets
 none; the park action carries `limit`), `step-visit-cap` (a step outside a loop was reached STEP_VISIT_CAP times since
@@ -164,6 +169,23 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 ITEM_CAP = 20
 STEP_VISIT_CAP = 3
 FAILURES_BEFORE_PARK = 2
+MAX_FAILED_ATTEMPTS = 4
+REPAIRABLE_REASONS = frozenset(
+    {
+        "report-not-json",
+        "report-shape",
+        "outcome-unknown",
+        "summary-empty",
+        "decision-shape",
+        "decision-options-few",
+        "recommendation-not-an-option",
+        "files-shape",
+        "file-outside-attempt",
+        "file-not-regular",
+        "file-malformed",
+        "evidence-shape",
+    }
+)
 DEFAULT_MODEL = "sonnet"
 STRONGER_MODEL = "opus"
 ANSWER_KINDS = (
@@ -173,10 +195,7 @@ ANSWER_KINDS = (
     "choose",
     "free",
     "approve",
-    "answer",
-    "override",
-    "change",
-    "disposition",
+    "reply",
     "council",
     "answers",
 )
@@ -443,9 +462,26 @@ def _retired(spec: dict, here: list[dict], branch: str, step_name: str) -> dict 
     return _park("agent-retired", step_name, branch=branch, role=began["data"]["role"])
 
 
+def _repairable(verdict_data: dict) -> bool:
+    """A failed attempt the worker can mend by rewriting what it put: its report broke the report's format, or a
+    step file check refused a required file (the verdict then carries the check's `detail`)."""
+    return verdict_data["reason"] in REPAIRABLE_REASONS or bool(verdict_data.get("detail"))
+
+
+def _parks_after(verdict_datas) -> bool:
+    """Whether the failed attempts of one branch end its retries: FAILURES_BEFORE_PARK of them were not
+    repairable, or MAX_FAILED_ATTEMPTS of them failed whatever the cause."""
+    failed = [d for d in verdict_datas if d["verdict"] != "valid"]
+    return (
+        sum(1 for d in failed if not _repairable(d)) >= FAILURES_BEFORE_PARK or len(failed) >= MAX_FAILED_ATTEMPTS
+    )
+
+
 def _after_group(step, seq, here, history, stepfile, records) -> dict:
-    """Where a group step stands: parked when a branch failed twice, a retry for each branch whose attempt failed
-    once, the branches still open, and, once every branch has a valid report, the route of the group outcome."""
+    """Where a group step stands: parked when a branch's failures end its retries (_parks_after), a retry for each
+    branch whose attempt failed
+    short of that, the branches still open, and, once every branch has a valid report, the route of the group
+    outcome."""
     pending, retries, reported = [], [], []
     for spec in step["branches"]:
         name = spec["name"]
@@ -467,9 +503,13 @@ def _after_group(step, seq, here, history, stepfile, records) -> dict:
         elif verdicts[last]["data"]["verdict"] == "valid":
             outcome = _of_branch(here, "report-outcome", name).get(last)
             reported.append(outcome["data"]["outcome"] if outcome else None)
-        elif sum(1 for v in verdicts.values() if v["data"]["verdict"] != "valid") >= FAILURES_BEFORE_PARK:
+        elif _parks_after(v["data"] for v in verdicts.values()):
             return _park(
-                "second-failure", step["name"], branch=name, reason_code=verdicts[last]["data"]["reason"]
+                "second-failure",
+                step["name"],
+                branch=name,
+                reason_code=verdicts[last]["data"]["reason"],
+                attempts=last,
             )
         else:
             model = retry_model(history, step["name"], name)
@@ -520,9 +560,8 @@ def _after_worker(step, seq, here, history, stepfile, records) -> dict:
         if target is None:
             return _park("no-route", step["name"])
         return _route(target, history, stepfile, records)
-    failures = sum(1 for v in verdicts.values() if v["data"]["verdict"] != "valid")
-    if failures >= FAILURES_BEFORE_PARK:
-        return _park("second-failure", step["name"], reason_code=verdicts[last]["data"]["reason"])
+    if _parks_after(v["data"] for v in verdicts.values()):
+        return _park("second-failure", step["name"], reason_code=verdicts[last]["data"]["reason"], attempts=last)
     model = retry_model(history, step["name"])
     return _worker_action(step, phase="retry", seq=seq, attempt=last + 1, model=model, retry=True)
 
@@ -734,7 +773,8 @@ PARK_MESSAGES = {
         "then run next again."
     ),
     "second-failure": (
-        "The worker at step {step} failed twice ({reason_code}), so the run is parked. No record changed "
+        "The worker at step {step} failed its check {attempts} times ({reason_code} the last time), "
+        "so the run is parked. No record changed "
         "here (a blocked task, if the run has one, was set when the second report was checked). Read the "
         "reports under the run directory, then decide whether to restart the step."
     ),
@@ -793,6 +833,7 @@ def describe(action: dict, denial: str | None = None) -> str:
         step=action.get("step"),
         step_dir=action.get("step_dir"),
         reason_code=action.get("reason_code"),
+        attempts=action.get("attempts"),
         limit=action.get("limit"),
     )
     if action.get("reason") == "second-failure" and action.get("branch"):
@@ -1395,8 +1436,7 @@ class Engine:
             out.update(outcome=outcome, message=f"The report is valid and says {outcome}. Run next.")
             return self.say(out)
         label = f" (branch {branch})" if branch != WORKER_BRANCH else ""
-        failures = state.branches[branch].count("failed") + state.branches[branch].count("interrupted")
-        if failures < FAILURES_BEFORE_PARK:
+        if not _parks_after(v["data"] for v in state.branches[branch].verdicts.values()):
             model = retry_model(state.events, state.step, branch)
             self.rd("retry", "--branch", branch)
             out["retry"] = {"attempt": b.last + 1, "model": model}
@@ -1419,7 +1459,8 @@ class Engine:
         else:
             changed = "The run has no task, so no record changed."
         out["message"] = (
-            f"The worker at step {state.step}{label} failed its check twice (the second time: {reason}). {changed} "
+            f"The worker at step {state.step}{label} failed its check {b.last} times (the last time: {reason}). "
+            f"{changed} "
             "Tell the operator, read the reports under the run directory, then decide whether to restart the step."
         )
         return self.say(out)

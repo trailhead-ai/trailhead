@@ -5,9 +5,10 @@
 
 `P` is the slice parent's task name, bare or `task/<name>`. `FILE` after `--plan` is the reviser's revised `plan.json`
 (the shape plan_shape.py checks) and `FILE` after `--revision` its `revision.json`; the run's step adapter finds both
-through the run's own log and never takes a path from a worker. `--reply` is the operator's stored words, which the
-adapter checked against the hash the log recorded, and `K` is the answer kind they came with (`answer`, `override` or
-`change`). `DIR` is the run directory: it holds `plan-inputs.json` and `revision-base.json` (written by plan_mark.py)
+through the run's own log and never takes a path from a worker. `--reply` is the operator's stored reply (the grammar
+of plan_reply.py), which the adapter checked against the hash the log recorded, and `K` is the answer kind it came
+with (`reply`, the only one). `DIR` is the run directory: it holds `plan-inputs.json` and `revision-base.json` (written
+by plan_mark.py)
 and receives the intent log (`revise-intent.jsonl`). `RUNID` labels each task this script creates with
 `craft/plan-run=<RUNID>`.
 
@@ -38,9 +39,9 @@ says how many writes had landed, and a re-run resumes.
 most once. It is the reviser's claim of what it did, and the script checks every part of it against the plan it
 compares itself, never taking it as a record of anything:
 
-    answered      for an `answer` reply exactly the ids the operator's words answer, else empty.
+    answered      exactly the ids of the `Q<n>:` lines of the reply.
     overridden    exactly the calls made alone (D<n>) whose text differs between the current and the revised plan, and
-                  every id an `override` reply names.
+                  every id the `D<n>:` lines of the reply name.
     criticals     ids of Criticals the council review holds. The script reports them (`criticals:`) and writes no
                   disposition for them: only the operator's own reply settles a Critical.
     spec_change   true when the operator's words would change the spec; the revised plan must then hold a new parked
@@ -64,9 +65,10 @@ The writes, in this order, each skipped when it has already landed:
     clear-mark     (unchanged only) the label `craft/plan-council-pending` removed.
 
 The blocks. `**Answers:**` holds `- Q<n>. <the operator's words>` (plan_approve.read_answers reads it) and
-`**Overrides:**` holds `- D<n>. <the operator's words>` (`read_overrides`), the words as the operator wrote them
-(surrounding white space trimmed, credential-like text redacted and control characters escaped), taken from the
-stored reply and never from the reviser. `**Revisions:**` holds one line per applied revision,
+`**Overrides:**` holds `- D<n>. <the operator's words>` (`read_overrides`), the words of the reply's `Q<n>:` and
+`D<n>:` lines as the operator wrote them (surrounding white space trimmed, credential-like text redacted and control
+characters escaped), taken from the stored reply and never from the reviser. `**Revisions:**` holds one line per
+applied revision,
 `- run <RUNID>: words <path in the run directory> (hash <hash>); <kind> ...`, linking the recorded words to the stored
 file they came from.
 
@@ -100,6 +102,7 @@ import markdown_section  # noqa: E402
 import plan_approve  # noqa: E402
 import plan_council  # noqa: E402
 import plan_prepare  # noqa: E402
+import plan_reply  # noqa: E402
 import plan_shape  # noqa: E402
 import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -113,17 +116,13 @@ REVISION_FILE = "revision.json"
 BASE_FILE = "revision-base.json"
 INPUTS_FILE = "revision-inputs.json"
 PENDING_LABEL = plan_prepare.PENDING_LABEL
-KINDS = ("answer", "override", "change")
-FORMS = {"answer": "Q<n>: <your words>", "override": "D<n>: <your words>", "change": "your change, in your own words"}
+KINDS = ("reply",)
+FORMS = {"reply": plan_reply.FORM}
 OVERRIDES_LABEL = "Overrides"
 REVISIONS_LABEL = "Revisions"
 MAX_WORDS_BYTES = 32 * 1024
 SPEC_FIX = "/lore:correct"
 REVISION_KEYS = ("answered", "overridden", "criticals", "spec_change")
-_REPLY_LINE = {
-    "answer": re.compile(r"(Q[1-9][0-9]*):[ \t]*(\S.*)"),
-    "override": re.compile(r"(D[1-9][0-9]*):[ \t]*(\S.*)"),
-}
 _ID = {"answered": re.compile(r"Q[1-9][0-9]*"), "overridden": re.compile(r"D[1-9][0-9]*"),
        "criticals": re.compile(r"C[1-9][0-9]*")}
 _OVERRIDE_LINE = re.compile(r"^- (D[1-9][0-9]*)\. (.+)$")
@@ -139,7 +138,7 @@ _REMEDIES = {
     "no-revision-base": "the run holds no revision-base.json; reply to the stop again",
     "no-plan": "the parent holds no plan section; plan it first",
     "task-unreadable": "a child task's body is not in the form the plan wrote; correct it by hand, then revise again",
-    "bad-reply": "reply in the form the stop shows for this kind of reply",
+    "bad-reply": "reply in the form the stop shows",
     "narrowing-changed": "a revision may not change the narrowing; revise again, leaving it as it is",
     "out-of-scope-change": "a revision may not give back an entry, add prior art or change the design doc",
     "decision-ids-changed": "a revision may reword a call made alone but not add or remove one",
@@ -162,22 +161,11 @@ class _Parser(argparse.ArgumentParser):
 # --- the operator's words -------------------------------------------------------------------------------------
 
 
-def parse_reply(kind: str, text: str) -> dict[str, str] | None:
-    """What an operator's reply of `kind` says. `answer` and `override`: {id: words} from one `Q<n>: <words>` (or
-    `D<n>: <words>`) line per entry, every non-blank line in that form, each id once, the words exactly as written
-    with surrounding white space trimmed. `change`: {"change": the text, trimmed}. None when the reply is not in that
-    form."""
-    if kind == "change":
-        return {"change": text.strip()} if text.strip() else None
-    found: dict[str, str] = {}
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        match = _REPLY_LINE[kind].fullmatch(line.strip())
-        if match is None or match.group(1) in found:
-            return None
-        found[match.group(1)] = match.group(2).strip()
-    return found or None
+def parse_reply(text: str) -> plan_reply.Reply | None:
+    """What the operator's reply says, or None when it has a problem plan_reply.parse reports or holds nothing a
+    revision acts on (every line a Critical `accept` or `dispute`, which plan_dispose.py settles alone)."""
+    reply = plan_reply.parse(text)
+    return reply if not reply.problems and reply.asks_for_revision else None
 
 
 # --- the current plan, read back from the records --------------------------------------------------------------
@@ -345,14 +333,14 @@ def _check_calls(cur: Current, decisions: list[dict], questions: list[dict]) -> 
     return {i for i in held if held[i] != revised[i]}
 
 
-def _check_claim(revision: dict, kind: str, said: dict[str, str], changed: set[str], cur: Current,
+def _check_claim(revision: dict, said: plan_reply.Reply, changed: set[str], cur: Current,
                  questions: list[dict]) -> None:
     overridden = set(revision["overridden"])
-    if overridden - changed or (kind == "override" and set(said) - overridden):
+    if overridden - changed or set(said.overrides) - overridden:
         raise _bad("override-claim-mismatch", "the claim of overridden calls does not match the plan")
     if changed - overridden:
         raise _bad("unclaimed-call-change", "the revised plan changes a call the claim does not name")
-    if set(revision["answered"]) != (set(said) if kind == "answer" else set()):
+    if set(revision["answered"]) != set(said.answers):
         raise _bad("answer-claim-mismatch", "the claim of answered questions does not match the operator's words")
     criticals = {c["id"] for c in plan_council.read_criticals(cur.read.body)}
     if not set(revision["criticals"]) <= criticals:
@@ -368,10 +356,9 @@ def _check_claim(revision: dict, kind: str, said: dict[str, str], changed: set[s
 # --- the parent body ---------------------------------------------------------------------------------------------
 
 
-def _blocks(body: str, kind: str, said: dict[str, str], revision: dict, ref: str, sha: str, run: str) -> str:
-    words = {i: safe(w) for i, w in said.items()}
-    answers = {**plan_approve.read_answers(body), **(words if kind == "answer" else {})}
-    overrides = {**read_overrides(body), **(words if kind == "override" else {})}
+def _blocks(body: str, kind: str, said: plan_reply.Reply, revision: dict, ref: str, sha: str, run: str) -> str:
+    answers = {**plan_approve.read_answers(body), **{i: safe(w) for i, w in said.answers.items()}}
+    overrides = {**read_overrides(body), **{i: safe(w) for i, w in said.overrides.items()}}
     notes = [f"answered {', '.join(revision['answered'])}" if revision["answered"] else "",
              f"overridden {', '.join(revision['overridden'])}" if revision["overridden"] else "",
              f"claims to resolve {', '.join(revision['criticals'])}" if revision["criticals"] else ""]
@@ -531,9 +518,9 @@ def _run(args, runner, git) -> plan_write.Outcome:
         raise Refusal(str(bad), bad.code, 1) from None
     words_path = Path(args.reply)
     text = _read_words(words_path)
-    said = parse_reply(args.kind, text)
+    said = parse_reply(text)
     if said is None:
-        raise Refusal("the operator's words are not in the form of this kind of reply", "bad-reply", 1)
+        raise Refusal("the operator's words are not a reply that asks for a revision", "bad-reply", 1)
     inputs = plan_write._inputs(run_dir, name)
     base = plan_write._read_run_file(run_dir, BASE_FILE, "no-revision-base")
     if base.get("parent") != name or not isinstance(base.get("revision"), str):
@@ -552,7 +539,7 @@ def _run(args, runner, git) -> plan_write.Outcome:
         decisions, questions = _rendered(plan)
         _check_scope(cur, plan)
         changed = _check_calls(cur, decisions, questions)
-        _check_claim(revision, args.kind, said, changed, cur, questions)
+        _check_claim(revision, said, changed, cur, questions)
     titles = {t["title"] for t in plan["tasks"]}
     removed = sorted(n for t, n in cur.names.items() if t not in titles)
     held = {t["title"]: t for t in cur.plan["tasks"]}

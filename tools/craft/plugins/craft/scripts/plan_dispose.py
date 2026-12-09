@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Plan dispose: the plan step file's `dispose` script step. It records the operator's disposition of one council
-Critical on the parent, in the operator's own words.
+"""Plan dispose: the plan step file's `dispose` script step. It reads the operator's whole reply at the stop (the
+grammar
+is plan_reply.py's), records the disposition of every Critical the reply names on the parent in one write, and says
+whether anything is left for a revision.
 
     plan_dispose.py --parent P --reply FILE --shown FILE
 
@@ -8,26 +10,29 @@ Critical on the parent, in the operator's own words.
 and `FILE` after `--shown` the stop message the operator was shown; the run's step adapter finds both through the
 run's own log and checks the hashes the log recorded, never taking a path from a worker.
 
-The one reply form (FORM) is a single line, `C<n> accept: <reason>` or `C<n> dispute: <reason>`, with a non-blank
-reason that holds no second `C<n> accept|dispute:` (one reply settles one Critical). `accept` writes
-`accepted-as-risk: <reason>` and `dispute` writes `disputed: <reason>` as the Critical's disposition, the reason as
-the operator wrote it (surrounding white space trimmed, credential-like text redacted and control characters
-escaped, as every operator word written to the parent is) and no unattended marker: only the operator's reply makes
-one. It lands on the Critical's latest line in `## Council Review`, in the suffix form plan_council.py documents.
+A Critical line `C<n> accept|dispute|fix ...` writes `accepted-as-risk: <words>` (`accepted-as-risk: accepted` without
+words), `disputed: <words>` or `fix requested: <words>` as the Critical's disposition, the words as the operator wrote
+them (surrounding white space trimmed, credential-like text redacted and control characters escaped, as every
+operator word written to the parent is) and no unattended marker: only the operator's reply makes one. It lands on the
+Critical's latest line in `## Council Review`, in the suffix form plan_council.py documents. Every Critical of the
+reply is written in the one parent write; a reply with no Critical line writes nothing.
+
+The reply is checked whole before anything is written, and every problem is reported at once: what plan_reply.parse
+finds in the text, a Critical the records do not hold (or hold no line of that the section can take a disposition on),
+a Critical the stop does not show (`shown_ids`), a Critical that already has a disposition, and a question or call
+the plan does not hold.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome. Exit 2 (stderr
 `plan_dispose.py: reason-code: ...`) is a script that could not run or a write that failed.
 
-    disposed  `parent: task/<name>`, `critical: C<n>`, `title: <the Critical's title>` and `disposition: <what was
-              written>`: the title is repeated so the next stop shows what was recorded against what.
+    disposed  the reply held only `accept` and `dispute` lines, now recorded: `parent: task/<name>` and, per Critical in
+              reply order, `critical: C<n>`, `title: <the Critical's title>` and `disposition: <what was written>`
+              (the title is repeated so the next stop shows what was recorded against what). Back to the stop.
+    revise    the reply also holds an answer, an override, a change or a `fix` line, so a revision follows; the same
+              lines (none when the reply names no Critical).
     stale     the parent changed after it was read; nothing was written.
-    refused   nothing written; `reason-code:`, `remedy:`, the `form:` line, and `critical:` when one is named.
-                bad-reply                       the reply is not FORM.
-                critical-missing                the records hold no Critical with that id, or no line of it the section
-                can take
-                                                a disposition on.
-                critical-not-shown              the stop message does not show that Critical (`shown_ids`).
-                critical-already-dispositioned  its latest line already carries a disposition.
+    refused   nothing written; `reason-code: bad-reply`, one `problem: line <n>: <what>` per problem, in line order,
+              the `form:` line and a `remedy:`.
 
 `shown_ids(message)` reads the ids a stop message shows: each line that begins `- C<n>. ` is one. The stop's
 renderer keeps every other line of its message from beginning that way.
@@ -47,23 +52,18 @@ if str(_SCRIPT_DIR) not in sys.path:
 import covers_gate  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import markdown_section  # noqa: E402
+import plan_apply  # noqa: E402
 import plan_council  # noqa: E402
+import plan_reply  # noqa: E402
 import plan_write  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
 
 PROG = "plan_dispose.py"
-FORM = "C<n> accept|dispute: <reason>"
-_REPLY = re.compile(r"(C[1-9][0-9]*) (accept|dispute): (\S.*)")
 _SHOWN = re.compile(r"^- (C[1-9][0-9]*)\. ", re.MULTILINE)
-_OTHER_REPLY = re.compile(r"\bC[1-9][0-9]* (?:accept|dispute):")
-_WRITTEN = {"accept": "accepted-as-risk", "dispute": "disputed"}
-_REMEDIES = {
-    "bad-reply": f"reply in this form: {FORM}",
-    "critical-missing": "name a Critical the council review holds",
-    "critical-not-shown": "reply about a Critical the stop shows",
-    "critical-already-dispositioned": "that Critical already has a disposition; name one that does not",
-}
+_WRITTEN = {"accept": "accepted-as-risk", "dispute": "disputed", "fix": "fix requested"}
+_ACCEPTED = "accepted"
+REMEDY = f"send the whole reply again, {plan_reply.FORM}"
 
 
 class _Parser(argparse.ArgumentParser):
@@ -75,17 +75,9 @@ def shown_ids(message: str) -> list[str]:
     return _SHOWN.findall(message)
 
 
-def parse_reply(text: str) -> tuple[str, str, str] | None:
-    """(id, `accept` or `dispute`, reason) of a reply in FORM, else None. A reason that itself holds another
-    `C<n> accept|dispute:` is not FORM: one reply settles one Critical."""
-    found = _REPLY.fullmatch(text.strip())
-    if found is None or _OTHER_REPLY.search(found.group(3)):
-        return None
-    return found.group(1), found.group(2), found.group(3).strip()
-
-
-def _refused(code: str, *extra: str) -> tuple[str, list[str]]:
-    return "refused", [f"reason-code: {code}", *extra, f"form: {FORM}", f"remedy: {_REMEDIES[code]}"]
+def _refused(problems: list[tuple[int, str]]) -> tuple[str, list[str]]:
+    return "refused", ["reason-code: bad-reply", *(f"problem: line {n}: {what}" for n, what in sorted(problems)),
+                       f"form: {plan_reply.FORM}", f"remedy: {REMEDY}"]
 
 
 def _latest_line(lines: list[str], masked: list[bool], span: tuple[int, int], ident: str) -> int | None:
@@ -105,40 +97,64 @@ def _latest_line(lines: list[str], masked: list[bool], span: tuple[int, int], id
     return found
 
 
+def _problems(parsed: plan_reply.Reply, current: dict, shown: set[str], plan: dict | None) -> list[tuple[int, str]]:
+    problems = list(parsed.problems)
+    for c in parsed.criticals:
+        if c.id not in current:
+            problems.append((c.line, f"{c.id} is not a Critical the council review holds"))
+        elif c.id not in shown:
+            problems.append((c.line, f"{c.id} is not shown by the stop you answered"))
+        elif current[c.id]["disposition"] is not None:
+            problems.append((c.line, f"{c.id} already has a disposition"))
+    if plan is not None:
+        for ids, held, what in ((parsed.answers, {q["id"] for q in plan["questions"]}, "a question"),
+                                (parsed.overrides, {d["id"] for d in plan["decisions"]}, "a call")):
+            problems += [(parsed.lines[i], f"{i} is not {what} the plan holds") for i in ids if i not in held]
+    return problems
+
+
+def _council_span(lines: list[str], masked: list[bool]) -> tuple[int, int]:
+    try:
+        return markdown_section.section_range(lines, masked, plan_council.SECTION, "duplicate-council-review-heading")
+    except covers_gate.DuplicateHeadingError as err:
+        raise Refusal(str(err), err.reason_code, 2)
+
+
 def run(runner, parent: str, reply: str, shown: str) -> tuple[str, list[str]]:
     name = parent.removeprefix("task/")
     sw.check_names(name)
-    parsed = parse_reply(reply)
-    if parsed is None:
-        return _refused("bad-reply")
-    ident, word, reason = parsed[0], parsed[1], safe(parsed[2])
+    parsed = plan_reply.parse(reply)
     read = plan_write._read_parent(runner, name)
     current = {c["id"]: c for c in plan_council.read_criticals(read.body)}
-    if ident not in current:
-        return _refused("critical-missing", f"critical: {ident}")
-    if ident not in shown_ids(shown):
-        return _refused("critical-not-shown", f"critical: {ident}")
-    if current[ident]["disposition"] is not None:
-        return _refused("critical-already-dispositioned", f"critical: {ident}")
-    disposition = f"{_WRITTEN[word]}: {reason}"
+    plan = plan_apply.read_current(runner, name).plan if parsed.answers or parsed.overrides else None
+    problems = _problems(parsed, current, set(shown_ids(shown)), plan)
     lines, masked = markdown_section.split_body(read.body)
-    try:
-        span = markdown_section.section_range(lines, masked, plan_council.SECTION, "duplicate-council-review-heading")
-    except covers_gate.DuplicateHeadingError as err:
-        raise Refusal(str(err), err.reason_code, 2)
-    at = _latest_line(lines, masked, span, ident)
-    if at is None:
-        return _refused("critical-missing", f"critical: {ident}")
-    lines[at] = f"{lines[at].rstrip()} — *Disposition:* `{disposition}`"
+    span = _council_span(lines, masked) if parsed.criticals else None
+    written: list[tuple[str, str]] = []
+    for c in parsed.criticals:
+        if c.id not in current:
+            continue
+        at = _latest_line(lines, masked, span, c.id)
+        if at is None:
+            problems.append((c.line, f"{c.id} has no line in the council review a disposition can be written on"))
+            continue
+        disposition = f"{_WRITTEN[c.verb]}: {safe(c.words) if c.words else _ACCEPTED}"
+        lines[at] = f"{lines[at].rstrip()} — *Disposition:* `{disposition}`"
+        written.append((c.id, disposition))
+    if problems:
+        return _refused(problems)
     parent_id = f"task/{name}"
-    done = sw.write_record(runner, sw.update_argv(parent_id, read.vault, read.revision), "\n".join(lines))
-    if done is None or done.returncode != 0:
-        sw.refuse_if_base_rejected(done)
-        if sw.revision_changed(runner, read.vault, parent_id, read.revision, "parent-not-found"):
-            return "stale", ["changed: the parent changed after it was read", "remedy: reply again"]
-        raise Refusal(f"lore could not write {parent_id}", "parent-write-failed", 2)
-    return "disposed", [f"parent: {parent_id}", f"critical: {ident}", f"title: {current[ident]['title']}",
-                        f"disposition: {disposition}"]
+    if written:
+        done = sw.write_record(runner, sw.update_argv(parent_id, read.vault, read.revision), "\n".join(lines))
+        if done is None or done.returncode != 0:
+            sw.refuse_if_base_rejected(done)
+            if sw.revision_changed(runner, read.vault, parent_id, read.revision, "parent-not-found"):
+                return "stale", ["changed: the parent changed after it was read", "remedy: reply again"]
+            raise Refusal(f"lore could not write {parent_id}", "parent-write-failed", 2)
+    return ("revise" if parsed.asks_for_revision else "disposed"), [
+        f"parent: {parent_id}",
+        *(f"{key}: {value}" for ident, disposition in written
+          for key, value in (("critical", ident), ("title", current[ident]["title"]), ("disposition", disposition)))]
 
 
 def _read(path: str, what: str) -> str:

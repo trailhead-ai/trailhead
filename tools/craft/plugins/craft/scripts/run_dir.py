@@ -81,8 +81,8 @@ first 16 hex digits of the SHA-256 of the repository root's real path).
 status without --run lists every open run with the time since its last event.
 
 Report. report.json is {outcome, summary, decision, files, evidence}: outcome is
-one of step.json's outcomes; summary is non-empty, at most three lines of at
-most 200 characters; decision is null or {question, options (two or more),
+one of step.json's outcomes; summary is non-empty (any length is accepted; a
+display of it clips it to three lines of 200 characters); decision is null or {question, options (two or more),
 recommendation (one of the options)}; files are paths inside the attempt
 folder, each a regular file reached through no symlink (a symlink is refused
 with symlink, a folder, FIFO or device with file-not-regular), and check
@@ -129,8 +129,8 @@ symlink, no-run-dir, outside-runs-root, not-run-holder, wrong-placement,
 unknown-run, no-open-run, ambiguous-run, run-closed, attempt-open,
 attempt-not-open, attempt-valid, unknown-branch, stale-attempt, log-gap,
 credential-shaped, folder-failed, report-unreadable, too-large, bad-manifest, step-file-missing, step-mismatch,
-report-not-json, report-shape, outcome-unknown, summary-empty, summary-too-long,
-summary-line-too-long, decision-shape, decision-options-few,
+report-not-json, report-shape, outcome-unknown, summary-empty,
+decision-shape, decision-options-few,
 recommendation-not-an-option, files-shape, file-outside-attempt, file-missing, file-malformed,
 evidence-shape, evidence-claim-unknown, evidence-missing,
 evidence-contradicts-report, not-a-gap, file-not-regular, clean-allow-too-wide,
@@ -184,8 +184,6 @@ REPORT_FILE = "report.json"
 STEP_FILE = "step.json"
 EVIDENCE_DIR = "evidence"
 REPORT_KEYS = frozenset({"outcome", "summary", "decision", "files", "evidence"})
-SUMMARY_MAX_LINES = 3
-SUMMARY_MAX_LINE = 200
 EVIDENCE_MAX_BYTES = 1 << 16
 REPORT_MAX_BYTES = 1 << 20
 FULL_MAX_BYTES = 16 << 20
@@ -222,8 +220,6 @@ NEXT_STEP = {
     "report-shape": "write exactly the keys outcome, summary, decision, files and evidence, and put it again",
     "outcome-unknown": "set outcome to one of the outcomes step.json lists and put it again",
     "summary-empty": "write a summary of one to three lines and put it again",
-    "summary-too-long": "cut the summary to at most three lines and put it again",
-    "summary-line-too-long": "cut every summary line to at most 200 characters and put it again",
     "decision-shape": "make decision null or {question, options, recommendation} and put it again",
     "decision-options-few": "give a decision at least two options, or set decision to null, and put it again",
     "recommendation-not-an-option": "make the recommendation one of the options and put it again",
@@ -1165,11 +1161,6 @@ def _validate_report_body(raw: bytes, step: dict | None, attempt_dir: Path) -> d
     summary = report["summary"]
     if not isinstance(summary, str) or not summary.strip():
         raise Refusal("the summary is empty", "summary-empty")
-    lines = summary.splitlines()
-    if len(lines) > SUMMARY_MAX_LINES:
-        raise Refusal(f"the summary has {len(lines)} lines; the limit is {SUMMARY_MAX_LINES}", "summary-too-long")
-    if any(len(ln) > SUMMARY_MAX_LINE for ln in lines):
-        raise Refusal(f"a summary line is over {SUMMARY_MAX_LINE} characters", "summary-line-too-long")
     decision = report["decision"]
     if decision is not None:
         if not (

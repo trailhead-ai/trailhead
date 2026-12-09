@@ -188,6 +188,7 @@ def test_a_free_text_or_out_of_shape_value_is_refused_naming_the_field(kind, fie
         "override",
         "change",
         "disposition",
+        "reply",
         "council",
     ],
 )

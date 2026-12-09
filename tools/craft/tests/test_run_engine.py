@@ -291,10 +291,10 @@ class Hist:
             attempt=attempt,
         )
 
-    def verdict(self, step, seq, attempt, verdict, reason, branch="worker"):
+    def verdict(self, step, seq, attempt, verdict, reason, branch="worker", detail=None):
         return self.add(
             "attempt-verdict",
-            {"verdict": verdict, "reason": reason},
+            {"verdict": verdict, "reason": reason, **({"detail": detail} if detail else {})},
             step=step,
             seq=seq,
             branch=branch,
@@ -339,7 +339,7 @@ def shape_failed_twice(w, a, o1, o2):
     return (
         shape_failed_once_and_retried(w, a, o1, o2)
         .started(w, 1, 2, model="opus")
-        .verdict(w, 1, 2, "failed", "report-shape")
+        .verdict(w, 1, 2, "failed", "report-missing")
     )
 
 
@@ -584,7 +584,7 @@ def test_a_branch_failing_once_is_retried_on_its_own_on_the_stronger_model():
 def test_a_branch_failing_twice_parks_naming_that_branch_while_the_others_reports_stand():
     hist = council_history({"north": "DONE", "east": "DONE", "west": "DONE"}, failed=["south"])
     hist.retried("council", 1, 2, branch="south").started("council", 1, 2, model="opus", branch="south")
-    hist.verdict("council", 1, 2, "failed", "report-shape", branch="south")
+    hist.verdict("council", 1, 2, "failed", "report-missing", branch="south")
 
     action = run_engine.next_action(hist.evs, load(COUNCIL))
 
@@ -594,7 +594,85 @@ def test_a_branch_failing_twice_parks_naming_that_branch_while_the_others_report
         "council",
         "south",
     )
-    assert action["reason_code"] == "report-shape"
+    assert action["reason_code"] == "report-missing"
+
+
+# (reason, detail) of each failed attempt, in order
+FORMAT_SLIP = ("report-shape", None)
+MISSING = ("report-missing", None)
+REFUSED_FILE = ("invalid-proposal", "proposal.json does not hold: bad key")
+FAILURE_RUNS = [
+    ([FORMAT_SLIP], False),
+    ([FORMAT_SLIP] * 2, False),
+    ([FORMAT_SLIP] * 3, False),
+    ([FORMAT_SLIP] * 4, True),
+    ([REFUSED_FILE] * 3, False),
+    ([REFUSED_FILE] * 4, True),
+    ([MISSING] * 2, True),
+    ([FORMAT_SLIP, MISSING], False),
+    ([MISSING, FORMAT_SLIP, FORMAT_SLIP], False),
+    ([MISSING, FORMAT_SLIP, FORMAT_SLIP, MISSING], True),
+]
+FAILURE_RUN_IDS = [
+    "one-format-slip-retries",
+    "two-format-slips-retry",
+    "three-format-slips-retry",
+    "fourth-format-slip-parks",
+    "three-refused-files-retry",
+    "fourth-refused-file-parks",
+    "two-missing-reports-park",
+    "one-missing-and-one-slip-retry",
+    "one-missing-and-two-slips-retry",
+    "second-missing-report-parks",
+]
+
+
+def _failed_attempts(hist, step, seq, failures, branch, *, role, first_started=False):
+    """`failures` as the failed attempts of `branch` (the first already started when `first_started`)."""
+    for n, (reason, detail) in enumerate(failures, 1):
+        if n > 1:
+            hist.retried(step, seq, n, branch=branch)
+        if n > 1 or not first_started:
+            hist.started(step, seq, n, branch=branch, role=role)
+        hist.verdict(step, seq, n, "failed", reason, branch=branch, detail=detail)
+    return hist
+
+
+@pytest.mark.parametrize("failures,parks", FAILURE_RUNS, ids=FAILURE_RUN_IDS)
+def test_a_worker_parks_only_on_two_unrepairable_failures_or_four_failures_of_any_kind(failures, parks):
+    hist = _failed_attempts(
+        Hist().opened().entered("propose", 1, "worker"), "propose", 1, failures, "worker", role="planner"
+    )
+
+    action = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    if parks:
+        assert (action["action"], action["reason"], action["reason_code"]) == (
+            "park",
+            "second-failure",
+            failures[-1][0],
+        )
+    else:
+        assert (action["action"], action["phase"], action["attempt"], action["retry"]) == (
+            "worker",
+            "retry",
+            len(failures) + 1,
+            True,
+        )
+
+
+@pytest.mark.parametrize("failures,parks", FAILURE_RUNS, ids=FAILURE_RUN_IDS)
+def test_a_group_branch_parks_by_the_same_rule_while_the_others_reports_stand(failures, parks):
+    hist = council_history({"north": "DONE", "east": "DONE", "west": "DONE"})
+    _failed_attempts(hist, "council", 1, failures, "south", role=COUNCIL_AGENTS["south"], first_started=True)
+
+    action = run_engine.next_action(hist.evs, load(COUNCIL))
+
+    if parks:
+        assert (action["action"], action["reason"], action["branch"]) == ("park", "second-failure", "south")
+    else:
+        assert (action["action"], action["phase"]) == ("workers", "retry")
+        assert [(b["branch"], b["attempt"]) for b in action["branches"]] == [("south", len(failures) + 1)]
 
 
 # -- the commands -----------------------------------------------------------
@@ -931,8 +1009,8 @@ def _no_report(action):
     pass
 
 
-def _summary_line_over_the_cap(action):
-    _write_report(action, summary="x" * (run_dir.SUMMARY_MAX_LINE + 1))
+def _empty_summary(action):
+    _write_report(action, summary="  ")
 
 
 def _proposal_the_check_refuses(action):
@@ -974,10 +1052,10 @@ def _failed_attempt_detail(world, fail):
     "fail,code,remedies,detailed",
     [
         (_no_report, "report-missing", run_dir.NEXT_STEP, False),
-        (_summary_line_over_the_cap, "summary-line-too-long", run_dir.NEXT_STEP, False),
+        (_empty_summary, "summary-empty", run_dir.NEXT_STEP, False),
         (_proposal_the_check_refuses, "invalid-proposal", slice_create.REMEDIES, True),
     ],
-    ids=["no-report", "summary-line-over-the-cap", "file-check-refusal"],
+    ids=["no-report", "empty-summary", "file-check-refusal"],
 )
 def test_a_retry_is_told_why_its_previous_attempt_failed_and_what_to_change(world, fail, code, remedies, detailed):
     world.use(_propose_checked_by("slice_create")).open()
@@ -1086,6 +1164,19 @@ def test_a_second_failure_with_no_task_says_no_record_changed(world):
     assert r.json["blocked"] == {"task": None, "recorded": False}
     assert "no record changed" in r.json["message"].lower()
     assert world.lore.calls == []
+
+
+def test_a_second_format_slip_is_retried_by_returned_and_blocks_no_task(world):
+    world.open()
+    _write_report(world.next().json, outcome="MAYBE")
+    world.returned()
+    _write_report(world.next().json, outcome="MAYBE")
+
+    r = world.returned(worker_id="w2")
+
+    assert (r.json["reason"], r.json["retry"]["attempt"]) == ("outcome-unknown", 3)
+    assert "blocked" not in r.json
+    assert world.next().json["attempt"] == 3
 
 
 def _park_after_two_failures(world) -> Path:
@@ -1728,7 +1819,7 @@ def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_
     assert world.next().json["step"] == "propose"
 
 
-PLAN_KINDS = ["approve", "answer", "override", "change", "disposition", "council"]
+PLAN_KINDS = ["approve", "reply", "council"]
 
 
 def plan_ask_doc(*outcomes):
@@ -1773,12 +1864,12 @@ def test_an_answer_kind_the_step_does_not_route_is_refused_and_stores_nothing(wo
 
 
 def test_an_ask_lists_as_answer_kinds_only_the_outcomes_it_routes_that_are_answer_kinds_plus_stop(world):
-    world.use(plan_ask_doc("approve", "change"))
+    world.use(plan_ask_doc("approve", "reply"))
     world.open()
 
     action = world.next().json
 
-    assert action["answer_kinds"] == ["stop", "approve", "change"]
+    assert action["answer_kinds"] == ["stop", "approve", "reply"]
 
 
 def test_an_ask_with_no_stop_outcome_still_offers_stop_as_an_answer_kind():
@@ -2890,8 +2981,7 @@ def test_the_plan_skill_names_every_action_kind_the_engine_emits_and_every_answe
     plan_answer_kinds = {k for s in doc["steps"].values() if s["kind"] == "ask" for k in run_engine.answer_kinds(s)}
     wanted = _printed_action_kinds() | plan_answer_kinds
 
-    assert wanted >= {"worker", "workers", "ask", "park", "end", "approve", "disposition", "answer", "override",
-                      "change", "council", "stop"}
+    assert wanted >= {"worker", "workers", "ask", "park", "end", "approve", "reply", "council", "stop"}
     missing = sorted(kind for kind in wanted if f"`{kind}`" not in text)
     assert not missing, f"plan/SKILL.md never names {missing}"
 

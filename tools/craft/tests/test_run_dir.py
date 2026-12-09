@@ -1187,8 +1187,6 @@ class TestReportShape:
     @pytest.mark.parametrize(
         "body, code",
         [
-            (good_report(summary="a\nb\nc\nd"), "summary-too-long"),
-            (good_report(summary="x" * 201), "summary-line-too-long"),
             (good_report(summary="  \n"), "summary-empty"),
             (good_report(outcome="MAYBE"), "outcome-unknown"),
             (
@@ -1210,6 +1208,17 @@ class TestReportShape:
         assert (r.code, r.reason) == (2, code)
         assert "next:" in r.err
         assert not (d / "report.json").exists()
+
+    @pytest.mark.parametrize(
+        "summary",
+        ["a\nb\nc\nd", "x" * 201],
+        ids=["more-than-three-lines", "line-over-200-characters"],
+    )
+    def test_a_summary_over_the_length_cap_is_accepted(self, call, repo, summary):
+        run = open_run(call, repo)
+        d = attempt_of(begin(call, repo, run))
+        assert put_report(call, repo, run, good_report(summary=summary)).code == 0
+        assert json.loads((d / "report.json").read_text())["summary"] == summary
 
     def test_a_report_that_is_not_a_json_object_is_refused(self, call, repo):
         run = open_run(call, repo)

@@ -39,6 +39,7 @@ import plan_apply  # noqa: E402
 import plan_approve  # noqa: E402
 import plan_dispose  # noqa: E402
 import plan_mark  # noqa: E402
+import plan_reply  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
@@ -617,7 +618,10 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
         assert set(plan_steps.OUTCOMES[name]) <= set(step["outcomes"]), f"{name} prints an outcome it does not route"
     assert {"prepare", "gather", "write", "council", "collect", "record", "mark", "apply"} <= set(adapter_steps)
     assert loaded["write"]["outcomes"]["written"] == "council"
-    assert {loaded["stop"]["outcomes"][kind] for kind in ("answer", "override", "change")} == {"mark"}
+    assert loaded["stop"]["outcomes"] == {"approve": "approve", "reply": "dispose", "council": "council",
+                                          "stop": "end"}
+    assert [loaded["dispose"]["outcomes"][o] for o in ("disposed", "revise", "refused", "stale")] == [
+        "stop", "mark", "stop", "stop"]
     assert (loaded["mark"]["outcomes"]["marked"], loaded["revise"]["outcomes"]["revised"]) == ("revise", "apply")
     assert [loaded["apply"]["outcomes"][o] for o in ("reshaped", "unchanged")] == ["council", "stop"]
     for step in loaded.values():
@@ -2459,20 +2463,40 @@ def test_a_disposition_lands_on_the_latest_line_of_a_critical_carried_into_a_sec
     assert len(lines) == 2
 
 
-UNREADABLE = ["", "C2 accept", "C2 accept:", "C2 accept:   ", "C2 agree: fine", "c2 accept: fine", "accept: fine",
-              "C2 accept: one\nC1 accept: two", "C0 accept: x", "just do it",
-              "C2 accept: fine. C1 dispute: and the other too"]
+UNREADABLE = [("", "the reply is empty"), ("C2 agree: fine", "unknown verb"), ("C2 dispute", "needs"),
+              ("C2 dispute:   ", "needs"), ("C2 fix", "needs"), ("C2 accept: one\nC2 dispute: two", "given twice"),
+              ("Q1:", "no words"), ("D1:   ", "no words"), ("Q1: a\nQ1: b", "given twice"), ("change:", "no words"),
+              ("C2", "no verb")]
 
 
-@pytest.mark.parametrize("reply", UNREADABLE)
-def test_an_unreadable_reply_is_refused_and_writes_nothing(reply, lore, capsys, tmp_path, target):
+@pytest.mark.parametrize("reply, problem", UNREADABLE)
+def test_an_unreadable_reply_is_refused_with_the_problem_named_and_writes_nothing(reply, problem, lore, capsys,
+                                                                                tmp_path, target):
     two_open_criticals(lore, capsys, tmp_path, target)
     before = vault_state(lore)
 
     rc, fields, err = dispose(lore, capsys, tmp_path, reply, stop_message(tmp_path, "C1", "C2"))
 
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["bad-reply"]), err
-    assert fields["form"] == ["C<n> accept|dispute: <reason>"] and vault_state(lore) == before
+    assert len(fields["problem"]) == 1 and problem in fields["problem"][0]
+    assert fields["form"] == [plan_reply.FORM] and vault_state(lore) == before
+
+
+def test_a_reply_with_three_different_problems_is_refused_listing_all_three_and_writes_nothing(
+    lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+    reply_text = "C1 accept: this one is fine\n\nC9 accept: unknown\nC2 maybe: unsure\nQ9: no such question\n"
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, reply_text, stop_message(tmp_path, "C1", "C2"))
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["bad-reply"]), err
+    assert len(fields["problem"]) == 3
+    assert fields["problem"][0].startswith("line 3: ") and "C9" in fields["problem"][0]
+    assert fields["problem"][1].startswith("line 4: ") and "unknown verb" in fields["problem"][1]
+    assert fields["problem"][2].startswith("line 5: ") and "Q9" in fields["problem"][2]
+    assert vault_state(lore) == before
 
 
 def test_a_critical_the_current_stop_does_not_show_is_refused_and_writes_nothing(lore, capsys, tmp_path, target):
@@ -2484,7 +2508,8 @@ def test_a_critical_the_current_stop_does_not_show_is_refused_and_writes_nothing
 
     rc, fields, err = dispose(lore, capsys, tmp_path, "C3 accept: x\n", stop_message(tmp_path, "C1", "C2"))
 
-    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-not-shown"]), err
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["bad-reply"]), err
+    assert fields["problem"] == ["line 1: C3 is not shown by the stop you answered"]
     assert vault_state(lore) == before
 
 
@@ -2494,8 +2519,103 @@ def test_a_critical_the_records_do_not_hold_is_refused_even_when_the_stop_showed
 
     rc, fields, err = dispose(lore, capsys, tmp_path, "C9 accept: x\n", stop_message(tmp_path, "C1", "C2", "C9"))
 
-    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-missing"]), err
+    assert (rc, fields["outcome"]) == (0, ["refused"]), err
+    assert fields["problem"] == ["line 1: C9 is not a Critical the council review holds"]
     assert vault_state(lore) == before
+
+
+class CountingRunner:
+    def __init__(self, inner):
+        self.inner, self.calls = inner, []
+
+    def __call__(self, argv, stdin=None):
+        self.calls.append(list(argv))
+        return self.inner(argv, stdin)
+
+    def parent_writes(self):
+        return [c for c in self.calls if c[:3] == ["record", "update", f"task/{PARENT}"]]
+
+
+def dispose_counting(lore, tmp_path, reply, shown):
+    path = tmp_path / "reply.txt"
+    path.write_text(reply)
+    counting = CountingRunner(lore)
+    rc = plan_dispose.main(["--parent", PARENT, "--reply", str(path), "--shown", str(shown)], runner=counting)
+    return rc, counting
+
+
+TOLERANT = [
+    ("C2 accept: not a concern", "disposed", "accepted-as-risk: not a concern"),
+    ("C2: accept as risk", "disposed", "accepted-as-risk: as risk"),
+    ("C2 accept", "disposed", "accepted-as-risk: accepted"),
+    ("c2 ACCEPT", "disposed", "accepted-as-risk: accepted"),
+    ("C2 dispute - the guard exists", "disposed", "disputed: the guard exists"),
+    ("C2: dispute \u2014 the guard exists", "disposed", "disputed: the guard exists"),
+    ("C2 fix: update the AC so it names the guard", "revise", "fix requested: update the AC so it names the guard"),
+    ("C2 Fix - add a test contract", "revise", "fix requested: add a test contract"),
+]
+
+
+@pytest.mark.parametrize("reply, outcome, written", TOLERANT)
+def test_a_critical_line_in_any_tolerated_form_records_its_disposition_and_picks_the_outcome(
+    reply, outcome, written, lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, reply + "\n", stop_message(tmp_path, "C1", "C2"))
+
+    assert (rc, fields["outcome"], fields["disposition"]) == (0, [outcome], [written]), err
+    assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == [None, written]
+
+
+def test_a_mixed_reply_writes_every_disposition_in_one_parent_write_and_routes_to_the_revision(
+    lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    reply_text = ("C1 accept: the order is fine\n\nC2 fix: add a test contract to task two\n"
+                  "Q1: no paging\nsplit the third task in two\n")
+
+    rc, counting = dispose_counting(lore, tmp_path, reply_text, stop_message(tmp_path, "C1", "C2"))
+
+    fields = fields_of(capsys.readouterr().out)
+    assert (rc, fields["outcome"]) == (0, ["revise"])
+    assert fields["critical"] == ["C1", "C2"] and fields["title"] == ["Task order breaks", "No test contract"]
+    assert fields["disposition"] == ["accepted-as-risk: the order is fine",
+                                     "fix requested: add a test contract to task two"]
+    assert len(counting.parent_writes()) == 1
+    assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == fields["disposition"]
+
+
+def test_a_reply_with_only_accept_and_dispute_lines_settles_them_and_goes_back_to_the_stop(
+    lore, capsys, tmp_path, target
+):
+    two_open_criticals(lore, capsys, tmp_path, target)
+
+    rc, fields, err = dispose(lore, capsys, tmp_path, "C1 accept: fine\nC2 dispute: guarded\n",
+                              stop_message(tmp_path, "C1", "C2"))
+
+    assert (rc, fields["outcome"]) == (0, ["disposed"]), err
+
+
+def test_a_reply_with_no_critical_line_writes_nothing_and_routes_to_the_revision(lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+
+    rc, counting = dispose_counting(lore, tmp_path, "Q1: no paging\nD1: use the database\nchange: add a task\n",
+                                    stop_message(tmp_path, "C1", "C2"))
+
+    assert (rc, fields_of(capsys.readouterr().out)["outcome"]) == (0, ["revise"])
+    assert counting.parent_writes() == [] and vault_state(lore) == before
+
+
+def test_the_reply_parser_keeps_each_kind_of_line_apart_and_drops_a_leading_change_label():
+    parsed = plan_reply.parse("change: tighten the second task\n\nC1 accept\nQ2: no  paging \nd1: the database\n"
+                              "also rename it\n")
+
+    assert parsed.problems == []
+    assert parsed.changes == ["tighten the second task", "also rename it"]
+    assert [(c.id, c.verb, c.words) for c in parsed.criticals] == [("C1", "accept", "")]
+    assert (parsed.answers, parsed.overrides) == ({"Q2": "no  paging"}, {"D1": "the database"})
 
 
 def test_a_reply_with_a_credential_and_a_control_character_is_stored_redacted_and_escaped(
@@ -2527,7 +2647,8 @@ def test_a_critical_line_the_section_reader_sees_but_the_writer_cannot_place_is_
     rc, fields, err = dispose(lore, capsys, tmp_path, "C2 accept: x\n", stop_message(tmp_path, "C1", "C2"))
 
     assert "C2" in held
-    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-missing"]), err
+    assert (rc, fields["outcome"]) == (0, ["refused"]), err
+    assert fields["problem"] == ["line 1: C2 has no line in the council review a disposition can be written on"]
     assert vault_state(lore) == before
 
 
@@ -2538,13 +2659,14 @@ def test_a_critical_that_already_has_a_disposition_is_refused_and_keeps_the_one_
 
     rc, fields, err = dispose(lore, capsys, tmp_path, "C2 dispute: changed my mind\n", stop_message(tmp_path, "C2"))
 
-    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["critical-already-dispositioned"]), err
+    assert (rc, fields["outcome"]) == (0, ["refused"]), err
+    assert fields["problem"] == ["line 1: C2 already has a disposition"]
     assert vault_state(lore) == before
 
 
 # -- the stop on the engine: shown, approved, dispositioned, revised, council again -------------------------------
 
-ANSWER_KIND_ORDER = ["stop", "approve", "answer", "override", "change", "disposition", "council"]
+ANSWER_KIND_ORDER = ["stop", "approve", "reply", "council"]
 
 
 def stop_world(plan_world, lore, capsys, tmp_path, *, pending=False, answered=True):
@@ -2589,13 +2711,13 @@ def test_the_stop_shows_the_plan_from_the_records_and_offers_exactly_the_kinds_i
         "1. First task: First task works.", "2. Second task: Second task works.", "3. Third task: Third task works."]
 
 
-def test_a_disposition_reply_runs_the_dispose_step_and_the_next_stop_shows_what_was_recorded_against_what(
+def test_a_reply_of_dispositions_runs_the_dispose_step_and_the_next_stop_shows_what_was_recorded_against_what(
     plan_world, lore, capsys, tmp_path
 ):
     world = stop_world(plan_world, lore, capsys, tmp_path)
     shown_stop(world)
 
-    reply(world, tmp_path, "disposition", "C2 accept: the endpoint is behind the admin guard\n")
+    reply(world, tmp_path, "reply", "C2 accept: the endpoint is behind the admin guard\n")
     _, message = shown_stop(world)
 
     assert "Recorded against C2 (No test contract): accepted-as-risk: the endpoint is behind the admin guard" in message
@@ -2608,41 +2730,45 @@ def test_a_disposition_reply_runs_the_dispose_step_and_the_next_stop_shows_what_
         None, "accepted-as-risk: the endpoint is behind the admin guard"]
 
 
-def test_four_disposition_replies_in_a_row_each_reach_the_stop_again_without_parking(
+def test_four_replies_in_a_row_that_settle_or_fail_to_settle_a_critical_each_reach_the_stop_again(
     plan_world, lore, capsys, tmp_path
 ):
     world = stop_world(plan_world, lore, capsys, tmp_path)
     shown_stop(world)
 
-    for words in ["C2 accept: guarded\n", "C1 dispute: order is fine\n", "C1 accept: once more\n", "not a form\n"]:
-        reply(world, tmp_path, "disposition", words)
+    for words in ["C2 accept: guarded\n", "C1 dispute: order is fine\n", "C1 accept: once more\n", "C1 agree: x\n"]:
+        reply(world, tmp_path, "reply", words)
         shown_stop(world)
 
     assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == [
         "disputed: order is fine", "accepted-as-risk: guarded"]
 
 
-def test_an_unreadable_disposition_reply_returns_to_the_stop_with_the_form_and_writes_nothing(
+def test_an_unreadable_reply_returns_to_the_stop_listing_every_problem_and_the_form_and_writes_nothing(
     plan_world, lore, capsys, tmp_path
 ):
     world = stop_world(plan_world, lore, capsys, tmp_path)
     shown_stop(world)
     before = vault_state(lore)
 
-    reply(world, tmp_path, "disposition", "sure, accept C2")
+    reply(world, tmp_path, "reply", "C2 agree: fine\nQ9: why\nC1 accept: ok\n")
     _, message = shown_stop(world)
 
-    assert "Your reply was not recorded (bad-reply). Reply in this form: C<n> accept|dispute: <reason>" in message
+    assert "Your reply was not recorded: nothing was written." in message
+    assert "- line 1: C2 has the unknown verb 'agree' (use accept, dispute or fix)" in message
+    assert "- line 2: Q9 is not a question the plan holds" in message
+    assert f"Reply in this form: {plan_reply.FORM}" in message
+    assert "C1 accept: ok" not in message
     assert vault_state(lore) == before
 
 
-def test_a_stored_disposition_reply_that_no_longer_matches_the_hash_the_run_recorded_fails_the_step(
+def test_a_stored_reply_that_no_longer_matches_the_hash_the_run_recorded_fails_the_step(
     plan_world, lore, capsys, tmp_path
 ):
     world = stop_world(plan_world, lore, capsys, tmp_path)
     shown_stop(world)
-    reply(world, tmp_path, "disposition", "C2 accept: fine")
-    stored = next(world.run_root().glob("answers/*disposition*"))
+    reply(world, tmp_path, "reply", "C2 accept: fine")
+    stored = next(world.run_root().glob("answers/*reply*"))
     stored.write_text("C1 accept: swapped")
     before = vault_state(lore)
 
@@ -2720,19 +2846,19 @@ def section_of(text, heading):
     return body.partition("\n## ")[0]
 
 
-def test_a_disposition_may_name_a_critical_the_latest_stop_shows_that_an_earlier_stop_did_not(
+def test_a_reply_may_name_a_critical_the_latest_stop_shows_that_an_earlier_stop_did_not(
     plan_world, lore, capsys, tmp_path
 ):
     world = stop_world(plan_world, lore, capsys, tmp_path)
     shown_stop(world)
-    reply(world, tmp_path, "disposition", "C2 accept: first")
+    reply(world, tmp_path, "reply", "C2 accept: first")
     second = {"attacker": [finding("F1", "Critical", "Secret in a log")]}
     record_pass(lore, capsys, world.council_dir, findings_files(tmp_path / "two", second),
                 council_file(tmp_path, critical=[item("Secret in a log", "attacker/F1")], name="second.json"), seq=11)
     _, later = shown_stop(world)
     assert "- C3. Secret in a log" in later
 
-    reply(world, tmp_path, "disposition", "C3 dispute: not a secret")
+    reply(world, tmp_path, "reply", "C3 dispute: not a secret")
     _, message = shown_stop(world)
 
     assert "Recorded against C3 (Secret in a log): disputed: not a secret" in message
@@ -2765,7 +2891,7 @@ def with_second_files(files):
     return [{**t, "files": files} if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
 
 
-def revising(world, lore, capsys, tmp_path, kind="change", words="tighten the second task\n", **stop):
+def revising(world, lore, capsys, tmp_path, kind="reply", words="tighten the second task\n", **stop):
     """The stop answered with `kind`/`words`; the action the engine prints next (the reviser's)."""
     stop_world(world, lore, capsys, tmp_path, **{"answered": False, **stop})
     shown_stop(world)
@@ -2797,56 +2923,58 @@ def task_revisions(lore):
 
 
 @pytest.mark.parametrize(
-    "kind, words",
-    [
-        ("answer", "Q1: no paging\n"),
-        ("override", "D1: use the database\n"),
-        ("change", "split the third task in two\n"),
-    ],
+    "words",
+    ["Q1: no paging\n", "D1: use the database\n", "split the third task in two\n",
+     "C2 fix: add a test contract to task two\n",
+     "C1 accept: fine\nC2 fix: add a contract\nQ1: no paging\nD1: use the database\nsplit the third task\n"],
+    ids=["answer", "override", "change", "fix", "mixed"],
 )
-def test_an_answer_override_or_change_marks_the_plan_council_pending_before_the_reviser_starts_and_changes_no_task(
-    kind, words, plan_world, lore, capsys, tmp_path
+def test_a_reply_that_asks_for_a_revision_marks_the_plan_council_pending_before_the_reviser_starts_and_changes_no_task(
+    words, plan_world, lore, capsys, tmp_path
 ):
     world = stop_world(plan_world, lore, capsys, tmp_path, answered=False)
     shown_stop(world)
     tasks_before, body_before = task_revisions(lore), parent_body(lore)
     assert PENDING not in labels_of(lore)
 
-    out = reply(world, tmp_path, kind, words)
+    out = reply(world, tmp_path, "reply", words)
     action = world.next().json
 
     assert (action["action"], action["step"], action["agent"]) == ("worker", "revise", "plan-reviser")
     assert [Path(p).name for p in action["procedure"]] == ["revise.md", "slice.md"]
     assert PENDING in labels_of(lore)
-    assert task_revisions(lore) == tasks_before and parent_body(lore) == body_before
+    undisposed = re.sub(r" — \*Disposition:\* `[^`\n]*`", "", parent_body(lore))
+    assert task_revisions(lore) == tasks_before and undisposed == body_before
     assert (world.run_root() / out.json["stored"]).read_text() == words
     given = json.loads((Path(action["inputs"]["run_dir"]) / "revision-inputs.json").read_text())
-    assert (given["kind"], given["words"]) == (kind, words)
+    assert (given["kind"], given["words"]) == ("reply", words)
     assert given["plan"] == three_task_plan()
     assert [c["id"] for c in given["criticals"]] == ["C1", "C2"]
 
 
 UNREADABLE_REPLIES = [
-    ("answer", "no paging\n", "bad-reply"), ("answer", "Q1:\n", "bad-reply"),
-    ("answer", "Q1: no\nand more\n", "bad-reply"), ("answer", "Q9: no paging\n", "unknown-id"),
-    ("override", "Q1: no paging\n", "bad-reply"), ("override", "D9: x\n", "unknown-id"),
-    ("change", "  \n", "bad-reply"),
+    ("Q1:\n", "bad-reply"), ("  \n", "bad-reply"), ("Q1: a\nQ1: b\n", "bad-reply"), ("C1 accept: fine\n", "bad-reply"),
+    ("Q9: no paging\n", "unknown-id"), ("D9: x\n", "unknown-id"), ("split it\nD1: x\nD9: y\n", "unknown-id"),
 ]
 
 
-@pytest.mark.parametrize("kind, words, code", UNREADABLE_REPLIES,
-                         ids=[f"{k}-{c}-{i}" for i, (k, _, c) in enumerate(UNREADABLE_REPLIES)])
-def test_a_reply_the_revision_cannot_read_is_refused_at_the_mark_and_the_stop_says_why_with_nothing_set(
-    kind, words, code, plan_world, lore, capsys, tmp_path
+@pytest.mark.parametrize(
+    "words, code", UNREADABLE_REPLIES, ids=[f"{c}-{i}" for i, (_, c) in enumerate(UNREADABLE_REPLIES)]
+)
+def test_a_reply_the_revision_cannot_read_is_refused_at_the_mark_with_nothing_set(
+    words, code, lore, capsys, tmp_path, target
 ):
-    world = stop_world(plan_world, lore, capsys, tmp_path, answered=False)
-    shown_stop(world)
+    out_dir = two_open_criticals(lore, capsys, tmp_path, target)
+    (out_dir / "answers").mkdir()
+    words_file = out_dir / "answers" / "0010-reply-1.txt"
+    words_file.write_text(words)
     before = vault_state(lore)
 
-    reply(world, tmp_path, kind, words)
-    _, message = shown_stop(world)
+    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words_file), "--kind", "reply"],
+                        runner=lore)
 
-    assert f"Your reply was not applied ({code}). Nothing was changed." in message
+    fields = fields_of(capsys.readouterr().out)
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code])
     assert PENDING not in labels_of(lore) and vault_state(lore) == before
 
 
@@ -2857,7 +2985,7 @@ def test_a_plan_the_run_never_wrote_or_already_approved_is_not_marked_for_revisi
     out_dir.mkdir()
     words = tmp_path / "words.txt"
     words.write_text("tighten it\n")
-    argv = ["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words), "--kind", "change"]
+    argv = ["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words), "--kind", "reply"]
 
     rc = plan_mark.main(argv, runner=lore)
     unplanned = fields_of(capsys.readouterr().out)
@@ -2879,10 +3007,10 @@ def test_the_current_plan_the_reviser_reads_carries_every_field_the_records_hold
     rc, fields, err = apply_plan(lore, capsys, out_dir, narrowed, repo=target)
     assert (rc, fields["outcome"]) == (0, ["written"]), err
     (out_dir / "answers").mkdir()
-    words = out_dir / "answers" / "0010-change-1.txt"
+    words = out_dir / "answers" / "0010-reply-1.txt"
     words.write_text("tighten it\n")
 
-    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words), "--kind", "change"],
+    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words), "--kind", "reply"],
                         runner=lore)
 
     given = json.loads((out_dir / "revision-inputs.json").read_text())
@@ -2892,7 +3020,7 @@ def test_the_current_plan_the_reviser_reads_carries_every_field_the_records_hold
 def test_a_revision_that_only_rewords_a_call_clears_the_mark_routes_unchanged_and_writes_no_task(
     plan_world, lore, capsys, tmp_path
 ):
-    action = revising(plan_world, lore, capsys, tmp_path, "override", "D1: use the database\n")
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "D1: use the database\n")
     tasks_before, plan_before = task_revisions(lore), parent_body(lore)
 
     revised_returns(plan_world, action, revised_plan(call="The database."), claim(overridden=["D1"]))
@@ -2912,6 +3040,28 @@ def test_a_revision_that_only_rewords_a_call_clears_the_mark_routes_unchanged_an
     assert "Your revision was applied" in Path(after["message_file"]).read_text()
 
 
+def test_one_reply_with_dispositions_an_answer_an_override_and_a_fix_is_applied_from_the_one_message(
+    plan_world, lore, capsys, tmp_path
+):
+    words = ("C1 accept: the order is fine\nC2 fix: add a test contract to the second task\n"
+             "Q1: no  paging | ever\nD1: use the database\n")
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", words)
+    assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == [
+        "accepted-as-risk: the order is fine", "fix requested: add a test contract to the second task"]
+
+    revised_returns(plan_world, action, revised_plan(call="The database."),
+                    claim(answered=["Q1"], overridden=["D1"], criticals=["C2"]))
+    after = plan_world.next().json
+
+    body = parent_body(lore)
+    stored = plan_world.stub.stored["apply-result.json"]
+    assert (stored["outcome"], (after["action"], after["step"])) == ("unchanged", ("ask", "stop"))
+    assert plan_approve.read_answers(body) == {"Q1": "no  paging | ever"}
+    assert plan_apply.read_overrides(body) == {"D1": "use the database"}
+    trail = next(ln for ln in body.splitlines() if ln.startswith(f"- run {plan_world.run}"))
+    assert "; reply; answered Q1; overridden D1; claims to resolve C2" in trail
+
+
 @pytest.mark.parametrize(
     "words, plan, check",
     [("add a fourth task\n", lambda: revised_plan(tasks=with_a_fourth_task()), "adds"),
@@ -2922,7 +3072,7 @@ def test_a_revision_that_only_rewords_a_call_clears_the_mark_routes_unchanged_an
 def test_a_revision_that_adds_or_reshapes_a_task_applies_it_keeps_the_mark_and_starts_the_council(
     words, plan, check, plan_world, lore, capsys, tmp_path
 ):
-    action = revising(plan_world, lore, capsys, tmp_path, "change", words)
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", words)
     before = task_revisions(lore)
 
     revised_returns(plan_world, action, plan(), claim())
@@ -2950,7 +3100,7 @@ def test_an_answer_is_recorded_on_the_parent_as_the_operators_own_words_and_the_
     plan_world, lore, capsys, tmp_path
 ):
     words = "no  paging | ever -- it's `noisy`"
-    action = revising(plan_world, lore, capsys, tmp_path, "answer", f"Q1: {words}  \n")
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", f"Q1: {words}  \n")
 
     revised_returns(plan_world, action, three_task_plan(), claim(answered=["Q1"]),
                     summary="Q1 answered: paging is not needed")
@@ -2965,16 +3115,15 @@ def test_an_answer_is_recorded_on_the_parent_as_the_operators_own_words_and_the_
     assert f"words {stored.relative_to(plan_world.run_root())}" in trail and "answered Q1" in trail
 
 
-@pytest.mark.parametrize("kind, line, claimed", [("answer", "Q1", claim(answered=["Q1"])),
-                                                ("override", "D1", claim(overridden=["D1"]))])
+@pytest.mark.parametrize("line, claimed", [("Q1", claim(answered=["Q1"])), ("D1", claim(overridden=["D1"]))])
 def test_the_operators_answer_or_override_is_stored_with_a_credential_redacted_and_a_control_character_escaped(
-    kind, line, claimed, lore, capsys, tmp_path, target
+    line, claimed, lore, capsys, tmp_path, target
 ):
     token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
-    out_dir, words = marked_run(lore, capsys, tmp_path, target, kind=kind, words=f"{line}: key {token} \x1b[31mred\n")
-    plan = revised_plan(call="the other queue") if kind == "override" else three_task_plan()
+    out_dir, words = marked_run(lore, capsys, tmp_path, target, words=f"{line}: key {token} \x1b[31mred\n")
+    plan = revised_plan(call="the other queue") if line == "D1" else three_task_plan()
 
-    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claimed, repo=target, kind=kind)
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claimed, repo=target)
 
     body = parent_body(lore)
     stored = next(ln for ln in body.splitlines() if ln.startswith(f"- {line}. key"))
@@ -2985,7 +3134,7 @@ def test_the_operators_answer_or_override_is_stored_with_a_credential_redacted_a
 def test_a_revision_that_removes_a_task_drops_it_so_the_council_and_the_stop_no_longer_list_it(
     plan_world, lore, capsys, tmp_path
 ):
-    action = revising(plan_world, lore, capsys, tmp_path, "change", "drop the third task\n")
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "drop the third task\n")
 
     revised_returns(plan_world, action, revised_plan(tasks=three_task_plan()["tasks"][:2]), claim())
     review = plan_world.next().json
@@ -3014,7 +3163,7 @@ def test_a_dropped_child_is_left_out_of_the_reviewers_inputs(lore, capsys, tmp_p
     assert [c["title"] for c in doc["children"]] == ["First task", "Second task"]
 
 
-def marked_run(lore, capsys, tmp_path, target, *, kind="change", words="tighten the second task\n"):
+def marked_run(lore, capsys, tmp_path, target, *, kind="reply", words="tighten the second task\n"):
     out_dir = two_open_criticals(lore, capsys, tmp_path, target)
     (out_dir / "answers").mkdir()
     words_file = out_dir / "answers" / f"0010-{kind}-1.txt"
@@ -3026,7 +3175,7 @@ def marked_run(lore, capsys, tmp_path, target, *, kind="change", words="tighten 
     return out_dir, words_file
 
 
-def apply_revision(lore, capsys, out_dir, words_file, plan, revision, *, repo, kind="change", runner=None,
+def apply_revision(lore, capsys, out_dir, words_file, plan, revision, *, repo, kind="reply", runner=None,
                    run=REVISE_RUN):
     attempt = out_dir / "steps" / "0009-revise" / "worker" / "attempt-1"
     attempt.mkdir(parents=True, exist_ok=True)
@@ -3081,7 +3230,7 @@ def test_a_second_run_over_an_applied_revision_writes_nothing_more(lore, capsys,
 
 
 def an_override_of_the_first_call():
-    return "override", "D1: use the other queue\n", revised_plan(call="the other queue"), claim(overridden=["D1"])
+    return "reply", "D1: use the other queue\n", revised_plan(call="the other queue"), claim(overridden=["D1"])
 
 
 def a_parked_spec_change():
@@ -3090,22 +3239,22 @@ def a_parked_spec_change():
                            "options": [{"option": "run /lore:correct on the spec", "cost": "a spec revision"},
                                        {"option": "keep AC1 as it is", "cost": "the change is not made"}],
                            "recommendation": "run /lore:correct on the spec"}]
-    return "change", "make AC1 say something else\n", plan, claim(spec_change=True)
+    return "reply", "make AC1 say something else\n", plan, claim(spec_change=True)
 
 
 @pytest.mark.parametrize("make", [an_override_of_the_first_call, a_parked_spec_change])
 def test_a_revision_killed_right_after_the_parent_plan_write_re_runs_to_its_outcome(
     make, lore, capsys, tmp_path, target
 ):
-    kind, words, plan, revision = make()
-    out_dir, words_file = marked_run(lore, capsys, tmp_path, target, kind=kind, words=words)
+    _, words, plan, revision = make()
+    out_dir, words_file = marked_run(lore, capsys, tmp_path, target, words=words)
     with pytest.raises(Crash):
-        apply_revision(lore, capsys, out_dir, words_file, plan, revision, repo=target, kind=kind,
+        apply_revision(lore, capsys, out_dir, words_file, plan, revision, repo=target,
                        runner=CrashingRunner(lore, 1, "after"))
     capsys.readouterr()
     landed = parent_body(lore)
 
-    rc, fields, err = apply_revision(lore, capsys, out_dir, words_file, plan, revision, repo=target, kind=kind)
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words_file, plan, revision, repo=target)
 
     assert (rc, fields["outcome"]) == (0, ["unchanged"]), err
     assert PENDING not in labels_of(lore) and parent_body(lore) == landed
@@ -3163,29 +3312,31 @@ def a_task_with_an_unsafe_file():
 
 
 REFUSALS_AT_APPLY = [
-    ("override-claim-mismatch", "change", "x\n", three_task_plan, claim(overridden=["D1"])),
-    ("unclaimed-call-change", "change", "x\n", a_changed_call, claim()),
-    ("answer-claim-mismatch", "answer", "Q1: no\n", three_task_plan, claim()),
-    ("critical-not-found", "change", "x\n", three_task_plan, claim(criticals=["C9"])),
-    ("question-changed", "change", "x\n", a_reworded_question, claim()),
-    ("decision-ids-changed", "change", "x\n", an_added_decision, claim()),
-    ("narrowing-changed", "change", "x\n", a_narrowed_plan, claim()),
-    ("out-of-scope-change", "change", "x\n", a_plan_with_prior_art, claim()),
-    ("spec-change-not-parked", "change", "x\n", a_spec_change_not_parked, claim(spec_change=True)),
-    ("no-extends-line", "change", "x\n", a_task_with_no_extends_line, claim()),
-    ("unsafe-plan-field", "change", "x\n", a_task_with_an_unsafe_file, claim()),
+    ("override-claim-mismatch", "x\n", three_task_plan, claim(overridden=["D1"])),
+    ("override-claim-mismatch", "D1: use the database\n", three_task_plan, claim()),
+    ("unclaimed-call-change", "x\n", a_changed_call, claim()),
+    ("answer-claim-mismatch", "Q1: no\n", three_task_plan, claim()),
+    ("answer-claim-mismatch", "x\n", three_task_plan, claim(answered=["Q1"])),
+    ("critical-not-found", "x\n", three_task_plan, claim(criticals=["C9"])),
+    ("question-changed", "x\n", a_reworded_question, claim()),
+    ("decision-ids-changed", "x\n", an_added_decision, claim()),
+    ("narrowing-changed", "x\n", a_narrowed_plan, claim()),
+    ("out-of-scope-change", "x\n", a_plan_with_prior_art, claim()),
+    ("spec-change-not-parked", "x\n", a_spec_change_not_parked, claim(spec_change=True)),
+    ("no-extends-line", "x\n", a_task_with_no_extends_line, claim()),
+    ("unsafe-plan-field", "x\n", a_task_with_an_unsafe_file, claim()),
 ]
 
 
-@pytest.mark.parametrize("code, kind, words, plan, revision", REFUSALS_AT_APPLY,
-                         ids=[r[0] for r in REFUSALS_AT_APPLY])
+@pytest.mark.parametrize("code, words, plan, revision", REFUSALS_AT_APPLY,
+                         ids=[f"{r[0]}-{i}" for i, r in enumerate(REFUSALS_AT_APPLY)])
 def test_a_revision_the_script_cannot_square_with_the_plan_diff_is_refused_with_its_own_code_and_writes_nothing(
-    code, kind, words, plan, revision, lore, capsys, tmp_path, target
+    code, words, plan, revision, lore, capsys, tmp_path, target
 ):
-    out_dir, words_file = marked_run(lore, capsys, tmp_path, target, kind=kind, words=words)
+    out_dir, words_file = marked_run(lore, capsys, tmp_path, target, words=words)
     before = vault_state(lore)
 
-    rc, fields, err = apply_revision(lore, capsys, out_dir, words_file, plan(), revision, repo=target, kind=kind)
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words_file, plan(), revision, repo=target)
 
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
     assert vault_state(lore) == before and PENDING in labels_of(lore)
@@ -3238,7 +3389,7 @@ def test_a_reviser_that_fails_twice_parks_the_run_approval_stays_refused_and_a_f
     plan_world, lore, capsys, tmp_path
 ):
     world = plan_world
-    action = revising(world, lore, capsys, tmp_path, "answer", "Q1: no paging\n")
+    action = revising(world, lore, capsys, tmp_path, "reply", "Q1: no paging\n")
     assert world.returned("w-rev1").json["verdict"] == "failed"
     assert world.next().json["step"] == "revise"
     assert world.returned("w-rev2").json["verdict"] == "failed"
@@ -3250,7 +3401,7 @@ def test_a_reviser_that_fails_twice_parks_the_run_approval_stays_refused_and_a_f
 
     assert (parked["action"], parked["reason"], parked["step"]) == ("park", "second-failure", "revise")
     assert (rc, refused["outcome"], "council-pending" in refused["reason-code"]) == (0, ["refused"], True)
-    assert {"answer", "override", "change", "council"} <= set(stop["answer_kinds"])
+    assert {"reply", "council"} <= set(stop["answer_kinds"])
     assert "council-pending" in section_of(message, "Blocking approval")
     assert PENDING in labels_of(lore) and action["step"] == "revise"
 
@@ -3258,7 +3409,7 @@ def test_a_reviser_that_fails_twice_parks_the_run_approval_stays_refused_and_a_f
 def test_a_revision_the_apply_step_refuses_returns_to_the_stop_saying_which_step_failed_and_that_no_task_changed(
     plan_world, lore, capsys, tmp_path
 ):
-    action = revising(plan_world, lore, capsys, tmp_path, "change", "tighten it\n")
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "tighten it\n")
     tasks_before = task_revisions(lore)
 
     revised_returns(plan_world, action, three_task_plan(), claim(overridden=["D1"]))
@@ -3273,7 +3424,7 @@ def test_a_revision_the_apply_step_refuses_returns_to_the_stop_saying_which_step
 def test_a_council_run_that_fails_after_a_reshaping_revision_says_the_revision_changed_the_tasks(
     plan_world, lore, capsys, tmp_path
 ):
-    action = revising(plan_world, lore, capsys, tmp_path, "change", "add a fourth task\n")
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "add a fourth task\n")
     revised_returns(plan_world, action, revised_plan(tasks=with_a_fourth_task()), claim())
     review_returns(plan_world, plan_world.next().json, FIRST)
     synth = plan_world.next().json
@@ -3295,7 +3446,7 @@ def test_a_revision_the_adapter_runs_without_an_operator_answer_to_a_revision_st
 ):
     stop_world(plan_world, lore, capsys, tmp_path, answered=False)
     shown_stop(plan_world)
-    reply(plan_world, tmp_path, "disposition", "C2 accept: fine")
+    reply(plan_world, tmp_path, "council")
 
     code = plan_steps.main(
         ["--repo", str(plan_world.repo), "--run", plan_world.run, "--step", "mark", "--spec", PARENT,
@@ -3329,7 +3480,7 @@ def test_a_plan_runs_from_prepare_through_a_reshaping_change_and_an_approval_to_
     _, message = finish_council(plan_world, council)
     assert "Approval was refused" not in message
 
-    reply(plan_world, tmp_path, "change", "add a fourth task after the third\n")
+    reply(plan_world, tmp_path, "reply", "add a fourth task after the third\n")
     reviser = plan_world.next().json
     assert (reviser["step"], reviser["agent"]) == ("revise", "plan-reviser")
     assert PENDING in labels_of(lore)
