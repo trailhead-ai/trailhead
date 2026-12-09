@@ -5,8 +5,8 @@ against the body it was composed from.
 Three paths share one set of checks. The command line and `certify` allow no status
 transition and no change to an existing entry's `class`. `certify_answer` is the in-process
 path the check-list answer writer (`checklist_answer.py`) owns: it additionally accepts
-exactly one new dated `passed`, `failed` or `closed` history line appended to one existing waiting
-pending check, and refuses new entries. `certify_class` is the path the class writer
+exactly one new dated `passed` or `failed` history line, or a `closed` one only when the caller
+opts in with `allow_closed`, appended to one existing waiting pending check, and refuses new entries. `certify_class` is the path the class writer
 (`checklist_classify.py`) owns: it accepts exactly one existing waiting pending check gaining a
 `class` field or having it replaced, and nothing else changing.
 
