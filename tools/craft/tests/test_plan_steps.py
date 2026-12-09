@@ -2327,6 +2327,20 @@ def test_collect_hands_the_synthesizer_the_scope_and_in_revision_scope_the_prior
         assert "prior" not in got
 
 
+def test_a_prior_critical_disposition_is_cut_to_the_title_cap_in_the_revision_inputs(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    per_branch, doc = two_criticals()
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
+    disposition_of(lore, "C1", "accepted-as-risk: " + "the order is fine " * 100)
+
+    revision_inputs(lore, capsys, out_dir, target, tmp_path)
+
+    prior = json.loads((out_dir / "council-inputs.json").read_text())["prior"]["critical"]
+    assert prior[0]["disposition"].startswith("accepted-as-risk: the order is fine the") and 300 <= len(prior[0]["disposition"]) < 310
+
+
 def test_a_synthesis_naming_a_finding_no_reviewer_wrote_is_refused_and_nothing_is_written(
     lore, capsys, tmp_path, target
 ):
