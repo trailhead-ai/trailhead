@@ -7,7 +7,8 @@ Each function takes data and returns text; the run's steps adapter calls them.
   line of a run's first batch.
 * `batch_questions(items, opening="", saved="", takeback="")` -> {"message", "questions"}, the engine's
   questions form (1-4 questions of the four choices, ids `QUESTION_IDS`); `batch_text(...)` -> the same batch
-  as one message for a harness with no choice prompt. `items` are `check_run.BatchItem`s. The message leads
+  as one message for a harness with no choice prompt. The questions form's message also carries the text reply
+  shape, so a session with no choice prompt shows it too. `items` are `check_run.BatchItem`s. The message leads
   with `saved`, then `takeback`, then `opening`, then one block per check (criterion words, check, how, and the
   earlier answer when it was refused because the check changed).
 * `saved_line(outcomes)` -> the line listing each answer saved and each refused, with a fixed sentence per
@@ -51,6 +52,10 @@ QUESTION_CUT = 200
 _BARE_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _CRITERION_RE = re.compile(r"AC[0-9]{1,6}")
 
+TEXT_REPLY = (
+    "Answer with one line per check: its number, then passed, failed, close or skip, then your note "
+    "(for example: 1 passed looks right)."
+)
 STOP_FORM = "You can end the run: leave the choice empty and type stop in the words."
 STOP_TEXT = "You can type stop on a line of its own to end the run."
 STOP_FOLLOWUP = "You can type stop to end the run."
@@ -222,7 +227,10 @@ def _question(number: int, item) -> str:
 
 def batch_questions(items, opening: str = "", saved: str = "", takeback: str = "") -> dict:
     items = list(items)
-    tail = f"Answer each question with a choice, and type your note in the words. {STOP_FORM}"
+    tail = (
+        f"Answer each question with a choice, and type your note in the words. If you cannot pick choices, "
+        f"type your reply instead. {TEXT_REPLY} {STOP_FORM}"
+    )
     return {
         "message": _message(items, tail, opening, saved, takeback),
         "questions": [
@@ -234,10 +242,7 @@ def batch_questions(items, opening: str = "", saved: str = "", takeback: str = "
 
 def batch_text(items, opening: str = "", saved: str = "", takeback: str = "") -> str:
     items = list(items)
-    tail = (
-        "Answer with one line per check: its number, then passed, failed, close or skip, then your note "
-        f"(for example: 1 passed looks right). {STOP_TEXT}"
-    )
+    tail = f"{TEXT_REPLY} {STOP_TEXT}"
     return _message(items, tail, opening, saved, takeback)
 
 

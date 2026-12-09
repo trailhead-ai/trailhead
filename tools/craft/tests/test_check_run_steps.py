@@ -28,6 +28,7 @@ from test_spec_parts import seed_spec
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import check_run_reply  # noqa: E402
 import check_run_state  # noqa: E402
 import check_run_steps  # noqa: E402
 import events  # noqa: E402
@@ -394,6 +395,18 @@ def test_a_typed_reply_in_text_mode_is_read_like_the_choice_form(check_world, lo
     assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC3"] == "failed"
     assert entries(lore)["AC3"].history[-1] == (TODAY, "failed", "it broke")
     assert statuses(lore)["AC4"] == "waiting"
+
+
+def test_the_batch_message_shows_the_one_line_per_check_reply_shape_and_a_reply_in_that_shape_is_saved(
+    check_world, lore
+):
+    first = to_the_batch(check_world, lore)
+
+    assert check_run_reply.TEXT_SHAPE in message_of(first).lower()
+    answer(check_world, "reply", "1 passed fine\n2 skip\n3 skip\n4 skip")
+    check_world.next()
+
+    assert statuses(lore)["AC1"] == "passed" and entries(lore)["AC1"].history[-1] == (TODAY, "passed", "fine")
 
 
 def test_a_skipped_check_stays_waiting_and_is_not_asked_again_in_the_run(check_world, lore):
