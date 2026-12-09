@@ -130,6 +130,7 @@ import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
 from covers_gate import _COMMONMARK_LINE_RE, _mask_fenced_lines  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal, safe, safe_keeping_paths  # noqa: E402
+from observation_gate import _ends_inside_masked_region  # noqa: E402
 from slice_create import IntentLog, Write  # noqa: E402
 
 PROG = "plan_write.py"
@@ -268,13 +269,6 @@ def _in_repo(repo: Path, relative: str) -> bool:
     return (repo / relative).resolve().is_relative_to(repo.resolve())
 
 
-def _ends_open(text: str) -> bool:
-    """Whether the readers' masker is still inside a fence or a comment after the last line of `text`: a sentinel
-    line that opens and closes nothing is masked only when one is open."""
-    lines = _COMMONMARK_LINE_RE.split(text) + ["x"]
-    return _mask_fenced_lines(lines)[-1]
-
-
 def _check_fields(doc: dict, repo: Path) -> None:
     """Refuse `unsafe-plan-field` on any string the plan hands a command or a path that is not safe to. Values of
     another type are left to the shape check."""
@@ -294,7 +288,8 @@ def _check_fields(doc: dict, repo: Path) -> None:
                 raise bad("a files entry")
         if not all(_FOLD_RE.fullmatch(r) for r in _strings(task.get("resolves"))):
             raise bad("a resolves id")
-        if isinstance(task.get("test_contract"), str) and _ends_open(task["test_contract"]):
+        contract = task.get("test_contract")
+        if isinstance(contract, str) and _ends_inside_masked_region(_COMMONMARK_LINE_RE.split(contract)):
             raise Refusal(f"the test contract of task {task['title']!r} leaves a code fence or an HTML comment open; "
                           "close it", "unsafe-plan-field", 1)
     backs = doc.get("give_backs")
