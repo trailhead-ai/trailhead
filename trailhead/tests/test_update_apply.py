@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from trailhead import update
+from trailhead.compose import UnknownSubagentError
 from trailhead.install_config import ResolvedConfig, ResolvedHarness, ResolvedPlugin
 from trailhead.provenance import read_stamp
 from trailhead.wire import WireError, wire_lock
@@ -626,6 +627,67 @@ class TestTrueNoOpOnWireFailure:
 
         stamp_after = read_stamp(env=env)
         assert stamp_after["sha"] == old_sha
+
+
+class TestReWireResolvesTheSelectionFromThePulledTree:
+    """The selection is resolved again once the checkout has moved, so a
+    subagent or skill the pulled tree renamed or removed is never asked for."""
+
+    def _stamped_pair(self, tmp_path, env):
+        from trailhead import provenance
+
+        origin, checkout, old_sha, new_sha = _init_real_repo_pair(tmp_path)
+        provenance._atomic_write_json(
+            provenance.stamp_path(env=env),
+            {"checkout": str(checkout), "sha": old_sha, "wired_at": "2026-01-01T00:00:00Z", "last_check": None},
+        )
+        return checkout, old_sha, new_sha
+
+    def _resolver_tagging_head(self, checkout, *, fail_at=None):
+        def resolve(env):
+            head = _run_git_real(checkout, "rev-parse", "HEAD").stdout.strip()
+            if head == fail_at:
+                raise UnknownSubagentError("council-reviewer", "craft")
+            cfg = _FakeCfg()
+            cfg.resolved_at = head
+            return cfg
+
+        return resolve
+
+    def test_the_rewire_and_the_shims_use_the_selection_of_the_pulled_tree(self, tmp_path, monkeypatch):
+        env = _env(tmp_path)
+        checkout, old_sha, new_sha = self._stamped_pair(tmp_path, env)
+        wired_with: list[str] = []
+        shims_with: list[str] = []
+        monkeypatch.setattr(update, "resolve_config_for_env", self._resolver_tagging_head(checkout))
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda cfg, **kw: wired_with.append(cfg.resolved_at) or {})
+        monkeypatch.setattr(update, "_rebuild_shims", lambda cfg, **kw: shims_with.append(cfg.resolved_at) or True)
+
+        exit_code = update.run_update_apply(env=env, runner=_real_runner, assume_yes=True)
+
+        assert exit_code == 0
+        assert wired_with == [new_sha]
+        assert shims_with == [new_sha]
+        assert read_stamp(env=env)["sha"] == new_sha
+
+    def test_a_selection_the_pulled_tree_cannot_resolve_rolls_the_checkout_back(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        env = _env(tmp_path)
+        checkout, old_sha, new_sha = self._stamped_pair(tmp_path, env)
+        wired_with: list[str] = []
+        monkeypatch.setattr(update, "resolve_config_for_env", self._resolver_tagging_head(checkout, fail_at=new_sha))
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda cfg, **kw: wired_with.append(cfg.resolved_at) or {})
+
+        exit_code = update.run_update_apply(env=env, runner=_real_runner, assume_yes=True)
+
+        assert exit_code != 0
+        assert _run_git_real(checkout, "rev-parse", "HEAD").stdout.strip() == old_sha
+        assert wired_with == [old_sha], "the prior wiring is restored from the pre-pull selection"
+        assert read_stamp(env=env)["sha"] == old_sha
+        err = capsys.readouterr().err
+        assert "council-reviewer" in err
+        assert f"rolled the checkout back to {old_sha[:8]}" in err
 
 
 # ---------------------------------------------------------------------------

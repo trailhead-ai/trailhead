@@ -109,9 +109,12 @@ clean — before anything is fetched: a problem with either refuses the whole
 upgrade while nothing has moved.
 The fetch, the fast-forward, and the re-wire all run
 under one acquisition of `trailhead.wire.wire_lock`, so a concurrent install
-can never interleave with an in-flight upgrade; the config that drives the
-re-wire is resolved before any of it runs, so a config error refuses cleanly
-instead of surfacing after the checkout has already moved. If the re-wire
+can never interleave with an in-flight upgrade. The config is resolved before
+any of it runs, so a config error refuses cleanly instead of surfacing after
+the checkout has already moved, and resolved again once the checkout has
+moved, because the pulled tree can rename or remove a subagent or skill the
+first resolution named; the re-wire composes the selection the pulled tree
+resolves, and a failure to resolve it counts as a failed re-wire. If the re-wire
 fails after a successful fast-forward, the checkout is reset to its actual
 HEAD from immediately before the fast-forward (captured fresh, not read back
 off the stamp — a manually-advanced checkout must not be rewound below where
@@ -1072,9 +1075,15 @@ def _upgrade_install(
         print(f"trailhead: already up to date (installed {pre_sha[:8]})")
         return _rebuild_shims(cfg, env=env)
 
+    # The caller resolved *cfg* against the tree as it stood before the pull.
+    # The pulled tree can rename or remove a subagent or skill that selection
+    # names, so the re-wire resolves it again from the tree it is about to
+    # compose; a failure to resolve rolls back like a failed wire. The rollback
+    # re-wires with the pre-pull *cfg*, which matches the tree it restores.
     print("trailhead: re-wiring plugins…")
     try:
-        wire_all_harnesses(cfg, env=env, runner=runner, quiet=True)
+        pulled_cfg = resolve_config_for_env(env)
+        wire_all_harnesses(pulled_cfg, env=env, runner=runner, quiet=True)
     except Exception as exc:
         reset_proc = _run_git(
             checkout, "reset", "--hard", pre_merge_head, runner=runner, timeout=timeout
@@ -1114,7 +1123,7 @@ def _upgrade_install(
 
     write_stamp(checkout, env=env, runner=runner)
     print(f"trailhead: upgraded to {remote_sha[:8]}")
-    return _rebuild_shims(cfg, env=env)
+    return _rebuild_shims(pulled_cfg, env=env)
 
 
 def _rebuild_shims(cfg, *, env: dict[str, str]) -> bool:
