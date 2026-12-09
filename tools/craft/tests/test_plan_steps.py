@@ -2293,6 +2293,9 @@ def revision_inputs(lore, capsys, out_dir, target, tmp_path):
     result = tmp_path / "apply-result.json"
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {
         "write": [f"update-child | task/{name} | Second task"]}}))
+    (out_dir / plan_apply.INTENT_FILE).write_text("".join(json.dumps(
+        {"event": "done", "key": key, "write": kind, "records": {}}) + "\n" for key, kind in (
+        ("abc123:route", "route:reshaped"), ("abc123:update-child:Second task", "update-child"))))
     rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
     assert rc == 0, capsys.readouterr().err
@@ -3677,6 +3680,65 @@ def test_a_crash_after_the_second_of_three_task_writes_resumes_and_lands_only_th
     assert made == created
     assert sorted(children_by_title(lore)) == sorted(t["title"] for t in plan["tasks"])
     assert PENDING in labels_of(lore)
+
+
+@pytest.mark.parametrize("nth", [2, 3], ids=["killed-after-the-second-write", "killed-after-the-third-write"])
+def test_a_council_after_a_resumed_apply_reviews_the_whole_plan_because_its_write_lines_are_partial(
+    nth, lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    plan = revised_plan(tasks=three_more_tasks())
+    with pytest.raises(Crash):
+        apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target, runner=CrashingRunner(lore, nth, "after"))
+    capsys.readouterr()
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+    assert (rc, fields["outcome"]) == (0, ["reshaped"]), err
+    result = tmp_path / "apply-result.json"
+    result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": fields}))
+
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+                              "--apply-result", str(result)], runner=lore)
+
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert rc == 0, capsys.readouterr().err
+    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
+
+
+def test_a_council_after_an_uninterrupted_apply_reviews_only_what_its_write_lines_name(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, revised_plan(tasks=three_more_tasks()), claim(),
+                                     repo=target)
+    assert rc == 0, err
+    result = tmp_path / "apply-result.json"
+    result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": fields}))
+
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+                              "--apply-result", str(result)], runner=lore)
+
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert rc == 0, capsys.readouterr().err
+    assert doc["scope"] == "revision" and len(doc["changed"]) == 3 and doc["dropped"] == []
+
+
+def test_a_council_with_no_intent_log_to_check_the_apply_against_reviews_the_whole_plan(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, revised_plan(tasks=three_more_tasks()), claim(),
+                                     repo=target)
+    assert rc == 0, err
+    (out_dir / plan_apply.INTENT_FILE).unlink()
+    result = tmp_path / "apply-result.json"
+    result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": fields}))
+
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+                              "--apply-result", str(result)], runner=lore)
+
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert rc == 0, capsys.readouterr().err
+    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
 
 
 def test_a_second_run_over_an_applied_revision_writes_nothing_more(lore, capsys, tmp_path, target):

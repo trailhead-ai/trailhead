@@ -15,6 +15,8 @@ and never from a worker; `--apply-result` is then the apply step's stored result
 `write:` lines name the child tasks the revision created, updated or dropped. When a line names a task that is not
 one of the parent's children, or a created task whose title matches no child or two, the pass is written as `scope:
 full` with no `changed`, `dropped` or `prior`: the council reviews the whole plan rather than skip what it cannot place.
+The same holds when the apply invocation resumed: its `write:` lines list only the writes it made, so the pass is
+`full` unless the intent log (`revise-intent.jsonl` in `DIR`) holds exactly one `done` write per line.
 
     inputs    `inputs: <path>`: `council-inputs.json` was written.
     refused   `reason-code: <code>` and `remedy: <words>`, nothing written. Codes: no-plan (the parent holds no
@@ -62,6 +64,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
+import plan_apply  # noqa: E402
 import plan_council  # noqa: E402
 import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
@@ -88,15 +91,36 @@ class _Parser(argparse.ArgumentParser):
         raise Refusal(message, "invalid-arguments", 2)
 
 
-def _revision(result: str, held: list[tuple[str, str]], children: list[dict], titles_of) -> tuple[list[str], list[dict]] | None:
+def _all_writes_made(run_dir: Path, lines: list[str]) -> bool:
+    """True when the apply invocation made every write of its revision: the intent log holds one `done` per `write:`
+    line for the revision of its latest route entry, and no more. A resumed apply skips the writes that already
+    landed and lists only the rest, so its lines are a part of what the revision changed."""
+    try:
+        events = plan_apply.IntentLog(run_dir / plan_apply.INTENT_FILE).events
+    except Refusal:
+        return False
+    digests = [e["key"].rpartition(":route")[0] for e in events if e["event"] == "done" and e["key"].endswith(":route")]
+    if not digests:
+        return False
+    prefix = digests[-1] + ":"
+    done = {e["key"] for e in events if e["event"] == "done" and e["key"].startswith(prefix)
+            and e["key"] != prefix + "route"}
+    return len(done) == len(lines)
+
+
+def _revision(result: str, held: list[tuple[str, str]], children: list[dict], titles_of,
+              run_dir: Path) -> tuple[list[str], list[dict]] | None:
     """What the apply step's `write:` lines say the revision created, updated and dropped: the names of the changed
     child tasks and the {name, title} of the dropped ones. None when a line names a task that is not one of the
-    parent's children, or a created task whose title matches no child or matches two: the council then reviews the
-    whole plan, so nothing the revision did goes unreviewed."""
+    parent's children, or a created task whose title matches no child or matches two, or when the apply invocation
+    did not make every write of the revision (it resumed): the council then reviews the whole plan, so nothing the
+    revision did goes unreviewed."""
     try:
         writes = json.loads(Path(result).read_text(encoding="utf-8"))["fields"]["write"]
     except (OSError, ValueError, KeyError, TypeError):
         raise plan_prepare._refused("apply-result-missing", "run the revision's apply step before the council")
+    if not _all_writes_made(run_dir, writes):
+        return None
     live = {c["name"] for c in children}
     gone = {name for name, status in held if status == "dropped"}
     by_title: dict[str, list[str]] = {}
@@ -162,7 +186,7 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     revised = None
     if args.scope == "revision":
         revised = _revision(args.apply_result, held, children, lambda child: gather.sanitize_title(
-            str(plan_write._read_in(runner, vault, child).sidecar.get("title", child))))
+            str(plan_write._read_in(runner, vault, child).sidecar.get("title", child))), out_dir)
     doc = {
         "parent": name, "title": gather.sanitize_title(str(sidecar.get("title", name))), "spec": spec,
         "value_claim": safe(sp._field(body, "Value claim") or ""), "narrowed": safe(sp._field(body, "Narrowed") or ""),
