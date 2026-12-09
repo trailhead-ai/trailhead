@@ -19,8 +19,9 @@ Your dispatch carries these inputs (paths):
   own words, for exactly the `covers` ids), `enumerated_states` (the parent's states section, or
   ""), `open_questions` (the spec's, or ""), `folded_entries` (the follow-up entries folded into the
   slice, or ""), `migration_bar` (`{level, basis, target_repo, suppressed, block}`), `maturity`
-  (`{level, basis, block}`) and `hits` (lessons, decisions and dropped tasks found for the slice's
-  terms, each `{id, title}`; titles only, never open them).
+  (`{level, basis, block}`), `hits` (lessons, decisions and dropped tasks found for the slice's
+  terms, each `{id, title}`; titles only, never open them) and `members` (the camp workspace's
+  member checkouts, by directory name, when the run started at a workspace root; otherwise empty).
 - The prior-art survey is one file in the run directory: the highest-numbered
   `<run_dir>/steps/*-prior-art/worker/attempt-*/prior-art.json` (Glob for it; its `candidates` hold
   at most three `{name, what, fit}`). It may be absent or empty; then there is no prior art to
@@ -95,8 +96,11 @@ and its tests. Never read a record or a vault file.
 9. **The design doc.** When `enumerated_states` is not empty, write the design doc into
    `attempt_dir` before you decompose, so the states shape the tasks: one `## State — <name>`
    section per enumerated bullet, reusing the bullet's name verbatim, in the shape the slice
-   document fixes. Name the file in `design_doc` (a plain file name ending `.md`). When
-   `enumerated_states` is empty, `design_doc` is null and no document is written.
+   document fixes. Name the file in `design_doc` (a plain file name ending `.md`). When `members` is
+   not empty, name in `design_doc_repo` the one member the doc is committed in: the member the
+   plan's changes centre on, read from where your tasks' `files` land. Otherwise `design_doc_repo`
+   is null. When `enumerated_states` is empty, `design_doc` and `design_doc_repo` are null and no
+   document is written.
 10. **Calls made alone and calls parked.** Any call with more than one defensible outcome that you
     decide is a decision `D<n>`: its question, your choice and your reasoning, with the assumption
     you made. A call that would change the spec's objectives, non-goals or acceptance criteria,
@@ -124,7 +128,8 @@ names.
     order, each option `{option, cost}`.
   - `give_backs`: a list of `{entry, reason}`. `prior_art`: a list of at most three
     `{name, what, fit}`.
-  - `design_doc`: null, or the design doc's file name. Every string is plain text of your own: no
+  - `design_doc`: null, or the design doc's file name. `design_doc_repo`: null, or the member of
+    `members` the design doc is committed in (step 9). Every string is plain text of your own: no
     control character and no credential. A file the run's shape check refuses fails your attempt and
     you are run again, so check each rule above against your file before you report.
 - The design doc, when `design_doc` names one.

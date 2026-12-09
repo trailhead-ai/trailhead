@@ -58,10 +58,11 @@ and its tests. Never read a record or a vault file.
    found by reading the tree, `depends_on` by the other tasks' exact titles (no cycle, none on a
    later task) and `resolves`. Keep an existing task's `title` when the same task is meant: a
    changed title is a removed task and an added one.
-4. **What you may not change.** The `narrowing` line, `give_backs`, `prior_art` and `design_doc`
-   stay exactly as `plan` holds them. You may not add or remove a call made alone, and you may not
-   change or remove a parked question: add a new `Q<n>` (the next number) only to park something the
-   operator's words open. Reword a call's `choice` or `reasoning` only to follow an override.
+4. **What you may not change.** The `narrowing` line, `give_backs`, `prior_art`, `design_doc` and
+   `design_doc_repo` stay exactly as `plan` holds them. You may not add or remove a call made alone,
+   and you may not change or remove a parked question: add a new `Q<n>` (the next number) only to
+   park something the operator's words open. Reword a call's `choice` or `reasoning` only to follow
+   an override.
 5. **The spec.** When the words would change the spec's objectives, non-goals or acceptance
    criteria, do not apply the change. Park it as a new question: it names `/lore:correct` as the way
    to change the spec, offers at least two options each with its cost, and recommends one. Plan on
@@ -74,9 +75,9 @@ names.
 
 - `plan.json`: the whole revised plan, one JSON object with exactly the keys and rules the
   designer's plan has (`goal`, `delta_design`, `reviewability`, `axioms`, `unknowns`, `narrowing`,
-  `tasks`, `decisions`, `questions`, `give_backs`, `prior_art`, `design_doc`). A file the run's
-  shape check refuses fails your attempt and you are run again, so check each rule before you
-  report.
+  `tasks`, `decisions`, `questions`, `give_backs`, `prior_art`, `design_doc`, `design_doc_repo`). A
+  file the run's shape check refuses fails your attempt and you are run again, so check each rule
+  before you report.
 - `revision.json`: one JSON object with exactly these keys and no others. It is your claim of what
   you did, which the run checks against the two plans and never takes on trust.
   - `answered`: the ids `Q<n>` of every `Q<n>:` line of the reply, or an empty list.

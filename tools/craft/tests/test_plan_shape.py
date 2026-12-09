@@ -52,14 +52,16 @@ GOOD = {
     "give_backs": [{"entry": "F3", "reason": "its work would balloon the slice"}],
     "prior_art": [{"name": "Kestra", "what": "pause tasks", "fit": "confirms the shape"}],
     "design_doc": None,
+    "design_doc_repo": None,
 }
 
 
-def write(tmp_path, doc, *, folded=FOLDED, raw=None):
+def write(tmp_path, doc, *, folded=FOLDED, raw=None, members=None):
     attempt = tmp_path / "run" / "steps" / "0003-design" / "worker" / "attempt-1"
     attempt.mkdir(parents=True, exist_ok=True)
     if folded is not None:
-        (tmp_path / "run" / "plan-inputs.json").write_text(json.dumps({"folded_entries": folded}))
+        inputs = {"folded_entries": folded} if members is None else {"folded_entries": folded, "members": members}
+        (tmp_path / "run" / "plan-inputs.json").write_text(json.dumps(inputs))
     path = attempt / "plan.json"
     path.write_text(raw if raw is not None else json.dumps(doc))
     return path
@@ -324,3 +326,28 @@ def test_a_delivers_line_that_opens_with_a_resolves_token_is_refused_so_it_canno
     found = judged(tmp_path, doc)
 
     assert found is not None and found[0] == "bad-delivers", found
+
+
+@pytest.mark.parametrize(
+    "members, design_doc, repo, code",
+    [
+        (["app", "site"], "states.md", "site", None),
+        ([], "states.md", None, None),
+        (["app"], None, None, None),
+        (["app"], "states.md", None, "bad-design-doc-repo"),
+        (["app"], "states.md", "other", "bad-design-doc-repo"),
+        (["app"], "states.md", "../app", "bad-design-doc-repo"),
+        ([], "states.md", "app", "bad-design-doc-repo"),
+        (["app"], None, "app", "bad-design-doc-repo"),
+    ],
+    ids=["workspace-member", "single-repo-no-member", "workspace-no-doc", "workspace-doc-without-member",
+         "workspace-unknown-member", "workspace-member-path", "single-repo-names-a-member", "member-without-doc"],
+)
+def test_the_design_docs_repository_is_a_workspace_member_exactly_when_a_doc_is_written_from_a_workspace(
+    tmp_path, members, design_doc, repo, code
+):
+    doc = variant(lambda d: d.update(design_doc=design_doc, design_doc_repo=repo))
+
+    found = judged(tmp_path, doc, members=members)
+
+    assert (found[0] if found else None) == code
