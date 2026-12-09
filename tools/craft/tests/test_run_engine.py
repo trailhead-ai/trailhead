@@ -2070,13 +2070,17 @@ def _append_oneoff_started(world):
     )
 
 
-def test_oneoff_parks_dispatch_refused_when_the_dispatch_returned_is_a_fork(world, tmp_path):
+@pytest.mark.parametrize("offered", ["forked", "teleported", None], ids=["fork", "unknown-kind", "no-kind"])
+def test_oneoff_parks_dispatch_refused_when_the_dispatch_returned_is_not_an_ordinary_worker(world, tmp_path, offered):
     ordinary = world.stub.dispatch
 
-    def fork_for_all(role, kind, model):
-        return {**ordinary(role, "ordinary", model), "kind": "forked"}
+    def reply_of_the_wrong_kind(role, kind, model):
+        reply = {**ordinary(role, "ordinary", model), "kind": offered}
+        if offered is None:
+            del reply["kind"]
+        return reply
 
-    world.stub.dispatch = fork_for_all
+    world.stub.dispatch = reply_of_the_wrong_kind
     world.open()
 
     r = world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False)
