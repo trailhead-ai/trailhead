@@ -148,15 +148,22 @@ def _words_for(answer: str, notes: str) -> str:
     return _DEFAULT_PASSED_WORDS
 
 
-def closed_criteria(runner, vault: str, spec_id: str) -> frozenset:
-    """The criteria lore reports as closed for `spec_id`; empty when lore cannot say."""
+def read_closed(runner, vault: str, spec_id: str) -> frozenset | None:
+    """The criteria lore reports as closed for `spec_id`; None when lore cannot say."""
     try:
         done = runner(["record", "criteria", spec_id, "--vault", vault], stdin="")
-        state = json.loads(done.stdout) if done.returncode == 0 else {}
+        if done.returncode != 0:
+            return None
+        state = json.loads(done.stdout)
     except Exception:
-        return frozenset()
-    closed = state.get("closed") if isinstance(state, dict) else None
-    return frozenset(c for c in closed if isinstance(c, str)) if isinstance(closed, list) else frozenset()
+        return None
+    closed = state.get("closed", []) if isinstance(state, dict) else None
+    return frozenset(c for c in closed if isinstance(c, str)) if isinstance(closed, list) else None
+
+
+def closed_criteria(runner, vault: str, spec_id: str) -> frozenset:
+    """The criteria lore reports as closed for `spec_id`; empty when lore cannot say."""
+    return read_closed(runner, vault, spec_id) or frozenset()
 
 
 def _attempt(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str, notes: str, force_history_only: bool):

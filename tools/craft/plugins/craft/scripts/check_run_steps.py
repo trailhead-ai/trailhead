@@ -31,7 +31,7 @@ The run's state (`check-run-state.json`) holds the skipped, not-to-be-asked-agai
 and is written only through `check_run_state.write_state`. Everything else the steps hand each other lives in
 `check-run-progress.json`: the batch on show, the saved answers by kind, the skips, the closes and the pending
 checks left without a description. Each saved key is recorded in it the moment its save succeeds, and the
-criteria closed before the batch are kept until the batch's take-back is built, so a save step run again after a
+criteria closed before the batch (or that lore could not say, which leaves the batch no take-back) are kept until the batch's take-back is built, so a save step run again after a
 partial save keeps every saved answer and its take-back. It is written before the state file, so an interruption between a save and the
 state write leaves no answer unrecorded, and a step run again does not save a check twice. What was saved is
 never read from here to decide what to ask: the spec is read fresh for every batch.
@@ -76,6 +76,7 @@ SCRIPT_STEPS = ("next", "save", "save-followup", "finish")
 RENDER_STEPS = ("ask-batch", "ask-followup")
 PROGRESS_FILE = "check-run-progress.json"
 CHANGED_CODES = ("criterion-changed", "check-changed", "how-changed")
+UNKNOWN = "unknown"
 TRANSIENT_CODES = ("credential-shaped-text", "write-failed", "stale", "spec-unreadable")
 SAVED_AS = {"passed": "passed", "failed": "failed", "close": "closed"}
 
@@ -211,9 +212,9 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
     spec_id = f"spec/{run.spec}"
     vault = prog["vault"]
     if prog["closed_before"] is None:
-        prog["closed_before"] = sorted(save_mod.closed_criteria(runner, vault, spec_id))
+        read = save_mod.read_closed(runner, vault, spec_id)
+        prog["closed_before"] = UNKNOWN if read is None else sorted(read)
         _store_progress(run, prog)
-    before = frozenset(prog["closed_before"])
     done = {_key(s): s[2] for s in prog["saved"]}
     outcomes, settled = [], set()
     for key, shown, answer, note in jobs:
@@ -234,7 +235,8 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
             prog["refused_as_changed"].append([key[0], key[1], answer])
         elif result.code not in TRANSIENT_CODES:
             settled.add(key)
-    closed_now = sorted(save_mod.closed_criteria(runner, vault, spec_id) - before)
+    after = save_mod.read_closed(runner, vault, spec_id)
+    closed_now = [] if after is None or prog["closed_before"] == UNKNOWN else sorted(after - set(prog["closed_before"]))
     prog["closed"] = sorted({*prog["closed"], *closed_now})
     return outcomes, settled, closed_now
 

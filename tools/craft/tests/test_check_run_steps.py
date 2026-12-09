@@ -551,6 +551,28 @@ def test_the_end_report_of_a_finished_run_names_a_failed_check_left_without_a_de
     assert 'Not saved, no description given: check 3, AC3: "Thing 3 works."' in lines
 
 
+@pytest.mark.parametrize("failing_read", ["before-the-batch", "after-the-batch"])
+def test_a_batch_whose_closed_criteria_cannot_be_read_offers_no_take_back(failing_read, check_world, lore):
+    to_the_batch(check_world, lore)
+
+    def criteria_read(argv, stdin):
+        if argv[:2] != ["record", "criteria"]:
+            return False
+        closes = sum(1 for call, _ in lore.calls if "--close" in call)
+        return closes == 0 if failing_read == "before-the-batch" else closes == 4
+
+    lore.inject(criteria_read, returncode=1, stderr="lore is busy")
+    passed_all(check_world, 4)
+    second = check_world.next().json
+
+    text = message_of(second)
+    assert text.startswith("Saved: AC1 passed, AC2 passed, AC3 passed, AC4 passed.")
+    assert "--reopen" not in text and "Taking back" not in text
+    passed_all(check_world, 2)
+    end = check_world.next().json
+    assert "--reopen AC1" not in end["report"] and "--reopen AC2" not in end["report"]
+
+
 def test_a_close_answer_gives_its_take_back_command_in_the_next_batch(check_world, lore):
     to_the_batch(check_world, lore)
 
