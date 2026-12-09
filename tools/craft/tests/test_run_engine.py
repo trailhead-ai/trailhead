@@ -2297,6 +2297,23 @@ def test_a_oneoff_on_a_closed_run_is_refused_run_closed_and_starts_nothing(world
     assert world.stub.dispatch_calls == [] and world.log("worker-started") == []
 
 
+def test_a_oneoff_whose_run_closes_after_the_dispatch_is_refused_run_closed_and_writes_nothing(world, tmp_path):
+    ordinary = world.stub.dispatch
+
+    def dispatch_then_another_session_closes_the_run(role, kind, model):
+        _append_at_the_current_step(world, "run-closed", {"outcome": "completed"}, "run", 0)
+        return ordinary(role, kind, model)
+
+    world.stub.dispatch = dispatch_then_another_session_closes_the_run
+    world.open()
+
+    r = world.engine("oneoff", "--file", str(_brief(tmp_path)), steps=False)
+
+    assert (r.code, r.reason) == (2, "run-closed")
+    assert world.log("worker-started") == []
+    assert not (world.run_root() / "oneoff").exists()
+
+
 def test_oneoff_refuses_a_role_whose_agent_file_has_no_tools_line(world, tmp_path):
     agents = tmp_path / "agents"
     agents.mkdir()

@@ -2045,6 +2045,8 @@ class Engine:
             return self.say({"run": self.runid, **parked, "message": describe(parked)})
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
+            if state.closed:
+                raise EngineRefusal("run-closed", "the run is closed", "open a new run")
             if open_oneoffs(state.events, state.seq):
                 raise EngineRefusal(
                     "oneoff-already-open",
