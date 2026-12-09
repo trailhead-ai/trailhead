@@ -33,10 +33,13 @@ Your dispatch carries these inputs (paths):
 3. In revision scope, a reviewer Critical that restates a prior Critical whose disposition is
    `accepted-as-risk` or `disputed` (the same problem in other words) is lowered, not kept: put it
    in `important` with `downgraded_from_critical` naming that Critical's id and its disposition (for
-   example `restates C1, accepted-as-risk: ...`). A restatement of a prior Critical whose
-   disposition is `fix requested: ...` stays a Critical: the revision did not address the requested
-   fix. Judge a restatement by the problem, not the wording, and name the specific prior Critical
-   you lowered it against; a Critical about something else stays a Critical.
+   example `restates C1, accepted-as-risk: ...`). The reason opens with the word `restates`, one
+   space and the id exactly as `prior` holds it (`C1`, never `C1.` or `c1`), then a comma, colon or
+   space; the record step refuses a reason that opens this way when that id is not in `prior` or its
+   disposition is `fix requested`, and refuses every such reason in full scope. A restatement of a
+   prior Critical whose disposition is `fix requested: ...` stays a Critical: the revision did not
+   address the requested fix. Judge a restatement by the problem, not the wording, and name the
+   specific prior Critical you lowered it against; a Critical about something else stays a Critical.
 4. Give each entry a short plain title in the plan's own terms: the finding the reader needs, not
    the reviewer's shorthand. Write no lens names and no ids in titles.
 5. When a finding shows that a different record is wrong and what the right text is, list it in

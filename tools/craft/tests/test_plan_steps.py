@@ -2308,6 +2308,59 @@ def revision_inputs(lore, capsys, out_dir, target, tmp_path):
     capsys.readouterr()
 
 
+def a_second_pass_lowering_a_critical_as(lore, capsys, tmp_path, target, scope, disposition, reason):
+    """Record a second pass whose one reviewer Critical is lowered with `reason`, after C1 was given `disposition`."""
+    out_dir = two_open_criticals(lore, capsys, tmp_path, target)
+    if disposition:
+        disposition_of(lore, "C1", disposition)
+    if scope == "revision":
+        revision_inputs(lore, capsys, out_dir, target, tmp_path)
+    before = parent_body(lore)
+    second = {"builder": [finding("F1", "Critical", "Task order is wrong")]}
+    council = council_file(tmp_path, important=[item("Task order is wrong", "builder/F1", reason=reason)],
+                           name="second-council.json")
+    rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path / "second", second), council, seq=8)
+    return rc, fields, err, before
+
+
+@pytest.mark.parametrize(
+    "scope, disposition, reason",
+    [("revision", "accepted-as-risk: the order is fine", "restates C1, accepted-as-risk: the order is fine"),
+     ("revision", "disputed: the order is fine", "restates C1: disputed"),
+     ("revision", "accepted-as-risk: the order is fine", "speculative: no concrete failure named"),
+     ("revision", "accepted-as-risk: the order is fine", "speculative: a guess that restates C9 only loosely")],
+    ids=["a-restated-accepted-critical", "a-restated-disputed-critical", "a-reason-that-is-not-a-restatement",
+         "a-reason-that-mentions-restating-after-its-opening"],
+)
+def test_a_reviewer_critical_lowered_as_a_restatement_of_a_critical_the_operator_took_on_is_recorded(
+    scope, disposition, reason, lore, capsys, tmp_path, target
+):
+    rc, fields, err, _ = a_second_pass_lowering_a_critical_as(lore, capsys, tmp_path, target, scope, disposition, reason)
+
+    assert (rc, fields["outcome"]) == (0, ["recorded"]), err
+    assert f"(downgraded from Critical: {reason})" in sp_section(parent_body(lore), "## Council Review")
+
+
+@pytest.mark.parametrize(
+    "scope, disposition, reason",
+    [("revision", "fix requested: put the order right", "restates C1, fix requested: put the order right"),
+     ("revision", None, "restates C1: no disposition yet"),
+     ("revision", "accepted-as-risk: the order is fine", "restates C9: accepted-as-risk"),
+     ("revision", "accepted-as-risk: the order is fine", "restates C11: accepted-as-risk"),
+     ("full", "accepted-as-risk: the order is fine", "restates C1, accepted-as-risk: the order is fine")],
+    ids=["a-fix-requested-critical", "a-critical-with-no-disposition", "an-id-the-prior-passes-never-held",
+         "an-id-that-only-starts-like-a-held-one", "a-full-scope-pass-that-has-no-prior"],
+)
+def test_a_reviewer_critical_lowered_as_a_restatement_that_the_prior_critical_does_not_support_is_refused(
+    scope, disposition, reason, lore, capsys, tmp_path, target
+):
+    rc, fields, err, before = a_second_pass_lowering_a_critical_as(
+        lore, capsys, tmp_path, target, scope, disposition, reason)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["restatement-unmatched"]), err
+    assert parent_body(lore) == before
+
+
 @pytest.mark.parametrize("scope", ["full", "revision"])
 def test_collect_hands_the_synthesizer_the_scope_and_in_revision_scope_the_prior_findings(
     scope, lore, capsys, tmp_path, target
