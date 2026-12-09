@@ -3371,6 +3371,11 @@ def with_a_fourth_task():
     return three_task_plan()["tasks"] + [task("Fourth task", depends_on=["Third task"])]
 
 
+def with_second_and_third_files(files):
+    return [{**t, "files": files} if t["title"] in ("Second task", "Third task") else t
+            for t in three_task_plan()["tasks"]]
+
+
 def with_second_files(files):
     return [{**t, "files": files} if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
 
@@ -3551,8 +3556,11 @@ def test_one_reply_with_dispositions_an_answer_an_override_and_a_fix_is_applied_
     [("C1 accept: the order is fine\nadd a fourth task\n", lambda: revised_plan(tasks=with_a_fourth_task()), "adds"),
      ("move the second task's work to another file\n",
       lambda: revised_plan(tasks=with_second_files(["tools/craft/plugins/craft/scripts/other.py"])), "files"),
+     ("move the second and third tasks' work to another file\n",
+      lambda: revised_plan(tasks=with_second_and_third_files(["tools/craft/plugins/craft/scripts/other.py"])),
+      "files-of-two"),
      ("drop the third task\n", lambda: revised_plan(tasks=three_task_plan()["tasks"][:2]), "removes")],
-    ids=["adds-a-task", "edits-a-tasks-files", "removes-a-task"],
+    ids=["adds-a-task", "edits-a-tasks-files", "edits-two-linked-tasks-files", "removes-a-task"],
 )
 def test_a_revision_that_adds_reshapes_or_removes_a_task_applies_it_keeps_the_mark_and_starts_the_council(
     words, plan, check, plan_world, lore, capsys, tmp_path
@@ -3574,6 +3582,7 @@ def test_a_revision_that_adds_reshapes_or_removes_a_task_applies_it_keeps_the_ma
         assert shown(lore, f"task/{name}")["sidecar"]["depends-on"] == [children_by_title(lore)["Third task"][0]]
         assert {t: r for t, r in after_tasks.items() if t != "Fourth task"} == before
         touched, dropped, first_disposition = [name], [], "accepted-as-risk: the order is fine"
+        dependents = []
     elif check == "files":
         name, _ = children_by_title(lore)["Second task"]
         assert "**Files:** tools/craft/plugins/craft/scripts/other.py" in shown(lore, f"task/{name}")["body"]
@@ -3582,13 +3591,22 @@ def test_a_revision_that_adds_reshapes_or_removes_a_task_applies_it_keeps_the_ma
             t: r for t, r in before.items() if t != "Second task"}
         assert after_tasks["Second task"] != before["Second task"]
         touched, dropped, first_disposition = [name], [], None
+        dependents = [{"name": children_by_title(lore)["Third task"][0], "title": "Third task"}]
+    elif check == "files-of-two":
+        second, third_name = children_by_title(lore)["Second task"][0], children_by_title(lore)["Third task"][0]
+        assert {t: r for t, r in after_tasks.items() if t not in ("Second task", "Third task")} == {
+            t: r for t, r in before.items() if t not in ("Second task", "Third task")}
+        touched, dropped, first_disposition = sorted([second, third_name]), [], None
+        dependents = []
     else:
         assert children_by_title(lore)["Third task"][1]["status"] == "dropped"
         assert {t: r for t, r in after_tasks.items() if t != "Third task"} == {
             t: r for t, r in before.items() if t != "Third task"}
         touched, dropped, first_disposition = [], [{"name": third, "title": "Third task"}], None
+        dependents = []
     inputs = json.loads((plan_world.run_root() / "council-inputs.json").read_text())
     assert (inputs["scope"], inputs["changed"], inputs["dropped"]) == ("revision", touched, dropped)
+    assert inputs["dependents"] == dependents
     assert inputs["prior"] == {
         "critical": [{"id": "C1", "title": "Task order breaks", "disposition": first_disposition},
                      {"id": "C2", "title": "No test contract", "disposition": None}],
@@ -3677,7 +3695,7 @@ def test_an_apply_result_naming_a_task_the_council_cannot_place_makes_the_pass_r
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
     assert rc == 0, capsys.readouterr().err
-    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
+    assert doc["scope"] == "full" and not {"changed", "dropped", "dependents", "prior"} & set(doc)
 
 
 @pytest.mark.parametrize(
@@ -3699,7 +3717,7 @@ def test_an_apply_result_whose_write_lines_are_malformed_makes_the_pass_review_t
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
     assert rc == 0, capsys.readouterr().err
-    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
+    assert doc["scope"] == "full" and not {"changed", "dropped", "dependents", "prior"} & set(doc)
 
 
 def test_a_dropped_child_is_left_out_of_the_reviewers_inputs(lore, capsys, tmp_path, target):
@@ -3787,7 +3805,7 @@ def test_a_council_after_a_resumed_apply_reviews_the_whole_plan_because_its_writ
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
     assert rc == 0, capsys.readouterr().err
-    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
+    assert doc["scope"] == "full" and not {"changed", "dropped", "dependents", "prior"} & set(doc)
 
 
 def test_a_council_after_an_uninterrupted_apply_reviews_only_what_its_write_lines_name(
@@ -3824,7 +3842,7 @@ def test_a_council_with_no_intent_log_to_check_the_apply_against_reviews_the_who
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
     assert rc == 0, capsys.readouterr().err
-    assert doc["scope"] == "full" and not {"changed", "dropped", "prior"} & set(doc)
+    assert doc["scope"] == "full" and not {"changed", "dropped", "dependents", "prior"} & set(doc)
 
 
 def test_a_second_run_over_an_applied_revision_writes_nothing_more(lore, capsys, tmp_path, target):

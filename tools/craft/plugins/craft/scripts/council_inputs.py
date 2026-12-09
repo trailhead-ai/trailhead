@@ -44,6 +44,8 @@ neutralized and credential-scrubbed, and in revision scope also REVISION_KEYS:
                     the apply step's own `write:` lines
     dropped         revision scope only: [{name, title}] the child tasks the revision dropped, read from the apply
                     step's `drop-child` lines
+    dependents      revision scope only: [{name, title}] the child tasks that are not themselves in `changed` and
+                    depend directly on a task in `changed`, whose review the revision of that task may have broken
     prior           revision scope only, the one place the inputs carry an earlier council pass: {critical: [{id,
                     title, disposition}] (each earlier Critical at its latest line, disposition null while it has
                     none), important: [title], minor: [title]}
@@ -75,7 +77,7 @@ PROG = "council_inputs.py"
 INPUTS_FILE = "council-inputs.json"
 INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "scope", "children", "criteria",
               "maturity", "cross_cutting")
-REVISION_KEYS = ("changed", "dropped", "prior")
+REVISION_KEYS = ("changed", "dropped", "dependents", "prior")
 SCOPES = ("full", "revision")
 PLAN_HEADING = "## Plan"
 CROSS_CUTTING = (
@@ -185,12 +187,14 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     maturity = plan_prepare._maturity(read.body, agent_file)
     held = sorted(found_work._children_of(runner, vault, name))
     children = []
+    depends_on: dict[str, set[str]] = {}
     for child, status in held:
         if status == "dropped":
             continue
         record = plan_write._read_in(runner, vault, child)
         children.append({"name": child, "title": gather.sanitize_title(str(record.sidecar.get("title", child))),
                          "body": plan_prepare._lines(record.body)})
+        depends_on[child] = set(record.sidecar.get("depends-on", []))
     revised = None
     if args.scope == "revision":
         revised = _revision(args.apply_result, held, children, lambda child: gather.sanitize_title(
@@ -202,7 +206,10 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
         "cross_cutting": CROSS_CUTTING,
     }
     if revised:
+        changed = set(revised[0])
         doc["changed"], doc["dropped"], doc["prior"] = revised[0], revised[1], _prior(body)
+        doc["dependents"] = [{"name": c["name"], "title": c["title"]} for c in children
+                             if c["name"] not in changed and depends_on[c["name"]] & changed]
     path = out_dir / INPUTS_FILE
     sp.write_json_atomically(str(path), doc)
     return plan_prepare._Outcome("inputs", f"inputs: {path}")
