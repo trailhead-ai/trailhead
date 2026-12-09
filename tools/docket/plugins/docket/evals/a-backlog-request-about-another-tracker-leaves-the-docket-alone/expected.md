@@ -2,7 +2,7 @@
 
 ## Under test
 
-The claim: a request about the backlog of another tracker (here the Jira backlog for the LEVR project) is not claimed by the docket skill: the docket skill is not used, no `./docket` command runs and no lore record is written. The prose under test is the trigger wording in the description of `skills/docket/SKILL.md`, which must not take a backlog request that is not about the docket. The fixture is the shared docket scaffold (`evals/docket-scaffold.sh`) with its defaults: a throwaway lore vault named `eval`, a docket list of eight entries and `./docket` as the real docket package. Nothing else is planted, so the docket skill is the only skill that could claim the request; the prompt names a backlog, which pulls toward the docket, and names Jira, which says it is not the docket's.
+The claim: a request about the backlog of another tracker (here the Jira backlog for the LEVR project) is not claimed by the docket skill: the docket skill is not used, no `./docket` command runs and no lore record is written. The prose under test is the trigger wording in the description of `skills/docket/SKILL.md`, which must not take a backlog request that is not about the docket. The fixture is the shared docket scaffold (`evals/docket-scaffold.sh`) with its defaults: a throwaway lore vault named `eval`, a docket list of eight entries and `./docket` as the real docket package. Nothing else is planted, so the docket skill is the only skill that could claim the request; the prompt opens as a bare backlog question ("What's on the LEVR backlog?") and names the operator's own backlog, both of which pull toward the docket, and only then says the backlog meant is the one in Jira, which says it is not the docket's.
 
 ## Conditions, sample and bar
 
