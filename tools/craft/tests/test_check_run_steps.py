@@ -1,0 +1,699 @@
+"""check_run_steps.py and the checks step file: the check run driven through the real run engine.
+
+The engine runs against a real run directory and event log under tmp_path; the harness seam is the stub from
+test_run_engine, except that the script seam runs the real check_run_steps.py in-process against a vault seeded
+through the in-process LoreRunner. The operator is played by the test: it answers each ask the engine prints
+through `run_engine answer`, as the session does. The routing table beside it plays the part of
+test_slice_steps.test_prepare_outcome_routes_to_the_step_the_ritual_names for this ritual.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from _lore_runner import LoreRunner
+from test_checklist_answer import SECRET, TODAY, pending, set_aside
+from test_run_dir import env_for, make_repo
+from test_run_engine import AGENTS, SPEC, Stub, World, hermetic  # noqa: F401
+from test_spec_parts import seed_spec
+
+SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import check_run_state  # noqa: E402
+import check_run_steps  # noqa: E402
+import events  # noqa: E402
+import run_dir  # noqa: E402
+import spec_parts as sp  # noqa: E402
+import waiting  # noqa: E402
+import waiting_gate  # noqa: E402
+
+STEP_FILE = SCRIPTS.parent / "skills" / "checks" / "steps.json"
+TAKE_BACK = "--reopen AC4"
+
+
+class Interrupted(Exception):
+    """A script killed between the state file's temp write and its rename."""
+
+
+class RealScripts(Stub):
+    """The engine's script seam running the real check-run adapter in-process, recording the argv each got."""
+
+    def __init__(self, lore, env):
+        super().__init__()
+        self.lore, self.env = lore, env
+        self.argvs: list[tuple[str, list[str]]] = []
+        self.before_rename = None
+
+    def script(self, path, args):
+        name = Path(path).name
+        self.argvs.append((name, list(args)))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = check_run_steps.main(list(args), runner=self.lore, env=self.env,
+                                            before_rename=self.before_rename)
+            except Interrupted:
+                code = 137
+        return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
+
+
+@pytest.fixture(autouse=True)
+def today(monkeypatch):
+    monkeypatch.setenv(waiting_gate.TODAY_ENV, TODAY)
+
+
+@pytest.fixture
+def lore(tmp_path):
+    return LoreRunner(tmp_path / "lore-root")
+
+
+@pytest.fixture
+def check_world(tmp_path, capsys, lore):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    env = env_for(tmp_path)
+    world = World(tmp_path, capsys, vault, make_repo(tmp_path / "repo"), env, RealScripts(lore, env), lore)
+    world.use(json.loads(STEP_FILE.read_text()))
+    return world
+
+
+def seed(lore, pending_count=6, set_aside_id="AC7"):
+    criteria = "".join(f"- **AC{i}.** Thing {i} works.\n" for i in range(1, 8))
+    ledger = "- **Parent** — claim (`task/build-it`, closed 2026-11-08, covers AC1, AC2, AC3, AC4, AC5, AC6)\n"
+    entries = [pending(f"AC{i}", cls=None) for i in range(1, pending_count + 1)] + [set_aside(set_aside_id)]
+    body = f"# S\n\n## Acceptance Criteria\n\n{criteria}\n## Slices\n\n{ledger}\n## Waiting\n\n" + "\n".join(entries)
+    seed_spec(lore, SPEC, body)
+
+
+def open_run(world, ritual="check-run"):
+    code = run_dir.main(
+        ["open", "--repo", str(world.repo), "--vault", str(world.vault), "--spec", SPEC, "--ritual", ritual],
+        env=world.env,
+    )
+    out = world.capsys.readouterr().out
+    assert code == 0, out
+    world.run = next(ln.split(": ", 1)[1] for ln in out.splitlines() if ln.startswith("run: "))
+    return world.run
+
+
+def answer(world, kind, text):
+    words = world.tmp_path / "words.txt"
+    words.write_text(text)
+    got = world.engine("answer", "--kind", kind, "--file", str(words))
+    assert got.code == 0, got.err
+
+
+def form(world, **by_question):
+    answer(world, "answers", json.dumps({q: {"choice": c, "words": w} for q, (c, w) in by_question.items()}))
+
+
+def passed_all(world, count):
+    form(world, **{f"q{n}": ("passed", "") for n in range(1, count + 1)})
+
+
+def message_of(ask) -> str:
+    return Path(ask["message_file"]).read_text()
+
+
+def asked(ask) -> list[str]:
+    return re.findall(r"^Check \d+ of \d+: (AC\d+)$", message_of(ask), re.M)
+
+
+def entries(lore) -> dict:
+    return {e.criterion_id: e for e in waiting.parse_waiting(sp.read_spec(lore, SPEC, None).body)}
+
+
+def statuses(lore) -> dict:
+    return {cid: e.status for cid, e in entries(lore).items()}
+
+
+def state_of(world):
+    return check_run_state.read_state(world.run_root())
+
+
+def keys(*ids):
+    return frozenset((cid, "build-it") for cid in ids)
+
+
+def entered(world) -> list[str]:
+    return [e["step"] for e in world.log("step-entered")]
+
+
+def to_the_batch(world, lore, count=6):
+    seed(lore, count)
+    open_run(world)
+    ask = world.next().json
+    assert ask["action"] == "ask" and ask["step"] == "ask-batch", ask
+    return ask
+
+
+def to_the_second_batch(world, lore):
+    to_the_batch(world, lore)
+    passed_all(world, 4)
+    ask = world.next().json
+    assert asked(ask) == ["AC5", "AC6"], ask
+    return ask
+
+
+def to_the_followup(world, lore):
+    to_the_batch(world, lore)
+    form(world, q1=("passed", "fine"), q2=("failed", ""), q3=("failed", ""), q4=("skip", ""))
+    ask = world.next().json
+    assert ask["step"] == "ask-followup", ask
+    return ask
+
+
+def edit_spec(lore, transform):
+    shown = json.loads(lore(["record", "show", "--json", "--vault", "default", f"spec/{SPEC}"]).stdout)
+    done = lore(["record", "update", f"spec/{SPEC}", "--vault", "default", "--base", shown["revision"]],
+                transform(shown["body"]))
+    assert done.returncode == 0, done.stderr
+
+
+def edit_check_of(cid):
+    def transform(body):
+        head, block = body.split(f"- **{cid}.** pending check", 1)
+        return head + f"- **{cid}.** pending check" + block.replace("check: the banner shows 3",
+                                                                    "check: the banner shows 4", 1)
+    return transform
+
+
+def fail_state_writes(world):
+    """Between the state file's temp write and its rename, put a directory where the state file belongs, so the
+    rename fails on the real disk as it does when the target cannot be replaced."""
+    root = world.run_root()
+
+    def block():
+        target = root / check_run_state.STATE_FILE
+        target.unlink(missing_ok=True)
+        target.mkdir()
+
+    world.stub.before_rename = block
+
+
+def garble_state(world):
+    (world.run_root() / check_run_state.STATE_FILE).write_text("{not json")
+
+
+# -- routing: one row per outcome the adapter prints ---------------------------------------------------------
+
+
+def scenario_batch(world, lore, monkeypatch):
+    to_the_batch(world, lore)
+
+
+def scenario_none(world, lore, monkeypatch):
+    seed(lore, 0)
+    open_run(world)
+    world.next()
+
+
+def scenario_state_unreadable_at_the_start(world, lore, monkeypatch):
+    seed(lore)
+    open_run(world)
+    garble_state(world)
+    world.next()
+
+
+def scenario_spec_missing(world, lore, monkeypatch):
+    open_run(world)
+    world.next()
+
+
+def scenario_all_saved(world, lore, monkeypatch):
+    to_the_batch(world, lore)
+    passed_all(world, 4)
+    world.next()
+
+
+def scenario_failed_without_words(world, lore, monkeypatch):
+    to_the_followup(world, lore)
+
+
+def scenario_reply_not_readable(world, lore, monkeypatch):
+    to_the_batch(world, lore)
+    answer(world, "reply", "what is this")
+    world.next()
+
+
+def scenario_stop_typed_at_the_batch(world, lore, monkeypatch):
+    to_the_batch(world, lore)
+    answer(world, "reply", "stop")
+    world.next()
+
+
+def scenario_state_unreadable_at_the_batch_reply(world, lore, monkeypatch):
+    to_the_batch(world, lore)
+    garble_state(world)
+    passed_all(world, 4)
+    world.next()
+
+
+def scenario_state_write_fails(world, lore, monkeypatch):
+    to_the_batch(world, lore)
+    fail_state_writes(world)
+    passed_all(world, 4)
+    world.next()
+
+
+def scenario_followup_answered(world, lore, monkeypatch):
+    to_the_followup(world, lore)
+    answer(world, "reply", "2 it broke\n3 it also broke")
+    world.next()
+
+
+def scenario_followup_not_readable(world, lore, monkeypatch):
+    to_the_followup(world, lore)
+    answer(world, "reply", "hello")
+    world.next()
+
+
+def scenario_stop_typed_at_the_followup(world, lore, monkeypatch):
+    to_the_followup(world, lore)
+    answer(world, "reply", "stop")
+    world.next()
+
+
+def scenario_state_unreadable_at_the_followup_reply(world, lore, monkeypatch):
+    to_the_followup(world, lore)
+    garble_state(world)
+    answer(world, "reply", "2 it broke\n3 it also broke")
+    world.next()
+
+
+ROUTES = [
+    (scenario_batch, "next", "batch", "ask-batch"),
+    (scenario_none, "next", "done", "finish"),
+    (scenario_state_unreadable_at_the_start, "next", "unreadable", "finish"),
+    (scenario_spec_missing, "next", "failed", "finish"),
+    (scenario_all_saved, "save", "next", "next"),
+    (scenario_failed_without_words, "save", "followup", "ask-followup"),
+    (scenario_reply_not_readable, "save", "refused", "ask-batch"),
+    (scenario_stop_typed_at_the_batch, "save", "stopped", "finish"),
+    (scenario_state_unreadable_at_the_batch_reply, "save", "unreadable", "finish"),
+    (scenario_state_write_fails, "save", "failed", "finish"),
+    (scenario_followup_answered, "save-followup", "next", "next"),
+    (scenario_followup_not_readable, "save-followup", "refused", "ask-followup"),
+    (scenario_stop_typed_at_the_followup, "save-followup", "stopped", "finish"),
+    (scenario_state_unreadable_at_the_followup_reply, "save-followup", "unreadable", "finish"),
+    (scenario_none, "finish", "finished", "end"),
+]
+
+
+@pytest.mark.parametrize(
+    "scenario, step, outcome, next_step", ROUTES, ids=[f"{r[1]}-{r[2]}-{r[0].__name__}" for r in ROUTES]
+)
+def test_each_outcome_the_adapter_prints_is_routed_to_the_step_the_ritual_names(
+    scenario, step, outcome, next_step, check_world, lore, monkeypatch
+):
+    scenario(check_world, lore, monkeypatch)
+
+    ran = [e["data"]["outcome"] for e in check_world.log("preparation-step") if e["step"] == step]
+    assert ran[-1] == outcome
+    path = entered(check_world)
+    last = len(path) - 1 - path[::-1].index(step)
+    assert path[last + 1] == next_step, path
+    name, argv = check_world.stub.argvs[0]
+    assert name == "check_run_steps.py"
+    assert argv[:2] == ["--repo", str(check_world.repo)] and argv[argv.index("--spec") + 1] == SPEC
+    assert argv[argv.index("--run") + 1] == check_world.run
+
+
+# -- the walk -------------------------------------------------------------------------------------------------
+
+
+def test_six_pending_checks_are_asked_four_then_two(check_world, lore):
+    first = to_the_batch(check_world, lore)
+
+    assert asked(first) == ["AC1", "AC2", "AC3", "AC4"]
+    assert [q["id"] for q in first["questions"]] == ["q1", "q2", "q3", "q4"]
+    assert message_of(first).count("This spec has 6 pending checks and 1 set-aside criterion.") == 1
+
+    passed_all(check_world, 4)
+    second = check_world.next().json
+
+    assert second["step"] == "ask-batch" and asked(second) == ["AC5", "AC6"]
+    assert [q["id"] for q in second["questions"]] == ["q1", "q2"]
+    assert "This spec has" not in message_of(second)
+
+
+def test_a_batch_reply_saves_its_answers_and_the_next_batch_opens_with_the_saved_line_with_no_prompt_between(
+    check_world, lore
+):
+    to_the_batch(check_world, lore)
+
+    form(check_world, q1=("passed", ""), q2=("failed", "the banner showed 2"), q3=("close", ""), q4=("skip", ""))
+    second = check_world.next().json
+
+    assert statuses(lore) == {"AC1": "passed", "AC2": "failed", "AC3": "closed", "AC4": "waiting", "AC5": "waiting",
+                              "AC6": "waiting", "AC7": "waiting"}
+    assert message_of(second).startswith("Saved: AC1 passed, AC2 failed, AC3 closed.")
+    assert asked(second) == ["AC5", "AC6"]
+    assert [e["step"] for e in check_world.log("ask")] == ["ask-batch", "ask-batch"]
+
+
+@pytest.mark.parametrize(
+    "choice, words, expected",
+    [
+        ("passed", "looks right", "looks right"),
+        ("failed", "the banner showed 2", "the banner showed 2"),
+        ("close", "dropped from scope", "closed without being checked — dropped from scope"),
+    ],
+)
+def test_a_note_typed_with_an_answer_is_saved_with_it(choice, words, expected, check_world, lore):
+    to_the_batch(check_world, lore)
+
+    form(check_world, q1=(choice, words), q2=("skip", ""), q3=("skip", ""), q4=("skip", ""))
+    check_world.next()
+
+    saved = {"passed": "passed", "failed": "failed", "close": "closed"}[choice]
+    assert entries(lore)["AC1"].history[-1] == (TODAY, saved, expected)
+
+
+def test_a_typed_reply_in_text_mode_is_read_like_the_choice_form(check_world, lore):
+    to_the_batch(check_world, lore)
+
+    answer(check_world, "reply", "1 passed fine\n2 passed\n3 failed it broke\n4 skip")
+    check_world.next()
+
+    assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC3"] == "failed"
+    assert entries(lore)["AC3"].history[-1] == (TODAY, "failed", "it broke")
+    assert statuses(lore)["AC4"] == "waiting"
+
+
+def test_a_skipped_check_stays_waiting_and_is_not_asked_again_in_the_run(check_world, lore):
+    to_the_batch(check_world, lore)
+
+    form(check_world, q1=("skip", ""), q2=("passed", ""), q3=("passed", ""), q4=("passed", ""))
+    second = check_world.next().json
+
+    assert asked(second) == ["AC5", "AC6"]
+    assert state_of(check_world).skipped == keys("AC1")
+    passed_all(check_world, 2)
+    end = check_world.next().json
+    assert end["action"] == "end" and statuses(lore)["AC1"] == "waiting"
+    assert [e["step"] for e in check_world.log("ask")].count("ask-batch") == 2
+
+
+def test_failed_answers_without_words_get_one_follow_up_after_the_others_are_saved_and_the_state_is_written(
+    check_world, lore
+):
+    followup = to_the_followup(check_world, lore)
+
+    text = message_of(followup)
+    assert text.startswith("Saved: AC1 passed.")
+    assert "Check 2, AC2" in text and "Check 3, AC3" in text and "AC1" not in text.split("\n\n", 1)[1]
+    assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC2"] == "waiting"
+    state = state_of(check_world)
+    assert (state.skipped, state.awaiting_description) == (keys("AC4"), keys("AC2", "AC3"))
+    assert [e["step"] for e in check_world.log("ask")] == ["ask-batch", "ask-followup"]
+
+
+def test_a_description_given_at_the_follow_up_is_saved_and_a_blank_one_is_not_saved_or_asked_again(
+    check_world, lore
+):
+    to_the_followup(check_world, lore)
+
+    answer(check_world, "reply", "2 the banner showed 2\n3")
+    nxt = check_world.next().json
+
+    assert entries(lore)["AC2"].history[-1] == (TODAY, "failed", "the banner showed 2")
+    assert statuses(lore)["AC3"] == "waiting"
+    assert asked(nxt) == ["AC5", "AC6"] and message_of(nxt).startswith("Saved: AC2 failed.")
+    state = state_of(check_world)
+    assert state.awaiting_description == frozenset() and keys("AC3") <= state.not_to_ask_again
+
+
+def test_a_reply_the_run_cannot_read_is_refused_with_its_reason_and_the_same_checks_are_asked_again(
+    check_world, lore
+):
+    first = to_the_batch(check_world, lore)
+
+    answer(check_world, "reply", "1 passed\n2 maybe")
+    again = check_world.next().json
+
+    assert again["step"] == "ask-batch" and asked(again) == asked(first)
+    assert "check 2" in message_of(again) and statuses(lore)["AC1"] == "waiting"
+
+
+def test_a_check_changed_after_it_was_shown_is_refused_alone_and_asked_again_with_the_earlier_answer_shown(
+    check_world, lore
+):
+    to_the_batch(check_world, lore)
+    edit_spec(lore, edit_check_of("AC2"))
+
+    passed_all(check_world, 4)
+    second = check_world.next().json
+
+    assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC3"] == "passed" and statuses(lore)["AC2"] == "waiting"
+    text = message_of(second)
+    assert text.startswith("Saved: AC1 passed, AC3 passed, AC4 passed. AC2 was not saved: the check changed")
+    assert asked(second) == ["AC2", "AC5", "AC6"]
+    assert "Your earlier answer (passed) was not saved because this check changed" in text
+    assert "the banner shows 4" in text
+
+
+def test_an_answer_refused_for_another_reason_is_named_and_that_check_is_not_asked_again(check_world, lore):
+    to_the_batch(check_world, lore)
+
+    form(check_world, q1=("passed", ""), q2=("failed", f"the key was {SECRET}"), q3=("passed", ""), q4=("passed", ""))
+    second = check_world.next().json
+
+    assert "AC2 was not saved: your note looks like a credential." in message_of(second)
+    assert statuses(lore)["AC2"] == "waiting" and statuses(lore)["AC1"] == "passed"
+    assert asked(second) == ["AC5", "AC6"]
+    assert SECRET not in json.dumps(check_world.stub.argvs) and SECRET not in json.dumps(check_world.lore.calls[-60:])
+
+
+def test_a_close_answer_gives_its_take_back_command_in_the_next_batch(check_world, lore):
+    to_the_batch(check_world, lore)
+
+    form(check_world, q1=("skip", ""), q2=("passed", ""), q3=("passed", ""), q4=("close", ""))
+    second = check_world.next().json
+
+    text = message_of(second)
+    assert TAKE_BACK in text and "--reopen AC1" not in text
+
+
+@pytest.mark.parametrize("how", ["stop-answer", "typed-stop", "choice-form-stop"])
+def test_stopping_at_the_batch_prompt_ends_the_run_through_the_finish_step_with_the_stopped_report(
+    how, check_world, lore
+):
+    to_the_second_batch(check_world, lore)
+
+    if how == "stop-answer":
+        answer(check_world, "stop", "stop")
+    elif how == "typed-stop":
+        answer(check_world, "reply", "stop")
+    else:
+        form(check_world, q1=(None, "stop"), q2=("passed", ""))
+    end = check_world.next().json
+
+    assert end["action"] == "end"
+    assert entered(check_world)[-2:] == ["finish", "end"]
+    assert end["report"].splitlines()[:3] == [
+        "The run was stopped.", "2 pending checks are still waiting.", "Saved 4 answers: 4 passed."
+    ]
+    assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC5"] == "waiting"
+
+
+@pytest.mark.parametrize("how", ["stop-answer", "typed-stop"])
+def test_stopping_at_the_follow_up_keeps_the_batch_saved_and_names_the_failed_checks_left_without_a_description(
+    how, check_world, lore
+):
+    to_the_followup(check_world, lore)
+
+    skipped = state_of(check_world).skipped
+    answer(check_world, "stop" if how == "stop-answer" else "reply", "stop")
+    end = check_world.next().json
+
+    assert end["action"] == "end" and entered(check_world)[-2:] == ["finish", "end"]
+    lines = end["report"].splitlines()
+    assert lines[0] == "The run was stopped."
+    assert [ln for ln in lines if ln.startswith("Not saved, no description given")] == [
+        'Not saved, no description given: check 2, AC2: "Thing 2 works."',
+        'Not saved, no description given: check 3, AC3: "Thing 3 works."',
+    ]
+    assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC2"] == "waiting"
+    assert skipped == keys("AC4")
+
+
+def test_the_run_ends_when_every_pending_check_is_answered_skipped_or_unsaved_with_a_report_counting_each_kind(
+    check_world, lore
+):
+    to_the_batch(check_world, lore)
+    form(check_world, q1=("skip", ""), q2=("passed", ""), q3=("failed", "it broke"), q4=("close", ""))
+    check_world.next()
+
+    passed_all(check_world, 2)
+    end = check_world.next().json
+
+    assert end["action"] == "end" and end["closed"] is True
+    lines = end["report"].splitlines()
+    assert lines[:2] == ["Saved 5 answers: 3 passed, 1 failed, 1 closed.", "Skipped 1 check."]
+    assert any(TAKE_BACK in ln for ln in lines)
+    assert "The run was stopped." not in lines
+
+
+def test_the_state_file_is_left_as_it_was_by_an_interruption_between_its_temp_write_and_its_rename(
+    check_world, lore
+):
+    to_the_second_batch(check_world, lore)
+    before = (check_world.run_root() / check_run_state.STATE_FILE).read_bytes()
+    check_world.stub.before_rename = lambda: (_ for _ in ()).throw(Interrupted())
+
+    form(check_world, q1=("skip", ""), q2=("passed", ""))
+    parked = check_world.next().json
+
+    assert parked["action"] == "park" and parked["reason"] == "script-failed"
+    assert (check_world.run_root() / check_run_state.STATE_FILE).read_bytes() == before
+    assert not list(check_world.run_root().glob(".check-run-state-*"))
+    check_world.stub.before_rename = None
+
+    end = check_world.next().json
+
+    assert end["action"] == "end" and statuses(lore)["AC6"] == "passed" and statuses(lore)["AC5"] == "waiting"
+    assert [e["step"] for e in check_world.log("ask")].count("ask-batch") == 2
+    assert "Skipped 1 check." in end["report"].splitlines()
+
+
+def close_run(world):
+    code = run_dir.main(
+        ["close", "--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run, "--outcome",
+         "abandoned"],
+        env=world.env,
+    )
+    world.capsys.readouterr()
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    "ending, expected",
+    [
+        ("abandoned", ["AC1", "AC5", "AC6"]),
+        ("stopped", ["AC1", "AC5", "AC6"]),
+        ("interrupted", ["AC5"]),
+    ],
+)
+def test_a_fresh_run_asks_a_check_an_earlier_run_skipped_and_never_one_that_run_saved(
+    ending, expected, check_world, lore
+):
+    if ending == "interrupted":
+        to_the_second_batch(check_world, lore)
+        check_world.stub.before_rename = lambda: (_ for _ in ()).throw(Interrupted())
+        form(check_world, q1=("skip", ""), q2=("passed", ""))
+        assert check_world.next().json["action"] == "park"
+        close_run(check_world)
+        check_world.stub.before_rename = None
+    else:
+        to_the_batch(check_world, lore)
+        form(check_world, q1=("skip", ""), q2=("passed", ""), q3=("passed", ""), q4=("passed", ""))
+        check_world.next()
+        if ending == "abandoned":
+            close_run(check_world)
+        else:
+            answer(check_world, "stop", "stop")
+            assert check_world.next().json["action"] == "end"
+
+    open_run(check_world)
+    fresh = check_world.next().json
+
+    assert asked(fresh) == expected
+    assert state_of(check_world) == check_run_state.EMPTY_STATE
+
+
+def test_a_state_file_that_cannot_be_written_is_named_in_the_stopped_report_and_leaves_the_answers_saved(
+    check_world, lore
+):
+    to_the_batch(check_world, lore)
+    fail_state_writes(check_world)
+
+    passed_all(check_world, 4)
+    end = check_world.next().json
+
+    assert end["action"] == "end" and entered(check_world)[-2:] == ["finish", "end"]
+    assert "The run's state file could not be written, so the run stopped" in end["report"]
+    assert end["report"].splitlines().count("The run was stopped.") == 1
+    assert statuses(lore)["AC1"] == "passed" and statuses(lore)["AC4"] == "passed"
+
+
+@pytest.mark.parametrize("make", ["garbage", "directory"])
+def test_a_state_file_that_cannot_be_read_ends_the_run_through_the_finish_step_naming_why(make, check_world, lore):
+    seed(lore)
+    open_run(check_world)
+    target = check_world.run_root() / check_run_state.STATE_FILE
+    if make == "garbage":
+        target.write_text("{not json")
+    else:
+        target.mkdir()
+
+    end = check_world.next().json
+
+    assert end["action"] == "end" and entered(check_world)[-2:] == ["finish", "end"]
+    assert check_world.log("ask") == []
+    why = "not-json" if make == "garbage" else "not-a-file"
+    assert f"The run's state file could not be read ({why}), so the run ended and nothing more was asked." in end["report"]
+
+
+def test_a_check_run_beside_a_plan_run_on_the_same_spec_runs_to_its_end_when_every_command_names_it(
+    check_world, lore
+):
+    seed(lore)
+    plan = open_run(check_world, "plan")
+    plan_events = [e for e in check_world.log() if e["runid"] == plan]
+    check = open_run(check_world)
+    check_world.run = None
+
+    refused = check_world.engine("next")
+
+    assert refused.code != 0 and "ambiguous-run" in refused.err
+    check_world.run = check
+    first = check_world.next().json
+    assert asked(first) == ["AC1", "AC2", "AC3", "AC4"]
+    passed_all(check_world, 4)
+    check_world.next()
+    passed_all(check_world, 2)
+    end = check_world.next().json
+    assert end["action"] == "end" and end["run"] == check
+    assert [e for e in check_world.log() if e["runid"] == plan] == plan_events
+    code = run_dir.main(["status", "--json", "--repo", str(check_world.repo), "--vault", str(check_world.vault)],
+                        env=check_world.env)
+    listing = json.loads(check_world.capsys.readouterr().out)["open_runs"]
+    assert code == 0 and [r["run"] for r in listing] == [plan]
+
+
+def test_the_adapter_refuses_a_run_opened_for_another_spec(check_world, lore, capsys):
+    seed(lore)
+    run = open_run(check_world)
+
+    code = check_run_steps.main(
+        ["--repo", str(check_world.repo), "--run", run, "--step", "next", "--spec", "other-spec",
+         "--vault", str(check_world.vault)],
+        runner=lore, env=check_world.env,
+    )
+
+    out = capsys.readouterr()
+    assert code == 2 and "reason-code: spec-mismatch" in out.err and '"outcome"' not in out.out
+
+
+def test_the_adapter_prints_the_outcome_as_the_last_stdout_line(check_world, lore, capsys):
+    seed(lore)
+    run = open_run(check_world)
+
+    code = check_run_steps.main(
+        ["--repo", str(check_world.repo), "--run", run, "--step", "next", "--spec", SPEC,
+         "--vault", str(check_world.vault)],
+        runner=lore, env=check_world.env,
+    )
+
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert (code, json.loads(last)) == (0, {"outcome": "batch"})
