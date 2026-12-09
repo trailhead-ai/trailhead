@@ -153,7 +153,8 @@ re-entrant), which judges the attempt as it is at that moment and refuses one th
 (`attempt-not-open`) or was retried since (`stale-attempt`); resume reads either as already settled and skips it. The
 `report-outcome` of a valid verdict is then recorded by `record_outcome`, which takes the run lock, re-reads the log
 inside it, skips an outcome already recorded for the attempt and otherwise writes it as `returned` does; only that
-re-read and write happen under the lock. `settlements` then lists what was recorded, and `then` is `next`. Only
+re-read and write happen under the lock. When the report no longer matches the verdict by then, that item is settled
+as a `failed` `report-changed` attempt (as below) and the loop goes on with the items after it. `settlements` then lists what was recorded, and `then` is `next`. Only
 `next` names the step to go on with, and it never settles anything, because it also runs while a worker still works.
 
 Resume then says where the run stands. `standing` is at most five plain lines built by `Engine.standing` from the
@@ -1952,27 +1953,45 @@ class Engine:
                 if refused.code in ALREADY_SETTLED:
                     continue
                 raise
-            outcome = None
-            if fields["verdict"] == "valid":
+            verdict, reason, outcome = fields["verdict"], fields["reason"], None
+            if verdict == "valid":
                 outcome = self.record_outcome(item["branch"], item["attempt"])
-            recorded.append(_settlement(item["branch"], item["attempt"], fields["verdict"], fields["reason"], outcome))
+                if outcome is None:
+                    verdict, reason = "failed", REPORT_CHANGED
+            recorded.append(_settlement(item["branch"], item["attempt"], verdict, reason, outcome))
         return recorded
 
-    def record_outcome(self, branch: str, attempt: int) -> str:
-        """Write the `report-outcome` of a valid attempt as `returned` does, once: the run lock is taken, the log read
-        again inside it and an outcome already recorded for the attempt is left alone. Returns the outcome."""
+    def record_outcome(self, branch: str, attempt: int) -> str | None:
+        """Write the `report-outcome` of a valid attempt, once: the run lock is taken, the log read again inside it and
+        an outcome already recorded for the attempt is left alone. Returns the outcome. A report that no longer
+        matches the verdict's `reportsha` records no outcome: the attempt is made `failed` with the reason
+        `report-changed` (see `fail_report_changed`) and None is returned, so a caller settling several things carries
+        on with the rest."""
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
-            outcome, data = self.checked_report_outcome(state, branch, attempt)
-            recorded = any(
-                _kind(e) == "report-outcome"
+            already = [
+                e
+                for e in state.events
+                if _kind(e) == "report-outcome"
                 and e["seq"] == state.seq
                 and (e["branch"], e["attempt"]) == (branch, attempt)
-                for e in state.events
-            )
-            if not recorded:
-                self.emit_locked("report-outcome", data, state, branch=branch, attempt=attempt)
-        return outcome
+            ]
+            if already:
+                return already[-1]["data"]["outcome"]
+            found = self.verdict_report_outcome(state, branch, attempt)
+            if found is None:
+                if self.outcome_missing(state, branch, attempt):
+                    self.fail_report_changed(state, branch, attempt)
+                return None
+            self.emit_locked("report-outcome", found[1], state, branch=branch, attempt=attempt)
+            return found[0]
+
+    def fail_report_changed(self, state, branch: str, attempt: int) -> None:
+        """Make a valid attempt whose report changed after its check `failed` by a second verdict for it (the latest
+        verdict of an attempt is the one that counts), so `next` retries the step. The run lock is held."""
+        self.emit_locked(
+            "attempt-verdict", {"verdict": "failed", "reason": REPORT_CHANGED}, state, branch=branch, attempt=attempt
+        )
 
     def record_missing_outcome(self, branch: str, attempt: int) -> dict | None:
         """Settle a valid verdict that lacks its `report-outcome`, once: under the run lock, on the log read inside
@@ -1988,13 +2007,7 @@ class Engine:
                 return None
             found = self.verdict_report_outcome(state, branch, attempt)
             if found is None:
-                self.emit_locked(
-                    "attempt-verdict",
-                    {"verdict": "failed", "reason": REPORT_CHANGED},
-                    state,
-                    branch=branch,
-                    attempt=attempt,
-                )
+                self.fail_report_changed(state, branch, attempt)
                 return _settlement(branch, attempt, "failed", REPORT_CHANGED, None, kind="outcome")
             self.emit_locked("report-outcome", found[1], state, branch=branch, attempt=attempt)
             return _settlement(branch, attempt, "valid", "report-present", found[0], kind="outcome")

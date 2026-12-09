@@ -4607,6 +4607,66 @@ def test_a_report_rewritten_after_returned_checked_it_is_counted_failed_by_resum
     assert world.log("report-outcome") == []
 
 
+def _after_the_recording_check(monkeypatch, act):
+    """Run `act()` once, after the engine's recording `check` call (not its dry run) has written its verdict."""
+    real = run_engine.Engine.rd
+    done = []
+
+    def rd(self, cmd, *args):
+        fields = real(self, cmd, *args)
+        if cmd == "check" and "--dry-run" not in args and not done:
+            done.append(1)
+            act()
+        return fields
+
+    monkeypatch.setattr(run_engine.Engine, "rd", rd)
+
+
+def test_a_report_rewritten_after_resumes_own_check_does_not_stop_the_later_settlements_of_the_same_confirm(
+    world, monkeypatch, tmp_path
+):
+    action = _cut_off(world, "valid")
+    _start_oneoff(world, tmp_path)
+    _after_the_recording_check(monkeypatch, _rewrite_once(Path(action["inputs"]["report_file"]), "BLOCKED"))
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert [(s["kind"], s["verdict"], s["reason"]) for s in r.json["settlements"]] == [
+        ("verdict", "failed", "report-changed"),
+        ("oneoff", None, "worker-abandoned"),
+    ]
+    assert [(e["data"]["verdict"], e["data"]["reason"]) for e in world.log("attempt-verdict")] == [
+        ("valid", "report-present"),
+        ("failed", "report-changed"),
+    ]
+    assert [e["data"]["workerid"] for e in world.log("worker-finished")] == ["oneoff-abandoned"]
+    assert world.log("report-outcome") == []
+    assert "failed (report-changed), so it will be retried" in r.json["standing"][2]
+    assert world.next().json["attempt"] == 2
+
+
+def test_a_report_change_another_session_already_settled_as_failed_is_not_failed_a_second_time(world, monkeypatch):
+    action = _cut_off(world, "valid")
+    rewrite = _rewrite_once(Path(action["inputs"]["report_file"]), "BLOCKED")
+
+    def rewrite_then_another_session_settles_it():
+        rewrite()
+        other = _engine(world)
+        other.read()
+        other.record_missing_outcome("worker", 1)
+
+    _after_the_recording_check(monkeypatch, rewrite_then_another_session_settles_it)
+
+    r = _resume(world, "--confirm")
+
+    assert r.code == 0, r.err
+    assert [(e["data"]["verdict"], e["data"]["reason"]) for e in world.log("attempt-verdict")] == [
+        ("valid", "report-present"),
+        ("failed", "report-changed"),
+    ]
+
+
 def test_a_fifo_put_at_the_report_after_its_check_is_refused_by_returned_and_does_not_block(world, monkeypatch):
     action = _cut_off(world, "valid")
     report = Path(action["inputs"]["report_file"])
