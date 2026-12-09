@@ -665,24 +665,17 @@ def _input_words(root: Path, entry: dict) -> list[str]:
     return found
 
 
-def _query_is_allowed(query, allowed_words: list[str]) -> bool:
+def _query_has_plain_shape(query) -> bool:
+    """A non-blank string with no NUL, no `:` and no word led by `-` or `+`: only OR and double quotes as syntax."""
     if not isinstance(query, str) or not query.strip() or "\x00" in query:
         return False
     text = unicodedata.normalize("NFKC", query)
-    if ":" in text or any(t[0] in "-+" for t in text.split()):
-        return False
-    words = _words(query)
-    return bool(words) and all(
-        w == "OR" or w.casefold() in WEB_TEMPLATE_WORDS or any(_same_word(w, a) for a in allowed_words) for w in words
-    )
+    return ":" not in text and not any(t[0] in "-+" for t in text.split())
 
 
 def _rejected_words(query, allowed_words: list[str]) -> list[str]:
     """The distinct words of a query the word rule refused, in query order; none for any other cause."""
-    if not isinstance(query, str) or "\x00" in query:
-        return []
-    text = unicodedata.normalize("NFKC", query)
-    if ":" in text or any(t[0] in "-+" for t in text.split()):
+    if not _query_has_plain_shape(query):
         return []
     found: dict[str, str] = {}
     for w in _words(query):
@@ -690,6 +683,10 @@ def _rejected_words(query, allowed_words: list[str]) -> list[str]:
             continue
         found.setdefault(w.casefold(), w)
     return list(found.values())
+
+
+def _query_is_allowed(query, allowed_words: list[str]) -> bool:
+    return _query_has_plain_shape(query) and bool(_words(query)) and not _rejected_words(query, allowed_words)
 
 
 class _WordRefusal(str):

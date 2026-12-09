@@ -1467,6 +1467,9 @@ class TestWebRules:
         payload = world.payload("WebSearch", {}, agent=SCOUT)
         denied(world.call(payload), "WebSearch", "web-query", role="prior-art-scout")
 
+    def test_a_scout_search_with_no_words_in_it_is_denied(self, world, scout):
+        denied(world.call(search(world, '"" ...')), "WebSearch", "web-query", role="prior-art-scout")
+
     def test_a_scouts_third_search_in_one_attempt_is_denied(self, world, scout):
         allowed(world.call(search(world, "existing library")))
         allowed(world.call(search(world, "existing hook")))
