@@ -78,15 +78,16 @@ the result field `dispatch.worker_id_field` names and run
 `${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py returned --steps <steps file> --branch <the action's
 branch> --attempt <the action's attempt> --worker-id <that id>`. It prints whether the report was
 valid. When it answers the verdict `running`, the worker has not finished and nothing was recorded:
-wait for its finish, then run the same `returned` again. A failed first attempt is started again by the next `next`, on the stronger
-model if the engine says so; a second failure parks the run. Then run `next`.
+wait for its finish, then run the same `returned` again. A failed first attempt is started again by
+the next `next`, on the stronger model if the engine says so; a second failure parks the run. Then
+run `next`.
 
 ### `workers`
 
 The action lists several `branches`. Start every branch's worker in one message, each as the
 `worker` action above says, using that branch's own `dispatch`, `procedure` and `inputs`. As each
-worker finishes, run `returned --steps <steps file> --branch <that branch> --attempt <that branch's attempt>
---worker-id <its id>` once per branch. Then run `next`.
+worker finishes, run `returned --steps <steps file> --branch <that branch> --attempt <that branch's
+attempt> --worker-id <its id>` once per branch. Then run `next`.
 
 ### `ask`
 
