@@ -25,6 +25,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import check_run  # noqa: E402
+import check_run_resolve  # noqa: E402
 import check_run_render as render  # noqa: E402
 import check_run_save as crs  # noqa: E402
 import run_engine  # noqa: E402
@@ -281,6 +282,17 @@ def test_the_take_back_text_names_the_spec_the_vault_the_criterion_and_what_the_
     assert "voids every coverage AC3 had before the close" in text
     assert "uncovered until a slice covers it again" in text
     assert "closed line stays in the waiting section" in text
+
+
+def test_every_take_back_line_carries_the_resolvers_operator_only_marker_in_the_batch_message_and_the_report():
+    takeback = render.takeback_text("my-spec", "default", ["AC3", "AC4"])
+    message, _ = validated(render.batch_questions(four(), takeback=takeback))
+    ended = render.end_report("my-spec", saved={"closed": 2}, skipped=0, closed=["AC3", "AC4"], stopped=False,
+                              pending_left=0, unsaved=(), vault="default")
+
+    marker = check_run_resolve.OPERATOR_ONLY
+    lines = [ln for ln in [*takeback.splitlines(), *message.splitlines(), *ended] if "--reopen" in ln]
+    assert len(lines) == 6 and all(ln.startswith(marker) for ln in lines)
 
 
 def test_a_batch_that_closed_a_criterion_shows_the_take_back_after_the_saved_line():

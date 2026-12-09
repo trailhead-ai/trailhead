@@ -67,7 +67,7 @@ ASSOCIATING_RITUALS = ("slice", "plan", "execute")
 TASK_KEYED_RITUALS = ("plan", "execute")
 
 SESSION_RUNS = "session-runs: "
-OPERATOR_ONLY = "operator-only: "
+OPERATOR_ONLY = check_run.OPERATOR_ONLY
 RUN_ID_NOTE = "run-id: "
 SPEC_LINE = "spec: "
 CLOSED_LINE = "closed: "

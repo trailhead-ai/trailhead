@@ -21,6 +21,7 @@ from followup_gather import _shape_ok
 
 BATCH_SIZE = 4
 PENDING_CHECK = "pending check"
+OPERATOR_ONLY = "operator-only: "
 
 
 class BatchItem(NamedTuple):

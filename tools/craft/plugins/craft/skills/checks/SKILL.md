@@ -57,7 +57,8 @@ what happens next:
 - **Exit 2.** A refusal, on stderr. Show the operator its `reason:` and `next:` lines in plain
   words, and stop.
 
-A line that starts `operator-only:` is for the operator alone: show it as text, never run it.
+A line that starts `operator-only:` is for the operator alone, wherever it appears (the resolver's
+output, an ask message, the end report): show it as text, never run it.
 
 ## The loop
 
