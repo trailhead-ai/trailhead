@@ -235,7 +235,10 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list]:
         else:
             settled.add(key)
     after = save_mod.read_closed(runner, vault, spec_id)
-    closed_now = [] if after is None or prog["closed_before"] == UNKNOWN else sorted(after - set(prog["closed_before"]))
+    ours = {criterion for criterion, answer, result in outcomes if result.saved and answer in ("passed", "closed")}
+    closed_now = [] if after is None or prog["closed_before"] == UNKNOWN else sorted(
+        (after - set(prog["closed_before"])) & ours
+    )
     prog["closed"] = sorted({*prog["closed"], *closed_now})
     return outcomes, settled, closed_now
 

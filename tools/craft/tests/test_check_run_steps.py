@@ -612,6 +612,32 @@ def test_a_batch_whose_closed_criteria_cannot_be_read_offers_no_take_back(failin
     assert "--reopen AC1" not in end["report"] and "--reopen AC2" not in end["report"]
 
 
+def test_a_criterion_closed_by_another_writer_during_the_batch_gets_no_take_back(check_world, lore):
+    to_the_batch(check_world, lore)
+    other = {"done": False}
+
+    def another_writer_closes_ac6(argv, stdin):
+        if "--close" in argv and not other["done"]:
+            other["done"] = True
+            shown = json.loads(lore(["record", "show", "--json", "--vault", "default", f"spec/{SPEC}"]).stdout)
+            done = lore(["record", "amend", f"spec/{SPEC}", "--vault", "default", "--close", "AC6",
+                         "--initiated-by", "operator", "--reason", "closed by someone else",
+                         "--base", shown["revision"]], "")
+            assert done.returncode == 0, done.stderr
+        return False
+
+    lore.inject(another_writer_closes_ac6)
+    passed_all(check_world, 4)
+    second = check_world.next().json
+
+    text = message_of(second)
+    assert other["done"] and "--reopen AC1" in text and "--reopen AC4" in text
+    assert "--reopen AC6" not in text
+    passed_all(check_world, 2)
+    end = check_world.next().json
+    assert "--reopen AC6" not in end["report"] and "--reopen AC5" in end["report"]
+
+
 def test_a_close_answer_gives_its_take_back_command_in_the_next_batch(check_world, lore):
     to_the_batch(check_world, lore)
 
