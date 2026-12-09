@@ -4876,3 +4876,31 @@ def test_the_module_docstring_names_resume_its_flags_and_output_keys_and_every_s
     assert kinds == {"verdict", "outcome", "oneoff"}
     for kind in kinds:
         assert f"`{kind}`" in _resume_docstring_paragraph(), kind
+
+
+@pytest.mark.parametrize(
+    "argv,shown",
+    [
+        (["--help"], "{next,returned,answer,decide,oneoff,resume}"),
+        (["-h"], "{next,returned,answer,decide,oneoff,resume}"),
+        (["resume", "--help"], "--confirm"),
+        (["next", "-h"], "--steps"),
+        (["returned", "--help"], "--worker-id"),
+    ],
+)
+def test_help_at_the_top_level_and_per_subcommand_prints_it_and_exits_zero(capsys, argv, shown):
+    code = run_engine.main(argv)
+
+    captured = capsys.readouterr()
+    assert code == 0, captured.err
+    assert captured.out.startswith("usage: run_engine.py") and shown in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("argv", [[], ["frobnicate"], ["resume", "--bogus"], ["next", "--steps"]])
+def test_arguments_the_parser_rejects_are_still_refused_usage_not_treated_as_help(capsys, argv):
+    code = run_engine.main(argv)
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "reason-code: usage" in captured.err

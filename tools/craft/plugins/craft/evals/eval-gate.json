@@ -1319,6 +1319,31 @@
         "skills/_shared/council.md",
         "scripts/maturity_bars.py"
       ]
+    },
+    "resume-continues-a-run-waiting-on-the-operator": {
+      "measures": [
+        "skills/resume/SKILL.md"
+      ]
+    },
+    "resume-confirms-a-cut-off-run-with-the-operator": {
+      "measures": [
+        "skills/resume/SKILL.md"
+      ]
+    },
+    "resume-records-nothing-when-the-operator-declines": {
+      "measures": [
+        "skills/resume/SKILL.md"
+      ]
+    },
+    "resume-names-several-open-runs-and-stops": {
+      "measures": [
+        "skills/resume/SKILL.md"
+      ]
+    },
+    "resume-carries-on-the-run-it-is-given": {
+      "measures": [
+        "skills/resume/SKILL.md"
+      ]
     }
   }
 }

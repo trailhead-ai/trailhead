@@ -119,6 +119,12 @@ irreducible operator decision. A thin wrapper over
 `skills/_shared/refine.md`, the same procedure `/craft:execute` runs inline when
 it is handed a standalone `open` task.
 
+**Resume:** `/craft:resume [<run id>]` — take up an open plan or slice run in a fresh session
+from where its session stopped. It runs the engine's `resume` command and shows its lines; with
+several open runs it names each as `/craft:resume <run id>` and stops. When the run has half-done
+attempts to settle it asks whether the earlier session has ended, and records them with
+`resume --confirm` only after a yes. It then carries on by the ritual's own loop.
+
 **Tidy follow-ups:** `/craft:tidy-followups` — present a finished spec's recorded
 follow-ups as a reasoned shortlist: about five to eight worth doing now, each with
 a one-line reason why waiting makes it costlier, the rest by title, and blocked

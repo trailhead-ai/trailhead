@@ -2530,7 +2530,11 @@ def main(
     try:
         try:
             a = _parser().parse_args(sys.argv[1:] if argv is None else argv)
-        except (argparse.ArgumentError, SystemExit):
+        except SystemExit as stop:
+            if stop.code == 0:
+                return 0
+            raise EngineRefusal("usage", "bad arguments", "run with --help to see the arguments") from None
+        except argparse.ArgumentError:
             raise EngineRefusal("usage", "bad arguments", "run with --help to see the arguments") from None
         seams = seams or Seams(records=lambda spec, run_id=None: read_records(spec, runner, run_id))
         engine = Engine(

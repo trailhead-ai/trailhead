@@ -367,7 +367,7 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
     if WRITING_LABEL in labels:
         interrupted = safe(str(labels[WRITING_LABEL]))[:60]
         raise _refused("write-interrupted", f"run {interrupted} began writing this plan and did not finish; resume it "
-                       f"with run_engine.py next --run {interrupted}, then plan task/{name} again")
+                       f"with /craft:resume {interrupted}, then plan task/{name} again")
     outcome = "pending" if PENDING_LABEL in labels else "stop" if AWAITING_LABEL in labels else "design"
     if outcome == "design" and (_has_plan_sections(body) or _has_children(runner, vault, name)):
         raise _refused(
