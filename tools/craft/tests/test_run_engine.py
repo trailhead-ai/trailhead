@@ -4723,6 +4723,84 @@ def test_returned_records_one_outcome_when_resume_recorded_it_between_returneds_
     assert [(e["attempt"], e["data"]["outcome"]) for e in world.log("report-outcome")] == [(1, "DONE")]
 
 
+def _close_the_run_before_the_next_lock(world, monkeypatch):
+    """Another session closes the run just before the engine takes the run lock the next time it does."""
+    real = run_dir._locked
+    closed = []
+
+    @contextlib.contextmanager
+    def locked(root, host, now):
+        if not closed:
+            closed.append(1)
+            _append_at_the_current_step(world, "run-closed", {"outcome": "abandoned"}, "run", 0)
+        with real(root, host, now) as held:
+            yield held
+
+    monkeypatch.setattr(run_dir, "_locked", locked)
+
+
+def _returned_worker(world, tmp_path):
+    _cut_off(world, "valid")
+    return lambda: world.returned(attempt=1)
+
+
+def _returned_oneoff(world, tmp_path):
+    world.use(PROPOSE_CONFIRM_BUILD).open("slice")
+    _start_oneoff(world, tmp_path)
+    return lambda: world.returned(worker_id="w1", branch="oneoff")
+
+
+@pytest.mark.parametrize("setup", [_returned_worker, _returned_oneoff], ids=["worker", "oneoff"])
+def test_returned_refuses_run_closed_and_writes_nothing_when_the_run_closed_before_its_lock(
+    world, tmp_path, monkeypatch, setup
+):
+    call = setup(world, tmp_path)
+    before = len(world.log())
+    _close_the_run_before_the_next_lock(world, monkeypatch)
+
+    r = call()
+
+    assert (r.code, r.reason) == (2, "run-closed")
+    assert len(world.log()) == before + 1
+
+
+def _record_outcome(engine):
+    return engine.record_outcome("worker", 1)
+
+
+def _record_missing_outcome(engine):
+    return engine.record_missing_outcome("worker", 1)
+
+
+def _close_abandoned_oneoff(engine):
+    return engine.close_abandoned_oneoff()
+
+
+@pytest.mark.parametrize(
+    "setup, write",
+    [
+        (lambda world, tmp_path: _cut_off_after_the_verdict(world), _record_outcome),
+        (lambda world, tmp_path: _cut_off_after_the_verdict(world), _record_missing_outcome),
+        (lambda world, tmp_path: _open_slice_with_a_oneoff(world, tmp_path), _close_abandoned_oneoff),
+    ],
+    ids=["record_outcome", "record_missing_outcome", "close_abandoned_oneoff"],
+)
+def test_a_resume_write_refuses_run_closed_and_writes_nothing_when_the_run_closed_before_its_lock(
+    world, tmp_path, monkeypatch, setup, write
+):
+    setup(world, tmp_path)
+    engine = _engine(world)
+    engine.read()
+    before = len(world.log())
+    _close_the_run_before_the_next_lock(world, monkeypatch)
+
+    with pytest.raises(run_engine.EngineRefusal) as refused:
+        write(engine)
+
+    assert refused.value.code == "run-closed"
+    assert len(world.log()) == before + 1
+
+
 def test_a_fifo_put_at_the_report_after_its_check_is_refused_by_returned_and_does_not_block(world, monkeypatch):
     action = _cut_off(world, "valid")
     report = Path(action["inputs"]["report_file"])

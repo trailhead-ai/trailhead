@@ -1029,6 +1029,12 @@ class Engine:
             task=state.task,
         )
 
+    def refuse_closed(self, state) -> None:
+        """Refuse `run-closed` when `state` shows the run closed: every command that writes under the run lock asks
+        it of the log it reads inside the lock, so a close that landed while the lock was awaited stops the write."""
+        if state.closed:
+            raise EngineRefusal("run-closed", "the run is closed", "open a new run")
+
     # -- usage -------------------------------------------------------------
 
     def annotate(self, kind: str) -> dict:
@@ -1514,6 +1520,7 @@ class Engine:
         usage = normalize_usage(self.seams.usage(worker_id))
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
+            self.refuse_closed(state)
             self.check_attempt_open(state, sf, branch, attempt)
             self.emit_locked(
                 "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=branch, attempt=attempt
@@ -1647,6 +1654,7 @@ class Engine:
         usage = normalize_usage(self.seams.usage(worker_id))
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
+            self.refuse_closed(state)
             self.check_oneoff_returnable(worker_id, state)
             here = [e for e in state.events if e["seq"] == state.seq and e["branch"] == ONEOFF_BRANCH]
             role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
@@ -1980,6 +1988,7 @@ class Engine:
         written."""
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
+            self.refuse_closed(state)
             already = [
                 e
                 for e in state.events
@@ -2014,6 +2023,7 @@ class Engine:
         entry of what was written, else None."""
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
+            self.refuse_closed(state)
             if branch not in state.branches or attempt not in state.branches[branch].verdicts:
                 return None
             if not self.outcome_missing(state, branch, attempt):
@@ -2030,6 +2040,7 @@ class Engine:
         the run lock and on the log read inside it. False when none is open any more."""
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
+            self.refuse_closed(state)
             if not open_oneoffs(state.events, state.seq):
                 return False
             self.emit_locked(
@@ -2097,8 +2108,7 @@ class Engine:
             return self.say({"run": self.runid, **parked, "message": describe(parked)})
         with run_dir._locked(self.root, self.ctx.host, self.ctx.now):
             state = self.read()
-            if state.closed:
-                raise EngineRefusal("run-closed", "the run is closed", "open a new run")
+            self.refuse_closed(state)
             if open_oneoffs(state.events, state.seq):
                 raise EngineRefusal(
                     "oneoff-already-open",
