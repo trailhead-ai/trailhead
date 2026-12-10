@@ -105,8 +105,11 @@ def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = 
                  f"the reviser says it resolves {', '.join(_ids(fields, 'criticals'))} (that is its claim: a "
                  f"Critical stays open until you disposition it)" if fields.get("criticals") else ""]
         said = "; ".join(p for p in parts if p)
-        return [f"Your revision was applied{': ' + said if said else ''}. No task changed, so the council did not "
-                f"run."]
+        applied = f"Your revision was applied{': ' + said if said else ''}."
+        if fields.get("edited"):
+            return [f"{applied} It edited {'; '.join(plain(t) for t in fields['edited'])}. The council did not run "
+                    f"because no task was added, removed or re-linked."]
+        return [f"{applied} No task changed, so the council did not run."]
     if step in COUNCIL_STEPS and outcome in ("refused", "stale") and revised is not None:
         code = _first(fields, "reason-code", outcome)
         remedy = _first(fields, "remedy") or _first(fields, "changed")

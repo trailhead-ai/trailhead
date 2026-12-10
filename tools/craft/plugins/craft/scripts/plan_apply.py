@@ -16,15 +16,16 @@ The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 
 `plan_apply.py: reason-code: ...`) is a script that could not run or a failure after a write began; the message then
 says how many writes had landed, and a re-run resumes.
 
-    reshaped    a task was added, removed or reshaped (its title, delivers, test contract, files, depends-on or resolves
-                lines differ from the task's record): the tasks were written and the parent's
+    reshaped    a task was added or removed (a retitle is both) or a kept task's depends-on differs from the task's
+                record: the tasks were written and the parent's
                 `craft/plan-council-pending`
                 mark is left, so the council runs next and its record step clears it. `parent: task/<name>`, one
                 `write: <kind> | <record> | <detail>` line per write this run made. A task the revised plan no longer
                 lists is dropped (`drop-child`: status `dropped` with the reason "removed at plan revision"), so
                 neither the council nor the stop lists it again.
-    unchanged   no task's existence or shape differs: the plan section was written, the mark was cleared and no council
-                runs. The same lines.
+    unchanged   no task was added, removed or re-linked: the plan section was written (and any kept task whose delivers,
+                test contract, files or resolves lines differ was rewritten, named in one `edited: <title>` line
+                each), the mark was cleared and no council runs. The same lines.
     stale       `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one
     plan_mark.py
                 recorded nor one the intent log shows this run produced.
@@ -195,9 +196,15 @@ def _plan_fields(section: str) -> dict:
 
 
 def _task_shape(task: dict) -> tuple:
-    """A task as its record holds it: what a change to any of these means a reshaped task."""
+    """A task as its record holds it: a change to any of these is an edited task, which the update-child write
+    rewrites; whether the council reviews it is decided by added, removed and re-linked tasks (`_links`) alone."""
     return (task["title"], task["delivers"], task["test_contract"], tuple(task["files"]),
             tuple(sorted(task["depends_on"])), tuple(sorted(task["resolves"])))
+
+
+def _links(task: dict) -> tuple:
+    """What the council's structure review turns on: which tasks a task depends on."""
+    return tuple(sorted(task["depends_on"]))
 
 
 def _record_form(task: dict) -> dict:
@@ -510,6 +517,17 @@ def _route(log: IntentLog, key: str, computed: str) -> str:
     return computed
 
 
+def _edited(log: IntentLog, key: str, computed: list[str]) -> list[str]:
+    """The titles of the kept tasks this revision edits, pinned in the intent log the way the route is: a re-run
+    after the update-child write landed finds no edited task in the records, so it reads the first run's. The key does
+    not start with the revision's digest prefix: council_inputs counts the `done` events under that prefix as writes."""
+    for event in log.events:
+        if event["key"] == key and event["event"] == "done":
+            return json.loads(event["write"].removeprefix("edited:"))
+    log.done(key, "edited:" + json.dumps(computed), {})
+    return computed
+
+
 def _run(args, runner, git) -> plan_write.Outcome:
     name, run_dir, repo, plan_path, plan, raw = plan_write.checked_args(args)
     try:
@@ -545,8 +563,11 @@ def _run(args, runner, git) -> plan_write.Outcome:
     removed = sorted(n for t, n in cur.names.items() if t not in titles)
     held = {t["title"]: t for t in cur.plan["tasks"]}
     reshaped = bool(removed) or any(
-        t["title"] not in held or _task_shape(held[t["title"]]) != _task_shape(_record_form(t)) for t in plan["tasks"])
+        t["title"] not in held or _links(held[t["title"]]) != _links(_record_form(t)) for t in plan["tasks"])
+    edited = [t["title"] for t in plan["tasks"]
+              if t["title"] in held and _task_shape(held[t["title"]]) != _task_shape(_record_form(t))]
     route = _route(log, f"{digest}:route", "reshaped" if reshaped else "unchanged")
+    edited = _edited(log, f"edited:{digest}", edited)
     writes = build_writes(ctx, cur, plan, route)
     plan_write._settle(ctx, writes, log)
     stale = plan_write._stale(ctx, log)
@@ -557,6 +578,8 @@ def _run(args, runner, git) -> plan_write.Outcome:
     for key, label in (("answered", "answered"), ("overridden", "overridden"), ("criticals", "criticals")):
         if revision[key]:
             lines.append(f"{label}: {', '.join(revision[key])}")
+    if route == "unchanged":
+        lines.extend(f"edited: {title}" for title in edited)
     return plan_write.Outcome(route, lines)
 
 
