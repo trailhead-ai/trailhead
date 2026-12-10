@@ -3633,8 +3633,12 @@ def test_a_revision_that_changes_two_fields_of_one_task_names_both_fields_in_the
     plan_world, lore, capsys, tmp_path
 ):
     action = revising(plan_world, lore, capsys, tmp_path, "reply", "rework the second task\n")
-    tasks = [{**t, "delivers": "Second task now works offline.", "files": ["tools/craft/plugins/craft/scripts/other.py"]}
-             if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
+    reworked = {
+        "delivers": "Second task now works offline.",
+        "files": ["tools/craft/plugins/craft/scripts/other.py"],
+    }
+    tasks = [{**t, **reworked} if t["title"] == "Second task" else t
+             for t in three_task_plan()["tasks"]]
 
     revised_returns(plan_world, action, revised_plan(tasks=tasks), claim())
     after = plan_world.next().json

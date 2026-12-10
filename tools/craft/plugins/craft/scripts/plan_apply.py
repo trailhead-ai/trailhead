@@ -23,9 +23,10 @@ says how many writes had landed, and a re-run resumes.
                 `write: <kind> | <record> | <detail>` line per write this run made. A task the revised plan no longer
                 lists is dropped (`drop-child`: status `dropped` with the reason "removed at plan revision"), so
                 neither the council nor the stop lists it again.
-    unchanged   no task was added, removed or re-linked: the plan section was written (and any kept task whose delivers,
-                test contract, files or resolves lines differ was rewritten, named in one `edited: <fields> | <title>` line
-                each, `<fields>` listing which of delivers, test contract, files and resolves changed), the mark was cleared and no council runs. The same lines.
+    unchanged   no task was added, removed or re-linked: the plan section was written (and any kept task whose
+                delivers, test contract, files or resolves lines differ was rewritten, named in one
+                `edited: <fields> | <title>` line each, `<fields>` listing which of delivers, test contract,
+                files and resolves changed), the mark was cleared and no council runs. The same lines.
     stale       `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one
     plan_mark.py
                 recorded nor one the intent log shows this run produced.
