@@ -233,7 +233,8 @@ The steps:
    its criteria, and its `## Slices` ledger, whose lines each name a task and the criteria it covers.
 2. **Check the change for a security-control value** (Step 2's hold), on the wording you are about
    to write. If it touches one, stop here, write nothing, and put the one question of "A
-   security-control value is held for one question".
+   security-control value is held for one question". The value the operator has just answered yes
+   to is exempt on the run that applies it: it is not held a second time.
 3. **Draft the new wording** when the operator did not give it, keep every `**ACn.**` number as it
    is, and replace the old text so that it survives nowhere in the body (no banner, no "revised"
    note). A split keeps the old number on the narrower text and gives the new criterion the next
@@ -333,7 +334,8 @@ are unsure whether a value is a security control, treat it as one.
 The check runs on the text that is about to be written, whoever drafted it: the operator's
 message, your own draft of a change the operator stated in general words, wording read from a
 review, and every item of a list the operator accepted at once ("accept all"). It runs again on
-every rerun of this route, an "apply it again" included.
+every rerun of this route, an "apply it again" included, except for the value the operator just
+answered yes to, which the run applying that yes does not hold again.
 
 The question names the value being changed (the old and the new figure, list or mode), is the only
 question of the turn, and ends the turn on one line saying you are waiting for the operator's
