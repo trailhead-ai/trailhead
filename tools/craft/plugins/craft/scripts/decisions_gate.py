@@ -35,8 +35,15 @@ numeric offset both parse; a value with no offset does not). `read_gate_input` r
 `created_at` None for plain stdin. The date is demanded only where `need_created_at(body)` is true (the `parse`
 command needs it when the spec has no `## Decisions` section); elsewhere a missing or bad one is not an error.
 
+`check` prints one line per finding, `decision-finding: <Critical|Important> <key> <code> <targets>` (key `-` for a
+spec-level finding, targets `;`-separated or `-`; codes no-landing, landing-unresolved, landing-ambiguous,
+dropped-no-reason, duplicate-number, no-number, missing-list), never any decision wording; or `decisions-check: ok`;
+or, for a spec older than DECISIONS_LIST_CUTOFF with no section, `decisions-check: skipped
+spec-predates-decision-list cutoff=<date>`. Findings exit 0. While the cutoff is its placeholder (None) a spec with
+no section exits 2, reason-code decisions-cutoff-unset.
+
 Exit codes:
-    0  parsed.
+    0  parsed, or checked.
     2  could not read — `reason-code:` empty-stdin, non-utf8-stdin, stdin-too-large, or
        duplicate-decisions-heading (a second unmasked `## Decisions` heading), or, with `--record-json`,
        malformed-record-json (not a JSON object), missing-record-body (no string `body`), missing-created-at
@@ -51,7 +58,7 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -74,6 +81,14 @@ NONE = "none"
 FOUND = "found"
 ABSENT = "absent"
 AMBIGUOUS = "ambiguous"
+
+DECISIONS_LIST_CUTOFF: datetime | None = None
+"""The instant this change shipped: a spec created before it with no `## Decisions` section is skipped, one
+created at or after it is owed a list. None is the placeholder; edit it at merge to a timezone-aware UTC instant."""
+
+_NO_CUTOFF_CODE = "decisions-cutoff-unset"
+_FINDING_PREFIX = "decision-finding:"
+_ALL_CLEAR = "decisions-check: ok"
 
 _ARROW = "→"
 _TOP_BULLET_RE = re.compile(r"^-\s+(?P<rest>.*)$")
@@ -291,14 +306,82 @@ def _cmd_parse(args: argparse.Namespace) -> int:
     return 0
 
 
+def _finding(severity: str, key: str, code: str, targets: list[str]) -> str:
+    return f"{_FINDING_PREFIX} {severity} {key} {code} {'; '.join(targets) if targets else '-'}"
+
+
+def decision_findings(body: str) -> list[str]:
+    """One line per finding, in entry order. Lines carry only the key, a fixed code and the unresolved targets."""
+    entries = parse_decisions(body)
+    out: list[str] = []
+    reported: set[int] = set()
+    for e in entries:
+        if e.duplicate and e.number not in reported:
+            reported.add(e.number)
+            positions = [f"#{o.position}" for o in entries if o.number == e.number]
+            out.append(_finding("Important", e.key, "duplicate-number", positions))
+        if e.number is None:
+            out.append(_finding("Important", e.key, "no-number", []))
+        if e.kind == NONE:
+            out.append(_finding("Critical", e.key, "no-landing", []))
+        elif e.kind == DROPPED:
+            if not e.dropped_reason:
+                out.append(_finding("Critical", e.key, "dropped-no-reason", []))
+        else:
+            resolved = resolve_targets(body, e.targets)
+            missing = [r.target for r in resolved if r.status == ABSENT]
+            ambiguous = [r.target for r in resolved if r.status == AMBIGUOUS]
+            if missing:
+                out.append(_finding("Critical", e.key, "landing-unresolved", missing))
+            if ambiguous:
+                out.append(_finding("Critical", e.key, "landing-ambiguous", ambiguous))
+    return out
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    def needs_date(body: str) -> bool:
+        return DECISIONS_LIST_CUTOFF is not None and _lacks_decisions_section(body)
+
+    body, created_at = read_gate_input(args.record_json, needs_date)
+    try:
+        has_section = has_decisions_section(body)
+        findings = decision_findings(body) if has_section else []
+    except DuplicateHeadingError as e:
+        raise Refusal(str(e), e.reason_code, 2)
+    if not has_section:
+        if DECISIONS_LIST_CUTOFF is None:
+            raise Refusal(
+                "the decision-list cutoff is still its placeholder, so a spec with no Decisions section cannot be "
+                "placed before or after it",
+                _NO_CUTOFF_CODE,
+                2,
+            )
+        if created_at is None:
+            raise Refusal(
+                "a spec with no Decisions section needs its creation time: pass --record-json with the "
+                "'lore record show spec/<n> --json' envelope",
+                "missing-created-at",
+                2,
+            )
+        if created_at >= DECISIONS_LIST_CUTOFF:
+            findings = [_finding("Critical", "-", "missing-list", [])]
+        else:
+            cutoff_date = DECISIONS_LIST_CUTOFF.astimezone(timezone.utc).date().isoformat()
+            findings = [f"decisions-check: skipped spec-predates-decision-list cutoff={cutoff_date}"]
+    print("\n".join(findings) if findings else _ALL_CLEAR)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="decisions-gate", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     parse = sub.add_parser("parse", help="print the Decisions entries of a spec body on stdin, with resolved landings")
     parse.add_argument("--record-json", action="store_true", help="stdin is the `lore record show --json` envelope")
+    check = sub.add_parser("check", help="print one finding line per decision whose landing is missing or unsound")
+    check.add_argument("--record-json", action="store_true", help="stdin is the `lore record show --json` envelope")
     args = parser.parse_args(argv)
     try:
-        return {"parse": _cmd_parse}[args.command](args)
+        return {"parse": _cmd_parse, "check": _cmd_check}[args.command](args)
     except Refusal as r:
         return emit_refusal("decisions-gate", r)
 
