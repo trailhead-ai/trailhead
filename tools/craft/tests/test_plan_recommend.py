@@ -254,6 +254,31 @@ def test_approve_is_refused_while_each_blocker_holds_and_names_it(change, blocke
     assert judged.move is None and reasons(judged) == [blocker]
 
 
+NO_BLOCKERS = {"pending": False, "unreviewed": False, "critical": [], "question": []}
+
+
+@pytest.mark.parametrize("blocked, code", [
+    ({"unreviewed": True}, "approve-blocked-unreviewed"),
+    ({"pending": True}, "approve-blocked-pending"),
+    ({"critical": ["C1"]}, "approve-blocked-critical"),
+    ({"question": ["Q1"]}, "approve-blocked-question")],
+    ids=["unreviewed", "pending", "critical", "question"])
+def test_approve_is_refused_when_the_callers_own_blocker_list_holds_what_the_view_does_not_show(blocked, code):
+    view = settled(make_view())
+    judged = plan_recommend.judge(rec(view, kind="approve"), view, {**NO_BLOCKERS, **blocked})
+
+    assert judged.move is None and reasons(judged) == [code]
+
+
+def test_approve_is_shown_when_the_callers_blocker_list_holds_nothing_and_other_moves_ignore_it():
+    view = settled(make_view())
+    clear = plan_recommend.judge(rec(view, kind="approve"), view, NO_BLOCKERS)
+    other = plan_recommend.judge(rec(view), view, {**NO_BLOCKERS, "unreviewed": True})
+
+    assert clear.move["kind"] == "approve" and not clear.not_shown
+    assert other.move["kind"] == "council" and not other.not_shown
+
+
 def test_approve_with_nothing_blocking_is_shown():
     view = settled(make_view())
     judged = plan_recommend.judge(rec(view, kind="approve"), view)
