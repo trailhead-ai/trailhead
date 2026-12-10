@@ -37,6 +37,24 @@ Reason-codes: wrong-type, missing-key, extra-key, unknown-kind, reply-missing, r
 too-long, credential-like, bad-critical-verb. shape_problem never raises. The worker's report check asks only for a
 JSON object; the render-time judge applies shape_problem, so a malformed file never stops a run short of the stop.
 
+    judge(recommendation, view)          what may be shown for the stored recommendation against the current plan view
+
+`judge` is pure. It returns a `Judged` (frozen):
+
+    move        None, or {"kind", "reason", "reply"} copied from the recommendation: the move that may be shown
+    criticals   the Critical lines that may be shown, in the recommendation's order
+    not_shown   [(reason-code, one-line reason)] for everything not shown, move first then each dropped Critical line
+
+A recommendation that fails shape_problem shows nothing: move None, no Critical lines, and its shape code the one reason.
+Move refusals: stale (the fingerprint is not plan_view.fingerprint(view)), approve-blocked-pending,
+approve-blocked-critical, approve-blocked-question (a refusal for each blocker that holds; the blockers are derived from
+the view, since plan_approve.blockers reads a record body and labels the view does not carry), answer-target (the reply
+is not one answer to an unanswered question), override-target (not one override of a call the worker made), revise-reply
+(not a change, or a `fix` line for an open Critical, or the reply does not parse). Critical-line drops:
+critical-not-open (the Critical is settled or unknown), critical-line-unparsable (plan_reply does not read the line as
+one Critical line; the id and verb it reads are the ones shape_problem already checked, so nothing more is compared). The Critical lines are judged against the current view whether or not the move is shown,
+and the move whether or not the lines are.
+
 It reads records and writes only the brief. It imports neither plan_render nor plan_steps.
 """
 
@@ -46,6 +64,7 @@ import json
 import re
 import sys
 import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -75,14 +94,26 @@ def write_brief(runner, spec: str, run_dir) -> Path:
     inputs = json.loads((Path(run_dir) / plan_prepare.INPUTS_FILE).read_text(encoding="utf-8"))
     view = plan_view.read_plan(runner, spec)
     path = Path(run_dir) / INPUTS_FILE
-    sp.write_json_atomically(str(path), {
+    brief = _scrubbed({
         "parent": view["parent"], "title": view["title"], "value_claim": inputs["value_claim"],
         "covers": inputs["covers"], "criteria": inputs["criteria"], "view": view,
         "open_criticals": [c["id"] for c in view["criticals"] if c["disposition"] is None],
         "unanswered_questions": [q["id"] for q in view["questions"] if q["answer"] is None],
-        "calls_made_alone": [d["id"] for d in view["calls"]],
-        "fingerprint": plan_view.fingerprint(view)})
+        "calls_made_alone": [d["id"] for d in view["calls"]]})
+    brief["fingerprint"] = plan_view.fingerprint(view)
+    sp.write_json_atomically(str(path), brief)
     return path
+
+
+def _scrubbed(value):
+    """`value` with every string through the credential scrub; the fingerprint is taken on the unscrubbed view."""
+    if isinstance(value, str):
+        return safe_keeping_paths(value)
+    if isinstance(value, list):
+        return [_scrubbed(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrubbed(v) for k, v in value.items()}
+    return value
 
 
 def _line(value, where: str) -> tuple[str, str] | None:
@@ -135,4 +166,82 @@ def shape_problem(recommendation) -> tuple[str, str] | None:
         found = _CRITICAL_LINE.match(line)
         if found is None or found.group(1).lower() not in plan_reply.VERBS:
             return "bad-critical-verb", f"a Critical line must read {plan_reply.CRITICAL_FORM}"
+    return None
+
+
+@dataclass(frozen=True)
+class Judged:
+    move: dict | None = None
+    criticals: list = field(default_factory=list)
+    not_shown: list = field(default_factory=list)
+
+
+def judge(recommendation, view: dict) -> Judged:
+    problem = shape_problem(recommendation)
+    if problem:
+        return Judged(None, [], [problem])
+    not_shown = []
+    refusal = _move_refusal(recommendation, view)
+    if refusal:
+        not_shown.append(refusal)
+    kept = []
+    open_ids = {c["id"] for c in view["criticals"] if c["disposition"] is None}
+    for line in recommendation["criticals"]:
+        dropped = _critical_refusal(line, open_ids)
+        if dropped:
+            not_shown.append(dropped)
+        else:
+            kept.append(line)
+    move = None if refusal else {k: recommendation[k] for k in ("kind", "reason", "reply")}
+    return Judged(move, kept, not_shown)
+
+
+def _move_refusal(recommendation: dict, view: dict) -> tuple[str, str] | None:
+    if recommendation["fingerprint"] != plan_view.fingerprint(view):
+        return "stale", "the plan changed after the recommendation was made"
+    kind = recommendation["kind"]
+    open_criticals = {c["id"] for c in view["criticals"] if c["disposition"] is None}
+    if kind == "approve":
+        if view["pending"]:
+            return "approve-blocked-pending", "the council has not reviewed the plan yet"
+        if open_criticals:
+            return "approve-blocked-critical", "a Critical has no disposition"
+        if any(q["answer"] is None for q in view["questions"]):
+            return "approve-blocked-question", "a parked question has no answer"
+    if kind not in REPLY_KINDS:
+        return None
+    reply = plan_reply.parse(recommendation["reply"])
+    if reply.problems:
+        return ("revise-reply" if kind == "revise" else f"{kind}-target"), "the reply does not parse"
+    if kind == "answer":
+        open_questions = {q["id"] for q in view["questions"] if q["answer"] is None}
+        if not _only(reply, "answers") or not set(reply.answers) <= open_questions:
+            return "answer-target", "the reply is not an answer to an unanswered question"
+    elif kind == "override":
+        if not _only(reply, "overrides") or not set(reply.overrides) <= {d["id"] for d in view["calls"]}:
+            return "override-target", "the reply is not an override of a call the worker made"
+    elif not _revises(reply, open_criticals):
+        return "revise-reply", "the reply is neither a change nor a fix for an open Critical"
+    return None
+
+
+def _only(reply, store: str) -> bool:
+    others = {"answers", "overrides", "changes", "criticals"} - {store}
+    return bool(getattr(reply, store)) and not any(getattr(reply, o) for o in others)
+
+
+def _revises(reply, open_criticals: set) -> bool:
+    if reply.answers or reply.overrides:
+        return False
+    if reply.criticals:
+        return all(c.verb == "fix" and c.id in open_criticals for c in reply.criticals)
+    return bool(reply.changes)
+
+
+def _critical_refusal(line: str, open_ids: set) -> tuple[str, str] | None:
+    stated = re.match(r"C[1-9][0-9]*", line).group(0).upper()
+    if len(plan_reply.parse(line).criticals) != 1:
+        return "critical-line-unparsable", f"a Critical line does not read as {plan_reply.CRITICAL_FORM}"
+    if stated not in open_ids:
+        return "critical-not-open", f"{stated} is settled or not in the plan"
     return None

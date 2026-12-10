@@ -164,3 +164,146 @@ def test_a_string_one_byte_over_the_size_limit_is_refused(unit):
     assert len(over.encode()) == LIMIT + 1
 
     assert plan_recommend.shape_problem(good(reason=over))[0] == "too-long"
+
+
+def test_a_credential_in_a_task_body_reaches_the_brief_redacted_while_the_fingerprint_covers_the_unscrubbed_view(
+        lore, tmp_path):
+    secret = "token=abcd1234efgh5678"
+    seed_plan(lore, BODY)
+    from test_plan_view import rewrite
+    kids = [n for n in plan_view.read_plan(lore, PARENT)["tasks"]]
+    rewrite(lore, kids[0]["name"].removeprefix("task/"), "a note can be saved.", f"a note can be saved with {secret}.")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / plan_prepare.INPUTS_FILE).write_text(json.dumps(
+        {"value_claim": f"keep notes {secret}", "covers": ["AC1"], "criteria": {"AC1": "A note saves."}}))
+
+    path = plan_recommend.write_brief(lore, PARENT, run_dir)
+    doc = json.loads(path.read_text())
+
+    assert secret not in path.read_text()
+    assert "[redacted]" in doc["view"]["tasks"][0]["delivers"] and "[redacted]" in doc["value_claim"]
+    assert doc["fingerprint"] == plan_view.fingerprint(plan_view.read_plan(lore, PARENT))
+
+
+# --- the judge -------------------------------------------------------------------------------------------------
+
+def make_view(**changes):
+    view = {"parent": PARENT, "title": "Plan the notes",
+            "tasks": [{"name": "task/first", "title": "First", "delivers": "a note saves", "test_contract": "- t",
+                       "files": "a.py", "depends_on": []}],
+            "calls": [{"id": "D1", "question": "Where does sync live?"}],
+            "questions": [{"id": "Q1", "answer": None}, {"id": "Q2", "answer": "json"}],
+            "criticals": [{"id": "C1", "disposition": None}, {"id": "C2", "disposition": "accepted-as-risk: vpn"}],
+            "downgrades": [], "narrowing": "", "pending": False}
+    return {**view, **changes}
+
+
+def settled(view):
+    """The view with nothing blocking approval."""
+    return make_view(questions=[{"id": "Q2", "answer": "json"}], criticals=[{"id": "C2", "disposition": "x"}])
+
+
+def rec(view, **changes):
+    doc = {"fingerprint": plan_view.fingerprint(view), "kind": "council", "reason": "Review it again.",
+           "reply": None, "criticals": []}
+    return {**doc, **changes}
+
+
+def reasons(judged):
+    return [code for code, _ in judged.not_shown]
+
+
+def test_a_recommendation_that_breaks_the_shape_is_not_shown_with_the_shape_reason_and_never_raises():
+    view = make_view()
+    for bad, code in ((rec(view, note="x"), "extra-key"), (rec(view, reason=3), "wrong-type"),
+                      ({k: v for k, v in rec(view).items() if k != "kind"}, "missing-key"), ("junk", "wrong-type")):
+        judged = plan_recommend.judge(bad, view)
+
+        assert (judged.move, judged.criticals, reasons(judged)) == (None, [], [code])
+
+
+def test_a_fresh_fingerprint_with_a_valid_move_is_shown_with_its_kind_reason_and_reply():
+    view = make_view()
+    judged = plan_recommend.judge(rec(view, kind="answer", reply="Q1: sqlite", reason="Sqlite fits."), view)
+
+    assert judged.move == {"kind": "answer", "reason": "Sqlite fits.", "reply": "Q1: sqlite"} and not judged.not_shown
+
+
+@pytest.mark.parametrize("change", [
+    {"criticals": [{"id": "C1", "disposition": "disputed: x"}, {"id": "C2", "disposition": "y"}]},
+    {"questions": [{"id": "Q1", "answer": "sqlite"}, {"id": "Q2", "answer": "json"}]},
+    {"tasks": [{"name": "task/first", "title": "First", "delivers": "a note saves", "test_contract": "- other",
+                "files": "a.py", "depends_on": []}]}], ids=["disposition", "answer", "task-contract"])
+def test_a_move_made_before_one_view_field_changed_is_not_shown_as_stale(change):
+    old = make_view()
+    judged = plan_recommend.judge(rec(old), make_view(**change))
+
+    assert judged.move is None and reasons(judged) == ["stale"]
+
+
+@pytest.mark.parametrize("change, blocker", [
+    ({"pending": True}, "approve-blocked-pending"),
+    ({"criticals": [{"id": "C1", "disposition": None}]}, "approve-blocked-critical"),
+    ({"questions": [{"id": "Q1", "answer": None}]}, "approve-blocked-question")],
+    ids=["pending", "open-critical", "unanswered-question"])
+def test_approve_is_refused_while_each_blocker_holds_and_names_it(change, blocker):
+    view = {**settled(make_view()), **change}
+    judged = plan_recommend.judge(rec(view, kind="approve"), view)
+
+    assert judged.move is None and reasons(judged) == [blocker]
+
+
+def test_approve_with_nothing_blocking_is_shown():
+    view = settled(make_view())
+    judged = plan_recommend.judge(rec(view, kind="approve"), view)
+
+    assert judged.move["kind"] == "approve" and not judged.not_shown
+
+
+@pytest.mark.parametrize("kind, reply, code", [
+    ("answer", "Q2: yes", "answer-target"), ("answer", "Q9: yes", "answer-target"),
+    ("answer", "change the store", "answer-target"),
+    ("override", "D9: no", "override-target"), ("override", "Q1: no", "override-target"),
+    ("revise", "Q1: sqlite", "revise-reply"), ("revise", "C1 accept vpn", "revise-reply"),
+    ("revise", "C2 fix later", "revise-reply"), ("revise", "C9 fix it", "revise-reply"),
+    ("revise", "C1 dispute: no", "revise-reply"), ("revise", "C1 fix", "revise-reply")])
+def test_a_reply_that_does_not_fit_the_current_plan_is_refused(kind, reply, code):
+    view = make_view()
+    judged = plan_recommend.judge(rec(view, kind=kind, reply=reply), view)
+
+    assert judged.move is None and reasons(judged) == [code]
+
+
+@pytest.mark.parametrize("kind, reply", [("override", "D1: keep it in the server"), ("revise", "add an admin guard"),
+                                         ("revise", "change: add an admin guard"), ("revise", "C1 fix: add a guard")])
+def test_a_reply_that_fits_the_current_plan_is_shown(kind, reply):
+    view = make_view()
+
+    assert plan_recommend.judge(rec(view, kind=kind, reply=reply), view).move["reply"] == reply
+
+
+def test_critical_lines_are_kept_for_open_criticals_and_dropped_for_settled_or_unknown_ones_with_a_reason():
+    view = make_view()
+    lines = ["C1 fix add a guard", "C2 accept again", "C7 accept"]
+    judged = plan_recommend.judge(rec(view, criticals=lines), view)
+
+    assert judged.criticals == ["C1 fix add a guard"]
+    assert reasons(judged) == ["critical-not-open", "critical-not-open"]
+
+
+def test_a_critical_line_that_does_not_parse_to_its_id_and_verb_is_dropped():
+    view = make_view()
+    judged = plan_recommend.judge(rec(view, criticals=["C1 fix", "C1 dispute"]), view)
+
+    assert judged.criticals == [] and reasons(judged) == ["critical-line-unparsable"] * 2
+
+
+def test_a_refused_move_keeps_its_critical_lines_and_a_kept_move_can_come_with_dropped_ones():
+    view = make_view()
+    refused = plan_recommend.judge(rec(view, kind="approve", criticals=["C1 fix add a guard"]), view)
+    kept = plan_recommend.judge(rec(view, criticals=["C2 accept"]), view)
+
+    assert (refused.move, refused.criticals) == (None, ["C1 fix add a guard"]) and reasons(refused) == [
+        "approve-blocked-critical"]
+    assert kept.move["kind"] == "council" and kept.criticals == []
