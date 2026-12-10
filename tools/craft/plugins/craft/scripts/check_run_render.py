@@ -127,6 +127,7 @@ REFUSAL_SENTENCES = {
     "closed-wording-invalid": "the closed line's wording was not accepted",
     "closed-not-allowed": "only the check run closes a check",
     "answered-since": "the check was answered again after it was saved",
+    "criterion-closed": "its criterion is closed now",
     "put-back-missing": "the put-back line was missing",
     "put-back-adds-entry": "the put-back would have added an entry",
     "more-than-one-put-back": "the write held more than one put-back",

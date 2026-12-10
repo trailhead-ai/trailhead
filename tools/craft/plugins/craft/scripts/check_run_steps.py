@@ -455,7 +455,7 @@ def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> 
             return "refused"
         prog["put_back"] = [list(key) for key, _ in checks]
         _store_progress(run, prog)
-    results = save_mod.undo(runner, prog["vault"], f"spec/{run.spec}", checks)
+    results = save_mod.undo(runner, prog["vault"], f"spec/{run.spec}", checks, refuse_closed=True)
     for result in results:
         if result.rerun and not result.put_back:
             raise StepFailed(result.code, f"{result.key[0]} could not be put back; run the step again")

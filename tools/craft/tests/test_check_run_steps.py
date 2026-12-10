@@ -1452,6 +1452,30 @@ def test_a_lore_write_failing_on_one_check_parks_the_run_and_the_step_run_again_
     assert progress_of(check_world)["last_batch"] == []
 
 
+def test_a_run_again_after_a_parked_undo_leaves_a_check_unput_back_when_its_criterion_closed_meanwhile(
+    check_world, lore
+):
+    to_the_failed_batch(check_world, lore)
+    updates = {"n": 0}
+
+    def third_update(argv, stdin):
+        if argv[:2] == ["record", "update"]:
+            updates["n"] += 1
+            return updates["n"] == 3
+        return False
+
+    lore.inject(third_update, times=1)
+    answer(check_world, "reply", "undo")
+    assert check_world.next().json["action"] == "park"
+    unput = next(cid for cid, status in statuses(lore).items() if status == "failed")
+    close_elsewhere(lore, unput)
+
+    nxt = check_world.next().json
+
+    assert f"{unput} was not put back: its criterion is closed now" in message_of(nxt)
+    assert statuses(lore)[unput] == "failed" and waiting_lines(lore, unput) == 0
+
+
 def test_a_state_file_that_cannot_be_written_during_an_undo_parks_the_run_and_a_run_again_finishes_it(
     check_world, lore
 ):

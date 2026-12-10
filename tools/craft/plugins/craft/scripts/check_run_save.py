@@ -39,7 +39,9 @@ sequence of `(key, answer saved)`; each is read fresh and given one `waiting` li
 `waiting_gate.PUT_BACK_WORDS`, certified by `waiting_gate.certify_put_back`, in one guarded `record update`
 (history stays append-only). A check already waiting counts as put back and gets no second line, so a
 re-run after an interruption finishes the rest. A check whose latest line is not the answer saved is left
-as it is (`answered-since`). It returns one `UndoResult(key, put_back, code, rerun, line)` per check and a
+as it is (`answered-since`), and, with `refuse_closed`, so is one whose criterion lore reports closed when the write is about to
+be made (`criterion-closed`; the closed state is re-read for every check, so a close after an earlier read, or on
+a re-run, still refuses it; when lore cannot say it is `spec-unreadable`, to run again). It returns one `UndoResult(key, put_back, code, rerun, line)` per check and a
 refusal on one never stops the next; `rerun` is true for the codes in `RERUN_CODES` (the spec could not be
 read or written, it kept changing, lore too old), which a later run could change. No words come from the
 operator; it reopens no criterion and writes no ledger line.
@@ -106,7 +108,7 @@ OWN_CODES = (
     "write-failed",
     "stale",
 )
-UNDO_CODES = ("answered-since", *waiting_gate.PUT_BACK_REASON_CODES)
+UNDO_CODES = ("answered-since", "criterion-closed", *waiting_gate.PUT_BACK_REASON_CODES)
 RERUN_CODES = ("spec-unreadable", "write-failed", "stale", "lore-too-old")
 REASON_CODES = tuple(
     dict.fromkeys(
@@ -286,7 +288,9 @@ def save(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str
         return SaveResult(False, r.reason_code, _line(r, criterion))
 
 
-def _put_back_attempt(runner, vault: str, spec_id: str, key: tuple, answer: str) -> None:
+def _put_back_attempt(
+    runner, vault: str, spec_id: str, key: tuple, answer: str, refuse_closed: bool
+) -> None:
     """One read, check and put-back write. Raises `Refusal` (`stale` when lore says the spec moved after
     the read)."""
     body, revision, entry = _read_entry(runner, vault, spec_id, key)
@@ -294,6 +298,12 @@ def _put_back_attempt(runner, vault: str, spec_id: str, key: tuple, answer: str)
         return
     if entry.status != answer:
         raise Refusal(f"{key[0]} was answered '{entry.status}' since '{answer}' was saved", "answered-since", 1)
+    if refuse_closed:
+        closed = read_closed(runner, vault, spec_id)
+        if closed is None:
+            raise Refusal(f"lore could not say whether {entry.criterion_id} is closed now", "spec-unreadable", 2)
+        if entry.criterion_id in closed:
+            raise Refusal(f"{entry.criterion_id} is closed now, so {key[0]} is left as it is", "criterion-closed", 1)
     today = waiting_gate._today()
     line = (today.isoformat(), "waiting", waiting_gate.PUT_BACK_WORDS)
     proposed = _append_history(body, entry, f"  - {line[0]} waiting: {line[2]}")
@@ -304,14 +314,14 @@ def _put_back_attempt(runner, vault: str, spec_id: str, key: tuple, answer: str)
     )
 
 
-def _undo_one(runner, vault: str, spec_id: str, key: tuple, answer: str) -> UndoResult:
+def _undo_one(runner, vault: str, spec_id: str, key: tuple, answer: str, refuse_closed: bool) -> UndoResult:
     criterion = key[0]
     try:
         _check_shapes(vault, spec_id, key)
         _probe(runner, amend=False)
         for _ in range(MAX_ATTEMPTS):
             try:
-                _put_back_attempt(runner, vault, spec_id, key, answer)
+                _put_back_attempt(runner, vault, spec_id, key, answer, refuse_closed)
             except Refusal as r:
                 if r.reason_code == "stale":
                     continue
@@ -322,9 +332,10 @@ def _undo_one(runner, vault: str, spec_id: str, key: tuple, answer: str) -> Undo
         return UndoResult(key, False, r.reason_code, r.reason_code in RERUN_CODES, _line(r, criterion))
 
 
-def undo(runner, vault: str, spec_id: str, checks) -> list[UndoResult]:
-    """Put each `(key, answer saved)` of `checks` back to waiting; see the module docstring."""
-    return [_undo_one(runner, vault, spec_id, key, answer) for key, answer in checks]
+def undo(runner, vault: str, spec_id: str, checks, *, refuse_closed: bool = False) -> list[UndoResult]:
+    """Put each `(key, answer saved)` of `checks` back to waiting; see the module docstring. With
+    `refuse_closed` each check's criterion is re-read just before its write and a closed one is left as it is."""
+    return [_undo_one(runner, vault, spec_id, key, answer, refuse_closed) for key, answer in checks]
 
 
 def undo_blockers(runner, vault: str, spec_id: str, checks) -> tuple:

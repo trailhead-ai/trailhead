@@ -475,9 +475,9 @@ def undo_world(tmp_path, monkeypatch):
     )
 
 
-def undo(world, checks, *, runner=None):
+def undo(world, checks, *, runner=None, refuse_closed=False):
     world.lore.calls.clear()
-    return crs.undo(runner or world.lore, world.vault, world.spec, checks)
+    return crs.undo(runner or world.lore, world.vault, world.spec, checks, refuse_closed=refuse_closed)
 
 
 def blockers(world, checks, *, runner=None):
@@ -684,3 +684,48 @@ def test_a_closed_answer_counts_as_the_line_that_closed_the_criterion(tmp_path, 
     save_all(w, [("AC2", SLICE, "closed")])
 
     assert blockers(w, [(("AC2", SLICE), "closed")]) == (crs.Blocker("AC2", "the banner shows 3"),)
+
+
+# --- undo re-reads the closed state before each put-back write ------------------------
+
+
+def test_undo_refuses_a_put_back_whose_criterion_closed_since_the_blocker_read_and_writes_nothing(
+    tmp_path, monkeypatch
+):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed"), ("AC3", SLICE, "failed")])
+    checks = [(("AC2", SLICE), "failed"), (("AC3", SLICE), "failed")]
+    assert blockers(w, checks) == ()
+    close_directly(w, "AC2")
+    before = w.entry("AC2").history
+
+    results = undo(w, checks, refuse_closed=True)
+
+    assert [(r.put_back, r.code, r.rerun) for r in results] == [(False, "criterion-closed", False), (True, None, False)]
+    assert results[0].code in crs.REASON_CODES
+    assert w.entry("AC2").history == before and w.entry("AC3").status == "waiting"
+    assert [argv[:2] for argv in w.writes()] == [["record", "update"]]
+
+
+def test_undo_that_cannot_read_the_closed_state_puts_nothing_back_and_can_be_run_again(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+    w.lore.inject(["record", "criteria"], raises=FileNotFoundError())
+
+    (res,) = undo(w, [(("AC2", SLICE), "failed")], refuse_closed=True)
+
+    assert (res.put_back, res.code, res.rerun) == (False, "spec-unreadable", True)
+    assert w.entry("AC2").status == "failed" and w.writes() == []
+
+
+def test_undo_leaves_a_check_already_waiting_as_put_back_even_when_its_criterion_is_closed_now(
+    tmp_path, monkeypatch
+):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+    undo(w, [(("AC2", SLICE), "failed")])
+    close_directly(w, "AC2")
+
+    (res,) = undo(w, [(("AC2", SLICE), "failed")], refuse_closed=True)
+
+    assert (res.put_back, res.code) == (True, None) and w.writes() == []
