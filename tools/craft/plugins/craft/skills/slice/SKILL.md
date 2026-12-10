@@ -115,6 +115,20 @@ A request from the operator that is not an answer ("look at this file first") go
 once, which only records the worker's usage (there is no report to check), then show the same
 message again.
 
+**A spec change the operator states.** A message that changes the spec itself (a criterion,
+objective or non-goal added, reworded or dropped) is placed in no kind. Make the change through
+`/lore:correct` on the spec, which names the number of the change-history entry it made in its
+closing block. When this run has a slice parent (an `adopt` action named one, or the create step has
+run), adapt that slice in the same turn: open an adapt run,
+`${CLAUDE_PLUGIN_ROOT}/scripts/run_dir.py open --spec <spec> --ritual adapt` with the spec's bare
+name, and run the loop of `skills/adapt/SKILL.md`, adding `--run <the adapt run's id>` to its engine
+commands because this slice run is open too. Answer its entries question with only the entry numbers
+your own `/lore:correct` calls in this session made, and with `stop` when a closing block printed no
+number; read no record to find one. Show its end message as it is. When this run has no slice parent
+yet, open no adapt run: there is no open slice to adapt, and the next `next` goes on as before: the
+engine's own stale check re-proposes from the changed spec. This run is neither restarted nor
+closed.
+
 ### `park`
 
 The run cannot go on. Show the action's `message` as it is and stop. The run is left as it is, and

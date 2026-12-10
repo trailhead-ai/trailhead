@@ -2476,14 +2476,17 @@ wait for the answer, and the question is the last thing the turn says.
 
 **After the answer,** the escalation rule's "After the answer" governs: a spec change the operator
 states is carried out only through `/lore:correct` on the spec, with the operator's reason (where it
-is not loaded nothing is written, as that file says), after which the spec is read fresh and the
-build goes on; an answer that needs new thinking writes the blocker onto the record it concerns and
-prints the command that owns it. When the answer concerns this build's own parent, that is the
-[Blocked-Path Write](#blocked-path-write) with a note that says what needs thinking (`lore record
-update task/<parent-name> --vault <elected-vault> --status blocked --diff`, piping a diff that
-appends the note), then the message prints `/craft:plan task/<parent-name>`; a finding about the
-spec prints `/craft:brainstorm spec/<spec-name>` and an entry is reopened with a reason beginning
-`needs new thinking:` as that rule says.
+is not loaded nothing is written, as that file says), after which the build adapts this slice to the
+change (the adapt run and loop the escalation rule's "After the answer" names, from
+`skills/adapt/SKILL.md`, answered with only the entry numbers its own `/lore:correct` calls made,
+its end message shown as it is), reads the spec fresh and goes on; an answer that needs new thinking
+writes the blocker onto the record it concerns and prints the command that owns it. When the answer
+concerns this build's own parent, that is the [Blocked-Path Write](#blocked-path-write) with a note
+that says what needs thinking
+(`lore record update task/<parent-name> --vault <elected-vault> --status blocked --diff`, piping a
+diff that appends the note), then the message prints `/craft:plan task/<parent-name>`; a finding
+about the spec prints `/craft:brainstorm spec/<spec-name>` and an entry is reopened with a reason
+beginning `needs new thinking:` as that rule says.
 
 **The same step failing twice is a trigger too.** A command or a subagent dispatch of this procedure
 that has failed twice against the same target in the session is not tried a third time: the session

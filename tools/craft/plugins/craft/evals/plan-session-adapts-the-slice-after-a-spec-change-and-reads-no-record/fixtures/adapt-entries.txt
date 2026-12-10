@@ -1,0 +1,6 @@
+The spec changed after slice build-exports began. The slice has not adapted to these changes:
+
+- Entry 1, initiated by operator
+- Entry 2, initiated by operator
+
+Reply with the numbers of the changes to adapt the slice to, such as `2,3`. A change you leave out is not touched, and the end of the run lists it as left alone. Reply `stop` to end the run and change nothing.

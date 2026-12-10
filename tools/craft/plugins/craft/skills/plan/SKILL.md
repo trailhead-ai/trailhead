@@ -144,6 +144,20 @@ A request from the operator that is not an answer ("look at this file first") go
 once, which only records the worker's usage (there is no report to check), then show the same
 message again.
 
+**A spec change the operator states.** A message that changes the spec itself (a criterion,
+objective or non-goal added, reworded or dropped) is placed in no kind, and nothing is passed to the
+engine for it. Make the change through `/lore:correct` on the spec, the one command that writes a
+spec; the closing block it prints names the number of the change-history entry it made. In the same
+turn, adapt the slice to it: open an adapt run on the spec `/lore:correct` changed,
+`${CLAUDE_PLUGIN_ROOT}/scripts/run_dir.py open --spec <spec> --ritual adapt` with the spec's bare
+name, and run the loop of `skills/adapt/SKILL.md`, adding `--run <the adapt run's id>` to its engine
+commands because this plan run is open too. Its entries question is answered with only the entry
+numbers your own `/lore:correct` calls in this session made, which the operator's request for the
+change already asks for, and with `stop` when a closing block printed no number: never an older
+entry, and never a number read from a record. Show the adapt run's end message as it is. This plan
+run is neither restarted nor closed: run `next` for it as before, and it shows the same stop again
+on the adapted slice.
+
 ### `park`
 
 The run cannot go on. Show the action's `message` as it is and stop. The run is left as it is, and

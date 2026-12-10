@@ -293,12 +293,23 @@ for a yes, a security-control value among them, so the session makes no spec wri
 route and adds no check of its own. Where `/lore:correct` is not loaded, the session writes nothing,
 says in its final message that the change is not applied and names `/lore:correct` as the way to
 apply it, and the work that depends on the change waits. After the change lands through
-`/lore:correct`, the session reads the spec fresh and continues the ritual from where it stopped.
-This is the same in slice, plan and build. A spec change the operator states is never made by
-`lore record amend`, a bare `lore record update`, a direct file edit or any other means. The fix's
-cost was shown before the operator chose it, so the session does not warn about it again. The
-decision log records the choice as the operator's, never as the session's, whether the operator
-picked a listed fix or answered in their own words.
+`/lore:correct`, the session adapts the slice to it in the same turn, then reads the spec fresh and
+continues the ritual from where it stopped. It adapts by opening an adapt run on the spec
+`/lore:correct` changed,
+`${CLAUDE_PLUGIN_ROOT}/scripts/run_dir.py open --spec <spec> --ritual adapt` with the spec's bare
+name, and then running the engine loop of `skills/adapt/SKILL.md`, which is that loop and is not
+restated here; the session's own run stays open and is not restarted, so each engine command of the
+adapt loop carries `--run <the adapt run's id>`. The loop's entries question is answered with only
+the change-history entry numbers this session's own `/lore:correct` calls reported (each closing
+block names the number of the entry it made), and with `stop` when a block printed no number: an
+older entry another session left is never named, and no record body is read to find a number. The
+loop's end message is shown as it is. A session with no slice parent yet, the slice ritual before
+its create step, opens no adapt run: there is no open slice to adapt. This is the same in slice,
+plan and build. A spec change the operator states is never made by `lore record amend`, a bare
+`lore record update`, a direct file edit or any other means. The fix's cost was shown before the
+operator chose it, so the session does not warn about it again. The decision log records the choice
+as the operator's, never as the session's, whether the operator picked a listed fix or answered in
+their own words.
 
 ### An answer in the operator's own words
 
