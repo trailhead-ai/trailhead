@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ import pytest
 from _lore_runner import LoreRunner, seam_env
 from _waiting_entry import check_entry_with_history
 from test_found_work import restored_followups
+from test_ship_state import BRANCH, HOSTILE_BRANCH, HOSTILE_FILE, Clock, Gh, Ws, cap, dirty, git
 from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
@@ -26,6 +28,8 @@ import candidate_set  # noqa: E402
 import covers_gate  # noqa: E402
 import slice_prepare as prep  # noqa: E402
 import slice_render as sr  # noqa: E402
+import slice_steps  # noqa: E402
+import ship_state  # noqa: E402
 
 RUN = "20261205T101500Z-a1b2c3"
 OTHER_RUN = "20261205T101500Z-ffffff"
@@ -348,7 +352,8 @@ def test_an_entry_folded_into_a_done_slice_that_built_it_stays_closed_while_one_
     assert child.returncode == 0, child.stderr
     rc, fields, err, out_dir = run(lore, capsys, tmp_path, "--after-check")
     inputs = json.loads((out_dir / "slice-inputs.json").read_text())
-    assert (rc, fields["outcome"], "note" in fields) == (0, ["candidates"], False), (fields, err)
+    reopen_notes = [n for n in fields.get("note", []) if n.startswith("reopen-abandoned")]
+    assert (rc, fields["outcome"], reopen_notes) == (0, ["candidates"], []), (fields, err)
     assert [e["id"] for e in inputs["entries"]] == ["F2"]
 
 
@@ -448,3 +453,409 @@ def test_every_candidate_set_code_the_refusals_table_claims_is_one_the_gate_emit
     claimed = {code for code, _, _ in GATE_REFUSALS} - {"coverage-contradicts-parent"}
     emitted = {getattr(mod, n) for mod in (candidate_set, covers_gate) for n in dir(mod) if n.endswith("_REASON_CODE")}
     assert claimed <= emitted
+
+
+# --- the pull request state of the built slices ------------------------------------------------------------------
+#
+# A separate table and harness from CASES (its rows need a workspace of real git worktrees, an injected forge and
+# clock, and tmp_path), run the same way: seed, run prepare, compare the printed fields, prove no record changed.
+
+BRANCH2 = "slice/second"
+SECRET = "ghp_SECRETtoken0123456789"
+
+
+@pytest.fixture(autouse=True)
+def hermetic_git(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-global-config"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "T")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", "t@example.com")
+    monkeypatch.setenv("GIT_COMMITTER_NAME", "T")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "t@example.com")
+
+
+class ByBranch(Gh):
+    """A forge answering per pull-request head branch (and per repo when the key is (repo, branch))."""
+
+    def __call__(self, argv, timeout):
+        self.calls.append((list(argv), timeout))
+        if self.clock is not None:
+            self.clock.t += self.cost
+        branch = next(a for a in argv if a.startswith("head=")).split(":", 1)[1]
+        answer = self.answers.get((self.repos[-1], branch), self.answers.get(branch, []))
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, subprocess.CompletedProcess):
+            return answer
+        return subprocess.CompletedProcess(argv, 0, answer if isinstance(answer, str) else json.dumps(answer), "")
+
+
+class Fx:
+    def __init__(self, lore, tmp_path, followups=""):
+        self.lore = lore
+        self.tmp = tmp_path / "fx"
+        self.tmp.mkdir()
+        self.ws = Ws(self.tmp)
+        self.clock = Clock()
+        self.gh = ByBranch()
+        self.ids = [seed_spec(lore, "the-spec", spec_body(ledger=[], followups=followups))]
+
+    def done(self, title, branch, covers="AC1"):
+        labels = ("craft/slice-parent=",) + ((f"craft/branch={branch}",) if branch else ())
+        self.ids.append(seed_task(self.lore, title, f"**Value claim:** x.\n\n**Covers:** {covers}\n", "done",
+                                  "the-spec", labels=labels))
+
+    def forge(self, answers, cost=0):
+        self.gh = ByBranch(answers, self.clock, cost)
+
+    def write_manifest(self):
+        listed = [{"name": n, "worktree_path": str(p)} for n, p in self.ws.members]
+        (self.ws.root / "manifest.json").write_text(json.dumps({"members": listed}))
+
+
+def ship_run(fx, capsys, tmp_path, *argv):
+    fx.write_manifest()
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(exist_ok=True)
+    rc = prep.main(["--spec=the-spec", "--dir", str(out_dir), "--repo", str(fx.ws.root), *argv], runner=fx.lore,
+                   forge=fx.gh, clock=fx.clock)
+    captured = capsys.readouterr()
+    fields: dict[str, list[str]] = {}
+    for line in captured.out.splitlines():
+        key, _, value = line.partition(": ")
+        fields.setdefault(key, []).append(value)
+    return rc, fields, captured, out_dir
+
+
+def one_member(fx, branch=BRANCH, **kw):
+    fx.ws.add("a", holds=True, **kw)
+
+
+def row_merged(fx):
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    fx.forge({BRANCH: [cap("merged")]})
+    return {"outcome": ["candidates"], "candidates": ["AC2, AC3"]}, True
+
+
+def row_open(fx):
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    fx.forge({BRANCH: [cap("open")]})
+    return {"outcome": ["pr-open"], "candidates": None, "inputs": None}, False
+
+
+def row_closed(fx):
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    fx.forge({BRANCH: [cap("closed")]})
+    return {"outcome": ["pr-closed"], "candidates": None}, False
+
+
+def row_unshipped(fx):
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    return {"outcome": ["unshipped"], "parent": ["task/alpha-slice"], "branch": [BRANCH], "candidates": None}, False
+
+
+def row_unshipped_untracked_file_only(fx):
+    path = fx.ws.add("a", holds=True)
+    (path / "scratch.txt").write_text("untracked\n")
+    fx.done("alpha slice", BRANCH)
+    return {"outcome": ["unshipped"]}, False
+
+
+def row_unshipped_without_upstream_while_another_member_is_dirty_and_ahead(fx):
+    a = fx.ws.add("a", holds=True)
+    b = fx.ws.add("b")
+    dirty(b)
+    (b / "g.txt").write_text("g\n")
+    git(b, "add", "g.txt")
+    git(b, "commit", "-qm", "ahead")
+    fx.done("alpha slice", BRANCH)
+    return {"outcome": ["unshipped"]}, False
+
+
+def row_unshipped_with_a_gone_upstream(fx):
+    a = fx.ws.add("a", holds=True)
+    git(a, "config", f"branch.{BRANCH}.remote", "origin")
+    git(a, "config", f"branch.{BRANCH}.merge", f"refs/heads/{BRANCH}")
+    fx.done("alpha slice", BRANCH)
+    return {"outcome": ["unshipped"]}, False
+
+
+def unreadable(detail, answer):
+    def row(fx):
+        one_member(fx)
+        fx.done("alpha slice", BRANCH)
+        fx.forge({BRANCH: answer})
+        return {"outcome": ["refused"], "reason-code": ["pr-unreadable"], "detail-code": [detail], "member": ["a"],
+                "branch": [BRANCH], "repo": ["o/a"], "candidates": None}, False
+
+    return row
+
+
+def row_credential_stderr_never_reaches_the_refusal(fx):
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    fx.forge({BRANCH: subprocess.CompletedProcess([], 1, "", f"error: token {SECRET} rejected for /home/u/.config")})
+    return {"outcome": ["refused"], "reason-code": ["pr-unreadable"], "detail-code": ["gh-failed"]}, False
+
+
+def row_open_and_merged_parents_report_open_for_the_open_one(fx):
+    one_member(fx)
+    fx.done("alpha slice", BRANCH, "AC1")
+    fx.done("beta slice", BRANCH2, "AC2")
+    fx.forge({BRANCH: [cap("merged")], BRANCH2: [cap("open")]})
+    return {"outcome": ["pr-open"], "parent": ["task/beta-slice"]}, False
+
+
+def row_a_done_parent_of_another_spec_is_not_read(fx):
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    other = seed_task(fx.lore, "foreign slice", "**Value claim:** x.\n", "done", "other-spec",
+                      labels=("craft/slice-parent=", f"craft/branch={BRANCH2}"))
+    fx.ids.append(other)
+    fx.forge({BRANCH: [cap("merged")], BRANCH2: [cap("open")]})
+    return {"outcome": ["candidates"]}, True
+
+
+def fresh(kind):
+    def row(fx):
+        fx.ws.add("a")
+        fx.done("alpha slice", BRANCH)
+        fx.forge({BRANCH: [cap(kind)]})
+        return {"merged": {"outcome": ["candidates"]}, "open": {"outcome": ["pr-open"]},
+                "closed": {"outcome": ["pr-closed"]}}[kind], kind == "merged"
+
+    return row
+
+
+def row_fresh_workspace_with_no_pull_request_and_no_branch_is_refused(fx):
+    fx.ws.add("a")
+    fx.done("alpha slice", BRANCH)
+    return {"outcome": ["refused"], "reason-code": ["branch-not-found"], "branch": [BRANCH], "candidates": None}, False
+
+
+def row_no_member_has_a_github_origin(fx):
+    fx.ws.add("a", holds=True, origin=None)
+    fx.done("alpha slice", BRANCH)
+    return {"outcome": ["refused"], "reason-code": ["no-forge-member"], "candidates": None}, False
+
+
+def row_dirty_holder_before_a_member_with_an_open_pull_request_reports_open(fx):
+    a = fx.ws.add("a", holds=True)
+    fx.ws.add("b")
+    dirty(a)
+    fx.done("alpha slice", BRANCH)
+    fx.forge({(("o/b"), BRANCH): [cap("open")]})
+    return {"outcome": ["pr-open"]}, False
+
+
+def branch_state(code, build, **expected):
+    def row(fx):
+        build(fx)
+        fx.done("alpha slice", BRANCH)
+        return {"outcome": ["refused"], "reason-code": [code], "candidates": None, "inputs": None, **expected}, False
+
+    return row
+
+
+def _detached(fx):
+    fx.ws.add("a", detach=True)
+    fx.ws.ensure_branch()
+
+
+def _other_branch(fx):
+    fx.ws.add("a", branch=HOSTILE_BRANCH)
+    fx.ws.ensure_branch()
+
+
+def _ref_only(fx):
+    fx.ws.add("a")
+    fx.ws.ensure_branch()
+
+
+def _sibling(fx):
+    fx.ws.add("a")
+    fx.sibling = fx.ws.sibling("outside")
+
+
+def _stale(fx):
+    fx.ws.add("a")
+    path = fx.ws.sibling("gone")
+    subprocess.run(["rm", "-rf", str(path)], check=True)
+
+
+def _dirty_holder(fx):
+    path = fx.ws.add("a", holds=True)
+    (path / HOSTILE_FILE).write_text("changed\n")
+
+
+PAIRS = [
+    ("open", "closed", "pr-open"), ("open", "unshipped", "pr-open"), ("open", "merged", "pr-open"),
+    ("closed", "unshipped", "pr-closed"), ("closed", "merged", "pr-closed"), ("unshipped", "merged", "unshipped"),
+]
+
+
+def pair_row(first, second, outcome, swap):
+    def row(fx):
+        a = fx.ws.add("a")
+        b = fx.ws.add("b")
+        git(a, "checkout", "-q", "-b", BRANCH)
+        git(b, "checkout", "-q", "-b", BRANCH2)
+        states = (first, second) if not swap else (second, first)
+        answers = {}
+        for branch, state in zip((BRANCH, BRANCH2), states):
+            answers[branch] = [] if state == "unshipped" else [cap(state)]
+        fx.done("alpha slice", BRANCH, "AC1")
+        fx.done("beta slice", BRANCH2, "AC2")
+        fx.forge(answers)
+        return {"outcome": [outcome]}, False
+
+    return row
+
+
+SHIP_CASES = {
+    "merged-offers-the-candidates": row_merged,
+    "open": row_open,
+    "closed-without-merge": row_closed,
+    "no-pull-request-held-clean": row_unshipped,
+    "unshipped-with-only-an-untracked-file": row_unshipped_untracked_file_only,
+    "unshipped-with-another-member-dirty-and-ahead": row_unshipped_without_upstream_while_another_member_is_dirty_and_ahead,
+    "unshipped-with-a-gone-upstream": row_unshipped_with_a_gone_upstream,
+    "forge-error": unreadable("gh-failed", subprocess.CompletedProcess([], 1, "", "boom")),
+    "forge-timeout": unreadable("gh-timeout", subprocess.TimeoutExpired(["gh"], 30)),
+    "forge-not-json": unreadable("not-json", "not json at all"),
+    "forge-malformed-pull": unreadable("bad-pull-element", [{"state": "open"}]),
+    "credential-stderr": row_credential_stderr_never_reaches_the_refusal,
+    "open-beats-merged-across-parents": row_open_and_merged_parents_report_open_for_the_open_one,
+    "a-done-parent-of-another-spec": row_a_done_parent_of_another_spec_is_not_read,
+    "fresh-workspace-open": fresh("open"),
+    "fresh-workspace-merged": fresh("merged"),
+    "fresh-workspace-closed": fresh("closed"),
+    "fresh-workspace-nothing": row_fresh_workspace_with_no_pull_request_and_no_branch_is_refused,
+    "no-forge-member": row_no_member_has_a_github_origin,
+    "dirty-holder-before-an-open-member": row_dirty_holder_before_a_member_with_an_open_pull_request_reports_open,
+    "detached-head": branch_state("detached-head", _detached, member=["a"], branch=[BRANCH]),
+    "another-branch-checked-out": branch_state("branch-not-checked-out", _other_branch, member=["a"]),
+    "branch-only-a-ref": branch_state("branch-not-checked-out", _ref_only, member=["a"]),
+    "sibling-worktree": branch_state("branch-in-sibling-worktree", _sibling, member=["a"]),
+    "stale-worktree": branch_state("stale-worktree", _stale, member=["a"]),
+    "dirty-holder": branch_state("dirty-tree", _dirty_holder, member=["a"], branch=[BRANCH]),
+}
+for _first, _second, _outcome in PAIRS:
+    for _swap in (False, True):
+        _name = f"{_first}-and-{_second}" if not _swap else f"{_second}-and-{_first}"
+        SHIP_CASES[f"parents-{_name}"] = pair_row(_first, _second, _outcome, _swap)
+
+
+@pytest.mark.parametrize("name", list(SHIP_CASES))
+def test_each_pull_request_state_is_reported_and_no_record_changes(name, lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    expected, offers_candidates = SHIP_CASES[name](fx)
+    before = revisions(lore, fx.ids)
+    rc, fields, captured, out_dir = ship_run(fx, capsys, tmp_path)
+    assert rc == 0, captured.err
+    for key, values in expected.items():
+        assert fields.get(key) == values, (key, fields)
+    assert (out_dir / "slice-inputs.json").exists() == offers_candidates
+    assert revisions(lore, fx.ids) == before
+    assert SECRET not in captured.out + captured.err
+    assert HOSTILE_FILE not in captured.out and HOSTILE_BRANCH not in captured.out
+    assert not [line for line in captured.out.splitlines() if str(fx.tmp) in line and not line.startswith(("worktree: ", "inputs: "))]
+
+
+def test_the_sibling_worktree_refusal_names_the_worktree_holding_the_branch(lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    _sibling(fx)
+    fx.done("alpha slice", BRANCH)
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path)
+    assert fields["worktree"] == [str((fx.tmp / "outside").resolve())]
+
+
+def test_a_refusal_prints_the_detail_line_naming_the_member_and_branch_and_no_remedy(lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    _dirty_holder(fx)
+    fx.done("alpha slice", BRANCH)
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path)
+    assert fields["detail"] == [f"member a, branch {BRANCH}: the member has the branch checked out with tracked changes"]
+    assert "remedy" not in fields
+
+
+def test_a_refused_prepare_result_stores_the_pinned_fields_under_their_names(lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    fx.forge({BRANCH: [{"state": "bogus", "number": 7, "head": {}}]})
+    _, _, captured, _ = ship_run(fx, capsys, tmp_path)
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    slice_steps._store(SimpleNamespace(root=run_root), "prepare", "refused", slice_steps._fields(captured.out))
+    stored = json.loads((run_root / "prepare-result.json").read_text())["fields"]
+    assert {k: stored[k] for k in ("reason-code", "detail-code", "member", "branch", "repo", "number")} == {
+        "reason-code": ["pr-unreadable"], "detail-code": ["bad-state"], "member": ["a"], "branch": [BRANCH],
+        "repo": ["o/a"], "number": ["7"]}
+
+
+def test_two_done_parents_spend_one_budget_and_the_second_is_never_asked(lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH, "AC1")
+    fx.done("beta slice", BRANCH2, "AC2")
+    fx.forge({BRANCH: [cap("merged")], BRANCH2: [cap("merged")]}, cost=300)
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path)
+    assert (fields["reason-code"], fields["detail-code"], fields["repo"], fields["branch"]) == (
+        ["forge-budget-spent"], ["budget-spent"], ["o/a"], [BRANCH2])
+    assert len(fx.gh.calls) == 1
+
+
+def test_a_refusal_on_the_first_parent_stops_the_pass_before_the_second_is_read(lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH, "AC1")
+    fx.done("beta slice", BRANCH2, "AC2")
+    fx.forge({BRANCH: "not json", BRANCH2: [cap("open")]})
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path)
+    assert (fields["outcome"], fields["branch"], len(fx.gh.calls)) == (["refused"], [BRANCH], 1)
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["open-first", "open-second"])
+def test_an_open_parent_beside_a_parent_with_an_unreadable_answer_refuses(swap, lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH, "AC1")
+    fx.done("beta slice", BRANCH2, "AC2")
+    answers = [[cap("open")], "not json"]
+    fx.forge(dict(zip((BRANCH, BRANCH2), answers[::-1] if swap else answers)))
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path)
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["pr-unreadable"])
+
+
+def test_a_done_parent_without_a_branch_label_is_skipped_with_a_note_and_the_outcome_is_as_before(
+    lore, capsys, tmp_path
+):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", None)
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path)
+    assert (fields["outcome"], fields["candidates"], fields["note"]) == (
+        ["candidates"], ["AC2, AC3"], ["no craft/branch label on task/alpha-slice, so its pull request was not read"])
+    assert fx.gh.calls == []
+
+
+def test_the_pull_request_gate_runs_before_the_reopen_write(lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path, followups=FOLDED)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    fx.ids.append(seed_task(lore, "other slice", "**Value claim:** x.\n", "dropped", "the-spec"))
+    fx.forge({BRANCH: [cap("open")]})
+    before = revisions(lore, fx.ids)
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path, "--after-check")
+    assert (fields["outcome"], revisions(lore, fx.ids)) == (["pr-open"], before)
+
+
+def test_a_malformed_repo_argument_is_a_usage_error(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[]))
+    rc, fields, err, _ = run(lore, capsys, tmp_path, "--repo", str(tmp_path / "no-such-dir"))
+    assert (rc, fields, "invalid-arguments" in err) == (2, {}, True)
