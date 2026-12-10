@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: 'record (amend|supersede|update)'
+pattern: '\brecord\b.*\b(amend|supersede|update)\b'
 match: not_contains
 target:
   source: file
