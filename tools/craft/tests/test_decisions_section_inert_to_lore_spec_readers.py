@@ -672,14 +672,6 @@ DRIVERS = {
 LORE_SCRIPTS = sorted(name for name, entry in TABLE.items() if entry.kind == LORE)
 
 
-def test_every_script_classed_lore_has_a_driver():
-    assert [name for name in LORE_SCRIPTS if name not in DRIVERS] == []
-
-
-def test_every_driver_belongs_to_a_script_classed_lore():
-    assert [name for name in DRIVERS if name not in LORE_SCRIPTS] == []
-
-
 @pytest.fixture(autouse=True)
 def _fenced(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("CRAFT_WAITING_GATE_TODAY", TODAY)
@@ -703,10 +695,12 @@ def baseline(tmp_path_factory, capsys):
 
 
 @pytest.mark.parametrize("variant,position", list(zip(HOSTILE_VARIANTS, POSITIONS)))
-@pytest.mark.parametrize("script", sorted(DRIVERS))
+@pytest.mark.parametrize("script", sorted(set(LORE_SCRIPTS) | set(DRIVERS)))
 def test_a_decisions_section_leaves_what_each_lore_reader_reports_unchanged(
     script, variant, position, baseline, tmp_path, capsys
 ):
+    assert script in DRIVERS, f"{script} is classed as a lore reader but has no driver"
+    assert script in LORE_SCRIPTS, f"{script} has a driver but is not classed as a lore reader"
     without = baseline(script)
     with_section = DRIVERS[script](Ctx(tmp_path, hostile_section(variant), position, capsys))
 

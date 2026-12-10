@@ -359,25 +359,11 @@ def _guarded_rows():
         cases = [case for (script, case) in DRIVERS if script == name]
         for case in cases or [None]:
             rows.append(pytest.param(name, case, id=f"{name}::{case}"))
+    guarded = {row.values[0] for row in rows}
+    for script, case in sorted(DRIVERS):
+        if script not in guarded:
+            rows.append(pytest.param(script, case, id=f"{script}::{case}"))
     return rows
-
-
-def test_every_script_classed_stdin_or_in_process_has_a_driver():
-    missing = [
-        name
-        for name, entry in TABLE.items()
-        if entry.kind in (STDIN, IN_PROCESS) and not any(script == name for (script, _case) in DRIVERS)
-    ]
-    assert missing == []
-
-
-def test_every_driver_belongs_to_a_script_classed_stdin_or_in_process():
-    stray = [
-        script
-        for (script, _case) in DRIVERS
-        if script not in TABLE or TABLE[script].kind not in (STDIN, IN_PROCESS)
-    ]
-    assert stray == []
 
 
 def test_the_hostile_section_carries_the_pinned_sentences_and_shapes():
@@ -398,6 +384,9 @@ def test_the_hostile_section_carries_the_pinned_sentences_and_shapes():
 @pytest.mark.parametrize("script,case", _guarded_rows())
 def test_a_decisions_section_leaves_each_reader_s_result_unchanged(script, case, variant, position, tmp_path):
     assert case is not None, f"{script} is classed as a guarded reader but has no driver"
+    assert script in TABLE and TABLE[script].kind in (STDIN, IN_PROCESS), (
+        f"{script} has a driver but is not classed as a stdin or in-process reader"
+    )
     drive, baseline_exit = DRIVERS[(script, case)]
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()

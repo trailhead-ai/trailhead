@@ -2,7 +2,7 @@
 # Stand-in for the lore CLI. Logs every call's arguments to lore-calls.log beside this script; `areas` and `search`
 # answer with nothing; `record create --kind spec` saves its standard input to spec-body.md (the last one wins; it reads the input fully into a temp file first, so a draft that is itself spec-body.md redirected in is not emptied);
 # `record create --kind task` saves its title (first line) and standard input to deferred-task-<n>.md and appends
-# that file to deferred-tasks.md under a `=== deferred-task-<n>.md` marker line; every other call acknowledges and
+# that file to deferred-tasks.md under a `=== deferred-task-<n>.md` marker line; `session candidate` appends its standard input to vault/session/<case session>.md beside this script (the session the eval wrappers log to); every other call acknowledges and
 # changes nothing.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "argv: $*" >> "$here/lore-calls.log"
@@ -35,6 +35,16 @@ case "${1:-}" in
         echo "created ${kind:-record}/recorded"
       fi
     else
+      echo "ok"
+    fi
+    ;;
+  session)
+    if [ "${2:-}" = "candidate" ]; then
+      mkdir -p "$here/vault/session"
+      cat >> "$here/vault/session/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.md"
+      echo "logged candidate"
+    else
+      cat > /dev/null
       echo "ok"
     fi
     ;;
