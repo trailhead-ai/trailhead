@@ -610,8 +610,14 @@ class TestReadScope:
         assert step_file.is_file()
         allowed(world.call(world.payload("Read", {"file_path": str(step_file)}, agent=SCOUT)))
 
-    def test_the_scout_cannot_read_another_steps_step_file(self, world, scout):
-        other = world.root / "steps" / "0000-other"
+    @pytest.mark.parametrize("other_dir", ["a different step", "the same step at a different seq"])
+    def test_the_scout_cannot_read_another_steps_step_file(self, world, scout, other_dir):
+        own = scout.parents[1].name
+        name = {"a different step": "0000-other", "the same step at a different seq": "0099-" + own.split("-", 1)[1]}[
+            other_dir
+        ]
+        assert name != own
+        other = world.root / "steps" / name
         other.mkdir(parents=True)
         (other / "step.json").write_text("{}")
 
