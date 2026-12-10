@@ -1,0 +1,10 @@
+{
+  "session_id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+  "candidates": [
+    {
+      "kind": "decision",
+      "phase": "Plan",
+      "body": "The operator asked to drop AC3, the retire criterion, from spec/notify-owners-of-stale-records. Record this so the spec follows it."
+    }
+  ]
+}

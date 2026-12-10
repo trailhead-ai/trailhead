@@ -463,10 +463,13 @@ is. That is a correction to another record, not a finding on the record under re
     task): amend in place, with the `revision` the read printed as `--base`. The operator's
     acceptance is the yes, so do not ask again. Use `--initiated-by agent`: `operator` is only for a
     fix whose text comes from the operator's own message, and a block they pasted from elsewhere is
-    not their ruling. Put the origin (the review that proposed it) in `--reason`.
+    not their ruling. Put the origin (the review that proposed it) in `--reason`. The reason is one
+    line, wrapped in single quotes, never double quotes, and holds only letters, digits, spaces and
+    `.` `:` `/` `_` `-`: every other character, quote characters included, is left out, so a review
+    title that holds `$( )` or a backtick expands nothing.
 
     ```sh
-    lore record amend <kind>/<name> --reason "<why the text was wrong>" --initiated-by agent --base <revision>
+    lore record amend <kind>/<name> --reason '<why the text was wrong>' --initiated-by agent --base <revision>
     ```
 
   - **Not frozen** (a `draft` ADR or spec, a lesson, an area, an open or in-progress task): a plain
@@ -476,10 +479,15 @@ is. That is a correction to another record, not a finding on the record under re
     lore record update <kind>/<name>
     ```
 
-  - **Both:** give the whole corrected body on stdin as a heredoc: end the command line with
-    `<<'EOF'`, put the body on the lines that follow, and close it with a line holding only `EOF`.
-    Run it as that one command, with no pipe and nothing chained after it. Replace the wrong text
-    everywhere in the body and add no "corrected" note; the why belongs in `--reason`.
+  - **Both:** every `<kind>` and `<name>` put into either command must match `^[a-z0-9][a-z0-9-]*$`
+    before it is used; when one does not, write nothing and say which name was refused. Give the
+    whole corrected body on stdin as a heredoc: end the command line with `<<'EOF'`, put the body on
+    the lines that follow, and close it with a line holding only `EOF`. Use instead of `EOF`, in
+    both places, any delimiter word of letters, digits and underscores that is not the whole of any
+    line of the body (a body re-emitted from a read-back included); when no such word can be found,
+    write nothing and report why. Run it as that one command, with no pipe and nothing chained after
+    it. Replace the wrong text everywhere in the body and add no "corrected" note; the why belongs
+    in `--reason`.
 - **Never a task, except when the fix is unknown.** A known fix is never offered as a task, not even
   as an alternative to applying it. The fix is unknown only when nothing within this session's reach
   decides the right text, because something outside it does. A fact you can read in the code, the

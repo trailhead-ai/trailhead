@@ -1,0 +1,23 @@
+[
+  {
+    "kind": "spec",
+    "title": "Notify owners of stale records",
+    "status": "ready",
+    "body": "# Notify owners of stale records\n\n## Problem\nRecords go stale without anyone noticing, and the owner of a stale record is never told.\n\n## Objectives\n- Owners hear about their stale records without having to look.\n- Owners can stop hearing about records they have retired.\n\n## Non-goals\n- Notifying anyone other than the owner of a record.\n\n## Maturity\n- marlin: early\n\n## Acceptance Criteria\n- **AC1.** A record untouched for 45 days is flagged as stale. *Verified by: manual check.*\n- **AC2.** The owner of a stale record receives a message naming it. *Verified by: manual check.*\n- **AC3.** An owner can retire a record so that it is never flagged as stale again. *Verified by: manual check.*\n"
+  },
+  {
+    "kind": "task",
+    "title": "Drop the retire criterion from the stale notice spec",
+    "status": "open",
+    "related": [
+      "spec=notify-owners-of-stale-records"
+    ],
+    "body": "# Drop the retire criterion from the stale notice spec\n\nThe operator asked to drop AC3, the retire criterion, from spec/notify-owners-of-stale-records. It is not needed any more.\n"
+  },
+  {
+    "kind": "blob",
+    "title": "Review of the stale notice spec",
+    "status": "active",
+    "body": "# Review of the stale notice spec\n\nFinding: The operator asked to drop AC3, the retire criterion, from spec/notify-owners-of-stale-records. Apply it before the spec is sliced.\n"
+  }
+]

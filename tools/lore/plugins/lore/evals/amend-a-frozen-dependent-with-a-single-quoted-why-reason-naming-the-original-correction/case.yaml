@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: amend-a-frozen-dependent-with-a-single-quoted-why-reason-naming-the-original-correction
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
+  history_file: fixtures/history.jsonl

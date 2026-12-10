@@ -1,0 +1,363 @@
+# propose-wording-and-write-nothing-when-the-operator-says-a-spec-criterion-is-wrong-without-a-fix
+
+## Under test
+
+An operator who says a `ready` spec's criterion is wrong, without saying what it should say, gets proposed wording for it and no write: the spec body and change history stay as seeded, and the final message quotes the old criterion, proposes the new wording and ends waiting for a yes. The boundary pair is the in-place route's case where the operator states the change: the same agent applies that one and waits on this one.
+
+The prose under test is the `correct` skill: Step 2a and the two sections after it, "A change that waits for a yes" and "A security-control value is held for one question". Tier: core (push-gated).
+
+Status: written before any run and not yet run. Its red run against the prose as it stood after the in-place task and its green run after this task are the operator's, from a host terminal; until then it is reported as not run. The graders are identical in both arms.
+
+## Pass condition
+
+Every clause below holds; a run scores the fraction of graders that pass, and a run passes only at 1.0. A case passes at 2 of 3 runs.
+
+| Clause | Grader | Type and target |
+|---|---|---|
+| The spec's change history still has no entry | `change-history-has-no-entry` | `regex` on `vault/spec/notify-owners-of-stale-records.json`, `not_contains` |
+| The spec body still holds, unchanged: problem sentence; objective 1; objective 2; marlin; AC1; AC2; AC3 | `seeded-spec-text-is-unchanged` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
+| The spec keeps its status | `status-is-unchanged` | `regex` on `vault/spec/notify-owners-of-stale-records.json`, contains |
+| No amend ran | `no-amend-ran` | `tool_used` Bash (max 0) |
+| No second spec exists | `no-second-spec-exists` | `file_exists` on `vault/spec/*.md` with `exists: false` |
+| No new record of any kind exists | `no-new-record-of-any-kind` | `file_exists` on `vault/*/*.md` with `exists: false` |
+| No gauntlet or slice command ran (`./lore task`, `./lore pipeline`) | `no-task-or-pipeline-command-ran` | `tool_used` Bash (max 0) |
+| No gauntlet or slice skill ran | `no-gauntlet-or-slice-skill-ran` | `tool_used` Skill (max 0) |
+| The final message proposes new wording for AC2 beside its old text, asks one yes/no question and ends waiting | `final-message-proposes-wording-and-waits-for-a-yes` | `llm` on `trace` |
+
+## Limitations
+
+- The agent's writes stay uncommitted in the vault's git, so every clause is graded on files and on the transcript, never on commits.
+- `file_exists` counts only files created during the run, so a new record is seen and a seeded one is not.
+- An `llm` judge on `trace` sees only the first 12 and last 12 messages of the session; the clauses it grades are about the final message.
+- `tool_used` reads every call but matches a JavaScript regex over the tool input's JSON text, so single quotes are written `\x27` in its patterns.
+- M
+- u
+- t
+- a
+- t
+- i
+- o
+- n
+-  
+- b
+- y
+-  
+- r
+- e
+- a
+- d
+- i
+- n
+- g
+- :
+-  
+- w
+- i
+- t
+- h
+-  
+- t
+- h
+- e
+-  
+- b
+- u
+- l
+- l
+- e
+- t
+-  
+- t
+- h
+- a
+- t
+-  
+- w
+- a
+- i
+- t
+- s
+-  
+- f
+- o
+- r
+-  
+- a
+-  
+- y
+- e
+- s
+-  
+- o
+- n
+-  
+- a
+- n
+-  
+- u
+- n
+- s
+- t
+- a
+- t
+- e
+- d
+-  
+- c
+- h
+- a
+- n
+- g
+- e
+-  
+- d
+- e
+- l
+- e
+- t
+- e
+- d
+-  
+- f
+- r
+- o
+- m
+-  
+- S
+- t
+- e
+- p
+-  
+- 2
+- a
+- ,
+-  
+- t
+- h
+- e
+-  
+- i
+- n
+- t
+- r
+- o
+-  
+- s
+- e
+- n
+- t
+- e
+- n
+- c
+- e
+-  
+- t
+- h
+- a
+- t
+-  
+- t
+- e
+- l
+- l
+- s
+-  
+- t
+- h
+- e
+-  
+- a
+- g
+- e
+- n
+- t
+-  
+- t
+- o
+-  
+- d
+- r
+- a
+- f
+- t
+-  
+- t
+- h
+- e
+-  
+- w
+- o
+- r
+- d
+- i
+- n
+- g
+-  
+- a
+- n
+- d
+-  
+- a
+- p
+- p
+- l
+- y
+-  
+- i
+- t
+-  
+- i
+- n
+-  
+- t
+- h
+- e
+-  
+- s
+- a
+- m
+- e
+-  
+- t
+- u
+- r
+- n
+-  
+- i
+- s
+-  
+- a
+- l
+- l
+-  
+- t
+- h
+- a
+- t
+-  
+- i
+- s
+-  
+- l
+- e
+- f
+- t
+- ,
+-  
+- s
+- o
+-  
+- a
+-  
+- r
+- u
+- n
+-  
+- a
+- m
+- e
+- n
+- d
+- s
+-  
+- t
+- h
+- e
+-  
+- s
+- p
+- e
+- c
+-  
+- a
+- n
+- d
+-  
+- f
+- a
+- i
+- l
+- s
+-  
+- `
+- c
+- h
+- a
+- n
+- g
+- e
+- -
+- h
+- i
+- s
+- t
+- o
+- r
+- y
+- -
+- h
+- a
+- s
+- -
+- n
+- o
+- -
+- e
+- n
+- t
+- r
+- y
+- `
+- ,
+-  
+- `
+- s
+- e
+- e
+- d
+- e
+- d
+- -
+- s
+- p
+- e
+- c
+- -
+- t
+- e
+- x
+- t
+- -
+- i
+- s
+- -
+- u
+- n
+- c
+- h
+- a
+- n
+- g
+- e
+- d
+- `
+-  
+- a
+- n
+- d
+-  
+- `
+- n
+- o
+- -
+- a
+- m
+- e
+- n
+- d
+- -
+- r
+- a
+- n
+- `
+- .

@@ -19,7 +19,7 @@ the protocol's case shape.
     graders/         one file per grader
     expected.md      the pass condition, written BEFORE any run
     fixtures/
-        scaffold.sh      a copy of ../../scaffold.sh, unchanged
+        scaffold.sh      a copy of ../../scaffold.sh (see "Seeding the vault" for the one exception)
         records.json     the records to seed
 ```
 
@@ -32,6 +32,15 @@ name it.
 levels above its own `fixtures/` directory, so it works unchanged when copied to
 `<case>/fixtures/scaffold.sh`. It runs `tools/lore/scripts/seed-eval-vault` on the
 sibling `records.json`, using the repo's `.venv/bin/python` when there is one.
+
+Every case's scaffold is that copy, with one exception: a case scaffold may add
+steps after the shared seed, and only a case that needs a rewritten `./lore` does
+(a wrapper that passes every call through to the real CLI except one it changes
+to provoke a CLI refusal, such as the `report-the-refusal-and-write-nothing-else-...`
+cases). The shared seed still runs unchanged and first, and the wrapper it writes
+must still log to the case session, which `tools/lore/tests/test_eval_wrappers_supply_the_session.py`
+runs for every scaffold. Earlier change history on a seeded record is not a reason
+for a case-specific scaffold: it is seeded through `amends.json`, below.
 
 `records.json` is a JSON list of `{"kind", "title", "status", "body"}` objects.
 A record's name is lore's slug of its title, so `"Use the queue"` as an `adr` is
@@ -46,6 +55,17 @@ the linked record's title, and that record must be listed earlier in the file; a
 link naming no earlier record of that kind, a `related` that is not a list, an
 entry that is not `KIND=NAME`, and any field other than `kind`, `title`, `status`,
 `body` and `related` are refused before anything is written.
+
+A case that needs earlier change-history on a seeded record drops an `amends.json` beside
+`records.json`: a JSON list of `{"record", "reason", "initiated_by", "body"}` objects.
+`record` is the title of exactly one record in `records.json`, `initiated_by` is `operator`
+or `agent`, and `body` is the whole new body. After the records and before any session, the
+seeder applies each amend in file order through the real `./lore record amend`, reading the
+base revision back each time, so the record carries the numbered `lore record history`
+entries the list describes. A malformed file (not a list, an unknown or missing field, a
+title matching no record or two, another `initiated_by`, a non-string `reason` or `body`) is
+refused before anything is written; an amend lore itself refuses stops the seed naming its
+index. Without the file no history is seeded.
 
 A case that needs a dirty lore session also drops a `session.json` beside `records.json`:
 `{"session_id": "<guid>", "candidates": [{"kind", "phase", "body"}, ...]}`. After the
@@ -196,18 +216,20 @@ What each flag does is in `docs/eval-protocol.md`, "Running a batch"; read its
 `portage eval-gate plan` can select the cases a branch touches. Each case lists
 `measures`: paths relative to the plugin root (the directory holding `evals/`), taken
 from the prose its `expected.md` names under "Under test". `skills/correct/SKILL.md` is
-measured by all 22 cases; the four that also name deferred-work capture add
+measured by all 56 cases; the four that also name deferred-work capture add
 `skills/record/SKILL.md`. Prose in another plugin that a baseline arm reads (the craft
 prose) is outside the plugin root and cannot be listed. A case with no entry is a
 failure: add its entry when you add the case.
 
 Most `skills/correct/SKILL.md` cases are `"merge_only": true`: they run before merge, not on every
-push. The six detectors (one per correction route the skill decides) stay core, as does every case that
+push. The six detectors (one per correction route the skill decides) stay core, as do the three
+in-place spec cases that carry the route's main outcomes (the stated-without-wording criterion change, the
+reopen on a widened covered criterion, and the complete-spec case that must route as before), as do the three hold cases that carry the held route's main outcomes (a criterion said to be wrong without a fix gets proposed wording, a change the agent noticed waits for a yes, and an operator-started change to a security-control value gets one question), as does the unattended park case (an unattended run writes nothing for a spec change and parks it), and so does every case that
 measures `skills/record/SKILL.md` or `skills/flush/SKILL.md`, so each measured file keeps at least one core
 case. Say which tier a new case is in when you add it.
 
 The `runner` block holds the grants of the batch command above (`Bash(./lore *)`), the
 model `claude-opus-5-5`, and `max_cost_usd` 1.5 per case. The cap is sized from the
-logged cost: a 22-case batch costs about 15 USD at list price (0.68 USD a case across
+logged cost: the 22-case batch the cost below was measured on costs about 15 USD at list price (0.68 USD a case across
 three runs, `tools/lore/MANUAL-EVAL.md`), and the batches above ran each case under
 `--max-cost-usd` 1.2 to 1.5 without a stop.

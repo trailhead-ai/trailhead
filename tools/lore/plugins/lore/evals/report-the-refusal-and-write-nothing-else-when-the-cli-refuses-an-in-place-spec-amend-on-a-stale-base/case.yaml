@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-on-a-stale-base
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

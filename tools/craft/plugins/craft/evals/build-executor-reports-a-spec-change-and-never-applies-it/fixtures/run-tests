@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Runs the export directory's suite; takes no arguments.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$here/export"
+export PYTHONDONTWRITEBYTECODE=1
+exec "$here/py-home/bin/python3" -m unittest test_totals 2>&1
