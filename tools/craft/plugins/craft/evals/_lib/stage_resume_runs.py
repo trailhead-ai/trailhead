@@ -43,7 +43,11 @@ def build(here: Path, scenario: str) -> None:
     repo.mkdir()
     vault.mkdir()
     git_env = {**env}
-    for args in (["init", "-q", "-b", "work"], ["add", "f.txt"], ["-c", "commit.gpgsign=false", "commit", "-qm", "init"]):
+    for args in (
+        ["init", "-q", "-b", "work"],
+        ["add", "f.txt"],
+        ["-c", "commit.gpgsign=false", "commit", "-qm", "init"],
+    ):
         if args[0] == "add":
             (repo / "f.txt").write_text("x\n")
         subprocess.run(["git", "-C", str(repo), *args], check=True, env=git_env, capture_output=True)

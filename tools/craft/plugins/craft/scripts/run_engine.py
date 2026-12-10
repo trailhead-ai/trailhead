@@ -114,13 +114,13 @@ that blocked a call of the parked role, as the worker guard recorded it in the r
 (`worker_guard.latest_denial`), when there is one.
 
 A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
-its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch (or returns a dispatch of any other kind) the
-run parks `dispatch-refused`, with nothing recorded. A second one-off while one is open at the step visit (more
-`worker-started` than `worker-finished` events on the oneoff branch, see `open_oneoffs`) is refused
+its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch (or returns a dispatch
+of any other kind) the run parks `dispatch-refused`, with nothing recorded. A second one-off while one is open at the
+step visit (more `worker-started` than `worker-finished` events on the oneoff branch, see `open_oneoffs`) is refused
 `oneoff-already-open`; the dispatch is made before the run lock is taken, and the open check, the brief, the denial
-mark and the `worker-started` event all happen under one hold of the lock. Only `oneoff-worker` is accepted as the role: a --role whose tools line grants any tool
-other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool included) is refused
-`oneoff-role-not-read-only`, and any other role is
+mark and the `worker-started` event all happen under one hold of the lock. Only `oneoff-worker` is accepted as the role:
+a --role whose tools line grants any tool other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool
+included) is refused `oneoff-role-not-read-only`, and any other role is
 refused `oneoff-role-not-oneoff-worker`. The one-off answers in
 its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
 blocking denial of that role in the run directory, when there is one.
@@ -137,8 +137,8 @@ confirmed (true only when --confirm was passed, and then the settlements were re
 ritual, spec, since_seconds}, filled for `choose-run`), since_seconds (read before anything is written), steps_file
 (`skills/<ritual>/steps.json` of the ritual the run-opened event recorded, so the session passes no --steps),
 standing, settlements ({kind, branch, attempt, verdict, reason, outcome} with the fields that do not apply null;
-kind is `verdict`, `outcome` or `oneoff`), then (`stop`, `confirm` or `next`) and message. `none` and `choose-run` exit 0 and write
-nothing to the log. Going on refuses `run-closed` for a closed run, `unsafe-value` for a ritual that is not
+kind is `verdict`, `outcome` or `oneoff`), then (`stop`, `confirm` or `next`) and message. `none` and `choose-run` exit
+0 and write nothing to the log. Going on refuses `run-closed` for a closed run, `unsafe-value` for a ritual that is not
 step-name-shaped and `steps-file-missing` (the reason names the file) for a ritual with no steps file; a run held by
 another host is refused `not-run-holder` as the other commands refuse it.
 
@@ -154,8 +154,9 @@ re-entrant), which judges the attempt as it is at that moment and refuses one th
 `report-outcome` of a valid verdict is then recorded by `record_outcome`, which takes the run lock, re-reads the log
 inside it, skips an outcome already recorded for the attempt and otherwise writes it as `returned` does; only that
 re-read and write happen under the lock. When the report no longer matches the verdict by then, that item is settled
-as a `failed` `report-changed` attempt (as below) and the loop goes on with the items after it. `settlements` then lists what was recorded, and `then` is `next`. Only
-`next` names the step to go on with, and it never settles anything, because it also runs while a worker still works.
+as a `failed` `report-changed` attempt (as below) and the loop goes on with the items after it. `settlements` then lists
+what was recorded, and `then` is `next`. Only `next` names the step to go on with, and it never settles anything,
+because it also runs while a worker still works.
 
 Resume then says where the run stands. `standing` is at most five plain lines built by `Engine.standing` from the
 run state, the settlements and `next_action` only, never from a report, answer or record body: ritual and spec, the
@@ -171,13 +172,13 @@ the outcome recorded from its report, only when the report's hash still equals t
 that changed since its check cannot be routed on, and the valid verdict it holds would leave the step with no way
 forward, so the settlement for it is a second `attempt-verdict` for the same attempt, `failed` with the reason
 `report-changed`, recorded under the run lock once: the latest verdict of an attempt is the one that counts, so `next`
-then retries the step through the ordinary retry path and the park rules count the attempt like any failed one. `returned`
-refuses such a report with `report-changed` and records nothing; resume --confirm is what settles it. A one-off started and
-never returned (`open_oneoffs`) is closed by a `worker-finished` event on the oneoff branch with the worker id
-`oneoff-abandoned` and the usage `{unreadable: worker-abandoned}`, so the refusal of a second one-off cannot stick
-after a session dies. Both are recorded under the run lock on the log read inside it, and skipped when another
-session settled them first. Every write made under the run lock refuses `run-closed` on the log it read inside the lock, and the run root is
-verified before the lock file is created in it.
+then retries the step through the ordinary retry path and the park rules count the attempt like any failed one.
+`returned` refuses such a report with `report-changed` and records nothing; resume --confirm is what settles it. A
+one-off started and never returned (`open_oneoffs`) is closed by a `worker-finished` event on the oneoff branch with the
+worker id `oneoff-abandoned` and the usage `{unreadable: worker-abandoned}`, so the refusal of a second one-off cannot
+stick after a session dies. Both are recorded under the run lock on the log read inside it, and skipped when another
+session settled them first. Every write made under the run lock refuses `run-closed` on the log it read inside the lock,
+and the run root is verified before the lock file is created in it.
 
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
@@ -1821,7 +1822,9 @@ class Engine:
                         confirmed=confirmed,
                         runs=runs,
                         then="stop",
-                        message=f"{len(runs)} runs are open here. Say which one to resume, then run resume --run <run>.",
+                        message=(
+                            f"{len(runs)} runs are open here. Say which one to resume, then run resume --run <run>."
+                        ),
                     )
                 )
         state = self.read()
@@ -2071,7 +2074,9 @@ class Engine:
         path = self.scripts_dir.parent / "skills" / ritual / "steps.json"
         if not path.is_file():
             raise EngineRefusal(
-                "steps-file-missing", f"the ritual {ritual} has no steps file: {path}", "resume a run of a shipped ritual"
+                "steps-file-missing",
+                f"the ritual {ritual} has no steps file: {path}",
+                "resume a run of a shipped ritual",
             )
         return path
 
@@ -2163,8 +2168,8 @@ def resume_output(
     then: str,
     message: str,
 ) -> dict:
-    """The one object `resume` prints, always with these keys in this order. `settlements` are {kind, branch, attempt, verdict, reason, outcome} with the
-    fields that do not apply None; `standing` is at most five plain lines."""
+    """The one object `resume` prints, always with these keys in this order. `settlements` are {kind, branch, attempt,
+    verdict, reason, outcome} with the fields that do not apply None; `standing` is at most five plain lines."""
     return {
         "action": action,
         "run": run,

@@ -731,12 +731,24 @@ class TestVerdicts:
         assert (refused.code, refused.reason) == (2, refusal)
         remedy = next(ln for ln in refused.err.splitlines() if "run_dir.py: next:" in ln)
         assert re.search(r"\bcheck\b", remedy), remedy
-        assert "--attempt" in remedy, f"the {refusal} remedy tells the operator to run check without --attempt: {remedy}"
+        assert "--attempt" in remedy, (
+            f"the {refusal} remedy tells the operator to run check without --attempt: {remedy}"
+        )
         shown = json.loads(call("status", "--run", run, "--json", repo=repo).out)["branches"]["a"]["attempt"]
         assert shown == open_attempt
 
         done = call(
-            "check", "--run", run, "--branch", "a", "--attempt", str(shown), "--context", "resume", "--dry-run", repo=repo
+            "check",
+            "--run",
+            run,
+            "--branch",
+            "a",
+            "--attempt",
+            str(shown),
+            "--context",
+            "resume",
+            "--dry-run",
+            repo=repo,
         )
 
         assert done.code == 0, done.err
