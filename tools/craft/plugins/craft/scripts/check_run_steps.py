@@ -120,7 +120,7 @@ def _load_progress(run) -> dict:
     old_keys = set(fresh) - set(UNDO_FIELDS)
     if not isinstance(doc, dict) or not old_keys <= set(doc) <= set(fresh):
         raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} has the wrong shape")
-    return {**{k: fresh[k] for k in UNDO_FIELDS}, **doc}
+    return {**fresh, **doc}
 
 
 def _store_progress(run, prog: dict) -> None:
@@ -211,12 +211,10 @@ def _next(run, runner) -> str:
     batch = check_run.next_batch(
         rows, state.skipped, state.not_to_ask_again, state.awaiting_description, refused, put_back
     )
+    prog["holding"] = batch.finished and bool(prog["last_batch"])
     if batch.finished:
-        hold = bool(prog["last_batch"])
-        prog["holding"] = hold
         _store_progress(run, prog)
-        return "hold" if hold else "done"
-    prog["holding"] = False
+        return "hold" if prog["holding"] else "done"
     prog["batch"] = {
         "items": [
             {"key": list(check_run.check_key(i.row)), "shown": save_mod.shown_of(i.row)._asdict(),
@@ -399,12 +397,16 @@ def _undo_checks(prog: dict) -> list:
     return [(_key(s), s[2]) for s in prog["last_batch"]]
 
 
+def _undo_blockers(run, runner, prog: dict) -> tuple:
+    """Lore's answer, read now, to whether the last batch can be undone (`check_run_save.undo_blockers`)."""
+    return save_mod.undo_blockers(runner, prog["vault"], f"spec/{run.spec}", _undo_checks(prog))
+
+
 def _undo_availability(run, runner, prog: dict) -> str:
     """The line a batch prompt shows about undo: empty when the last batch saved nothing."""
     if not prog["last_batch"]:
         return ""
-    blockers = save_mod.undo_blockers(runner, prog["vault"], f"spec/{run.spec}", _undo_checks(prog))
-    return render.undo_availability(blockers)
+    return render.undo_availability(_undo_blockers(run, runner, prog))
 
 
 def _undo_step(run, runner, before_rename) -> str:
@@ -427,23 +429,22 @@ def _undo_step(run, runner, before_rename) -> str:
 def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> str:
     """Put the last saved batch back to waiting; the outcome is `undone` or `refused`. A failure a run again
     could fix raises `StepFailed`, which parks the run with this step left to run again."""
-    committed = bool(prog["last_batch"] and prog["put_back"])
     if not prog["last_batch"]:
         if prog["put_back"] and prog["undone_for"] == _latest_answer_id(run):
             return "undone"
         _notice_to(prog, hold, render.NOTHING_TO_UNDO)
         _store_progress(run, prog)
         return "refused"
-    spec_id, checks = f"spec/{run.spec}", _undo_checks(prog)
-    if not committed:
-        blockers = save_mod.undo_blockers(runner, prog["vault"], spec_id, checks)
+    checks = _undo_checks(prog)
+    if not prog["put_back"]:
+        blockers = _undo_blockers(run, runner, prog)
         if blockers:
             _notice_to(prog, hold, render.undo_refusal(blockers))
             _store_progress(run, prog)
             return "refused"
         prog["put_back"] = [list(key) for key, _ in checks]
         _store_progress(run, prog)
-    results = save_mod.undo(runner, prog["vault"], spec_id, checks)
+    results = save_mod.undo(runner, prog["vault"], f"spec/{run.spec}", checks)
     for result in results:
         if result.rerun and not result.put_back:
             raise StepFailed(result.code, f"{result.key[0]} could not be put back; run the step again")
@@ -458,9 +459,7 @@ def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> 
     prog["last_batch"] = []
     prog["undone_for"] = _latest_answer_id(run)
     prog["carry"]["saved"] = render.undone_line(results)
-    prog["batch"]["notice"] = ""
     prog["hold_notice"] = ""
-    prog["holding"] = False
     _store_progress(run, prog)
     return "undone"
 
@@ -509,7 +508,7 @@ def _render(run, runner, step: str) -> str:
         undo = _undo_availability(run, runner, prog)
         return json.dumps(render.batch_questions(items, batch["opening"], saved, batch["takeback"], undo))
     if step == "ask-last":
-        blockers = save_mod.undo_blockers(runner, prog["vault"], f"spec/{run.spec}", _undo_checks(prog))
+        blockers = _undo_blockers(run, runner, prog)
         return render.hold_text(prog["carry"]["saved"], prog["carry"]["takeback"], blockers, prog["hold_notice"])
     numbers = [n for n, _ in prog["awaiting"]]
     saved = "\n\n".join(t for t in (batch["notice"], prog["carry"]["saved"]) if t)

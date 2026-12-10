@@ -201,11 +201,8 @@ def closed_criteria(runner, vault: str, spec_id: str) -> frozenset:
     return read_closed(runner, vault, spec_id) or frozenset()
 
 
-def _attempt(
-    runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str, notes: str, force_history_only: bool
-):
-    """One read, compare and write. Raises `Refusal` (`stale` when lore says the spec moved after the
-    read) or `_AlreadyClosed`."""
+def _read_entry(runner, vault: str, spec_id: str, key: tuple):
+    """(body, revision, entry): the spec read fresh and its pending check `key`. Raises `Refusal`."""
     body, revision = _read_spec(runner, vault, spec_id)
     try:
         entries = sw.spec_entries(body)
@@ -214,6 +211,15 @@ def _attempt(
     entry = entries.get(key)
     if entry is None:
         raise Refusal(f"no pending check for {key[0]} under task/{key[1]}", "entry-not-found", 1)
+    return body, revision, entry
+
+
+def _attempt(
+    runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str, notes: str, force_history_only: bool
+):
+    """One read, compare and write. Raises `Refusal` (`stale` when lore says the spec moved after the
+    read) or `_AlreadyClosed`."""
+    body, revision, entry = _read_entry(runner, vault, spec_id, key)
     if entry.status != "waiting" or shown.status != "waiting":
         raise Refusal(f"{key[0]} is not waiting (latest status '{entry.status}')", "entry-not-waiting", 1)
     words_now = checklist_gather._criteria(body).get(entry.criterion_id) or ""
@@ -283,21 +289,14 @@ def save(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str
 def _put_back_attempt(runner, vault: str, spec_id: str, key: tuple, answer: str) -> None:
     """One read, check and put-back write. Raises `Refusal` (`stale` when lore says the spec moved after
     the read)."""
-    body, revision = _read_spec(runner, vault, spec_id)
-    try:
-        entries = sw.spec_entries(body)
-    except Refusal:
-        raise Refusal("the spec's '## Waiting' section does not parse", "malformed-section", 2)
-    entry = entries.get(key)
-    if entry is None:
-        raise Refusal(f"no pending check for {key[0]} under task/{key[1]}", "entry-not-found", 1)
+    body, revision, entry = _read_entry(runner, vault, spec_id, key)
     if entry.status == "waiting":
         return
     if entry.status != answer:
         raise Refusal(f"{key[0]} was answered '{entry.status}' since '{answer}' was saved", "answered-since", 1)
     today = waiting_gate._today()
     line = (today.isoformat(), "waiting", waiting_gate.PUT_BACK_WORDS)
-    proposed = _append_history(body, entry, "  - " + " ".join((line[0], "waiting:", line[2])))
+    proposed = _append_history(body, entry, f"  - {line[0]} waiting: {line[2]}")
     waiting_gate.certify_put_back(body, proposed, today)
     _guarded_write(
         runner, sw.update_argv(spec_id, vault, revision), vault, spec_id, revision, proposed,

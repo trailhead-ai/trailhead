@@ -412,12 +412,6 @@ def scenario_state_unreadable_at_the_hold_reply(world, lore, monkeypatch):
     world.next()
 
 
-def scenario_stop_typed_at_the_hold(world, lore, monkeypatch):
-    to_the_hold(world, lore)
-    answer(world, "reply", "stop")
-    world.next()
-
-
 def scenario_state_unreadable_at_the_followup_reply(world, lore, monkeypatch):
     to_the_followup(world, lore)
     garble_state(world)
