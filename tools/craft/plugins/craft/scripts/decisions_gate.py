@@ -9,7 +9,7 @@ The spec body arrives on stdin. `parse` prints one JSON document: `has-section` 
 its key, number, position, wording, landing kind, targets (each resolved against the body), dropped reason and
 whether its number repeats.
 
-The importable API is what later subcommands build on:
+The importable API, which `check` and `repoint` build on:
     parse_decisions(body)          -> [DecisionEntry]   ([] when the section is absent, empty or only a settled sentence)
     has_decisions_section(body)    -> bool
     read_gate_input(record_json, need_created_at) -> (body, created_at or None)
@@ -108,6 +108,7 @@ _ARROW = "→"
 _TOP_BULLET_RE = re.compile(r"^-\s+(?P<rest>.*)$")
 _NUMBER_RE = re.compile(r"^\*\*D(?P<n>[1-9][0-9]{0,8})\.\*\*\s*")
 _CRITERIA_LANDING_RE = re.compile(r"\AAC[0-9]+(?:,\s*AC[0-9]+)*\Z")
+_AC_ID_RE = re.compile(r"AC[0-9]+")
 _SECTION_SPLIT_RE = re.compile(r",\s*(?=## )")
 _SECTION_TARGET_RE = re.compile(r"\A## [^\s,].*\Z")
 _DROPPED_RE = re.compile(r"\ADropped(?:\s*—\s*(?P<reason>.*))?\Z", re.DOTALL)
@@ -134,7 +135,7 @@ class Resolution:
 def _parse_landing(text: str) -> tuple[str, list[str], str | None] | None:
     text = text.strip()
     if _CRITERIA_LANDING_RE.match(text):
-        return CRITERIA, re.findall(r"AC[0-9]+", text), None
+        return CRITERIA, _AC_ID_RE.findall(text), None
     parts = _SECTION_SPLIT_RE.split(text)
     if all(_SECTION_TARGET_RE.match(p.strip()) for p in parts):
         return SECTION, [p.strip() for p in parts], None
@@ -361,7 +362,6 @@ def decision_findings(body: str) -> list[str]:
     return out
 
 
-REPOINT_MAX_BYTES = MAX_BYTES
 _AMBIGUOUS_MOVE = "\0ambiguous"
 _AC_TARGET_RE = re.compile(r"\AAC[0-9]+\Z")
 _CRITERION_PREFIX_RE = re.compile(r"\A-\s+\*\*AC[0-9]+\.\*\*\s*")
@@ -374,11 +374,11 @@ _WOULD_BREAK_CODE = "landing-would-break"
 def _read_file(path_str: str, what: str) -> str:
     try:
         with Path(path_str).open("rb") as f:
-            raw = f.read(REPOINT_MAX_BYTES + 1)
+            raw = f.read(MAX_BYTES + 1)
     except OSError as e:
         raise Refusal(f"{what} file {clip(path_str)!r} could not be read: {e.strerror or type(e).__name__}", "unreadable-file", 2)
-    if len(raw) > REPOINT_MAX_BYTES:
-        raise Refusal(f"{what} file exceeds the {REPOINT_MAX_BYTES}-byte cap", "file-too-large", 2)
+    if len(raw) > MAX_BYTES:
+        raise Refusal(f"{what} file exceeds the {MAX_BYTES}-byte cap", "file-too-large", 2)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as e:
@@ -444,7 +444,6 @@ def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
     return out
 
 
-
 def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, explicit: dict) -> tuple[list[str], list[str]]:
     """(new targets, refusal changes) for one entry's landing."""
     new_targets: list[str] = []
@@ -471,6 +470,9 @@ def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, exp
 
 def _rewrite_landing(lines: list[str], indices: list[int], arrow_ordinal: int, new_for: dict[str, str]) -> None:
     """Replace the criterion ids after the entry's landing arrow, in place, leaving every other character alone."""
+    def repoint_ids(text: str) -> str:
+        return _AC_ID_RE.sub(lambda m: new_for.get(m.group(), m.group()), text)
+
     seen = 0
     for n, i in enumerate(indices):
         line = lines[i]
@@ -479,14 +481,11 @@ def _rewrite_landing(lines: list[str], indices: list[int], arrow_ordinal: int, n
             for _ in range(arrow_ordinal - seen + 1):
                 at = line.index(_ARROW, at + 1)
             start = at + 1
-            lines[i] = line[:start] + _AC_ID_RE.sub(lambda m: new_for.get(m.group(), m.group()), line[start:])
+            lines[i] = line[:start] + repoint_ids(line[start:])
             for j in indices[n + 1:]:
-                lines[j] = _AC_ID_RE.sub(lambda m: new_for.get(m.group(), m.group()), lines[j])
+                lines[j] = repoint_ids(lines[j])
             return
         seen += line.count(_ARROW)
-
-
-_AC_ID_RE = re.compile(r"AC[0-9]+")
 
 
 def _cmd_repoint(args: argparse.Namespace) -> int:
@@ -495,7 +494,8 @@ def _cmd_repoint(args: argparse.Namespace) -> int:
     explicit = _read_map(args.map, edited)
     try:
         entries = parse_decisions(edited)
-        located = section_range(*split_body(edited), _DECISIONS_HEADING, _DUPLICATE_DECISIONS_CODE)
+        body_lines, masked = split_body(edited)
+        located = section_range(body_lines, masked, _DECISIONS_HEADING, _DUPLICATE_DECISIONS_CODE)
         derived = _derive_renumbers(original, edited)
     except DuplicateHeadingError as e:
         raise Refusal(str(e), e.reason_code, 2)
@@ -505,7 +505,6 @@ def _cmd_repoint(args: argparse.Namespace) -> int:
     refused: list[str] = []
     if located is not None:
         start, end = located
-        _, masked = split_body(edited)
         spans = _entry_line_indices(lines[start + 1:end], masked[start + 1:end])
         for e, span in zip(entries, spans):
             new_targets, broken = _plan_entry(original, edited, e, derived, explicit)
