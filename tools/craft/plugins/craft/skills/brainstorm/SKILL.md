@@ -395,8 +395,9 @@ you grilled too little. Do not proceed past this gate until:
 - **Read every decided specific back word for word.** The understanding is played back in your own
   words; the decided specifics are not. Quote each decision on step 3's list exactly as the operator
   said it, numbered, so the operator confirms the wording itself rather than a paraphrase. The
-  playback is spoken in the session and is not saved: it carries every value as the operator gave
-  it, a secret or contact detail inside a decided wording included. Tell the operator in the
+  playback is spoken in the session and is not written to any record (the session transcript still
+  holds it): it carries every value as the operator gave it, a secret or contact detail inside a
+  decided wording included. Tell the operator in the
   read-back which values will be withheld from the saved record, so the list they confirm and the
   list that is saved differ knowingly.
 - **Withhold secrets and contact details from everything saved.** Every durable write this session
