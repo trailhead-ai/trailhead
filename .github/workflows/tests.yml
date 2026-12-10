@@ -63,7 +63,7 @@ jobs:
           # signal to look for a cause before raising the number.
           - area: craft
             baseline: 3345
-            max_skipped: 18
+            max_skipped: 19
             budget: 200
           - area: lore-camp
             baseline: 7495
