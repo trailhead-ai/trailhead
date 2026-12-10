@@ -394,7 +394,8 @@ def _ship_remedy(code: str, fields: dict[str, list[str]]) -> str:
         "pr-unreadable": "run the step again; if it persists, check that gh is authenticated and the forge is "
                          "reachable",
         "invalid-branch-label": "correct the slice parent's craft/branch label to a plain branch name",
-        "branch-not-found": "push or create the branch, or correct the slice parent's craft/branch label",
+        "branch-not-found": "push or create the branch, or correct the slice parent's craft/branch label; if the "
+                           "branch lives outside this workspace, remove the label so this run stops looking for it",
         "no-forge-member": "give a member a github.com origin or work from a workspace that has one",
         "forge-budget-spent": "run the step again",
         "branch-not-checked-out": f"check the branch out in {in_member}, then run the step again",

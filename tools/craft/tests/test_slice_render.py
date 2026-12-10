@@ -509,6 +509,12 @@ def test_a_refusal_remedy_tells_the_operator_its_own_fix(code, fix, tmp_path):
     assert fix in remedy_of(refusal_text(tmp_path, code, member=["api"]))
 
 
+def test_a_branch_not_found_remedy_offers_removing_the_label_for_a_slice_built_elsewhere(tmp_path):
+    remedy = remedy_of(refusal_text(tmp_path, "branch-not-found", member=None))
+    assert "remove the label" in remedy and "outside this workspace" in remedy
+    assert "remove the label" not in remedy_of(refusal_text(tmp_path, "pr-unreadable"))
+
+
 def test_a_sibling_worktree_remedy_names_its_path_and_never_says_to_check_the_branch_out(tmp_path):
     remedy = remedy_of(refusal_text(tmp_path, "branch-in-sibling-worktree", worktree=["/work/outside-tree"]))
     assert "finish or ship from the worktree at /work/outside-tree" in remedy
