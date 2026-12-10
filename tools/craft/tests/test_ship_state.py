@@ -811,23 +811,6 @@ def test_the_default_budget_stops_a_read_of_slow_forge_calls_before_the_engine_s
     assert 0 < clock.t < run_engine.SCRIPT_TIMEOUT_SECONDS
 
 
-# --- 8. the real forge (opt-in) -------------------------------------------------------------------------------
-
-
-@pytest.mark.seam_real
-def test_a_merged_pull_request_whose_branch_is_deleted_classifies_merged_on_the_real_forge(tmp_path):
-    repo = os.environ.get("SHIP_STATE_REAL_REPO", "")
-    branch = os.environ.get("SHIP_STATE_REAL_BRANCH", "")
-    if not (re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo) and branch):
-        pytest.skip("set SHIP_STATE_REAL_REPO (owner/repo) and SHIP_STATE_REAL_BRANCH to a merged, deleted branch")
-    if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode != 0:
-        pytest.skip("gh is not authenticated")
-    path = lone(tmp_path, f"https://github.com/{repo}.git", holds=False)
-    res = ship_state.read_ship_states(path, [(PARENT, branch)], ship_state.run_gh, Clock())
-    assert res.refusal is None, res.refusal and res.refusal.detail_line()
-    assert res.states == {PARENT: "merged"}
-
-
 # --- 9. merged is read from merged_at on a captured response --------------------------------------------------
 
 

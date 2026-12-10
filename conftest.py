@@ -16,6 +16,7 @@ _OPT_IN_FILES = {
     "test_gateway_command_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_outpost_open_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_gateway_e2e_credential_scan_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
+    "test_ship_state_real_forge.py": "TRAILHEAD_SHIP_STATE_REAL",
 }
 
 
