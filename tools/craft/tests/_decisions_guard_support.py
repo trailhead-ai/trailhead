@@ -151,7 +151,18 @@ _ENTRIES = (
     "- **D4.** Leave the [withheld] value alone → AC2\n"
 )
 
-HOSTILE_VARIANTS = ("listed", "none-settled", "planner-form")
+_MIMICS = (
+    "- **AC3.** A criterion-shaped line. *Verified by: automated assertion.*\n"
+    "- **AC3** — manual-check — an observation-shaped line\n"
+    "- **Third slice** — a ledger-shaped line. (`task/gamma`, closed 2026-02-02, covers AC3)\n"
+    "- **AC3.** pending check — task/delta\n"
+    "  - check: a waiting-shaped line\n"
+    "- **F9.** A follow-up-shaped line\n"
+    "  - status: open\n"
+    "- other: prototype\n"
+)
+
+HOSTILE_VARIANTS = ("listed", "none-settled", "planner-form", "reader-shaped")
 
 
 def hostile_section(variant: str) -> str:
@@ -162,6 +173,8 @@ def hostile_section(variant: str) -> str:
         body = f"{NONE_SETTLED}\n"
     elif variant == "planner-form":
         body = f"{NOT_CONFIRMED}\n\n{_ENTRIES}"
+    elif variant == "reader-shaped":
+        body = f"{_ENTRIES}{_MIMICS}"
     else:
         raise ValueError(variant)
     return f"## Decisions\n\n{body}"

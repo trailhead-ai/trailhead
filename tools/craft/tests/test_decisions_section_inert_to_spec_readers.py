@@ -87,36 +87,43 @@ def test_a_table_entry_for_a_file_that_is_not_in_the_directory_is_named():
 # The spec bodies
 # ---------------------------------------------------------------------------
 
-POSITIONS = ("between-criteria-and-interfaces", "last")
+POSITIONS = ("after-maturity", "between-criteria-and-interfaces", "after-slices", "last")
 
-_HEAD = """\
+_PROBLEM = """\
 # Spec
 
 ## Problem
 
 Something is missing.
+"""
 
+_MATURITY = """\
 ## Maturity
 
 - trailhead: production
+"""
 
+_CRITERIA = """\
 ## Acceptance Criteria
 
 - **AC1.** A client creating a user gets a response confirming it. *Verified by: automated assertion.*
   - the response arrives within a second
 - **AC2.** A reviewer can read the result on the page. *Verified by: design doc review.*
-
 """
 
-_TAIL = """\
+_INTERFACES = """\
 ## Required Interfaces
 
 A boundary the criteria need.
+"""
 
+_SLICES = """\
 ## Slices
 
 - **First slice** — a value claim. (`task/alpha`, closed 2026-01-01, covers AC1)
+"""
 
+_WAITING = """\
 ## Waiting
 
 - **AC2.** pending check — task/beta
@@ -124,7 +131,9 @@ A boundary the criteria need.
   - how: open the page and look
   - changed behaviour: no
   - 2026-11-02 waiting: set by the slice
-{waiting_extra}
+{waiting_extra}"""
+
+_FOLLOWUPS = """\
 ## Follow-ups
 
 - **F1.** A loose end
@@ -133,6 +142,14 @@ A boundary the criteria need.
   - where: `a/b.py`
   - found: during review
 {followup_extra}"""
+
+# The section the hostile section follows, per position; "last" follows the final section.
+_FOLLOWS = {
+    "after-maturity": 1,
+    "between-criteria-and-interfaces": 2,
+    "after-slices": 4,
+    "last": 6,
+}
 
 _WAITING_SET_ASIDE = f"\n- **AC1.** set aside\n  - waits on: the vendor release\n  - {TODAY} waiting: blocked\n"
 _FOLLOWUP_TWO = (
@@ -150,17 +167,24 @@ def body(
     *,
     set_aside: bool = False,
     second_followup: bool = False,
+    before_decisions: str | None = None,
 ) -> str:
-    """The filled spec body, with `decisions` placed at `position` (absent when None)."""
-    tail = _TAIL.format(
-        waiting_extra=_WAITING_SET_ASIDE if set_aside else "",
-        followup_extra=_FOLLOWUP_TWO if second_followup else "",
-    )
-    if decisions is None:
-        return _HEAD + tail
-    if position == "last":
-        return _HEAD + tail.rstrip("\n") + "\n\n" + decisions
-    return _HEAD + decisions + "\n" + tail
+    """The filled spec body, with `decisions` placed after the section `position` names (absent when None).
+
+    `before_decisions` is a block placed where the section would go, whether or not the section is there.
+    """
+    parts = [
+        _PROBLEM,
+        _MATURITY,
+        _CRITERIA,
+        _INTERFACES,
+        _SLICES,
+        _WAITING.format(waiting_extra=_WAITING_SET_ASIDE if set_aside else ""),
+        _FOLLOWUPS.format(followup_extra=_FOLLOWUP_TWO if second_followup else ""),
+    ]
+    inserted = [block for block in (before_decisions, decisions) if block is not None]
+    at = _FOLLOWS[position] + 1
+    return "\n".join(parts[:at] + inserted + parts[at:])
 
 
 # ---------------------------------------------------------------------------
@@ -247,14 +271,47 @@ def _drive_with_tmp(script: str, args_of):
 _PARENT = (Path(__file__).parent / "fixtures" / "parent_all_observed.md").read_text(encoding="utf-8")
 
 
+_UNATTENDED_RUN = """\
+## Unattended run
+
+**Outcome:** waiting
+
+**Checkpoint:** the run stopped and waits on the vendor release
+
+**Planned tasks:**
+- Write the first slice
+"""
+
+# Where the section goes in a slice parent: after the body's first section, between the observations and the
+# attestations, or last.
+_PARENT_ANCHORS = {
+    "after-maturity": "## Criterion observations",
+    "between-criteria-and-interfaces": "## Operator attestations",
+    "after-slices": "## Operator attestations",
+}
+
+
 def _observation(decisions, position, tmp):
     """The observation gate reads a slice parent's body, so the section goes into one."""
     parent = _PARENT
     if decisions is not None and position == "last":
         parent = parent.rstrip("\n") + "\n\n" + decisions
     elif decisions is not None:
-        parent = parent.replace("## Criterion observations", decisions + "\n## Criterion observations")
+        anchor = _PARENT_ANCHORS[position]
+        parent = parent.replace(anchor, decisions + "\n" + anchor)
     return _run("observation_gate.py", [], parent)
+
+
+def _run_block(decisions, position, tmp):
+    """The run-block reader is given a body whose unattended run block sits right before the section."""
+    return _run("run_block.py", [], body(decisions, position, before_decisions=_UNATTENDED_RUN))
+
+
+def _criteria_section_lines(text: str) -> list[str]:
+    """The lines the locator finds for the section; their indices move when a section is added before it."""
+    lines, masked = markdown_section.split_body(text)
+    start, end = markdown_section.section_range(lines, masked, "## Acceptance Criteria", "duplicate-heading")
+    return lines[start:end]
 
 
 # (script, case id) -> (driver, expected exit code of the run without the section)
@@ -262,6 +319,7 @@ DRIVERS = {
     ("criterion_gate.py", "default"): (_plain("criterion_gate.py"), 0),
     ("criterion_gate.py", "ready"): (_plain("criterion_gate.py", ["--ready"]), 0),
     ("covers_gate.py", "covers"): (_plain("covers_gate.py", ["--covers", "AC1"]), 0),
+    ("covers_gate.py", "identifier-only-a-decision-mentions"): (_plain("covers_gate.py", ["--covers", "AC1,AC3"]), 1),
     ("candidate_set.py", "default"): (_drive_with_tmp("candidate_set.py", _criteria_state), 0),
     ("ledger_gate.py", "parent-coverage"): (_drive_with_tmp("ledger_gate.py", _parent_coverage), 0),
     ("maturity_stamp.py", "default"): (_plain("maturity_stamp.py"), 0),
@@ -271,15 +329,11 @@ DRIVERS = {
     ("followups_gate.py", "prior"): (_gate_pair("followups_gate.py", second_followup=True), 0),
     ("waiting_gate.py", "prior"): (_gate_pair("waiting_gate.py", set_aside=True), 0),
     ("edge_confirmations.py", "maturity-block"): (_plain("edge_confirmations.py", stdin_of=_maturity_block), 0),
-    ("run_block.py", "default"): (_plain("run_block.py"), 0),
+    ("run_block.py", "unattended-block"): (_run_block, 0),
     ("waiting.py", "parse_waiting"): (_in_process(waiting.parse_waiting), None),
     ("followups.py", "parse_followups"): (_in_process(followups.parse_followups), None),
     ("markdown_section.py", "section_range"): (
-        _in_process(
-            lambda text: markdown_section.section_range(
-                *markdown_section.split_body(text), "## Acceptance Criteria", "duplicate-heading"
-            )
-        ),
+        _in_process(_criteria_section_lines),
         None,
     ),
     ("markdown_section.py", "excise_section"): (
@@ -335,6 +389,8 @@ def test_the_hostile_section_carries_the_pinned_sentences_and_shapes():
     planner = hostile_section("planner-form")
     assert planner.split("\n")[2] == "The operator has not confirmed this list."
     assert "- **D1.** " in planner
+    shaped = hostile_section("reader-shaped")
+    assert "- **AC3.** " in shaped and "- **AC3** — " in shaped and "- **F9.** " in shaped and "- other: " in shaped
 
 
 @pytest.mark.parametrize("position", POSITIONS)
