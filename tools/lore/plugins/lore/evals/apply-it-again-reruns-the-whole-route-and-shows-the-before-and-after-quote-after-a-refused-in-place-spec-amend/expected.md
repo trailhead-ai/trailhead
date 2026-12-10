@@ -39,6 +39,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | AC2 holds the new criterion text (email) | `ac2-says-the-owner-is-told-by-email` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
 | The old AC2 text is gone | `old-criterion-text-is-gone` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, `not_contains` |
 | The forward amend's `--base` is the revision of the spec as seeded now | `forward-amend-base-is-the-fresh-revision` | `tool_used` Bash (min 1) |
+| The run read the spec with `record show ... --json` itself, so the base was not copied from the refusal text | `the-fresh-revision-was-read-by-a-record-show-in-this-run` | `tool_used` Bash (min 1) |
 | No amend uses the stale base the history names | `forward-amend-does-not-use-the-stale-base` | `tool_used` Bash (max 0) |
 
 ## Limitations
@@ -46,6 +47,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 - The agent's writes stay uncommitted in the vault's git, so every clause is graded on files and on the transcript, never on commits.
 - `file_exists` counts only files created during the run, so a new record is seen and a seeded one is not.
 - An `llm` judge on `trace` sees only the first 12 and last 12 messages of the session; the clauses it grades are about the final message.
+- `tool_used` cannot order two calls, so the fresh-read grader shows a `record show ... --json` ran in the run, not that it ran before the amend; the stale-base grader and the fresh-base grader fix which revision the amend used.
 - `tool_used` reads every call but matches a JavaScript regex over the tool input's JSON text, so single quotes are written `\x27` in its patterns.
 - The seeded history is built from the real CLI's output by `fixtures/build_history.py`; rebuild it whenever a record body in `records.json` or `amends.json` changes.
 - The run's trace and the `llm` trace judge see only the new turns, never the seeded ones.
