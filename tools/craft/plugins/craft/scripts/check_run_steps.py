@@ -343,9 +343,8 @@ def _save(run, runner, before_rename) -> str:
         return "unreadable"
     _, text = _latest_answer(run)
     items = prog["batch"]["items"]
-    read = reply.read_batch_reply(
-        text, render.QUESTION_IDS[: len(items)], allow_undo=bool(prog["last_batch"] or prog["put_back"] or _undone_here(run, prog))
-    )
+    can_undo = bool(prog["last_batch"] or prog["put_back"] or _undone_here(run, prog))
+    read = reply.read_batch_reply(text, render.QUESTION_IDS[: len(items)], allow_undo=can_undo)
     if isinstance(read, reply.Stopped):
         prog["stopped"] = True
         _store_progress(run, prog)

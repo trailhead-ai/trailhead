@@ -35,16 +35,17 @@ in the stdin body, never in an argv; the close reasons are fixed text. An unclas
 answered without a class and is never classified. Lore's own output is never put in the result.
 
 `undo(runner, vault, spec_id, checks)` puts back to waiting the checks one batch saved. `checks` is a
-sequence of `(key, answer saved)`; each is read fresh and given one `waiting` line with the fixed words
-`waiting_gate.PUT_BACK_WORDS`, certified by `waiting_gate.certify_put_back`, in one guarded `record update`
-(history stays append-only). A check already waiting counts as put back and gets no second line, so a
-re-run after an interruption finishes the rest. A check whose latest line is not the answer saved, or, when the line this run
-wrote (`SaveResult.written`, `(date, answer, words)`) is given, is not that line, is left as it is
-(`answered-since`), and, with `refuse_closed`, so is one whose criterion lore reports closed when the write is about to
-be made (`criterion-closed`; the closed state is re-read for every check, so a close after an earlier read, or on
-a re-run, still refuses it; when lore cannot say it is `spec-unreadable`, to run again). It returns one `UndoResult(key, put_back, code, rerun, line)` per check and a
-refusal on one never stops the next; `rerun` is true for the codes in `RERUN_CODES` (the spec could not be
-read or written, it kept changing, lore too old), which a later run could change. No words come from the
+sequence of `(key, answer saved)` or `(key, answer saved, line written)`; each is read fresh and given one
+`waiting` line with the fixed words `waiting_gate.PUT_BACK_WORDS`, certified by `waiting_gate.certify_put_back`,
+in one guarded `record update` (history stays append-only). A check already waiting counts as put back and gets
+no second line, so a re-run after an interruption finishes the rest. A check whose latest line is not the answer
+saved (or, when the line this run wrote is given as `SaveResult.written`, `(date, answer, words)`, is not that
+line) is left as it is (`answered-since`). With `refuse_closed`, so is a check whose criterion lore reports
+closed when its write is about to be made (`criterion-closed`; the closed state is re-read for every check, so a
+close after an earlier read, or on a re-run, still refuses it; when lore cannot say it is `spec-unreadable`, to
+run again). It returns one `UndoResult(key, put_back, code, rerun, line)` per check and a refusal on one never
+stops the next; `rerun` is true for the codes in `RERUN_CODES` (the spec could not be read or written, it kept
+changing, lore too old), which a later run could change. No words come from the
 operator; it reopens no criterion and writes no ledger line.
 
 `undo_blockers(runner, vault, spec_id, checks)` re-reads lore's closed state and the spec at call time

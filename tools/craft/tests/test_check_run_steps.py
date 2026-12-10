@@ -574,7 +574,7 @@ def test_a_description_given_at_the_follow_up_is_saved_and_a_blank_one_is_not_sa
 
     assert entries(lore)["AC2"].history[-1] == (TODAY, "failed", "the banner showed 2")
     assert statuses(lore)["AC3"] == "waiting"
-    assert asked(nxt) == ["AC5", "AC6"] and message_of(nxt).startswith("Saved: AC2 failed.")
+    assert asked(nxt) == ["AC5", "AC6"] and message_of(nxt).startswith("Saved: AC1 passed, AC2 failed.")
     state = state_of(check_world)
     assert state.awaiting_description == frozenset() and keys("AC3") <= state.not_to_ask_again
 
