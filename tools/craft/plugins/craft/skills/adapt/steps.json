@@ -1,0 +1,79 @@
+{
+  "ritual": "adapt",
+  "steps": [
+    {
+      "name": "survey",
+      "kind": "script",
+      "script": "adapt_steps.py",
+      "outcomes": {
+        "entries": "entries",
+        "nothing": "end",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "entries",
+      "kind": "ask",
+      "render": "adapt_render.py",
+      "outcomes": {
+        "reply": "prepare",
+        "stop": "end"
+      }
+    },
+    {
+      "name": "prepare",
+      "kind": "script",
+      "script": "adapt_steps.py",
+      "outcomes": {
+        "revise": "revise-tasks",
+        "apply": "apply",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "revise-tasks",
+      "kind": "worker",
+      "agent": "spec-adapter",
+      "procedure": [
+        "skills/adapt/steps/revise-tasks.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "inputs": [
+        "adapt-inputs.json"
+      ],
+      "outcomes": {
+        "revised": "apply"
+      },
+      "success": [
+        "revised"
+      ],
+      "files": {
+        "revised": [
+          "adapt-revision.json"
+        ]
+      },
+      "file_checks": {
+        "adapt-revision.json": "adapt_steps"
+      }
+    },
+    {
+      "name": "apply",
+      "kind": "script",
+      "script": "adapt_steps.py",
+      "outcomes": {
+        "applied": "end",
+        "stale": "end",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "end",
+      "kind": "end"
+    }
+  ]
+}

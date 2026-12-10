@@ -900,6 +900,54 @@ class TestShippedCouncilLenses:
         )
 
 
+class TestShippedSpecAdapter:
+    @pytest.fixture
+    def adapter(self, world):
+        """The shipped adapt step file's revise-tasks step open for its worker; the attempt folder."""
+        world.open_run()
+        out = world.run_dir(
+            "begin", "--run", world.run, "--step", "revise-tasks", "--branches", "worker",
+            "--outcomes", "revised", "--success", "revised",
+        )
+        return Path(out.split("dir: ")[1].split("\n")[0])
+
+    def call(self, world, tool, tool_input):
+        return world.call(world.payload(tool, tool_input, agent="craft:spec-adapter"))
+
+    @pytest.mark.parametrize("tool", ["Read", "Grep", "Glob"])
+    def test_a_record_read_is_denied_as_a_vault_read(self, world, adapter, tool):
+        target = world.vault / RECORD
+        tool_input = {
+            "Read": {"file_path": str(target)},
+            "Grep": {"pattern": "x", "path": str(target)},
+            "Glob": {"pattern": str(world.vault / "spec" / "*.md")},
+        }[tool]
+
+        denied(self.call(world, tool, tool_input), tool, "vault-read", role="spec-adapter")
+
+    @pytest.mark.parametrize("where", ["repo", "run-dir", "sibling-attempt"])
+    def test_a_write_outside_its_attempt_folder_is_denied(self, world, adapter, where):
+        target = {
+            "repo": world.repo / "f.txt",
+            "run-dir": world.root / "adapt-revision.json",
+            "sibling-attempt": adapter.parent / "elsewhere" / "adapt-revision.json",
+        }[where]
+
+        done = self.call(world, "Write", {"file_path": str(target)})
+
+        denied(done, "Write", "write-outside-attempt", role="spec-adapter")
+
+    def test_a_write_of_the_revision_into_its_attempt_folder_is_allowed(self, world, adapter):
+        allowed(self.call(world, "Write", {"file_path": str(adapter / "adapt-revision.json")}))
+
+    def test_a_read_of_its_declared_procedure_is_allowed_and_of_another_plugin_file_is_denied(self, world, adapter):
+        allowed(self.call(world, "Read", {"file_path": str(PLUGIN / "skills" / "adapt" / "steps" / "revise-tasks.md")}))
+        denied(
+            self.call(world, "Read", {"file_path": str(PLUGIN / "skills" / "plan" / "steps" / "revise.md")}),
+            "Read", "plugin-read", role="spec-adapter",
+        )
+
+
 class TestRetiredRole:
     @pytest.fixture
     def pre_upgrade(self, world):
