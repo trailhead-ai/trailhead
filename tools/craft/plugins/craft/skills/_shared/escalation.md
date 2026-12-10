@@ -293,13 +293,15 @@ same amend directly (the reason is one line, built from the operator's reason wi
 character and every character that is not a letter, a digit, a space or one of `.` `:` `/` `_` `-`
 left out, wrapped in single quotes, never double quotes, so the shell expands nothing in it):
 `lore record amend spec/<id> --vault <elected-vault> --reason '<reason>' --initiated-by operator --base <revision>`,
-with the revision `lore record show` printed, and says in its final message that it amended the spec
-directly. The session then reads the spec fresh and continues the ritual from where it stopped. This
-is the same in slice, plan and build. A spec change the operator states is never made by rewriting
-the spec by any other means, a bare `lore record update` or a direct file edit. The fix's cost was
-shown before the operator chose it, so the session does not warn about it again. The decision log
-records the choice as the operator's, never as the session's, whether the operator picked a listed
-fix or answered in their own words.
+with the revision `lore record show` printed. `<id>` and `<elected-vault>` go into the command only
+when each matches `^[a-z0-9][a-z0-9-]*$`; when one does not, the session writes nothing and says
+which was refused. It says in its final message that it amended the spec directly. The session then
+reads the spec fresh and continues the ritual from where it stopped. This is the same in slice, plan
+and build. A spec change the operator states is never made by rewriting the spec by any other means,
+a bare `lore record update` or a direct file edit. The fix's cost was shown before the operator
+chose it, so the session does not warn about it again. The decision log records the choice as the
+operator's, never as the session's, whether the operator picked a listed fix or answered in their
+own words.
 
 ### An answer in the operator's own words
 
