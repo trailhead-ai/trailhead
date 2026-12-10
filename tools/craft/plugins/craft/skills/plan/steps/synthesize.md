@@ -42,7 +42,9 @@ Your dispatch carries these inputs (paths):
    address the requested fix. Judge a restatement by the problem, not the wording, and name the
    specific prior Critical you lowered it against; a Critical about something else stays a Critical.
 4. Give each entry a short plain title in the plan's own terms: the finding the reader needs, not
-   the reviewer's shorthand. Write no lens names and no ids in titles.
+   the reviewer's shorthand, in at most 200 characters (a longer title makes the whole review
+   refused). Summarise the finding; never copy its `issue` text in. Write no lens names and no ids
+   in titles.
 5. When a finding shows that a different record is wrong and what the right text is, list it in
    `corrections` with its drafted fix, never as a finding. Otherwise leave it empty.
 
