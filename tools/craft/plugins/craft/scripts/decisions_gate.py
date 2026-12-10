@@ -46,7 +46,8 @@ no section exits 2, reason-code decisions-cutoff-unset.
 after the entry's landing arrow, never the wording) of each entry whose criterion the edits renumbered or moved, in
 one simultaneous pass, and writes the result to --out only when it refuses nothing. A renumber is derived from a
 criterion whose words are unchanged and held by exactly one criterion before and after; words shared by another
-criterion are underivable. The optional map is a JSON object, old criterion id -> new criterion id or `## heading`
+criterion are underivable, and so is a criterion whose words are gone while its number now holds another original
+criterion's words (or the edits added more new-worded criteria than they removed). The optional map is a JSON object, old criterion id -> new criterion id or `## heading`
 present in the edited body, and outranks the derived renumber. Files are read with the stdin cap. Before the write
 it prints one line per rewrite to stdout, `repoint-rewrite: <key> | <old landing> | <new landing> | <changes>` (changes
 `AC3 -> AC4, ...`). It refuses (exit 2, reason-code landing-would-break) only a landing target that resolved in the
@@ -363,6 +364,7 @@ def decision_findings(body: str) -> list[str]:
 
 
 _AMBIGUOUS_MOVE = "\0ambiguous"
+_REBOUND = "\0rebound"
 _AC_TARGET_RE = re.compile(r"\AAC[0-9]+\Z")
 _CRITERION_PREFIX_RE = re.compile(r"\A-\s+\*\*AC[0-9]+\.\*\*\s*")
 _LINE_SPLIT_RE = re.compile(r"(\r\n|\r|\n)")
@@ -427,9 +429,14 @@ def _read_map(path_str: str | None, edited: str) -> dict[str, str]:
 
 def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
     """old criterion id -> the id it now has: itself when it keeps its number, the new id when its words moved to
-    exactly one other id, `AMBIGUOUS_MOVE` when its words are shared and it did not keep its number, None when its
-    words are gone and so is its number."""
+    exactly one other id, `_AMBIGUOUS_MOVE` when its words are shared and it did not keep its number, None when its
+    words are gone and so is its number, `_REBOUND` when its words are gone but its number now holds other words
+    that cannot be shown to be this criterion reworded in place (the number holds another original criterion's
+    words, or the edits added more new-worded criteria than they removed old ones)."""
     old, new = _criteria_texts(original), _criteria_texts(edited)
+    old_words = set(old.values())
+    gone = [i for i, w in old.items() if not any(nw == w for nw in new.values())]
+    fresh = [i for i, w in new.items() if w not in old_words]
     out: dict[str, str | None] = {}
     for ident, words in old.items():
         same = [n for n, w in new.items() if w == words]
@@ -439,8 +446,12 @@ def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
             out[ident] = same[0]
         elif same:
             out[ident] = _AMBIGUOUS_MOVE
-        else:
+        elif ident not in new:
             out[ident] = None
+        elif new[ident] in old_words or len(gone) != len(fresh):
+            out[ident] = _REBOUND
+        else:
+            out[ident] = ident
     return out
 
 
@@ -455,6 +466,10 @@ def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, exp
                 new = explicit[t]
             elif derived.get(t) == _AMBIGUOUS_MOVE:
                 broken.append(f"{t} -> ambiguous")
+                new_targets.append(t)
+                continue
+            elif derived.get(t) == _REBOUND:
+                broken.append(f"{t} -> none")
                 new_targets.append(t)
                 continue
             elif derived.get(t) is not None:

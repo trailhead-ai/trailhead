@@ -1142,3 +1142,28 @@ def test_a_criterion_reworded_in_place_keeps_its_landing_without_a_rewrite(tmp_p
     code, out, _, written = run_repoint(tmp_path, capsys, original, edited)
 
     assert (code, out, written) == (0, "", edited)
+
+
+def test_a_landing_on_a_deleted_criterion_whose_number_a_later_one_slid_into_is_refused(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC2\n- **D2.** Two. → AC3\n"
+    original = crit_spec([(1, "Alpha."), (2, "Beta."), (3, "Gamma.")], decisions)
+    edited = crit_spec([(1, "Alpha."), (2, "Gamma.")], decisions)
+
+    code, out, err, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out, written) == (2, "", None)
+    assert "repoint-refused: D1 | AC2 | AC2 -> none" in err.splitlines()
+    assert "D2" not in err
+
+
+def test_a_landing_on_a_reworded_criterion_that_moved_past_an_inserted_one_is_refused(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC2\n"
+    original = crit_spec([(1, "Alpha."), (2, "Beta.")], decisions)
+    edited = crit_spec([(1, "Alpha."), (2, "Newly inserted."), (3, "Beta, reworded.")], decisions)
+
+    code, _, err, written = run_repoint(tmp_path, capsys, original, edited)
+    mapped = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "AC3"})
+
+    assert (code, written) == (2, None)
+    assert "repoint-refused: D1 | AC2 | AC2 -> none" in err.splitlines()
+    assert (mapped[0], landing_of(mapped[3], "D1")) == (0, "AC3")
