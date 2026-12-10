@@ -102,6 +102,13 @@ A worker started by the operator's answer (the step before it, script steps asid
 answer) gets two more inputs: `answer_file`, the absolute path of the stored words, and `answer_kind`, the
 answer's kind.
 
+A single worker step may carry `on_failure`, the name of another step (steps.py refuses a name that is no step, a
+group step and a step that is not a worker). When the step's failed attempts end its retries (`_parks_after`, the
+rule that otherwise parks `second-failure`), `next` routes to that step as it would for a reported outcome, and
+`returned` blocks no task: its output carries `route` (the step name) and no `blocked`, and its message says the
+run goes on to that step and to run next. The count of failed attempts belongs to one visit of the step, so a
+later visit to the worker starts again at attempt 1. A step without the field parks as before.
+
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
 `second-failure` (the failed attempts at a step, or at one branch of a group step, ended its retries: a failure is
 repairable when its reason-code is a report-format one, REPAIRABLE_REASONS, or its attempt-verdict carries a `detail`
@@ -644,6 +651,8 @@ def _after_worker(step, seq, here, history, stepfile, records) -> dict:
             return _park("no-route", step["name"])
         return _route(target, history, stepfile, records)
     if _parks_after(v["data"] for v in verdicts.values()):
+        if step["on_failure"]:
+            return _route(step["on_failure"], history, stepfile, records)
         return _park("second-failure", step["name"], reason_code=verdicts[last]["data"]["reason"], attempts=last)
     model = retry_model(history, step["name"])
     return _worker_action(step, phase="retry", seq=seq, attempt=last + 1, model=model, retry=True)
@@ -1610,6 +1619,14 @@ class Engine:
                 f"{b.last + 1}"
                 + (f" on the stronger model ({model})" if model != DEFAULT_MODEL else "")
                 + ". No record changed. Run next."
+            )
+            return self.say(out)
+        target = sf["steps"][state.step]["on_failure"]
+        if target:
+            out["route"] = target
+            out["message"] = (
+                f"The report at step {state.step} failed its check ({reason}) and its retries are over. The run goes "
+                f"on to step {target} instead, which starts at its first attempt. No record changed. Run next."
             )
             return self.say(out)
         task = self.task(state)

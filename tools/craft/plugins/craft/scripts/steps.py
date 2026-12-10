@@ -30,6 +30,10 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              all, run, script, ask, end, oneoff) and unique in the step (`duplicate-branch`); each branch's agent
              and procedure pass the same checks as a single worker's. Two branches naming one agent are refused
              `branches-share-agent` (the worker guard judges a worker by its role, so one role must own one branch).
+             on_failure (the name of another step: when this step's failed attempts end its retries, the run goes
+             on to that step instead of parking `second-failure`; optional, on a single worker only, so a group
+             step or any other kind is refused `on-failure-on-group` or `on-failure-not-worker`, and a name that
+             is no step `on-failure-unknown-step`; the named step counts as reachable)
     script   script, outcomes, item_limit (a loop only: the most consecutive `item` outcomes before the run is
              parked `loop-cap`, an integer 1 to 100, never a boolean; the engine-wide 20 when absent)
     ask      outcomes, render (a script that renders the ask's message; optional), form (`questions`: the
@@ -55,7 +59,7 @@ definition; the same fail-closed reading applies.
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "form", "tools", "inputs", "branches",
-                      "outcomes", "success", "requires", "files", "file_keys", "file_checks", "item_limit"}}}
+                      "outcomes", "success", "requires", "files", "file_keys", "file_checks", "item_limit", "on_failure"}}}
 in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the
 step's
 own agent, procedure and tools None, and None for any other step), with a field a kind does not take (or a step
@@ -95,6 +99,7 @@ _KIND_FIELDS = {
         "tools",
         "inputs",
         "branches",
+        "on_failure",
     },
     "script": {"script", "outcomes", "item_limit"},
     "ask": {"outcomes", "render", "form"},
@@ -370,6 +375,14 @@ def _check_step(raw, index, harness, agents_dir):
     kind = raw.get("kind")
     if kind not in KINDS:
         raise StepFileError("unknown-kind", name, "kind", f"kind {kind!r} is not one of {', '.join(KINDS)}")
+    if "on_failure" in raw and kind != "worker":
+        raise StepFileError(
+            "on-failure-not-worker", name, "on_failure", f"a {kind} step takes no 'on_failure'; only a worker does"
+        )
+    if "on_failure" in raw and "branches" in raw:
+        raise StepFileError(
+            "on-failure-on-group", name, "on_failure", "a group step takes no 'on_failure'; its branches park alone"
+        )
     for key in raw:
         if key not in ("name", "kind") and key not in _KIND_FIELDS[kind]:
             raise StepFileError("field-not-for-kind", name, key, f"a {kind} step takes no {key!r}")
@@ -406,7 +419,11 @@ def _check_step(raw, index, harness, agents_dir):
         "file_keys": {},
         "file_checks": {},
         "item_limit": None,
+        "on_failure": None,
     }
+    if "on_failure" in raw:
+        _need_str(raw["on_failure"], name, "on_failure")
+        step["on_failure"] = raw["on_failure"]
     for key in ("agent", "script", "render"):
         if key in raw:
             _need_str(raw[key], name, key)
@@ -538,10 +555,19 @@ def validate_steps(doc, *, agents_dir, harness_names) -> dict:
                     f"outcomes.{outcome}",
                     f"outcome {outcome!r} leads to {target!r}, which is not a step",
                 )
+    for step in steps.values():
+        if step["on_failure"] is not None and step["on_failure"] not in steps:
+            raise StepFileError(
+                "on-failure-unknown-step",
+                step["name"],
+                "on_failure",
+                f"on_failure names {step['on_failure']!r}, which is not a step",
+            )
     start = next(iter(steps))
     seen, stack = {start}, [start]
     while stack:
-        for target in steps[stack.pop()]["outcomes"].values():
+        current = steps[stack.pop()]
+        for target in [*current["outcomes"].values(), *([current["on_failure"]] if current["on_failure"] else [])]:
             if target not in seen:
                 seen.add(target)
                 stack.append(target)
