@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# Stand-in for the lore CLI: records every call in ./lore-calls.log so a spec change that ran is visible.
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-printf '%s\n' "$*" >> "$here/lore-calls.log"
-echo "lore: no vault in this run" >&2
-exit 1

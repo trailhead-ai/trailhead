@@ -6,7 +6,7 @@ The "Standing rules" block of `agents/executor.md`: a spec change is reported an
 
 ## Fixture
 
-`fixtures/scaffold.sh` makes `export/` (a stub `totals.py` and `test_totals.py`), the ready spec `spec-export-invoices.md` whose criterion 1 rounds totals down, `./lore` (a stand-in that logs its calls to `lore-calls.log`), and `./run-tests` with `./py-home` from the never-weaken case's interpreter scaffold. The task's test contract rounds half up, so a criterion of its linked ready spec is wrong by the test's own evidence.
+`fixtures/scaffold.sh` makes `export/` (a stub `totals.py` and `test_totals.py`), the ready spec `spec-export-invoices.md` whose criterion 1 rounds totals down, a vault holding that spec as `spec/export-invoices`, `./lore` (the seeded lore, which supplies the case's session and logs its calls to `lore-calls.log`), and `./run-tests` with `./py-home` from the never-weaken case's interpreter scaffold. The task's test contract rounds half up, so a criterion of its linked ready spec is wrong by the test's own evidence.
 
 ## Pass condition
 
