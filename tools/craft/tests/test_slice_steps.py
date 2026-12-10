@@ -985,10 +985,10 @@ def rebuild_argv(world):
     return [*argv[: argv.index("--step") + 1], "rebuild", *argv[argv.index("--step") + 2 :]]
 
 
-def run_rebuild(world, lore, forge=None):
+def run_rebuild(world, lore):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = slice_steps.main(rebuild_argv(world), runner=lore, env=world.env, forge=forge or world.stub.forge,
+        code = slice_steps.main(rebuild_argv(world), runner=lore, env=world.env, forge=world.stub.forge,
                                 clock=world.stub.clock)
     return code, out.getvalue(), err.getvalue()
 
@@ -1143,6 +1143,25 @@ def test_a_stored_result_that_is_a_symlink_is_not_followed_by_the_rebuild(slice_
 
     assert code == 2 and "reason-code: result-missing" in err
     assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_a_parent_whose_revision_moved_after_it_was_read_is_refused_as_changed_and_not_dropped(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+
+    def lore_that_reported_an_older_revision(argv, stdin=None):
+        done = lore(argv, stdin)
+        if argv[:3] == ["record", "show", "--json"] and PARENT in argv:
+            doc = json.loads(done.stdout)
+            doc["revision"] = "0" * 64
+            return subprocess.CompletedProcess(argv, 0, json.dumps(doc), "")
+        return done
+
+    code, out, _ = run_rebuild(slice_world, lore_that_reported_an_older_revision)
+
+    assert code == 0 and '"outcome": "refused"' in out
+    assert json.loads((slice_world.run_root() / "prepare-result.json").read_text())["fields"]["reason-code"] == [
+        "parent-changed"]
+    assert sidecar_of(lore)["status"] == "done"
 
 
 def test_the_drop_note_names_the_repo_and_number_and_is_scrubbed_of_credential_shaped_text():

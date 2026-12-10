@@ -27,10 +27,12 @@ by name and resolve the spec's vault themselves.
               slice parent the stored prepare result names is still a done slice parent of this spec and its pull
               request (the stored repo and number) is still closed without merge, moves the parent to dropped with
               a note naming the pull request (repo and number, never a title) in the `craft/rebuild-note`
-              annotation. A parent already dropped is adopted with no write. Outcomes: rebuilt, refused (the
-              reason-code is pr-changed when the pull request is now open, merged or another one, not-a-done-slice-
-              parent, the forge's or lore's own code otherwise). A refusal is stored in `prepare-result.json`, where
-              the stop-blocked message reads it; a success stores nothing, so the step can run again.
+              annotation. The move carries the revision read with the parent (lore's `--base`), so a parent that changed
+              since is refused `parent-changed`. A parent already dropped is adopted with no write. Outcomes: rebuilt,
+              refused (the reason-code is pr-changed when the pull request is now open, merged or another one,
+              branch-label-changed when the parent's craft/branch label is no longer the stored branch, not-a-done-
+              slice-parent, the forge's or lore's own code otherwise). A refusal is stored in `prepare-result.json`,
+              where the stop-blocked message reads it; a success stores nothing, so the step can run again.
 
 The proposal is found through the run's own log, never a path a worker supplied: the latest propose step the log
 shows, its last attempt with a report-outcome event, and that attempt's folder. Each script's own stdout is kept
@@ -282,7 +284,7 @@ def _rebuild(run: Run, runner, repo: str, forge, clock) -> str:
         read = sp.read_spec(runner, run.spec, None)
         if not PARENT_RE.fullmatch(parent):
             return _refuse_rebuild(run, "not-a-done-slice-parent")
-        sidecar, _, _, _ = sw.read_record(runner, read.vault, parent, "task-not-found", personal_only=False)
+        sidecar, _, revision, _ = sw.read_record(runner, read.vault, parent, "task-not-found", personal_only=False)
     except Refusal as r:
         return _refuse_rebuild(run, r.reason_code)
     if parent_coverage.is_slice_parent(sidecar, run.spec, ("dropped",)):
@@ -301,9 +303,12 @@ def _rebuild(run: Run, runner, repo: str, forge, clock) -> str:
     if now.states.get(parent) != "closed" or now.pulls.get(parent) != stored:
         return _refuse_rebuild(run, "pr-changed", "remedy: the pull request is no longer the one closed without merge, so nothing was "
                                                   "dropped; slice again to see where it stands")
-    done = runner(["record", "update", parent, "--vault", read.vault, "--status", "dropped",
+    done = runner(["record", "update", parent, "--vault", read.vault, "--base", revision, "--status", "dropped",
                    "--annotation", f"{NOTE_KEY}={rebuild_note(stored.repo, stored.number)}"])
     if done.returncode != 0:
+        if "changed after you read it" in done.stderr:
+            return _refuse_rebuild(run, "parent-changed", "remedy: the parent changed after the check, so nothing was "
+                                                          "dropped; slice again to see where it stands")
         return _refuse_rebuild(run, _lore_code(done.stderr))
     return "rebuilt"
 
