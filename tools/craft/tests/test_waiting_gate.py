@@ -695,6 +695,156 @@ def test_answer_with_a_removed_entry_keeps_removed_entry():
     assert answer_code(proposed, prior) == "removed-entry"
 
 
+# --- the put-back path -------------------------------------------------------
+
+PUT_BACK = (TODAY, "waiting", "put back by an undo")
+
+
+def put_back_code(proposed, prior, today=ANSWER_DAY):
+    try:
+        waiting_gate.certify_put_back(prior, proposed, today)
+    except Refusal as r:
+        return r.reason_code
+    return None
+
+
+def _answered_hist(status):
+    words = waiting.CLOSED_WORDING if status == "closed" else "earlier"
+    return WAITING + (("2026-11-03", status, words),)
+
+
+@pytest.mark.parametrize("status", ["passed", "failed", "closed"])
+def test_one_put_back_line_on_an_answered_pending_check_certifies_on_the_put_back_path_only(
+    tmp_path, status
+):
+    hist = _answered_hist(status)
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + (PUT_BACK,)))
+
+    assert waiting_gate.PUT_BACK_WORDS == "put back by an undo"
+    assert put_back_code(proposed, prior) is None
+    assert answer_code(proposed, prior) == "entry-not-waiting"
+    refused(check(proposed, prior, tmp_path), "status-transition")
+    with pytest.raises(Refusal) as e:
+        waiting_gate.certify(prior, proposed)
+    assert e.value.reason_code == "status-transition"
+
+
+def test_a_put_back_beside_other_entries_certifies():
+    hist = _answered_hist("passed")
+    prior = with_section(pending("AC8", "b"), aside(), pending(hist=hist))
+    proposed = with_section(pending("AC8", "b"), aside(), pending(hist=hist + (PUT_BACK,)))
+    assert put_back_code(proposed, prior) is None
+
+
+def test_a_put_back_on_an_entry_already_waiting_is_refused():
+    proposed = with_section(pending(hist=WAITING + (PUT_BACK,)))
+    assert put_back_code(proposed, PRIOR_ONE) == "put-back-entry-waiting"
+
+
+def test_a_put_back_on_a_released_entry_is_refused():
+    hist = WAITING + (("2026-11-03", "released", "shipped"),)
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + (PUT_BACK,)))
+    assert put_back_code(proposed, prior) == "put-back-entry-not-answered"
+
+
+def test_a_put_back_on_a_set_aside_entry_is_refused():
+    hist = (("2026-11-02", "waiting", "blocked"), ("2026-11-03", "passed", "ok"))
+    prior = with_section(aside(hist=hist))
+    proposed = with_section(aside(hist=hist + (PUT_BACK,)))
+    assert put_back_code(proposed, prior) == "put-back-not-pending-check"
+
+
+def test_two_put_backs_in_one_body_are_refused():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist), pending("AC8", "b", hist=hist))
+    proposed = with_section(
+        pending(hist=hist + (PUT_BACK,)), pending("AC8", "b", hist=hist + (PUT_BACK,))
+    )
+    assert put_back_code(proposed, prior) == "more-than-one-put-back"
+
+
+def test_two_put_back_lines_on_one_entry_are_refused():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + (PUT_BACK, PUT_BACK)))
+    assert put_back_code(proposed, prior) == "more-than-one-put-back"
+
+
+def test_a_put_back_dated_another_day_is_refused():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + (("2026-11-04", "waiting", "put back by an undo"),)))
+    assert put_back_code(proposed, prior) == "put-back-not-dated-today"
+
+
+def test_the_put_back_date_is_the_one_the_caller_passes():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + (PUT_BACK,)))
+    assert put_back_code(proposed, prior, date(2026, 11, 6)) == "put-back-not-dated-today"
+
+
+@pytest.mark.parametrize(
+    "words", ["", "put back", "put back by an undo, thanks", "Put back by an undo", "waiting again"]
+)
+def test_a_put_back_with_other_words_than_the_fixed_words_is_refused(words):
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + ((TODAY, "waiting", words),)))
+    assert put_back_code(proposed, prior) == "put-back-words-invalid"
+
+
+@pytest.mark.parametrize("status", ["passed", "failed", "closed", "released"])
+def test_a_put_back_line_with_another_status_is_refused(status):
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + ((TODAY, status, "put back by an undo"),)))
+    assert put_back_code(proposed, prior) == "put-back-status-invalid"
+
+
+@pytest.mark.parametrize("edit", ["dropped", "edited"])
+def test_a_put_back_with_an_earlier_history_line_dropped_or_edited_is_refused(edit):
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    kept = hist[1:] if edit == "dropped" else (hist[0], ("2026-11-03", "passed", "reworded"))
+    proposed = with_section(pending(hist=kept + (PUT_BACK,)))
+    assert put_back_code(proposed, prior) == "history-rewritten"
+
+
+def test_a_put_back_with_a_changed_field_is_refused():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(check="another", hist=hist + (PUT_BACK,)))
+    assert put_back_code(proposed, prior) == "entry-changed"
+
+
+def test_a_put_back_with_a_changed_class_is_refused():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(cls=HUMAN, hist=hist + (PUT_BACK,)))
+    assert put_back_code(proposed, prior) == "entry-changed"
+
+
+def test_a_put_back_with_a_change_outside_waiting_is_refused():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + (PUT_BACK,))).replace("prose", "edited prose")
+    assert put_back_code(proposed, prior) == "change-outside-waiting"
+
+
+def test_a_put_back_that_adds_an_entry_is_refused():
+    hist = _answered_hist("passed")
+    prior = with_section(pending(hist=hist))
+    proposed = with_section(pending(hist=hist + (PUT_BACK,)), pending("AC8", "b"))
+    assert put_back_code(proposed, prior) == "put-back-adds-entry"
+
+
+def test_a_body_with_no_put_back_is_refused_on_the_put_back_path():
+    assert put_back_code(PRIOR_ONE, PRIOR_ONE) == "put-back-missing"
+
+
 # --- a class on the general path ---------------------------------------------
 
 
