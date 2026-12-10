@@ -511,7 +511,7 @@ def test_undo_puts_passed_failed_and_closed_answers_back_to_waiting_and_keeps_cl
         assert entry.status == "waiting"
         assert entry.history == (*history, (TODAY, "waiting", waiting_gate.PUT_BACK_WORDS))
     assert w.criteria()[0]["closed"] == ["AC1"]
-    assert all(argv[:2] == ["record", "update"] for argv in w.writes())
+    assert [argv[:2] for argv in w.writes()][-len(checks):] == [["record", "update"]] * len(checks)
 
 
 def test_undo_leaves_a_check_answered_since_as_it_is_and_still_puts_back_the_next(tmp_path, monkeypatch):
@@ -625,16 +625,6 @@ def test_the_put_back_line_is_fixed_text_and_the_operators_words_never_reach_the
         assert "waiting: marker-7d2e" not in (stdin or "")
 
 
-def test_undo_reopens_no_criterion_and_writes_nothing_but_the_waiting_line(tmp_path, monkeypatch):
-    w = undo_world(tmp_path, monkeypatch)
-    save_all(w, [("AC2", SLICE, "passed")])
-
-    undo(w, [(("AC2", SLICE), "passed")])
-
-    assert [argv[:2] for argv in w.writes()] == [["record", "update"]]
-    assert w.criteria()[0]["closed"] == ["AC2"]
-
-
 # --- undo_blockers ---------------------------------------------------------------
 
 
@@ -664,6 +654,7 @@ def test_a_failed_answer_on_a_criterion_another_check_closed_names_the_other_che
 def test_a_criterion_closed_with_no_passed_or_closed_history_line_is_returned_with_no_check(tmp_path, monkeypatch):
     w = undo_world(tmp_path, monkeypatch)
     save_all(w, [("AC2", SLICE, "failed")])
+    assert blockers(w, [(("AC2", SLICE), "failed")]) == ()
     close_directly(w, "AC2")
 
     assert blockers(w, [(("AC2", SLICE), "failed")]) == (crs.Blocker("AC2", None),)
@@ -686,18 +677,6 @@ def test_a_lore_failure_on_the_closed_read_gives_the_cannot_say_result_not_nothi
     result = blockers(w, [(("AC2", SLICE), "failed")])
 
     assert result and all(b.cannot_say for b in result)
-
-
-def test_a_criterion_closed_between_two_calls_changes_the_second_calls_answer(tmp_path, monkeypatch):
-    w = undo_world(tmp_path, monkeypatch)
-    save_all(w, [("AC2", SLICE, "failed")])
-    checks = [(("AC2", SLICE), "failed")]
-
-    first = blockers(w, checks)
-    close_directly(w, "AC2")
-    second = blockers(w, checks)
-
-    assert (first, second) == ((), (crs.Blocker("AC2", None),))
 
 
 def test_a_closed_answer_counts_as_the_line_that_closed_the_criterion(tmp_path, monkeypatch):

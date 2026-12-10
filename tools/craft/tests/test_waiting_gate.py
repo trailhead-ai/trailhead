@@ -772,18 +772,16 @@ def test_two_put_back_lines_on_one_entry_are_refused():
     assert put_back_code(proposed, prior) == "more-than-one-put-back"
 
 
-def test_a_put_back_dated_another_day_is_refused():
+@pytest.mark.parametrize(
+    "line_date, caller_date",
+    [("2026-11-04", None), (TODAY, date(2026, 11, 6))],
+)
+def test_the_put_back_date_is_the_one_the_caller_passes(line_date, caller_date):
     hist = _answered_hist("passed")
     prior = with_section(pending(hist=hist))
-    proposed = with_section(pending(hist=hist + (("2026-11-04", "waiting", "put back by an undo"),)))
-    assert put_back_code(proposed, prior) == "put-back-not-dated-today"
-
-
-def test_the_put_back_date_is_the_one_the_caller_passes():
-    hist = _answered_hist("passed")
-    prior = with_section(pending(hist=hist))
-    proposed = with_section(pending(hist=hist + (PUT_BACK,)))
-    assert put_back_code(proposed, prior, date(2026, 11, 6)) == "put-back-not-dated-today"
+    proposed = with_section(pending(hist=hist + ((line_date, "waiting", "put back by an undo"),)))
+    args = () if caller_date is None else (caller_date,)
+    assert put_back_code(proposed, prior, *args) == "put-back-not-dated-today"
 
 
 @pytest.mark.parametrize(

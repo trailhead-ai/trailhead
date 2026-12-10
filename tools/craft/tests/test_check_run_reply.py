@@ -125,7 +125,7 @@ def test_stop_wins_when_undo_and_a_stop_are_in_the_same_choice_form_reply():
     assert isinstance(read, rr.Stopped)
 
 
-def test_undo_is_refused_as_before_when_undo_is_not_allowed():
+def test_undo_is_an_unreadable_reply_when_undo_is_not_offered():
     text = rr.read_batch_reply("undo", IDS)
     assert isinstance(text, rr.Refused) and "line 1" in text.reason
     assert isinstance(rr.read_batch_reply("undo", IDS, allow_undo=False), rr.Refused)
