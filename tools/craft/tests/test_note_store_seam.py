@@ -141,6 +141,16 @@ def test_every_worked_example_the_spec_template_states_carries_a_known_verdict()
         "expected the `## Acceptance Criteria` comment to carry worked examples of both "
         f"verdicts, extracted: {sorted(set(verdicts))}"
     )
+    examples = _criterion_examples()
+    pinned = [(v, c.split("\n  - ", 1)[1]) for v, c in examples if "\n  - " in c]
+    assert ("Conformant", True) in {(v, "`" not in sub) for v, sub in pinned}, (
+        "no Conformant worked example carries a nested sub-bullet pinning a wording, so the "
+        "sub-bullet check in the gate test has nothing to run on"
+    )
+    assert ("Refused", True) in {(v, "`" in sub) for v, sub in pinned}, (
+        "no Refused worked example carries a nested sub-bullet pinning an identifier in a code span, "
+        "so the sub-bullet check in the gate test has nothing to run on"
+    )
 
 
 @pytest.mark.parametrize(
@@ -155,14 +165,13 @@ def test_the_criterion_gate_draws_the_verdict_each_worked_example_is_labelled_wi
         assert result.returncode == 0, f"the gate refuses a Conformant example:\n{criterion}\n{output}"
     else:
         assert result.returncode != 0, f"the gate certifies a Refused example:\n{criterion}\n{output}"
-
-
-def test_the_worked_examples_teach_a_sub_point_pinning_a_wording_and_one_pinning_an_identifier():
-    examples = _criterion_examples()
-    conformant = [c for v, c in examples if v == "Conformant" and "\n  - " in c]
-    refused = [c for v, c in examples if v == "Refused" and "\n  - " in c and "`" in c.split("\n  - ", 1)[1]]
-    assert conformant, "no Conformant worked example carries a nested sub-bullet pinning a wording"
-    assert refused, "no Refused worked example carries a nested sub-bullet pinning an identifier in a code span"
+    if "\n  - " in criterion:
+        parent = criterion.split("\n  - ", 1)[0]
+        bare = _run_gate("criterion_gate", _spec_declaring(parent))
+        assert bare.returncode == 0, (
+            f"the criterion without its sub-bullet is refused, so the sub-bullet is not what decides "
+            f"the verdict:\n{parent}\n{bare.stdout}{bare.stderr}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -194,14 +203,16 @@ def _filled_spec(decisions_body: str) -> str:
     start = text.index("## Maturity")
     end = text.index("## Acceptance Criteria")
     text = f"{text[:start]}## Maturity\n- trailhead: production\n\n{text[end:]}"
-    marker = "## Related"
-    return text.replace(marker, f"## Decisions\n\n{decisions_body}\n{marker}", 1)
+    start, end = text.index("## Decisions"), text.index("## Related")
+    return f"{text[:start]}## Decisions\n\n{decisions_body}\n{text[end:]}"
 
 
 @pytest.mark.parametrize("variant", sorted(_DECISIONS_BODIES))
 def test_a_spec_filled_from_the_template_with_a_decisions_section_still_certifies(variant: str):
     spec = _filled_spec(_DECISIONS_BODIES[variant])
-    assert "## Decisions" in _template("spec"), "the shipped template has no `## Decisions` section"
+    assert re.findall(r"^## Decisions[ \t]*$", spec, re.M) == ["## Decisions"], (
+        "the filled spec must carry the template's one Decisions section, filled, not a second heading"
+    )
     for gate in ("criterion_gate", "candidate_set"):
         result = _run_gate(gate, spec)
         assert result.returncode == 0, f"{gate} refuses the filled spec ({variant}):\n{result.stdout}{result.stderr}"
