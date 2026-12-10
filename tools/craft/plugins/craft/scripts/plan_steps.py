@@ -16,7 +16,10 @@ find the run and is never passed on.
               (`plan-inputs.json`). Outcomes: gathered, refused.
 
     write     runs plan_write.py over the plan the latest accepted design attempt wrote (found through the run's log,
-              never a path a worker names). Outcomes: written, stale, refused. Writes `write-result.json`.
+              never a path a worker names), or over the run directory's `adapted-plan.json` in its place when that file
+              exists (spec_adapt.py writes it when the spec changed after the plan was written; a malformed one is
+              refused by plan_write.py, never read as the design plan). Outcomes: written, stale, refused. Writes
+              `write-result.json`.
 
     council   runs council_inputs.py: writes the reviewers' inputs file (`council-inputs.json`). The scope is `revision`
               when the apply step routed into this step (the council then reviews only the tasks the revision
@@ -81,6 +84,7 @@ import plan_prepare  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
+import spec_adapt  # noqa: E402
 import spec_parts as sp  # noqa: E402
 from gate_plumbing import Refusal  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
@@ -149,8 +153,9 @@ def _write(run: slice_steps.Run, repo: str, runner, step: str) -> str:
     attempt = slice_steps.latest_attempt(run, DESIGN_STEP)
     if attempt is None:
         raise StepFailed("no-design-attempt", "the run holds no accepted design attempt")
-    argv = ["--parent", run.spec, "--plan", str(attempt[0] / PLAN_FILE), "--dir", str(run.root), "--run", run.runid,
-            "--repo", repo]
+    adapted = run.root / spec_adapt.ADAPTED_PLAN_FILE
+    plan = adapted if os.path.lexists(adapted) else attempt[0] / PLAN_FILE
+    argv = ["--parent", run.spec, "--plan", str(plan), "--dir", str(run.root), "--run", run.runid, "--repo", repo]
     outcome, fields = slice_steps._run_script(plan_write.main, argv, OUTCOMES[step], runner, "plan_write.py")
     _store(run, step, outcome, fields)
     return outcome

@@ -52,10 +52,11 @@ This module is also the library the plan and build rituals use: `read_adaptation
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -64,15 +65,21 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import checklist_gather  # noqa: E402
 import covers_gate  # noqa: E402
+import followup_dispose  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
 import handed_out  # noqa: E402
+import markdown_section  # noqa: E402
 import parent_coverage  # noqa: E402
+import plan_apply  # noqa: E402
+import plan_shape  # noqa: E402
 import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
 from criterion_gate import scrub_credential_shaped  # noqa: E402
-from gate_plumbing import Refusal, emit_refusal  # noqa: E402
+from gate_plumbing import Refusal, emit_refusal, safe, safe_keeping_paths  # noqa: E402
+from observation_gate import _ends_inside_masked_region  # noqa: E402
+from slice_create import IntentLog  # noqa: E402
 
 PROG = "spec_adapt.py"
 ADAPTED_LABEL = "craft/adapted-entries"
@@ -80,7 +87,16 @@ _NUMBER_RE = re.compile(r"[1-9][0-9]{0,8}")
 _DIFF_CRITERION_RE = re.compile(r"^([-+])(- \*\*AC\d+\.\*\*.*)$")
 _ID_RE = re.compile(r"^- \*\*(AC\d+)\.\*\*")
 INPUTS_FILE = "adapt-inputs.json"
+REVISION_FILE = "adapt-revision.json"
+ADAPTED_PLAN_FILE = "adapted-plan.json"
+ADAPTED_CRITERIA_FILE = "adapted-criteria.json"
+INTENT_FILE = "adapt-intent.jsonl"
 UNBUILT_STATUSES = ("open", "ready")
+ACTIONS = ("keep", "revise", "drop")
+REVISION_FIELDS = ("delivers", "test_contract", "files")
+EXPLANATION_MAX = 500
+RESULT_FILE = "write-result.json"
+BASE_FILE = plan_write.BASE_FILE
 
 
 class _Parser(argparse.ArgumentParser):
@@ -308,6 +324,7 @@ class AdaptPlan:
     needs_worker: bool
     not_adapted: list[int]
     inputs: dict | None
+    criteria: dict | None = None
 
     def as_json(self, inputs_file: str | None = None) -> dict:
         edit = self.covers_edit
@@ -380,6 +397,7 @@ def plan_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
     built = [n for n, _ in children if n not in unbuilt]
     nothing_left = edit is not None and not edit.covers and not edit.partial
     needs_worker = bool((removed | reworded) & set(held)) and bool(unbuilt)
+    criteria = _criteria_words(facts, _criterion_map(read.body))
     inputs = None
     if needs_worker:
         inputs = {
@@ -394,7 +412,7 @@ def plan_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
                 }
                 for entry in facts["entries"]
             ],
-            "criteria": _criteria_words(facts, _criterion_map(read.body)),
+            "criteria": criteria,
             "tasks": [{"name": n, "body": _stored(runner, read.vault, n).body} for n in unbuilt],
         }
     return AdaptPlan(
@@ -408,6 +426,7 @@ def plan_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
         needs_worker=needs_worker,
         not_adapted=facts["not-adapted"],
         inputs=inputs,
+        criteria=criteria,
     )
 
 
@@ -431,6 +450,526 @@ def write_adapt_inputs(result: AdaptPlan, run_dir) -> Path | None:
     path = Path(run_dir) / INPUTS_FILE
     sp.write_json_atomically(str(path), _scrubbed(result.inputs))
     return path
+
+
+# --- the apply ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TaskRevision:
+    """One task of the worker's revision file: `action` is keep, revise or drop. The three content fields are
+    set for a revise only; `explanation` is the worker's words, shown in the notice and never written."""
+
+    name: str
+    action: str
+    delivers: str | None
+    test_contract: str | None
+    files: list[str] | None
+    explanation: str
+
+
+@dataclass(frozen=True)
+class Edit:
+    """One edit apply made (or, for a replay, none): the record, what kind of edit and its text before and after."""
+
+    record: str
+    kind: str
+    before: str | None
+    after: str | None
+    explanation: str | None = None
+
+    def as_json(self) -> dict:
+        return {
+            "record": self.record,
+            "kind": self.kind,
+            "before": self.before,
+            "after": self.after,
+            "explanation": self.explanation,
+        }
+
+
+@dataclass
+class AdaptResult:
+    parent: str
+    entries: list[int]
+    edits: list[Edit] = field(default_factory=list)
+    kept: list[str] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+
+    def as_json(self) -> dict:
+        return {
+            "parent": self.parent,
+            "entries": self.entries,
+            "edits": [e.as_json() for e in self.edits],
+            "kept": self.kept,
+            "files": self.files,
+        }
+
+
+def _bad_revision(code: str, what: str) -> Refusal:
+    return Refusal(what, code, 1)
+
+
+def _unsafe(check, value, where: str):
+    """`check(value, where)` of a plan_shape field check; its refusal becomes `bad-type` or `unsafe-plan-field`."""
+    try:
+        return check(value, where)
+    except plan_shape._Bad as bad:
+        code = "bad-type" if bad.code == "bad-type" else "unsafe-plan-field"
+        raise _bad_revision(code, f"{where}: {bad}") from None
+
+
+def _revised_fields(item: dict) -> tuple[str, str, list[str]]:
+    delivers = _unsafe(plan_shape._text, item["delivers"], "delivers")
+    if plan_shape._RESOLVES_OPENING.search(delivers):
+        raise _bad_revision("unsafe-plan-field", "delivers must not open with a Resolves token")
+    contract = _unsafe(plan_shape._text, item["test_contract"], "test_contract")
+    if not plan_shape._EXTENDS.match(contract):
+        raise _bad_revision("unsafe-plan-field", "the test contract must open with an Extends line")
+    if _ends_inside_masked_region(plan_write._contract_lines(contract)):
+        raise _bad_revision("unsafe-plan-field", "the test contract leaves a code fence or an HTML comment open")
+    files = item["files"]
+    if not isinstance(files, list):
+        raise _bad_revision("bad-type", "files must be a list")
+    for path in files:
+        _unsafe(lambda v, where: plan_shape._path(v), path, "files")
+        if plan_write._FILE_RE.fullmatch(path) is None or safe_keeping_paths(path) != path:
+            raise _bad_revision("unsafe-plan-field", "a files item holds a character a path may not")
+    return delivers, contract, list(files)
+
+
+def _task_revision(item) -> TaskRevision:
+    if not isinstance(item, dict):
+        raise _bad_revision("bad-type", "a task of the revision must be an object")
+    allowed = {"name", "action", "explanation", *REVISION_FIELDS}
+    if not {"name", "action"} <= set(item) or set(item) - allowed:
+        raise _bad_revision("revision-keys", "a task needs name and action and may hold only the documented keys")
+    name, action, explanation = item["name"], item["action"], item.get("explanation", "")
+    if not (isinstance(name, str) and isinstance(action, str) and isinstance(explanation, str)):
+        raise _bad_revision("bad-type", "name, action and explanation must be strings")
+    if action not in ACTIONS:
+        raise _bad_revision("bad-action", f"action must be one of {', '.join(ACTIONS)}")
+    given = [k for k in REVISION_FIELDS if k in item]
+    if (action == "revise" and len(given) != len(REVISION_FIELDS)) or (action != "revise" and given):
+        raise _bad_revision("revision-keys", "only a revise carries delivers, test_contract and files, and carries all")
+    if not plan_shape.valid_title(name):
+        raise _bad_revision("unsafe-plan-field", "a task name must satisfy the title rule")
+    delivers = contract = files = None
+    if action == "revise":
+        delivers, contract, files = _revised_fields(item)
+    return TaskRevision(name, action, delivers, contract, files, scrub_credential_shaped(explanation)[:EXPLANATION_MAX])
+
+
+def load_revision(path) -> list[TaskRevision]:
+    """The tasks of the revision file at `path`, each checked: `{"tasks": [{name, action, explanation?, delivers,
+    test_contract, files}]}`, a revise carrying the last three and a keep or drop none. Every failure is a
+    `Refusal`: `revision-not-readable`, `revision-keys`, `bad-type`, `bad-action`, `duplicate-task` or
+    `unsafe-plan-field` (a name failing valid_title, a delivers, test contract or file failing the plan shape's own
+    checks, a contract without its Extends line or leaving a fence open, a credential-shaped string)."""
+    try:
+        raw = Path(path).read_bytes()
+        if len(raw) > plan_shape.MAX_PLAN_BYTES:
+            raise ValueError
+        doc = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        raise _bad_revision("revision-not-readable", "the revision file is not readable JSON within the size cap")
+    if not isinstance(doc, dict) or set(doc) != {"tasks"}:
+        raise _bad_revision("revision-keys", "the revision file must be one object with exactly the key tasks")
+    if not isinstance(doc["tasks"], list):
+        raise _bad_revision("bad-type", "tasks must be a list")
+    tasks = [_task_revision(item) for item in doc["tasks"]]
+    names = [t.name for t in tasks]
+    if len(set(names)) != len(names):
+        raise _bad_revision("duplicate-task", "a task is named twice in the revision file")
+    return tasks
+
+
+def drop_reason(numbers: list[int]) -> str:
+    """The reason a dropped task records, built from the amend's change-history entry numbers alone."""
+    label = "entry" if len(numbers) == 1 else "entries"
+    return f"the spec's change history {label} {', '.join(map(str, numbers))} removed a criterion this task delivered"
+
+
+def adapt_sentence(numbers: list[int], dropped: list[str], revised: list[str]) -> str:
+    """The sentence the Plan section's Reviewability line gains: the entry numbers and the titles of the tasks
+    dropped and revised, nothing a worker or the operator wrote."""
+    label = "entry" if len(numbers) == 1 else "entries"
+    text = f"Adapted to spec change-history {label} {', '.join(map(str, numbers))}"
+    if dropped:
+        text += f"; dropped: {', '.join(dropped)}"
+    if revised:
+        text += f"; revised: {', '.join(revised)}"
+    return safe(text + ".")
+
+
+@dataclass(frozen=True)
+class _Task:
+    sidecar: dict
+    raw: str
+    body: str
+    revision: str
+
+
+def _read_task(runner, vault: str, name: str) -> _Task:
+    sidecar, raw, revision, layer = sw.read_record(runner, vault, f"task/{name}", "task-not-found", personal_only=False)
+    body = checklist_gather._unescape(raw) if layer == "shared" else raw
+    return _Task(sidecar, raw, body, revision)
+
+
+def _fresh_unbuilt(runner, vault: str, parent: str, name: str) -> _Task:
+    """The task as it stands now, which must still be unbuilt: its status open or ready and the parent's handed-out
+    mark not naming it. The status and the mark are read again here, immediately before each write, because a
+    task can turn built after the inputs were read and the mark does not move a revision."""
+    task = _read_task(runner, vault, name)
+    if task.sidecar.get("status") not in UNBUILT_STATUSES or task.sidecar.get("parent") != parent:
+        raise Refusal(f"task/{name} is built, so it is not adapted", "built-task", 1)
+    if name in handed_out.read_handed_out(runner, parent):
+        raise Refusal(f"task/{name} was handed to an executor, so it is not adapted", "built-task", 1)
+    return task
+
+
+def _revised_body(task: _Task, rev: TaskRevision, spec: str, name: str) -> str:
+    found = plan_apply._CHILD.fullmatch(task.body)
+    if found is None:
+        raise Refusal(f"task/{name} is not in the form the plan wrote", "task-unreadable", 1)
+    resolves = plan_apply._RESOLVES.findall(found.group(2))
+    return plan_write._child_body(
+        {"delivers": rev.delivers, "test_contract": rev.test_contract, "files": rev.files, "resolves": resolves}, spec
+    )
+
+
+@dataclass(frozen=True)
+class _Run:
+    dir: Path
+    written: bool
+
+
+def _json_file(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _read_runs(run_dirs, parent: str) -> list[_Run]:
+    """The runs among `run_dirs` that have gathered their inputs for `parent`, each with whether its plan is
+    written. A run with no readable plan-base.json for this parent is not one of them; a write-result.json that
+    exists and cannot be read refuses `run-result-unreadable`."""
+    runs = []
+    for raw in run_dirs:
+        folder = Path(raw)
+        base = _json_file(folder / BASE_FILE)
+        if not isinstance(base, dict) or base.get("parent") != parent:
+            continue
+        written = False
+        if (folder / RESULT_FILE).exists():
+            result = _json_file(folder / RESULT_FILE)
+            if not isinstance(result, dict):
+                raise Refusal(f"{RESULT_FILE} cannot be read", "run-result-unreadable", 1)
+            written = result.get("outcome") == "written"
+        plan_write.read_adapted_revisions(folder)
+        runs.append(_Run(folder, written))
+    return runs
+
+
+def _extend_reviewability(body: str, sentence: str) -> str | None:
+    """`body` with `sentence` at the end of the Plan section's Reviewability line (unchanged when it is there
+    already), every other line as it was; None when the section or the line is missing."""
+    lines, masked = markdown_section.split_body(body)
+    try:
+        located = markdown_section.section_range(lines, masked, plan_write.PLAN_HEADING, "duplicate-plan-heading")
+    except Exception:
+        return None
+    if located is None:
+        return None
+    for i in range(located[0] + 1, located[1]):
+        if not masked[i] and lines[i].startswith("**Reviewability:**"):
+            if sentence not in lines[i]:
+                lines[i] = f"{lines[i].rstrip()} {sentence}"
+            return "\n".join(lines)
+    return None
+
+
+def _reviewability_line(body: str) -> str:
+    return next((ln for ln in body.splitlines() if ln.startswith("**Reviewability:**")), "")
+
+
+def _coverage_text(covers: list[str], partial: list[str], observations: list[str]) -> str:
+    lines = [f"Covers: {', '.join(covers)}"] if covers else []
+    lines += [f"Partially covers: {', '.join(partial)}"] if partial else []
+    return "\n".join([*lines, *observations])
+
+
+class _Apply:
+    """One apply: everything read and checked up front, then the writes in order, each against a fresh read."""
+
+    def __init__(self, runner, plan: AdaptPlan, revision_path, run_dirs, numbers: list[int], vault: str | None):
+        self.runner, self.plan, self.numbers = runner, plan, numbers
+        spec = sp.read_spec(runner, plan.spec, vault)
+        self.vault, self.spec_body = spec.vault, spec.body
+        self.parent_id = f"task/{plan.parent}"
+        self.result = AdaptResult(plan.parent, numbers)
+        self.landed: list[str] = []
+        self.note = followup_dispose._dropped_note(drop_reason(numbers))
+        if plan.nothing_left:
+            raise Refusal(
+                "every criterion the parent covers left the spec, so there is nothing left to build; "
+                "remedy: set the slice parent aside, or restore a criterion through /lore:correct, then adapt again",
+                "nothing-left",
+                1,
+            )
+        if revision_path is None and plan.needs_worker:
+            raise Refusal("the plan calls for a worker, so a revision file is needed", "revision-missing", 1)
+        self.revs = load_revision(revision_path) if revision_path is not None else []
+        self._judge_revs()
+        self.runs = _read_runs(run_dirs, plan.parent)
+        self.written = [r for r in self.runs if r.written]
+        self._judge_parent()
+        digest = hashlib.sha256(
+            json.dumps([plan.parent, numbers, [t.__dict__ for t in self.revs]], sort_keys=True).encode()
+        ).hexdigest()[:12]
+        log_dir = Path(revision_path).parent if revision_path is not None else (self.runs[0].dir if self.runs else None)
+        self.digest = digest
+        self.log = IntentLog(log_dir / INTENT_FILE) if log_dir is not None else None
+
+    # --- the checks, before any write ---
+
+    def _judge_revs(self) -> None:
+        plan = self.plan
+        known = {*plan.unbuilt, *plan.built}
+        self.titles: dict[str, str] = {}
+        for rev in self.revs:
+            if rev.name not in known:
+                raise Refusal(f"task/{rev.name} is no child of the parent", "unknown-task", 1)
+            if rev.action == "drop" and plan.covers_edit is None:
+                raise Refusal(
+                    f"no covered criterion left the spec, so task/{rev.name} has no changed criterion behind a drop",
+                    "drop-without-change",
+                    1,
+                )
+        for rev in sorted(self.revs, key=lambda r: r.name):
+            if rev.action == "drop" and self._drop_landed(rev.name):
+                self.titles[rev.name] = str(_read_task(self.runner, self.vault, rev.name).sidecar.get("title", rev.name))
+                continue
+            task = _fresh_unbuilt(self.runner, self.vault, plan.parent, rev.name)
+            self.titles[rev.name] = str(task.sidecar.get("title", rev.name))
+            if rev.action == "revise":
+                _revised_body(task, rev, plan.spec, rev.name)
+
+    def _drop_landed(self, name: str) -> bool:
+        return followup_dispose._drop_landed(self.runner, self.vault, name, self.note)
+
+    def _lists(self, cov: parent_coverage.ParentCoverage) -> tuple[list[str], list[str], list[str]]:
+        edit = self.plan.covers_edit
+        held = set(cov.covers) | set(cov.partial)
+        gone = set(edit.dropped) if edit else set()
+        return (
+            [c for c in cov.covers if c not in gone],
+            [c for c in cov.partial if c not in gone],
+            [c for c in (edit.dropped if edit else []) if c in held],
+        )
+
+    def _judge_parent(self) -> None:
+        stored = _stored(self.runner, self.vault, self.plan.parent)
+        cov = parent_coverage.ParentCoverage(stored.body)
+        covers, partial, dropped = self._lists(cov)
+        if dropped:
+            if not covers and not partial:
+                raise Refusal("the adapt would leave the parent covering nothing", "nothing-left", 1)
+            parent_coverage.certify_covers(self.spec_body, covers, partial)
+        label = gather._labels(stored.sidecar).get(ADAPTED_LABEL)
+        if label is not None:
+            parse_adapted_entries(label)
+        self.sentence = adapt_sentence(
+            self.numbers,
+            [self.titles[r.name] for r in sorted(self.revs, key=lambda r: r.name) if r.action == "drop"],
+            [self.titles[r.name] for r in sorted(self.revs, key=lambda r: r.name) if r.action == "revise"],
+        )
+        if self.written:
+            plan_apply.read_current(self.runner, self.plan.parent)
+            if _extend_reviewability(stored.body, self.sentence) is None:
+                raise Refusal("the parent's plan section has no Reviewability line", "no-plan", 1)
+
+    # --- the writes ---
+
+    def _logged(self, kind: str, record_id: str, write) -> None:
+        key = f"{self.digest}:{kind}:{record_id}"
+        if self.log is not None:
+            self.log.intent(key, kind, self._revisions([record_id]))
+        write()
+        if self.log is not None:
+            self.log.done(key, kind, self._revisions([record_id]))
+
+    def _revisions(self, ids: list[str]) -> dict[str, str]:
+        return {i: sw.read_record(self.runner, self.vault, i, "record-not-found", personal_only=False)[2] for i in ids}
+
+    def _task_write(self, name: str, task: _Task, body: str | None, extra: list[str], what: str) -> None:
+        argv = [*sw.update_argv(f"task/{name}", self.vault, task.revision), *extra]
+        done = sw.write_record(self.runner, argv, body)
+        if done is not None and done.returncode == 0:
+            return
+        sw.refuse_if_base_rejected(done)
+        if sw.revision_changed(self.runner, self.vault, f"task/{name}", task.revision, "task-not-found"):
+            raise Refusal(f"task/{name} changed after it was read", "stale-task", 2)
+        raise Refusal(f"lore could not {what} task/{name}", "child-write-failed", 2)
+
+    def _revise(self, rev: TaskRevision) -> None:
+        task = _fresh_unbuilt(self.runner, self.vault, self.plan.parent, rev.name)
+        body = _revised_body(task, rev, self.plan.spec, rev.name)
+        if body == task.body:
+            return
+        self._logged("revise", f"task/{rev.name}", lambda: self._task_write(rev.name, task, body, [], "update"))
+        self.landed.append(f"task/{rev.name} revised")
+        self.result.edits.append(
+            Edit(f"task/{rev.name}", "revise", _scrubbed(task.body), _scrubbed(body), rev.explanation)
+        )
+
+    def _drop(self, rev: TaskRevision) -> None:
+        if self._drop_landed(rev.name):
+            return
+        task = _fresh_unbuilt(self.runner, self.vault, self.plan.parent, rev.name)
+        diff = followup_dispose._appending_diff(task.raw, [f"## Dropped\n\n{self.note}\n"])
+
+        def write() -> None:
+            self._task_write(rev.name, task, diff, ["--status", "dropped", "--diff"], "drop")
+            if not self._drop_landed(rev.name):
+                raise Refusal(f"lore could not drop task/{rev.name}", "child-write-failed", 2)
+
+        self._logged("drop", f"task/{rev.name}", write)
+        self.landed.append(f"task/{rev.name} dropped")
+        after = f"{task.body.rstrip(chr(10))}\n\n## Dropped\n\n{self.note}\n"
+        self.result.edits.append(Edit(f"task/{rev.name}", "drop", _scrubbed(task.body), _scrubbed(after), rev.explanation))
+
+    def _write_parent(self, stored: plan_write.ParentRead, body: str | None, labels: dict[str, str]) -> None:
+        argv = sw.update_argv(self.parent_id, self.vault, stored.revision)
+        for key, value in labels.items():
+            argv += ["--label", f"{key}={value}"]
+        done = sw.write_record(self.runner, argv, body)
+        if done is not None and done.returncode == 0:
+            return
+        sw.refuse_if_base_rejected(done)
+        if sw.revision_changed(self.runner, self.vault, self.parent_id, stored.revision, "parent-not-found"):
+            raise Refusal(f"{self.parent_id} changed after it was read", "stale-parent", 2)
+        raise Refusal(f"lore could not write {self.parent_id}", "parent-write-failed", 2)
+
+    def _note_revision(self) -> None:
+        """Append the parent's current revision to each gathered run's adapted-revisions.json, keeping every
+        entry another writer made."""
+        revision = _stored(self.runner, self.vault, self.plan.parent).revision
+        for run in self.runs:
+            held = plan_write.read_adapted_revisions(run.dir)
+            if revision not in held:
+                sp.write_json_atomically(str(run.dir / plan_write.ADAPTED_FILE), [*held, revision])
+                self.result.files.append(f"{run.dir.name}/{plan_write.ADAPTED_FILE}")
+
+    def _plan_section(self) -> None:
+        stored = _stored(self.runner, self.vault, self.plan.parent)
+        body = _extend_reviewability(stored.body, self.sentence)
+        if body is not None and body != stored.body:
+            self._logged("plan-section", self.parent_id, lambda: self._write_parent(stored, body, {}))
+            self.landed.append(f"{self.parent_id} plan section")
+            self.result.edits.append(Edit(
+                self.parent_id, "plan-section", _reviewability_line(stored.body), _reviewability_line(body)
+            ))
+            self._note_revision()
+        current = plan_apply.read_current(self.runner, self.plan.parent)
+        doc = {**current.plan, "design_doc": None, "design_doc_repo": None}
+        for run in self.written:
+            sp.write_json_atomically(str(run.dir / ADAPTED_PLAN_FILE), doc)
+            self.result.files.append(f"{run.dir.name}/{ADAPTED_PLAN_FILE}")
+
+    def _covers(self) -> None:
+        stored = _stored(self.runner, self.vault, self.plan.parent)
+        cov = parent_coverage.ParentCoverage(stored.body)
+        covers, partial, dropped = self._lists(cov)
+        label = gather._labels(stored.sidecar).get(ADAPTED_LABEL)
+        held = parse_adapted_entries(label) if label is not None else []
+        value = ",".join(str(n) for n in sorted({*held, *self.numbers}))
+        body = stored.body
+        gone_lines = [cov.lines[cov.obs_lines[c]] for c in self.plan.observation_lines_to_drop if c in dropped and c in cov.obs_lines]
+        if dropped:
+            if not covers and not partial:
+                raise Refusal("the adapt would leave the parent covering nothing", "nothing-left", 1)
+            parent_coverage.certify_covers(self.spec_body, covers, partial)
+            lines: list[str | None] = list(cov.lines)
+            for c in self.plan.observation_lines_to_drop:
+                if c in dropped and c in cov.obs_lines:
+                    lines[cov.obs_lines[c]] = None
+            lines = cov.rewrite_lists(lines, covers, partial)
+            body = "\n".join(line for line in lines if line is not None)
+        if body == stored.body and value == label:
+            return
+        labels = {ADAPTED_LABEL: value}
+        self._logged("covers", self.parent_id, lambda: self._write_parent(stored, None if body == stored.body else body, labels))
+        self.landed.append(f"{self.parent_id} covers")
+        if body != stored.body:
+            self.result.edits.append(Edit(
+                self.parent_id, "covers",
+                _scrubbed(_coverage_text(cov.covers, cov.partial, gone_lines)), _scrubbed(_coverage_text(covers, partial, [])),
+            ))
+        self.result.edits.append(Edit(self.parent_id, "adapted-entries", label, value))
+        self._note_revision()
+
+    def _criteria(self) -> None:
+        """The criteria before and after, for each run that has gathered its inputs and not yet written its plan."""
+        criteria = self.plan.criteria or {"before": {}, "after": {}}
+        for run in self.runs:
+            if run.written:
+                continue
+            path = run.dir / ADAPTED_CRITERIA_FILE
+            held = _json_file(path) if path.exists() else None
+            held = held if isinstance(held, dict) else {}
+            before = {**criteria["before"], **(held.get("criteria") or {}).get("before", {})}
+            gone = set(criteria["before"]) - set(criteria["after"])
+            after = {**(held.get("criteria") or {}).get("after", {}), **criteria["after"]}
+            doc = {
+                "entries": sorted({*held.get("entries", []), *self.numbers}),
+                "criteria": {"before": before, "after": {k: v for k, v in after.items() if k not in gone}},
+            }
+            sp.write_json_atomically(str(path), _scrubbed(doc))
+            self.result.files.append(f"{run.dir.name}/{ADAPTED_CRITERIA_FILE}")
+
+    def run(self) -> AdaptResult:
+        try:
+            for rev in sorted(self.revs, key=lambda r: r.name):
+                if rev.action == "revise":
+                    self._revise(rev)
+                elif rev.action == "drop":
+                    self._drop(rev)
+                else:
+                    self.result.kept.append(rev.name)
+            if self.written:
+                self._plan_section()
+            self._covers()
+            self._criteria()
+        except Refusal as r:
+            if not self.landed:
+                raise
+            raise Refusal(f"{r}; landed: {'; '.join(self.landed)}", r.reason_code, r.exit_code) from None
+        return self.result
+
+
+def apply_adaptation(runner, plan: AdaptPlan, revision_path, run_dirs, entries, vault: str | None = None) -> AdaptResult:
+    """Apply the adaptation `plan` calls for. `revision_path` is the worker's revision file (None when the plan
+    called for no worker); `run_dirs` the run directories of the plan runs open for the parent; `entries` the
+    change-history entry numbers the plan was made for. Every check runs before the first write, so a refusal
+    writes nothing. The writes then run in this order, each against a fresh read and a fresh `--base` revision:
+    unbuilt task revisions and drops (a task's status and the parent's handed-out mark re-read immediately before
+    its write), the parent's Plan section when a run has written its plan, then the parent's covers lines,
+    observation lines and `craft/adapted-entries` label in one write. A refusal after a write names what landed.
+    Rerunning with the same plan resumes: what landed is not written again. Returns the `AdaptResult`."""
+    numbers = _checked_numbers(entries)
+    if not numbers:
+        raise Refusal("an apply names at least one entry", "bad-entry", 2)
+    return _Apply(runner, plan, revision_path, run_dirs, numbers, vault).run()
+
+
+def apply_command(args, runner) -> int:
+    numbers = parse_entry_numbers(args.entries)
+    got = plan_adaptation(runner, args.spec, args.parent, numbers, args.vault)
+    result = apply_adaptation(runner, got, args.revision, args.run_dir or [], numbers, args.vault)
+    print(json.dumps(result.as_json(), indent=2))
+    return 0
 
 
 def read_command(args, runner) -> int:
@@ -462,6 +1001,13 @@ def _parse(argv: list[str]):
     q.add_argument("--entries", required=True)
     q.add_argument("--vault")
     q.add_argument("--run-dir")
+    w = sub.add_parser("apply")
+    w.add_argument("--spec", required=True)
+    w.add_argument("--parent", required=True)
+    w.add_argument("--entries", required=True)
+    w.add_argument("--vault")
+    w.add_argument("--revision")
+    w.add_argument("--run-dir", action="append")
     return ap.parse_args(argv)
 
 
@@ -469,7 +1015,7 @@ def main(argv: list[str], runner=None) -> int:
     runner = runner or gather.lore_runner
     try:
         args = _parse(argv)
-        return (plan_command if args.command == "plan" else read_command)(args, runner)
+        return {"plan": plan_command, "apply": apply_command}.get(args.command, read_command)(args, runner)
     except Refusal as r:
         return emit_refusal(PROG, r)
 

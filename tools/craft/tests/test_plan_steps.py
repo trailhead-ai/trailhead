@@ -45,6 +45,7 @@ import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
+import spec_adapt  # noqa: E402
 import worker_guard  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import steps  # noqa: E402
@@ -4564,3 +4565,118 @@ def test_covers_adapted_after_the_gather_survive_the_plan_write_and_the_children
     assert (rc, fields["outcome"]) == (0, ["written"]), err
     assert "**Covers:** AC1, AC2" in parent_body(lore)
     assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
+
+
+# -- an adapt on a written run: the stored plan and the reshaping reply that follows ------------------------------------
+
+ADAPT_REVISED = {
+    "delivers": "Second task now works as adapted.",
+    "test_contract": "Extends: none — adapted\n\n- the thing is checked again.",
+    "files": ["tools/craft/plugins/craft/scripts/thing.py"],
+}
+
+
+def adapt_the_run(world, lore, tmp_path, tasks):
+    """The spec drops AC3 (the criterion the parent partly covers); the parent adapts to that amend with the
+    worker's `tasks`, naming each by its title's record."""
+    stored = shown(lore, f"spec/{SPEC}")
+    body = "\n".join(ln for ln in stored["body"].splitlines() if not ln.startswith("- **AC3.**")) + "\n"
+    done = lore(["record", "amend", f"spec/{SPEC}", "--reason", "drop the third thing", "--initiated-by", "operator",
+                 "--base", stored["revision"]], body)
+    assert done.returncode == 0, done.stderr
+    names = {title: name for title, (name, _) in children_by_title(lore).items()}
+    revision = tmp_path / "adapt-revision.json"
+    revision.write_text(json.dumps({"tasks": [{**t, "name": names[t["name"]]} for t in tasks]}))
+    got = spec_adapt.plan_adaptation(lore, SPEC, PARENT, [1])
+    return spec_adapt.apply_adaptation(lore, got, revision, [world.run_root()], [1])
+
+
+def run_write_step(world, lore) -> tuple[int, str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = plan_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "write", "--spec", PARENT,
+                                "--vault", str(world.vault)], runner=lore, env=world.env)
+    return code, out.getvalue()
+
+
+def child_listing(lore) -> list[tuple[str, str]]:
+    listing = json.loads(lore(["task", "list", "--vault=default", "--json"]).stdout)
+    return sorted((shown(lore, f"task/{c['name']}")["sidecar"]["title"], c["status"])
+                  for c in listing if c.get("parent") == PARENT)
+
+
+def designed_and_written(plan_world, lore):
+    plan = {**GOOD, "give_backs": [], "prior_art": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    designed_run(plan_world, lore, plan)
+    assert plan_world.next().json["action"] == "workers"
+    assert plan_world.stub.written[0]["outcome"] == "written"
+
+
+def test_the_write_step_reads_adapted_plan_json_in_place_of_the_design_attempts_plan_when_the_file_exists(
+    plan_world, lore
+):
+    plan = {**GOOD, "give_backs": [], "prior_art": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    designed_run(plan_world, lore, plan)
+    adapted = {**plan, "tasks": plan["tasks"][:1]}
+    (plan_world.run_root() / "adapted-plan.json").write_text(json.dumps(adapted))
+
+    assert plan_world.next().json["action"] == "workers"
+
+    assert plan_world.stub.written[0]["outcome"] == "written"
+    assert sorted(children_by_title(lore)) == ["Read the inputs"]
+
+
+def test_a_malformed_adapted_plan_json_refuses_the_write_step_and_is_never_read_as_the_design_plan(plan_world, lore):
+    plan = {**GOOD, "give_backs": [], "prior_art": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    designed_run(plan_world, lore, plan)
+    (plan_world.run_root() / "adapted-plan.json").write_text("not json")
+
+    plan_world.next()
+
+    assert plan_world.stub.written[0]["outcome"] == "refused"
+    assert children_by_title(lore) == {}
+
+
+def test_after_an_adapt_on_a_written_run_the_stored_plan_holds_no_task_for_the_dropped_criterion_and_a_second_write_adds_nothing(
+    plan_world, lore, tmp_path
+):
+    designed_and_written(plan_world, lore)
+
+    adapt_the_run(plan_world, lore, tmp_path, [{"name": "Write the result", "action": "drop"}])
+
+    stored = json.loads((plan_world.run_root() / "adapted-plan.json").read_text())
+    assert [t["title"] for t in stored["tasks"]] == ["Read the inputs"]
+    before = vault_state(lore)
+    code, out = run_write_step(plan_world, lore)
+    assert (code, out.splitlines()[0]) == (0, "write: written")
+    assert child_listing(lore) == [("Read the inputs", "ready"), ("Write the result", "dropped")]
+    assert vault_state(lore) == before
+
+
+def test_a_written_plan_adapted_and_then_reshaped_by_a_reply_keeps_the_dropped_task_dropped_and_the_adapted_text(
+    plan_world, lore, capsys, tmp_path
+):
+    seed_design(lore)
+    open_plan_run(plan_world)
+    worker_returns(plan_world, plan_world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designed = three_task_plan()
+    worker_returns(plan_world, plan_world.next().json, "designed",
+                   {"plan.json": {**designed, "tasks": [{**t, "resolves": []} for t in designed["tasks"]]}})
+    council = plan_world.next().json
+    finish_council(plan_world, council)
+
+    adapt_the_run(plan_world, lore, tmp_path, [{"name": "Second task", "action": "revise", **ADAPT_REVISED},
+                                               {"name": "Third task", "action": "drop"}])
+    reply(plan_world, tmp_path, "reply", "add a fourth task after the second\n")
+    reviser = plan_world.next().json
+    given = json.loads((Path(reviser["inputs"]["run_dir"]) / "revision-inputs.json").read_text())
+    assert [t["title"] for t in given["plan"]["tasks"]] == ["First task", "Second task"]
+    fourth = task("Fourth task", depends_on=["Second task"])
+    revised_returns(plan_world, reviser, {**given["plan"], "tasks": [*given["plan"]["tasks"], fourth]}, claim())
+    again = plan_world.next().json
+
+    assert (again["action"], again["step"]) == ("workers", "review")
+    assert child_listing(lore) == [("First task", "ready"), ("Fourth task", "ready"), ("Second task", "ready"),
+                                   ("Third task", "dropped")]
+    second = shown(lore, f"task/{children_by_title(lore)['Second task'][0]}")["body"]
+    assert second.startswith("**Delivers:** Second task now works as adapted.\n")

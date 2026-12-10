@@ -639,3 +639,554 @@ def test_the_plan_command_writes_no_record(lore, capsys, run_dir):
     before = revisions(lore, ["spec/the-spec", "task/the-slice", "task/alpha"])
     sa.main(["plan", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1"], runner=lore)
     assert revisions(lore, ["spec/the-spec", "task/the-slice", "task/alpha"]) == before
+
+
+# --- the apply: the worker's revision file, validated, then written ---------------------------------------------
+
+REVISED_FIELDS = {
+    "delivers": "Delivers the changed thing.",
+    "test_contract": "Extends: none\n- it still works",
+    "files": ["src/alpha.py"],
+}
+REVISED_BODY = (
+    "**Delivers:** Delivers the changed thing.\n\n**Test contract:**\n\nExtends: none\n- it still works\n\n"
+    "**Files:** src/alpha.py\n"
+)
+WORKER_SENTINEL = "WORKER-WORDS-SENTINEL"
+OPERATOR_SENTINEL = "OPERATOR-WORDS-SENTINEL"
+PLAN_SECTION = (
+    "## Plan\n\n**Goal:** Ship it.\n\n**Delta design:** One thing.\n\n**Reviewability:** Small.\n\n"
+    "**Given Axioms (ground truth this plan rests on):**\n- It holds.\n\n**Known Unknowns:**\n- [ ] Whether it works.\n"
+)
+WRITTEN_PARENT = PLAN_PARENT + "\n" + PLAN_SECTION + "\n## Flow-out\n\n- [ ] close it\n"
+EXTENDS_CHILD = (
+    "**Delivers:** Delivers the thing for {name}.\n\n**Test contract:**\n\nExtends: none\n- it works\n\n"
+    "**Files:** src/{name}.py\n"
+)
+
+
+def revise(name="alpha", **over):
+    return {"name": name, "action": "revise", "explanation": WORKER_SENTINEL, **REVISED_FIELDS, **over}
+
+
+def drop(name="alpha", **over):
+    return {"name": name, "action": "drop", "explanation": WORKER_SENTINEL, **over}
+
+
+def keep(name="alpha"):
+    return {"name": name, "action": "keep"}
+
+
+def revision_file(tmp_path, tasks, name="adapt-revision.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"tasks": tasks}))
+    return path
+
+
+def apply_to(lore, tmp_path, tasks, plan_=None, run_dirs=(), entries=(1,)):
+    plan_ = plan_ or plan(lore, entries)
+    return sa.apply_adaptation(lore, plan_, revision_file(tmp_path, tasks), list(run_dirs), list(entries))
+
+
+def refused_with(code, lore, tmp_path, tasks, plan_=None, **kw):
+    before = vault_revisions(lore)
+    with pytest.raises(Refusal) as caught:
+        apply_to(lore, tmp_path, tasks, plan_, **kw)
+    assert caught.value.reason_code == code, str(caught.value)
+    assert vault_revisions(lore) == before
+    return caught.value
+
+
+def vault_revisions(lore):
+    ids = ["spec/the-spec", "task/the-slice", *(f"task/{n}" for n in ("alpha", "bravo") if shown_ok(lore, n))]
+    return revisions(lore, ids)
+
+
+def shown_ok(lore, name):
+    return lore(["record", "show", "--json", f"task/{name}"]).returncode == 0
+
+
+def body_of(lore, record_id):
+    return json.loads(lore(["record", "show", "--json", record_id]).stdout)["body"]
+
+
+def sidecar_of(lore, record_id):
+    return json.loads(lore(["record", "show", "--json", record_id]).stdout)["sidecar"]
+
+
+def make_run(tmp_path, name, parent="the-slice", gathered=True, written=False):
+    path = tmp_path / name
+    path.mkdir()
+    if gathered:
+        (path / "plan-base.json").write_text(json.dumps({"parent": parent, "revision": "base"}))
+    if written:
+        (path / "write-result.json").write_text(json.dumps({"step": "write", "outcome": "written", "fields": {}}))
+    return path
+
+
+def written_world(lore, children=("alpha", "bravo")):
+    seed_plan(lore, children=[(n, "ready") for n in children], parent_body=WRITTEN_PARENT)
+    for name in children:
+        revision = json.loads(lore(["record", "show", "--json", f"task/{name}"]).stdout)["revision"]
+        done = lore(["record", "update", f"task/{name}", "--base", revision], EXTENDS_CHILD.format(name=name))
+        assert done.returncode == 0, done.stderr
+    amend(lore, without("AC2"))
+
+
+def conflict_on(lore, record="task/the-slice", needle=None):
+    """The next write to `record` that carries --base (and a body holding `needle`, when given) first has someone
+    else's edit land, then fails the way lore does for a moved base."""
+    state = {"fired": False}
+
+    def match(argv, stdin):
+        if state["fired"] or argv[:3] != ["record", "update", record] or "--base" not in argv:
+            return False
+        if needle is not None and needle not in (stdin or ""):
+            return False
+        state["fired"] = True
+        shown = json.loads(lore._run_real(["record", "show", "--json", record], None).stdout)
+        done = lore._run_real(["record", "update", record, "--base", shown["revision"]], shown["body"] + "\nsomeone else\n")
+        assert done.returncode == 0, done.stderr
+        return True
+
+    lore.inject(match, returncode=1, stderr="the base revision is stale")
+
+
+def test_a_revised_task_is_rewritten_in_its_three_fields_and_a_task_not_named_is_not_written(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "open")])
+    got = plan_after_amend(lore)
+    bravo_before = revisions(lore, ["task/bravo"])
+
+    result = apply_to(lore, tmp_path, [revise("alpha")], got)
+
+    assert body_of(lore, "task/alpha") == REVISED_BODY
+    assert sidecar_of(lore, "task/alpha")["status"] == "ready"
+    assert revisions(lore, ["task/bravo"]) == bravo_before
+    edit = next(e for e in result.edits if e.kind == "revise")
+    assert (edit.record, edit.before, edit.after) == ("task/alpha", CHILD_BODY.format(name="alpha"), REVISED_BODY)
+
+
+def test_a_revision_keeps_the_resolves_lines_of_the_task_it_rewrites(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    resolves = CHILD_BODY.format(name="alpha").replace("thing for alpha.", "thing for alpha.\nResolves spec/the-spec#F1")
+    revision = json.loads(lore(["record", "show", "--json", "task/alpha"]).stdout)["revision"]
+    assert lore(["record", "update", "task/alpha", "--base", revision], resolves).returncode == 0
+    got = plan_after_amend(lore)
+
+    apply_to(lore, tmp_path, [revise("alpha")], got)
+
+    assert body_of(lore, "task/alpha").startswith("**Delivers:** Delivers the changed thing.\nResolves spec/the-spec#F1\n")
+
+
+def test_a_dropped_task_gets_status_dropped_and_a_reason_naming_the_amend_by_its_entry_number(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"), reason=OPERATOR_SENTINEL)
+
+    result = apply_to(lore, tmp_path, [drop("alpha")])
+
+    record = json.loads(lore(["record", "show", "--json", "task/alpha"]).stdout)
+    assert record["sidecar"]["status"] == "dropped"
+    assert record["body"].endswith(
+        "\n\n## Dropped\n\nReason: the spec's change history entry 1 removed a criterion this task delivered\n"
+    )
+    assert WORKER_SENTINEL not in record["body"] and OPERATOR_SENTINEL not in record["body"]
+    assert any(e.kind == "drop" and e.record == "task/alpha" for e in result.edits)
+
+
+def test_a_reason_names_every_entry_number_the_adapt_was_given(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+    amend(lore, without("AC2", "AC5"))
+
+    apply_to(lore, tmp_path, [drop("alpha")], plan(lore, (1, 2)), entries=(1, 2))
+
+    assert "change history entries 1, 2 removed" in body_of(lore, "task/alpha")
+
+
+def test_a_worker_claim_to_drop_a_task_when_no_covered_criterion_left_the_spec_is_refused(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, {**without(), "AC1": "Thing 1 works better. *Verified by: automated assertion.*"})
+
+    refused_with("drop-without-change", lore, tmp_path, [drop("alpha")])
+
+
+@pytest.mark.parametrize("status", ["done", "blocked", "in-progress", "dropped"])
+def test_a_task_that_became_built_after_the_inputs_were_read_is_refused_and_nothing_is_written(
+    status, lore, tmp_path
+):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")])
+    got = plan_after_amend(lore)
+    assert lore(["record", "update", "task/bravo", "--status", status]).returncode == 0
+
+    refused_with("built-task", lore, tmp_path, [revise("alpha"), revise("bravo")], got)
+
+    assert body_of(lore, "task/alpha") == CHILD_BODY.format(name="alpha")
+
+
+def test_a_task_marked_handed_out_after_the_inputs_were_read_is_refused_while_its_status_is_ready(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")])
+    got = plan_after_amend(lore)
+    assert lore(["record", "update", "task/the-slice", "--label", "craft/handed-out=bravo"]).returncode == 0
+    assert sidecar_of(lore, "task/bravo")["status"] == "ready"
+
+    refused_with("built-task", lore, tmp_path, [revise("alpha"), revise("bravo")], got)
+
+
+@pytest.mark.parametrize("make", [revise, drop], ids=["revise", "drop"])
+def test_a_revision_that_edits_or_drops_the_task_the_mark_names_is_refused(make, lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")], mark="alpha")
+    amend(lore, without("AC2"))
+
+    refused_with("built-task", lore, tmp_path, [make("alpha"), revise("bravo")])
+
+
+def test_a_revision_naming_a_task_that_is_no_child_of_the_parent_is_refused(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+
+    refused_with("unknown-task", lore, tmp_path, [revise("ghost")])
+
+
+def test_the_parents_covers_lose_exactly_the_removed_ids_and_the_adapted_entries_are_recorded(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2", "AC5"))
+
+    result = apply_to(lore, tmp_path, [keep("alpha")])
+
+    stored = json.loads(lore(["record", "show", "--json", "task/the-slice"]).stdout)
+    assert stored["body"] == (
+        PLAN_PARENT.replace("**Covers:** AC1, AC2, AC3", "**Covers:** AC1, AC3").replace(
+            "- **AC2** — automated-assertion — tests/test_a.py::test_two\n", ""
+        )
+    )
+    assert stored["sidecar"]["labels"]["craft/adapted-entries"] == "1"
+    kinds = {e.kind: e for e in result.edits}
+    assert "Covers: AC1, AC2, AC3" in kinds["covers"].before and "Covers: AC1, AC3" in kinds["covers"].after
+    assert (kinds["adapted-entries"].before, kinds["adapted-entries"].after) == (None, "1")
+
+
+def test_every_covered_criterion_gone_refuses_with_a_remedy_and_writes_nothing(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, {"AC5": PLAN_CRITERIA["AC5"]})
+
+    error = refused_with("nothing-left", lore, tmp_path, [revise("alpha")])
+
+    assert "remedy:" in str(error)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": "bad..name"},
+        {"test_contract": "Extends: none\n```\nnever closed"},
+        {"files": ["../outside.py"]},
+        {"delivers": "ghp_" + "a1B2c3D4" * 4 + "wxyz"},
+        {"test_contract": "no extends line here"},
+    ],
+    ids=["title", "open-fence", "path", "credential", "no-extends"],
+)
+def test_a_worker_field_failing_the_plan_checks_refuses_and_writes_nothing(bad, lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")])
+    amend(lore, without("AC2"))
+
+    refused_with("unsafe-plan-field", lore, tmp_path, [revise("bravo"), {**revise("alpha"), **bad}])
+
+
+@pytest.mark.parametrize(
+    "doc",
+    ["not json", "[]", '{"tasks": "x"}', '{"tasks": [], "extra": 1}', '{"tasks": [{"name": "alpha"}]}',
+     '{"tasks": [{"name": "alpha", "action": "keep", "delivers": "x"}]}',
+     '{"tasks": [{"name": "alpha", "action": "revise"}]}',
+     '{"tasks": [{"name": "alpha", "action": "erase"}]}'],
+    ids=["not-json", "list", "tasks-not-list", "extra-key", "no-action", "keep-with-fields", "revise-without-fields",
+         "unknown-action"],
+)
+def test_a_revision_file_of_the_wrong_shape_is_refused_and_writes_nothing(doc, lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+    path = tmp_path / "bad.json"
+    path.write_text(doc)
+    before = vault_revisions(lore)
+
+    with pytest.raises(Refusal) as caught:
+        sa.apply_adaptation(lore, plan(lore), path, [], [1])
+
+    assert caught.value.reason_code in ("revision-not-readable", "revision-keys", "bad-type", "bad-action")
+    assert vault_revisions(lore) == before
+
+
+def test_a_task_named_twice_in_the_revision_is_refused(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+
+    refused_with("duplicate-task", lore, tmp_path, [revise("alpha"), drop("alpha")])
+
+
+def test_a_kill_between_two_writes_resumes_on_rerun_with_nothing_twice(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")])
+    got = plan_after_amend(lore)
+    lore.inject(lambda argv, stdin: argv[:3] == ["record", "update", "task/bravo"], returncode=1, stderr="boom")
+
+    with pytest.raises(Refusal) as caught:
+        apply_to(lore, tmp_path, [revise("alpha"), revise("bravo", delivers="Bravo changed.")], got)
+
+    assert "task/alpha" in str(caught.value)
+    landed = revisions(lore, ["task/alpha", "task/the-slice"])
+    assert body_of(lore, "task/alpha") == REVISED_BODY
+    assert body_of(lore, "task/bravo") == CHILD_BODY.format(name="bravo")
+    lore._injections.clear()
+
+    result = apply_to(lore, tmp_path, [revise("alpha"), revise("bravo", delivers="Bravo changed.")], got)
+
+    assert revisions(lore, ["task/alpha"]) == {"task/alpha": landed["task/alpha"]}
+    assert body_of(lore, "task/bravo").startswith("**Delivers:** Bravo changed.\n")
+    assert [e.record for e in result.edits if e.kind == "revise"] == ["task/bravo"]
+    assert sidecar_of(lore, "task/the-slice")["labels"]["craft/adapted-entries"] == "1"
+
+
+def test_a_parent_edited_by_someone_else_between_the_read_and_the_write_is_stale_and_the_message_says_what_landed(
+    lore, tmp_path
+):
+    seed_plan(lore, children=[("alpha", "ready")])
+    got = plan_after_amend(lore)
+    conflict_on(lore)
+
+    with pytest.raises(Refusal) as caught:
+        apply_to(lore, tmp_path, [revise("alpha")], got)
+
+    assert caught.value.reason_code == "stale-parent"
+    assert "landed: task/alpha revised" in str(caught.value)
+    assert body_of(lore, "task/the-slice").endswith("\nsomeone else\n")
+    assert "craft/adapted-entries" not in sidecar_of(lore, "task/the-slice")["labels"]
+
+
+def test_a_task_edited_by_someone_else_between_its_read_and_its_write_is_stale_and_nothing_after_it_is_written(
+    lore, tmp_path
+):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")])
+    got = plan_after_amend(lore)
+    conflict_on(lore, record="task/alpha")
+
+    with pytest.raises(Refusal) as caught:
+        apply_to(lore, tmp_path, [revise("alpha"), revise("bravo")], got)
+
+    assert caught.value.reason_code == "stale-task"
+    assert body_of(lore, "task/bravo") == CHILD_BODY.format(name="bravo")
+    assert "craft/adapted-entries" not in sidecar_of(lore, "task/the-slice")["labels"]
+
+
+def test_an_open_plan_run_for_the_parent_gains_the_new_revision_and_a_run_of_another_parent_gains_nothing(
+    lore, tmp_path
+):
+    seed_plan(lore, children=[("alpha", "ready")])
+    got = plan_after_amend(lore)
+    mine, other = make_run(tmp_path, "mine"), make_run(tmp_path, "other", parent="another-slice")
+    (mine / "adapted-revisions.json").write_text(json.dumps(["earlier-writers-revision"]))
+
+    apply_to(lore, tmp_path, [keep("alpha")], got, run_dirs=[mine, other])
+
+    revision = json.loads(lore(["record", "show", "--json", "task/the-slice"]).stdout)["revision"]
+    assert json.loads((mine / "adapted-revisions.json").read_text()) == ["earlier-writers-revision", revision]
+    assert not (other / "adapted-revisions.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("gathered", "written", "expected"),
+    [(True, False, True), (True, True, False), (False, False, False)],
+    ids=["gathered-not-written", "already-written", "never-gathered"],
+)
+def test_the_adapted_criteria_go_to_a_run_that_has_gathered_and_not_yet_written_its_plan(
+    gathered, written, expected, lore, tmp_path
+):
+    written_world(lore)
+    run = make_run(tmp_path, "run", gathered=gathered, written=written)
+
+    apply_to(lore, tmp_path, [keep("alpha")], run_dirs=[run])
+
+    path = run / "adapted-criteria.json"
+    assert path.exists() is expected
+    if expected:
+        assert json.loads(path.read_text()) == {
+            "entries": [1],
+            "criteria": {"before": {"AC2": "Thing 2 works."}, "after": {}},
+        }
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_an_entry_the_parent_was_not_told_to_adapt_to_stays_unadapted_and_earlier_ones_stay_adapted(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC5"))
+    amend(lore, without("AC5", "AC2"))
+    amend(lore, {**without("AC5", "AC2"), "AC1": "Thing 1 works better. *Verified by: automated assertion.*"})
+    assert lore(["record", "update", "task/the-slice", "--label", "craft/adapted-entries=1"]).returncode == 0
+
+    apply_to(lore, tmp_path, [keep("alpha")], plan(lore, (2,)), entries=(2,))
+
+    assert sidecar_of(lore, "task/the-slice")["labels"]["craft/adapted-entries"] == "1,2"
+    assert sa.read_adaptation(lore, "the-spec", "the-slice", [])["not-adapted"] == [3]
+    with pytest.raises(Refusal) as caught:
+        sa.read_adaptation(lore, "the-spec", "the-slice", [2])
+    assert caught.value.reason_code == "already-adapted"
+
+
+def test_the_covers_gate_refuses_an_adapt_that_leaves_a_covered_id_another_entry_removed_and_writes_nothing(
+    lore, tmp_path
+):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+    amend(lore, without("AC2", "AC4"))
+
+    error = refused_with("covers-refused", lore, tmp_path, [revise("alpha")], plan(lore, (1,)), entries=(1,))
+
+    assert "covers_gate refused" in str(error)
+
+
+def test_the_worker_explanation_is_scrubbed_into_the_result_and_never_written_to_a_record(lore, tmp_path):
+    secret = "ghp_" + "a1B2c3D4" * 4 + "wxyz"
+    seed_plan(lore, children=[("alpha", "ready")])
+    got = plan_after_amend(lore)
+    before = vault_revisions(lore)
+
+    result = apply_to(lore, tmp_path, [revise("alpha", explanation=f"because {secret}")], got)
+
+    edit = next(e for e in result.edits if e.kind == "revise")
+    assert "[redacted]" in edit.explanation and secret not in json.dumps(result.as_json())
+    assert vault_revisions(lore) != before
+    for record_id in ("task/alpha", "task/the-slice"):
+        assert "because" not in body_of(lore, record_id)
+
+
+# --- the written plan: adapted-plan.json and the Plan section ----------------------------------------------------
+
+
+def test_a_run_that_has_written_its_plan_gets_adapted_plan_json_holding_the_tasks_the_records_hold_after_the_adapt(
+    lore, tmp_path
+):
+    written_world(lore)
+    run = make_run(tmp_path, "run", written=True)
+
+    apply_to(lore, tmp_path, [revise("alpha"), drop("bravo")], run_dirs=[run])
+
+    doc = json.loads((run / "adapted-plan.json").read_text())
+    assert [t["title"] for t in doc["tasks"]] == ["alpha"]
+    assert doc["tasks"][0]["delivers"] == "Delivers the changed thing."
+    assert doc["tasks"][0]["files"] == ["src/alpha.py"]
+    assert (doc["goal"], doc["design_doc"], doc["design_doc_repo"]) == ("Ship it.", None, None)
+    assert "Adapted to spec change-history entry 1" in doc["reviewability"]
+
+
+def test_the_stored_plan_names_no_design_doc_even_when_the_parent_carries_one_so_the_write_step_needs_no_doc_file(
+    lore, tmp_path
+):
+    written_world(lore)
+    assert lore(["record", "update", "task/the-slice", "--label", "craft/design-doc=docs/design/the-doc.md"]).returncode == 0
+    run = make_run(tmp_path, "run", written=True)
+
+    apply_to(lore, tmp_path, [revise("alpha"), drop("bravo")], run_dirs=[run])
+
+    doc = json.loads((run / "adapted-plan.json").read_text())
+    assert (doc["design_doc"], doc["design_doc_repo"]) == (None, None)
+
+
+def test_a_run_that_has_not_written_its_plan_gets_neither_the_stored_plan_nor_a_plan_section_edit(lore, tmp_path):
+    written_world(lore)
+    run = make_run(tmp_path, "run", written=False)
+
+    apply_to(lore, tmp_path, [drop("bravo")], run_dirs=[run])
+
+    assert not (run / "adapted-plan.json").exists()
+    assert "**Reviewability:** Small.\n" in body_of(lore, "task/the-slice")
+
+
+def test_the_plan_section_names_the_entries_and_the_dropped_and_revised_titles_in_a_fixed_sentence(lore, tmp_path):
+    written_world(lore)
+    run = make_run(tmp_path, "run", written=True)
+    before = body_of(lore, "task/the-slice")
+
+    result = apply_to(lore, tmp_path, [revise("alpha"), drop("bravo")], run_dirs=[run])
+
+    after = body_of(lore, "task/the-slice")
+    sentence = "Adapted to spec change-history entry 1; dropped: bravo; revised: alpha."
+    assert after.count(sentence) == 1
+    assert [l for l in after.splitlines() if "Reviewability" in l] == [f"**Reviewability:** Small. {sentence}"]
+    unchanged = [l for l in before.splitlines() if "Reviewability" not in l and not l.startswith("**Covers")]
+    assert all(l in after.splitlines() or "AC2" in l for l in unchanged)
+    assert WORKER_SENTINEL not in after
+    edit = next(e for e in result.edits if e.kind == "plan-section")
+    assert (edit.before, edit.after) == ("**Reviewability:** Small.", f"**Reviewability:** Small. {sentence}")
+
+
+def test_a_replayed_apply_does_not_extend_the_plan_section_twice(lore, tmp_path):
+    written_world(lore)
+    run = make_run(tmp_path, "run", written=True)
+    got = plan(lore)
+    apply_to(lore, tmp_path, [revise("alpha"), drop("bravo")], got, run_dirs=[run])
+    landed = revisions(lore, ["task/the-slice", "task/alpha", "task/bravo"])
+
+    result = apply_to(lore, tmp_path, [revise("alpha"), drop("bravo")], got, run_dirs=[run])
+
+    assert revisions(lore, ["task/the-slice", "task/alpha", "task/bravo"]) == landed
+    assert body_of(lore, "task/the-slice").count("Adapted to spec change-history entry 1") == 1
+    assert result.edits == []
+
+
+def test_a_parent_edited_between_the_plan_section_read_and_write_is_stale_and_the_message_says_what_landed(
+    lore, tmp_path
+):
+    written_world(lore)
+    run = make_run(tmp_path, "run", written=True)
+    got = plan(lore)
+    conflict_on(lore, needle="Adapted to spec change-history")
+
+    with pytest.raises(Refusal) as caught:
+        apply_to(lore, tmp_path, [revise("alpha"), drop("bravo")], got, run_dirs=[run])
+
+    assert caught.value.reason_code == "stale-parent"
+    assert "landed: task/alpha revised; task/bravo dropped" in str(caught.value)
+    assert "Adapted to" not in body_of(lore, "task/the-slice")
+    assert not (run / "adapted-plan.json").exists()
+
+
+def test_a_written_run_with_an_unreadable_adapted_revisions_file_refuses_before_any_write(lore, tmp_path):
+    written_world(lore)
+    run = make_run(tmp_path, "run", written=True)
+    (run / "adapted-revisions.json").write_text("not json")
+
+    refused_with("adapted-revisions-unreadable", lore, tmp_path, [drop("bravo")], plan(lore), run_dirs=[run])
+
+
+# --- the apply command -------------------------------------------------------------------------------------------
+
+
+def test_the_apply_command_prints_every_edit_with_its_before_and_after(lore, tmp_path, capsys):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+    path = revision_file(tmp_path, [revise("alpha")])
+
+    rc = sa.main(
+        ["apply", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--revision", str(path)],
+        runner=lore,
+    )
+
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert [(e["record"], e["kind"]) for e in out["edits"]] == [
+        ("task/alpha", "revise"), ("task/the-slice", "covers"), ("task/the-slice", "adapted-entries")]
+    assert out["edits"][0]["after"] == REVISED_BODY
+    assert body_of(lore, "task/alpha") == REVISED_BODY
+
+
+def test_the_apply_command_refuses_with_the_reason_code_and_exit_one_and_writes_nothing(lore, tmp_path, capsys):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+    path = revision_file(tmp_path, [revise("ghost")])
+    before = vault_revisions(lore)
+
+    rc = sa.main(
+        ["apply", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--revision", str(path)],
+        runner=lore,
+    )
+
+    assert rc == 1
+    assert "reason-code: unknown-task" in capsys.readouterr().err
+    assert vault_revisions(lore) == before
