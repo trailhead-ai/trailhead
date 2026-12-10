@@ -249,8 +249,10 @@ The steps:
    its criteria, and its `## Slices` ledger, whose lines each name a task and the criteria it covers.
 2. **Check the change for a security-control value** (Step 2's hold), on the wording you are about
    to write. If it touches one, stop here, write nothing, and put the one question of "A
-   security-control value is held for one question". The value the operator has just answered yes
-   to is exempt on the run that applies it: it is not held a second time.
+   security-control value is held for one question". Only a value the operator confirmed in that
+   question itself is exempt, and only on the run that applies that yes, and only when its old and
+   new figure, list or mode are exactly those the question quoted. Any other security-control value,
+   a changed figure included, is held again.
 3. **Draft the new wording** when the operator did not give it, keep every `**ACn.**` number as it
    is, and replace the old text so that it survives nowhere in the body (no banner, no "revised"
    note). A split or a merge removes every source criterion and adds each result under a new
@@ -356,8 +358,10 @@ are unsure whether a value is a security control, treat it as one.
 The check runs on the text that is about to be written, whoever drafted it: the operator's
 message, your own draft of a change the operator stated in general words, wording read from a
 review, and every item of a list the operator accepted at once ("accept all"). It runs again on
-every rerun of this route, an "apply it again" included, except for the value the operator just
-answered yes to, which the run applying that yes does not hold again.
+every rerun of this route, an "apply it again" included. The one exemption is a value the operator
+confirmed in this section's question itself, matched on the exact old and new figure, list or mode
+that question quoted, and only on the run applying that yes; any other security-control value is
+held again.
 
 The question names the value being changed (the old and the new figure, list or mode), is the only
 question of the turn, and ends the turn on one line saying you are waiting for the operator's
