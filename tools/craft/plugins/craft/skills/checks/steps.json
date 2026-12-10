@@ -30,6 +30,7 @@
       "outcomes": {
         "next": "next",
         "followup": "ask-followup",
+        "undone": "next",
         "refused": "ask-batch",
         "stopped": "finish",
         "unreadable": "finish",

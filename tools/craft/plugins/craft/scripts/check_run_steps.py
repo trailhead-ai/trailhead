@@ -15,14 +15,25 @@ argv and shows its whole stdout. This adapter is both. `--vault` is the vault ro
                    take-back commands and, in the first batch, the opening line.
     save           reads the operator's batch reply from the answer file the engine stored, saves every passed,
                    close and failed-with-words answer (`check_run_save.save`), records every skip, writes the state
-                   file and then, when failed answers carry no words, asks for them once. Outcomes: next, followup,
-                   refused (the reply could not be read; the same checks are asked again), stopped, unreadable,
+                   file and then, when failed answers carry no words, asks for them once. A reply of undo, read only
+                   when the last batch saved something (or was just undone), runs `_undo` instead and saves nothing
+                   else. Outcomes: next, followup, undone (the last batch was put back to waiting), refused (the reply
+                   could not be read, or the undo was refused; the same checks are asked again), stopped, unreadable,
                    failed (the state file could not be written).
     ask-followup   render: the failed checks that need a description (`check_run_render.followup_text`).
     save-followup  reads the follow-up reply, saves each described failed answer and leaves a blank one unsaved and
                    not asked again. Outcomes: next, refused, stopped, unreadable, failed.
     finish         writes the end report (`check_run_render.end_report`) as `fields.report` of finish-result.json,
                    which the engine hands the session on its end action. Outcome: finished.
+
+`_undo` is the one routine that puts the last saved batch back to waiting. It re-reads lore's closed state
+(`check_run_save.undo_blockers`) and refuses the whole undo, writing nothing, when a criterion it would put back is
+closed now or lore cannot say. Otherwise: the put-back set is recorded in the progress file with the batch record
+kept (from then on the undo is committed and a run again does not re-read the closed state); each check gets its
+waiting line; the state file drops the put-back checks from the not-asked-again set; only then are the batch record and
+the undone checks dropped from the saved list. A failure a run again could fix (a lore write, the state file) is a
+failed step: the run parks with the step left to run again. The put-back checks are asked first in the next batch and
+the put-back set is cleared when the batch that asked them is saved.
 
 A stop at either ask step reaches `finish`, which says the run was stopped. A state file that cannot be read, or
 written, ends the run the same way with a report line naming why.
@@ -189,7 +200,10 @@ def _next(run, runner) -> str:
     pending, set_aside = render.count_rows(rows)
     prog["pending_last"] = pending
     refused = {_key(r): r[2] for r in prog["refused_as_changed"]}
-    batch = check_run.next_batch(rows, state.skipped, state.not_to_ask_again, state.awaiting_description, refused)
+    put_back = {_key(k) for k in prog["put_back"]}
+    batch = check_run.next_batch(
+        rows, state.skipped, state.not_to_ask_again, state.awaiting_description, refused, put_back
+    )
     if batch.finished:
         _store_progress(run, prog)
         return "done"
@@ -267,6 +281,7 @@ def _record_batch(prog: dict) -> None:
     """The last batch record: the checks of the batch on show that are saved, with the answer saved for each."""
     shown = {_key(i["key"]) for i in prog["batch"]["items"]}
     prog["last_batch"] = [list(s) for s in prog["saved"] if _key(s) in shown]
+    prog["put_back"] = []
 
 
 def _carry(prog: dict, run, outcomes: list, closed_now: list, unknown: bool) -> None:
@@ -290,7 +305,9 @@ def _save(run, runner, before_rename) -> str:
         return "unreadable"
     _, text = _latest_answer(run)
     items = prog["batch"]["items"]
-    read = reply.read_batch_reply(text, render.QUESTION_IDS[: len(items)])
+    read = reply.read_batch_reply(
+        text, render.QUESTION_IDS[: len(items)], allow_undo=bool(prog["last_batch"] or prog["put_back"])
+    )
     if isinstance(read, reply.Stopped):
         prog["stopped"] = True
         _store_progress(run, prog)
@@ -299,6 +316,8 @@ def _save(run, runner, before_rename) -> str:
         prog["batch"]["notice"] = _notice(read)
         _store_progress(run, prog)
         return "refused"
+    if isinstance(read, reply.Undo):
+        return _undo(run, runner, prog, state, before_rename)
     wait = reply.needing_description(read.answers)
     jobs, skips = [], set()
     for number, (item, answer) in enumerate(zip(items, read.answers), 1):
@@ -356,6 +375,57 @@ def _save_followup(run, runner, before_rename) -> str:
     return "next"
 
 
+# -- undoing -------------------------------------------------------------------------------------------------
+
+
+def _undo_checks(prog: dict) -> list:
+    return [(_key(s), s[2]) for s in prog["last_batch"]]
+
+
+def _undo_availability(run, runner, prog: dict) -> str:
+    """The line a batch prompt shows about undo: empty when the last batch saved nothing."""
+    if not prog["last_batch"]:
+        return ""
+    blockers = save_mod.undo_blockers(runner, prog["vault"], f"spec/{run.spec}", _undo_checks(prog))
+    return render.undo_availability(blockers)
+
+
+def _undo(run, runner, prog: dict, state, before_rename) -> str:
+    """Put the last saved batch back to waiting; the outcome is `undone` or `refused`. A failure a run again
+    could fix raises `StepFailed`, which parks the run with this step left to run again."""
+    committed = bool(prog["last_batch"] and prog["put_back"])
+    if not prog["last_batch"]:
+        prog["batch"]["notice"] = render.NOTHING_TO_UNDO
+        _store_progress(run, prog)
+        return "refused"
+    spec_id, checks = f"spec/{run.spec}", _undo_checks(prog)
+    if not committed:
+        blockers = save_mod.undo_blockers(runner, prog["vault"], spec_id, checks)
+        if blockers:
+            prog["batch"]["notice"] = render.undo_refusal(blockers)
+            _store_progress(run, prog)
+            return "refused"
+        prog["put_back"] = [list(key) for key, _ in checks]
+        _store_progress(run, prog)
+    results = save_mod.undo(runner, prog["vault"], spec_id, checks)
+    for result in results:
+        if result.rerun and not result.put_back:
+            raise StepFailed(result.code, f"{result.key[0]} could not be put back; run the step again")
+    put_back = {r.key for r in results if r.put_back}
+    new = state._replace(not_to_ask_again=state.not_to_ask_again - put_back)
+    try:
+        check_run_state.write_state(run.root, new, before_rename)
+    except check_run_state.StateWriteError:
+        raise StepFailed("write-failed", "the state file could not be written; run the step again") from None
+    prog["put_back"] = [list(key) for key in sorted(put_back, key=lambda k: (k[0], k[1] or ""))]
+    prog["saved"] = [s for s in prog["saved"] if _key(s) not in put_back]
+    prog["last_batch"] = []
+    prog["carry"]["saved"] = render.undone_line(results)
+    prog["batch"]["notice"] = ""
+    _store_progress(run, prog)
+    return "undone"
+
+
 # -- finishing -----------------------------------------------------------------------------------------------
 
 
@@ -391,13 +461,14 @@ def _finish(run, runner) -> list[str]:
 # -- rendering -----------------------------------------------------------------------------------------------
 
 
-def _render(run, step: str) -> str:
+def _render(run, runner, step: str) -> str:
     prog = _load_progress(run)
     batch = prog["batch"]
     items = _batch_items(prog)
     if step == "ask-batch":
         saved = " ".join(t for t in (batch["notice"], batch["saved"]) if t)
-        return json.dumps(render.batch_questions(items, batch["opening"], saved, batch["takeback"]))
+        undo = _undo_availability(run, runner, prog)
+        return json.dumps(render.batch_questions(items, batch["opening"], saved, batch["takeback"], undo))
     numbers = [n for n, _ in prog["awaiting"]]
     saved = "\n\n".join(t for t in (batch["notice"], prog["carry"]["saved"]) if t)
     return render.followup_text(items, numbers, saved) + "\n"
@@ -427,7 +498,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         if run.spec != a.spec.removeprefix("spec/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
         if a.step in RENDER_STEPS:
-            sys.stdout.write(_render(run, a.step))
+            sys.stdout.write(_render(run, runner, a.step))
             return 0
         if a.step == "next":
             outcome = _next(run, runner)
