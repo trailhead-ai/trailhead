@@ -729,3 +729,39 @@ def test_undo_leaves_a_check_already_waiting_as_put_back_even_when_its_criterion
     (res,) = undo(w, [(("AC2", SLICE), "failed")], refuse_closed=True)
 
     assert (res.put_back, res.code) == (True, None) and w.writes() == []
+
+
+# --- undo recognises the line this run wrote, not just the status ---------------------
+
+
+def test_undo_leaves_a_check_re_answered_elsewhere_with_the_same_status_as_it_is(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+    written = (TODAY, "failed", "because")
+    assert w.entry("AC2").history[-1] == written
+    w.edit(lambda body: body.replace(f"  - {TODAY} failed: because\n",
+                                     f"  - {TODAY} failed: because\n  - {TODAY} failed: found elsewhere\n", 1))
+    before = w.entry("AC2").history
+
+    (res,) = undo(w, [(("AC2", SLICE), "failed", written)])
+
+    assert (res.put_back, res.code) == (False, "answered-since")
+    assert w.entry("AC2").history == before and w.writes() == []
+
+
+def test_undo_puts_back_a_check_whose_latest_line_is_the_one_this_run_wrote(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+
+    (res,) = undo(w, [(("AC2", SLICE), "failed", (TODAY, "failed", "because"))])
+
+    assert (res.put_back, res.code) == (True, None) and w.entry("AC2").status == "waiting"
+
+
+def test_a_saved_result_carries_the_history_line_it_wrote(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+
+    res = save(w, cid="AC2", slice_=SLICE, answer="failed", notes="because", shown=shown_for("AC2"))
+
+    assert res.saved and res.written == (TODAY, "failed", "because")
+    assert w.entry("AC2").history[-1] == res.written

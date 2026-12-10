@@ -1517,6 +1517,23 @@ def test_a_check_answered_since_it_was_saved_is_left_saved_and_named_as_not_put_
     assert keys("AC2") <= state_of(check_world).not_to_ask_again
 
 
+def test_a_check_re_answered_elsewhere_with_the_same_status_is_left_saved_and_named_as_not_put_back(
+    check_world, lore
+):
+    to_the_failed_batch(check_world, lore)
+    edit_spec(lore, lambda body: body.replace(
+        f"  - {TODAY} failed: broke 2\n", f"  - {TODAY} failed: broke 2\n  - {TODAY} failed: seen again elsewhere\n", 1
+    ))
+
+    answer(check_world, "reply", "undo")
+    nxt = check_world.next().json
+
+    assert message_of(nxt).startswith(
+        "Put back to waiting: AC1, AC3, AC4. AC2 was not put back: the check was answered again after it was saved."
+    )
+    assert statuses(lore)["AC2"] == "failed" and waiting_lines(lore, "AC2") == 0
+
+
 def test_a_second_undo_at_the_next_prompt_reaches_nothing_and_is_refused_with_the_reason(check_world, lore):
     to_the_failed_batch(check_world, lore)
     answer(check_world, "reply", "undo")

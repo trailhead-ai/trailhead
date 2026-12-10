@@ -38,8 +38,9 @@ answered without a class and is never classified. Lore's own output is never put
 sequence of `(key, answer saved)`; each is read fresh and given one `waiting` line with the fixed words
 `waiting_gate.PUT_BACK_WORDS`, certified by `waiting_gate.certify_put_back`, in one guarded `record update`
 (history stays append-only). A check already waiting counts as put back and gets no second line, so a
-re-run after an interruption finishes the rest. A check whose latest line is not the answer saved is left
-as it is (`answered-since`), and, with `refuse_closed`, so is one whose criterion lore reports closed when the write is about to
+re-run after an interruption finishes the rest. A check whose latest line is not the answer saved, or, when the line this run
+wrote (`SaveResult.written`, `(date, answer, words)`) is given, is not that line, is left as it is
+(`answered-since`), and, with `refuse_closed`, so is one whose criterion lore reports closed when the write is about to
 be made (`criterion-closed`; the closed state is re-read for every check, so a close after an earlier read, or on
 a re-run, still refuses it; when lore cannot say it is `spec-unreadable`, to run again). It returns one `UndoResult(key, put_back, code, rerun, line)` per check and a
 refusal on one never stops the next; `rerun` is true for the codes in `RERUN_CODES` (the spec could not be
@@ -128,6 +129,7 @@ class SaveResult(NamedTuple):
     saved: bool
     code: str | None
     line: str
+    written: tuple | None = None
 
 
 class UndoResult(NamedTuple):
@@ -219,8 +221,8 @@ def _read_entry(runner, vault: str, spec_id: str, key: tuple):
 def _attempt(
     runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str, notes: str, force_history_only: bool
 ):
-    """One read, compare and write. Raises `Refusal` (`stale` when lore says the spec moved after the
-    read) or `_AlreadyClosed`."""
+    """One read, compare and write; returns the history line written, `(date, answer, words)`. Raises
+    `Refusal` (`stale` when lore says the spec moved after the read) or `_AlreadyClosed`."""
     body, revision, entry = _read_entry(runner, vault, spec_id, key)
     if entry.status != "waiting" or shown.status != "waiting":
         raise Refusal(f"{key[0]} is not waiting (latest status '{entry.status}')", "entry-not-waiting", 1)
@@ -256,6 +258,7 @@ def _attempt(
 
     line = (today.isoformat(), answer, words)
     _guarded_write(runner, argv, vault, spec_id, revision, proposed, lambda b: _landed(b, entry, line), refused)
+    return line
 
 
 def _line(refusal: Refusal, criterion: str) -> str:
@@ -274,7 +277,7 @@ def save(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str
         force_history_only = False
         for _ in range(MAX_ATTEMPTS):
             try:
-                _attempt(runner, vault, spec_id, key, shown, answer, notes, force_history_only)
+                written = _attempt(runner, vault, spec_id, key, shown, answer, notes, force_history_only)
             except _AlreadyClosed:
                 force_history_only = True
                 continue
@@ -282,21 +285,22 @@ def save(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str
                 if r.reason_code == "stale":
                     continue
                 raise
-            return SaveResult(True, None, f"saved: {criterion} {answer}")
+            return SaveResult(True, None, f"saved: {criterion} {answer}", written)
         raise Refusal(f"{spec_id} kept changing while {criterion} was saved", "stale", 1)
     except Refusal as r:
         return SaveResult(False, r.reason_code, _line(r, criterion))
 
 
 def _put_back_attempt(
-    runner, vault: str, spec_id: str, key: tuple, answer: str, refuse_closed: bool
+    runner, vault: str, spec_id: str, key: tuple, answer: str, written: tuple | None, refuse_closed: bool
 ) -> None:
     """One read, check and put-back write. Raises `Refusal` (`stale` when lore says the spec moved after
     the read)."""
     body, revision, entry = _read_entry(runner, vault, spec_id, key)
     if entry.status == "waiting":
         return
-    if entry.status != answer:
+    latest = entry.history[-1] if entry.history else None
+    if entry.status != answer or (written is not None and latest != written):
         raise Refusal(f"{key[0]} was answered '{entry.status}' since '{answer}' was saved", "answered-since", 1)
     if refuse_closed:
         closed = read_closed(runner, vault, spec_id)
@@ -314,14 +318,16 @@ def _put_back_attempt(
     )
 
 
-def _undo_one(runner, vault: str, spec_id: str, key: tuple, answer: str, refuse_closed: bool) -> UndoResult:
+def _undo_one(
+    runner, vault: str, spec_id: str, key: tuple, answer: str, written: tuple | None, refuse_closed: bool
+) -> UndoResult:
     criterion = key[0]
     try:
         _check_shapes(vault, spec_id, key)
         _probe(runner, amend=False)
         for _ in range(MAX_ATTEMPTS):
             try:
-                _put_back_attempt(runner, vault, spec_id, key, answer, refuse_closed)
+                _put_back_attempt(runner, vault, spec_id, key, answer, written, refuse_closed)
             except Refusal as r:
                 if r.reason_code == "stale":
                     continue
@@ -333,9 +339,11 @@ def _undo_one(runner, vault: str, spec_id: str, key: tuple, answer: str, refuse_
 
 
 def undo(runner, vault: str, spec_id: str, checks, *, refuse_closed: bool = False) -> list[UndoResult]:
-    """Put each `(key, answer saved)` of `checks` back to waiting; see the module docstring. With
+    """Put each `(key, answer saved)` or `(key, answer saved, line written)` of `checks` back to waiting; see
+    the module docstring. With
     `refuse_closed` each check's criterion is re-read just before its write and a closed one is left as it is."""
-    return [_undo_one(runner, vault, spec_id, key, answer, refuse_closed) for key, answer in checks]
+    return [_undo_one(runner, vault, spec_id, key, answer, (rest or (None,))[0], refuse_closed)
+            for key, answer, *rest in checks]
 
 
 def undo_blockers(runner, vault: str, spec_id: str, checks) -> tuple:

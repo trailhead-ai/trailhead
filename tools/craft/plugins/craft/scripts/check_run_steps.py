@@ -102,10 +102,11 @@ def _fresh_progress() -> dict:
         "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""},
         "batch": {"items": [], "opening": "", "saved": "", "takeback": "", "notice": ""},
         "last_batch": [], "put_back": [], "holding": False, "undone_for": None, "hold_notice": "",
+        "written": [],
     }
 
 
-UNDO_FIELDS = ("last_batch", "put_back", "holding", "undone_for", "hold_notice")
+UNDO_FIELDS = ("last_batch", "put_back", "holding", "undone_for", "hold_notice", "written")
 
 
 def _load_progress(run) -> dict:
@@ -254,6 +255,9 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list, 
         if result.saved:
             if key not in done:
                 prog["saved"].append([key[0], key[1], answer])
+                if result.written is not None:
+                    prog["written"] = [w for w in prog["written"] if _key(w) != key]
+                    prog["written"].append([key[0], key[1], *result.written])
                 _store_progress(run, prog)
             prog["refused_as_changed"] = [r for r in prog["refused_as_changed"] if _key(r) != key]
             settled.add(key)
@@ -408,6 +412,12 @@ def _undo_checks(prog: dict) -> list:
     return [(_key(s), s[2]) for s in prog["last_batch"]]
 
 
+def _undo_written(prog: dict) -> list:
+    """`_undo_checks` with the history line this run wrote for each check, where the progress file holds it."""
+    written = {_key(w): tuple(w[2:]) for w in prog["written"]}
+    return [(key, answer, *([written[key]] if key in written else [])) for key, answer in _undo_checks(prog)]
+
+
 def _undo_blockers(run, runner, prog: dict) -> tuple:
     """Lore's answer, read now, to whether the last batch can be undone (`check_run_save.undo_blockers`)."""
     return save_mod.undo_blockers(runner, prog["vault"], f"spec/{run.spec}", _undo_checks(prog))
@@ -455,7 +465,9 @@ def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> 
             return "refused"
         prog["put_back"] = [list(key) for key, _ in checks]
         _store_progress(run, prog)
-    results = save_mod.undo(runner, prog["vault"], f"spec/{run.spec}", checks, refuse_closed=True)
+    results = save_mod.undo(
+        runner, prog["vault"], f"spec/{run.spec}", _undo_written(prog), refuse_closed=True
+    )
     for result in results:
         if result.rerun and not result.put_back:
             raise StepFailed(result.code, f"{result.key[0]} could not be put back; run the step again")
@@ -467,6 +479,7 @@ def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> 
         raise StepFailed("write-failed", "the state file could not be written; run the step again") from None
     prog["put_back"] = [list(key) for key in sorted(put_back, key=lambda k: (k[0], k[1] or ""))]
     prog["saved"] = [s for s in prog["saved"] if _key(s) not in put_back]
+    prog["written"] = [w for w in prog["written"] if _key(w) not in put_back]
     prog["last_batch"] = []
     prog["undone_for"] = _latest_answer_id(run)
     prog["carry"]["saved"] = render.undone_line(results)
