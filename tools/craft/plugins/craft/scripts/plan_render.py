@@ -220,12 +220,11 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
     return out
 
 
-def _move_section(move: dict | None, unavailable: str, has_critical_lines: bool) -> list[str]:
+def _move_section(move: dict | None, unavailable: str) -> list[str]:
     out = [f"## {HEAD_MOVE}", ""]
     if move is None:
-        lead = ("The worker's recommended next move is not available: " if has_critical_lines
-                else "No recommendation is available: ")
-        return out + [f"{lead}{plain(unavailable)}.", "Every choice is still listed under Your choices below.", ""]
+        return out + [f"No recommendation is available: {plain(unavailable)}.",
+                      "Every choice is still listed under Your choices below.", ""]
     out += [f"Kind: {move['kind']}", f"Reason: {plain(move['reason'])}"]
     if move["reply"] is None:
         out.append(f"To take it, choose answer kind `{move['kind']}` (no words).")
@@ -251,7 +250,7 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
     `critical_lines` {C<n>: the worker's recommendation line} for the Criticals whose line was kept."""
     critical_lines = critical_lines or {}
     out = [f"# Plan stop: {plain(title)}", "", f"Parent: task/{parent}", ""]
-    out += _move_section(move, unavailable, bool(critical_lines))
+    out += _move_section(move, unavailable)
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
     blocked = _blockers(criticals, questions, pending)
@@ -376,12 +375,11 @@ def _recommendation(run: steps.Run, runner, view: dict) -> dict:
     if why is not None:
         return dict(move=None, unavailable=why, critical_lines={})
     judged = plan_recommend.judge(stored, view, _approve_blockers(runner, run.spec))
-    unavailable = ""
     if judged.move is None:
         code, reason = judged.not_shown[0]
-        unavailable = f"{plain(reason)[:MAX_REASON_CHARS]} ({code})"
+        return dict(move=None, unavailable=f"{plain(reason)[:MAX_REASON_CHARS]} ({code})", critical_lines={})
     lines = {re.match(r"C[1-9][0-9]*", line, re.IGNORECASE).group(0).upper(): line for line in reversed(judged.criticals)}
-    return dict(move=judged.move, unavailable=unavailable, critical_lines=lines)
+    return dict(move=judged.move, unavailable="", critical_lines=lines)
 
 
 def read_view(run: steps.Run, runner) -> dict:

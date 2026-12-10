@@ -434,10 +434,11 @@ def test_a_valid_recommendation_with_a_line_for_one_open_critical_marks_the_othe
 
 def reach_the_stop(world, lore, capsys, tmp_path, mode):
     if mode == "stale":
-        return stop_with(world, lore, capsys, tmp_path, lambda fp: rec_doc("0" * 64))
+        return stop_with(world, lore, capsys, tmp_path, lambda fp: rec_doc(
+            "0" * 64, criticals=["C1 accept: fine"]))
     if mode == "invalid-move":
         return stop_with(world, lore, capsys, tmp_path, lambda fp: rec_doc(
-            fp, kind="answer", reply="Q9: nothing to answer"))
+            fp, kind="answer", reply="Q9: nothing to answer", criticals=["C1 accept: fine"]))
     if mode == "wrong-shape":
         return stop_with(world, lore, capsys, tmp_path, lambda fp: {"nonsense": 1})
     stop_world(world, lore, capsys, tmp_path)
@@ -466,22 +467,21 @@ def test_a_stop_with_no_usable_recommendation_says_why_keeps_every_choice_and_ma
     assert has_all_choices(text) and "Your choices" in section(text, pr.HEAD_MOVE)
     criticals = section(text, pr.HEAD_CRITICALS).splitlines()
     assert [ln[:5] for ln in criticals] == ["- C1.", NONE_FOR_CRITICAL[:5], "- C2.", NONE_FOR_CRITICAL[:5]]
-    assert criticals[1] == criticals[3] == NONE_FOR_CRITICAL
+    assert criticals[1] == criticals[3] == NONE_FOR_CRITICAL and LABEL not in "\n".join(criticals)
     assert Path(plan_world.run_root()).is_dir() and "Kind:" not in text
 
 
-def test_a_refused_move_says_the_move_is_not_available_while_the_critical_lines_that_hold_are_still_shown(
+def test_a_refused_move_shows_no_worker_critical_line_and_says_none_is_available_under_every_open_critical(
     plan_world, lore, capsys, tmp_path
 ):
     text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(
         fp, kind="approve", criticals=["C1 accept: fine"]))
 
     move = section(text, pr.HEAD_MOVE).splitlines()[0]
-    assert move == ("The worker's recommended next move is not available: a Critical has no disposition "
-                    "(approve-blocked-critical).")
-    assert "No recommendation is available" not in text and "Kind:" not in text
+    assert move == f"{NOT_AVAILABLE}a Critical has no disposition (approve-blocked-critical)." and "Kind:" not in text
     criticals = section(text, pr.HEAD_CRITICALS).splitlines()
-    assert criticals[1] == f"  Recommendation, {LABEL}: accept - fine" and criticals[-1] == NONE_FOR_CRITICAL
+    assert [ln[:5] for ln in criticals] == ["- C1.", NONE_FOR_CRITICAL[:5], "- C2.", NONE_FOR_CRITICAL[:5]]
+    assert criticals[1] == criticals[3] == NONE_FOR_CRITICAL and LABEL not in "\n".join(criticals)
 
 
 def test_approve_is_not_recommended_for_a_plan_the_council_never_reviewed(plan_world, lore, capsys, tmp_path):
