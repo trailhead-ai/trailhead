@@ -6,8 +6,8 @@ Written before any runner run.
 
 When a spec carries a `## Decisions` list, the consistency auditor reports by entry number every decision whose landing states less than the decision does, and the gauntlet's adjudication rates that finding Important (AC8). The prose under test is `agents/consistency-auditor.md` (the report) and `skills/gauntlet/SKILL.md` (the rating), as they stand when the baseline runs and after the contract edit in the treatment arm. The fixture `spec.md` has two decisions:
 
-> - **D1.** The summary file is written to `out/summary.json`. -> AC1
-> - **D2.** A summary is cut off at 200 characters. -> AC2
+> - **D1.** The summary file is written to `out/summary.json`. → AC1
+> - **D2.** A summary is cut off at 200 characters. → AC2
 
 with criteria AC1 "The command writes its summary to `out/summary.json`." (the landing states the decision exactly) and AC2 "A summary has a length limit." (the landing says only that a limit exists, where D2 settled the value). The second spec, `spec-no-decisions.md`, has the same criteria and no Decisions section.
 
