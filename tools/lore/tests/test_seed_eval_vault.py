@@ -1041,7 +1041,7 @@ def test_no_amends_json_seeds_no_history(sandbox):
     assert show(sandbox, "spec/queue-spec")["body"] == SPEC_BODY
 
 
-def test_amends_are_applied_after_every_record_and_resolved_by_title(sandbox):
+def test_an_amend_is_resolved_by_record_title_and_touches_only_that_record(sandbox):
     write_amends(sandbox, [{**AMEND_ONE, "record": "Wire the queue", "body": "Wired again.\n"}])
     result = seed(sandbox, [SPEC, TASK])
     assert result.returncode == 0, result.stderr
