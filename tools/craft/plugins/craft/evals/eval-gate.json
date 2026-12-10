@@ -1296,6 +1296,12 @@
       ],
       "merge_only": true
     },
+    "brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section": {
+      "measures": [
+        "agents/planner.md",
+        "templates/spec.md"
+      ]
+    },
     "resume-carries-on-the-run-it-is-given": {
       "measures": [
         "skills/resume/SKILL.md"
