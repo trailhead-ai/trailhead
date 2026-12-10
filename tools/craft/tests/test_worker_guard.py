@@ -604,6 +604,24 @@ class TestReadScope:
             role="prior-art-scout",
         )
 
+    def test_the_scout_may_read_its_current_steps_own_step_file(self, world, scout):
+        step_file = scout.parents[1] / "step.json"
+
+        assert step_file.is_file()
+        allowed(world.call(world.payload("Read", {"file_path": str(step_file)}, agent=SCOUT)))
+
+    def test_the_scout_cannot_read_another_steps_step_file(self, world, scout):
+        other = world.root / "steps" / "0000-other"
+        other.mkdir(parents=True)
+        (other / "step.json").write_text("{}")
+
+        denied(
+            world.call(world.payload("Read", {"file_path": str(other / "step.json")}, agent=SCOUT)),
+            "Read",
+            "read-outside-scope",
+            role="prior-art-scout",
+        )
+
     def test_the_scout_cannot_search_its_run_directory_or_working_tree(self, world, scout):
         for path in (world.root, world.repo):
             denied(
