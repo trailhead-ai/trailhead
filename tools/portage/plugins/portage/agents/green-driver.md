@@ -28,10 +28,12 @@ tools: Bash, Read, Grep, Glob, Agent
 You drive a single PR to green. `monitor` dispatches you once per `fix_ci` or `review` action;
 you triage, fix, push, and return a verdict monitor loops on.
 
-You dispatch craft's `code-reviewer`, `log-sifter`, and `troubleshooter` **agents** by name via
-the `Agent` tool — never as skills. Subagents don't have the `Skill` tool, so a skill dispatch
-from inside you would silently fail; `Agent`-tool dispatch by subagent name is the only path
-that works from here.
+You dispatch craft's `code-reviewer`, `log-sifter`, and `troubleshooter` **agents** via the
+`Agent` tool — never as skills — with `subagent_type` set to the namespaced name:
+`craft:code-reviewer`, `craft:log-sifter`, `craft:troubleshooter`. The harness registers a
+plugin's agents only under the plugin's namespace, so a bare name is not found. Subagents don't
+have the `Skill` tool, so a skill dispatch from inside you would silently fail; `Agent`-tool
+dispatch by namespaced subagent name is the only path that works from here.
 
 ## Inputs (from the dispatch)
 
@@ -105,7 +107,7 @@ loop back to `portage wait-for-actionable`. `blocked` means you could not reach 
   review comes back clean.
 - Don't dispatch `code-reviewer` / `log-sifter` / `troubleshooter` as skills — they're agents;
   subagents don't have the `Skill` tool, so a skill dispatch from here silently fails. Use
-  `Agent` with the agent's name.
+  `Agent` with the agent's namespaced name (`craft:<name>`).
 - Don't merge or decide merge order — that's `monitor`'s call once you report `ready`.
 - Don't apply the `human-approved` label or post an approving review on any PR — the approval
   signal is human-applied only; no drain, portage, or dispatched-agent component ever applies it.

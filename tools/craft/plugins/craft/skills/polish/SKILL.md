@@ -182,8 +182,8 @@ dispatch but slows the executor's first read.
 
 ### 5. Dispatch executor
 
-One dispatch per brief (per working directory). Use the `Agent` tool with `subagent_type: executor`.
-Pass:
+One dispatch per brief (per working directory). Use the `Agent` tool with
+`subagent_type: craft:executor`. Pass:
 
 - **plan path** — absolute path to the brief you just wrote
 - **task name** — `Task 1: Follow-ups batch`

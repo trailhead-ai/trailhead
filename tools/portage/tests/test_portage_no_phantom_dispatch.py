@@ -1,15 +1,18 @@
-"""Every subagent portage's docs dispatch resolves to one a tool actually ships.
+"""Every subagent portage's docs dispatch in prose resolves to one a tool actually ships.
 
 A dispatch instruction naming an agent nobody installs reads fine and resolves
-to nothing at runtime — a silent failure. The names are extracted from the docs
-and looked up through ``load_manifest``, the same discovery the harness uses, so
-the check is against what is really installed rather than a denylist of the
-phantoms someone happened to notice.
+to nothing at runtime — a silent failure. The names are extracted from the prose
+("dispatch `portage:summarizer`") and looked up through ``load_manifest``, the
+same discovery the harness uses, so the check is against what is really installed
+rather than a denylist of the phantoms someone happened to notice. A name written
+with its ``<tool>:`` namespace must be shipped by that tool; a bare name must be
+shipped by some tool. The structured ``subagent_type:`` field of an Agent() call
+is checked, namespace required, by ``trailhead/tests/test_plugin_dispatch_names.py``.
 
 Portage's docs legitimately dispatch craft's agents (green-driver hands CI
-triage to ``code-reviewer`` / ``log-sifter``), so the allowlist spans every
-tool's manifest, not just portage's — which is the same sibling-plugin lookup
-``monitor.md`` tells the agent to perform before dispatching.
+triage to ``craft:code-reviewer`` / ``craft:log-sifter``), so the allowlist spans
+every tool's manifest, not just portage's — which is the same sibling-plugin
+lookup ``monitor.md`` tells the agent to perform before dispatching.
 """
 
 from __future__ import annotations
@@ -23,21 +26,20 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _TOOLS_DIR = _REPO_ROOT / "tools"
 _PORTAGE_PLUGIN_ROOT = _REPO_ROOT / "tools" / "portage" / "plugins" / "portage"
 
-# The two ways a portage doc names a dispatch target: the structured
-# `subagent_type:` field of an Agent() call, and prose ("dispatch `updater`").
-_DISPATCH_PATTERNS = (
-    re.compile(r'subagent_type:\s*"([A-Za-z0-9_-]+)"'),
-    re.compile(r"[Dd]ispatch(?:es|ing|ed)?\s+`([a-z][a-z0-9-]*)`"),
+# Prose naming a dispatch target, with or without its namespace:
+# "dispatch `updater`", "Dispatch `craft:log-sifter`".
+_PROSE_DISPATCH = re.compile(
+    r"[Dd]ispatch(?:es|ing|ed)?\s+`((?:[a-z][a-z0-9-]*:)?[a-z][a-z0-9-]*)`"
 )
 
 
-def _installed_subagents() -> dict[str, str]:
-    """Every subagent every tool declares, name → the tool that ships it."""
-    installed: dict[str, str] = {}
-    for manifest in sorted(_TOOLS_DIR.glob("*/capabilities.toml")):
-        for name in load_manifest(manifest).subagents:
-            installed[name] = manifest.parent.name
-    return installed
+def _installed_subagents() -> set[tuple[str, str]]:
+    """Every (tool, subagent) pair every tool's manifest declares."""
+    return {
+        (manifest.parent.name, name)
+        for manifest in sorted(_TOOLS_DIR.glob("*/capabilities.toml"))
+        for name in load_manifest(manifest).subagents
+    }
 
 
 def _dispatched_names() -> dict[str, set[str]]:
@@ -48,22 +50,26 @@ def _dispatched_names() -> dict[str, set[str]]:
     ]
     dispatched: dict[str, set[str]] = {}
     for doc in docs:
-        text = doc.read_text()
-        for pattern in _DISPATCH_PATTERNS:
-            for name in pattern.findall(text):
-                dispatched.setdefault(name, set()).add(doc.name)
+        for name in _PROSE_DISPATCH.findall(doc.read_text()):
+            dispatched.setdefault(name, set()).add(doc.name)
     return dispatched
+
+
+def _resolves(name: str, installed: set[tuple[str, str]]) -> bool:
+    tool, sep, agent = name.rpartition(":")
+    if sep:
+        return (tool, agent) in installed
+    return any(shipped == agent for _, shipped in installed)
 
 
 def test_every_dispatched_agent_resolves_to_an_installed_subagent():
     installed = _installed_subagents()
-    dispatched = _dispatched_names()
     phantom = {
         name: sorted(docs)
-        for name, docs in dispatched.items()
-        if name not in installed
+        for name, docs in _dispatched_names().items()
+        if not _resolves(name, installed)
     }
     assert phantom == {}, (
         f"these portage docs dispatch agents no tool installs: {phantom} "
-        f"(installed: {sorted(installed)})"
+        f"(installed: {sorted(f'{t}:{a}' for t, a in installed)})"
     )
