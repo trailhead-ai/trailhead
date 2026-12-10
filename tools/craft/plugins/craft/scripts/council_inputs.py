@@ -48,7 +48,8 @@ neutralized and credential-scrubbed, and in revision scope also REVISION_KEYS:
                     depend directly on a task in `changed`, whose review the revision of that task may have broken
     prior           revision scope only, the one place the inputs carry an earlier council pass: {critical: [{id,
                     title, disposition}] (each earlier Critical at its latest line, disposition null while it has
-                    none), important: [title], minor: [title]}
+                    none), important: [title], minor: [title]}; important and minor hold at most MAX_PRIOR_TITLES
+                    entries each, oldest pass first, and keep the newest entries; critical is never cut
 
 Nothing is written to a record.
 """
@@ -77,6 +78,7 @@ PROG = "council_inputs.py"
 INPUTS_FILE = "council-inputs.json"
 INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "scope", "children", "criteria",
               "maturity", "cross_cutting")
+MAX_PRIOR_TITLES = 50
 REVISION_KEYS = ("changed", "dropped", "dependents", "prior")
 SCOPES = ("full", "revision")
 PLAN_HEADING = "## Plan"
@@ -162,8 +164,9 @@ def _prior(body: str) -> dict:
         "critical": [{"id": c["id"], "title": gather.sanitize_title(c["title"]), "disposition":
                       gather.sanitize_title(c["disposition"]) if c["disposition"] else None}
                      for c in plan_council.read_criticals(body)],
-        "important": [gather.sanitize_title(t["title"]) for one in passes for t in one["important"]],
-        "minor": [gather.sanitize_title(t["title"]) for one in passes for t in one["minor"]],
+        "important": [gather.sanitize_title(t["title"])
+                      for one in passes for t in one["important"]][-MAX_PRIOR_TITLES:],
+        "minor": [gather.sanitize_title(t["title"]) for one in passes for t in one["minor"]][-MAX_PRIOR_TITLES:],
     }
 
 
