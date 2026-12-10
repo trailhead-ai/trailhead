@@ -61,12 +61,17 @@ def _vault_name(extra):
     return extra[extra.index("--vault") + 1] if extra and "--vault" in extra else None
 
 
-def _revision(vault, state, rid, *, vault_name=None):
-    """The record's current body revision, read the way a caller reads it."""
+def _show(vault, state, rid, *, vault_name=None):
+    """The record as ``lore record show --json`` prints it."""
     extra = ["--vault", vault_name] if vault_name else []
     r = _run(["record", "show", rid, "--json", *extra], vault=vault, state_dir=state)
     assert r.returncode == 0, r.stderr
-    return json.loads(r.stdout)["revision"]
+    return json.loads(r.stdout)
+
+
+def _revision(vault, state, rid, *, vault_name=None):
+    """The record's current body revision, read the way a caller reads it."""
+    return _show(vault, state, rid, vault_name=vault_name)["revision"]
 
 
 def _amend(vault, state, rid, body, *, reason="fix wording", initiated_by="operator",
@@ -736,12 +741,6 @@ def _spec_of(tmp_path, status, body=None):
     vault, state = _make_vault(tmp_path)
     rid = _create(vault, state, "spec", "A Spec", status=status, body=body or _objective_spec())
     return vault, state, rid
-
-
-def _show(vault, state, rid):
-    r = _run(["record", "show", rid, "--json"], vault=vault, state_dir=state)
-    assert r.returncode == 0, r.stderr
-    return json.loads(r.stdout)
 
 
 @SPEC_STATUSES

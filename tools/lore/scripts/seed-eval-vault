@@ -92,15 +92,20 @@ class Refusal(Exception):
     """A reason to stop before writing anything; printed as ``seed-eval-vault: <message>``."""
 
 
-def load_records(path: Path) -> list[dict[str, str]]:
+def read_json(path: Path, what: str) -> object:
+    """The parsed JSON of *path*, refusing a file that cannot be read or is not JSON; *what* names it."""
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise Refusal(f"cannot read records file {path}: {exc.strerror or exc}") from exc
+        raise Refusal(f"cannot read {what} file {path}: {exc.strerror or exc}") from exc
     try:
-        records = json.loads(raw)
+        return json.loads(raw)
     except ValueError as exc:
-        raise Refusal(f"records file {path} is not valid JSON: {exc}") from exc
+        raise Refusal(f"{what} file {path} is not valid JSON: {exc}") from exc
+
+
+def load_records(path: Path) -> list[dict[str, str]]:
+    records = read_json(path, "records")
     if not isinstance(records, list):
         raise Refusal(f"records file {path} must hold a JSON list of records")
     seeded: set[tuple[str, str]] = set()
@@ -140,12 +145,7 @@ SESSION_FIELDS = ("kind", "phase", "body")
 def load_session(path: Path) -> dict | None:
     if not path.exists():
         return None
-    try:
-        session = json.loads(path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise Refusal(f"cannot read session file {path}: {exc.strerror or exc}") from exc
-    except ValueError as exc:
-        raise Refusal(f"session file {path} is not valid JSON: {exc}") from exc
+    session = read_json(path, "session")
     if not isinstance(session, dict):
         raise Refusal(f"session file {path} must hold a JSON object")
     unknown = sorted(set(session) - {"session_id", "candidates"})
@@ -176,12 +176,7 @@ INITIATORS = ("operator", "agent")
 def load_amends(path: Path, records: list[dict[str, str]]) -> list[dict[str, str]]:
     if not path.exists():
         return []
-    try:
-        amends = json.loads(path.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise Refusal(f"cannot read amends file {path}: {exc.strerror or exc}") from exc
-    except ValueError as exc:
-        raise Refusal(f"amends file {path} is not valid JSON: {exc}") from exc
+    amends = read_json(path, "amends")
     if not isinstance(amends, list):
         raise Refusal(f"amends file {path} must hold a JSON list of amends")
     titles = [record["title"] for record in records]
