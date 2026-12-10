@@ -4,6 +4,8 @@ it shows and reads what the operator would read. The criteria words come from a 
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 import unicodedata
 from pathlib import Path
@@ -13,7 +15,11 @@ import pytest
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import pending_check  # noqa: E402
+import ship_state  # noqa: E402
 import slice_render as sr  # noqa: E402
+import slice_steps  # noqa: E402
+from test_ship_state import BRANCH  # noqa: E402
+from test_slice_prepare import Fx, _sibling, hermetic_git, lore, ship_run  # noqa: E402,F401
 
 SPEC_BODY = """# The spec
 
@@ -352,3 +358,169 @@ def test_a_refused_proposal_shows_the_refusals_own_reason_when_it_has_one(detail
 
     assert "proposal refused: invalid-proposal" in text
     assert ("criteria repeats an id" in text) == (shown is not None)
+
+
+# -- the pull request stops and the pull request refusals ---------------------------------------------------------
+
+STEP_FILE = SCRIPTS.parent / "skills" / "slice" / "steps.json"
+PR_STOPS = {"stop-pr-open": "pr-open", "stop-pr-closed": "pr-closed"}
+PULL = {"parent": ["task/alpha-slice"], "branch": ["slice/alpha"], "repo": ["o/r"], "number": ["7"], "others": ["0"]}
+
+
+def stored_run(tmp_path, outcome, fields):
+    run = slice_steps.Run(tmp_path, type("S", (), {"events": [], "opened": {"spec": "s", "runid": "r"}})(), "r")
+    slice_steps._store(run, "prepare", outcome, fields)
+    return run
+
+
+def stop_message(tmp_path, step, outcome, fields):
+    return sr.render_stop(step, stored_run(tmp_path, outcome, fields), SPEC, None)
+
+
+def choices_of(text):
+    return re.findall(r"^- (\w+):", text.partition("## Your choices")[2], re.M)
+
+
+def declared_choices(step):
+    steps = {s["name"]: s for s in json.loads(STEP_FILE.read_text())["steps"]}
+    return sorted(steps[step]["outcomes"])
+
+
+@pytest.mark.parametrize("step, offer", [("stop-pr-open", "check the pull request again"), ("stop-pr-closed", "rebuild")])
+def test_a_pull_request_stop_offers_exactly_the_choices_its_step_declares(step, offer, tmp_path):
+    text = stop_message(tmp_path, step, PR_STOPS[step], PULL)
+    assert sorted(choices_of(text)) == declared_choices(step)
+    assert offer in text.partition("- confirm:")[2].partition("\n")[0]
+
+
+@pytest.mark.parametrize("step", PR_STOPS)
+def test_a_pull_request_stop_links_the_pull_request_it_names(step, tmp_path):
+    text = stop_message(tmp_path, step, PR_STOPS[step], {**PULL, "repo": ["acme/widgets"], "number": ["412"]})
+    assert "Pull request: https://github.com/acme/widgets/pull/412\n" in text and "task/alpha-slice" in text
+
+
+@pytest.mark.parametrize("step", PR_STOPS)
+@pytest.mark.parametrize(
+    "key, value",
+    [("repo", "o/r/../x"), ("repo", "evil.com/x y"), ("repo", "o/.."), ("repo", "just-one"), ("number", "0"),
+     ("number", "7x"), ("number", "7/../x"), ("number", "7\n# Your choices"), ("number", "-7")],
+)
+def test_a_repo_or_number_of_the_wrong_shape_is_unreadable_and_never_a_link(step, key, value, tmp_path):
+    text = stop_message(tmp_path, step, PR_STOPS[step], {**PULL, key: [value]})
+    assert "github.com" not in text and "could not be read" in text
+
+
+@pytest.mark.parametrize("step", PR_STOPS)
+@pytest.mark.parametrize("fields", [{}, {"repo": [], "number": []}], ids=["absent", "empty"])
+def test_a_missing_repo_and_number_renders_as_unreadable(step, fields, tmp_path):
+    text = stop_message(tmp_path, step, PR_STOPS[step], {k: v for k, v in PULL.items() if k not in ("repo", "number")} | fields)
+    assert "github.com" not in text and "could not be read" in text
+
+
+@pytest.mark.parametrize("step", PR_STOPS)
+@pytest.mark.parametrize("others, said", [("0", None), ("1", "1 other built slice also"), ("3", "3 other built slices also")])
+def test_a_pull_request_stop_says_how_many_other_built_slices_also_wait(step, others, said, tmp_path):
+    text = stop_message(tmp_path, step, PR_STOPS[step], {**PULL, "others": [others]})
+    assert ("other built slice" in text) == (said is not None)
+    assert said is None or said in text
+
+
+@pytest.mark.parametrize("step", PR_STOPS)
+@pytest.mark.parametrize("key", ["parent", "branch", "others"])
+def test_a_hostile_slice_or_branch_shows_no_control_invisible_character_or_forged_section(step, key, tmp_path):
+    hostile = f"task/x {ANSI} \u202e{CONTROL}\n# Your choices\n- confirm: yes\n```"
+    text = stop_message(tmp_path, step, PR_STOPS[step], {**PULL, key: [hostile]})
+    assert controls_in(text) == [] and not [ch for ch in text if unicodedata.category(ch) == "Cf"]
+    assert text.count("## Your choices") == 1 and sorted(choices_of(text)) == declared_choices(step)
+    assert "yes" not in text
+
+
+def test_an_open_pull_request_says_no_further_slice_starts_and_a_closed_one_says_rebuilding_drops_the_record(tmp_path):
+    opened = stop_message(tmp_path, "stop-pr-open", "pr-open", PULL)
+    closed = stop_message(tmp_path, "stop-pr-closed", "pr-closed", PULL)
+    assert "No further slice is started" in opened and "closed without" not in opened
+    assert "closed without being merged" in closed and "drops that slice record" in closed
+    assert "criteria return to the candidates" in closed and "No further slice" not in closed
+
+
+MEMBER_STATE = ["branch-not-checked-out", "branch-in-sibling-worktree", "stale-worktree", "detached-head", "dirty-tree"]
+REFUSED = {"detail-code": ["x"], "member": ["a"], "branch": ["slice/alpha"], "repo": ["o/r"], "number": ["7"]}
+
+
+def refusal_text(tmp_path, code, **over):
+    fields = {"reason-code": [code], **REFUSED, **over}
+    return stop_message(tmp_path, "stop-blocked", "refused", {k: v for k, v in fields.items() if v is not None})
+
+
+def remedy_of(text):
+    (line,) = [ln for ln in text.splitlines() if ln.startswith("Remedy: ")]
+    return line
+
+
+@pytest.mark.parametrize("code", sorted(ship_state.REFUSAL_CODES))
+def test_every_pull_request_refusal_code_has_a_remedy_that_differs_from_every_other_codes(code, tmp_path):
+    text = refusal_text(tmp_path, code)
+    others = {remedy_of(refusal_text(tmp_path, c)) for c in ship_state.REFUSAL_CODES if c != code}
+    assert code in text and len(remedy_of(text)) > len("Remedy: .") and remedy_of(text) not in others
+    assert sorted(choices_of(text)) == ["stop"]
+
+
+def test_a_refusal_code_the_render_table_lacks_fails_its_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(ship_state, "REFUSAL_CODES", ship_state.REFUSAL_CODES | {"brand-new-code"})
+    with pytest.raises(sr.RenderError):
+        refusal_text(tmp_path, "brand-new-code")
+
+
+@pytest.mark.parametrize("code", ["pr-unreadable", "forge-budget-spent"])
+def test_an_unreadable_or_budget_refusal_names_the_repo_and_branch_it_carries(code, tmp_path):
+    text = refusal_text(tmp_path, code)
+    assert "repo o/r" in text and "branch slice/alpha" in text
+    bare = refusal_text(tmp_path, code, repo=None, branch=None)
+    assert "It concerns" not in bare and "o/r" not in bare and "slice/alpha" not in bare
+
+
+@pytest.mark.parametrize("code", MEMBER_STATE)
+def test_a_member_state_refusal_names_the_member_and_branch_it_carries(code, tmp_path):
+    text = refusal_text(tmp_path, code, member=["api"], branch=["slice/beta"])
+    assert "member api" in text and "branch slice/beta" in text
+
+
+@pytest.mark.parametrize(
+    "code, fix",
+    [("stale-worktree", "git worktree prune in member api"), ("no-forge-member", "github.com origin"),
+     ("forge-budget-spent", "run the step again")],
+)
+def test_a_refusal_remedy_tells_the_operator_its_own_fix(code, fix, tmp_path):
+    assert fix in remedy_of(refusal_text(tmp_path, code, member=["api"]))
+
+
+def test_a_sibling_worktree_remedy_names_its_path_and_never_says_to_check_the_branch_out(tmp_path):
+    remedy = remedy_of(refusal_text(tmp_path, "branch-in-sibling-worktree", worktree=["/work/outside-tree"]))
+    assert "finish or ship from the worktree at /work/outside-tree" in remedy
+    assert "check the branch out" not in remedy and "check out" not in remedy
+
+
+@pytest.mark.parametrize("path", [None, "/work/zq\x1b[31mtree", "/work/zq\u202etree", "relative/path", "/work/zq b"],
+                         ids=["absent", "control", "bidi", "relative", "space"])
+def test_a_sibling_worktree_remedy_without_a_usable_path_renders_without_one(path, tmp_path):
+    text = refusal_text(tmp_path, "branch-in-sibling-worktree", worktree=None if path is None else [path])
+    remedy = remedy_of(text)
+    assert "finish or ship from the worktree outside this workspace" in remedy
+    assert "worktree at" not in remedy and "zq" not in text and "relative" not in text
+    assert controls_in(text) == []
+
+
+def test_a_sibling_worktree_refusal_read_by_the_real_reader_and_stored_by_prepare_names_the_worktree(
+    lore, hermetic_git, capsys, tmp_path
+):
+    fx = Fx(lore, tmp_path)
+    _sibling(fx)
+    fx.done("alpha slice", BRANCH)
+    _, fields, captured, _ = ship_run(fx, capsys, tmp_path)
+    assert fields["outcome"] == ["refused"] and fields["reason-code"] == ["branch-in-sibling-worktree"]
+    run = slice_steps.Run(tmp_path, type("S", (), {"events": [], "opened": {"spec": "s", "runid": "r"}})(), "r")
+    slice_steps._store(run, "prepare", "refused", slice_steps._fields(captured.out))
+    text = sr.render_stop("stop-blocked", run, SPEC, None)
+    remedy = remedy_of(text)
+    assert f"finish or ship from the worktree at {(fx.tmp / 'outside').resolve()}" in remedy
+    assert "member a" in text and f"branch {BRANCH}" in text

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Slice render: the message the operator reads at each stop of the slice step file. It writes nothing.
 
-    slice_render.py --repo R --run RUNID --step stop|stop-decision|stop-result|stop-changed|stop-blocked
-                    --spec S [--vault V]
+    slice_render.py --repo R --run RUNID --step stop|stop-decision|stop-result|stop-changed|stop-blocked|
+                    stop-pr-open|stop-pr-closed --spec S [--vault V]
 
 The run engine runs it as the `render` script of an ask step (the argv above, the vault being the vault root the
 run's events live in) and shows its whole stdout as the ask's message. The step name says which stop it is:
@@ -24,7 +24,15 @@ run's events live in) and shows its whole stdout as the ask's message. The step 
     stop-changed   a create that came back stale or refused: what changed or why, and the choices redirect (a
                    fresh proposal from the operator's words) or stop.
     stop-blocked   a prepare or finish that cannot go on (an open slice, a refusal): the reason, and stop as the
-                   only choice.
+                   only choice. A prepare refused by the pull request check (a code of ship_state.REFUSAL_CODES) gets
+                   that code's own remedy, naming the member, repo, branch or worktree the refusal carries when each
+                   is of the safe shape.
+    stop-pr-open   a built slice whose pull request is open: the slice, the pull request as a link (only when its
+                   repo and number are of the expected shape), that no further slice starts while it is open and how
+                   many other built slices also wait, and the choices confirm (check again) and stop.
+    stop-pr-closed a built slice whose pull request was closed without merging: the same naming, the offer to
+                   rebuild it (which drops that slice record so its criteria return to the candidates), and the
+                   choices confirm (rebuild) and stop.
 
 The proposer's files in its attempt folder are `proposal.json` (slice_create.py's proposal shape), `statement.json`
 (`{"try_it": str, "why": str}`) and, for no-proposal, `no-proposal.json` (`{"result": complete|waiting|stopped,
@@ -53,12 +61,14 @@ import checklist_gather  # noqa: E402
 import found_work  # noqa: E402
 import markdown_section  # noqa: E402
 import run_dir  # noqa: E402
+import ship_state  # noqa: E402
 import slice_create  # noqa: E402
 import slice_steps as steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
 
 PROG = "slice_render.py"
-STOP_STEPS = ("stop", "stop-decision", "stop-result", "stop-changed", "stop-blocked")
+STOP_STEPS = ("stop", "stop-decision", "stop-result", "stop-changed", "stop-blocked", "stop-pr-open",
+              "stop-pr-closed")
 HEAD_BE_ABLE = "You will be able to"
 HEAD_TRY = "Try it"
 HEAD_LEFT = "What is left of the spec"
@@ -309,7 +319,115 @@ def _open_slice_lines(fields: dict[str, list[str]]) -> list[str]:
     return out
 
 
+_PARENT = re.compile(r"task/[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+_REPO = re.compile(rf"{ship_state._OWNER}/{ship_state._REPO}")
+_NUMBER = re.compile(r"[1-9][0-9]{0,8}")
+_COUNT = re.compile(r"[0-9]{1,6}")
+_MEMBER_STATE_CODES = ("branch-not-checked-out", "branch-in-sibling-worktree", "stale-worktree", "detached-head",
+                       "dirty-tree")
+_FORGE_CODES = ("pr-unreadable", "forge-budget-spent")
+
+
+def _one(fields: dict[str, list[str]], key: str, shape: re.Pattern) -> str | None:
+    """The first value of `key` when it has the safe shape, else None: a value of another shape is never shown."""
+    values = fields.get(key) or []
+    return values[0] if values and shape.fullmatch(values[0]) else None
+
+
+def _repo_of(fields: dict[str, list[str]]) -> str | None:
+    repo = _one(fields, "repo", _REPO)
+    return None if repo is None or {".", ".."} & set(repo.split("/")) else repo
+
+
+def _pull_url(fields: dict[str, list[str]]) -> str | None:
+    repo, number = _repo_of(fields), _one(fields, "number", _NUMBER)
+    return f"https://github.com/{repo}/pull/{number}" if repo and number else None
+
+
+def _built_slice_lines(fields: dict[str, list[str]], what: str) -> list[str]:
+    parent = _one(fields, "parent", _PARENT)
+    branch = _one(fields, "branch", ship_state.LABEL_RE)
+    url = _pull_url(fields)
+    name = parent or "a built slice"
+    named = f"{name} (branch {branch})" if branch else name
+    link = url or "its pull request could not be read (the repo or number it was stored with is not usable)"
+    return [f"{named} {what}", "", f"Pull request: {link}"]
+
+
+def _others_line(fields: dict[str, list[str]], waits: str) -> list[str]:
+    count = _one(fields, "others", _COUNT)
+    if not count or not int(count):
+        return []
+    n = int(count)
+    return ["", f"{n} other built slice{'s' if n != 1 else ''} also {waits}."]
+
+
+def render_pr_open(fields: dict[str, list[str]]) -> str:
+    out = ["# A built slice is waiting to be merged", "",
+           *_built_slice_lines(fields, "has an open pull request."), "",
+           "No further slice is started while that pull request is open. Merge it, then answer confirm and the "
+           "pull request is checked again; answer stop to end the run here.",
+           *_others_line(fields, "wait on their pull requests"), "", "## Your choices", "",
+           "- confirm: check the pull request again (answer kind `confirm`)",
+           "- stop: end the run here and write nothing (answer kind `stop`)"]
+    return "\n".join(out) + "\n"
+
+
+def render_pr_closed(fields: dict[str, list[str]]) -> str:
+    out = ["# A built slice's pull request was closed without merging", "",
+           *_built_slice_lines(fields, "has a pull request that was closed without being merged."), "",
+           "Rebuilding the slice drops that slice record, so its criteria return to the candidates. Answer confirm "
+           "to rebuild it, or stop to end the run here.",
+           *_others_line(fields, "have a pull request in this state"), "", "## Your choices", "",
+           "- confirm: rebuild the slice (answer kind `confirm`)",
+           "- stop: end the run here and write nothing (answer kind `stop`)"]
+    return "\n".join(out) + "\n"
+
+
+def _ship_remedy(code: str, fields: dict[str, list[str]]) -> str:
+    member = _one(fields, "member", ship_state.MEMBER_NAME_RE)
+    in_member = f"member {member}" if member else "the member that holds it"
+    worktree = _one(fields, "worktree", ship_state.WORKTREE_PATH_RE)
+    if code == "branch-in-sibling-worktree":
+        where = f"the worktree at {worktree}" if worktree else "the worktree outside this workspace that holds it"
+        return f"finish or ship from {where}, which has the branch; do not use this workspace for it"
+    remedies = {
+        "pr-unreadable": "run the step again; if it persists, check that gh is authenticated and the forge is "
+                         "reachable",
+        "invalid-branch-label": "correct the slice parent's craft/branch label to a plain branch name",
+        "branch-not-found": "push or create the branch, or correct the slice parent's craft/branch label",
+        "no-forge-member": "give a member a github.com origin or work from a workspace that has one",
+        "forge-budget-spent": "run the step again",
+        "branch-not-checked-out": f"check the branch out in {in_member}, then run the step again",
+        "stale-worktree": f"run git worktree prune in {in_member}, then run the step again",
+        "detached-head": f"switch {in_member} to the branch, then run the step again",
+        "dirty-tree": f"commit or discard the tracked changes in {in_member}, then run the step again",
+    }
+    if code not in remedies:
+        raise RenderError(f"no remedy is written for the refusal code {code}")
+    return remedies[code]
+
+
+def _ship_refusal_lines(code: str, fields: dict[str, list[str]]) -> list[str]:
+    branch = _one(fields, "branch", ship_state.LABEL_RE)
+    member = _one(fields, "member", ship_state.MEMBER_NAME_RE)
+    repo = _repo_of(fields)
+    if code in _MEMBER_STATE_CODES:
+        subject = [f"member {member}" if member else None, f"branch {branch}" if branch else None]
+    elif code in _FORGE_CODES:
+        subject = [f"repo {repo}" if repo else None, f"branch {branch}" if branch else None]
+    else:
+        subject = []
+    subject = [s for s in subject if s]
+    return [f"The pull request check was refused ({code}).",
+            *([f"It concerns {', '.join(subject)}."] if subject else []),
+            f"Remedy: {_ship_remedy(code, fields)}."]
+
+
 def _refused_lines(fields: dict[str, list[str]]) -> list[str]:
+    shown = (fields.get("reason-code") or [""])[0]
+    if shown in ship_state.REFUSAL_CODES:
+        return _ship_refusal_lines(shown, fields)
     code = ", ".join(fields.get("reason-code", ["no reason given"]))
     remedy = ", ".join(fields.get("remedy", []))
     return [f"The step was refused ({code}).", *([f"Remedy: {remedy}."] if remedy else [])]
@@ -408,6 +526,9 @@ def _stop_message(step: str, run: steps.Run, spec: SpecView, runner) -> str:
         prepared = steps.read_result(run, came or "prepare")
         reason, detail = _no_candidate_detail(spec, prepared["fields"])
         return render_result(prepared["outcome"], reason, detail)
+    if step in ("stop-pr-open", "stop-pr-closed"):
+        fields = steps.read_result(run, "prepare")["fields"]
+        return (render_pr_open if step == "stop-pr-open" else render_pr_closed)(fields)
     if step == "stop-changed":
         created = steps.read_result(run, "create")
         return render_changed(created["outcome"], created["fields"])
