@@ -52,7 +52,7 @@ the view, since plan_approve.blockers reads a record body and labels the view do
 is not one answer to an unanswered question), override-target (not one override of a call the worker made), revise-reply
 (not a change, or a `fix` line for an open Critical, or the reply does not parse). Critical-line drops:
 critical-not-open (the Critical is settled or unknown), critical-line-unparsable (plan_reply does not read the line as
-one Critical line; the id and verb it reads are the ones shape_problem already checked, so nothing more is compared). The Critical lines are judged against the current view whether or not the move is shown,
+one Critical line, or the id and verb it parses differ, case aside, from the ones the line states). The Critical lines are judged against the current view whether or not the move is shown,
 and the move whether or not the lines are.
 
 It reads records and writes only the brief. It imports neither plan_render nor plan_steps.
@@ -239,9 +239,14 @@ def _revises(reply, open_criticals: set) -> bool:
 
 
 def _critical_refusal(line: str, open_ids: set) -> tuple[str, str] | None:
-    stated = re.match(r"C[1-9][0-9]*", line).group(0).upper()
-    if len(plan_reply.parse(line).criticals) != 1:
-        return "critical-line-unparsable", f"a Critical line does not read as {plan_reply.CRITICAL_FORM}"
+    unparsable = "critical-line-unparsable", f"a Critical line does not read as {plan_reply.CRITICAL_FORM}"
+    found = _CRITICAL_LINE.match(line)
+    parsed = plan_reply.parse(line).criticals
+    if len(parsed) != 1:
+        return unparsable
+    stated = re.match(r"C[1-9][0-9]*", line, re.IGNORECASE).group(0).upper()
+    if (parsed[0].id, parsed[0].verb) != (stated, found.group(1).lower()):
+        return unparsable
     if stated not in open_ids:
         return "critical-not-open", f"{stated} is settled or not in the plan"
     return None

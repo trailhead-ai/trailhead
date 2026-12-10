@@ -299,6 +299,54 @@ def test_a_critical_line_that_does_not_parse_to_its_id_and_verb_is_dropped():
     assert judged.criticals == [] and reasons(judged) == ["critical-line-unparsable"] * 2
 
 
+def test_a_lowercase_critical_id_is_judged_like_its_uppercase_form():
+    view = make_view()
+    judged = plan_recommend.judge(rec(view, criticals=["c1 fix add a guard", "c2 accept", "c7: Accept"]), view)
+
+    assert judged.criticals == ["c1 fix add a guard"]
+    assert reasons(judged) == ["critical-not-open", "critical-not-open"]
+
+
+def test_a_critical_line_whose_parsed_id_or_verb_differs_from_the_one_it_states_is_dropped(monkeypatch):
+    view = make_view()
+    real = plan_recommend.plan_reply.parse
+    swapped = {"C1 fix add a guard": ("C2", "fix"), "C1 accept": ("C1", "dispute")}
+
+    def parse(text):
+        reply = real(text)
+        if text in swapped:
+            ident, verb = swapped[text]
+            reply.criticals[0] = plan_recommend.plan_reply.CriticalLine(1, ident, verb, "x")
+        return reply
+
+    monkeypatch.setattr(plan_recommend.plan_reply, "parse", parse)
+    judged = plan_recommend.judge(rec(view, criticals=list(swapped)), view)
+
+    assert judged.criticals == [] and reasons(judged) == ["critical-line-unparsable"] * 2
+
+
+def _critical_line_variants():
+    for ident in ("C1", "c1", "C2", "c12", "C99"):
+        for sep in (" ", "  ", "\t", ": ", ":", " : ", ":  "):
+            for verb in ("accept", "Accept", "DISPUTE", "fix", "Fix"):
+                for words in ("", " words here", " - words", " — words", ": words"):
+                    yield f"{ident}{sep}{verb}{words}"
+
+
+def test_judge_never_raises_on_any_shape_valid_critical_line_variant():
+    view = make_view()
+    judged_any = 0
+    for line in _critical_line_variants():
+        recommendation = rec(view, criticals=[line])
+        if plan_recommend.shape_problem(recommendation):
+            continue
+        judged = plan_recommend.judge(recommendation, view)
+        judged_any += 1
+
+        assert len(judged.criticals) + len(judged.not_shown) >= 1, line
+    assert judged_any > 100
+
+
 def test_a_refused_move_keeps_its_critical_lines_and_a_kept_move_can_come_with_dropped_ones():
     view = make_view()
     refused = plan_recommend.judge(rec(view, kind="approve", criticals=["C1 fix add a guard"]), view)
