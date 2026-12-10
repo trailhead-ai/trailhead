@@ -4,13 +4,17 @@
 `read_batch_reply(reply, question_ids)` reads the reply to one batch of checks, given the batch's question ids in
 batch order. A reply that starts with `{` is the engine's choice-form answers ({question_id: {choice, words}});
 anything else is text mode, one line per check: its number in the batch (from 1), the answer word, then the note.
-It returns `Answered` (one `Answer` per check, in batch order), `Stopped`, or `Refused` (a reason and what to do
+It returns `Answered` (one `Answer` per check, in batch order), `Stopped`, `Undo` (only when `allow_undo` is set),
+or `Refused` (a reason and what to do
 to ask again; the whole reply is refused, nothing is read from it). A refusal names the line number or the
 question, never the operator's text. A check number is plain ASCII digits, at most `MAX_NUMBER_DIGITS` of them.
 
 An answer word is the whole first word of the reply or line: passed, failed, close or skip. A reply is a stop
 only when its whole trimmed text is `stop`; in choice form, any question with no choice whose words, trimmed,
 are exactly `stop` stops the whole prompt. The word stop inside a note is a note.
+With `allow_undo` set, undo reads the same way: a reply whose whole trimmed text is `undo`, or in choice form any
+question with no choice whose words, trimmed, are exactly `undo`, is an `Undo`, which carries no answers and saves
+nothing; stop wins over undo. Without `allow_undo` an undo reply is refused as any other unreadable reply.
 
 `needing_description(answers)` gives the numbers of the failed answers with no note: one follow-up asks for them.
 `read_followup_reply(reply, numbers)` reads that follow-up: one line per check, its number then its description.
@@ -25,6 +29,7 @@ from typing import NamedTuple
 
 ANSWER_WORDS = ("passed", "failed", "close", "skip")
 STOP = "stop"
+UNDO = "undo"
 TEXT_SHAPE = "answer with one line per check: its number, then passed, failed, close or skip, then your note"
 FORM_SHAPE = "answer each question with a choice, or type passed, failed, close or skip first, then your note"
 MAX_NUMBER_DIGITS = 4
@@ -44,6 +49,10 @@ class Stopped(NamedTuple):
     pass
 
 
+class Undo(NamedTuple):
+    pass
+
+
 class Refused(NamedTuple):
     reason: str
     ask_again: str
@@ -56,6 +65,10 @@ class Described(NamedTuple):
 
 def _is_stop(text: str) -> bool:
     return text.strip().lower() == STOP
+
+
+def _is_undo(text: str) -> bool:
+    return text.strip().lower() == UNDO
 
 
 def _split_first_word(text: str) -> tuple[str, str]:
@@ -72,7 +85,7 @@ def _typed(text: str) -> Answer | None:
     return None
 
 
-def _read_form(reply: str, ids) -> Answered | Stopped | Refused:
+def _read_form(reply: str, ids, allow_undo: bool) -> Answered | Stopped | Undo | Refused:
     try:
         data = json.loads(reply)
     except (ValueError, RecursionError):
@@ -91,6 +104,8 @@ def _read_form(reply: str, ids) -> Answered | Stopped | Refused:
         entries.append((qid, entry.get("choice"), entry.get("words", "")))
     if any(choice is None and _is_stop(words) for _, choice, words in entries):
         return Stopped()
+    if allow_undo and any(choice is None and _is_undo(words) for _, choice, words in entries):
+        return Undo()
     answers = []
     for number, (qid, choice, words) in enumerate(entries, 1):
         if choice is not None:
@@ -122,12 +137,14 @@ def _numbered_lines(reply: str, numbers, shape: str):
     return lines
 
 
-def read_batch_reply(reply: str, question_ids) -> Answered | Stopped | Refused:
+def read_batch_reply(reply: str, question_ids, allow_undo: bool = False) -> Answered | Stopped | Undo | Refused:
     ids = list(question_ids)
     if _is_stop(reply):
         return Stopped()
+    if allow_undo and _is_undo(reply):
+        return Undo()
     if reply.lstrip().startswith("{"):
-        return _read_form(reply, ids)
+        return _read_form(reply, ids, allow_undo)
     lines = _numbered_lines(reply, set(range(1, len(ids) + 1)), TEXT_SHAPE)
     if isinstance(lines, Refused):
         return lines

@@ -5,11 +5,12 @@ Each function takes data and returns text; the run's steps adapter calls them.
 
 * `count_rows(rows)` -> (pending checks, set-aside criteria); `opening_line(pending, set_aside)` -> the first
   line of a run's first batch.
-* `batch_questions(items, opening="", saved="", takeback="")` -> {"message", "questions"}, the engine's
+* `batch_questions(items, opening="", saved="", takeback="", undo="")` -> {"message", "questions"}, the engine's
   questions form (1-4 questions of the four choices, ids `QUESTION_IDS`); `batch_text(...)` -> the same batch
   as one message for a harness with no choice prompt. The questions form's message also carries the text reply
   shape, so a session with no choice prompt shows it too. `items` are `check_run.BatchItem`s. The message leads
-  with `saved`, then `takeback`, then `opening`, then one block per check (criterion words, check, how, and the
+  with `saved`, then `takeback`, then `undo`, then `opening`, then one block per check (criterion words, check,
+  how, and the
   earlier answer when it was refused because the check changed).
 * `saved_line(outcomes)` -> the line listing each answer saved and each refused, with a fixed sentence per
   refusal code; `outcomes` are (criterion id, answer, `check_run_save.SaveResult`).
@@ -19,6 +20,12 @@ Each function takes data and returns text; the run's steps adapter calls them.
   criterion saying the command cannot be shown, never the name. `closed` is the criteria that were
   open before the batch and closed after it, so a close that only added its history line to an already
   closed criterion is not in it.
+* `undo_availability(blockers)` -> the one line saying whether undo is available for the last batch (offering it
+  only when `blockers`, from `check_run_save.undo_blockers`, is empty); `undo_refusal(blockers)` -> the one
+  sentence refusing an undo for those blockers; `undone_line(results)` -> the line after an undo saying which
+  checks were put back and which were not (`results` are `check_run_save.UndoResult`s).
+* `hold_text(saved, takeback, blockers, notice="")` -> the message held after the last batch saved something: the
+  saved line, the take-back, whether undo is available (offered only when `blockers` is empty) and the stop line.
 * `followup_text(items, numbers, saved="")` -> the follow-up message asking the failed checks `numbers`
   (1-based, in the batch) what failed.
 * `end_report(spec_name, saved=, skipped=, closed=, stopped=, pending_left=, unsaved=, vault=, last_saved=)` -> the
@@ -119,6 +126,17 @@ REFUSAL_SENTENCES = {
     "unterminated-fence": "the waiting section holds an unterminated code fence",
     "closed-wording-invalid": "the closed line's wording was not accepted",
     "closed-not-allowed": "only the check run closes a check",
+    "answered-since": "the check was answered again after it was saved",
+    "criterion-closed": "its criterion is closed now",
+    "put-back-missing": "the put-back line was missing",
+    "put-back-adds-entry": "the put-back would have added an entry",
+    "more-than-one-put-back": "the write held more than one put-back",
+    "put-back-not-pending-check": "the put-back was not for a pending check",
+    "put-back-entry-waiting": "the check is already waiting",
+    "put-back-entry-not-answered": "the check holds no answer to put back",
+    "put-back-status-invalid": "the put-back line's status was not waiting",
+    "put-back-not-dated-today": "the put-back line was not dated today",
+    "put-back-words-invalid": "the put-back line's words were not the fixed words",
 }
 _GENERIC_REFUSAL = "the writer refused it"
 
@@ -220,9 +238,9 @@ def _block(number: int, total: int, item) -> str:
     return "\n".join(lines)
 
 
-def _message(items, tail: str, opening: str, saved: str, takeback: str) -> str:
+def _message(items, tail: str, opening: str, saved: str, takeback: str, undo: str = "") -> str:
     total = len(items)
-    head = [part for part in (saved, takeback, opening) if part]
+    head = [part for part in (saved, takeback, undo, opening) if part]
     blocks = [_block(n, total, item) for n, item in enumerate(items, 1)]
     return "\n\n".join([*head, *blocks, tail])
 
@@ -235,14 +253,14 @@ def _question(number: int, item) -> str:
     )
 
 
-def batch_questions(items, opening: str = "", saved: str = "", takeback: str = "") -> dict:
+def batch_questions(items, opening: str = "", saved: str = "", takeback: str = "", undo: str = "") -> dict:
     items = list(items)
     tail = (
         f"Answer each question with a choice, and type your note in the words. If you cannot pick choices, "
         f"type your reply instead. {TEXT_REPLY} {STOP_FORM}"
     )
     return {
-        "message": _message(items, tail, opening, saved, takeback),
+        "message": _message(items, tail, opening, saved, takeback, undo),
         "questions": [
             {"id": QUESTION_IDS[n - 1], "question": _question(n, item), "options": list(CHOICES)}
             for n, item in enumerate(items, 1)
@@ -250,10 +268,76 @@ def batch_questions(items, opening: str = "", saved: str = "", takeback: str = "
     }
 
 
-def batch_text(items, opening: str = "", saved: str = "", takeback: str = "") -> str:
+def batch_text(items, opening: str = "", saved: str = "", takeback: str = "", undo: str = "") -> str:
     items = list(items)
     tail = f"{TEXT_REPLY} {STOP_TEXT}"
-    return _message(items, tail, opening, saved, takeback)
+    return _message(items, tail, opening, saved, takeback, undo)
+
+
+UNDO_OFFER = (
+    "You can put the checks saved above back to waiting: type undo on a line of its own, or leave the "
+    "choice empty and type undo in the words; nothing else in that reply is saved."
+)
+NOTHING_TO_UNDO = (
+    "There is nothing to undo: the last batch has no saved check left to put back, so nothing was changed."
+)
+_UNDO_STAYS = (
+    "every answer stays saved, and the take-back command is not an undo: it voids the coverage of the "
+    "criterion it reopens and puts nothing back to waiting"
+)
+_CLOSER_CUT = 120
+
+
+def _closed_now(blockers) -> str:
+    named = []
+    for blocker in blockers:
+        closer = _quoted(blocker.check, _CLOSER_CUT)
+        who = f"closed by the check {closer}" if blocker.check else "no check on the list closed it"
+        named.append(f"{_clean(blocker.criterion, 12)} is closed now ({who})")
+    return ", ".join(named)
+
+
+def _cannot_say(blockers) -> bool:
+    return any(b.cannot_say for b in blockers)
+
+
+def undo_availability(blockers) -> str:
+    if not blockers:
+        return UNDO_OFFER
+    if _cannot_say(blockers):
+        return "Undo is not available for the last batch: lore could not say which criteria are closed."
+    return f"Undo is not available for the last batch: {_closed_now(blockers)}."
+
+
+def undo_refusal(blockers) -> str:
+    if _cannot_say(blockers):
+        why = "lore could not say which criteria are closed now"
+    else:
+        why = _closed_now(blockers)
+    return words_file.flatten(f"Your undo was refused and nothing was changed, because {why}; {_UNDO_STAYS}.")
+
+
+HOLD_UNDO_OFFER = "You can put the checks saved above back to waiting: type undo."
+HOLD_STOP = "To finish the run and see the report, type stop."
+HOLD_NOT_READ = "Your reply was not read: the only replies here are undo and stop. Please type undo or stop."
+
+
+def hold_text(saved: str, takeback: str, blockers, notice: str = "") -> str:
+    """The message held after the last batch: the saved line and take-back, whether undo is available and the way
+    to stop. It has no checks and no questions."""
+    offer = HOLD_UNDO_OFFER if not blockers else undo_availability(blockers)
+    return "\n\n".join(part for part in (notice, saved, takeback, offer, HOLD_STOP) if part) + "\n"
+
+
+def undone_line(results) -> str:
+    put_back = [_clean(r.key[0], 12) for r in results if r.put_back]
+    parts = [f"Put back to waiting: {', '.join(put_back)}." if put_back else "Nothing was put back."]
+    for r in results:
+        if not r.put_back:
+            parts.append(
+                f"{_clean(r.key[0], 12)} was not put back: {REFUSAL_SENTENCES.get(r.code, _GENERIC_REFUSAL)}."
+            )
+    return " ".join(parts)
 
 
 def followup_text(items, numbers, saved: str = "") -> str:

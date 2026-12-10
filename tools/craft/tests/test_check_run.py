@@ -31,10 +31,11 @@ def asked(batch):
     return [item.row.entry.criterion_id for item in batch.items]
 
 
-def run(rows, skipped=(), not_again=(), awaiting=(), changed=None):
+def run(rows, skipped=(), not_again=(), awaiting=(), changed=None, put_back=None):
+    extra = {} if put_back is None else {"put_back": set(put_back)}
     return check_run.next_batch(
         rows, skipped=set(skipped), not_to_ask_again=set(not_again),
-        awaiting_description=set(awaiting), refused_as_changed=changed or {},
+        awaiting_description=set(awaiting), refused_as_changed=changed or {}, **extra,
     )
 
 
@@ -92,6 +93,34 @@ def test_a_check_refused_as_changed_is_asked_first_with_the_earlier_answer():
     batch = run(rows, changed={key(rows[2]): "pass"})
     assert asked(batch) == ["AC3", "AC2", "AC1"]
     assert [item.earlier_answer for item in batch.items] == ["pass", None, None]
+
+
+def test_a_put_back_check_is_asked_before_every_other_check_including_a_refused_as_changed_one():
+    rows = [row("AC1", set_date="2026-10-01"), row("AC2", changed=True), row("AC3", set_date="2026-12-01"),
+            row("AC4", set_date="2026-12-09")]
+    batch = run(rows, changed={key(rows[2]): "pass"}, put_back={key(rows[3])})
+    assert asked(batch) == ["AC4", "AC3", "AC2", "AC1"]
+
+
+def test_put_back_checks_keep_the_usual_order_among_themselves():
+    rows = [row("AC1"), row("AC7", set_date="2026-12-01"), row("AC6", set_date="2026-12-01"),
+            row("AC9", changed=True, set_date="2026-12-05")]
+    assert asked(run(rows, put_back={key(rows[1]), key(rows[2]), key(rows[3])})) == ["AC9", "AC6", "AC7", "AC1"]
+
+
+def test_five_put_back_checks_give_four_now_and_the_fifth_leads_the_next_batch():
+    rows = [row(f"AC{n}", set_date="2026-12-01") for n in range(1, 5)] + [row("AC5", set_date="2026-12-02"), row("AC0")]
+    put_back = {key(r) for r in rows[:5]}
+    first = run(rows, put_back=put_back)
+    assert asked(first) == ["AC1", "AC2", "AC3", "AC4"]
+    assert asked(run(rows, put_back=put_back, skipped={key(r) for r in rows[:4]})) == ["AC5", "AC0"]
+
+
+def test_a_put_back_check_that_is_skipped_or_no_longer_waiting_is_not_asked():
+    rows = [row("AC1"), row("AC2"), row("AC3")]
+    gone = key(row("AC9"))
+    batch = run(rows, skipped={key(rows[1])}, put_back={key(rows[1]), gone})
+    assert asked(batch) == ["AC1", "AC3"]
 
 
 def test_the_run_is_finished_when_every_pending_check_is_skipped_or_left_unsaved():

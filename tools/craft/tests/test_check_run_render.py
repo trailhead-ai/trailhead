@@ -367,6 +367,77 @@ def test_the_follow_up_prompt_tells_the_operator_they_can_type_stop():
     assert "type stop to end the run" in render.followup_text(four(), (1,))
 
 
+# --- undo: the offer, the refusal and the put-back line -------------------------------------------------------
+
+
+def test_a_batch_message_offers_undo_after_the_take_back_and_before_the_opening_in_both_forms():
+    undo = render.undo_availability(())
+    saved, takeback = "Saved: AC3 closed.", render.takeback_text("my-spec", "default", ["AC3"])
+
+    message, _ = validated(render.batch_questions(four(), "OPENING", saved, takeback, undo))
+    text = render.batch_text(four(), "OPENING", saved, takeback, undo)
+
+    for shown in (message, text):
+        assert "type undo" in undo and undo in shown
+        assert shown.index("--reopen AC3") < shown.index(undo) < shown.index("OPENING") < shown.index("Check 1 of")
+
+
+def test_an_undo_blocked_by_a_closed_criterion_is_not_available_and_names_the_criterion_and_its_closer():
+    line = render.undo_availability((crs.Blocker("AC3", "the banner shows 3"),))
+
+    assert line.startswith("Undo is not available") and "\n" not in line
+    assert 'AC3 is closed now (closed by the check "the banner shows 3")' in line
+    assert "type undo" not in line
+
+
+def test_an_undo_with_the_closed_state_unreadable_is_called_not_available_and_says_lore_could_not_say():
+    line = render.undo_availability((crs.Blocker(None, None, True),))
+
+    assert line.startswith("Undo is not available") and "could not say" in line and "type undo" not in line
+
+
+def test_a_refused_undo_is_one_sentence_naming_each_closed_criterion_and_its_closer_and_says_what_stays():
+    sentence = render.undo_refusal((crs.Blocker("AC3", "the banner shows 3"), crs.Blocker("AC4", None)))
+
+    assert sentence.count(". ") == 0 and sentence.endswith(".") and "\n" not in sentence
+    assert 'AC3 is closed now (closed by the check "the banner shows 3")' in sentence
+    assert "AC4 is closed now (no check on the list closed it)" in sentence
+    assert "every answer stays saved" in sentence
+    assert "the take-back command is not an undo" in sentence and "puts nothing back to waiting" in sentence
+
+
+def test_a_refused_undo_when_lore_could_not_say_carries_the_same_two_statements():
+    sentence = render.undo_refusal((crs.Blocker(None, None, True),))
+
+    assert "could not say which criteria are closed" in sentence
+    assert "every answer stays saved" in sentence and "the take-back command is not an undo" in sentence
+
+
+def test_a_closed_criterion_closer_text_reaches_the_refusal_cleaned_as_quoted_data():
+    sentence = render.undo_refusal((crs.Blocker("AC3", 'say "stop"\x1b[31m' + "x" * 900),))
+
+    assert unsafe_chars(sentence) == [] and sentence.count('"') == 2 and len(sentence) < 900
+
+
+def test_the_put_back_line_names_the_checks_put_back_and_each_check_left_saved_with_its_reason():
+    results = [
+        crs.UndoResult(("AC1", SLICE), True, None, False, "put back: AC1"),
+        crs.UndoResult(("AC2", SLICE), False, "answered-since", False, "refused: AC2"),
+        crs.UndoResult(("AC3", SLICE), True, None, False, "put back: AC3"),
+    ]
+
+    line = render.undone_line(results)
+
+    assert line == ("Put back to waiting: AC1, AC3. AC2 was not put back: "
+                    "the check was answered again after it was saved.")
+
+
+def test_the_put_back_line_with_nothing_put_back_says_so_and_names_each_check_left_saved():
+    line = render.undone_line([crs.UndoResult(("AC2", SLICE), False, "entry-not-found", False, "refused: AC2")])
+
+    assert line == "Nothing was put back. AC2 was not put back: the spec no longer holds this check."
+
+
 # --- the end report -------------------------------------------------------------------------------------------
 
 
@@ -454,3 +525,24 @@ def test_the_report_of_a_run_that_finished_carries_no_stopped_line_and_no_carry_
     assert "stopped" not in text and "carry on" not in text
     assert 'Not saved, no description given: check 2, AC3: "The banner shows the count."' in lines
     assert "come back next time" not in text and "still waiting" not in text
+
+
+def test_the_hold_text_leads_with_its_notice_then_the_saved_line_and_take_back_then_the_offer_and_the_stop_line():
+    takeback = render.takeback_text("my-spec", "default", ["AC3"])
+
+    shown = render.hold_text("Saved: AC3 closed.", takeback, (), "NOTICE")
+
+    assert shown.index("NOTICE") < shown.index("Saved: AC3 closed.") < shown.index("--reopen AC3")
+    assert shown.index("--reopen AC3") < shown.index("type undo") < shown.index("type stop")
+    assert "Check 1 of" not in shown
+
+
+def test_the_hold_text_without_undo_gives_the_reason_does_not_offer_it_and_still_offers_stop():
+    closed = render.hold_text("Saved: AC3 closed.", "", (crs.Blocker("AC3", "the banner shows 3"),))
+    unsure = render.hold_text("Saved: AC3 closed.", "", (crs.Blocker(None, None, True),))
+
+    refusal = 'Undo is not available for the last batch: AC3 is closed now (closed by the check "the banner shows 3")'
+    assert refusal in closed
+    assert "lore could not say" in unsure
+    for shown in (closed, unsure):
+        assert "type undo" not in shown and "type stop" in shown
