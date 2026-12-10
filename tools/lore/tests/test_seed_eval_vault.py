@@ -1083,6 +1083,11 @@ def test_an_amend_lore_refuses_stops_the_seed_naming_the_entry(sandbox):
     assert result.returncode != 0
     assert "amend 1" in result.stderr
     assert "Queue spec" in result.stderr
+    cwd = sandbox / "home" / "cwd"
+    assert not (cwd / "lore").exists()
+    stored = (cwd / "vault" / "spec" / "queue-spec.md").read_text(encoding="utf-8")
+    assert AMEND_ONE["body"] in stored
+    assert "A spec with no criteria" not in stored
 
 
 def test_a_create_that_prints_no_record_id_is_refused_naming_the_record(sandbox, monkeypatch, capsys):

@@ -44,8 +44,10 @@ applied in file order through ``lore record amend``, with the record id taken fr
 record's create output and the base revision read back from ``lore record show --json``
 each time. Without that file no history is seeded.
 
-Nothing is written unless every refusal check passes, and every record's status is
-checked against its kind's vocabulary up front. It refuses (stderr
+Nothing is written unless every up-front check passes: the shape of the files, every
+record's status against its kind's vocabulary, and the environment. A failure after seeding
+has begun (lore refusing a create or an amend) leaves the vault and the records written so
+far in place and no ``./lore`` wrapper, and the seed stops naming the entry. It refuses (stderr
 ``seed-eval-vault: <message>``, non-zero exit) when ``records.json`` is missing
 or malformed, when lore's config or state directory — resolved through
 ``trailhead/paths.py``, exactly as lore resolves them, overrides included — is
