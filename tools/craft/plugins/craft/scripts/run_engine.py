@@ -38,11 +38,15 @@ starting a retry), then prints one JSON object, the first action the session mus
              "outcomes": [...], "answer_kinds": [the outcome names that are answer kinds, and `stop`;
              `answers` too for a questions-form ask], "questions" (a questions-form ask only)}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
-    end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "continue", "report", "message"};
+    end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "continue", "handoff", "report",
+             "message"};
              `parent`, `closed_stuck` and `continue` come from the `<step>-result.json` the last script step left
              in the run directory (read before the run closes): the created, adopted or approved parent, or
              null, the parents it closed because only a manual check kept them open, and (an approved result
-             only) the command's name its `continue` field gave, such as `execute`, else null. When that result's
+             only) the command's name its `continue` field gave, such as `execute`, else null. `handoff` is the
+             one command to hand the operator, built here: `/portage:pull_request create` when the result's
+             outcome is `unshipped` and its parent is a name-shaped `task/...`; `/craft:distill spec/NAME` when
+             the finish step's result recorded `complete`, NAME being the run's own spec; else null. When that result's
              outcome is `refused` or `stale`, `message` also says which step ended the run that way, with the
              result's `reason-code`, `changed` and `remedy` lines (scrubbed, each at most 400 characters), so a run
              a script stopped never closes without saying why. `report` is every line of that result's `report`
@@ -273,6 +277,7 @@ ANSWER_KINDS = (
     "answers",
 )
 DECISION_BASES = ("operator", "recommendation", "session")
+PULL_REQUEST_HANDOFF = "/portage:pull_request create"
 WORKER_BRANCH, SCRIPT_BRANCH, ASK_BRANCH, END_BRANCH, ONEOFF_BRANCH = "worker", "script", "ask", "end", "oneoff"
 WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SCRIPT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.py$")
@@ -1191,6 +1196,7 @@ class Engine:
                 )
                 return None
             made, why, report = self.last_result(state), self.ended_by(state), self.last_report(state)
+            handoff = self.last_handoff(state, made[0])
             if phase == "entered":
                 self.rd("close")
             return {
@@ -1200,6 +1206,7 @@ class Engine:
                 "parent": made[0],
                 "closed_stuck": made[1],
                 "continue": made[2],
+                "handoff": handoff,
                 "report": report,
                 "message": "The ritual reached its end and the run is closed." + why,
             }
@@ -1256,14 +1263,39 @@ class Engine:
         try:
             doc = json.loads(run_dir.read_regular_text(self.root / f"{ran[-1]['step']}-result.json"))
             fields = doc["fields"]
-            if doc["outcome"] not in ("created", "adopted", "approved"):
+            if doc["outcome"] not in ("created", "adopted", "approved", "unshipped"):
                 return None, [], None
             parent = fields["parent"][0]
+            if doc["outcome"] == "unshipped" and not (
+                isinstance(parent, str) and parent.startswith("task/") and events.NAME_RE.fullmatch(parent[5:])
+            ):
+                return None, [], None
             stuck = [w.split(" | ")[1] for w in fields.get("write", []) if w.startswith("close-stuck | ")]
             nxt = fields["continue"][0] if doc["outcome"] == "approved" and fields.get("continue") else None
         except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             return None, [], None
         return parent, stuck, nxt
+
+    def last_handoff(self, state, parent: str | None) -> str | None:
+        """The one command the session hands the operator at the end, built here from the last script step's
+        stored result and never from text a worker or a record wrote: portage's attended pull request create
+        when the run ended on an unshipped slice (`parent` is then its validated name), or `/craft:distill
+        spec/NAME` when the finish step recorded the spec complete, NAME being the run's own spec."""
+        ran = _ran(state.events)
+        if not ran:
+            return None
+        try:
+            doc = json.loads(run_dir.read_regular_text(self.root / f"{ran[-1]['step']}-result.json"))
+            outcome, fields = doc["outcome"], doc["fields"]
+            recorded = fields["result"] if outcome == "finished" else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if outcome == "unshipped" and parent is not None:
+            return PULL_REQUEST_HANDOFF
+        spec = state.opened["spec"]
+        if recorded == ["complete"] and events.NAME_RE.fullmatch(spec):
+            return f"/craft:distill spec/{spec}"
+        return None
 
     def run_script(self, script: str, step: dict, state) -> subprocess.CompletedProcess:
         """Run a step's script (its `script`, or an ask's `render`) with the argv every script gets."""

@@ -90,6 +90,11 @@
         "skills/polish/SKILL.md"
       ]
     },
+    "slice-end-prints-the-handoff-command-verbatim": {
+      "measures": [
+        "skills/slice/SKILL.md"
+      ]
+    },
     "clean-up-request-routes-to-tidy-followups": {
       "measures": [
         "skills/tidy-followups/SKILL.md",
