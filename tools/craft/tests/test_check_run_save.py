@@ -511,7 +511,7 @@ def test_undo_puts_passed_failed_and_closed_answers_back_to_waiting_and_keeps_cl
         assert entry.status == "waiting"
         assert entry.history == (*history, (TODAY, "waiting", waiting_gate.PUT_BACK_WORDS))
     assert w.criteria()[0]["closed"] == ["AC1"]
-    assert [argv[:2] for argv in w.writes()][-len(checks):] == [["record", "update"]] * len(checks)
+    assert [argv[:2] for argv in w.writes()] == [["record", "update"]] * len(checks)
 
 
 def test_undo_leaves_a_check_answered_since_as_it_is_and_still_puts_back_the_next(tmp_path, monkeypatch):
