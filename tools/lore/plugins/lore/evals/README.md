@@ -47,6 +47,17 @@ link naming no earlier record of that kind, a `related` that is not a list, an
 entry that is not `KIND=NAME`, and any field other than `kind`, `title`, `status`,
 `body` and `related` are refused before anything is written.
 
+A case that needs earlier change-history on a seeded record drops an `amends.json` beside
+`records.json`: a JSON list of `{"record", "reason", "initiated_by", "body"}` objects.
+`record` is the title of exactly one record in `records.json`, `initiated_by` is `operator`
+or `agent`, and `body` is the whole new body. After the records and before any session, the
+seeder applies each amend in file order through the real `./lore record amend`, reading the
+base revision back each time, so the record carries the numbered `lore record history`
+entries the list describes. A malformed file (not a list, an unknown or missing field, a
+title matching no record or two, another `initiated_by`, a non-string `reason` or `body`) is
+refused before anything is written; an amend lore itself refuses stops the seed naming its
+index. Without the file no history is seeded.
+
 A case that needs a dirty lore session also drops a `session.json` beside `records.json`:
 `{"session_id": "<guid>", "candidates": [{"kind", "phase", "body"}, ...]}`. After the
 records, the seeder captures each candidate through the real `./lore session candidate
