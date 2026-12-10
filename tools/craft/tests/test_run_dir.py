@@ -1940,3 +1940,17 @@ def test_read_regular_text_does_not_block_on_a_file_swapped_for_a_fifo_after_it_
 
     with contextlib.suppress(OSError):
         run_dir.read_regular_text(path)
+
+
+@pytest.mark.parametrize(
+    "ritual, step, name",
+    [
+        ("slice", "recheck", "prepare-result.json"),
+        ("slice", "rebuild", "prepare-result.json"),
+        ("slice", "create", "create-result.json"),
+        ("plan", "recheck", "recheck-result.json"),
+        ("plan", "rebuild", "rebuild-result.json"),
+    ],
+)
+def test_only_the_slice_ritual_stores_its_recheck_and_rebuild_results_in_the_prepare_file(ritual, step, name):
+    assert run_dir.result_file(step, ritual) == name

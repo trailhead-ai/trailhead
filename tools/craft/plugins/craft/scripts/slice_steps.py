@@ -186,7 +186,7 @@ def read_json(path: Path, code: str):
 
 
 def read_result(run: Run, step: str) -> dict:
-    return read_json(run.root / run_dir.result_file(step), "result-missing")
+    return read_json(run.root / run_dir.result_file(step, run_dir.SLICE_RITUAL), "result-missing")
 
 
 def _fields(text: str) -> dict[str, list[str]]:
@@ -217,7 +217,7 @@ def _run_script(main, argv, allowed: tuple[str, ...], runner, what: str, **seams
 
 
 def _store(run: Run, step: str, outcome: str, fields: dict) -> None:
-    sp.write_json_atomically(str(run.root / run_dir.result_file(step)), {"step": step, "outcome": outcome, "fields": fields})
+    sp.write_json_atomically(str(run.root / run_dir.result_file(step, run_dir.SLICE_RITUAL)), {"step": step, "outcome": outcome, "fields": fields})
 
 
 def _apply_verdicts(run: Run, runner, env) -> None:

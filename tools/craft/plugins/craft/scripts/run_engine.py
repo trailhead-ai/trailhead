@@ -1222,7 +1222,7 @@ class Engine:
         """Why the last script step sent the run to its end, when it refused or found its inputs stale; else ""."""
         ran = _ran(state.events)
         try:
-            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"])))
+            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"], state.opened["ritual"])))
             outcome, fields = doc["outcome"], doc["fields"]
         except (IndexError, OSError, ValueError, KeyError, TypeError):
             return ""
@@ -1242,7 +1242,7 @@ class Engine:
         if not ran:
             return None
         try:
-            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"])))
+            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"], state.opened["ritual"])))
             values = doc["fields"]["report"]
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -1261,7 +1261,7 @@ class Engine:
         if not ran:
             return None, [], None
         try:
-            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"])))
+            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"], state.opened["ritual"])))
             fields = doc["fields"]
             if doc["outcome"] not in ("created", "adopted", "approved", "unshipped"):
                 return None, [], None
@@ -1285,7 +1285,7 @@ class Engine:
         if not ran:
             return None
         try:
-            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"])))
+            doc = json.loads(run_dir.read_regular_text(self.root / run_dir.result_file(ran[-1]["step"], state.opened["ritual"])))
             outcome, fields = doc["outcome"], doc["fields"]
             recorded = fields["result"] if outcome == "finished" else None
         except (OSError, ValueError, KeyError, TypeError):

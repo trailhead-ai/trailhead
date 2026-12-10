@@ -1639,7 +1639,7 @@ def _one_script_step(name, outcome):
 def test_the_end_action_after_a_recheck_that_found_the_slice_unshipped_reads_the_shared_prepare_result(world):
     world.use(_one_script_step("recheck", "unshipped"))
     world.stub.scripts["creator.py"] = [{"outcome": "unshipped"}]
-    world.open()
+    world.open("slice")
     _leave_result(world, "prepare-result.json", "unshipped", {"parent": ["task/the-built-slice"], "branch": ["x"]})
 
     action = world.next().json
@@ -1651,13 +1651,25 @@ def test_the_end_action_after_a_recheck_that_found_the_slice_unshipped_reads_the
 def test_the_end_action_after_a_refused_rebuild_says_why_from_the_shared_prepare_result(world):
     world.use(_one_script_step("rebuild", "refused"))
     world.stub.scripts["creator.py"] = [{"outcome": "refused"}]
-    world.open()
+    world.open("slice")
     _leave_result(world, "prepare-result.json", "refused", {"reason-code": ["not-pr-closed"]})
 
     action = world.next().json
 
     assert action["action"] == "end"
     assert "reason-code: not-pr-closed" in action["message"]
+
+
+def test_a_recheck_step_of_another_ritual_reads_its_own_result_file_not_the_slice_prepare_result(world):
+    world.use(_one_script_step("recheck", "unshipped"))
+    world.stub.scripts["creator.py"] = [{"outcome": "unshipped"}]
+    world.open("alpha")
+    _leave_result(world, "prepare-result.json", "unshipped", {"parent": ["task/the-built-slice"], "branch": ["x"]})
+    _leave_result(world, "recheck-result.json", "unshipped", {"parent": ["task/its-own"], "branch": ["x"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["parent"] == "task/its-own"
 
 
 def test_the_end_action_after_an_unshipped_run_names_the_parent_and_the_attended_pull_request_command(world):
@@ -1721,7 +1733,7 @@ def test_the_end_handoff_for_a_complete_spec_is_distill_only_when_the_opened_spe
     )
     state = SimpleNamespace(
         events=[{"type": "craft.run.preparation-step.v1", "step": "create", "data": {"outcome": "created"}}],
-        opened={"spec": spec},
+        opened={"spec": spec, "ritual": "slice"},
     )
     engine = object.__new__(run_engine.Engine)
     engine.root = tmp_path
