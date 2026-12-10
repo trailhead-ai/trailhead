@@ -279,10 +279,10 @@ def _latest_prior_art_attempt(run: steps.Run) -> str | None:
     """The run-relative path of the highest-numbered prior-art worker attempt folder, or None when there is none."""
     found = []
     for path in (run.root / run_dir.STEPS_DIR).glob("*-prior-art/worker/attempt-*"):
-        seq, _, _ = path.parent.parent.name.partition("-")
+        step = path.parent.parent.name.removesuffix("-prior-art")
         number = path.name.removeprefix("attempt-")
-        if path.is_dir() and seq.isdecimal() and number.isdecimal():
-            found.append((int(seq), int(number), path))
+        if path.is_dir() and not path.is_symlink() and step.isdecimal() and number.isdecimal():
+            found.append((int(step), int(number), path))
     return max(found)[2].relative_to(run.root).as_posix() if found else None
 
 

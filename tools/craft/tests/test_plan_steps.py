@@ -2040,6 +2040,22 @@ def test_a_folder_or_file_that_is_not_a_numbered_attempt_folder_is_not_taken_for
     assert NO_SEARCH_LINE not in stop_after_the_scout(plan_world, lore, searches=1, before_stop=strays)
 
 
+def test_a_step_folder_that_only_ends_in_prior_art_is_not_taken_for_the_prior_art_step(plan_world, lore):
+    def lookalike(root, scout):
+        (root / run_dir.STEPS_DIR / "9999-foo-prior-art" / "worker" / "attempt-1").mkdir(parents=True)
+
+    assert NO_SEARCH_LINE not in stop_after_the_scout(plan_world, lore, searches=1, before_stop=lookalike)
+
+
+def test_a_symlinked_attempt_folder_is_not_taken_for_the_latest_prior_art_attempt(plan_world, lore, tmp_path):
+    def linked(root, scout):
+        target = tmp_path / "elsewhere"
+        target.mkdir()
+        (Path(attempt_dir(scout)).parent / "attempt-2").symlink_to(target, target_is_directory=True)
+
+    assert NO_SEARCH_LINE not in stop_after_the_scout(plan_world, lore, searches=1, before_stop=linked)
+
+
 def test_a_symlinked_count_file_is_not_followed_so_the_line_shows(plan_world, lore, tmp_path):
     def linked(root, scout):
         key = Path(attempt_dir(scout)).relative_to(root).as_posix()
