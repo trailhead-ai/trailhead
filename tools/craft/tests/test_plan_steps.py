@@ -2435,14 +2435,20 @@ def a_pass_of(label, count):
     return per_branch, doc
 
 
-@pytest.mark.parametrize("older, newer, kept_older", [(20, 30, 20), (30, 30, 20)], ids=["at-the-cap", "over-the-cap"])
-def test_the_revision_inputs_keep_the_newest_fifty_important_and_minor_titles_and_every_critical(
-    older, newer, kept_older, lore, capsys, tmp_path, target
+@pytest.mark.parametrize("older", [2, 3], ids=["at-the-cap", "over-the-cap"])
+def test_the_revision_inputs_keep_the_newest_important_and_minor_titles_up_to_the_cap_and_every_critical(
+    older, lore, capsys, tmp_path, target, monkeypatch
 ):
+    monkeypatch.setattr(council_inputs, "MAX_PRIOR_TITLES", 5)
+    cap = council_inputs.MAX_PRIOR_TITLES
+    newer = cap - 2
+    kept_older = cap - newer
     out_dir = seed_written_plan(lore, capsys, tmp_path, target)
-    per_branch, doc = two_criticals()
+    criticals = cap + 1
+    per_branch = {"builder": [finding(f"F{n}", "Critical", f"Critical {n}") for n in range(1, criticals + 1)]}
+    doc = dict(critical=[item(f"Critical {n}", f"builder/F{n}") for n in range(1, criticals + 1)])
     old_branch, old_doc = a_pass_of("old", older)
-    per_branch = {b: per_branch.get(b, []) + old_branch.get(b, []) for b in BRANCHES}
+    per_branch.update(old_branch)
     doc.update(important=old_doc["important"], minor=old_doc["minor"])
     rc, fields, err = record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch),
                                   council_file(tmp_path, **doc))
@@ -2459,8 +2465,8 @@ def test_the_revision_inputs_keep_the_newest_fifty_important_and_minor_titles_an
         expected = ([f"old {kind} {n}" for n in range(1, older + 1)][older - kept_older:]
                     + [f"new {kind} {n}" for n in range(1, newer + 1)])
         assert prior[kind] == expected
-        assert len(prior[kind]) == min(older + newer, 50)
-    assert [c["id"] for c in prior["critical"]] == ["C1", "C2"]
+        assert len(prior[kind]) == min(older + newer, cap)
+    assert [c["id"] for c in prior["critical"]] == [f"C{n}" for n in range(1, criticals + 1)]
 
 
 def test_collect_and_record_treat_an_inputs_file_without_a_scope_as_a_full_scope_pass(
