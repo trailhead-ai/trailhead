@@ -123,6 +123,7 @@ TABLE: dict[str, Entry] = {
     "plan_shape.py": _not("checks the shape of a designer worker's plan.json file"),
     "run_dir.py": _not("manages a run's directory and its event-log positions"),
     "run_engine.py": _not("names a ritual's next action from the event log"),
+    "ship_state.py": _not("reads the pull request state of a built slice's branch from git and gh; reads no spec body"),
     "slice_parents.py": _not("searches lore for a spec's newest slice parent task; reads no spec body"),
     "steps.py": _not("loads and validates a ritual's step file"),
     "suite_queue.py": _not("queues full test-suite runs on a host"),
