@@ -241,6 +241,17 @@ def test_a_member_without_a_github_origin_or_a_directory_is_not_asked_and_never_
     check_refusal(res.refusal, tmp_path, "branch-not-checked-out", member="a")
 
 
+@pytest.mark.parametrize("manifest", ['{"name": "a-package"}', "[1, 2]", "not json", '{"members": "x"}'],
+                         ids=["no-members", "not-an-object", "not-json", "members-not-a-list"])
+def test_a_root_manifest_json_that_is_not_a_workspace_manifest_leaves_the_root_a_lone_checkout(tmp_path, manifest):
+    path = lone(tmp_path)
+    (path / "manifest.json").write_text(manifest)
+    gh = Gh()
+    res = read_lone(path, gh)
+    assert gh.repos == ["o/r"]
+    assert res.states == {PARENT: "unshipped"}
+
+
 def test_a_lone_checkout_is_read_the_same_way(tmp_path):
     path = lone(tmp_path)
     gh = Gh({"o/r": []})

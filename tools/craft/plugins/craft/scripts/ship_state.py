@@ -3,8 +3,8 @@
 
     read_ship_states(root, parents, gh, clock, budget=DEFAULT_BUDGET_SECONDS, *, per_call_timeout=PER_CALL_TIMEOUT_SECONDS)
 
-`root` is a workspace root (a directory holding `manifest.json`, whose `members[]` list `worktree_path` and `name`) or a
-lone checkout. `parents` is a list of `(parent, branch)` pairs: the done slice parent's id and its `craft/branch`
+`root` is a workspace root (a directory holding a `manifest.json` that is an object with a `members` list, whose elements
+list `worktree_path` and `name`) or a lone checkout; any other `manifest.json` at the root is that checkout's own file. `parents` is a list of `(parent, branch)` pairs: the done slice parent's id and its `craft/branch`
 label. `gh(argv, timeout) -> subprocess.CompletedProcess` runs gh (`run_gh` is the real one); `clock() -> float` is
 a monotonic clock in seconds; `budget` caps the total gh time of the whole call, below
 `run_engine.SCRIPT_TIMEOUT_SECONDS`. Git is run for real, in the members, with the repository-selecting GIT_* variables dropped from its environment; gh is
@@ -205,17 +205,19 @@ def valid_label(label) -> bool:
 def _load_members(root) -> list[Member]:
     root = Path(root)
     entries: list[tuple[object, object]] = []
-    if (root / "manifest.json").is_file():
-        try:
-            data = json.loads((root / "manifest.json").read_text())
-        except (OSError, ValueError, RecursionError):
-            data = None
-        listed = data.get("members") if isinstance(data, dict) else None
-        for m in listed if isinstance(listed, list) else []:
+    listed = None
+    try:
+        data = json.loads((root / "manifest.json").read_text())
+    except (OSError, ValueError, RecursionError):
+        data = None
+    if isinstance(data, dict) and isinstance(data.get("members"), list):
+        listed = data["members"]
+    if listed is None:
+        entries.append((root.name, str(root)))
+    else:
+        for m in listed:
             if isinstance(m, dict):
                 entries.append((m.get("name"), m.get("worktree_path")))
-    else:
-        entries.append((root.name, str(root)))
     members = []
     for name, path in entries:
         if not isinstance(path, str) or not path:
