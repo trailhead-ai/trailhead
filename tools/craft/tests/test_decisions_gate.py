@@ -83,9 +83,25 @@ def test_a_landing_naming_two_sections_keeps_both_targets():
     assert (entry.kind, entry.targets) == (dg.SECTION, ["## Required Interfaces", "## Acceptance Criteria"])
 
 
+def test_a_landing_naming_criteria_and_sections_in_any_order_keeps_every_target():
+    entries = dg.parse_decisions(
+        spec(
+            "- **D1.** One. → AC1, AC2, ## Open Questions / Risks\n"
+            "- **D2.** Two. → ## Constraints, AC3\n"
+            "- **D3.** Three. → AC1, ## Constraints, AC4\n"
+        )
+    )
+
+    assert [(e.kind, e.targets) for e in entries] == [
+        (dg.COMBINED, ["AC1", "AC2", "## Open Questions / Risks"]),
+        (dg.COMBINED, ["## Constraints", "AC3"]),
+        (dg.COMBINED, ["AC1", "## Constraints", "AC4"]),
+    ]
+
+
 @pytest.mark.parametrize(
     "landing",
-    ["Required Interfaces", "AC1 and a section", "AC1, ## Required Interfaces", "# Required Interfaces", "Dropped because"],
+    ["Required Interfaces", "AC1 and a section", "# Required Interfaces", "Dropped because"],
 )
 def test_a_landing_that_is_no_known_shape_is_kind_none(landing):
     [entry] = dg.parse_decisions(spec(f"- **D1.** Something. → {landing}\n"))
@@ -543,6 +559,20 @@ def test_a_list_landing_names_only_its_missing_targets(monkeypatch, capsys):
     assert check_lines(out) == ["decision-finding: Critical D3 landing-unresolved AC9; AC11"]
 
 
+def test_a_landing_naming_criteria_and_sections_reports_each_unresolved_target_not_a_missing_landing(
+    monkeypatch, capsys
+):
+    decisions = (
+        "- **D1.** One. → AC1, ## Required Interfaces\n"
+        "- **D2.** Two. → AC1, AC9, ## Nowhere, ## Required Interfaces\n"
+    )
+
+    code, out, _ = check_body(monkeypatch, capsys, decisions)
+
+    assert code == 0
+    assert check_lines(out) == ["decision-finding: Critical D2 landing-unresolved AC9; ## Nowhere"]
+
+
 def test_a_landing_whose_target_heading_repeats_is_reported_not_a_crash(monkeypatch, capsys):
     top = SPEC_TOP + "\n## Required Interfaces\n\nAgain.\n"
 
@@ -952,17 +982,37 @@ def test_a_section_landing_whose_heading_the_edits_removed_is_refused(tmp_path, 
     assert "repoint-refused: D1 | ## Constraints | ## Constraints -> none" in err.splitlines()
 
 
-def test_a_landing_that_would_mix_criteria_and_a_section_is_refused(tmp_path, capsys):
+def test_a_landing_that_is_mapped_from_a_criterion_to_a_section_keeps_its_other_criteria(tmp_path, capsys):
     decisions = "- **D1.** One. → AC1, AC2\n"
     original = crit_spec(base(1, 2), decisions)
     edited = crit_spec(base(1), decisions)
 
-    code, _, err, out = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "## Constraints"})
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "## Constraints"})
+
+    assert (code, landing_of(out, "D1")) == (0, "AC1, ## Constraints")
+
+
+def test_a_landing_of_criteria_and_a_section_has_its_criteria_repointed_and_its_section_kept(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC3, ## Constraints, AC2\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, landing_of(out, "D1")) == (0, "AC4, ## Constraints, AC3")
+
+
+def test_a_landing_of_criteria_and_a_removed_section_is_refused_for_the_section_alone(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1, ## Constraints\n"
+    original = crit_spec(base(1), decisions)
+    edited = original.replace("## Constraints\n\nA limit.", "## Limits\n\nA limit.")
+
+    code, _, err, out = run_repoint(tmp_path, capsys, original, edited)
 
     assert (code, out) == (2, None)
-    assert "repoint-refused: D1 | AC1, AC2 | AC2 -> ## Constraints (a landing is criteria or sections, not both)" in (
-        err.splitlines()
-    )
+    assert [ln for ln in err.splitlines() if ln.startswith("repoint-refused:")] == [
+        "repoint-refused: D1 | AC1, ## Constraints | ## Constraints -> none"
+    ]
 
 
 def twin_spec(numbers: list[int], decisions: str) -> str:

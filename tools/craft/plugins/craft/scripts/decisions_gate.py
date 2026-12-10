@@ -19,8 +19,8 @@ Entry grammar: one top-level `- ` bullet per decision, `- **D<n>.** <wording> �
 arrow. Lines indented under the bullet, or following it with no blank line, wrap the entry; a nested sub-bullet
 and everything after it belongs to no entry's wording or landing. The landing is the text after the leftmost
 arrow whose right side has a known shape, so an arrow inside the wording stays in it and an arrow inside a Dropped
-reason (free text, even one ending in a criterion id) stays in the reason. Landing shapes: criterion ids (`AC1, AC3`), sections written with the `## ` marker (`## Constraints`),
-or `Dropped` with an optional ` — reason`. Anything else, and an entry with no arrow, is kind `none`. An entry
+reason (free text, even one ending in a criterion id) stays in the reason. Landing shapes: one or more targets, comma-separated, each a criterion id (`AC1`) or a section written with
+the `## ` marker (`## Constraints`), in any combination (kind criteria, section, or combined), or `Dropped` with an optional ` — reason`. Anything else, and an entry with no arrow, is kind `none`. An entry
 with no `D<n>` (or one whose number has more than nine digits) is keyed `#<position>`.
 
 Resolution: a criterion id is found when `## Acceptance Criteria` declares it (exact id, so AC1 is not found
@@ -51,7 +51,7 @@ criterion's words (or the edits added more new-worded criteria than they removed
 present in the edited body, and outranks the derived renumber. Files are read with the stdin cap. Before the write
 it prints one line per rewrite to stdout, `repoint-rewrite: <key> | <old landing> | <new landing> | <changes>` (changes
 `AC3 -> AC4, ...`). It refuses (exit 2, reason-code landing-would-break) only a landing target that resolved in the
-original and resolves to nothing, or is ambiguous, after the edits, or would combine criteria and sections; each refused
+original and resolves to nothing, or is ambiguous, after the edits; each refused
 entry is a stderr line `repoint-refused: <key> | <old landing> | <target> -> <none|ambiguous|## heading (...)>`. A
 landing already broken in the original is left as it is.
 
@@ -90,6 +90,7 @@ _DUPLICATE_HEADING_CODE = "duplicate-heading"
 
 CRITERIA = "criteria"
 SECTION = "section"
+COMBINED = "combined"
 DROPPED = "dropped"
 NONE = "none"
 
@@ -108,9 +109,9 @@ _ALL_CLEAR = "decisions-check: ok"
 _ARROW = "→"
 _TOP_BULLET_RE = re.compile(r"^-\s+(?P<rest>.*)$")
 _NUMBER_RE = re.compile(r"^\*\*D(?P<n>[1-9][0-9]{0,8})\.\*\*\s*")
-_CRITERIA_LANDING_RE = re.compile(r"\AAC[0-9]+(?:,\s*AC[0-9]+)*\Z")
 _AC_ID_RE = re.compile(r"AC[0-9]+")
-_SECTION_SPLIT_RE = re.compile(r",\s*(?=## )")
+_AC_TARGET_RE = re.compile(r"\AAC[0-9]+\Z")
+_TARGET_SPLIT_RE = re.compile(r",\s*(?=## |AC[0-9]+\s*(?:,|\Z))")
 _SECTION_TARGET_RE = re.compile(r"\A## [^\s,].*\Z")
 _DROPPED_RE = re.compile(r"\ADropped(?:\s*—\s*(?P<reason>.*))?\Z", re.DOTALL)
 
@@ -135,11 +136,11 @@ class Resolution:
 
 def _parse_landing(text: str) -> tuple[str, list[str], str | None] | None:
     text = text.strip()
-    if _CRITERIA_LANDING_RE.match(text):
-        return CRITERIA, _AC_ID_RE.findall(text), None
-    parts = _SECTION_SPLIT_RE.split(text)
-    if all(_SECTION_TARGET_RE.match(p.strip()) for p in parts):
-        return SECTION, [p.strip() for p in parts], None
+    parts = [p.strip() for p in _TARGET_SPLIT_RE.split(text)]
+    criteria = [bool(_AC_TARGET_RE.match(p)) for p in parts]
+    if all(c or _SECTION_TARGET_RE.match(p) for c, p in zip(criteria, parts)):
+        kind = CRITERIA if all(criteria) else COMBINED if any(criteria) else SECTION
+        return kind, parts, None
     m = _DROPPED_RE.match(text)
     if m:
         return DROPPED, [], (m.group("reason") or "").strip()
@@ -365,7 +366,6 @@ def decision_findings(body: str) -> list[str]:
 
 _AMBIGUOUS_MOVE = "\0ambiguous"
 _REBOUND = "\0rebound"
-_AC_TARGET_RE = re.compile(r"\AAC[0-9]+\Z")
 _CRITERION_PREFIX_RE = re.compile(r"\A-\s+\*\*AC[0-9]+\.\*\*\s*")
 _LINE_SPLIT_RE = re.compile(r"(\r\n|\r|\n)")
 _REFUSED_PREFIX = "repoint-refused:"
@@ -477,9 +477,6 @@ def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, exp
             if resolve_targets(edited, [new])[0].status != FOUND:
                 broken.append(f"{t} -> none")
         new_targets.append(new)
-    if not broken and any(t.startswith("## ") for t in new_targets) and any(not t.startswith("## ") for t in new_targets):
-        changed = next(f"{t} -> {n}" for t, n in zip(e.targets, new_targets) if t != n)
-        broken.append(f"{changed} (a landing is criteria or sections, not both)")
     return new_targets, broken
 
 
