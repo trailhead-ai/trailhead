@@ -73,9 +73,9 @@ target-version = "py311"
 extend-exclude = ["tools/craft/tests/fixtures/candidate_set_pre_linear_fix_baseline.py"]
 
 [tool.ruff.lint.per-file-ignores]
-# Eval fixture builders carry the verbatim prose and long case names they replay; wrapping
+# Eval fixture history builders carry the verbatim prose and long case names they replay; wrapping
 # them would not change what they build.
-"tools/*/plugins/*/evals/*/fixtures/*.py" = ["E501"]
+"tools/*/plugins/*/evals/*/fixtures/build_history.py" = ["E501"]
 
 [tool.ruff.lint]
 # E/W = pycodestyle (the PEP 8 checker), F = pyflakes (unused imports/vars, etc.).
