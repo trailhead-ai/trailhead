@@ -3610,16 +3610,15 @@ def test_a_revision_that_edits_two_linked_tasks_files_still_skips_the_council_an
     assert "Second task" in message and "Third task" in message
 
 
-def with_third_depending_only_on_first():
-    return [{**t, "depends_on": ["First task"]} if t["title"] == "Third task" else t
-            for t in three_task_plan()["tasks"]]
+def with_second_depending_on_nothing():
+    return [{**t, "depends_on": []} if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
 
 
 @pytest.mark.parametrize(
     "words, plan, check",
     [("C1 accept: the order is fine\nadd a fourth task\n", lambda: revised_plan(tasks=with_a_fourth_task()), "adds"),
-     ("the third task no longer needs the second\n",
-      lambda: revised_plan(tasks=with_third_depending_only_on_first()), "relinks"),
+     ("the second task no longer needs the first\n",
+      lambda: revised_plan(tasks=with_second_depending_on_nothing()), "relinks"),
      ("drop the third task\n", lambda: revised_plan(tasks=three_task_plan()["tasks"][:2]), "removes")],
     ids=["adds-a-task", "changes-a-kept-tasks-depends-on", "removes-a-task"],
 )
@@ -3629,6 +3628,7 @@ def test_a_revision_that_adds_removes_or_relinks_a_task_applies_it_keeps_the_mar
     action = revising(plan_world, lore, capsys, tmp_path, "reply", words)
     before = task_revisions(lore)
     third = children_by_title(lore)["Third task"][0]
+    second = children_by_title(lore)["Second task"][0]
 
     revised_returns(plan_world, action, plan(), claim())
     after = plan_world.next().json
@@ -3637,6 +3637,7 @@ def test_a_revision_that_adds_removes_or_relinks_a_task_applies_it_keeps_the_mar
     after_tasks = task_revisions(lore)
     assert (stored["outcome"], (after["action"], after["step"])) == ("reshaped", ("workers", "review"))
     assert PENDING in labels_of(lore)
+    dependents = []
     if check == "adds":
         assert sorted(after_tasks) == ["First task", "Fourth task", "Second task", "Third task"]
         name, _ = children_by_title(lore)["Fourth task"]
@@ -3644,10 +3645,11 @@ def test_a_revision_that_adds_removes_or_relinks_a_task_applies_it_keeps_the_mar
         assert {t: r for t, r in after_tasks.items() if t != "Fourth task"} == before
         touched, dropped, first_disposition = [name], [], "accepted-as-risk: the order is fine"
     elif check == "relinks":
-        assert shown(lore, f"task/{third}")["sidecar"]["depends-on"] == [children_by_title(lore)["First task"][0]]
-        assert {t: r for t, r in after_tasks.items() if t != "Third task"} == {
-            t: r for t, r in before.items() if t != "Third task"}
-        touched, dropped, first_disposition = [third], [], None
+        assert shown(lore, f"task/{second}")["sidecar"].get("depends-on", []) == []
+        assert {t: r for t, r in after_tasks.items() if t != "Second task"} == {
+            t: r for t, r in before.items() if t != "Second task"}
+        touched, dropped, first_disposition = [second], [], None
+        dependents = [{"name": third, "title": "Third task"}]
     else:
         assert children_by_title(lore)["Third task"][1]["status"] == "dropped"
         assert {t: r for t, r in after_tasks.items() if t != "Third task"} == {
@@ -3655,7 +3657,7 @@ def test_a_revision_that_adds_removes_or_relinks_a_task_applies_it_keeps_the_mar
         touched, dropped, first_disposition = [], [{"name": third, "title": "Third task"}], None
     inputs = json.loads((plan_world.run_root() / "council-inputs.json").read_text())
     assert (inputs["scope"], inputs["changed"], inputs["dropped"]) == ("revision", touched, dropped)
-    assert inputs["dependents"] == []
+    assert inputs["dependents"] == dependents
     assert inputs["prior"] == {
         "critical": [{"id": "C1", "title": "Task order breaks", "disposition": first_disposition},
                      {"id": "C2", "title": "No test contract", "disposition": None}],
