@@ -120,6 +120,7 @@ TABLE: dict[str, Entry] = {
     "parent_coverage.py": _not(
         "reads a slice parent task's coverage lines through observation_gate's parsers, which that row drives"
     ),
+    "plan_recommend.py": _not("reads the plan view and plan-inputs.json, never a spec body, and checks a worker's file"),
     "plan_reply.py": _not("parses the operator's reply text at the plan stop"),
     "plan_shape.py": _not("checks the shape of a designer worker's plan.json file"),
     "run_dir.py": _not("manages a run's directory and its event-log positions"),
