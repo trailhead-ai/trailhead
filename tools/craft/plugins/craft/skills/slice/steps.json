@@ -15,6 +15,7 @@
         "open-slice": "stop-blocked",
         "pr-open": "stop-pr-open",
         "pr-closed": "stop-pr-closed",
+        "unshipped": "end",
         "refused": "stop-blocked"
       }
     },
@@ -40,6 +41,7 @@
         "open-slice": "stop-blocked",
         "pr-open": "stop-pr-open",
         "pr-closed": "stop-pr-closed",
+        "unshipped": "end",
         "refused": "stop-blocked"
       }
     },

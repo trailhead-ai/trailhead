@@ -9,8 +9,11 @@ slice scripts, which keep their own command lines, and prints the outcome line. 
 run's events live in; it is used to find the run and is never passed on, because the slice scripts take a vault
 by name and resolve the spec's vault themselves.
 
-    prepare   runs slice_prepare.py over the run directory (`--dir`). Outcomes: candidates, needs-check, adopt,
-              complete, waiting, stopped, open-slice, refused.
+    prepare   runs slice_prepare.py over the run directory (`--dir`), passing the run's own `--repo` (the workspace
+              root or lone checkout whose members' pull requests it reads). `forge` and `clock` are the seams it
+              passes on for the pull request check. Outcomes: candidates, needs-check, adopt, complete, waiting,
+              stopped, open-slice, pr-open, pr-closed, unshipped, refused. On unshipped the stored result's
+              `parent` field names the slice parent the run ends on.
     recheck   first applies the follow-up checker's reply, when the check-entries attempt left one as `reply.md`
               in its attempt folder (found_work.py `verdicts`, then its `check` move under the `check-parent` the
               prepare step printed), then runs slice_prepare.py `--after-check`. The same outcomes as prepare
@@ -59,7 +62,8 @@ from gate_plumbing import Refusal  # noqa: E402
 
 PROG = "slice_steps.py"
 STEPS = ("prepare", "recheck", "create", "finish")
-PREPARE_OUTCOMES = ("candidates", "needs-check", "adopt", "complete", "waiting", "stopped", "open-slice", "refused")
+PREPARE_OUTCOMES = ("candidates", "needs-check", "adopt", "complete", "waiting", "stopped", "open-slice", "pr-open",
+                    "pr-closed", "unshipped", "refused")
 CREATE_OUTCOMES = ("created", "adopted", "stale", "refused")
 FINISH_OUTCOMES = ("finished", "refused")
 RESULT_FILES = {"prepare": "prepare-result.json", "recheck": "prepare-result.json", "create": "create-result.json",
@@ -185,8 +189,8 @@ def _call(main, argv: list[str], **kwargs) -> tuple[int, str, str]:
     return code, out.getvalue(), err.getvalue()
 
 
-def _run_script(main, argv, allowed: tuple[str, ...], runner, what: str) -> tuple[str, dict]:
-    code, out, err = _call(main, argv, runner=runner)
+def _run_script(main, argv, allowed: tuple[str, ...], runner, what: str, **seams) -> tuple[str, dict]:
+    code, out, err = _call(main, argv, runner=runner, **seams)
     if code != 0:
         raise StepFailed("script-failed", f"{what} could not run (exit {code})")
     first = out.splitlines()[0] if out.strip() else ""
@@ -224,13 +228,14 @@ def _apply_verdicts(run: Run, runner, env) -> None:
     _call(found_work.main, ["entry", "--session", "slice"], stdin=json.dumps(doc), runner=runner, env=env)
 
 
-def _prepare(run: Run, step: str, runner, env) -> str:
+def _prepare(run: Run, step: str, runner, env, repo: str, forge, clock) -> str:
     if step == "recheck":
         _apply_verdicts(run, runner, env)
-    argv = [f"--spec={run.spec}", "--dir", str(run.root), "--run", run.runid]
+    argv = [f"--spec={run.spec}", "--dir", str(run.root), "--run", run.runid, "--repo", repo]
     if step == "recheck":
         argv.append("--after-check")
-    outcome, fields = _run_script(slice_prepare.main, argv, PREPARE_OUTCOMES, runner, "slice_prepare.py")
+    outcome, fields = _run_script(slice_prepare.main, argv, PREPARE_OUTCOMES, runner, "slice_prepare.py",
+                                 forge=forge, clock=clock)
     _store(run, step, outcome, fields)
     return outcome
 
@@ -300,7 +305,8 @@ def _parse(argv: list[str]):
     return ap.parse_args(argv)
 
 
-def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None) -> int:
+def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None, forge=None,
+         clock=None) -> int:
     runner = runner or found_work.lore_runner
     env = os.environ if env is None else env
     try:
@@ -310,7 +316,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
         try:
             if a.step in ("prepare", "recheck"):
-                outcome = _prepare(run, a.step, runner, env)
+                outcome = _prepare(run, a.step, runner, env, a.repo, forge, clock)
             elif a.step == "create":
                 outcome = _create(run, runner)
             else:

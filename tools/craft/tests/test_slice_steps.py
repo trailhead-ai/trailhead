@@ -20,12 +20,14 @@ from _lore_runner import LoreRunner
 from _waiting_entry import check_entry_with_history
 from test_run_engine import AGENTS, SPEC, Stub, World, hermetic  # noqa: F401
 from test_run_dir import env_for, make_repo
-from test_slice_prepare import FOLDED, ONE, SET_ASIDE, TWO
+from test_ship_state import BRANCH, Clock, Ws, cap
+from test_slice_prepare import FOLDED, ONE, SET_ASIDE, TWO, ByBranch
 from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import events  # noqa: E402
+import run_engine  # noqa: E402
 import followups  # noqa: E402
 import slice_render  # noqa: E402
 import slice_steps  # noqa: E402
@@ -39,9 +41,10 @@ REPLY = '```json\n{"verdicts": [{"id": "F1", "verdict": "keep", "reason": "the h
 class RealScripts(Stub):
     """The engine's script seam running the real slice scripts in-process, recording the argv each got."""
 
-    def __init__(self, lore, env):
+    def __init__(self, lore, env, forge=None, clock=None):
         super().__init__()
         self.lore, self.env = lore, env
+        self.forge, self.clock = forge, clock
         self.argvs: list[tuple[str, list[str]]] = []
 
     def script(self, path, args):
@@ -50,7 +53,8 @@ class RealScripts(Stub):
         main = {"slice_steps.py": slice_steps.main, "slice_render.py": slice_render.main}[name]
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = main(list(args), runner=self.lore, env=self.env)
+            extra = {"forge": self.forge, "clock": self.clock} if name == "slice_steps.py" else {}
+            code = main(list(args), runner=self.lore, env=self.env, **extra)
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
 
@@ -64,7 +68,17 @@ def slice_world(tmp_path, capsys, lore):
     vault = tmp_path / "vault"
     vault.mkdir()
     env = env_for(tmp_path)
-    world = World(tmp_path, capsys, vault, make_repo(tmp_path / "repo"), env, RealScripts(lore, env), lore)
+    ship = tmp_path / "ship"
+    ship.mkdir()
+    ws = Ws(ship)
+    ws.add("a", holds=True)
+    (ws.root / "manifest.json").write_text(
+        json.dumps({"group": "grp", "slug": "engine", "owner": "hosta",
+                    "members": [{"name": n, "worktree_path": str(p)} for n, p in ws.members]})
+    )
+    clock = Clock()
+    stub = RealScripts(lore, env, ByBranch(clock=clock), clock)
+    world = World(tmp_path, capsys, vault, ws.root, env, stub, lore)
     world.use(json.loads(STEP_FILE.read_text()))
     return world
 
@@ -114,31 +128,44 @@ def answer(world, kind, text="ok"):
 # -- the prepare step: one row per outcome the step file routes ---------------------------------
 
 
-def seed_candidates(lore):
+def seed_candidates(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ledger=[]))
 
 
-def seed_needs_check(lore):
+def seed_needs_check(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ledger=[], followups=ENTRY))
     seed_done_slice(lore, SPEC)
 
 
-def seed_complete(lore):
+def seed_complete(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ONE, ledger=[]))
     seed_done_slice(lore, SPEC)
 
 
-def seed_waiting(lore):
+def seed_waiting(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ONE, ledger=[], waiting=SET_ASIDE))
 
 
-def seed_open_slice(lore):
+def seed_open_slice(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ledger=[]))
     seed_task(lore, "open slice", "**Value claim:** x.\n", "in-progress", SPEC)
 
 
-def seed_refused(lore):
+def seed_refused(lore, world=None):
     seed_spec(lore, SPEC, spec_body(), status="draft")
+
+
+def seed_ship(kind):
+    """A done slice parent labelled with its branch, which one member of the workspace holds, and the forge
+    answering `kind` (open, closed, merged) for that branch, or no pull request at all for None."""
+
+    def seed(lore, world):
+        seed_spec(lore, SPEC, spec_body(ledger=[]))
+        seed_task(lore, "alpha slice", "**Value claim:** x.\n\n**Covers:** AC1\n", "done", SPEC,
+                  labels=("craft/slice-parent=", f"craft/branch={BRANCH}"))
+        world.stub.forge.answers[BRANCH] = [cap(kind)] if kind else []
+
+    return seed
 
 
 PREPARE_ROWS = [
@@ -148,6 +175,9 @@ PREPARE_ROWS = [
     (seed_waiting, "waiting", "stop-result"),
     (seed_open_slice, "open-slice", "stop-blocked"),
     (seed_refused, "refused", "stop-blocked"),
+    (seed_ship(None), "unshipped", "end"),
+    (seed_ship("open"), "pr-open", "stop-pr-open"),
+    (seed_ship("closed"), "pr-closed", "stop-pr-closed"),
 ]
 
 
@@ -155,12 +185,12 @@ PREPARE_ROWS = [
     "seed, outcome, next_step", PREPARE_ROWS, ids=[row[1] for row in PREPARE_ROWS]
 )
 def test_prepare_outcome_routes_to_the_step_the_ritual_names(seed, outcome, next_step, slice_world, lore):
-    seed(lore)
+    seed(lore, slice_world)
     slice_world.open()
 
     first = slice_world.next().json
 
-    assert first["step"] == next_step, first
+    assert first.get("step", first["action"]) == next_step, first
     name, argv = slice_world.stub.argvs[0]
     assert name == "slice_steps.py"
     assert argv[:2] == ["--repo", str(slice_world.repo)] and argv[argv.index("--step") + 1] == "prepare"
@@ -168,6 +198,110 @@ def test_prepare_outcome_routes_to_the_step_the_ritual_names(seed, outcome, next
     assert argv[argv.index("--run") + 1] == slice_world.run
     result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
     assert (result["step"], result["outcome"]) == ("prepare", outcome)
+
+
+RECHECK_ROWS = [(None, "unshipped", "end"), ("open", "pr-open", "stop-pr-open"),
+                ("closed", "pr-closed", "stop-pr-closed")]
+
+
+@pytest.mark.parametrize("kind, outcome, next_step", RECHECK_ROWS, ids=[row[1] for row in RECHECK_ROWS])
+def test_recheck_outcome_routes_to_the_step_the_ritual_names(kind, outcome, next_step, slice_world, lore):
+    seed_spec(lore, SPEC, spec_body(ledger=[], followups=ENTRY))
+    seed_task(lore, "alpha slice", "**Value claim:** x.\n\n**Covers:** AC1\n", "done", SPEC,
+              labels=("craft/slice-parent=", f"craft/branch={BRANCH}"))
+    slice_world.stub.forge.answers[BRANCH] = [cap("merged")]
+    slice_world.open()
+    check = slice_world.next().json
+    assert check["step"] == "check-entries"
+    slice_world.stub.forge.answers[BRANCH] = [cap(kind)] if kind else []
+
+    worker_returns(slice_world, check, "checked")
+    after = slice_world.next().json
+
+    assert after.get("step", after["action"]) == next_step, after
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (result["step"], result["outcome"]) == ("recheck", outcome)
+
+
+SHIP_RECORDS = ["task/alpha-slice", f"spec/{SPEC}"]
+
+
+def test_answering_stop_at_the_pull_request_wait_closes_the_run_and_changes_no_record(slice_world, lore):
+    seed_ship("open")(lore, slice_world)
+    slice_world.open()
+    ask = slice_world.next().json
+    assert ask["step"] == "stop-pr-open"
+    before = revisions(lore, SHIP_RECORDS)
+
+    answer(slice_world, "stop")
+    done = slice_world.next().json
+
+    assert done["action"] == "end" and revisions(lore, SHIP_RECORDS) == before
+
+
+def test_a_run_left_waiting_on_an_open_pull_request_offers_the_next_slice_after_the_merge(slice_world, lore):
+    seed_ship("open")(lore, slice_world)
+    slice_world.open()
+    first = slice_world.next().json
+    assert first["step"] == "stop-pr-open"
+    slice_world.stub.forge.answers[BRANCH] = [cap("merged")]
+
+    again = slice_world.next().json
+    assert (again["action"], again["step"]) == ("ask", "stop-pr-open")
+    answer(slice_world, "confirm")
+    resumed = slice_world.next().json
+
+    assert (resumed["action"], resumed["step"]) == ("worker", "propose")
+
+
+def test_a_new_run_opened_after_the_merge_goes_straight_to_the_next_slice_proposal(slice_world, lore):
+    seed_ship("merged")(lore, slice_world)
+    slice_world.open()
+
+    first = slice_world.next().json
+
+    assert (first["action"], first["step"]) == ("worker", "propose")
+    assert slice_world.log("step-entered")[0]["step"] == "prepare"
+
+
+def test_a_run_resumed_after_the_pull_request_was_opened_reports_it_open_and_not_unshipped(slice_world, lore):
+    seed_ship(None)(lore, slice_world)
+    slice_world.open()
+    ended = slice_world.next().json
+    first = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert ended["action"] == "end" and first["outcome"] == "unshipped"
+    slice_world.stub.forge.answers[BRANCH] = [cap("open")]
+    slice_world.open()
+
+    resumed = slice_world.next().json
+
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (resumed["step"], result["outcome"]) == ("stop-pr-open", "pr-open")
+    assert result["fields"]["number"] == ["15306"]
+
+
+def test_the_unshipped_run_names_the_slice_parent_in_the_stored_prepare_result(slice_world, lore):
+    seed_ship(None)(lore, slice_world)
+    slice_world.open()
+
+    slice_world.next()
+
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert result["fields"]["parent"] == ["task/alpha-slice"] and result["fields"]["branch"] == [BRANCH]
+
+
+def test_waiting_on_an_open_pull_request_and_confirming_again_and_again_never_parks_the_run(slice_world, lore):
+    seed_ship("open")(lore, slice_world)
+    slice_world.open()
+    rounds = run_engine.STEP_VISIT_CAP + 2
+
+    for _ in range(rounds):
+        ask = slice_world.next().json
+        assert (ask["action"], ask["step"]) == ("ask", "stop-pr-open"), ask
+        answer(slice_world, "confirm")
+
+    entered = [e for e in slice_world.log("step-entered") if e["step"] == "prepare"]
+    assert len(entered) == rounds and rounds > run_engine.STEP_VISIT_CAP
 
 
 @pytest.mark.parametrize("break_char", ["\r", "\x0b", "\x0c", "\x85", "\u2028"])
