@@ -395,7 +395,8 @@ def _ship_remedy(code: str, fields: dict[str, list[str]]) -> str:
                          "reachable",
         "invalid-branch-label": "correct the slice parent's craft/branch label to a plain branch name",
         "branch-not-found": "push or create the branch, or correct the slice parent's craft/branch label; if the "
-                           "branch lives outside this workspace, remove the label so this run stops looking for it",
+                           "branch lives outside this workspace, remove the label so this run stops looking for it, "
+                           "which also ends the pull request check for this slice",
         "no-forge-member": "give a member a github.com origin or work from a workspace that has one",
         "forge-budget-spent": "run the step again",
         "branch-not-checked-out": f"check the branch out in {in_member}, then run the step again",

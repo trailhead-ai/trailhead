@@ -545,3 +545,8 @@ def test_a_sibling_worktree_refusal_read_by_the_real_reader_and_stored_by_prepar
     remedy = remedy_of(text)
     assert f"finish or ship from the worktree at {(fx.tmp / 'outside').resolve()}" in remedy
     assert "member a" in text and f"branch {BRANCH}" in text
+
+
+def test_the_branch_not_found_remedy_says_removing_the_label_also_ends_the_pull_request_check(tmp_path):
+    remedy = remedy_of(refusal_text(tmp_path, "branch-not-found"))
+    assert "remove the label" in remedy and "ends the pull request check" in remedy
