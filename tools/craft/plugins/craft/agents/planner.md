@@ -228,9 +228,26 @@ sections (see `skills/_shared/note-storage.md` for the underlying `lore record c
 
 Fill in: **Problem** (real problem, why now) · **Objectives** (bulleted, outcome-framed) ·
 **Maturity** (below) · **Acceptance Criteria** (testable, observable) · **Required Interfaces**
-(each boundary the spec implies, and the criteria it must satisfy — not its shape) · **Non-Goals**
-(explicit scope bounds) · **Constraints** (technical/business/timing) · **UI Direction** (omit if no
-UI surface) · **Open Questions / Risks** · **Related**
+(each boundary the spec implies, and the criteria it must satisfy — its shape too when the operator
+decided one; a boundary left undecided is named without a shape) · **Non-Goals** (explicit scope
+bounds) · **Constraints** (technical/business/timing) · **UI Direction** (omit if no UI surface) ·
+**Open Questions / Risks** · **Decisions** (below) · **Related**
+
+**Write `## Decisions` into every spec, by `skills/brainstorm/SKILL.md` step 6a's rules** — the
+entry shape `- **Dn.** <decision> → <landing>` with the literal arrow `→` and the literal em dash
+`—` in `Dropped — <reason>`, where each specific lands, and the single sentence `None settled in
+this brainstorm.` when nothing was settled. Read that step rather than duplicating its rules here.
+Two things differ on this path. You have no operator to play the understanding back to, so the list
+is your own, not the operator's: the first line under `## Decisions` is exactly this sentence, word
+for word as the spec template states it, followed by the entries or by `None settled in this
+brainstorm.`:
+
+```
+The operator has not confirmed this list.
+```
+
+And in anything you copy word for word into the spec, replace a credential, token or personal datum
+with `[withheld]`, never the real value.
 
 **Fill `## Maturity` from step 1's own resolution** — one `- <camp member name>: <level>` line per
 repository this work touches, naming the level step 1 already resolved for it. Keep the template's
