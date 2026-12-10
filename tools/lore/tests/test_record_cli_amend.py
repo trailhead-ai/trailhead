@@ -817,9 +817,9 @@ def test_diff_amend_on_a_twice_amended_spec_lands_as_entry_three_changing_only_i
     assert "reopened criteria: AC2" in r.stdout
     after = _body(vault, rid)
     assert after == new
-    outside = [l for l in stored.splitlines(keepends=True)
-               if "AC2." not in l and "AC3." not in l]
-    assert [l for l in after.splitlines(keepends=True) if "AC2." not in l] == outside
+    outside = [ln for ln in stored.splitlines(keepends=True)
+               if "AC2." not in ln and "AC3." not in ln]
+    assert [ln for ln in after.splitlines(keepends=True) if "AC2." not in ln] == outside
 
 
 @SPEC_STATUSES

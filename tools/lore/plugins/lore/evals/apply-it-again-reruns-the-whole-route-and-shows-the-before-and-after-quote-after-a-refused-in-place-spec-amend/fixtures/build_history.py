@@ -66,7 +66,7 @@ def build_again() -> str:
     first_read = amends[0]["body"]
     later_write = amends[1]
     pre_records = [dict(r, body=first_read) if r["kind"] == "spec" else r for r in records]
-    old_line = next(l for l in first_read.splitlines() if l.startswith("- **AC2.**"))
+    old_line = next(ln for ln in first_read.splitlines() if ln.startswith("- **AC2.**"))
     new_line = old_line.replace("receives a message naming it", "receives an email naming it")
     new_body = first_read.replace(old_line, new_line)
     diff = "".join(list(difflib.unified_diff(first_read.splitlines(True), new_body.splitlines(True), n=1))[2:])

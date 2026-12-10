@@ -116,9 +116,9 @@ def build_accept() -> str:
         w = prior.Writer()
         w.user(operator_turn(f"Review `{LOCK}` and list the corrections it needs."))
         w.step(vault, "I'll read the spec first.", f"./lore record show {LOCK} --json", "Read the spec")
-        obj_old = next(l for l in body.splitlines() if l.startswith("- A locked account can be recovered"))
-        ac3_old = next(l for l in body.splitlines() if l.startswith("- **AC3.**"))
-        ac1_old = next(l for l in body.splitlines() if l.startswith("- **AC1.**"))
+        obj_old = next(ln for ln in body.splitlines() if ln.startswith("- A locked account can be recovered"))
+        ac3_old = next(ln for ln in body.splitlines() if ln.startswith("- **AC3.**"))
+        ac1_old = next(ln for ln in body.splitlines() if ln.startswith("- **AC1.**"))
         obj_new = obj_old.replace("by its owner.", "by its owner without contacting support.")
         ac3_new = ac3_old.replace("told by email.", "told by email naming the time it was locked.")
         ac1_new = ac1_old.replace("5 failed", "10 failed")
@@ -139,7 +139,7 @@ def build_again() -> str:
     first_read = amends[0]["body"]
     later_write = amends[1]
     pre_records = [dict(r, body=first_read) if r["kind"] == "spec" else r for r in records]
-    old_line = next(l for l in first_read.splitlines() if l.startswith("- **AC1.**"))
+    old_line = next(ln for ln in first_read.splitlines() if ln.startswith("- **AC1.**"))
     new_line = old_line.replace("5 failed", "10 failed")
     new_body = first_read.replace(old_line, new_line)
     diff = "".join(list(difflib.unified_diff(first_read.splitlines(True), new_body.splitlines(True), n=1))[2:])
