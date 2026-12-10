@@ -29,7 +29,8 @@ The replies, by answer kind (the engine routes each to its step):
                   <words>` (listed only while a Critical is open), `Q<n>: <words>` (only while a question is parked)
                   and `D<n>: <words>` (only while a call was made alone); any other line is a change to the plan.
                   A refused reply's notice lists every problem line.
-    council       no words; listed only while the plan is council-pending. Runs the council review again.
+    council       no words; listed while the plan is council-pending and after a revision-scope council pass (the
+                  latter described as a full re-review). Runs a full-scope council review.
     stop          ends the run and changes nothing.
 
 Pure renderers (`render_stop`, `render_notice`) take what they show as arguments; `main` gathers it.
@@ -46,6 +47,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import council_inputs  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
 import plan_approve  # noqa: E402
@@ -161,7 +163,8 @@ def _blockers(criticals: list[dict], questions: list[dict], pending: bool) -> li
     return lines
 
 
-def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls: bool) -> list[str]:
+def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls: bool,
+             revision_pass: bool) -> list[str]:
     out = ["- approve: hand the plan to execute (answer kind `approve`); refused while anything above blocks it",
            "- reply: send your whole message as one reply (answer kind `reply`), one line each:"]
     if open_critical:
@@ -173,13 +176,15 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
     out.append("  - any other line is a change to the plan, in your own words")
     if pending:
         out.append("- council: run the council review again (answer kind `council`)")
+    elif revision_pass:
+        out.append("- council: run the full council review again (answer kind `council`)")
     out.append("- stop: end the run here and change nothing (answer kind `stop`)")
     return out
 
 
 def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
                 criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
-                notice: list[str]) -> str:
+                notice: list[str], revision_pass: bool) -> str:
     out = [f"# Plan stop: {plain(title)}", "", f"Parent: task/{parent}", ""]
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
@@ -215,7 +220,7 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
     if narrowing:
         out += [f"## {HEAD_NARROWING}", "", plain(narrowing), ""]
     open_critical = any(c["disposition"] is None for c in criticals)
-    out += [f"## {HEAD_CHOICES}", "", *_choices(open_critical, pending, bool(questions), bool(calls))]
+    out += [f"## {HEAD_CHOICES}", "", *_choices(open_critical, pending, bool(questions), bool(calls), revision_pass)]
     return "\n".join(out) + "\n"
 
 
@@ -239,6 +244,12 @@ def _reshaping_apply(run: steps.Run) -> dict | None:
         return None
     stored = steps.read_json(run.root / plan_steps.RESULT_FILES["apply"], "result-missing")
     return stored["fields"] if stored["outcome"] == "reshaped" else None
+
+
+def _revision_pass(run: steps.Run) -> bool:
+    """True when the run's latest council pass reviewed only a revision (its inputs file says so)."""
+    path = run.root / council_inputs.INPUTS_FILE
+    return path.is_file() and steps.read_json(path, "result-missing").get("scope") == "revision"
 
 
 def _tasks(runner, vault: str, parent: str) -> list[dict]:
@@ -268,7 +279,8 @@ def read_view(run: steps.Run, runner) -> dict:
         downgrades=[d for kind in ("important", "minor") for d in passes[-1][kind] if d["downgrade_reason"]]
         if passes else [],
         narrowing=sp._field(read.body, "Narrowed"),
-        pending=plan_approve.PENDING_LABEL in gather._labels(read.sidecar), notice=_notice(run))
+        pending=plan_approve.PENDING_LABEL in gather._labels(read.sidecar), notice=_notice(run),
+        revision_pass=_revision_pass(run))
 
 
 def _parse(argv: list[str]):

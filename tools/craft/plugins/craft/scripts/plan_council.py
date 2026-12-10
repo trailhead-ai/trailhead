@@ -26,9 +26,11 @@ for both) and returns None when it holds, or (reason-code, reason).
     unsafe-text.
 
 collect   writes `synthesis-inputs.json` into DIR for the synthesizer: every finding of the four files
-          (`{ref, lens, severity, issue, what_fails, suggested}`, in branch order), each branch's confidence line, and
-          the calibration block of DIR's `council-inputs.json`. Outcomes: collected, refused (a missing or malformed
-          findings file, a missing inputs file).
+          (`{ref, lens, severity, issue, what_fails, suggested}`, in branch order), each branch's confidence line, the
+          calibration block of DIR's `council-inputs.json`, its `scope` and, in revision scope, its `prior` (the
+          earlier council passes' Criticals and Important and Minor titles, for the synthesizer to lower a restated
+          prior Critical). An inputs file with no `scope` (a run begun before the scope existed) is read as `full`.
+          Outcomes: collected, refused (a missing or malformed findings file, a missing inputs file).
 
 record    appends one pass to the parent's `## Council Review` section and clears the `craft/plan-council-pending`
           label when it is set. Outcomes:
@@ -39,7 +41,10 @@ record    appends one pass to the parent's `## Council Review` section and clear
             stale     the parent changed after it was read; nothing was written.
             refused   `reason-code:` and `remedy:`, nothing written: critical-dropped (with one `finding: <ref>` line
                       per reviewer Critical that neither stands in `critical` nor sits in `important` or `minor`
-                      with a `downgraded_from_critical` reason), unknown-finding (a ref no reviewer wrote), no-plan,
+                      with a `downgraded_from_critical` reason), restatement-unmatched (a `downgraded_from_critical`
+                      reason that opens `restates C<n>` where C<n> is not in the revision pass's `prior` Criticals
+                      with a disposition other than `fix requested`; in full scope none is), unknown-finding
+                      (a ref no reviewer wrote), no-plan,
                       findings-missing, inputs-missing, duplicate-council-review-heading, the shape check's own
                       codes, not-a-slice-parent, parent-not-found.
 
@@ -126,10 +131,14 @@ _BLOCK = re.compile(r"^\*(Critical|Important|Minor):\*(?:[ \t]+none)?[ \t]*$")
 _CRITICAL = re.compile(r"^- (C[1-9][0-9]*)\. (.+) \(raised by: ([^()]*)\)(?: — \*Disposition:\* `(.*)`)?[ \t]*$")
 _OTHER = re.compile(r"^- (.+) \(raised by: ([^()]*)\)(?: \(downgraded from Critical: (.*)\))?[ \t]*$")
 _CRITICAL_ID = re.compile(r"C([1-9][0-9]*)")
+_RESTATES = re.compile(r"restates (C[1-9][0-9]*)")
+FIX_REQUESTED = "fix requested"
 _FINDING_KEYS = {"id", "severity", "issue", "what_fails", "suggested"}
 _REMEDIES = {
     "critical-dropped": "a reviewer's Critical must stand in `critical` or be lowered with a reason; synthesize again",
     "unknown-finding": "cite only findings the four reviewers wrote; synthesize again",
+    "restatement-unmatched": "lower a Critical as a restatement only of an earlier Critical the operator accepted or "
+                             "disputed, in a revision pass; synthesize again",
     "no-plan": "the parent holds no plan section to review",
     "findings-missing": "the review step left no findings file for one of the four reviewers; run the review again",
     "inputs-missing": "the run holds no council-inputs.json; run the council step again",
@@ -385,6 +394,7 @@ def _read_inputs(run_dir: Path) -> dict:
     try:
         doc = json.loads((run_dir / INPUTS_FILE).read_text(encoding="utf-8"))
         doc["maturity"]["level"], doc["maturity"]["basis"], doc["maturity"]["block"]
+        doc.setdefault("scope", "full")
     except (OSError, ValueError, KeyError, TypeError):
         raise Refusal("the run directory holds no readable council-inputs.json", "inputs-missing", 1) from None
     return doc
@@ -398,7 +408,10 @@ def _collect(args, files: dict[str, Path]) -> list[str]:
              "what_fails": f["what_fails"], "suggested": f["suggested"]}
             for branch in MEMBERS for f in found[branch]]
     path = run_dir / SYNTHESIS_INPUTS_FILE
-    sp.write_json_atomically(str(path), {"findings": rows, "confidence": confidence, "maturity": inputs["maturity"]})
+    doc = {"findings": rows, "confidence": confidence, "maturity": inputs["maturity"], "scope": inputs["scope"]}
+    if inputs["scope"] == "revision":
+        doc["prior"] = inputs["prior"]
+    sp.write_json_atomically(str(path), doc)
     return [f"inputs: {path}"]
 
 
@@ -417,6 +430,22 @@ def _check_accounting(council: dict, found: dict[str, list[dict]]) -> None:
         raise _Dropped("critical-dropped", dropped)
 
 
+def _check_restatements(council: dict, inputs: dict) -> None:
+    """A reason that opens `restates C<n>` claims the lowered Critical repeats earlier Critical C<n>, which only a
+    revision pass can hold: C<n> must be in the inputs' `prior` (only a revision pass carries one) with a disposition
+    that is not `fix requested`."""
+    held = {c["id"]: c["disposition"] for c in inputs.get("prior", {}).get("critical", [])}
+    for key in ("important", "minor"):
+        for it in council[key]:
+            claim = _RESTATES.match(it.get("downgraded_from_critical", "").lstrip())
+            if claim is None:
+                continue
+            disposition = held.get(claim.group(1))
+            if disposition is None or disposition.startswith(FIX_REQUESTED):
+                raise Refusal(f"{claim.group(1)} is not an earlier Critical the operator accepted or disputed",
+                              "restatement-unmatched", 1)
+
+
 class _Dropped(Exception):
     def __init__(self, code: str, refs: list[str]):
         super().__init__(code)
@@ -433,6 +462,7 @@ def _record(args, files: dict[str, Path], runner, now) -> tuple[str, list[str]]:
     found, _ = _read_findings(files)
     _check_accounting(council, found)
     inputs = _read_inputs(Path(args.dir))
+    _check_restatements(council, inputs)
     read = plan_write._read_parent(runner, name)
     if plan_prepare.PARENT_LABEL not in gather._labels(read.sidecar):
         raise Refusal("the task is not a slice parent", "not-a-slice-parent", 1)

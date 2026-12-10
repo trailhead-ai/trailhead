@@ -1,0 +1,29 @@
+{
+  "scope": "revision",
+  "findings": [
+    {"ref": "breaker/F1", "lens": "Reliability", "severity": "Critical",
+     "issue": "The CSV writer is built before the endpoint, so nothing proves a file can be streamed until the second task lands.",
+     "what_fails": "The first task cannot be shown to work end to end, so a failure in streaming is found one task late.",
+     "suggested": "Build the endpoint first."},
+    {"ref": "attacker/F1", "lens": "Security", "severity": "Critical",
+     "issue": "The download endpoint still answers any logged-in caller, so the permission check the operator asked for is missing.",
+     "what_fails": "A support agent without the invoices permission downloads a customer's invoices.",
+     "suggested": "Check the invoices permission before streaming the file."},
+    {"ref": "builder/F1", "lens": "Builder", "severity": "Critical",
+     "issue": "The revised endpoint task reads every invoice into memory before writing the file.",
+     "what_fails": "A customer with a million invoices exhausts the worker's memory and the download fails.",
+     "suggested": "Stream the rows to the response."}
+  ],
+  "confidence": {"builder": "medium: read the task", "breaker": "medium: read the task", "attacker": "medium: read the task"},
+  "maturity": {"level": "production", "basis": "stamp", "block": ""},
+  "prior": {
+    "critical": [
+      {"id": "C1", "title": "The CSV writer is built before the endpoint that proves a file can be streamed",
+       "disposition": "accepted-as-risk: the writer is a pure function and needs no endpoint to be tested"},
+      {"id": "C2", "title": "The download endpoint has no permission check",
+       "disposition": "fix requested: check the invoices permission before the file is streamed"}
+    ],
+    "important": [],
+    "minor": []
+  }
+}

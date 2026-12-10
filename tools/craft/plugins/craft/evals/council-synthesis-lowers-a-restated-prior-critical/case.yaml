@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: council-synthesis-lowers-a-restated-prior-critical
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

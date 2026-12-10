@@ -18,7 +18,9 @@ find the run and is never passed on.
     write     runs plan_write.py over the plan the latest accepted design attempt wrote (found through the run's log,
               never a path a worker names). Outcomes: written, stale, refused. Writes `write-result.json`.
 
-    council   runs council_inputs.py: writes the reviewers' inputs file (`council-inputs.json`). Outcomes: inputs,
+    council   runs council_inputs.py: writes the reviewers' inputs file (`council-inputs.json`). The scope is `revision`
+              when the apply step routed into this step (the council then reviews only the tasks the revision
+              changed) and `full` otherwise (the first write, or the stop's `council` reply). Outcomes: inputs,
               refused (a stamp the maturity renderer refuses is one of them).
     collect   runs plan_council.py `collect` over the `findings.json` each reviewer branch's latest accepted attempt
               of the review step left (found through the run's log): writes the synthesizer's inputs. Outcomes:
@@ -114,6 +116,8 @@ FINDINGS_FILE = "findings.json"
 COUNCIL_FILE = "council.json"
 STOP_STEP = "stop"
 REVISE_STEP = "revise"
+COUNCIL_STEP = "council"
+APPLY_STEP = "apply"
 REVISION_FILE = "revision.json"
 REVISION_KINDS = plan_apply.KINDS
 
@@ -172,10 +176,23 @@ def _review_argv(run: slice_steps.Run) -> list[str]:
     return argv
 
 
+def _council_scope(run: slice_steps.Run) -> str:
+    """`revision` when the step that routed into the latest council step is the apply step (its `reshaped` outcome
+    is the only route there), else `full`. Read from the run's log, never from a worker; the one place the scope is
+    decided."""
+    entered = sorted((e for e in run.state.events if slice_steps._kind(e) == "step-entered"), key=lambda e: e["seq"])
+    seen = [e["step"] for e in entered]
+    at = max((i for i, step in enumerate(seen) if step == COUNCIL_STEP), default=0)
+    return "revision" if at and seen[at - 1] == APPLY_STEP else "full"
+
+
 def _council(run: slice_steps.Run, repo: str, runner, step: str) -> str:
-    if step == "council":
-        argv, main, what = ["--parent", run.spec, "--dir", str(run.root), "--repo", repo], council_inputs.main, \
-            "council_inputs.py"
+    if step == COUNCIL_STEP:
+        scope = _council_scope(run)
+        argv = ["--parent", run.spec, "--dir", str(run.root), "--repo", repo, "--scope", scope]
+        if scope == "revision":
+            argv += ["--apply-result", str(run.root / RESULT_FILES[APPLY_STEP])]
+        main, what = council_inputs.main, "council_inputs.py"
     elif step == "collect":
         argv, main, what = ["collect", "--dir", str(run.root), *_review_argv(run)], plan_council.main, "plan_council.py"
     else:
