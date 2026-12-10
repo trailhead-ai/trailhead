@@ -133,17 +133,18 @@ The run is closed. Close the pass:
 1. Run `${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py report --session slice` once and put the
    sentences it prints at the top of your closing message, unchanged and as their own block.
 2. The `end` action carries `parent` (the slice parent this run created, adopted or found built but
-   unshipped, or null), `closed_stuck` (a list of parents the slice closed because only a manual check
-   kept them open) and `handoff` (the one command to hand the operator, or null). Take all three from
-   the action and read no file. Name the parent in your message. A parent listed in `closed_stuck` is
-   not pushed and not marked done by this session; say which one it was and that pushing it follows the
-   build's rules, run separately.
+   unshipped, or null), `closed_stuck` (a list of parents the slice closed because only a manual
+   check kept them open) and `handoff` (the one command to hand the operator, or null). Take all
+   three from the action and read no file. Name the parent in your message. A parent listed in
+   `closed_stuck` is not pushed and not marked done by this session; say which one it was and that
+   pushing it follows the build's rules, run separately.
 3. Hand off, by what the run ended in, with the real ids, bare and fenced:
    - the action's `handoff` is not null: print it verbatim as the command, as it is and alone, and
      compose no other command in its place. For an unshipped slice it is the pull request step, and
      you say that the slice is built and its pull request is the next step. For a spec the operator
      confirmed complete it is `/craft:distill spec/<spec>`, and you say so;
-   - a slice was created or adopted (`parent` is not null, `handoff` is null): `/craft:plan <parent>`;
+   - a slice was created or adopted (`parent` is not null, `handoff` is null):
+     `/craft:plan <parent>`;
    - criteria are waiting on checks: name them as the last message did, then `/craft:checks` and
      `/craft:slice spec/<spec>`;
    - the operator stopped, or the run stopped early: say what remains, then
