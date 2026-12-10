@@ -58,8 +58,8 @@ spec's follow-ups, or a separate task), each with what choosing it costs. The se
 one it judges best and lists it first. For the spec-change trigger and for a spec-gap finding the
 guarded action is the spec change: it is listed so the operator sees it as a way forward, with the
 cost that choosing it changes the spec as "After the answer" says (through `/lore:correct` on the
-spec) and the pass goes on against the changed criteria, and choosing
-it, listed or in the operator's own words, is handled as "After the answer" says.
+spec) and the pass goes on against the changed criteria, and choosing it, listed or in the
+operator's own words, is handled as "After the answer" says.
 
 **The allowed actions.** What a session does without asking is this list and nothing else:
 
@@ -295,10 +295,10 @@ says in its final message that the change is not applied and names `/lore:correc
 apply it, and the work that depends on the change waits. After the change lands through
 `/lore:correct`, the session reads the spec fresh and continues the ritual from where it stopped.
 This is the same in slice, plan and build. A spec change the operator states is never made by
-`lore record amend`, a bare `lore record update`, a direct file edit or any other means. The fix's cost was shown before the operator
-chose it, so the session does not warn about it again. The decision log records the choice as the
-operator's, never as the session's, whether the operator picked a listed fix or answered in their
-own words.
+`lore record amend`, a bare `lore record update`, a direct file edit or any other means. The fix's
+cost was shown before the operator chose it, so the session does not warn about it again. The
+decision log records the choice as the operator's, never as the session's, whether the operator
+picked a listed fix or answered in their own words.
 
 ### An answer in the operator's own words
 
@@ -320,10 +320,11 @@ exactly one of these follows:
   that can be undone included.
 - **The reading would amend the spec.** A change to the spec's objectives, non-goals or acceptance
   criteria that the operator has stated is carried out as the spec change under "After the answer"
-  above says: through `/lore:correct` with the operator's reason, and where it is not loaded nothing is written, as
-  "After the answer" above says; once the change has landed the session reads the spec fresh and
-  continues from where it stopped. A reading that would change the spec beyond what the operator
-  said is asked again, as the bullet above says, and nothing is written before the reply.
+  above says: through `/lore:correct` with the operator's reason, and where it is not loaded nothing
+  is written, as "After the answer" above says; once the change has landed the session reads the
+  spec fresh and continues from where it stopped. A reading that would change the spec beyond what
+  the operator said is asked again, as the bullet above says, and nothing is written before the
+  reply.
 - **The reading needs new thinking.** A fix nobody has worked out is not made in this session. The
   session says so plainly, in a sentence or two, writes the blocker onto the record it concerns,
   prints the command that starts the session that owns it, and stops there. The note and the reason

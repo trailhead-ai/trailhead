@@ -970,14 +970,14 @@ up, and surprises.
 
 **Mark the task before every executor dispatch, plan run or re-dispatch alike.** Run
 `${CLAUDE_PLUGIN_ROOT}/scripts/handed_out.py mark --parent <parent-name> --task <task-name>` as the
-last call before the dispatch. It appends the task to the parent's `craft/handed-out` label, so a task
-an executor is working on is marked for as long as it is `ready`, the task whose executor reports a
-spec change included. A name already listed is left alone, so a re-dispatch marks again without harm.
-**A mark that did not land (exit 1 or 2, `outcome: refused` or a `reason-code`) dispatches nothing:**
-no executor starts for that task, and the run stops and reports the reason code (under `--unattended`, a `stuck`
-end as [Loop stops](#loop-stops) says), since an unmarked
-task an executor is building is invisible to a spec change made meanwhile. A standalone run has no
-slice parent, so there is nothing to mark and this step does not apply to it.
+last call before the dispatch. It appends the task to the parent's `craft/handed-out` label, so a
+task an executor is working on is marked for as long as it is `ready`, the task whose executor
+reports a spec change included. A name already listed is left alone, so a re-dispatch marks again
+without harm. **A mark that did not land (exit 1 or 2, `outcome: refused` or a `reason-code`)
+dispatches nothing:** no executor starts for that task, and the run stops and reports the reason
+code (under `--unattended`, a `stuck` end as [Loop stops](#loop-stops) says), since an unmarked task
+an executor is building is invisible to a spec change made meanwhile. A standalone run has no slice
+parent, so there is nothing to mark and this step does not apply to it.
 
 **What the dispatch carries is what you know and the executor cannot derive.** Mechanism — how to
 restore a file, how to read a previous version, how to run a suite in the foreground, how to
@@ -2464,15 +2464,15 @@ started the build asked it to carry on through later phases or to give the compl
 wait for the answer, and the question is the last thing the turn says.
 
 **After the answer,** the escalation rule's "After the answer" governs: a spec change the operator
-states is carried out only through `/lore:correct` on the spec, with the operator's reason (where
-it is not loaded nothing is written, as that file says), after which the spec is read fresh and the
-build goes on; an answer that needs new thinking writes the blocker onto the record it
-concerns and prints the command that owns it. When the answer concerns this build's own parent, that
-is the [Blocked-Path Write](#blocked-path-write) with a note that says what needs thinking (`lore
-record update task/<parent-name> --vault <elected-vault> --status blocked --diff`, piping a diff
-that appends the note), then the message prints `/craft:plan task/<parent-name>`; a finding about
-the spec prints `/craft:brainstorm spec/<spec-name>` and an entry is reopened with a reason
-beginning `needs new thinking:` as that rule says.
+states is carried out only through `/lore:correct` on the spec, with the operator's reason (where it
+is not loaded nothing is written, as that file says), after which the spec is read fresh and the
+build goes on; an answer that needs new thinking writes the blocker onto the record it concerns and
+prints the command that owns it. When the answer concerns this build's own parent, that is the
+[Blocked-Path Write](#blocked-path-write) with a note that says what needs thinking (`lore record
+update task/<parent-name> --vault <elected-vault> --status blocked --diff`, piping a diff that
+appends the note), then the message prints `/craft:plan task/<parent-name>`; a finding about the
+spec prints `/craft:brainstorm spec/<spec-name>` and an entry is reopened with a reason beginning
+`needs new thinking:` as that rule says.
 
 **The same step failing twice is a trigger too.** A command or a subagent dispatch of this procedure
 that has failed twice against the same target in the session is not tried a third time: the session
