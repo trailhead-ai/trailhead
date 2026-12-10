@@ -143,14 +143,10 @@ def test_every_worked_example_the_spec_template_states_carries_a_known_verdict()
     )
 
 
-def _graded_examples() -> list[tuple[str, str]]:
-    return _criterion_examples()
-
-
 @pytest.mark.parametrize(
     "verdict, criterion",
-    _graded_examples(),
-    ids=[f"{verdict}-{i}" for i, (verdict, _) in enumerate(_graded_examples())],
+    _criterion_examples(),
+    ids=[f"{verdict}-{i}" for i, (verdict, _) in enumerate(_criterion_examples())],
 )
 def test_the_criterion_gate_draws_the_verdict_each_worked_example_is_labelled_with(verdict: str, criterion: str):
     result = _run_gate("criterion_gate", _spec_declaring(criterion))
@@ -206,11 +202,8 @@ def _filled_spec(decisions_body: str) -> str:
 def test_a_spec_filled_from_the_template_with_a_decisions_section_still_certifies(variant: str):
     spec = _filled_spec(_DECISIONS_BODIES[variant])
     assert "## Decisions" in _template("spec"), "the shipped template has no `## Decisions` section"
-    for gate, args in (("criterion_gate", []), ("candidate_set", [])):
-        result = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / f"{gate}.py"), *args],
-            input=spec, capture_output=True, text=True,
-        )
+    for gate in ("criterion_gate", "candidate_set"):
+        result = _run_gate(gate, spec)
         assert result.returncode == 0, f"{gate} refuses the filled spec ({variant}):\n{result.stdout}{result.stderr}"
     covers = subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "covers_gate.py"), "--covers", "AC1"],

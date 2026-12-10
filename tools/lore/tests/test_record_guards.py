@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from conftest import load_script
+from test_record_sections import _SLICES, _WAITING, _ready_spec
 
 
 def _guards():
@@ -1537,26 +1538,6 @@ def test_a_chain_whose_entries_fan_out_past_the_bound_is_refused():
     refusal = _pairing(g, ["task/hub"], load=lambda _id: {"supersedes": wide})
     assert len(refusal) == 1
     assert "supersede-chain-too-long" in refusal[0]
-
-_DECISIONS = (
-    "## Decisions\n\n"
-    "- **D1.** The export is named `report.csv`, per AC3 \u2192 AC1, AC2\n"
-    "- **D2.** Keep the legacy flag \u2192 Dropped \u2014 the operator rejected it\n"
-)
-_SPEC_HEAD = "# Spec\n\nintro\n\n## Acceptance Criteria\n\n- **AC1.** first\n\n"
-_SLICES = "## Slices\n\n- first (`task/alpha`, closed 2026-01-01, covers AC1)\n\n"
-_WAITING = "## Waiting\n\n- check the dashboard once\n"
-
-
-def _ready_spec(slices, waiting, decisions):
-    """A spec body in section order; ``decisions`` is None, 'before-slices' or 'after-waiting'."""
-    parts = [_SPEC_HEAD]
-    if decisions == "before-slices":
-        parts.append(_DECISIONS + "\n")
-    parts += [slices, waiting]
-    if decisions == "after-waiting":
-        parts += ["\n", _DECISIONS]
-    return "".join(parts)
 
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _decisions_guard_support import HOSTILE_VARIANTS, LORE, TABLE, hostile_section  # noqa: E402
+from _decisions_guard_support import HOSTILE_VARIANTS, LORE, SCRIPTS_DIR, TABLE, hostile_section  # noqa: E402
 from _lore_runner import LoreRunner  # noqa: E402
 import test_check_run_steps as check_steps  # noqa: E402
 import test_plan_steps as plan_steps_tests  # noqa: E402
@@ -29,9 +29,8 @@ from test_run_engine import SPEC as ENGINE_SPEC, World, hermetic  # noqa: E402,F
 from test_checklist_answer import DEFAULT_ENTRIES, SLICE, pending, spec_body as waiting_spec_body  # noqa: E402
 from test_spec_parts import CRITERIA, ENTRY, seed_done_slice, seed_spec, spec_body  # noqa: E402
 
-SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
 import check_run_resolve  # noqa: E402
 import check_run_save  # noqa: E402
@@ -322,8 +321,7 @@ def followup_world(ctx: Ctx):
 def drive_found_work(ctx: Ctx):
     runner = ctx.lore()
     seed_spec(runner, SPEC, ctx.with_decisions(FILLED))
-    return [call(found_work.main, argv, runner=runner)
-            for argv in (["entries", "--spec", f"spec/{SPEC}", "--open"],)]
+    return [call(found_work.main, ["entries", "--spec", f"spec/{SPEC}", "--open"], runner=runner)]
 
 
 def drive_followup_gather(ctx: Ctx):
@@ -384,8 +382,7 @@ def two_open_criticals(ctx: Ctx):
 
 
 def parent_state(runner):
-    state = record_state(runner, f"task/{plan_steps_tests.PARENT}", "default")
-    return state
+    return record_state(runner, f"task/{plan_steps_tests.PARENT}", "default")
 
 
 def drive_plan_prepare(ctx: Ctx):
