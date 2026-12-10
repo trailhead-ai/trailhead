@@ -1307,6 +1307,14 @@
         "skills/resume/SKILL.md"
       ]
     },
+    "plan-reviser-drops-a-designed-task-whose-criterion-adapt-removed": {
+      "measures": [
+        "skills/plan/steps/readapt.md",
+        "agents/plan-reviser.md",
+        "evals/_lib/stage_shop_tree.sh"
+      ],
+      "merge_only": true
+    },
     "spec-adapter-drops-only-a-task-left-with-nothing-to-deliver": {
       "measures": [
         "skills/adapt/steps/revise-tasks.md",

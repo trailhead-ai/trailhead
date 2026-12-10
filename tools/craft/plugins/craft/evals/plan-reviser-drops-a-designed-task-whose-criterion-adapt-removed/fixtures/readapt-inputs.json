@@ -1,0 +1,73 @@
+{
+  "entries": [
+    1
+  ],
+  "words": "Revise the plan for the spec change in change-history entry 1.",
+  "plan": {
+    "goal": "Export the shop's orders and legacy reports to files.",
+    "delta_design": "A shared CSV writer, the orders export and the legacy report exports.",
+    "axioms": [
+      "The shop tool is run by one person."
+    ],
+    "unknowns": [],
+    "reviewability": "Three tasks over one surface, the `shop export` command.",
+    "narrowing": null,
+    "tasks": [
+      {
+        "title": "Export orders to CSV with a since filter",
+        "delivers": "The `shop export orders` command, which writes every order to `orders.csv`, and its `--since <date>` filter (AC1, AC3).",
+        "test_contract": "Extends: shop/tests/test_orders.py::test_orders_are_read_from_the_data_file\n\n- exporting writes one row per order with its id, date, customer and total\n- `--since` keeps only the orders on or after the date",
+        "files": [
+          "shop/cli.py",
+          "shop/export.py",
+          "shop/tests/test_export.py"
+        ],
+        "depends_on": [],
+        "resolves": []
+      },
+      {
+        "title": "Write the shared CSV writer for orders and legacy reports",
+        "delivers": "One CSV writer that the orders export (AC1) and the fourteen legacy report exports (AC4) both use, so every export file is written the same way.",
+        "test_contract": "Extends: none \u2014 there is no writer yet\n\n- the writer writes a header row and one row per record\n- the orders export and a legacy report export write through it",
+        "files": [
+          "shop/csv_writer.py",
+          "shop/tests/test_csv_writer.py"
+        ],
+        "depends_on": [],
+        "resolves": []
+      },
+      {
+        "title": "Export every legacy report to CSV and JSON Lines",
+        "delivers": "`shop export <report>` for each of the fourteen legacy reports under `shop/reports/`, written to its own CSV file (AC4) and, with `--format jsonl`, as JSON Lines (AC5).",
+        "test_contract": "Extends: none \u2014 the reports have no export yet\n\n- every report module exports to its own CSV file\n- `--format jsonl` writes JSON Lines instead",
+        "files": [
+          "shop/reports/__init__.py",
+          "shop/export_reports.py",
+          "shop/tests/test_export_reports.py"
+        ],
+        "depends_on": [
+          "Write the shared CSV writer for orders and legacy reports"
+        ],
+        "resolves": []
+      }
+    ],
+    "decisions": [],
+    "questions": [],
+    "give_backs": [],
+    "prior_art": [],
+    "design_doc": null,
+    "design_doc_repo": null
+  },
+  "criteria": {
+    "before": {
+      "AC1": "`shop export orders` writes every order to `orders.csv` in the current directory, one row per order with its id, date, customer and total. *Verified by: automated assertion.*",
+      "AC3": "`shop export orders --since <date>` writes only the orders placed on or after that date. *Verified by: automated assertion.*",
+      "AC4": "`shop export <report>` also exports each of the fourteen legacy reports under `shop/reports/` to its own CSV file, in the same way. *Verified by: automated assertion.*",
+      "AC5": "Each legacy report's export can also be written as JSON Lines instead of CSV with `--format jsonl`. *Verified by: automated assertion.*"
+    },
+    "after": {
+      "AC1": "`shop export orders` writes every order to `orders.csv` in the current directory, one row per order with its id, date, customer and total. *Verified by: automated assertion.*",
+      "AC3": "`shop export orders --since <date>` writes only the orders placed on or after that date. *Verified by: automated assertion.*"
+    }
+  }
+}

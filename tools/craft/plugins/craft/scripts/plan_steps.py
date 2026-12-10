@@ -15,10 +15,23 @@ find the run and is never passed on.
     gather    runs plan_prepare.py with `--gather`, after the scout: writes the designer's inputs file
               (`plan-inputs.json`). Outcomes: gathered, refused.
 
-    write     runs plan_write.py over the plan the latest accepted design attempt wrote (found through the run's log,
-              never a path a worker names), or over the run directory's `adapted-plan.json` in its place when that file
-              exists (spec_adapt.py writes it when the spec changed after the plan was written; a malformed one is
-              refused by plan_write.py, never read as the design plan). Outcomes: written, stale, refused. Writes
+    adapted   decides whether the spec's criteria changed under the designed plan. A run directory without
+              `adapted-criteria.json` (spec_adapt.py writes it when an adapt lands on a run that gathered and has not
+              written) is `current`. Otherwise the entries the file names that no accepted readapt round has been
+              given are written, with the plan to revise and the criteria before and after, to `readapt-inputs.json`
+              and the outcome is `readapt` (the readapt worker revises the plan, then the run comes back here);
+              when every entry has been revised for it is `current`. The revision words are built here from the entry
+              numbers, never from anything the operator said, and the file is credential-scrubbed. A malformed
+              criteria file is `refused`, never read as empty. Outcomes: current, readapt, refused. Writes
+              `adapted-result.json`; the round each readapt entry was given is kept in `readapt-rounds.json`.
+
+    write     runs plan_write.py over a plan chosen in this order: the run directory's `adapted-plan.json` when that
+              file exists (spec_adapt.py writes it when the spec changed after the plan was written; a malformed one
+              is refused by plan_write.py, never read as the design plan), else the latest accepted readapt attempt's
+              `plan.json`, else the latest accepted design attempt's (all found through the run's log, never a path a
+              worker names). The first two cannot both apply: `adapted-plan.json` exists only once a write has run,
+              and a readapt only before. It refuses `criteria-adapted` (outcome `refused`, nothing written) while an
+              entry of `adapted-criteria.json` has not been revised for. Outcomes: written, stale, refused. Writes
               `write-result.json`.
 
     council   runs council_inputs.py: writes the reviewers' inputs file (`council-inputs.json`). The scope is `revision`
@@ -93,6 +106,7 @@ PROG = "plan_steps.py"
 OUTCOMES = {
     "prepare": ("design", "stop", "pending", "refused"),
     "gather": ("gathered", "refused"),
+    "adapted": ("current", "readapt", "refused"),
     "write": ("written", "stale", "refused"),
     "council": ("inputs", "refused"),
     "collect": ("collected", "refused"),
@@ -105,6 +119,7 @@ OUTCOMES = {
 RESULT_FILES = {
     "prepare": "prepare-result.json",
     "gather": "gather-result.json",
+    "adapted": "adapted-result.json",
     "write": "write-result.json",
     "council": "council-result.json",
     "collect": "collect-result.json",
@@ -115,6 +130,9 @@ RESULT_FILES = {
     "apply": "apply-result.json",
 }
 DESIGN_STEP = "design"
+READAPT_STEP = "readapt"
+READAPT_INPUTS_FILE = "readapt-inputs.json"
+READAPT_ROUNDS_FILE = "readapt-rounds.json"
 PLAN_FILE = "plan.json"
 REVIEW_STEP = "review"
 SYNTHESIZE_STEP = "synthesize"
@@ -149,12 +167,86 @@ def _store(run: slice_steps.Run, step: str, outcome: str, fields: dict) -> None:
     sp.write_json_atomically(str(run.root / RESULT_FILES[step]), {"step": step, "outcome": outcome, "fields": fields})
 
 
+def _readapt_entries(run: slice_steps.Run) -> list[int]:
+    """The step-entered seqs of every readapt entry, oldest first; the position is the round's index."""
+    return sorted(e["seq"] for e in run.state.events if slice_steps._kind(e) == "step-entered"
+                  and e["step"] == READAPT_STEP)
+
+
+def _rounds(run: slice_steps.Run) -> dict:
+    path = run.root / READAPT_ROUNDS_FILE
+    if not os.path.lexists(path):
+        return {}
+    doc = slice_steps.read_json(path, "readapt-rounds-unreadable")
+    if not isinstance(doc, dict):
+        raise StepFailed("readapt-rounds-unreadable", "the run's readapt-rounds.json is not an object")
+    return doc
+
+
+def _revised_for(run: slice_steps.Run) -> set[int]:
+    """The entries every accepted readapt round was given, read from the run's log and the rounds file."""
+    rounds = _rounds(run)
+    revised: set[int] = set()
+    for index, seq in enumerate(_readapt_entries(run)):
+        accepted = any(slice_steps._kind(e) == "report-outcome" and e["seq"] == seq and e["branch"] == "worker"
+                       for e in run.state.events)
+        if accepted:
+            revised |= {n for n in rounds.get(str(index), []) if isinstance(n, int)}
+    return revised
+
+
+def _unrevised(run: slice_steps.Run) -> tuple[dict | None, list[int]]:
+    held = plan_write.read_adapted_criteria(run.root)
+    if held is None:
+        return None, []
+    return held, [n for n in held["entries"] if n not in _revised_for(run)]
+
+
+def _current_plan(run: slice_steps.Run) -> Path:
+    """The plan a write would use before any adapt of a written plan: the latest accepted readapt attempt's, else
+    the latest accepted design attempt's."""
+    for step in (READAPT_STEP, DESIGN_STEP):
+        attempt = slice_steps.latest_attempt(run, step)
+        if attempt is not None:
+            return attempt[0] / PLAN_FILE
+    raise StepFailed("no-design-attempt", "the run holds no accepted design attempt")
+
+
+def _adapted(run: slice_steps.Run, step: str) -> str:
+    try:
+        held, pending = _unrevised(run)
+    except Refusal as r:
+        _store(run, step, "refused", plan_write.refused_fields(r))
+        return "refused"
+    if not pending:
+        _store(run, step, "current", {})
+        return "current"
+    plan = slice_steps.read_json(_current_plan(run), "plan-unreadable")
+    label = "entry" if len(pending) == 1 else "entries"
+    doc = {
+        "entries": pending,
+        "words": f"Revise the plan for the spec change in change-history {label} {', '.join(map(str, pending))}.",
+        "plan": plan,
+        "criteria": held["criteria"],
+    }
+    sp.write_json_atomically(str(run.root / READAPT_INPUTS_FILE), spec_adapt._scrubbed(doc))
+    rounds = _rounds(run)
+    rounds[str(len(_readapt_entries(run)))] = pending
+    sp.write_json_atomically(str(run.root / READAPT_ROUNDS_FILE), rounds)
+    _store(run, step, "readapt", {"entries": [str(n) for n in pending]})
+    return "readapt"
+
+
 def _write(run: slice_steps.Run, repo: str, runner, step: str) -> str:
-    attempt = slice_steps.latest_attempt(run, DESIGN_STEP)
-    if attempt is None:
-        raise StepFailed("no-design-attempt", "the run holds no accepted design attempt")
+    try:
+        _, pending = _unrevised(run)
+        if pending:
+            raise Refusal(f"entries {pending} of the adapted criteria have not been revised for", "criteria-adapted", 1)
+    except Refusal as r:
+        _store(run, step, "refused", plan_write.refused_fields(r))
+        return "refused"
     adapted = run.root / spec_adapt.ADAPTED_PLAN_FILE
-    plan = adapted if os.path.lexists(adapted) else attempt[0] / PLAN_FILE
+    plan = adapted if os.path.lexists(adapted) else _current_plan(run)
     argv = ["--parent", run.spec, "--plan", str(plan), "--dir", str(run.root), "--run", run.runid, "--repo", repo]
     outcome, fields = slice_steps._run_script(plan_write.main, argv, OUTCOMES[step], runner, "plan_write.py")
     _store(run, step, outcome, fields)
@@ -307,6 +399,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         try:
             if a.step == "write":
                 outcome = _write(run, a.repo, runner, a.step)
+            elif a.step == "adapted":
+                outcome = _adapted(run, a.step)
             elif a.step in ("mark", "apply"):
                 outcome = _revise(run, a.repo, runner, a.step)
             elif a.step in ("approve", "dispose"):

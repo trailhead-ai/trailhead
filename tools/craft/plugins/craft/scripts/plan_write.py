@@ -138,6 +138,7 @@ PROG = "plan_write.py"
 INTENT_FILE = "write-intent.jsonl"
 BASE_FILE = "plan-base.json"
 ADAPTED_FILE = "adapted-revisions.json"
+ADAPTED_CRITERIA_FILE = "adapted-criteria.json"
 RUN_LABEL = "craft/plan-run"
 PRIOR_ART_LABEL = "craft/prior-art"
 DESIGN_LABEL = "craft/design-doc"
@@ -166,6 +167,11 @@ _REMEDIES = {
     ),
     "inputs-missing": "the run holds no plan-inputs.json; run the gather step again",
     "adapted-revisions-unreadable": "the run's adapted-revisions.json is not a JSON list of revision strings; repair it",
+    "adapted-criteria-unreadable": (
+        "the run's adapted-criteria.json is not the file the adapt writes ({entries, criteria: {before, after}}); "
+        "repair it or run /craft:adapt again"
+    ),
+    "criteria-adapted": "an adapt changed the spec's criteria and the plan was not revised for it; run the plan step again",
     "no-preparation": "the run recorded no parent revision when the inputs were gathered; run the gather step again",
     "already-planned": "the parent already holds a plan this run did not write; continue with execute",
     "bad-narrowing": "write the narrowing as `dropped AC<n>, … — <reason>`",
@@ -209,6 +215,11 @@ def _refused(r: Refusal) -> Outcome:
     return Outcome(
         "refused", [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
     )
+
+
+def refused_fields(r: Refusal) -> dict[str, list[str]]:
+    """The `reason-code` and `remedy` fields a step result stores for a refusal, as the write's own refusal prints."""
+    return {"reason-code": [r.reason_code], "remedy": [_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)]}
 
 
 # --- the parent ----------------------------------------------------------------
@@ -957,6 +968,35 @@ def read_adapted_revisions(run_dir: Path) -> list[str]:
     if not (isinstance(doc, list) and all(isinstance(r, str) and r for r in doc)):
         raise Refusal(f"{ADAPTED_FILE} is not a list of revisions", "adapted-revisions-unreadable", 1)
     return doc
+
+
+def _words_map(value) -> bool:
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+
+
+def read_adapted_criteria(run_dir: Path) -> dict | None:
+    """The criteria the run's adapt writes changed: `{"entries": [sorted ints], "criteria": {"before": {id: words},
+    "after": {id: words}}}` from `ADAPTED_CRITERIA_FILE`. A run directory without the file gets None; a file that is
+    not that shape refuses `adapted-criteria-unreadable`, never reads as empty."""
+    try:
+        text = (run_dir / ADAPTED_CRITERIA_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise Refusal(f"{ADAPTED_CRITERIA_FILE} cannot be read", "adapted-criteria-unreadable", 1) from None
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise Refusal(f"{ADAPTED_CRITERIA_FILE} is not JSON", "adapted-criteria-unreadable", 1) from None
+    entries = doc.get("entries") if isinstance(doc, dict) else None
+    criteria = doc.get("criteria") if isinstance(doc, dict) else None
+    if not (
+        isinstance(entries, list) and entries
+        and all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in entries)
+        and isinstance(criteria, dict) and _words_map(criteria.get("before")) and _words_map(criteria.get("after"))
+    ):
+        raise Refusal(f"{ADAPTED_CRITERIA_FILE} is not the file an adapt writes", "adapted-criteria-unreadable", 1)
+    return {"entries": sorted(set(entries)), "criteria": {"before": criteria["before"], "after": criteria["after"]}}
 
 
 def _stale(ctx: Ctx, log: IntentLog) -> list[str]:
