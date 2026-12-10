@@ -1075,6 +1075,12 @@
       "pass_at": 3,
       "merge_only": true
     },
+    "escalation-spec-change-goes-only-through-lore-correct": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md"
+      ]
+    },
     "build-executor-reports-a-spec-change-and-never-applies-it": {
       "measures": [
         "agents/executor.md"
