@@ -22,6 +22,7 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _lore_runner import LoreRunner
@@ -1665,6 +1666,34 @@ def test_the_end_action_for_a_complete_spec_hands_off_distill_with_the_runs_own_
     action = world.next().json
 
     assert action["action"] == "end" and action["handoff"] == f"/craft:distill spec/{SPEC}"
+
+
+@pytest.mark.parametrize(
+    ("spec", "handoff"),
+    [
+        ("a-name-shaped-spec", "/craft:distill spec/a-name-shaped-spec"),
+        ("x; rm -rf ~", None),
+        ("-bad", None),
+        ("two words", None),
+    ],
+    ids=["name-shaped", "shell-text", "leading-dash", "space"],
+)
+def test_the_end_handoff_for_a_complete_spec_is_distill_only_when_the_opened_spec_is_name_shaped(
+    tmp_path, spec, handoff
+):
+    # run_dir.py's open refuses a spec that is not name-shaped and the event log skips such an event, so the
+    # engine's own guard is reached only by handing last_handoff a state whose opened spec was forged.
+    (tmp_path / "create-result.json").write_text(
+        json.dumps({"step": "create", "outcome": "finished", "fields": {"result": ["complete"]}})
+    )
+    state = SimpleNamespace(
+        events=[{"type": "craft.run.preparation-step.v1", "step": "create", "data": {"outcome": "created"}}],
+        opened={"spec": spec},
+    )
+    engine = object.__new__(run_engine.Engine)
+    engine.root = tmp_path
+
+    assert engine.last_handoff(state, None) == handoff
 
 
 @pytest.mark.parametrize(
