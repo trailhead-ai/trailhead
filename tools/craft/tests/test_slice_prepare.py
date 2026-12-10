@@ -542,20 +542,23 @@ def row_open(fx):
     one_member(fx)
     fx.done("alpha slice", BRANCH)
     fx.forge({BRANCH: [cap("open")]})
-    return {"outcome": ["pr-open"], "candidates": None, "inputs": None}, False
+    return {"outcome": ["pr-open"], "parent": ["task/alpha-slice"], "branch": [BRANCH], "repo": ["o/a"],
+            "number": ["15306"], "others": ["0"], "candidates": None, "inputs": None}, False
 
 
 def row_closed(fx):
     one_member(fx)
     fx.done("alpha slice", BRANCH)
     fx.forge({BRANCH: [cap("closed")]})
-    return {"outcome": ["pr-closed"], "candidates": None}, False
+    return {"outcome": ["pr-closed"], "parent": ["task/alpha-slice"], "branch": [BRANCH], "repo": ["o/a"],
+            "number": ["15303"], "others": ["0"], "candidates": None}, False
 
 
 def row_unshipped(fx):
     one_member(fx)
     fx.done("alpha slice", BRANCH)
-    return {"outcome": ["unshipped"], "parent": ["task/alpha-slice"], "branch": [BRANCH], "candidates": None}, False
+    return {"outcome": ["unshipped"], "parent": ["task/alpha-slice"], "branch": [BRANCH], "repo": None,
+            "number": None, "others": None, "candidates": None}, False
 
 
 def row_unshipped_untracked_file_only(fx):
@@ -607,7 +610,20 @@ def row_open_and_merged_parents_report_open_for_the_open_one(fx):
     fx.done("alpha slice", BRANCH, "AC1")
     fx.done("beta slice", BRANCH2, "AC2")
     fx.forge({BRANCH: [cap("merged")], BRANCH2: [cap("open")]})
-    return {"outcome": ["pr-open"], "parent": ["task/beta-slice"]}, False
+    return {"outcome": ["pr-open"], "parent": ["task/beta-slice"], "branch": [BRANCH2], "number": ["15306"],
+            "others": ["0"]}, False
+
+
+def two_parents_in_one_state(state):
+    def row(fx):
+        one_member(fx)
+        fx.done("alpha slice", BRANCH, "AC1")
+        fx.done("beta slice", BRANCH2, "AC2")
+        fx.forge({BRANCH: [cap(state, 0)], BRANCH2: [cap(state, 1)]})
+        return {"outcome": [f"pr-{state}"], "parent": ["task/alpha-slice"], "branch": [BRANCH], "repo": ["o/a"],
+                "number": [str(cap(state, 0)["number"])], "others": ["1"]}, False
+
+    return row
 
 
 def row_a_done_parent_of_another_spec_is_not_read(fx):
@@ -729,6 +745,8 @@ SHIP_CASES = {
     "forge-not-json": unreadable("not-json", "not json at all"),
     "forge-malformed-pull": unreadable("bad-pull-element", [{"state": "open"}]),
     "credential-stderr": row_credential_stderr_never_reaches_the_refusal,
+    "two-open-parents": two_parents_in_one_state("open"),
+    "two-closed-parents": two_parents_in_one_state("closed"),
     "open-beats-merged-across-parents": row_open_and_merged_parents_report_open_for_the_open_one,
     "a-done-parent-of-another-spec": row_a_done_parent_of_another_spec_is_not_read,
     "fresh-workspace-open": fresh("open"),
@@ -796,6 +814,47 @@ def test_a_refused_prepare_result_stores_the_pinned_fields_under_their_names(lor
     assert {k: stored[k] for k in ("reason-code", "detail-code", "member", "branch", "repo", "number")} == {
         "reason-code": ["pr-unreadable"], "detail-code": ["bad-state"], "member": ["a"], "branch": [BRANCH],
         "repo": ["o/a"], "number": ["7"]}
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed-by-id", "listed-in-reverse"])
+def test_the_deciding_parent_is_the_first_by_id_whatever_order_the_parents_are_listed_in(lore, capsys, tmp_path, monkeypatch, reverse):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH, "AC1")
+    fx.done("beta slice", BRANCH2, "AC2")
+    fx.forge({BRANCH: [cap("open", 0)], BRANCH2: [cap("open", 1)]})
+    listed = prep.sp.slice_parents
+    monkeypatch.setattr(prep.sp, "slice_parents", lambda *a, **k: (listed(*a, **k)[::-1] if reverse else listed(*a, **k)))
+    _, fields, _, _ = ship_run(fx, capsys, tmp_path)
+    assert (fields["parent"], fields["number"], fields["others"]) == (["task/alpha-slice"], ["15306"], ["1"])
+
+
+@pytest.mark.parametrize("outcome,number", [("pr-open", "15306"), ("pr-closed", "15303")])
+def test_a_stored_prepare_result_carries_the_deciding_pull_request_under_its_field_names(lore, capsys, tmp_path, outcome, number):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    fx.forge({BRANCH: [cap(outcome.removeprefix("pr-"))]})
+    _, _, captured, _ = ship_run(fx, capsys, tmp_path)
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    slice_steps._store(SimpleNamespace(root=run_root), "prepare", outcome, slice_steps._fields(captured.out))
+    stored = json.loads((run_root / "prepare-result.json").read_text())["fields"]
+    assert {k: stored[k] for k in ("parent", "branch", "repo", "number", "others")} == {
+        "parent": ["task/alpha-slice"], "branch": [BRANCH], "repo": ["o/a"], "number": [number], "others": ["0"]}
+
+
+def test_an_unshipped_prepare_result_stores_no_repo_or_number(lore, capsys, tmp_path):
+    fx = Fx(lore, tmp_path)
+    one_member(fx)
+    fx.done("alpha slice", BRANCH)
+    _, _, captured, _ = ship_run(fx, capsys, tmp_path)
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    slice_steps._store(SimpleNamespace(root=run_root), "prepare", "unshipped", slice_steps._fields(captured.out))
+    stored = json.loads((run_root / "prepare-result.json").read_text())["fields"]
+    assert stored["parent"] == ["task/alpha-slice"] and stored["branch"] == [BRANCH]
+    assert not {"repo", "number", "others"} & set(stored)
 
 
 def test_two_done_parents_spend_one_budget_and_the_second_is_never_asked(lore, capsys, tmp_path):

@@ -10,7 +10,9 @@ a monotonic clock in seconds; `budget` caps the total gh time of the whole call,
 `run_engine.SCRIPT_TIMEOUT_SECONDS`. Git is run for real, in the members.
 
 It returns a `ShipRead`: `states` maps each parent classified so far to `open`, `merged`, `closed` or `unshipped`,
-and `refusal` is the first `Refusal` (None when every parent classified), with `parent` the one it arose for. The
+`pulls` maps a parent classified `open` or `closed` to the `PullRef(repo, number)` of the pull request that decided
+it (the lowest-numbered open or closed-unmerged one in the list of the member that decided; for closed, the first
+such member in manifest order; merged and unshipped parents have no entry), and `refusal` is the first `Refusal` (None when every parent classified), with `parent` the one it arose for. The
 read stops at the first refusal, so no gh call follows it.
 
 The forge is asked of every member whose origin parses as a github.com owner/repo, in manifest order, for pull
@@ -142,9 +144,16 @@ class Refusal:
         return f"{text} ({self.worktree})" if self.worktree else text
 
 
+@dataclass(frozen=True)
+class PullRef:
+    repo: str
+    number: int
+
+
 @dataclass
 class ShipRead:
     states: dict = field(default_factory=dict)
+    pulls: dict = field(default_factory=dict)
     refusal: Refusal | None = None
     parent: str | None = None
 
@@ -243,7 +252,7 @@ def _stop(code, detail, **kw):
 
 
 def _pull_rank(pull, member, repo, branch):
-    """The classification of one pulls-list element, or a refusal."""
+    """The (classification, number) of one pulls-list element, or a refusal."""
 
     def bad(detail, number=None):
         return _stop("pr-unreadable", detail, member=member.name, repo=repo, branch=branch, number=number)
@@ -255,16 +264,16 @@ def _pull_rank(pull, member, repo, branch):
         raise bad("bad-pull-element")
     state = pull["state"]
     if state == "open":
-        return "open"
+        return "open", number
     if state != "closed":
         raise bad("bad-state", number)
     if "merged_at" not in pull:
         raise bad("bad-merged-at", number)
     merged_at = pull["merged_at"]
     if merged_at is None:
-        return "closed"
+        return "closed", number
     if isinstance(merged_at, str):
-        return "merged"
+        return "merged", number
     raise bad("bad-merged-at", number)
 
 
@@ -272,7 +281,8 @@ PRECEDENCE = ("open", "merged", "closed")
 
 
 def _read_member(member, branch, gh, budget):
-    """open, merged, closed or none for the pull requests of one member's origin."""
+    """(kind, number) for the pull requests of one member's origin: kind is open, merged, closed or none; number is
+    the lowest of the open (or closed-unmerged) ones when kind is open (or closed), else None."""
     stop = lambda code, detail: _stop(code, detail, member=member.name, repo=member.repo, branch=branch)  # noqa: E731
     timeout = budget.timeout()
     if timeout is None:
@@ -296,8 +306,10 @@ def _read_member(member, branch, gh, budget):
         raise stop("pr-unreadable", "not-json") from None
     if not isinstance(pulls, list):
         raise stop("pr-unreadable", "not-a-list")
-    ranks = {_pull_rank(p, member, member.repo, branch) for p in pulls}
-    return next((kind for kind in PRECEDENCE if kind in ranks), "none")
+    ranked = [_pull_rank(p, member, member.repo, branch) for p in pulls]
+    kind = next((k for k in PRECEDENCE if any(r == k for r, _ in ranked)), "none")
+    numbers = [n for r, n in ranked if r == kind]
+    return kind, (min(numbers) if kind in ("open", "closed") else None)
 
 
 def _holds(member, branch) -> bool:
@@ -353,13 +365,16 @@ def _classify(branch, members, gh, budget):
     if not queried:
         raise _stop("no-forge-member", "no-github-origin", branch=branch)
     kinds = []
+    closed = None
     for member in queried:
-        kind = _read_member(member, branch, gh, budget)
+        kind, number = _read_member(member, branch, gh, budget)
         if kind == "open":
-            return "open"
+            return "open", PullRef(member.repo, number)
+        if kind == "closed" and closed is None:
+            closed = PullRef(member.repo, number)
         kinds.append(kind)
-    if "closed" in kinds:
-        return "closed"
+    if closed is not None:
+        return "closed", closed
     holders = [m for m, kind in zip(queried, kinds) if kind == "none" and _holds(m, branch)]
     if holders:
         for holder in holders:
@@ -369,9 +384,9 @@ def _classify(branch, members, gh, budget):
                 raise _stop("dirty-tree", "status-failed", **named)
             if status.stdout.strip():
                 raise _stop("dirty-tree", "tracked-changes", **named)
-        return "unshipped"
+        return "unshipped", None
     if "merged" in kinds:
-        return "merged"
+        return "merged", None
     raise _diagnose(queried, members, branch)
 
 
@@ -379,9 +394,12 @@ def read_ship_states(root, parents, gh, clock, budget=DEFAULT_BUDGET_SECONDS, *,
     members = _load_members(root)
     spend = _Budget(clock, budget, per_call_timeout)
     states: dict = {}
+    pulls: dict = {}
     for parent, branch in parents:
         try:
-            states[parent] = _classify(branch, members, gh, spend)
+            states[parent], pull = _classify(branch, members, gh, spend)
         except _Stop as stop:
-            return ShipRead(states, stop.refusal, parent)
-    return ShipRead(states)
+            return ShipRead(states, pulls, stop.refusal, parent)
+        if pull is not None:
+            pulls[parent] = pull
+    return ShipRead(states, pulls)

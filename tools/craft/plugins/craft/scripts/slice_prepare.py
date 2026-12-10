@@ -36,10 +36,12 @@ and before the reopen write):
     open-slice  one `open-slice: task/<name> | <title> | <code>` per open slice parent that is not stuck on a
                 manual check; <code> is pending_check.py's reason (build-unfinished, parent-blocked, ...) or
                 `unread`. A task linked to the spec without the label `craft/slice-parent` is not an open slice.
-    pr-open     `parent: task/<name>`, `branch: <label>`: a done slice parent's pull request is open, so no further
-                slice is started and nothing is written.
+    pr-open     `parent: task/<name>`, `branch: <label>`, `repo: OWNER/REPO`, `number: N`, `others: K`: a done
+                slice parent's pull request is open, so no further slice is started and nothing is written. The
+                parent is the first by id of the done parents in the deciding state; repo and number name its
+                pull request and K counts the other done parents in the same state.
     pr-closed   the same lines: a pull request was closed without merging.
-    unshipped   the same lines: a done slice's branch is built and has no pull request yet.
+    unshipped   `parent` and `branch` only (first by id): a done slice's branch is built and has no pull request yet.
                 Over several done parents the strongest of open, closed, unshipped decides, in that order; merged
                 ones fall through to the candidates. Each done parent with a `craft/branch` label is resolved
                 against the forge by that branch name (ship_state.py, one forge budget for the whole pass); one
@@ -142,10 +144,16 @@ def _ship_gate(runner, read, args, notes, forge, clock) -> None:
         lines += [f"{key}: {value}" for key, value in fields.items()]
         raise _Outcome("refused", *lines)
     branches = dict(parents)
-    strongest = max(parents, key=lambda p: _SHIP_STRENGTH[result.states[p[0]]], default=None)
-    state = result.states[strongest[0]]
-    if _SHIP_STRENGTH[state]:
-        raise _Outcome(_SHIP_OUTCOME[state], f"parent: {strongest[0]}", f"branch: {branches[strongest[0]]}")
+    state = max((result.states[parent] for parent in branches), key=_SHIP_STRENGTH.__getitem__)
+    if not _SHIP_STRENGTH[state]:
+        return
+    sharing = sorted(parent for parent in branches if result.states[parent] == state)
+    deciding = sharing[0]
+    lines = [f"parent: {deciding}", f"branch: {branches[deciding]}"]
+    if state != "unshipped":
+        pull = result.pulls[deciding]
+        lines += [f"repo: {pull.repo}", f"number: {pull.number}", f"others: {len(sharing) - 1}"]
+    raise _Outcome(_SHIP_OUTCOME[state], *lines)
 
 
 def _write_check_files(runner, state: sp.Gathered, out_dir: Path) -> int:

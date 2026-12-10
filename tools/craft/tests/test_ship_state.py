@@ -616,6 +616,46 @@ def test_the_rule_classifies_each_clause_across_members(tmp_path, members, expec
     assert ws.read(Gh(answers)).states == {PARENT: expected}
 
 
+def numbers(*kinds_and_index):
+    return [cap(kind, i) for kind, i in kinds_and_index]
+
+
+PULL_ROWS = [
+    ("open", [("open", 0)], "open", 15306),
+    ("closed-unmerged", [("closed", 0)], "closed", 15303),
+    ("lowest-open-number-whatever-the-list-order", [("open", 0), ("open", 1)], "open", 15302),
+    ("lowest-closed-number-whatever-the-list-order", [("closed", 0), ("closed", 1)], "closed", 15297),
+    ("open-beside-closed-names-the-open-one", [("closed", 0), ("open", 2)], "open", 15293),
+    ("merged-outranking-closed-names-no-pull-request", [("closed", 0), ("merged", 0)], "merged", None),
+    ("merged", [("merged", 0)], "merged", None),
+    ("no-pull-request-held-clean", [], "unshipped", None),
+]
+
+
+@pytest.mark.parametrize("entries,state,number", [r[1:] for r in PULL_ROWS], ids=[r[0] for r in PULL_ROWS])
+def test_an_open_or_closed_parent_carries_the_repo_and_number_of_its_deciding_pull_request(tmp_path, entries, state, number):
+    res = read_lone(lone(tmp_path), Gh({"o/r": numbers(*entries)}))
+    assert res.states == {PARENT: state}
+    assert res.pulls == ({PARENT: ship_state.PullRef("o/r", number)} if number else {})
+
+
+def test_the_repo_of_a_pull_request_is_built_from_the_parsed_origin_parts_only(tmp_path):
+    res = read_lone(lone(tmp_path, "ssh://git@github.com/o/r.git"), Gh({"o/r": [cap("open")]}))
+    assert res.pulls[PARENT].repo == "o/r"
+    assert "git@" not in repr(res.pulls) and "ssh" not in repr(res.pulls)
+
+
+def test_a_closed_parent_names_the_first_member_with_a_closed_pull_request(tmp_path):
+    ws = Ws(tmp_path)
+    ws.add("m0", holds=True)
+    ws.add("m1")
+    ws.add("m2")
+    gh = Gh({"o/m0": [], "o/m1": [cap("closed", 1)], "o/m2": [cap("closed", 0)]})
+    res = ws.read(gh)
+    assert res.states == {PARENT: "closed"}
+    assert res.pulls == {PARENT: ship_state.PullRef("o/m1", 15297)}
+
+
 def test_an_unreadable_member_before_an_open_one_refuses_the_whole_answer(tmp_path):
     ws = Ws(tmp_path)
     ws.add("a", holds=True)
