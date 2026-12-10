@@ -1274,3 +1274,15 @@ def test_a_sharpened_criterion_beside_an_unrelated_added_one_keeps_its_landing_w
     code, out, err, written = run_repoint(tmp_path, capsys, original, edited)
 
     assert (code, out, err, written) == (0, "", "", edited)
+
+
+def test_a_criterion_id_inside_a_section_target_is_left_as_written_while_the_criterion_target_is_repointed(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1, ## AC1 overview\n"
+    original = crit_spec(base(1), decisions, after="\n## AC1 overview\n\nText.\n")
+    edited = crit_spec([(1, "Inserted."), (2, TEXTS[1])], decisions, after="\n## AC1 overview\n\nText.\n")
+
+    code, out, _, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert code == 0
+    assert landing_of(written, "D1") == "AC2, ## AC1 overview"
+    assert out == "repoint-rewrite: D1 | AC1, ## AC1 overview | AC2, ## AC1 overview | AC1 -> AC2\n"

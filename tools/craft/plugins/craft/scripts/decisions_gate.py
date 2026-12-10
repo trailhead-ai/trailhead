@@ -112,7 +112,6 @@ _ALL_CLEAR = "decisions-check: ok"
 _ARROW = "→"
 _TOP_BULLET_RE = re.compile(r"^-\s+(?P<rest>.*)$")
 _NUMBER_RE = re.compile(r"^\*\*D(?P<n>[1-9][0-9]{0,8})\.\*\*\s*")
-_AC_ID_RE = re.compile(r"AC[0-9]+")
 _AC_TARGET_RE = re.compile(r"\AAC[0-9]+\Z")
 _TARGET_SPLIT_RE = re.compile(r",\s*(?=## |AC[0-9]+\s*(?:,|\Z))")
 _SECTION_TARGET_RE = re.compile(r"\A## [^\s,].*\Z")
@@ -374,6 +373,7 @@ _REWORD_SIMILARITY = 0.5
 _WORD_RE = re.compile(r"\w+")
 _VERIFIED_TRAILER_RE = re.compile(r"\s*\*Verified by:.*\Z")
 _CRITERION_PREFIX_RE = re.compile(r"\A-\s+\*\*AC[0-9]+\.\*\*\s*")
+_CRITERION_TARGET_IN_LANDING_RE = re.compile(r"(\A\s*|,\s*)(AC[0-9]+)(?=\s*(?:,|\Z))")
 _LINE_SPLIT_RE = re.compile(r"(\r\n|\r|\n)")
 _REFUSED_PREFIX = "repoint-refused:"
 _REWRITE_PREFIX = "repoint-rewrite:"
@@ -511,9 +511,10 @@ def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, exp
 
 
 def _rewrite_landing(lines: list[str], indices: list[int], arrow_ordinal: int, new_for: dict[str, str]) -> None:
-    """Replace the criterion ids after the entry's landing arrow, in place, leaving every other character alone."""
+    """Replace the criterion targets after the entry's landing arrow in place, leaving every other character alone,
+    including a criterion id inside a section heading target."""
     def repoint_ids(text: str) -> str:
-        return _AC_ID_RE.sub(lambda m: new_for.get(m.group(), m.group()), text)
+        return _CRITERION_TARGET_IN_LANDING_RE.sub(lambda m: m.group(1) + new_for.get(m.group(2), m.group(2)), text)
 
     seen = 0
     for n, i in enumerate(indices):
