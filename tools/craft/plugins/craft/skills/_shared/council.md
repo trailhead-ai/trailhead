@@ -466,8 +466,12 @@ is. That is a correction to another record, not a finding on the record under re
     not their ruling. Put the origin (the review that proposed it) in `--reason`.
 
     ```sh
-    lore record amend <kind>/<name> --reason "<why the text was wrong>" --initiated-by agent --base <revision>
+    lore record amend <kind>/<name> --reason '<why the text was wrong>' --initiated-by agent --base <revision>
     ```
+
+The reason is one line, wrapped in single quotes, never double quotes, and holds only letters,
+digits, spaces and `.` `:` `/` `_` `-`: every other character, quote characters included, is left
+out, so a review title that holds `$( )` or a backtick expands nothing.
 
   - **Not frozen** (a `draft` ADR or spec, a lesson, an area, an open or in-progress task): a plain
     update.

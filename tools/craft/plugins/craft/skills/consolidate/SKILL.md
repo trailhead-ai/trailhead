@@ -344,11 +344,13 @@ A body-only update leaves the stale edge in place, and Step 6 then counts it as 
 **A referrer in a frozen status takes its body rewrite or annotation through `amend`.** An ADR or
 spec past `draft`, any decision, and a task that is `done`, `dropped` or `superseded` refuse a plain
 body update. Repoint or annotate such a referrer with
-`lore record amend <referrer-id> --vault <name> --diff --reason "<fold>" --initiated-by agent`,
-piping a unified diff against the stored body; the reason names the fold ("fold
-`lesson/<folded-name>` into `lesson/<survivor-name>`") on one line of at most 500 characters, and
-the change lands in the record's change history. The reason and the diff, removed lines included,
-are permanent, team-synced vault history: run the reason and the added lines through the
+`lore record amend <referrer-id> --vault <name> --diff --reason '<fold>' --initiated-by agent`,
+piping a unified diff against the stored body; the reason names the fold (`fold lesson/<folded-name>
+into lesson/<survivor-name>`) on one line of at most 500 characters, wrapped in single quotes, never
+double quotes, and holding only letters, digits, spaces and `.` `:` `/` `_` `-` (every other
+character, quote characters included, left out, so the shell expands nothing in it), and the change
+lands in the record's change history. The reason and the diff, removed lines included, are
+permanent, team-synced vault history: run the reason and the added lines through the
 credential-pattern scrub in `../_shared/security.md` before writing. Amend cannot remove a secret
 that is already in a record — rotate the credential and escalate to the operator for a history
 rewrite; never amend it out. The sidecar edge pair above is metadata and lands on a frozen record as

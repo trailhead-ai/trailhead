@@ -289,8 +289,10 @@ A listed fix, once chosen, is carried out as the line under it said, and the ses
 where it stopped; the spec change is carried out as an amend with the operator's reason, the
 operator having stated the fix in their own message, so it is applied now. Where lore's
 `/lore:correct` is loaded, the session runs it on the spec. Where it is not, the session runs the
-same amend directly:
-`lore record amend spec/<id> --vault <elected-vault> --reason "<the operator's reason>" --initiated-by operator --base <revision>`,
+same amend directly (the reason is one line, built from the operator's reason with every quote
+character and every character that is not a letter, a digit, a space or one of `.` `:` `/` `_` `-`
+left out, wrapped in single quotes, never double quotes, so the shell expands nothing in it):
+`lore record amend spec/<id> --vault <elected-vault> --reason '<reason>' --initiated-by operator --base <revision>`,
 with the revision `lore record show` printed, and says in its final message that it amended the spec
 directly. The session then reads the spec fresh and continues the ritual from where it stopped. This
 is the same in slice, plan and build. A spec change the operator states is never made by rewriting
