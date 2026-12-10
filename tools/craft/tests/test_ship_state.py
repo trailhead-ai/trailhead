@@ -623,8 +623,10 @@ def numbers(*kinds_and_index):
 PULL_ROWS = [
     ("open", [("open", 0)], "open", 15306),
     ("closed-unmerged", [("closed", 0)], "closed", 15303),
-    ("lowest-open-number-whatever-the-list-order", [("open", 0), ("open", 1)], "open", 15302),
-    ("lowest-closed-number-whatever-the-list-order", [("closed", 0), ("closed", 1)], "closed", 15297),
+    ("newest-open-number-whatever-the-list-order", [("open", 0), ("open", 1)], "open", 15306),
+    ("newest-open-number-when-listed-oldest-first", [("open", 1), ("open", 0)], "open", 15306),
+    ("newest-closed-number-whatever-the-list-order", [("closed", 0), ("closed", 1)], "closed", 15303),
+    ("newest-closed-number-when-listed-oldest-first", [("closed", 1), ("closed", 0)], "closed", 15303),
     ("open-beside-closed-names-the-open-one", [("closed", 0), ("open", 2)], "open", 15293),
     ("merged-outranking-closed-names-no-pull-request", [("closed", 0), ("merged", 0)], "merged", None),
     ("merged", [("merged", 0)], "merged", None),

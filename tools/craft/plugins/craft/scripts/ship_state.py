@@ -11,7 +11,7 @@ a monotonic clock in seconds; `budget` caps the total gh time of the whole call,
 
 It returns a `ShipRead`: `states` maps each parent classified so far to `open`, `merged`, `closed` or `unshipped`,
 `pulls` maps a parent classified `open` or `closed` to the `PullRef(repo, number)` of the pull request that decided
-it (the lowest-numbered open or closed-unmerged one in the list of the member that decided; for closed, the first
+it (the newest (highest-numbered) open or closed-unmerged one in the list of the member that decided; for closed, the first
 such member in manifest order; merged and unshipped parents have no entry), and `refusal` is the first `Refusal` (None when every parent classified), with `parent` the one it arose for. The
 read stops at the first refusal, so no gh call follows it.
 
@@ -282,7 +282,7 @@ PRECEDENCE = ("open", "merged", "closed")
 
 def _read_member(member, branch, gh, budget):
     """(kind, number) for the pull requests of one member's origin: kind is open, merged, closed or none; number is
-    the lowest of the open (or closed-unmerged) ones when kind is open (or closed), else None."""
+    the highest (newest) of the open (or closed-unmerged) ones when kind is open (or closed), else None."""
     stop = lambda code, detail: _stop(code, detail, member=member.name, repo=member.repo, branch=branch)  # noqa: E731
     timeout = budget.timeout()
     if timeout is None:
@@ -309,7 +309,7 @@ def _read_member(member, branch, gh, budget):
     ranked = [_pull_rank(p, member, member.repo, branch) for p in pulls]
     kind = next((k for k in PRECEDENCE if any(r == k for r, _ in ranked)), "none")
     numbers = [n for r, n in ranked if r == kind]
-    return kind, (min(numbers) if kind in ("open", "closed") else None)
+    return kind, (max(numbers) if kind in ("open", "closed") else None)
 
 
 def _holds(member, branch) -> bool:
