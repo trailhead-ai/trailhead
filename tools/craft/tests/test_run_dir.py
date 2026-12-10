@@ -8,6 +8,7 @@ install. Host identity is a hosts.toml in a per-host camp config directory.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -1092,13 +1093,16 @@ class TestStatusAndChoosing:
         assert first in r.err and second in r.err and "pass --run" in r.err
         listing = call("status", repo=repo)
         assert first in listing.out and second in listing.out
+        assert listing.out.splitlines()[0] == "open runs:"
+        for run in (first, second):
+            assert re.search(rf"^run: {run} spec: {re.escape(SPEC)} since-last-event: \d+s$", listing.out, re.M)
         offered = json.loads(call("status", "--json", repo=repo).out)["open_runs"]
         assert [(r["run"], r["ritual"], r["spec"]) for r in offered] == [
             (first, "craft", SPEC),
             (second, "craft", SPEC),
         ]
         assert all(isinstance(r["since_seconds"], int) for r in offered)
-        assert all(set(r) == {"run", "ritual", "spec", "since_seconds"} for r in offered)
+        assert all(set(r) == {"run", "ritual", "spec", "since_seconds", "holder", "held_here"} for r in offered)
 
     def test_the_open_run_listing_names_each_runs_ritual_and_leaves_out_closed_and_foreign_runs(
         self, call, repo, tmp_path
@@ -1125,6 +1129,14 @@ class TestStatusAndChoosing:
         offered = json.loads(call("status", "--json", repo=member).out)["open_runs"]
 
         assert [r["run"] for r in offered] == [mine]
+
+    def test_status_of_one_named_run_shows_its_placement_and_state_and_a_fixed_set_of_json_fields(self, call, repo):
+        run = call("open", "--spec", SPEC, "--ritual", "plan", repo=repo).fields()["run"]
+        text = call("status", "--run", run, repo=repo).out
+        assert text.splitlines()[0] == f"run: {run} spec: {SPEC} placement: cache state: open"
+        assert json.loads(call("status", "--run", run, "--json", repo=repo).out).keys() == {
+            "run", "spec", "placement", "state", "seq", "step", "run_dir_present", "branches"
+        }
 
     def test_a_damaged_log_line_is_warned_about_when_listing_runs_but_still_stops_a_write(self, call, repo, vault):
         run = open_run(call, repo)
@@ -1268,6 +1280,37 @@ class TestHolder:
         run = open_run(call, member)
         r = begin(call, member, run, env=env_for(tmp_path, None), hostname=lambda: "hosta")
         assert r.reason == "not-run-holder"
+
+    def test_the_json_listing_names_the_holder_of_a_workspace_run_and_whether_this_host_is_it(self, call, ws, tmp_path):
+        root, member = ws
+        run = open_run(call, member)
+        here = json.loads(call("status", "--json", repo=member).out)["open_runs"]
+        assert [(r["run"], r["holder"], r["held_here"]) for r in here] == [(run, "hosta", True)]
+        elsewhere = json.loads(call("status", "--json", repo=member, env=env_for(tmp_path, "hostb")).out)["open_runs"]
+        assert [(r["holder"], r["held_here"]) for r in elsewhere] == [("hosta", False)]
+
+    def test_the_json_listing_of_an_ownerless_workspace_has_a_null_holder_held_here(self, call, ws, tmp_path):
+        root, member = ws
+        set_owner(root, None)
+        open_run(call, member, env=env_for(tmp_path, None))
+        listing = json.loads(call("status", "--json", repo=member, env=env_for(tmp_path, "hostb")).out)["open_runs"]
+        assert [(r["holder"], r["held_here"]) for r in listing] == [(None, True)]
+
+    def test_the_json_listing_of_a_cache_run_names_the_host_that_opened_it(self, call, repo, tmp_path):
+        open_run(call, repo)
+        here = json.loads(call("status", "--json", repo=repo).out)["open_runs"]
+        assert [(r["holder"], r["held_here"]) for r in here] == [("hosta", True)]
+        away = json.loads(call("status", "--json", repo=repo, env=env_for(tmp_path, "hostb")).out)["open_runs"]
+        assert [(r["holder"], r["held_here"]) for r in away] == [("hosta", False)]
+
+    def test_a_malformed_host_identity_file_does_not_fail_the_listing(self, call, ws, tmp_path):
+        root, member = ws
+        open_run(call, member)
+        bad = env_for(tmp_path, "hosta")
+        (Path(bad["CAMP_CONFIG_DIR"]) / "hosts.toml").write_text("self_name = [")
+        r = call("status", "--json", repo=member, env=bad)
+        assert r.code == 0, r.err
+        assert [(x["holder"], x["held_here"]) for x in json.loads(r.out)["open_runs"]] == [("hosta", False)]
 
     def test_a_cache_run_opened_by_one_host_refuses_another(self, call, repo, tmp_path):
         run = open_run(call, repo)
@@ -1840,3 +1883,60 @@ class TestEvidenceBacksSuccess:
         assert (r.code, r.reason) == (2, "symlink")
         (root / "steps" / "stray").unlink()
         assert call("retry", "--run", run, "--branch", "a", repo=repo).code == 0
+
+
+@pytest.fixture
+def hang_guard():
+    """Fails the test, rather than hanging the suite, when a read blocks on a FIFO."""
+    import signal
+
+    def fire(signum, frame):
+        raise AssertionError("the read blocked")
+
+    previous = signal.signal(signal.SIGALRM, fire)
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, previous)
+
+
+def test_read_regular_text_returns_the_text_of_a_regular_file(tmp_path):
+    target = tmp_path / "f.json"
+    target.write_text("héllo", encoding="utf-8")
+
+    assert run_dir.read_regular_text(target) == "héllo"
+
+
+@pytest.mark.parametrize("kind", ["symlink-to-a-regular-file", "directory", "fifo"])
+def test_read_regular_text_refuses_a_file_that_is_not_a_plain_regular_file(kind, tmp_path, hang_guard):
+    path = tmp_path / "f.json"
+    if kind == "symlink-to-a-regular-file":
+        (tmp_path / "real.json").write_text("{}")
+        path.symlink_to(tmp_path / "real.json")
+    elif kind == "directory":
+        path.mkdir()
+    else:
+        os.mkfifo(path)
+
+    with pytest.raises(OSError):
+        run_dir.read_regular_text(path)
+
+
+def test_read_regular_text_does_not_block_on_a_file_swapped_for_a_fifo_after_it_was_checked(
+    tmp_path, monkeypatch, hang_guard
+):
+    path = tmp_path / "f.json"
+    path.write_text("{}")
+    real_lstat = os.lstat
+
+    def lstat_then_swap(target, *args, **kwargs):
+        done = real_lstat(target, *args, **kwargs)
+        if str(target) == str(path) and path.exists() and not path.is_symlink() and path.is_file():
+            path.unlink()
+            os.mkfifo(path)
+        return done
+
+    monkeypatch.setattr(os, "lstat", lstat_then_swap)
+
+    with contextlib.suppress(OSError):
+        run_dir.read_regular_text(path)

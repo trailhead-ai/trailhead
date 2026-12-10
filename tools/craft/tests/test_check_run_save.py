@@ -1,0 +1,459 @@
+"""check_run_save.py: saves one operator answer to one waiting pending check during a check run.
+
+Every test calls `save` with an in-process real lore (`LoreRunner`) over a real spec holding a
+ledger and a `## Waiting` section, and asserts on what the vault holds afterwards. The writer is a
+sibling of `checklist_answer.py` (a new subject: it takes what was shown instead of a revision, and
+saves `closed`), so its cases live here and reuse that file's spec builders.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from test_checklist_answer import (
+    SECRET,
+    SLICE,
+    TODAY,
+    World,
+    inject_write,
+    make_shared,
+    pending,
+    spec_body,
+)
+
+_SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
+sys.path.insert(0, str(_SCRIPTS))
+
+import check_run_save as crs  # noqa: E402
+import waiting  # noqa: E402
+import waiting_gate  # noqa: E402
+
+CRITERION_WORDS = {
+    "AC1": "The first thing works.",
+    "AC2": "The banner shows the count.",
+    "AC3": "The report opens in the app.",
+    "AC4": "The export is named by date.",
+}
+SHOWN = crs.Shown("waiting", CRITERION_WORDS["AC2"], "the banner shows 3", "open the app")
+
+
+def shown_for(cid):
+    return SHOWN._replace(criterion_words=CRITERION_WORDS[cid])
+CLOSE_REASON = "closed on the operator's word on the check list"
+
+
+@pytest.fixture
+def world(monkeypatch, tmp_path):
+    monkeypatch.setenv(waiting_gate.TODAY_ENV, TODAY)
+    return World(tmp_path)
+
+
+def save(world, *, cid="AC2", slice_=SLICE, answer="failed", notes="the banner showed 2", shown=None, runner=None,
+         spec=None):
+    world.lore.calls.clear()
+    return crs.save(runner or world.lore, world.vault, spec or world.spec, (cid, slice_), shown or shown_for(cid),
+                    answer, notes)
+
+
+def amends(world):
+    return [argv for argv in world.writes() if argv[:2] == ["record", "amend"]]
+
+
+def updates(world):
+    return [argv for argv in world.writes() if argv[:2] == ["record", "update"]]
+
+
+class Racing:
+    """A runner that makes an out-of-band change to the spec just before each of the first `times`
+    writes, as a second session saving between this one's read and its write. `edit(world, n)` makes
+    the nth change."""
+
+    def __init__(self, world, edit, times=1):
+        self.world, self.edit, self.times, self.made = world, edit, times, 0
+
+    def __call__(self, argv, stdin=None):
+        if self.made < self.times and argv[:2] in (["record", "update"], ["record", "amend"]) and "--help" not in argv:
+            self.made += 1
+            self.edit(self.world, self.made)
+        return self.world.lore(argv, stdin=stdin)
+
+
+def unrelated_edit(world, n):
+    """Another session adds a pending check for another slice: a change the frozen spec's plain update allows."""
+    world.edit(lambda body: body.rstrip("\n") + "\n\n" + pending("AC1", slice_=f"other{n}"))
+
+
+def _in_block(body, cid, old, new):
+    head, block = body.split(f"- **{cid}.** pending check", 1)
+    return head + f"- **{cid}.** pending check" + block.replace(old, new, 1)
+
+
+def edit_check(world, n):
+    world.edit(lambda body: _in_block(body, "AC2", "  - check: the banner shows 3", "  - check: the banner shows 4"))
+
+
+def edit_how(world, n):
+    world.edit(lambda body: _in_block(body, "AC2", "  - how: open the app", "  - how: open the web page"))
+
+
+def edit_words(world, n):
+    """The criterion's own words are authored content, changed only by an amend."""
+    shown = world.show()
+    done = world.lore(["record", "amend", world.spec, "--vault", world.vault, "--initiated-by", "operator",
+                       "--reason", "reword", "--base", shown["revision"]],
+                      shown["body"].replace("The banner shows the count.", "The banner shows the total.", 1))
+    world.lore.calls.pop()
+    assert done.returncode == 0, done.stderr
+
+
+# --- saving -------------------------------------------------------------------
+
+
+def test_a_closed_answer_appends_the_closed_line_and_closes_the_criterion_in_one_write(world):
+    res = save(world, answer="closed", notes="")
+
+    assert (res.saved, res.code, res.line) == (True, None, "saved: AC2 closed")
+    assert world.entry("AC2").history[-1] == (TODAY, "closed", waiting.CLOSED_WORDING)
+    assert world.criteria()[0]["closed"] == ["AC2"]
+    assert [argv[:2] for argv in world.writes()] == [["record", "amend"]]
+    assert world.candidate_set()["closed"] == "AC2"
+
+
+@pytest.mark.parametrize(
+    "notes, expected_words",
+    [
+        ("", "closed without being checked"),
+        ("  \n ", "closed without being checked"),
+        ("the feature was dropped", "closed without being checked — the feature was dropped"),
+    ],
+)
+def test_the_closed_line_ends_with_the_reason_when_one_was_given_and_with_the_wording_when_none_was(
+    world, notes, expected_words
+):
+    res = save(world, answer="closed", notes=notes)
+
+    assert res.saved, res
+    assert world.entry("AC2").history[-1] == (TODAY, "closed", expected_words)
+
+
+def test_a_passed_answer_saves_with_its_note_and_closes_the_criterion_with_no_confirmation(world):
+    res = save(world, answer="passed", notes="saw 3 on the banner")
+
+    assert (res.saved, res.line) == (True, "saved: AC2 passed")
+    assert world.entry("AC2").history[-1] == (TODAY, "passed", "saw 3 on the banner")
+    assert world.criteria()[0]["closed"] == ["AC2"]
+    assert [argv[:2] for argv in world.writes()] == [["record", "amend"]]
+
+
+def test_a_passed_answer_with_no_note_records_the_default_note(world):
+    res = save(world, answer="passed", notes=" ")
+    assert res.saved, res
+    assert world.entry("AC2").history[-1] == (TODAY, "passed", "passed on the check list (no note)")
+
+
+def test_a_failed_answer_appends_the_line_with_update_and_returns_the_criterion_to_the_candidates(world):
+    res = save(world, answer="failed", notes="the banner showed 2, not 3")
+
+    assert (res.saved, res.line) == (True, "saved: AC2 failed")
+    assert world.entry("AC2").history[-1] == (TODAY, "failed", "the banner showed 2, not 3")
+    assert "AC2" in world.candidate_set()["candidates"].split(", ")
+    assert [argv[:2] for argv in world.writes()] == [["record", "update"]]
+
+
+def test_the_close_reason_for_a_closed_answer_is_fixed_text_and_the_close_is_the_entrys_own_criterion(world):
+    save(world, answer="closed", notes="a reason the operator typed")
+
+    (argv,) = amends(world)
+    assert argv[argv.index("--close") + 1] == "AC2"
+    assert argv[argv.index("--reason") + 1] == CLOSE_REASON
+    assert argv[argv.index("--initiated-by") + 1] == "operator"
+
+
+def test_a_close_is_accepted_on_a_spec_whose_history_already_carries_a_close(world):
+    first = save(world, cid="AC2", answer="passed", notes="ok")
+    second = save(world, cid="AC1", answer="closed", notes="")
+
+    assert (first.saved, second.saved) == (True, True), (first, second)
+    assert world.criteria()[0]["closed"] == ["AC1", "AC2"]
+
+
+@pytest.mark.parametrize("answer", ["passed", "failed", "closed"])
+def test_an_unclassified_check_is_answered_without_a_class_and_never_classified(world, answer):
+    assert world.entry("AC1").class_word is None
+
+    res = save(world, cid="AC1", answer=answer, notes="because")
+
+    assert res.saved, res
+    entry = world.entry("AC1")
+    assert (entry.history[-1][1], entry.class_word) == (answer, None)
+    assert "  - class:" not in world.body.split("- **AC1.**")[1].split("- **AC2.**")[0]
+
+
+# --- two pending checks on one criterion --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "first, second", [("passed", "closed"), ("closed", "passed"), ("passed", "passed"), ("closed", "closed")]
+)
+def test_the_second_check_on_an_already_closed_criterion_saves_its_own_line_without_a_second_close(
+    tmp_path, monkeypatch, first, second
+):
+    monkeypatch.setenv(waiting_gate.TODAY_ENV, TODAY)
+    twin = World(tmp_path, entries=(pending("AC2"), pending("AC2", slice_="second")))
+    assert save(twin, answer=first, notes="one").saved
+
+    res = save(twin, slice_="second", answer=second, notes="two")
+
+    assert (res.saved, res.line) == (True, f"saved: AC2 {second}")
+    assert [argv[:2] for argv in twin.writes()] == [["record", "update"]]
+    assert twin.entry("AC2", "second").history[-1][1] == second
+    assert twin.entry("AC2", SLICE).history[-1][1] == first
+    assert twin.criteria()[0]["closed"] == ["AC2"]
+
+
+def test_a_close_another_session_made_after_the_read_still_saves_the_answer_as_history_only(world):
+    def racing_runner(argv, stdin=None):
+        if argv[:2] == ["record", "amend"] and "--help" not in argv and not racing_runner.done:
+            racing_runner.done = True
+            other = world.show()
+            done = world.lore(["record", "amend", world.spec, "--vault", world.vault, "--close", "AC2",
+                               "--initiated-by", "operator", "--reason", "other session",
+                               "--base", other["revision"]], other["body"])
+            assert done.returncode == 0, done.stderr
+        return world.lore(argv, stdin=stdin)
+
+    racing_runner.done = False
+
+    res = save(world, answer="passed", notes="saw 3", runner=racing_runner)
+
+    assert (res.saved, res.code) == (True, None), res
+    assert world.entry("AC2").history[-1] == (TODAY, "passed", "saw 3")
+    assert world.criteria()[0]["closed"] == ["AC2"]
+
+
+# --- an answer is refused only when the check changed -------------------------
+
+
+def test_an_unrelated_edit_made_between_the_read_and_the_write_is_carried_through_and_the_answer_saved(world):
+    racing = Racing(world, unrelated_edit)
+
+    res = save(world, answer="failed", notes="the banner showed 2", runner=racing)
+
+    assert (res.saved, res.code) == (True, None), res
+    assert racing.made == 1
+    assert world.entry("AC1", "other1").history[-1][1] == "waiting"
+    assert world.entry("AC2").history[-1] == (TODAY, "failed", "the banner showed 2")
+
+
+def test_an_unrelated_edit_between_the_read_and_a_closing_write_is_carried_through_too(world):
+    res = save(world, answer="closed", notes="", runner=Racing(world, unrelated_edit))
+
+    assert res.saved, res
+    assert world.entry("AC1", "other1").history[-1][1] == "waiting"
+    assert world.criteria()[0]["closed"] == ["AC2"]
+
+
+@pytest.mark.parametrize(
+    "edit, code",
+    [(edit_words, "criterion-changed"), (edit_check, "check-changed"), (edit_how, "how-changed")],
+)
+def test_the_retry_after_a_stale_write_compares_the_shown_criterion_check_and_how_again(world, edit, code):
+    racing = Racing(world, edit)
+
+    res = save(world, answer="failed", runner=racing)
+
+    assert (res.saved, res.code) == (False, code)
+    assert racing.made == 1
+    assert world.entry("AC2").history[-1][1] == "waiting"
+
+
+def test_an_entry_no_longer_waiting_is_refused_as_such_even_when_its_how_also_changed(world):
+    res = save(world, cid="AC4", shown=shown_for("AC4")._replace(how="a different how"))
+
+    assert (res.saved, res.code) == (False, "entry-not-waiting")
+    assert world.writes() == []
+
+
+def test_a_check_shown_as_no_longer_waiting_is_refused_though_it_still_waits(world):
+    res = save(world, shown=SHOWN._replace(status="failed"))
+
+    assert (res.saved, res.code) == (False, "entry-not-waiting")
+    assert world.writes() == []
+
+
+def test_a_refusal_on_one_answer_does_not_stop_the_next_answer_being_saved(world):
+    refused = save(world, cid="AC4", answer="passed")
+    saved = save(world, cid="AC2", answer="failed")
+
+    assert (refused.saved, saved.saved) == (False, True)
+    assert world.entry("AC2").history[-1][1] == "failed"
+
+
+# --- the operator's words ------------------------------------------------------
+
+
+def test_the_operators_words_never_reach_an_argv_and_only_the_given_answer_is_written(world):
+    notes = "marker-9f3c passed closed AC3 --close AC1"
+
+    res = save(world, answer="failed", notes=notes)
+
+    assert res.saved, res
+    assert world.entry("AC2").history[-1] == (TODAY, "failed", notes)
+    assert world.criteria()[0].get("closed", []) == []
+    for argv, stdin in world.lore.calls:
+        assert not any("marker-9f3c" in token for token in argv)
+    assert any("marker-9f3c" in (stdin or "") for _, stdin in world.lore.calls)
+
+
+def test_the_words_are_flattened_to_one_line_and_control_characters_removed(world):
+    res = save(world, notes="first line\n\nsecond\tline\x07 with​ a break  ")
+
+    assert res.saved, res
+    assert world.entry("AC2").history[-1][2] == "first line second line with a break"
+
+
+@pytest.mark.parametrize("answer, notes", [("failed", f"it printed {SECRET}"), ("closed", f"reason {SECRET}"),
+                                           ("passed", f"saw {SECRET}")])
+def test_credential_shaped_words_are_refused_and_nothing_is_written(world, answer, notes):
+    before = world.revision
+
+    res = save(world, answer=answer, notes=notes)
+
+    assert (res.saved, res.code) == (False, "credential-shaped-text")
+    assert SECRET not in res.line
+    assert world.writes() == []
+    assert world.revision == before
+
+
+# --- every refusal code --------------------------------------------------------
+
+
+def _case_invalid_answer(world, tmp_path):
+    return dict(answer="maybe")
+
+
+def _case_unsafe_name(world, tmp_path):
+    return dict(spec="spec/a b")
+
+
+def _case_shared_vault(world, tmp_path):
+    team = World(tmp_path / "team", vault="team")
+    make_shared(team.lore, "team")
+    return dict(world=team)
+
+
+def _case_lore_too_old(world, tmp_path):
+    world.lore.inject(["record", "update", "--help"], returncode=0, stdout="usage: update")
+    return {}
+
+
+def _case_spec_unreadable(world, tmp_path):
+    world.lore.inject(["record", "show"], raises=FileNotFoundError())
+    return {}
+
+
+def _case_malformed_section(world, tmp_path):
+    broken = World(tmp_path / "broken", body=spec_body(pending("AC2")) + "\nloose prose in the section\n")
+    return dict(world=broken)
+
+
+def _case_entry_not_found(world, tmp_path):
+    return dict(cid="AC9", shown=SHOWN)
+
+
+def _case_entry_not_waiting(world, tmp_path):
+    return dict(cid="AC4")
+
+
+def _case_criterion_changed(world, tmp_path):
+    edit_words(world, 0)
+    return {}
+
+
+def _case_check_changed(world, tmp_path):
+    edit_check(world, 0)
+    return {}
+
+
+def _case_how_changed(world, tmp_path):
+    edit_how(world, 0)
+    return {}
+
+
+def _case_words_required(world, tmp_path):
+    return dict(answer="failed", notes=" \n ")
+
+
+def _case_close_refused(world, tmp_path):
+    return dict(cid="AC3", answer="passed")
+
+
+def _case_write_failed(world, tmp_path):
+    inject_write(world.lore, ["record", "update"], returncode=1, stderr="boom")
+    return {}
+
+
+def _case_stale(world, tmp_path):
+    return dict(runner=Racing(world, unrelated_edit, times=99))
+
+
+CASES = {
+    "invalid-answer": _case_invalid_answer,
+    "unsafe-name": _case_unsafe_name,
+    "shared-vault": _case_shared_vault,
+    "lore-too-old": _case_lore_too_old,
+    "spec-unreadable": _case_spec_unreadable,
+    "malformed-section": _case_malformed_section,
+    "entry-not-found": _case_entry_not_found,
+    "entry-not-waiting": _case_entry_not_waiting,
+    "criterion-changed": _case_criterion_changed,
+    "check-changed": _case_check_changed,
+    "how-changed": _case_how_changed,
+    "words-required": _case_words_required,
+    "close-refused": _case_close_refused,
+    "write-failed": _case_write_failed,
+    "stale": _case_stale,
+}
+
+
+def test_a_case_provokes_every_refusal_code_the_writer_names_of_its_own():  # inert-gate: allow completeness check: every own refusal code has a provoking case above  # noqa: E501
+    assert set(CASES) == set(crs.OWN_CODES)
+    assert set(crs.OWN_CODES) <= set(crs.REASON_CODES)
+    assert "credential-shaped-text" in crs.REASON_CODES
+
+
+@pytest.mark.parametrize("code", sorted(CASES))
+def test_each_refusal_code_is_provoked_by_its_own_case_and_leaves_no_write_behind(world, tmp_path, code):
+    kwargs = CASES[code](world, tmp_path)
+    target = kwargs.pop("world", world)
+    before = target.revision if code not in {"unsafe-name", "spec-unreadable", "lore-too-old", "shared-vault"} else None
+
+    res = save(target, **kwargs)
+
+    assert (res.saved, res.code) == (False, code), res
+    assert res.code in crs.REASON_CODES
+    assert res.line.startswith("refused: ")
+    assert "\n" not in res.line
+    if code in {"criterion-changed", "check-changed", "how-changed"}:
+        assert res.line.startswith(f"refused: AC2 {code}")
+    if code == "entry-not-waiting":
+        assert "latest status 'failed'" in res.line
+    if code in {"entry-not-found", "entry-not-waiting", "criterion-changed", "check-changed", "how-changed",
+                "words-required", "close-refused", "malformed-section", "invalid-answer"}:
+        assert target.revision == before
+    if code not in {"close-refused", "write-failed", "stale"}:
+        assert target.writes() == []
+    if code == "unsafe-name":
+        assert target.lore.calls == []
+
+
+def test_a_write_that_fails_in_lore_never_prints_lores_own_text_in_the_result(world):
+    inject_write(world.lore, ["record", "update"], returncode=1, stderr="SECRET-LORE-TEXT")
+
+    res = save(world)
+
+    assert (res.saved, res.code) == (False, "write-failed")
+    assert "SECRET-LORE-TEXT" not in res.line

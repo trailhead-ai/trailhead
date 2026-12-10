@@ -1528,6 +1528,79 @@ def test_the_end_action_names_no_parent_when_the_last_script_step_created_nothin
 
     assert action["action"] == "end" and action["parent"] is None and action["closed_stuck"] == []
     assert action["continue"] is None
+    assert action["report"] is None
+
+
+def test_the_end_action_carries_every_report_line_in_order(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "created", {"report": ["First line.", "Second line."]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["report"] == "First line.\nSecond line."
+
+
+def test_the_end_action_carries_the_report_the_last_script_step_left(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "created", {"report": ["Nothing waiting."]})
+    _leave_result(world, "prepare-result.json", "created", {"report": ["a report from another step"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["closed"] is True
+    assert action["report"] == "Nothing waiting."
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"report": []}, {"report": "bare text"}, {"report": [7]}, {"report": ["bad\x1b[31mred"]},
+     {"report": ["two\nlines"]},
+     {"report": ["fine", "bad\x1b[31mred"]}, {"report": ["fine", 7]}, {"report": ["fine", "a\u2028b"]}],
+    ids=["absent", "empty-list", "not-a-list", "not-text", "escape-character", "line-break",
+         "second-value-control", "second-value-not-text", "second-value-separator"],
+)
+def test_the_end_action_has_no_report_when_the_result_holds_none_that_is_valid(world, fields):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "created", fields)
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["closed"] is True
+    assert action["report"] is None
+
+
+@pytest.mark.parametrize("outcome", ["created", "refused"])
+def test_the_end_action_reads_nothing_from_a_result_that_is_a_symlink(outcome, world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    elsewhere = world.tmp_path / "elsewhere-result.json"
+    elsewhere.write_text(json.dumps({"step": "create", "outcome": outcome, "fields": {
+        "report": ["from a linked file"], "parent": ["task/linked"], "reason-code": ["linked-code"]}}))
+    (world.run_root() / "create-result.json").symlink_to(elsewhere)
+
+    action = world.next().json
+
+    assert action["action"] == "end"
+    assert action["report"] is None and action["parent"] is None and "linked-code" not in action["message"]
+
+
+def test_the_end_action_has_no_report_when_the_result_file_is_not_valid(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    (world.run_root() / "create-result.json").write_text("not json")
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["closed"] is True
+    assert action["report"] is None
 
 
 def test_the_end_action_after_an_approval_names_the_parent_and_what_comes_next(world):

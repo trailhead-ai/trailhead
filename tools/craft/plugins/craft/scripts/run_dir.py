@@ -281,6 +281,22 @@ class Refusal(Exception):
         super().__init__(message)
 
 
+def read_regular_text(path) -> str:
+    """The UTF-8 text of `path`, which must be a regular file: a symlink or any other kind of file is an
+    `OSError`. The file is opened without following a symlink or blocking, and the kind is checked on the
+    descriptor that is read."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        data = b""
+        while chunk := os.read(fd, 1 << 16):
+            data += chunk
+    finally:
+        os.close(fd)
+    return data.decode("utf-8")
+
+
 def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_STRIP}
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -666,15 +682,19 @@ def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
     return out
 
 
-def list_open_runs(ctx: Ctx, repo: str) -> list[dict]:
+def list_open_runs(ctx: Ctx, repo: str, *, holders: bool = False) -> list[dict]:
     """The open runs of the placement `repo` is in, oldest run id first, as {run, ritual, spec, since_seconds}
-    (seconds since the run's last event). Reads only: a skipped log line is warned about on stderr, as `status`
-    does, and every command that then acts on a run re-reads its log and fails closed."""
+    (seconds since the run's last event); with `holders`, each also names its `holder` host and whether this
+    host holds it (`held_here`). Reads only: a skipped log line is warned about on stderr, as `status` does, and
+    every command that then acts on a run re-reads its log and fails closed."""
     pl = _place(ctx.git, repo, ctx.env)
-    return [
-        {"run": o["runid"], "ritual": o["ritual"], "spec": o["spec"], "since_seconds": _since(ctx, last)}
-        for o, last in _open_runs(ctx, pl)
-    ]
+    rows = []
+    for o, last in _open_runs(ctx, pl):
+        row = {"run": o["runid"], "ritual": o["ritual"], "spec": o["spec"], "since_seconds": _since(ctx, last)}
+        if holders:
+            row.update(holder=_holder(ctx, pl, o), held_here=_held_here(ctx, pl, o))
+        rows.append(row)
+    return rows
 
 
 def _choose(ctx: Ctx, pl: Placement, run_arg: str | None, gaps_ok: bool = False) -> RunState:
@@ -706,6 +726,18 @@ def _holder(ctx: Ctx, pl: Placement, opened: dict | None) -> str | None:
         owner = pl.manifest["owner"]
         return owner if isinstance(owner, str) and owner else "an unreadable owner"
     return opened["source"][len("craft/") :]
+
+
+def _held_here(ctx: Ctx, pl: Placement, opened: dict) -> bool:
+    """Whether this host holds the run, as _assert_holder judges it; a host identity it cannot read holds nothing."""
+    holder = _holder(ctx, pl, opened)
+    if holder is None:
+        return True
+    try:
+        here = events.declared_host_name(ctx.env) if pl.kind == "workspace" else ctx.host
+    except events.EventRefused:
+        return False
+    return here == holder
 
 
 def _assert_holder(ctx: Ctx, pl: Placement, opened: dict | None) -> None:
@@ -1372,7 +1404,7 @@ def _branch_report(ctx: Ctx, state: RunState) -> dict:
 def _cmd_status(ctx: Ctx, a) -> int:
     pl = _place(ctx.git, a.repo, ctx.env)
     if a.run is None:
-        listing = list_open_runs(ctx, a.repo)
+        listing = list_open_runs(ctx, a.repo, holders=True)
         if a.json:
             print(json.dumps({"open_runs": listing}))
         elif not listing:

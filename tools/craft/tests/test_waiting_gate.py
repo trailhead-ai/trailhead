@@ -504,6 +504,7 @@ def test_control_character_line_copied_from_another_entry_of_the_prior_is_refuse
 sys.path.insert(0, str(GATE.parent))
 from datetime import date  # noqa: E402
 
+import waiting  # noqa: E402
 import waiting_gate  # noqa: E402
 from gate_plumbing import Refusal  # noqa: E402
 
@@ -515,9 +516,9 @@ def answered(*lines, ac="AC7", slice_="a", base_hist=WAITING):
     return pending(ac, slice_, hist=base_hist + tuple(lines))
 
 
-def answer_code(proposed, prior, today=ANSWER_DAY):
+def answer_code(proposed, prior, today=ANSWER_DAY, allow_closed=True):
     try:
-        waiting_gate.certify_answer(prior, proposed, today)
+        waiting_gate.certify_answer(prior, proposed, today, allow_closed=allow_closed)
     except Refusal as r:
         return r.reason_code
     return None
@@ -525,8 +526,14 @@ def answer_code(proposed, prior, today=ANSWER_DAY):
 
 @pytest.mark.parametrize(
     "line",
-    [(TODAY, "passed", "looked right"), (TODAY, "failed", "button missing"), (TODAY, "passed", "")],
-    ids=["passed", "failed", "passed-no-words"],
+    [
+        (TODAY, "passed", "looked right"),
+        (TODAY, "failed", "button missing"),
+        (TODAY, "passed", ""),
+        (TODAY, "closed", "closed without being checked"),
+        (TODAY, "closed", "closed without being checked — the feature was cut"),
+    ],
+    ids=["passed", "failed", "passed-no-words", "closed", "closed-with-reason"],
 )
 def test_one_answer_to_a_waiting_pending_check_certifies_on_the_answer_path(tmp_path, line):
     proposed = with_section(answered(line))
@@ -535,6 +542,52 @@ def test_one_answer_to_a_waiting_pending_check_certifies_on_the_answer_path(tmp_
     with pytest.raises(Refusal) as e:
         waiting_gate.certify(PRIOR_ONE, proposed)
     assert e.value.reason_code == "status-transition"
+
+
+def test_a_closed_line_is_refused_on_the_answer_path_unless_the_caller_opts_in_to_closing():
+    proposed = with_section(answered((TODAY, "closed", waiting.CLOSED_WORDING)))
+
+    assert answer_code(proposed, PRIOR_ONE, allow_closed=False) == "closed-not-allowed"
+    assert answer_code(proposed, PRIOR_ONE, allow_closed=True) is None
+
+
+def test_a_passed_or_failed_line_certifies_without_the_closing_opt_in():
+    for line in ((TODAY, "passed", "ok"), (TODAY, "failed", "broke")):
+        assert answer_code(with_section(answered(line)), PRIOR_ONE, allow_closed=False) is None
+
+
+def test_the_closed_line_builder_certifies_with_and_without_a_reason():
+    for reason in (None, "the feature was cut"):
+        line = (TODAY, "closed", waiting.closed_words(reason))
+        assert answer_code(with_section(answered(line)), PRIOR_ONE) is None
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["done", "", "closed without being checked-ish", "Closed without being checked", "never checked"],
+)
+def test_a_closed_line_not_opening_with_the_fixed_wording_is_refused(words):
+    proposed = with_section(answered((TODAY, "closed", words)))
+    assert answer_code(proposed, PRIOR_ONE) == "closed-wording-invalid"
+
+
+def test_a_closed_line_dated_another_day_is_refused():
+    proposed = with_section(answered(("2026-11-04", "closed", waiting.CLOSED_WORDING)))
+    assert answer_code(proposed, PRIOR_ONE) == "answer-not-dated-today"
+
+
+def test_a_closed_line_with_a_second_line_is_refused():
+    proposed = with_section(
+        answered((TODAY, "closed", waiting.CLOSED_WORDING), (TODAY, "passed", "ok"))
+    )
+    assert answer_code(proposed, PRIOR_ONE) == "more-than-one-answer"
+
+
+def test_a_closed_line_on_an_already_closed_entry_is_refused():
+    closed = WAITING + ((TODAY, "closed", waiting.CLOSED_WORDING),)
+    prior = with_section(pending(hist=closed))
+    proposed = with_section(answered((TODAY, "closed", waiting.CLOSED_WORDING), base_hist=closed))
+    assert answer_code(proposed, prior) == "entry-not-waiting"
 
 
 def test_an_answer_beside_other_entries_certifies(tmp_path):

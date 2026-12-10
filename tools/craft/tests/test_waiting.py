@@ -93,6 +93,34 @@ def test_status_follows_latest_history_line_and_history_keeps_order():
     assert failed.set_date == "2026-11-02"
 
 
+def test_an_entry_whose_latest_line_is_closed_has_status_closed_and_keeps_history_order():
+    closed = parse_waiting(
+        body(PENDING + "  - 2026-11-04 closed: closed without being checked — cut\n")
+    )[0]
+    assert closed.status == "closed"
+    assert closed.history == (
+        ("2026-11-02", "waiting", "set by slice"),
+        ("2026-11-04", "closed", "closed without being checked — cut"),
+    )
+    assert closed.set_date == "2026-11-02"
+
+
+def test_a_section_with_only_the_earlier_statuses_parses_to_the_same_entries():
+    text = body(
+        PENDING
+        + "  - 2026-11-03 failed: nope\n  - 2026-11-04 waiting: again\n  - 2026-11-05 passed: ok\n"
+        + "\n"
+        + SET_ASIDE
+        + "  - 2026-11-06 released: back in\n"
+    )
+    pending_entry, aside_entry = parse_waiting(text)
+    assert [h[1] for h in pending_entry.history] == ["waiting", "failed", "waiting", "passed"]
+    assert pending_entry.status == "passed"
+    assert [h[1] for h in aside_entry.history] == ["waiting", "released"]
+    assert aside_entry.status == "released"
+    assert pending_entry.check == "the banner shows" and aside_entry.waits_on == "legal sign-off"
+
+
 @pytest.mark.parametrize("value,expected", [("yes", True), ("no", False)])
 def test_changed_behaviour_yes_and_no(value, expected):
     text = PENDING.replace("changed behaviour: yes", f"changed behaviour: {value}")

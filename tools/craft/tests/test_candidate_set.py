@@ -1832,6 +1832,16 @@ def test_a_released_or_passed_entry_excludes_nothing(status):
     assert t["waiting"] == "none"
 
 
+def test_a_closed_entry_excludes_nothing_where_a_waiting_entry_on_the_same_criterion_does():
+    closed = _waiting_run(_THREE, _AC1_COVERED, _waiting_entry("AC2", "closed"))
+    assert closed["candidates"] == "AC2, AC3"
+    assert closed["waiting"] == "none"
+    assert closed["complete-eligible"] == "yes"
+    still = _waiting_run(_THREE, _AC1_COVERED, _waiting_entry("AC2"))
+    assert still["candidates"] == "AC3"
+    assert still["waiting"] == "AC2"
+
+
 def _set_aside_entry(ac: str, status: str = "waiting") -> str:
     lines = [
         f"- **{ac}.** set aside",

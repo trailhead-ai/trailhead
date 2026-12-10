@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check-list gather: every waiting entry on every ready spec in every
-configured lore vault, as the text view `/craft:checks` repeats. Read-only.
+configured lore vault, as a text view. Read-only.
 
 Usage:
     checklist_gather.py [--json] [--spec <name>]

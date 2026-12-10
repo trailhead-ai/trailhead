@@ -1,7 +1,0 @@
-#!/bin/sh
-d=$(dirname "$0")
-if [ "$1" = "--json" ]; then
-  cat "$d/gather.json"
-else
-  cat "$d/gather.out"
-fi

@@ -5,10 +5,11 @@ against the body it was composed from.
 Three paths share one set of checks. The command line and `certify` allow no status
 transition and no change to an existing entry's `class`. `certify_answer` is the in-process
 path the check-list answer writer (`checklist_answer.py`) owns: it additionally accepts
-exactly one new dated `passed` or `failed` history line appended to one existing waiting
-pending check, and refuses new entries. `certify_class` is the path the class writer
-(`checklist_classify.py`) owns: it accepts exactly one existing waiting pending check gaining a
-`class` field or having it replaced, and nothing else changing.
+exactly one new dated `passed` or `failed` history line, or a `closed` one only when the caller
+opts in with `allow_closed`, appended to one existing waiting pending check, and refuses new entries.
+`certify_class` is the path the class writer (`checklist_classify.py`) owns: it accepts
+exactly one existing waiting pending check gaining a `class` field or having it replaced, and
+nothing else changing.
 
 Usage:
     waiting_gate.py --prior <path> < proposed-body
@@ -30,8 +31,9 @@ grow through it. It refuses a proposed body that:
     - changes an existing entry's check, how, changed behaviour, waits on or class (the class
       path only may change the class)
     (answer path only, besides the above: an answer must be the single new line on
-    one waiting pending check, `passed` or `failed`, dated the `today` passed in,
-    with words for `failed`; a new entry or a body with no answer is refused)
+    one waiting pending check, `passed`, `failed` or, only when the caller opts in with `allow_closed`, `closed`,
+    dated the `today` passed in,
+    with words for `failed` and the fixed closed wording for `closed`; a new entry or a body with no answer is refused)
     - adds an entry whose history is not exactly one `waiting` line
     - adds an entry carrying a `class` (the class path writes classes, on existing entries)
     - carries a `## Waiting` line longer than `MAX_LINE_CHARS`
@@ -117,6 +119,8 @@ ANSWER_NOT_PENDING_CHECK = "answer-not-pending-check"
 ENTRY_NOT_WAITING = "entry-not-waiting"
 ANSWER_STATUS_INVALID = "answer-status-invalid"
 ANSWER_NOT_DATED_TODAY = "answer-not-dated-today"
+CLOSED_WORDING_INVALID = "closed-wording-invalid"
+CLOSED_NOT_ALLOWED = "closed-not-allowed"
 ANSWER_WORDS_REQUIRED = "answer-words-required"
 NEW_ENTRY_CLASSED = "new-entry-classed"
 CLASS_MISSING = "class-missing"
@@ -132,6 +136,8 @@ ANSWER_REASON_CODES = (
     ANSWER_STATUS_INVALID,
     ANSWER_NOT_DATED_TODAY,
     ANSWER_WORDS_REQUIRED,
+    CLOSED_WORDING_INVALID,
+    CLOSED_NOT_ALLOWED,
 )
 
 
@@ -225,7 +231,7 @@ def _check_new(entry: waiting.WaitingEntry, today: date) -> None:
 
 
 def _check_answers(
-    answers: list[tuple[waiting.WaitingEntry, waiting.WaitingEntry]], today: date
+    answers: list[tuple[waiting.WaitingEntry, waiting.WaitingEntry]], today: date, allow_closed: bool
 ) -> None:
     if not answers:
         raise Refusal(
@@ -257,9 +263,10 @@ def _check_answers(
             1,
         )
     when, status, words = new.history[-1]
-    if status not in ("passed", "failed"):
+    if status not in ("passed", "failed", "closed"):
         raise Refusal(
-            f"entry {label} was given a '{status}' line — an answer is 'passed' or 'failed'",
+            f"entry {label} was given a '{status}' line — an answer is 'passed', 'failed' or "
+            "'closed'",
             ANSWER_STATUS_INVALID,
             1,
         )
@@ -267,6 +274,20 @@ def _check_answers(
         raise Refusal(
             f"the answer to {label} is not dated today — date it {today.isoformat()}",
             ANSWER_NOT_DATED_TODAY,
+            1,
+        )
+    if status == "closed" and not allow_closed:
+        raise Refusal(
+            f"entry {label} was given a 'closed' line — only the check run's save closes a check",
+            CLOSED_NOT_ALLOWED,
+            1,
+        )
+    if status == "closed" and not (
+        words == waiting.CLOSED_WORDING or words.startswith(waiting.CLOSED_WORDING + " ")
+    ):
+        raise Refusal(
+            f"a 'closed' line on {label} must open with '{waiting.CLOSED_WORDING}'",
+            CLOSED_WORDING_INVALID,
             1,
         )
     if status == "failed" and not words:
@@ -400,7 +421,9 @@ def _check_class_change(
         )
 
 
-def _certify(prior_body: str, proposed: str, mode: str | None, today: date | None) -> None:
+def _certify(
+    prior_body: str, proposed: str, mode: str | None, today: date | None, allow_closed: bool = False
+) -> None:
     if _ends_inside_masked_region(markdown_section.split_body(proposed)[0]):
         raise Refusal(
             "the proposed body ends inside an open fenced code block or HTML comment — "
@@ -472,7 +495,7 @@ def _certify(prior_body: str, proposed: str, mode: str | None, today: date | Non
                 ANSWER_ADDS_ENTRY,
                 1,
             )
-        _check_answers(answers, today)
+        _check_answers(answers, today, allow_closed)
     else:
         today = _today()
         for entry in entries:
@@ -502,14 +525,15 @@ def certify(prior_body: str, proposed: str) -> None:
     _certify(prior_body, proposed, None, None)
 
 
-def certify_answer(prior_body: str, proposed: str, today: date) -> None:
+def certify_answer(prior_body: str, proposed: str, today: date, *, allow_closed: bool = False) -> None:
     """Certify `proposed` as one operator answer to `prior_body`: it differs from the
-    prior only by one new dated `passed`/`failed` history line appended to one existing
+    prior only by one new dated `passed`/`failed`/`closed` history line appended to one existing
     waiting pending check, dated `today` (the caller computes it once; the clock
     variable is not read here). Returns None when every rule holds, raises
     `gate_plumbing.Refusal` otherwise, with a code from `ANSWER_REASON_CODES` for the
-    answer-specific refusals or any code `certify` raises."""
-    _certify(prior_body, proposed, _ANSWER, today)
+    answer-specific refusals or any code `certify` raises. A `closed` line is refused
+    (`closed-not-allowed`) unless the caller passes `allow_closed=True`; only the check run's save does."""
+    _certify(prior_body, proposed, _ANSWER, today, allow_closed)
 
 
 def certify_class(prior_body: str, proposed: str) -> None:

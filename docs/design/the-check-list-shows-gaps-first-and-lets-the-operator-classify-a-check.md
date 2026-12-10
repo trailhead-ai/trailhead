@@ -1,15 +1,15 @@
 # The check list shows gaps first and lets the operator classify a check
 
-The check list's view and walk, once each waiting check has a class. A check is a **stopgap** (a
+The check list's view and classifying script, once each waiting check has a class. A check is a **stopgap** (a
 machine could check it once a missing means exists, and it names the gap task that would build that
 means), **human-only** (it needs a person's body or senses, named), or **unclassified** (it states
 neither). The list leads with the gap tasks, ranked by how many waiting checks each would clear,
 then shows the human-only checks, then the unclassified ones, then the set-aside criteria. From the
-walk the operator can give an unclassified check a class, move a human-only check to a stopgap, and
-still answer a stopgap or human-only check by hand.
+classify script an unclassified check gets a class and a human-only check moves to a stopgap; `/craft:checks`
+is a check run that never asks for a class and answers a check of any class by hand.
 
 ```
-/craft:checks             # the skill: shows the list, then walks it
+/craft:checks             # the skill: opens a check run over one spec's waiting checks
 checklist_gather.py       # the text view, now grouped by class
 checklist_gather.py --json  # the same entries, each with its class and the choices it offers
 checklist_answer.py       # saves passed or failed; refuses an unclassified check

@@ -1,0 +1,73 @@
+{
+  "ritual": "check-run",
+  "steps": [
+    {
+      "name": "next",
+      "kind": "script",
+      "script": "check_run_steps.py",
+      "outcomes": {
+        "batch": "ask-batch",
+        "done": "finish",
+        "unreadable": "finish",
+        "failed": "finish"
+      }
+    },
+    {
+      "name": "ask-batch",
+      "kind": "ask",
+      "render": "check_run_steps.py",
+      "form": "questions",
+      "outcomes": {
+        "answers": "save",
+        "reply": "save",
+        "stop": "finish"
+      }
+    },
+    {
+      "name": "save",
+      "kind": "script",
+      "script": "check_run_steps.py",
+      "outcomes": {
+        "next": "next",
+        "followup": "ask-followup",
+        "refused": "ask-batch",
+        "stopped": "finish",
+        "unreadable": "finish",
+        "failed": "finish"
+      }
+    },
+    {
+      "name": "ask-followup",
+      "kind": "ask",
+      "render": "check_run_steps.py",
+      "outcomes": {
+        "reply": "save-followup",
+        "stop": "finish"
+      }
+    },
+    {
+      "name": "save-followup",
+      "kind": "script",
+      "script": "check_run_steps.py",
+      "outcomes": {
+        "next": "next",
+        "refused": "ask-followup",
+        "stopped": "finish",
+        "unreadable": "finish",
+        "failed": "finish"
+      }
+    },
+    {
+      "name": "finish",
+      "kind": "script",
+      "script": "check_run_steps.py",
+      "outcomes": {
+        "finished": "end"
+      }
+    },
+    {
+      "name": "end",
+      "kind": "end"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
-"""Every reason code `checklist_answer.py` can print has a per-code sentence in the `/craft:checks`
-skill and in the design doc. The expected set is `checklist_answer.REASON_CODES`, read from the
-module, so a code the writer gains or a sentence that stops naming one is caught. A sentence may
-cover a group of codes as long as it names each one in backticks."""
+"""Every reason code `checklist_answer.py` can print has a per-code sentence in the design doc. The
+expected set is `checklist_answer.REASON_CODES`, read from the module, so a code the writer gains or a
+sentence that stops naming one is caught. A sentence may cover a group of codes as long as it names
+each one in backticks."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN = _ROOT / "tools" / "craft" / "plugins" / "craft"
-_SKILL = _PLUGIN / "skills" / "checks" / "SKILL.md"
 _DESIGN = _ROOT / "docs" / "design" / "answer-pending-checks-on-the-check-list.md"
 _SCRIPT = _PLUGIN / "scripts" / "checklist_answer.py"
 
@@ -47,21 +46,12 @@ def named_codes(text: str) -> set[str]:
     return set(_BACKTICKED.findall(text))
 
 
-def skill_sentences() -> str:
-    return section(_SKILL.read_text(encoding="utf-8"), "## Results")
-
-
 def design_sentences() -> str:
     return section(
         _DESIGN.read_text(encoding="utf-8"),
         "## State — answer refused as stale",
         "## State — walk-through stopped",
     )
-
-
-def test_every_reason_code_has_a_sentence_in_the_skill():
-    missing = set(checklist_answer.REASON_CODES) - named_codes(skill_sentences())
-    assert not missing, sorted(missing)
 
 
 def test_every_reason_code_has_a_sentence_in_the_design_doc():

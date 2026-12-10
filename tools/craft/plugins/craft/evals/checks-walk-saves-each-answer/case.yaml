@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: checks-walk-saves-each-answer
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

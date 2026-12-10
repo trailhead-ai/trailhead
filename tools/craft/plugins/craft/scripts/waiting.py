@@ -23,7 +23,8 @@ Entry format (the operator-approved format):
       - 2026-11-03 waiting: <words>
 
 An entry's status is the status on its latest (last written) history line:
-`waiting`, `passed`, `failed` or `released`. History lines come after the
+`waiting`, `passed`, `failed`, `released` or `closed` (a pending check closed without being
+checked; its words open with `CLOSED_WORDING`). History lines come after the
 fields; dates are ISO `YYYY-MM-DD` and must be real calendar dates. A pending
 check carries a building slice (`task/<bare-id>`, bare id matching
 `[a-z0-9][a-z0-9._-]*`), `check`, `how` and `changed behaviour`; a set-aside
@@ -104,7 +105,16 @@ REASON_CODES = frozenset(
 )
 
 KINDS = ("pending check", "set aside")
-STATUSES = ("waiting", "passed", "failed", "released")
+STATUSES = ("waiting", "passed", "failed", "released", "closed")
+CLOSED_WORDING = "closed without being checked"
+_CLOSED_REASON_SEPARATOR = " — "
+
+
+def closed_words(reason: str | None = None) -> str:
+    """The words of a `closed` history line: the fixed wording, then the operator's reason when
+    one is given. The save task writes the line through this; the answer gate certifies it."""
+    reason = (reason or "").strip()
+    return f"{CLOSED_WORDING}{_CLOSED_REASON_SEPARATOR}{reason}" if reason else CLOSED_WORDING
 
 HEADING = "## Waiting"
 DUPLICATE_HEADING_REASON_CODE = "duplicate-heading"
