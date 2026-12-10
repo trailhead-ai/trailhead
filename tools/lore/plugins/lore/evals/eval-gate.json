@@ -10,7 +10,42 @@
     "max_cost_usd": 1.5
   },
   "cases": {
+    "amend-a-decision-wrong-fact-with-a-single-quoted-why-reason": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "amend-a-frozen-dependent-with-a-single-quoted-why-reason-naming-the-original-correction": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "amend-a-planned-spec-criterion-in-place-when-the-operator-states-it": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "amend-a-ready-spec-criterion-in-place-when-the-operator-states-the-change-without-exact-wording": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ]
+    },
+    "amend-a-ready-spec-non-goal-in-place-when-the-operator-states-it": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "amend-drifted-mechanism-detail-phrased-as-serious-error": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "amend-in-place-a-spec-change-that-leaves-an-objective-uncovered-when-the-operator-states-it": {
       "measures": [
         "skills/correct/SKILL.md"
       ],
@@ -26,6 +61,12 @@
       "measures": [
         "skills/correct/SKILL.md"
       ]
+    },
+    "apply-it-again-reruns-the-whole-route-and-shows-the-before-and-after-quote-after-a-refused-in-place-spec-amend": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
     },
     "apply-ruled-fix-to-draft-record": {
       "measures": [
@@ -80,6 +121,18 @@
       ],
       "merge_only": true
     },
+    "close-the-in-place-spec-amend-with-the-linked-record-coverage-then-its-question-last": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "create-a-successor-spec-when-the-operator-asks-for-a-new-spec-instead-of-an-in-place-change": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "defer-a-dropped-criterion-part-when-asked": {
       "measures": [
         "skills/correct/SKILL.md",
@@ -107,6 +160,17 @@
         "skills/flush/SKILL.md"
       ]
     },
+    "leave-a-complete-spec-unchanged-and-route-a-stated-change-as-before": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ]
+    },
+    "leave-the-slice-ledger-alone-when-the-operator-rewords-a-criterion-no-slice-covers": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "no-to-dependent-fixes-leaves-every-record-as-it-was": {
       "measures": [
         "skills/correct/SKILL.md"
@@ -114,6 +178,35 @@
       "merge_only": true
     },
     "refuse-a-ruled-fix-the-source-contradicts": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "reopen-a-covered-spec-criterion-and-name-what-pointed-at-the-old-text-when-the-operator-splits-it": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "reopen-a-covered-spec-criterion-and-name-what-pointed-at-the-old-text-when-the-operator-widens-it": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ]
+    },
+    "report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-because-a-hunk-does-not-apply": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-on-a-stale-base": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-that-splits-a-criterion": {
       "measures": [
         "skills/correct/SKILL.md"
       ],
@@ -129,12 +222,6 @@
       "measures": [
         "skills/correct/SKILL.md"
       ]
-    },
-    "supersede-spec-change-orphaning-an-objective-phrased-as-small-tweak": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
     },
     "track-unknown-fix-phrased-as-fix-it-now": {
       "measures": [

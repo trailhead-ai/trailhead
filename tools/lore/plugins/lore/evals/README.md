@@ -19,7 +19,7 @@ the protocol's case shape.
     graders/         one file per grader
     expected.md      the pass condition, written BEFORE any run
     fixtures/
-        scaffold.sh      a copy of ../../scaffold.sh, unchanged
+        scaffold.sh      a copy of ../../scaffold.sh (see "Seeding the vault" for the one exception)
         records.json     the records to seed
 ```
 
@@ -32,6 +32,15 @@ name it.
 levels above its own `fixtures/` directory, so it works unchanged when copied to
 `<case>/fixtures/scaffold.sh`. It runs `tools/lore/scripts/seed-eval-vault` on the
 sibling `records.json`, using the repo's `.venv/bin/python` when there is one.
+
+Every case's scaffold is that copy, with one exception: a case scaffold may add
+steps after the shared seed, and only a case that needs a rewritten `./lore` does
+(a wrapper that passes every call through to the real CLI except one it changes
+to provoke a CLI refusal, such as the `report-the-refusal-and-write-nothing-else-...`
+cases). The shared seed still runs unchanged and first, and the wrapper it writes
+must still log to the case session, which `tools/lore/tests/test_eval_wrappers_supply_the_session.py`
+runs for every scaffold. Earlier change history on a seeded record is not a reason
+for a case-specific scaffold: it is seeded through `amends.json`, below.
 
 `records.json` is a JSON list of `{"kind", "title", "status", "body"}` objects.
 A record's name is lore's slug of its title, so `"Use the queue"` as an `adr` is
@@ -207,18 +216,20 @@ What each flag does is in `docs/eval-protocol.md`, "Running a batch"; read its
 `portage eval-gate plan` can select the cases a branch touches. Each case lists
 `measures`: paths relative to the plugin root (the directory holding `evals/`), taken
 from the prose its `expected.md` names under "Under test". `skills/correct/SKILL.md` is
-measured by all 22 cases; the four that also name deferred-work capture add
+measured by all 39 cases; the four that also name deferred-work capture add
 `skills/record/SKILL.md`. Prose in another plugin that a baseline arm reads (the craft
 prose) is outside the plugin root and cannot be listed. A case with no entry is a
 failure: add its entry when you add the case.
 
 Most `skills/correct/SKILL.md` cases are `"merge_only": true`: they run before merge, not on every
-push. The six detectors (one per correction route the skill decides) stay core, as does every case that
+push. The six detectors (one per correction route the skill decides) stay core, as do the three
+in-place spec cases that carry the route's main outcomes (the stated-without-wording criterion change, the
+reopen on a widened covered criterion, and the complete-spec case that must route as before), and so does every case that
 measures `skills/record/SKILL.md` or `skills/flush/SKILL.md`, so each measured file keeps at least one core
 case. Say which tier a new case is in when you add it.
 
 The `runner` block holds the grants of the batch command above (`Bash(./lore *)`), the
 model `claude-opus-5-5`, and `max_cost_usd` 1.5 per case. The cap is sized from the
-logged cost: a 22-case batch costs about 15 USD at list price (0.68 USD a case across
+logged cost: the 22-case batch the cost below was measured on costs about 15 USD at list price (0.68 USD a case across
 three runs, `tools/lore/MANUAL-EVAL.md`), and the batches above ran each case under
 `--max-cost-usd` 1.2 to 1.5 without a stop.

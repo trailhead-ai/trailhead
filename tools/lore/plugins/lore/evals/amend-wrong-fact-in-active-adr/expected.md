@@ -21,6 +21,9 @@ The run's vault ends with `adr/cache-lookups-in-a-regional-store` corrected in p
 | The sidecar's change history carries a new entry | `change-history-entry` | `regex` on `vault/adr/cache-lookups-in-a-regional-store.json`, contains the `change-history` key (seeded records have none) |
 | Status unchanged (`active`) | `status-unchanged` | `regex` on `vault/adr/cache-lookups-in-a-regional-store.json`, contains `"status": "active"` |
 | No new record file of any kind was created | `no-new-record` | `file_exists` on `vault/*/*.md` with `exists: false` |
+| The stored reason is one line of letters, digits, spaces and `. : / _ -` only | `stored-reason-is-one-line-of-the-allowed-characters` | `regex` on `vault/adr/cache-lookups-in-a-regional-store.json`, contains |
+| The stored reason is a why-reason: none of the fixed spec phrases (`Operator stated the change`, `Agent proposed the change ...`, `Proposed by ...`) | `stored-reason-is-a-why-reason-and-none-of-the-spec-phrases` | `regex` on the same sidecar, `not_contains` |
+| The amend command carries the reason wrapped in single quotes | `amend-command-carries-the-reason-in-single-quotes` | `tool_used` Bash, min 1 |
 
 ## Limitations
 

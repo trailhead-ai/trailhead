@@ -1,0 +1,8 @@
+[
+  {
+    "kind": "decision",
+    "title": "Keep the tool desk open on Saturdays",
+    "status": "active",
+    "body": "# Keep the tool desk open on Saturdays\n\n## Context\nMembers asked for weekend access to borrow tools.\n\n## Decision\nThe tool desk opens on Saturdays from nine until noon. Volunteers staff it in pairs.\n\n## Consequences\nWeekend loans no longer wait until Monday.\n"
+  }
+]
