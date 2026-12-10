@@ -1627,6 +1627,39 @@ def test_the_end_action_has_no_continue_when_the_result_is_not_an_approval(world
     assert (action["parent"], action["continue"]) == ("task/the-new-slice", None)
 
 
+def _one_script_step(name, outcome):
+    return {
+        "steps": [
+            {"name": name, "kind": "script", "script": "creator.py", "outcomes": {outcome: "finish"}},
+            {"name": "finish", "kind": "end"},
+        ],
+    }
+
+
+def test_the_end_action_after_a_recheck_that_found_the_slice_unshipped_reads_the_shared_prepare_result(world):
+    world.use(_one_script_step("recheck", "unshipped"))
+    world.stub.scripts["creator.py"] = [{"outcome": "unshipped"}]
+    world.open()
+    _leave_result(world, "prepare-result.json", "unshipped", {"parent": ["task/the-built-slice"], "branch": ["x"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["parent"] == "task/the-built-slice"
+    assert action["handoff"] == "/portage:pull_request create"
+
+
+def test_the_end_action_after_a_refused_rebuild_says_why_from_the_shared_prepare_result(world):
+    world.use(_one_script_step("rebuild", "refused"))
+    world.stub.scripts["creator.py"] = [{"outcome": "refused"}]
+    world.open()
+    _leave_result(world, "prepare-result.json", "refused", {"reason-code": ["not-pr-closed"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end"
+    assert "reason-code: not-pr-closed" in action["message"]
+
+
 def test_the_end_action_after_an_unshipped_run_names_the_parent_and_the_attended_pull_request_command(world):
     world.use(CREATE_FIRST)
     world.stub.scripts["creator.py"] = [{"outcome": "created"}]

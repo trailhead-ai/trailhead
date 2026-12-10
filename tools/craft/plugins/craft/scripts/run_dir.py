@@ -172,6 +172,13 @@ GIT_TIMEOUT_SECONDS = 30.0
 LOCK_NAME = ".lock"
 WORKSPACE_RUNS_DIR = "craft-runs"
 STEPS_DIR = "steps"
+RESULT_FILE_STEPS = {"recheck": "prepare", "rebuild": "prepare"}
+
+
+def result_file(step: str) -> str:
+    """The run-directory file a script step stores its result in: `<step>-result.json`, except that recheck and
+    rebuild share the prepare step's file, which is where the end action and the stop messages read it."""
+    return f"{RESULT_FILE_STEPS.get(step, step)}-result.json"
 
 _GIT_ENV_STRIP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 STEP_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")

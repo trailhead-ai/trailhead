@@ -79,8 +79,6 @@ PREPARE_OUTCOMES = ("candidates", "needs-check", "adopt", "complete", "waiting",
                     "pr-closed", "unshipped", "refused")
 CREATE_OUTCOMES = ("created", "adopted", "stale", "refused")
 FINISH_OUTCOMES = ("finished", "refused")
-RESULT_FILES = {"prepare": "prepare-result.json", "recheck": "prepare-result.json", "create": "create-result.json",
-                "finish": "finish-result.json", "rebuild": "prepare-result.json"}
 PROPOSAL_FILE = "proposal.json"
 NO_PROPOSAL_FILE = "no-proposal.json"
 REPLY_FILE = "reply.md"
@@ -185,7 +183,7 @@ def read_json(path: Path, code: str):
 
 
 def read_result(run: Run, step: str) -> dict:
-    return read_json(run.root / RESULT_FILES[step], "result-missing")
+    return read_json(run.root / run_dir.result_file(step), "result-missing")
 
 
 def _fields(text: str) -> dict[str, list[str]]:
@@ -216,7 +214,7 @@ def _run_script(main, argv, allowed: tuple[str, ...], runner, what: str, **seams
 
 
 def _store(run: Run, step: str, outcome: str, fields: dict) -> None:
-    sp.write_json_atomically(str(run.root / RESULT_FILES[step]), {"step": step, "outcome": outcome, "fields": fields})
+    sp.write_json_atomically(str(run.root / run_dir.result_file(step)), {"step": step, "outcome": outcome, "fields": fields})
 
 
 def _apply_verdicts(run: Run, runner, env) -> None:
