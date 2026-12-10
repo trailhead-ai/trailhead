@@ -6125,3 +6125,7 @@ The script snapshots `~/.config/lore` and `~/.local/state/lore` with `sha256sum`
 **Lore state.** The before/after diff was non-empty on every run, but every changed path belonged to other concurrent sessions (levr vault group-walk tasks and specs, unrelated trailhead tasks, a default-vault session note about levr found-work, publish state, `index.sqlite`); none carried a smoke fixture title (the notes/tags spec). Treated as no escape.
 
 **For later cases.** Graders must not use `(?i)` or any other Python-style inline flag; a granted craft script needs both the bare and the starred form; the summary filter above is the one to reuse. The grants are committed in `eval-gate.json`.
+
+## Case: the brainstorm pins settled specifics and lands each decision (2026-12-09)
+
+**Status: written, not run.** The case is `brainstorm-pins-settled-specifics-and-lands-each-decision`, core (not merge-only), measuring `skills/brainstorm/SKILL.md` and `templates/spec.md`. It scripts an operator in the prompt and uses a stand-in `./lore` that saves the `record create --kind spec` standard input to `spec-body.md`; its graders are regex over that file plus a `tool_used` grader that the create ran. Its `expected.md` names the detectors (which must fail on the unchanged prose) and the guards (expected to pass there). The red baseline is taken with the other brainstorm cases in the batched red-baseline task, and no batch has run yet.

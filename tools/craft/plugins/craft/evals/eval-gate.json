@@ -1277,6 +1277,12 @@
         "skills/resume/SKILL.md"
       ]
     },
+    "brainstorm-pins-settled-specifics-and-lands-each-decision": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md"
+      ]
+    },
     "resume-carries-on-the-run-it-is-given": {
       "measures": [
         "skills/resume/SKILL.md"
