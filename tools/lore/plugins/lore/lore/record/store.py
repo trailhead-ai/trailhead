@@ -414,14 +414,17 @@ def apply_unified_diff(body: str, diff: str) -> tuple[str, list[str]]:
         ``offset = Σ(new_count − old_count)`` of prior hunks so each hunk indexes
         the evolving result correctly.
 
-    A hunk is located by its start line on the side being matched, and that side's
-    line count decides what the start line means. A side with lines names the first
-    of them (line ``start``). A side with no lines (``@@ -L,0 +M,n @@``, as
-    ``diff -U0`` emits) names the line after which the hunk applies, so it is located
-    at ``start`` itself and ``@@ -0,0 +1,n @@`` inserts at the top of any body. A
-    hunk whose matched side has lines but starts below line 1 is refused. So is a
-    hunk that starts before the previous hunk does, or inside the lines it covers:
-    hunks must be ascending and disjoint.
+    A hunk is located on the side being matched. A side with lines starts at its
+    start line, and a start below line 1 is refused. A side with no lines
+    (``@@ -L,0 +M,n @@``) sits after a line, and the two spellings of that line differ:
+    GNU diff writes the line itself (``0`` for the top) and BSD/Apple diff writes
+    ``1`` for the top, so ``-0,0 +1,n`` and ``-1,0 +1,n`` both insert at the top. The
+    other side's start settles it: its first line lands at line ``M`` of the result,
+    so the hunk follows matched line ``M - 1`` less the net growth of the earlier
+    hunks. A start that is neither that line nor, for the top, ``1`` is refused, and
+    so is a hunk that follows a final line with no trailing newline. Hunks must be
+    ascending and disjoint: one that starts before the previous hunk does, or inside
+    the lines it covers, is refused.
 
     Raises :class:`DiffRejectError` on stale context (body unmodified) and
     :class:`DiffFormatError` on the concatenated-no-newline format. The returned
@@ -536,8 +539,7 @@ def _replay_hunks(body: str, hunks: list[_Hunk], *, reverse: bool) -> str:
 
     Forward replaces each hunk's ``" "``/``"-"`` lines with its ``" "``/``"+"``
     lines located by ``old_start``; *reverse* swaps the roles and locates by
-    ``new_start``. A located side with no lines sits after line ``start`` rather
-    than at it.
+    ``new_start``. A located side with no lines is placed by :func:`_locate`.
     """
     keep_markers = (" ", "+") if reverse else (" ", "-")
     put_markers = (" ", "-") if reverse else (" ", "+")
