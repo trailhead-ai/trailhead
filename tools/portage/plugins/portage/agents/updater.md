@@ -19,7 +19,7 @@ description: |
 
   Bad fits:
   - Initial PR creation when code review is still interactive (judgment belongs in the main session)
-  - Debugging why a preflight check is failing (dispatch `troubleshooter`)
+  - Debugging why a preflight check is failing (dispatch `craft:troubleshooter`)
   - Monitoring a long-running watch loop (that's `monitor`'s background agent, launched by the caller)
 model: sonnet
 effort: medium

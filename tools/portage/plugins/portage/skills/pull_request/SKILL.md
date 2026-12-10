@@ -96,7 +96,7 @@ Every camp group member is a peer — no privileged member.
 
 ```
 Agent({
-  subagent_type: "updater",
+  subagent_type: "portage:updater",
   description: "Open PRs for this camp group",
   prompt: |
     mode: create
@@ -118,7 +118,7 @@ dispatched from inside a subagent lose their notification channel when the subag
 
 ```
 Agent({
-  subagent_type: "monitor",
+  subagent_type: "portage:monitor",
   description: "monitor for <worktree-slug>",
   run_in_background: true,
   prompt: |
@@ -369,7 +369,7 @@ Dispatch `monitor` in the background:
 
 ```
 Agent({
-  subagent_type: "monitor",
+  subagent_type: "portage:monitor",
   description: "monitor for <worktree-slug>",
   run_in_background: true,
   prompt: |
@@ -470,7 +470,7 @@ and update existing PRs:
 
 ```
 Agent({
-  subagent_type: "updater",
+  subagent_type: "portage:updater",
   description: "Update PRs for this camp group",
   prompt: |
     mode: update
@@ -494,7 +494,7 @@ to diagnose. If `pr_pairs` is empty, skip Step 2.
 
 ```
 Agent({
-  subagent_type: "monitor",
+  subagent_type: "portage:monitor",
   description: "monitor for <worktree-slug>",
   run_in_background: true,
   prompt: |
@@ -525,7 +525,7 @@ so monitor's merge/blocker notifications never reach the user.
 
 ```
 Agent({
-  subagent_type: "monitor",
+  subagent_type: "portage:monitor",
   description: "monitor for <worktree-slug>",
   run_in_background: true,
   prompt: |
