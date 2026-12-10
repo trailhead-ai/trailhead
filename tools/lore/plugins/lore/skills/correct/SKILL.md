@@ -331,8 +331,9 @@ untouched.
 
 On the operator's own yes in their next message, run this route's steps 1 to 8 on a fresh read
 (the security-control check included, on the text about to be written), with `--initiated-by agent`
-and the reason phrase of the origin from step 6. A no leaves the spec untouched, with no successor
-and no task.
+and the reason phrase of the origin from step 6. What it writes is exactly the old and new text the
+operator approved, nothing else; when that old text is no longer in the fresh read byte for byte, it
+writes nothing and says so. A no leaves the spec untouched, with no successor and no task.
 
 ## A security-control value is held for one question
 
