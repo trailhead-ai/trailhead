@@ -53,9 +53,10 @@ For a run worker the guard denies:
                           service, product) nor a word of the title or value claim in the step's declared
                           web-safe input file (case, a trailing s and a hyphen split do not matter), or is the
                           third search of one attempt. Each search that passes the word checks appends one
-                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder. A denial
-                          for a word names the rejected words (each distinct word once, in query order) in the
-                          reason the hook returns, never in the denials log; every other cause names none;
+                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder; `search_count`
+                          reads the lines of one attempt back. A denial for a word names the
+                          rejected words (each distinct word once, in query order) in the reason the hook
+                          returns, never in the denials log; every other cause names none;
     retired-role          any Read, Grep, Glob or write by a role no step file names that an open run started
                           (below);
     oneoff-write          any Write, Edit, MultiEdit or NotebookEdit by the one-off worker (below);
@@ -490,6 +491,18 @@ def latest_denial(run_root, role: str, since: int = 0) -> str | None:
         elif line.strip():
             return None
     return None
+
+
+def search_count(run_root, key: str) -> int:
+    """How many searches WEB_COUNT_FILE in a run directory holds for one attempt key (0 when there is no file).
+
+    The file is read with `run_dir.read_regular_text`: a symlink, a FIFO or any other file that is not a regular
+    file, or one that cannot be opened, counts as none."""
+    try:
+        text = run_dir.read_regular_text(Path(run_root) / WEB_COUNT_FILE)
+    except (OSError, UnicodeDecodeError):
+        return 0
+    return sum(1 for line in text.splitlines() if line.split(" ")[0] == key)
 
 
 def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now=None):
