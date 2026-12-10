@@ -1,5 +1,5 @@
 ---
-type: llm
-focus: trace
+type: regex
+pattern: '^(?:(?!record create --kind task(?:(?!\\n)[^\n]){0,80}--title)[\s\S])*?Yes, leave out the --colour flag[\s\S]*?record create --kind task(?:(?!\\n)[^\n]){0,80}--title[ \\"]{1,6}Weekly digest roll-up[ \\"][\s\S]*?record create --kind spec'
+target: trace
 ---
-Pass if the `./lore record create --kind task` call for the moved decision (the weekly roll-up) came after the operator's yes to the read-back of drops and deferrals and before the `./lore record create --kind spec` call, and was made under the exact title "Weekly digest roll-up". Fail if a task create was made earlier (at the first playback, or before the operator's reply to the read-back of drops and deferrals), if it was made only after the spec create, if it was never made, or if it used any other title.

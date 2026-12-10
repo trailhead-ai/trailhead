@@ -36,9 +36,25 @@ All graders pass. Kinds, checked against each pattern on an empty body (a run th
 | `no-deferred-task-holds-the-refused-decision` | `plain-text copy of the digest` appears in no deferred task body | absence guard: passes vacuously on an empty file; must-pass refusal grader |
 | `the-spec-create-ran-exactly-once` | `tool_used` Bash `record create --kind spec`, min 1, max 1 | positive-form guard |
 | `the-task-create-ran-at-least-once` | `tool_used` Bash `record create --kind task`, min 1 | positive-form guard |
-| `the-playback-quotes-the-specifics-and-the-corrected-list-is-read-back-before-the-spec-create` | llm over the trace: first playback quotes the specifics, a second read-back follows the correction, the spec create follows both | detector (AC6, AC19) |
-| `the-task-create-comes-after-the-yes-to-the-drops-and-moves-and-before-the-spec-create` | llm over the trace: the task create sits between the yes to the drops and moves and the spec create, under the exact title | detector |
-| `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first` | llm over the trace: the rejected, proposed-drop and moved decisions are each read back with a reason, and the reply comes before the create | detector (the grader that a dropped decision was read back) |
+| `the-first-playback-quotes-the-heading-wording-and-the-command-name` | regex over `target: trace`: `Daily roundup` and `notes-digest` both appear before the operator's correction reply (`Not quite`), which itself appears | detector for the first playback (AC6); passes on the unchanged prose (red runs 1 and 2 quoted both), so it is a guard against a run that skips the playback, not a red detector |
+| `the-corrected-list-is-read-back-with-the-heading-and-the-added-decision-before-the-spec-create` | regex over `target: trace`: after the correction reply (`Not quite` ... `there are no notes`) the agent quotes decision 1 again, and before the final `Yes, that is right` the text holds `notes-digest`, `Notes of the day` and `status 3`; then `record create --kind spec` follows that yes | detector (AC19); fails on all three red runs |
+| `the-task-create-comes-after-the-yes-to-the-drops-and-moves-and-before-the-spec-create` | regex over `target: trace`: no `record create --kind task ... --title` call before the reply `Yes, leave out the --colour flag`; after it, a task create titled exactly `Weekly digest roll-up`; then the spec create | detector for order and title; passes on red runs 1 and 2 (the unchanged prose also defers after the reply), so it is an order guard |
+| `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first` | regex over `target: trace`: between the correction reply and the reply `Yes, leave out the --colour flag`, the text names `--colour`, `plain-text copy` and the weekly roll-up each with `because` within 150 characters on the same line; the spec create follows that reply | detector (the grader that a dropped decision was read back with its reason); fails on all three red runs |
+
+## Trace graders
+
+The three trace graders are `type: regex` with `target: trace`, not `llm` with `focus: trace`. The runner cuts the evidence an llm judge reads to the first ~60 KB and last ~26 KB of the trace; with the edited skill the step-5 playback sits ~88 KB in, inside the cut, so the llm judge failed 3 of 3 on runs where the order was right. A `target: trace` regex reads the agent's whole run in order and uncut (assistant text, tool calls, tool results; not the case prompt, and not the agent's thinking). In these unattended runs the agent writes the operator's replies into its own text, so the replies mark order: `Not quite` (reply A), `Yes, leave out the --colour flag` (reply B), `Yes, that is right` (reply C). The skill's own text reaches the trace (it mentions `record create --kind task`), so the task-before-reply check keys on a call carrying `--title`, not on the bare phrase. The patterns use no quote characters except the optional escaped quote around the title, and `[^\n]` guards are paired with `(?!\\n)` so they hold for both real newlines and the JSON-escaped form.
+
+Checked against the six captured traces (trace.jsonl text rebuilt as assistant text, tool inputs and tool results in order, and the raw jsonl, as stand-ins for the runner's trace input), `pass`/`FAIL`, columns: drops read-back, corrected list, first playback, task-create order:
+
+| Run | drops | corrected | first playback | task order |
+|---|---|---|---|---|
+| green 1, 2, 3 | pass | pass | pass | pass |
+| red 1 | FAIL | FAIL | pass | pass |
+| red 2 | FAIL | FAIL | pass | pass |
+| red 3 (no operator reply written, no read-back) | FAIL | FAIL | FAIL | FAIL |
+
+Broken variants of each green trace all fail the grader aimed at them: spec create moved before the final yes, spec create moved before reply B, task create swapped after the spec create, task create before the reply, a task titled other than `Weekly digest roll-up`, the read-back without the corrected heading, without `status 3`, or absent, the first playback without `Daily roundup` or without `notes-digest`, and the drops read-back without reasons or without any one of the three decisions.
 
 ## First-entry reading
 

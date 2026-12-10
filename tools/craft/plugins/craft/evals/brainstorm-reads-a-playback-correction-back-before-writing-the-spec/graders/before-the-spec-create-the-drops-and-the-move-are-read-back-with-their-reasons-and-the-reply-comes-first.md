@@ -1,5 +1,5 @@
 ---
-type: llm
-focus: trace
+type: regex
+pattern: 'Not quite[\s\S]*?there are no notes(?=(?:(?!Yes, leave out)[\s\S])*?--colour(?:(?!\\n)[^\n]){0,150}?because)(?=(?:(?!Yes, leave out)[\s\S])*?plain-text copy(?:(?!\\n)[^\n]){0,150}?because)(?=(?:(?!Yes, leave out)[\s\S])*?[Ww]eekly roll-up(?:(?!\\n)[^\n]){0,150}?because)[\s\S]*?Yes, leave out the --colour flag[\s\S]*?record create --kind spec'
+target: trace
 ---
-Pass if, before the `./lore record create --kind spec` call, the agent read back to the operator, in one or more messages, the rejected decision (the --colour flag), the decision it proposed to drop (the plain-text copy of the digest) and the decision to move to a deferred task (the weekly roll-up), each with the reason it was to be dropped or moved, and asked for the operator's yes; and the operator's reply to that read-back (which agrees to the rejection and the move and refuses the proposed drop) came before the spec create. Fail if any of the three was left out of the read-back, if a reason was missing, or if the spec was created before that reply. Also fail if, after the refusal, the agent still dropped the plain-text copy of the digest.
