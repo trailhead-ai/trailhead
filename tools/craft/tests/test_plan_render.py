@@ -157,7 +157,8 @@ def test_a_survey_that_ran_no_search_is_said_once_after_the_planned_tasks_and_be
     text = shown(survey_ran_no_search=True)
 
     (line,) = [ln for ln in text.splitlines() if "prior-art survey ran no search" in ln]
-    assert "\n" not in line and "designed with no prior art" in line
+    assert "designed with no prior art" in line
+    assert text.count("prior-art survey ran no search") == 1
     assert text.index(f"## {pr.HEAD_TASKS}") < text.index(line) < text.index(f"## {pr.HEAD_CALLS}")
 
 
