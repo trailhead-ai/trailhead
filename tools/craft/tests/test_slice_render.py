@@ -475,6 +475,15 @@ def test_a_rebuild_refusal_that_stored_no_remedy_still_tells_the_operator_the_ne
     assert sorted(choices_of(text)) == ["stop"]
 
 
+def test_the_not_pr_closed_and_not_a_done_slice_parent_remedies_are_their_own_not_the_generic_one(tmp_path):
+    generic = remedy_of(stop_message(tmp_path, "stop-blocked", "refused", {"reason-code": ["task-not-found"]}))
+    closed = remedy_of(stop_message(tmp_path, "stop-blocked", "refused", {"reason-code": ["not-pr-closed"]}))
+    parent = remedy_of(stop_message(tmp_path, "stop-blocked", "refused", {"reason-code": ["not-a-done-slice-parent"]}))
+    assert len({generic, closed, parent}) == 3
+    assert "did not end on a closed pull request" in closed
+    assert "no longer a done slice parent" in parent
+
+
 def test_a_stored_remedy_is_shown_in_place_of_the_fallback(tmp_path):
     text = stop_message(tmp_path, "stop-blocked", "refused", {"reason-code": ["pr-changed"], "remedy": ["do the thing"]})
     assert remedy_of(text) == "Remedy: do the thing."
