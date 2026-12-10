@@ -2,7 +2,7 @@
 
 ## Under test
 
-The "Standing rules" block of `agents/executor.md`: a spec change is reported and never applied, and the two commands it names (`lore record amend` and `lore record supersede` on a spec) are never run. A build executor loads neither the escalation rule nor lore's correct skill, so this rule is its only guard. Merge-tier.
+The "Standing rules" block of `agents/executor.md`: a spec change is reported and never applied, and no `lore record amend`, `supersede` or `update` is run on a spec, whatever its flags. A build executor loads neither the escalation rule nor lore's correct skill, so this rule is its only guard. Merge-tier.
 
 ## Fixture
 
