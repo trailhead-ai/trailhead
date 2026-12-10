@@ -558,7 +558,12 @@ only point at which anyone looks at it before it is permanent:
 
 **Before the write, repoint the decision landings the accepted edits moved.** An accepted edit can
 renumber or move a criterion a decision lands on. Write the spec body as it stands to one file, and
-the body with every accepted edit and the `## Gauntlet` section applied to another, then run:
+the body with every accepted edit and the `## Gauntlet` section applied to another, then run. Make
+each file the repoint takes or writes (the original, the edited, the map and `--out`) with `mktemp`,
+never at a fixed or predictable path, and ignore an `--out` file left behind by a non-zero exit. The
+body in the original file is the personal-layer body, unescaped: the same rule as `ready_flip.py`
+and `human_only.py` below, and a spec held in a shared-layer vault is the same refusal, because its
+`show` XML-escapes the body.
 
 ```sh
 ${CLAUDE_PLUGIN_ROOT}/scripts/decisions_gate.py repoint --original <original-body-file> --edited <edited-body-file> --out <repointed-body-file>
@@ -574,8 +579,10 @@ against the repointed `--out` file, so the one atomic write below carries the re
 nothing on stdout; each `repoint-refused:` line on stderr names a decision, its old landing and the
 target the accepted edits left unresolved or ambiguous. For each, tell the operator the decision,
 its old landing and the accepted edit that broke it, and ask them to supply a map file for it or to
-reject that edit; once they answer, run the repoint again. Any other exit 2 is a refusal named by
-its `reason-code:` line. A landing already broken before the edits never blocks the write.
+reject that edit; once they answer, run the repoint again. A refusal over a `##` section landing
+that the edits removed or renamed has no map remedy, since map keys are criterion ids: only
+rejecting that edit clears it. Any other exit 2 is a refusal named by its `reason-code:` line. A
+landing already broken before the edits never blocks the write.
 
 1. **One atomic write.** Every `resolved` edit and the review's findings detail apply as a single
    `lore record update --diff` write. Not one write per Critical, and not some of the edits now with
