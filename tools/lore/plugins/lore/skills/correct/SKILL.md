@@ -46,7 +46,10 @@ which setting), never a character, length, prefix, suffix or encoding detail.
 
 - **Known fix: apply it now.** It is never recorded as a task or as a follow-up candidate. Check
   the claim against its source first: the code, the configuration, or the records that settle it,
-  never a reviewer's or a message's quote of it.
+  never a reviewer's or a message's quote of it. A change the operator stated to the criteria,
+  objectives or non-goals of a `ready` or `planned` spec (Step 2a) is exempt: the operator's
+  statement is the source, the code is never checked against it, and a spec that says what the code
+  does not yet do contradicts nothing.
   - The operator stated the fix in their own message and the source confirms it: go on to Step 1,
     unless Step 2 finds the call borderline or the change touches a security-control value. An amend here is `--initiated-by operator`,
     and so is the amend of a change to a ready or planned spec that the operator stated (Step 2a) even when you drafted its wording.
