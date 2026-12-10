@@ -19,11 +19,18 @@ Your dispatch carries these inputs (paths):
 
 ## Decide
 
-1. State the capability the slice frames in a few words, from the title and value claim only.
+1. Pick the words that frame the capability from the title and value claim only. The search guard
+   accepts a query only when every word in it is a word of the title or value claim, one of the
+   template words (existing, library, service, product) or OR, so you do not restate the capability
+   in words of your own: a paraphrase, a synonym or a word from anywhere else is refused.
 2. Search the web for existing libraries, services or products that already do it. Run at most two
    searches, each a generic query of the form
-   `"<capability>" existing library OR service OR product`, and never put a name, path or any other
-   detail from outside the title and value claim in a query. Fetch no page.
+   `"<title and value claim words>" existing library OR service OR product`, built only from those
+   words, the template words, OR and double quotes, with no name, path, colon, minus or plus sign or
+   other detail from outside the title and value claim. Fetch no page. A search the guard refuses
+   for words names the words it did not accept and does not use up one of your two searches: rebuild
+   the query without the named words and search again. A refusal that names no words gives you none
+   to remove: a refusal of a third search is the limit, so do not search again.
 3. Keep at most three candidates. For each, give its name, what it does, and how well it fits the
    capability (what it would cover and what it would not). A search that finds nothing useful leaves
    the list empty.

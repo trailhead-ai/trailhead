@@ -53,7 +53,9 @@ For a run worker the guard denies:
                           service, product) nor a word of the title or value claim in the step's declared
                           web-safe input file (case, a trailing s and a hyphen split do not matter), or is the
                           third search of one attempt. Each search that passes the word checks appends one
-                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder;
+                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder. A denial
+                          for a word names the rejected words (each distinct word once, in query order) in the
+                          reason the hook returns, never in the denials log; every other cause names none;
     retired-role          any Read, Grep, Glob or write by a role no step file names that an open run started
                           (below);
     oneoff-write          any Write, Edit, MultiEdit or NotebookEdit by the one-off worker (below);
@@ -89,7 +91,8 @@ exactly, so a case variant of the attempt folder on a case-sensitive filesystem 
 the run through run_dir.py's own reader
 (the event log), so "open run" and "current worker" mean what the engine means; it never writes run state.
 
-A deny prints one line naming role, tool and rule (never a path or content) and appends
+A deny prints one line naming role, tool and rule (never a path or content, except that a `web-query` refusal for
+a word also names the agent's own rejected query words, as the web-query entry says) and appends
 `<UTC time> role=<role> tool=<tool> rule=<rule>` to `<run directory>/worker-denials.log` (DENIALS_FILE), with
 ` log-only` appended to a line the off switch let through; `latest_denial(run, role)` reads the last blocking
 line of that role back, and the run engine names it when it parks a run after the worker's second failure. A
@@ -539,8 +542,10 @@ def _verdict(rule: str, role: str, tool_name, record_roots: list, env, now):
     _record(record_roots, role, shown, rule, now, log_only)
     if log_only:
         return True, ""
+    named = getattr(rule, "words", None)
+    refused = f"; query words not accepted: {', '.join(named)}" if named else ""
     return False, (
-        f"worker guard denied role={role} tool={shown} rule={rule}; "
+        f"worker guard denied role={role} tool={shown} rule={rule}{refused}; "
         f"the operator can set {LOG_ONLY_ENV}=1 to log denials without blocking"
     )
 
@@ -660,16 +665,34 @@ def _input_words(root: Path, entry: dict) -> list[str]:
     return found
 
 
-def _query_is_allowed(query, allowed_words: list[str]) -> bool:
+def _query_has_plain_shape(query) -> bool:
+    """A non-blank string with no NUL, no `:` and no word led by `-` or `+`: only OR and double quotes as syntax."""
     if not isinstance(query, str) or not query.strip() or "\x00" in query:
         return False
     text = unicodedata.normalize("NFKC", query)
-    if ":" in text or any(t[0] in "-+" for t in text.split()):
-        return False
-    words = _words(query)
-    return bool(words) and all(
-        w == "OR" or w.casefold() in WEB_TEMPLATE_WORDS or any(_same_word(w, a) for a in allowed_words) for w in words
-    )
+    return ":" not in text and not any(t[0] in "-+" for t in text.split())
+
+
+def _rejected_words(query, allowed_words: list[str]) -> list[str]:
+    """The distinct words of a query the word rule refused, in query order; none for any other cause."""
+    if not _query_has_plain_shape(query):
+        return []
+    found: dict[str, str] = {}
+    for w in _words(query):
+        if w == "OR" or w.casefold() in WEB_TEMPLATE_WORDS or any(_same_word(w, a) for a in allowed_words):
+            continue
+        found.setdefault(w.casefold(), w)
+    return list(found.values())
+
+
+def _query_is_allowed(query, allowed_words: list[str]) -> bool:
+    return _query_has_plain_shape(query) and bool(_words(query)) and not _rejected_words(query, allowed_words)
+
+
+class _WordRefusal(str):
+    """The rule name `web-query` for a refusal over words, carrying the rejected words for the returned reason only."""
+
+    words: list[str]
 
 
 def _count_search(root: Path, key: str) -> bool:
@@ -703,8 +726,11 @@ def _web_rule(role, tool, tool_input, steps, root, state, run_rule) -> str | Non
     if isinstance(tool_input, dict) and any(k in tool_input and tool_input[k] != [] for k in WEB_DOMAIN_FILTERS):
         return "web-query"
     query = tool_input.get("query") if isinstance(tool_input, dict) else None
-    if not _query_is_allowed(query, _input_words(root, entry)):
-        return "web-query"
+    allowed_words = _input_words(root, entry)
+    if not _query_is_allowed(query, allowed_words):
+        refusal = _WordRefusal("web-query")
+        refusal.words = _rejected_words(query, allowed_words)
+        return refusal
     parts = run_dir._attempt_parts(state, entry["branch"], state.branches[entry["branch"]].last)
     return None if _count_search(root, "/".join(parts)) else "web-query"
 
