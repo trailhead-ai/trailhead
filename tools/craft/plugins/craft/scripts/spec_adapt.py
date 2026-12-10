@@ -32,7 +32,21 @@ Refusals (exit 1 for a violation of the contract, 2 when the read could not be m
 `malformed-change-history` (2), `lore-failed` / `lore-missing` / `lore-timeout` (2), `invalid-name` (2). A
 refusal prints `spec_adapt.py: reason: ...` and `spec_adapt.py: reason-code: ...` on stderr and prints no facts.
 
-This module is also the library the plan and build rituals use: `read_adaptation` and `parse_adapted_entries`.
+    spec_adapt.py plan --spec S --parent P --entries 3,5 [--vault V] [--run-dir DIR]
+
+`plan` reads the same entries and prints what they call for on the parent, as JSON: `covers-edit` (null, or the
+`covers` and `partial` lists after the edit and the `dropped` ids: every covered or partly covered id that left
+the spec; a reworded id stays and nothing is ever added), `observation-lines-to-drop`, `unbuilt` (children in
+status open or ready that the parent's `craft/handed-out` mark does not name), `built` (every other child),
+`nothing-left` (every covered id left the spec: the plan reports it and empties nothing), `needs-worker`,
+`not-adapted` and `inputs-file`. With `--run-dir` and `needs-worker`, it writes `adapt-inputs.json` (mode 0600,
+credential-scrubbed) there: `spec`, `parent`, `entries` (number, removed, reworded, added), `criteria`
+(`before` and `after`, id to words) and `tasks` (name and body as stored, unbuilt tasks only). A mark that cannot be
+read refuses `unreadable-mark` (exit 1) and a parent whose coverage lines cannot be read `unreadable-parent`;
+nothing is planned or written.
+
+This module is also the library the plan and build rituals use: `read_adaptation`, `parse_adapted_entries`,
+`plan_adaptation` and `write_adapt_inputs`.
 """
 
 from __future__ import annotations
@@ -41,6 +55,7 @@ import argparse
 import json
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -50,9 +65,13 @@ if str(_SCRIPT_DIR) not in sys.path:
 import checklist_gather  # noqa: E402
 import covers_gate  # noqa: E402
 import followup_gather as gather  # noqa: E402
+import found_work  # noqa: E402
+import handed_out  # noqa: E402
 import parent_coverage  # noqa: E402
+import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
+from criterion_gate import scrub_credential_shaped  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "spec_adapt.py"
@@ -60,6 +79,8 @@ ADAPTED_LABEL = "craft/adapted-entries"
 _NUMBER_RE = re.compile(r"[1-9][0-9]{0,8}")
 _DIFF_CRITERION_RE = re.compile(r"^([-+])(- \*\*AC\d+\.\*\*.*)$")
 _ID_RE = re.compile(r"^- \*\*(AC\d+)\.\*\*")
+INPUTS_FILE = "adapt-inputs.json"
+UNBUILT_STATUSES = ("open", "ready")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -211,6 +232,10 @@ def _read_parent(runner, read: sp.SpecRead, parent: str) -> dict:
 def read_adaptation(runner, spec: str, parent: str, numbers, vault: str | None = None) -> dict:
     """The facts of exactly the entries `numbers` names, and the numbers alone of the other entries the parent
     has not adapted to. Reads only; every failure is a `Refusal`."""
+    return _read_adaptation(runner, spec, parent, numbers, vault)[0]
+
+
+def _read_adaptation(runner, spec: str, parent: str, numbers, vault: str | None) -> tuple[dict, sp.SpecRead]:
     spec_name = sp.bare_spec(spec)
     parent_name = parent.removeprefix("task/")
     sw.check_names(parent_name)
@@ -232,7 +257,7 @@ def read_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
     if held:
         raise Refusal(f"the parent has already adapted to entry {', '.join(map(str, held))}", "already-adapted", 1)
     layer = _layer(runner, read)
-    return {
+    doc = {
         "spec": read.name,
         "parent": parent_name,
         "entries": [_entry_facts(runner, read, layer, history, n) for n in wanted],
@@ -242,16 +267,184 @@ def read_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
             if n not in wanted and n not in adapted and entry["at"] >= baseline
         ],
     }
+    return doc, read
 
 
 def _layer(runner, read: sp.SpecRead) -> str:
     return sw.read_record(runner, read.vault, f"spec/{read.name}", "spec-not-found", personal_only=False)[3]
 
 
+# --- the plan -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CoversEdit:
+    """The parent's coverage lists after the edit (`covers`, `partial`) and the ids the edit drops from them."""
+
+    covers: list[str]
+    partial: list[str]
+    dropped: list[str]
+
+
+@dataclass(frozen=True)
+class AdaptPlan:
+    """What the named entries call for on one slice parent. Nothing here is written.
+
+    `covers_edit` is None when no covered or partly covered id left the spec; it is never an id added. A slice
+    whose every covered id left the spec has `nothing_left` set and its `covers_edit` lists empty: the plan does
+    not empty a parent, and a caller refuses it. `unbuilt` is every child in status open or ready that the
+    parent's craft/handed-out mark does not name; `built` is every other child. `needs_worker` is set when the
+    entries removed or reworded a covered id and an unbuilt task exists. `inputs` is the spec-adapter's inputs
+    document (None unless `needs_worker`), written only by `write_adapt_inputs`.
+    """
+
+    spec: str
+    parent: str
+    covers_edit: CoversEdit | None
+    observation_lines_to_drop: list[str]
+    unbuilt: list[str]
+    built: list[str]
+    nothing_left: bool
+    needs_worker: bool
+    not_adapted: list[int]
+    inputs: dict | None
+
+    def as_json(self, inputs_file: str | None = None) -> dict:
+        edit = self.covers_edit
+        return {
+            "spec": self.spec,
+            "parent": self.parent,
+            "covers-edit": None if edit is None else {"covers": edit.covers, "partial": edit.partial, "dropped": edit.dropped},
+            "observation-lines-to-drop": self.observation_lines_to_drop,
+            "unbuilt": self.unbuilt,
+            "built": self.built,
+            "nothing-left": self.nothing_left,
+            "needs-worker": self.needs_worker,
+            "not-adapted": self.not_adapted,
+            "inputs-file": inputs_file,
+        }
+
+
+def _stored(runner, vault: str, name: str) -> plan_write.ParentRead:
+    """A record as stored (body unescaped). Wraps plan_write's private `_read_in`, the one place this module
+    reaches it, which plan_apply reads task bodies through as well."""
+    return plan_write._read_in(runner, vault, name)
+
+
+def _children(runner, vault: str, parent: str) -> list[tuple[str, str]]:
+    """(name, status) of every task whose parent is `parent`, dropped ones included. Wraps found_work's private
+    `_children_of`, the one place this module reaches it."""
+    try:
+        return found_work._children_of(runner, vault, parent)
+    except found_work.Refusal as r:
+        raise Refusal("the task list could not be read", r.reason_code, 2) from None
+
+
+def _criteria_words(facts: dict, current: dict[str, str]) -> dict[str, dict[str, str]]:
+    before: dict[str, str] = {}
+    after: dict[str, str] = {}
+    for entry in facts["entries"]:
+        for cid, words in entry["removed-words"].items():
+            before.setdefault(cid, words)
+            after.pop(cid, None)
+        for change in entry["reworded"]:
+            before.setdefault(change["id"], change["before"])
+            after[change["id"]] = change["after"]
+        for cid in entry["added"]:
+            if cid in current:
+                after[cid] = _clean(_words(current[cid]))
+    return {"before": before, "after": after}
+
+
+def plan_adaptation(runner, spec: str, parent: str, numbers, vault: str | None = None) -> AdaptPlan:
+    """The covers edit, the observation lines to drop and the unbuilt task set the entries `numbers` name call
+    for on `parent`. Reads only. Every failure is a `Refusal`, and a parent whose handed-out mark cannot be read
+    refuses `unreadable-mark` before anything is planned, so no task is ever taken for unbuilt on a guess."""
+    facts, read = _read_adaptation(runner, spec, parent, numbers, vault)
+    name = facts["parent"]
+    handed = set(handed_out.read_handed_out(runner, name))
+    coverage = parent_coverage.ParentCoverage(_stored(runner, read.vault, name).body)
+    held = [*coverage.covers, *coverage.partial]
+    removed = {cid for entry in facts["entries"] for cid in entry["removed"]}
+    reworded = {change["id"] for entry in facts["entries"] for change in entry["reworded"]}
+    dropped = sorted(removed & set(held), key=_id_order)
+    edit = None
+    if dropped:
+        edit = CoversEdit(
+            covers=[c for c in coverage.covers if c not in dropped],
+            partial=[c for c in coverage.partial if c not in dropped],
+            dropped=dropped,
+        )
+    children = sorted(_children(runner, read.vault, name))
+    unbuilt = [n for n, status in children if status in UNBUILT_STATUSES and n not in handed]
+    built = [n for n, _ in children if n not in unbuilt]
+    nothing_left = edit is not None and not edit.covers and not edit.partial
+    needs_worker = bool((removed | reworded) & set(held)) and bool(unbuilt)
+    inputs = None
+    if needs_worker:
+        inputs = {
+            "spec": facts["spec"],
+            "parent": name,
+            "entries": [
+                {
+                    "number": entry["number"],
+                    "removed": entry["removed"],
+                    "reworded": entry["reworded"],
+                    "added": entry["added"],
+                }
+                for entry in facts["entries"]
+            ],
+            "criteria": _criteria_words(facts, _criterion_map(read.body)),
+            "tasks": [{"name": n, "body": _stored(runner, read.vault, n).body} for n in unbuilt],
+        }
+    return AdaptPlan(
+        spec=facts["spec"],
+        parent=name,
+        covers_edit=edit,
+        observation_lines_to_drop=[c for c in dropped if c in coverage.obs_lines],
+        unbuilt=unbuilt,
+        built=built,
+        nothing_left=nothing_left,
+        needs_worker=needs_worker,
+        not_adapted=facts["not-adapted"],
+        inputs=inputs,
+    )
+
+
+def _scrubbed(value):
+    if isinstance(value, str):
+        return scrub_credential_shaped(value)
+    if isinstance(value, list):
+        return [_scrubbed(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _scrubbed(v) for k, v in value.items()}
+    return value
+
+
+def write_adapt_inputs(result: AdaptPlan, run_dir) -> Path | None:
+    """Write the spec-adapter's inputs file, `adapt-inputs.json` (mode 0600), into `run_dir` and return its path;
+    None, and no file, when the plan calls for no worker. Every string in it is credential-scrubbed. Keys: `spec`,
+    `parent`, `entries` (number, removed, reworded, added per entry), `criteria` (`before` and `after`: id to
+    words) and `tasks` (name and body as stored, unbuilt tasks only)."""
+    if result.inputs is None:
+        return None
+    path = Path(run_dir) / INPUTS_FILE
+    sp.write_json_atomically(str(path), _scrubbed(result.inputs))
+    return path
+
+
 def read_command(args, runner) -> int:
     numbers = parse_entry_numbers(args.entries)
     doc = read_adaptation(runner, args.spec, args.parent, numbers, args.vault)
     print(json.dumps(doc, indent=2))
+    return 0
+
+
+def plan_command(args, runner) -> int:
+    numbers = parse_entry_numbers(args.entries)
+    result = plan_adaptation(runner, args.spec, args.parent, numbers, args.vault)
+    written = write_adapt_inputs(result, args.run_dir) if args.run_dir else None
+    print(json.dumps(result.as_json(written.name if written else None), indent=2))
     return 0
 
 
@@ -263,6 +456,12 @@ def _parse(argv: list[str]):
     p.add_argument("--parent", required=True)
     p.add_argument("--entries", required=True)
     p.add_argument("--vault")
+    q = sub.add_parser("plan")
+    q.add_argument("--spec", required=True)
+    q.add_argument("--parent", required=True)
+    q.add_argument("--entries", required=True)
+    q.add_argument("--vault")
+    q.add_argument("--run-dir")
     return ap.parse_args(argv)
 
 
@@ -270,7 +469,7 @@ def main(argv: list[str], runner=None) -> int:
     runner = runner or gather.lore_runner
     try:
         args = _parse(argv)
-        return read_command(args, runner)
+        return (plan_command if args.command == "plan" else read_command)(args, runner)
     except Refusal as r:
         return emit_refusal(PROG, r)
 

@@ -357,3 +357,285 @@ def test_the_library_refuses_a_number_that_is_not_a_positive_integer(numbers, lo
     with pytest.raises(Refusal) as caught:
         sa.read_adaptation(lore, "the-spec", "the-slice", numbers)
     assert caught.value.reason_code == "bad-entry"
+
+
+# --- the plan: the covers edit and the unbuilt task set an amend calls for --------------------------------------
+
+PLAN_CRITERIA = {f"AC{n}": f"Thing {n} works. *Verified by: automated assertion.*" for n in range(1, 6)}
+PLAN_PARENT = (
+    "**Value claim:** You can do things.\n\n"
+    "**Covers:** AC1, AC2, AC3\n"
+    "**Partially covers:** AC4\n\n"
+    "## Criterion observations\n\n"
+    "- **AC1** — automated-assertion — tests/test_a.py::test_one\n"
+    "- **AC2** — automated-assertion — tests/test_a.py::test_two\n"
+    "- **AC3** — automated-assertion — tests/test_a.py::test_three\n"
+    "- **AC4** — pending-check — later\n"
+)
+CHILD_BODY = (
+    "**Delivers:** Delivers the thing for {name}.\n\n**Test contract:**\n\n- it works\n\n**Files:** src/{name}.py\n"
+)
+INPUT_KEYS = {"spec", "parent", "entries", "criteria", "tasks"}
+SENTINEL = "SPEC-ONLY-SENTINEL-PARAGRAPH"
+
+
+@pytest.fixture
+def run_dir(tmp_path):
+    path = tmp_path / "run"
+    path.mkdir()
+    return path
+
+
+def seed_plan(lore, children=(), mark=None, parent_body=PLAN_PARENT, spec_questions=None):
+    """A ready spec of five criteria, an open slice parent covering AC1-AC3 (AC4 partly), and `children`, each a
+    (name, status) under that parent; `mark` is the parent's craft/handed-out label."""
+    seed_spec(lore, "the-spec", spec_body(PLAN_CRITERIA, questions=spec_questions))
+    labels = ("craft/slice-parent=",) + ((f"craft/handed-out={mark}",) if mark is not None else ())
+    seed_task(lore, "the slice", parent_body, "in-progress", "spec/the-spec", labels=labels)
+    for name, status in children:
+        done = lore(
+            ["record", "create", "--kind", "task", "--title", name, "--status", status, "--parent", "the-slice"],
+            CHILD_BODY.format(name=name),
+        )
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.split()[0] == f"task/{name}", done.stdout
+
+
+def plan_after_amend(lore):
+    amend(lore, without("AC2"))
+    return plan(lore)
+
+
+def without(*ids):
+    return {k: v for k, v in PLAN_CRITERIA.items() if k not in ids}
+
+
+def plan(lore, numbers=(1,)):
+    return sa.plan_adaptation(lore, "the-spec", "the-slice", list(numbers))
+
+
+@pytest.mark.parametrize(
+    ("removed", "covers", "partial", "dropped", "obs"),
+    [
+        (("AC2",), ["AC1", "AC3"], ["AC4"], ["AC2"], ["AC2"]),
+        (("AC4",), ["AC1", "AC2", "AC3"], [], ["AC4"], ["AC4"]),
+        (("AC1", "AC3", "AC4"), ["AC2"], [], ["AC1", "AC3", "AC4"], ["AC1", "AC3", "AC4"]),
+        (("AC1", "AC2", "AC3"), [], ["AC4"], ["AC1", "AC2", "AC3"], ["AC1", "AC2", "AC3"]),
+    ],
+    ids=["one-covered", "one-partial", "many", "covers-emptied-partial-kept"],
+)
+def test_a_covered_criterion_that_left_the_spec_is_dropped_from_covers_and_partially_covers(
+    removed, covers, partial, dropped, obs, lore
+):
+    seed_plan(lore)
+    amend(lore, without(*removed))
+    got = plan(lore)
+    assert got.covers_edit == sa.CoversEdit(covers=covers, partial=partial, dropped=dropped)
+    assert got.observation_lines_to_drop == obs
+    assert got.nothing_left is False
+
+
+def test_a_criterion_the_parent_does_not_cover_that_left_the_spec_changes_nothing(lore):
+    seed_plan(lore)
+    amend(lore, without("AC5"))
+    got = plan(lore)
+    assert (got.covers_edit, got.observation_lines_to_drop, got.nothing_left, got.needs_worker) == (None, [], False, False)
+
+
+def test_removing_every_covered_criterion_reports_a_slice_with_nothing_left(lore):
+    seed_plan(lore)
+    amend(lore, without("AC1", "AC2", "AC3", "AC4"))
+    got = plan(lore)
+    assert got.nothing_left is True
+    assert got.covers_edit == sa.CoversEdit(covers=[], partial=[], dropped=["AC1", "AC2", "AC3", "AC4"])
+
+
+def test_a_reworded_covered_criterion_stays_covered_and_calls_for_a_worker(lore):
+    seed_plan(lore, children=[("alpha", "open")])
+    amend(lore, {**PLAN_CRITERIA, "AC2": "Thing 2 works faster. *Verified by: automated assertion.*"})
+    got = plan(lore)
+    assert (got.covers_edit, got.observation_lines_to_drop, got.nothing_left) == (None, [], False)
+    assert got.needs_worker is True
+
+
+def test_a_split_never_adds_the_new_numbers_to_the_parent(lore):
+    seed_plan(lore)
+    split = without("AC2")
+    split["AC6"] = "Thing 2 opens. *Verified by: manual check.*"
+    split["AC7"] = "Thing 2 closes. *Verified by: manual check.*"
+    amend(lore, split)
+    got = plan(lore)
+    assert got.covers_edit == sa.CoversEdit(covers=["AC1", "AC3"], partial=["AC4"], dropped=["AC2"])
+
+
+def test_a_merge_drops_the_absorbed_criterion_and_keeps_the_survivor_covered(lore):
+    seed_plan(lore)
+    merged = without("AC3")
+    merged["AC1"] = "Things 1 and 3 work. *Verified by: automated assertion.*"
+    amend(lore, merged)
+    got = plan(lore)
+    assert got.covers_edit == sa.CoversEdit(covers=["AC1", "AC2"], partial=["AC4"], dropped=["AC3"])
+
+
+def test_two_entries_drop_what_each_removed(lore):
+    seed_plan(lore)
+    amend(lore, without("AC1"))
+    amend(lore, without("AC1", "AC4"))
+    got = plan(lore, (1, 2))
+    assert got.covers_edit == sa.CoversEdit(covers=["AC2", "AC3"], partial=[], dropped=["AC1", "AC4"])
+
+
+def test_an_entry_the_plan_was_not_given_is_not_acted_on(lore):
+    seed_plan(lore)
+    amend(lore, without("AC1"))
+    amend(lore, without("AC1", "AC4"))
+    one = plan(lore, (1,))
+    assert one.covers_edit == sa.CoversEdit(covers=["AC2", "AC3"], partial=["AC4"], dropped=["AC1"])
+    assert one.not_adapted == [2]
+
+
+@pytest.mark.parametrize(
+    ("status", "unbuilt"),
+    [("open", True), ("ready", True), ("done", False), ("blocked", False), ("in-progress", False), ("dropped", False)],
+)
+def test_only_an_open_or_ready_child_is_unbuilt(status, unbuilt, lore):
+    seed_plan(lore, children=[("alpha", status)])
+    amend(lore, without("AC2"))
+    got = plan(lore)
+    assert (got.unbuilt, got.built) == ((["alpha"], []) if unbuilt else ([], ["alpha"]))
+
+
+def test_unbuilt_and_built_split_every_child_and_the_worker_input_holds_only_the_unbuilt(lore, run_dir):
+    seed_plan(lore, children=[("alpha", "open"), ("bravo", "done"), ("charlie", "ready"), ("delta", "dropped")])
+    amend(lore, without("AC2"))
+    got = plan(lore)
+    assert (got.unbuilt, got.built) == (["alpha", "charlie"], ["bravo", "delta"])
+    path = sa.write_adapt_inputs(got, run_dir)
+    assert [t["name"] for t in json.loads(path.read_text())["tasks"]] == ["alpha", "charlie"]
+
+
+def test_a_ready_task_the_handed_out_mark_names_is_built_and_stays_out_of_the_worker_input(lore, run_dir):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready"), ("charlie", "open")], mark="alpha")
+    amend(lore, without("AC2"))
+    got = plan(lore)
+    assert (got.unbuilt, got.built) == (["bravo", "charlie"], ["alpha"])
+    path = sa.write_adapt_inputs(got, run_dir)
+    assert [t["name"] for t in json.loads(path.read_text())["tasks"]] == ["bravo", "charlie"]
+
+
+def test_an_open_task_the_mark_names_is_built_too(lore):
+    seed_plan(lore, children=[("alpha", "open")], mark="alpha")
+    amend(lore, without("AC2"))
+    got = plan(lore)
+    assert (got.unbuilt, got.built) == ([], ["alpha"])
+
+
+def test_a_mark_naming_a_task_that_is_not_a_child_changes_nothing(lore):
+    seed_plan(lore, children=[("alpha", "ready")], mark="stranger")
+    amend(lore, without("AC2"))
+    got = plan(lore)
+    assert (got.unbuilt, got.built) == (["alpha"], [])
+
+
+def test_an_unreadable_handed_out_mark_refuses_and_plans_nothing(lore, run_dir):
+    seed_plan(lore, children=[("alpha", "ready")], mark="not a list;")
+    amend(lore, without("AC2"))
+    with pytest.raises(Refusal) as caught:
+        plan(lore)
+    assert caught.value.reason_code == "unreadable-mark"
+    rc = sa.main(
+        ["plan", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--run-dir", str(run_dir)],
+        runner=lore,
+    )
+    assert (rc, list(run_dir.iterdir())) == (1, [])
+
+
+def test_a_parent_whose_coverage_lines_cannot_be_read_is_refused_unreadable_parent(lore):
+    seed_plan(lore, children=[("alpha", "open")], parent_body=PLAN_PARENT + "\n**Covers:** AC5\n")
+    amend(lore, without("AC2"))
+    with pytest.raises(Refusal) as caught:
+        plan(lore)
+    assert caught.value.reason_code == "unreadable-parent"
+
+
+def test_an_amend_touching_no_covered_criterion_writes_no_worker_input(lore, run_dir):
+    seed_plan(lore, children=[("alpha", "open")])
+    amend(lore, {**PLAN_CRITERIA, "AC5": "Thing 5 changed. *Verified by: manual check.*"})
+    got = plan(lore)
+    assert (got.covers_edit, got.needs_worker, got.unbuilt) == (None, False, ["alpha"])
+    assert sa.write_adapt_inputs(got, run_dir) is None
+    assert list(run_dir.iterdir()) == []
+
+
+def test_a_removal_with_no_unbuilt_task_calls_for_no_worker(lore, run_dir):
+    seed_plan(lore, children=[("alpha", "done")])
+    amend(lore, without("AC2"))
+    got = plan(lore)
+    assert got.needs_worker is False
+    assert sa.write_adapt_inputs(got, run_dir) is None
+
+
+def test_the_inputs_file_holds_exactly_the_listed_keys_and_is_private(lore, run_dir):
+    seed_plan(lore, children=[("alpha", "open")], spec_questions=SENTINEL)
+    amend(lore, {**without("AC2"), "AC1": "Thing 1 works better. *Verified by: automated assertion.*"})
+    path = sa.write_adapt_inputs(plan(lore), run_dir)
+    doc = json.loads(path.read_text())
+    assert path == run_dir / "adapt-inputs.json"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert set(doc) == INPUT_KEYS
+    assert (doc["spec"], doc["parent"]) == ("the-spec", "the-slice")
+    assert doc["criteria"] == {
+        "before": {"AC1": "Thing 1 works.", "AC2": "Thing 2 works."},
+        "after": {"AC1": "Thing 1 works better."},
+    }
+    assert [(e["number"], e["removed"], [r["id"] for r in e["reworded"]]) for e in doc["entries"]] == [
+        (1, ["AC2"], ["AC1"])
+    ]
+    assert doc["tasks"] == [{"name": "alpha", "body": CHILD_BODY.format(name="alpha")}]
+    assert SENTINEL not in path.read_text()
+
+
+def test_the_inputs_file_scrubs_a_credential_shaped_text_from_a_task_body(lore, run_dir):
+    secret = "ghp_" + "a1B2c3D4" * 4 + "wxyz"
+    seed_plan(lore, children=[("alpha", "open")])
+    revision = json.loads(lore(["record", "show", "--json", "task/alpha"]).stdout)["revision"]
+    planted = lore(["record", "update", "task/alpha", "--base", revision], CHILD_BODY.format(name="alpha") + f"\nkey {secret}\n")
+    assert planted.returncode == 0, planted.stderr
+    got = plan_after_amend(lore)
+    assert secret in got.inputs["tasks"][0]["body"]
+    path = sa.write_adapt_inputs(got, run_dir)
+    text = path.read_text()
+    assert secret not in text
+    assert "[redacted]" in text
+
+
+def test_the_plan_command_prints_the_plan_and_writes_the_inputs_into_the_run_directory(lore, capsys, run_dir):
+    seed_plan(lore, children=[("alpha", "open"), ("bravo", "done")])
+    amend(lore, without("AC2"))
+    rc = sa.main(
+        ["plan", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--run-dir", str(run_dir)],
+        runner=lore,
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out == {
+        "spec": "the-spec",
+        "parent": "the-slice",
+        "covers-edit": {"covers": ["AC1", "AC3"], "partial": ["AC4"], "dropped": ["AC2"]},
+        "observation-lines-to-drop": ["AC2"],
+        "unbuilt": ["alpha"],
+        "built": ["bravo"],
+        "nothing-left": False,
+        "needs-worker": True,
+        "not-adapted": [],
+        "inputs-file": "adapt-inputs.json",
+    }
+    assert json.loads((run_dir / "adapt-inputs.json").read_text())["spec"] == "the-spec"
+
+
+def test_the_plan_command_writes_no_record(lore, capsys, run_dir):
+    seed_plan(lore, children=[("alpha", "open")])
+    amend(lore, without("AC2"))
+    before = revisions(lore, ["spec/the-spec", "task/the-slice", "task/alpha"])
+    sa.main(["plan", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1"], runner=lore)
+    assert revisions(lore, ["spec/the-spec", "task/the-slice", "task/alpha"]) == before
