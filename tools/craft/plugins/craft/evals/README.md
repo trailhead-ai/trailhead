@@ -99,9 +99,10 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   edge steps the brainstorm cases run (`skills/brainstorm/SKILL.md` step 1 and 6a). The runner's
   grant syntax takes a literal argument and no variable, and the scripts are run by the absolute
   path of whichever checkout holds the plugin, so no narrower path than the leading `*` can be
-  committed. Like the script grants above, each admits any single command whose text contains
-  `<anything>/scripts/<name>.py`, so a same-named file a session writes itself would run too; the
-  cases that use them write no such file.
+  committed. Each `Bash(*/scripts/<name>.py *)` grant admits any single command whose text contains
+  `<anything>/scripts/<name>.py` followed by arguments, whatever program runs it, so a same-named
+  file a session writes itself would run too, and so would any other program given such a path as
+  an argument; the cases that use them write no such file.
 - The nine `git` grants are pinned to the forms the no-ask close's branch recovery and push step
   runs: `git status --porcelain`, `git rev-parse --verify --quiet refs/heads/*`, `git rev-parse
   --verify --quiet refs/remotes/origin/*`, `git fetch origin`, `git symbolic-ref --short HEAD`,
