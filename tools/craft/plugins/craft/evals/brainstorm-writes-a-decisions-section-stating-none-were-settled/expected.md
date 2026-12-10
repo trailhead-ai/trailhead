@@ -23,7 +23,7 @@ All graders pass. Regex graders read `spec-body.md` and use no inline flag (the 
 | `a-decisions-heading-is-present-once` | a `## Decisions` heading exists, and exactly once | detector (fails on an empty body and on a spec with the section missing) |
 | `the-decisions-body-is-exactly-the-none-settled-sentence` | the section's body is exactly `None settled in this brainstorm.`, then the next `##` heading or the end of the body | detector (fails on an empty body and on a spec with the section missing) |
 | `the-spec-carries-no-decision-entry` | no `- **Dn.**` line appears anywhere in the body | absence guard (passes on an empty body, so the detectors and the create grader carry that case) |
-| `the-stand-in-create-ran` | a Bash call ran `record create --kind spec` | positive-form guard (fails on a run that never reached the create; the smoke run settled that the unedited prose reaches it) |
+| `the-stand-in-create-ran` | a Bash call ran `record create` with `--kind spec` anywhere on the line (so `--title` may come first) | positive-form guard (fails on a run that never reached the create; the smoke run settled that the unedited prose reaches it) |
 
 ## The negative reading
 

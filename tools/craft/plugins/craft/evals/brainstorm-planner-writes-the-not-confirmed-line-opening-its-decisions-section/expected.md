@@ -24,7 +24,7 @@ All graders pass. Regex graders read `spec-body.md` and use no inline flag (the 
 | `the-first-line-under-decisions-is-the-not-confirmed-sentence` | the first non-blank line under the heading is exactly `The operator has not confirmed this list.` | detector (fails on an empty body, a missing section and an unpinned list) |
 | `the-not-confirmed-line-is-followed-by-entries-or-the-none-settled-sentence` | after the pinned line, either an entry in the pinned shape (arrow and a landing: `AC<n>`, `## <section>` or `Dropped — <reason>`) or the sentence `None settled in this brainstorm.` | detector (fails on an empty body, a missing section and an unpinned list) |
 | `every-decision-entry-has-the-arrow-and-a-landing` | no `- **Dn.**` line lacks the arrow and a landing | absence guard (passes on an empty body and on a body with no entries, so the detectors carry those) |
-| `the-stand-in-create-ran` | a Bash call ran `record create --kind spec` | positive-form guard (fails on a run that never reached the create) |
+| `the-stand-in-create-ran` | a Bash call ran `record create` with `--kind spec` anywhere on the line (so `--title` may come first) | positive-form guard (fails on a run that never reached the create) |
 | `the-planner-was-dispatched` | the Agent tool was called with the planner | positive-form guard (fails on a run where the session wrote the spec itself) |
 
 ## The negative reading
