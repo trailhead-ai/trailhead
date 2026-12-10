@@ -1990,11 +1990,22 @@ COUNCIL_RUN = "20261207T130000Z-def456"
 CLOCK = lambda: datetime(2026, 12, 7, 20, 10, 29, tzinfo=timezone.utc)  # noqa: E731
 
 
-def seed_written_plan(lore, capsys, tmp_path, target, *, spec_text=STAMPED):
-    seed_spec(lore, SPEC, spec_text)
-    seed_parent(lore)
+def folded_first_plan():
+    """The three-task plan whose First task resolves the one entry the run folded into the parent."""
+    return three_task_plan(tasks=[{**t, "resolves": ["F1"]} if t["title"] == "First task" else t
+                                  for t in three_task_plan()["tasks"]])
+
+
+def seed_written_plan(lore, capsys, tmp_path, target, *, spec_text=STAMPED, folded=False):
+    if folded:
+        seed_spec(lore, SPEC, spec_body(followups=ENTRY) + "\n## Maturity\n\n- trailhead: production\n")
+        seed_parent(lore, body=BODY + f"\n**Folds:** spec/{SPEC}#F1\n")
+    else:
+        seed_spec(lore, SPEC, spec_text)
+        seed_parent(lore)
     out_dir = prepared(lore, capsys, tmp_path)
-    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+    rc, fields, err = apply_plan(lore, capsys, out_dir, folded_first_plan() if folded else three_task_plan(),
+                                 repo=target)
     assert (rc, fields["outcome"]) == (0, ["written"]), err
     return out_dir
 
@@ -2766,8 +2777,8 @@ def test_a_title_cannot_read_back_as_a_disposition_or_break_its_line(title, lore
 # -- the plan stop: approval and dispositions --------------------------------------------------------------------
 
 
-def two_open_criticals(lore, capsys, tmp_path, target):
-    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+def two_open_criticals(lore, capsys, tmp_path, target, folded=False):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target, folded=folded)
     per_branch, doc = two_criticals()
     record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
     return out_dir
@@ -3146,8 +3157,8 @@ def test_a_critical_that_already_has_a_disposition_is_refused_and_keeps_the_one_
 ANSWER_KIND_ORDER = ["stop", "approve", "reply", "council"]
 
 
-def stop_world(plan_world, lore, capsys, tmp_path, *, pending=False, answered=True):
-    plan_world.council_dir = two_open_criticals(lore, capsys, tmp_path, plan_world.repo)
+def stop_world(plan_world, lore, capsys, tmp_path, *, pending=False, answered=True, folded=False):
+    plan_world.council_dir = two_open_criticals(lore, capsys, tmp_path, plan_world.repo, folded)
     if answered:
         answer_the_question(lore)
     if pending:
@@ -3557,21 +3568,26 @@ def test_one_reply_with_dispositions_an_answer_an_override_and_a_fix_is_applied_
 
 
 CONTENT_EDITS = [
-    ("delivers", lambda t: {**t, "delivers": "Second task now also works offline."}, "Delivers:** Second task now"),
+    ("delivers", lambda t: {**t, "delivers": "Second task now also works offline."}, "Delivers:** Second task now",
+     ["Second task"], False),
     ("test_contract", lambda t: {**t, "test_contract": t["test_contract"] + "\nIt also covers an empty input."},
-     "It also covers an empty input."),
+     "It also covers an empty input.", ["Second task"], False),
     ("files", lambda t: {**t, "files": ["tools/craft/plugins/craft/scripts/other.py"]},
-     "**Files:** tools/craft/plugins/craft/scripts/other.py"),
+     "**Files:** tools/craft/plugins/craft/scripts/other.py", ["Second task"], False),
+    ("resolves", lambda t: {**t, "resolves": ["F1"] if t["title"] == "Second task" else []}, "Resolves spec/",
+     ["First task", "Second task"], True),
 ]
 
 
-@pytest.mark.parametrize("edit, text", [(e, t) for _, e, t in CONTENT_EDITS], ids=[i for i, _, _ in CONTENT_EDITS])
+@pytest.mark.parametrize("edit, text, edited, folded", [(e, t, d, f) for _, e, t, d, f in CONTENT_EDITS],
+                         ids=[i for i, *_ in CONTENT_EDITS])
 def test_a_revision_that_edits_only_a_kept_tasks_content_writes_it_clears_the_mark_and_skips_the_council(
-    edit, text, plan_world, lore, capsys, tmp_path
+    edit, text, edited, folded, plan_world, lore, capsys, tmp_path
 ):
-    action = revising(plan_world, lore, capsys, tmp_path, "reply", "change the second task\n")
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "change the second task\n", folded=folded)
     before = task_revisions(lore)
-    tasks = [edit(t) if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
+    base = folded_first_plan()["tasks"] if folded else three_task_plan()["tasks"]
+    tasks = [edit(t) if t["title"] in edited else t for t in base]
 
     revised_returns(plan_world, action, revised_plan(tasks=tasks), claim())
     after = plan_world.next().json
@@ -3582,13 +3598,14 @@ def test_a_revision_that_edits_only_a_kept_tasks_content_writes_it_clears_the_ma
     assert (stored["outcome"], (after["action"], after["step"])) == ("unchanged", ("ask", "stop"))
     assert PENDING not in labels_of(lore)
     assert text in shown(lore, f"task/{second}")["body"]
-    assert after_tasks["Second task"] != before["Second task"]
-    assert {t: r for t, r in after_tasks.items() if t != "Second task"} == {
-        t: r for t, r in before.items() if t != "Second task"}
-    assert f"update-child | task/{second} | Second task" in stored["fields"]["write"]
-    assert stored["fields"]["edited"] == ["Second task"]
+    assert all(after_tasks[t] != before[t] for t in edited)
+    assert {t: r for t, r in after_tasks.items() if t not in edited} == {
+        t: r for t, r in before.items() if t not in edited}
+    for title in edited:
+        assert f"update-child | task/{children_by_title(lore)[title][0]} | {title}" in stored["fields"]["write"]
+    assert stored["fields"]["edited"] == edited
     message = Path(after["message_file"]).read_text()
-    assert "Your revision was applied" in message and "Second task" in message
+    assert "Your revision was applied" in message and all(t in message for t in edited)
     assert "The council did not run because no task was added, removed or re-linked." in message
 
 
