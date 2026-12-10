@@ -246,8 +246,12 @@ brainstorm.`:
 The operator has not confirmed this list.
 ```
 
-And in anything you copy word for word into the spec, replace a credential, token or personal datum
-with `[withheld]`, never the real value.
+And in every durable write you make (the spec, decision records, deferred tasks, a record title or
+label on the command line, and any brief you dispatch), replace a credential, an access token or
+other secret, and a personal contact detail (an email address, a phone number, a postal address)
+with `[withheld]`, never the real value. A name that was decided, such as a command name or an
+owner, is kept. The saved spec marks each withheld value as `[withheld]`, and the builder gets the
+real value from the operator.
 
 **Fill `## Maturity` from step 1's own resolution** — one `- <camp member name>: <level>` line per
 repository this work touches, naming the level step 1 already resolved for it. Keep the template's

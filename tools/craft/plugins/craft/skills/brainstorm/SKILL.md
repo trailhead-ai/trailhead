@@ -394,11 +394,18 @@ you grilled too little. Do not proceed past this gate until:
   grilling.
 - **Read every decided specific back word for word.** The understanding is played back in your own
   words; the decided specifics are not. Quote each decision on step 3's list exactly as the operator
-  said it, numbered, so the operator confirms the wording itself rather than a paraphrase. Replace
-  any credential, token or personal datum (a secret, an access token, an email address, a person's
-  name or phone number) with the fixed placeholder `[withheld]` in that quote, and say in the
-  read-back that a value was withheld: the entry visibly differs from what the operator said, and
-  the real value never reaches the spec.
+  said it, numbered, so the operator confirms the wording itself rather than a paraphrase. The
+  playback is spoken in the session and is not saved: it carries every value as the operator gave
+  it, a secret or contact detail inside a decided wording included. Tell the operator in the
+  read-back which values will be withheld from the saved record, so the list they confirm and the
+  list that is saved differ knowingly.
+- **Withhold secrets and contact details from everything saved.** Every durable write this session
+  makes (the spec, a decision record, a session candidate, a deferred task, a record title or label
+  on the command line, and any brief dispatched to a subagent) replaces a credential, an access
+  token or other secret, and a personal contact detail (an email address, a phone number, a postal
+  address) with the fixed placeholder `[withheld]`, never the real value. The playback is the only
+  place the real value is spoken. A name the operator decided, such as a command name or an owner, is
+  a decision and is kept as they said it.
 - **A decision the operator adds or corrects is folded in, then the list is read back again.**
   Update the list, then read the whole corrected list back word for word and wait for the yes again.
   A corrected decision replaces its earlier wording: the superseded wording appears nowhere in the
@@ -411,7 +418,7 @@ you grilled too little. Do not proceed past this gate until:
   Create nothing until they say yes. A decision the operator moves to a deferred task here gets its
   task through step 3's Defer (a `task` record with a revisit condition, under the title the
   operator names), created after the operator's yes and before step 6a writes the spec. The deferred
-  task's body quotes the decisions it takes over word for word, with the same `[withheld]` rule. If
+  task's body quotes the decisions it takes over word for word, under the withhold rule above. If
   the operator refuses a proposed drop, the decision stays: it lands at its criterion or section,
   never as `Dropped`, and stays out of every deferred task body. A decision moved to a deferred task
   lands in the Decisions list as `→ ## Open Questions / Risks`, and that section names the deferred
@@ -447,7 +454,7 @@ So, when discovery spans more than one spec:
    move keeps that piece in this spec. After the yes, reusing step 3's Defer mechanism, capture each
    piece you are not speccing now as a deferred `task` record with a revisit condition —
    `lore record create --kind task --status open` — quoting the decisions it takes over word for
-   word (with the `[withheld]` rule), and note them in the spec you do write, under
+   word (under the withhold rule), and note them in the spec you do write, under
    `Open Questions / Risks`. Spoken advice does not survive the session: without this, the next
    session or a teammate re-runs the whole grill to rediscover what you already found.
 
@@ -492,8 +499,11 @@ brainstorm.` and no entry. Place each specific where it belongs, and nowhere els
 - a rejected decision lands as `Dropped — <reason>` in the Decisions list only, and its wording
   appears in no other section.
 
-Replace any credential, token or personal datum in anything you copy word for word — the sub-points,
-the Decisions entries — with `[withheld]`, never the real value.
+The withhold rule of step 5 holds for everything you copy word for word and for every other write
+this session makes: the sub-points, the Decisions entries, decision records, session candidates,
+deferred tasks, record titles on the command line, and any brief you dispatch carry `[withheld]`,
+never the real value. The saved spec marks each withheld value as `[withheld]`, and the builder gets
+the real value from the operator.
 
 **Fill `## Maturity` from step 1's own resolution** — one `- <camp member name>: <level>` line per
 repository this work touches, naming the level step 1 already resolved for it, whether declared or
@@ -624,8 +634,8 @@ Before declaring brainstorming done, verify the checklist:
 - [ ] `## Decisions` is in the spec, written from the list the operator last confirmed: every entry
   has the literal arrow and a landing (criterion numbers, `##` names, or `Dropped — <reason>`), or
   the section is the none-settled sentence; every drop and move was read back with its reason and
-  the operator said yes before the spec was written; no credential, token or personal datum appears,
-  `[withheld]` stands in its place
+  the operator said yes before the spec was written; no secret or contact detail appears in the spec or in any
+  other record saved this session, `[withheld]` stands in its place
 - [ ] UI direction is locked (if applicable) — described verbally in the spec
 - [ ] The exit artifact is written and shared with the user (the `lore record create` path) — the
   one spec
