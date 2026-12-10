@@ -465,6 +465,21 @@ def test_every_pull_request_refusal_code_has_a_remedy_that_differs_from_every_ot
     assert sorted(choices_of(text)) == ["stop"]
 
 
+REBUILD_REFUSALS = ["not-pr-closed", "not-a-done-slice-parent", "task-not-found", "status-not-allowed"]
+
+
+@pytest.mark.parametrize("code", REBUILD_REFUSALS)
+def test_a_rebuild_refusal_that_stored_no_remedy_still_tells_the_operator_the_next_step(code, tmp_path):
+    text = stop_message(tmp_path, "stop-blocked", "refused", {"reason-code": [code]})
+    assert f"({code})" in text and len(remedy_of(text)) > len("Remedy: .")
+    assert sorted(choices_of(text)) == ["stop"]
+
+
+def test_a_stored_remedy_is_shown_in_place_of_the_fallback(tmp_path):
+    text = stop_message(tmp_path, "stop-blocked", "refused", {"reason-code": ["pr-changed"], "remedy": ["do the thing"]})
+    assert remedy_of(text) == "Remedy: do the thing."
+
+
 def test_a_refusal_code_the_render_table_lacks_fails_its_row(tmp_path, monkeypatch):
     monkeypatch.setattr(ship_state, "REFUSAL_CODES", ship_state.REFUSAL_CODES | {"brand-new-code"})
     with pytest.raises(sr.RenderError):

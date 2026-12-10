@@ -423,13 +423,23 @@ def _ship_refusal_lines(code: str, fields: dict[str, list[str]]) -> list[str]:
             f"Remedy: {_ship_remedy(code, fields)}."]
 
 
+_GENERIC_REMEDY = ("nothing was changed; slice again to see where the slice stands, and if the same reason comes back "
+                   "check that the vault and the slice parent's record are readable")
+_REFUSAL_REMEDIES = {
+    "not-pr-closed": "nothing was dropped because the last check did not end on a closed pull request; slice again "
+                     "to see where it stands",
+    "not-a-done-slice-parent": "nothing was dropped because the parent is no longer a done slice parent of this "
+                               "spec; slice again to see where it stands",
+}
+
+
 def _refused_lines(fields: dict[str, list[str]]) -> list[str]:
     shown = (fields.get("reason-code") or [""])[0]
     if shown in ship_state.REFUSAL_CODES:
         return _ship_refusal_lines(shown, fields)
     code = ", ".join(fields.get("reason-code", ["no reason given"]))
-    remedy = ", ".join(fields.get("remedy", []))
-    return [f"The step was refused ({code}).", *([f"Remedy: {remedy}."] if remedy else [])]
+    remedy = ", ".join(fields.get("remedy", [])) or _REFUSAL_REMEDIES.get(code, _GENERIC_REMEDY)
+    return [f"The step was refused ({code}).", f"Remedy: {remedy}."]
 
 
 def _no_candidate_detail(spec: SpecView, fields: dict[str, list[str]]) -> tuple[str, list[str]]:
