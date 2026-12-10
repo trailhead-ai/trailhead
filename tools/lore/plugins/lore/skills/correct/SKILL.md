@@ -234,16 +234,15 @@ before the operator's answer).
 
 The steps:
 
-1. **Read the spec fresh, every time this route runs** (an operator's "apply it again" after a
-   refusal reruns this whole route on a new read, not only the amend):
+1. **Check the name, then read the spec fresh, every time this route runs** (an operator's "apply
+   it again" after a refusal reruns this whole route on a new read, not only the amend). Every
+   `<name>` this route puts into a command, the one from the operator's message and any read from
+   vault output (a `spec/<name>` link, a search path), must match `^[a-z0-9][a-z0-9-]*$` before the
+   first command that uses it; when one does not, write nothing and say which name was refused.
 
    ```bash
    lore record show spec/<name> --json
    ```
-
-   Every `<name>` this route puts into a command, the one from the operator's message and any read
-   from vault output (a `spec/<name>` link, a search path), must match `^[a-z0-9][a-z0-9-]*$`
-   before it is used; when one does not, write nothing and say which name was refused.
 
    Take from it the `revision` (the `--base`), the body, the number of entries in `sidecar`'s
    `change-history` (0 when it has none; call it the entries before), the spec's `## Objectives`,
