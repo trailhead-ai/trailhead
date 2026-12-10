@@ -77,7 +77,9 @@ Replay. The scope and claim checks compare the revised plan with the plan the re
 a re-run that finds this revision's `parent-plan` write logged or landed skips them (the records now hold the
 revised plan) and goes on to settle the log. Before each write an `intent` line goes to the intent log and after it a
 `done` line (the revision after). The route (reshaped or unchanged) is logged before the first write and a re-run
-keeps it, so a re-run after a crash that left no task to write still sends a reshaped plan to the council. A re-run
+keeps it, so a re-run after a crash that left no task to write still sends a reshaped plan to the council. The list of
+edited tasks is pinned before the first write too (the records hold the edits once written), so a re-run names the same
+edited tasks. A re-run
 accepts the parent revisions the log shows
 this run produced and adopts the tasks already written, so a kill between writes resumes with no duplicate record.
 """
