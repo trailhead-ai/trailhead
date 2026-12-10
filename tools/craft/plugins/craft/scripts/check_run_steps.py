@@ -90,7 +90,11 @@ def _fresh_progress() -> dict:
         "saved": [], "skipped": [], "closed": [], "unsaved": [], "awaiting": [], "refused_as_changed": [],
         "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""},
         "batch": {"items": [], "opening": "", "saved": "", "takeback": "", "notice": ""},
+        "last_batch": [], "put_back": [], "holding": False,
     }
+
+
+UNDO_FIELDS = ("last_batch", "put_back", "holding")
 
 
 def _load_progress(run) -> dict:
@@ -101,9 +105,11 @@ def _load_progress(run) -> dict:
         doc = json.loads(run_dir.read_regular_text(path))
     except (OSError, ValueError):
         raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} is not JSON") from None
-    if not isinstance(doc, dict) or set(doc) != set(_fresh_progress()):
+    fresh = _fresh_progress()
+    old_keys = set(fresh) - set(UNDO_FIELDS)
+    if not isinstance(doc, dict) or not old_keys <= set(doc) <= set(fresh):
         raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} has the wrong shape")
-    return doc
+    return {**{k: fresh[k] for k in UNDO_FIELDS}, **doc}
 
 
 def _store_progress(run, prog: dict) -> None:
@@ -257,6 +263,12 @@ def _write_state(run, prog: dict, new_state, before_rename) -> bool:
     return True
 
 
+def _record_batch(prog: dict) -> None:
+    """The last batch record: the checks of the batch on show that are saved, with the answer saved for each."""
+    shown = {_key(i["key"]) for i in prog["batch"]["items"]}
+    prog["last_batch"] = [list(s) for s in prog["saved"] if _key(s) in shown]
+
+
 def _carry(prog: dict, run, outcomes: list, closed_now: list, unknown: bool) -> None:
     prog["carry"]["saved"] = render.saved_line(outcomes)
     take = "\n".join(
@@ -300,6 +312,7 @@ def _save(run, runner, before_rename) -> str:
     prog["skipped"] = sorted({*map(tuple, prog["skipped"]), *skips})
     prog["awaiting"] = [[n, items[n - 1]["key"]] for n in wait]
     _carry(prog, run, outcomes, closed_now, unknown)
+    _record_batch(prog)
     _store_progress(run, prog)
     new = check_run_state.RunState(
         state.skipped | skips, state.not_to_ask_again | settled, state.awaiting_description | awaiting
@@ -333,6 +346,7 @@ def _save_followup(run, runner, before_rename) -> str:
     prog["awaiting"] = []
     _carry(prog, run, outcomes, closed_now, unknown)
     prog["batch"]["notice"] = ""
+    _record_batch(prog)
     _store_progress(run, prog)
     new = check_run_state.RunState(
         state.skipped, state.not_to_ask_again | settled | blanks, state.awaiting_description - set(asked.values())

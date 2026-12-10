@@ -792,6 +792,91 @@ def test_a_save_step_run_again_after_a_partial_save_keeps_each_saved_answer_and_
     assert "--reopen AC1" in text and "--reopen AC2" in text and "--reopen AC4" in text
 
 
+def progress_of(world) -> dict:
+    return json.loads((world.run_root() / check_run_steps.PROGRESS_FILE).read_text())
+
+
+def test_each_batch_saves_replace_the_record_of_what_the_last_batch_saved(check_world, lore):
+    to_the_batch(check_world, lore)
+    assert progress_of(check_world)["last_batch"] == []
+
+    passed_all(check_world, 4)
+    check_world.next()
+    first = progress_of(check_world)
+    assert first["last_batch"] == [[f"AC{n}", "build-it", "passed"] for n in range(1, 5)]
+    assert first["put_back"] == [] and first["holding"] is False
+
+    form(check_world, q1=("passed", ""), q2=("failed", ""))
+    ask = check_world.next().json
+    assert ask["step"] == "ask-followup"
+    assert progress_of(check_world)["last_batch"] == [["AC5", "build-it", "passed"]]
+
+
+def test_a_failed_answer_described_in_the_follow_up_is_part_of_its_batch_record(check_world, lore):
+    to_the_followup(check_world, lore)
+    assert progress_of(check_world)["last_batch"] == [["AC1", "build-it", "passed"]]
+
+    answer(check_world, "reply", "2 it broke\n3 it also broke")
+    check_world.next()
+
+    assert progress_of(check_world)["last_batch"] == [
+        ["AC1", "build-it", "passed"], ["AC2", "build-it", "failed"], ["AC3", "build-it", "failed"],
+    ]
+
+
+def test_a_batch_of_only_skips_records_nothing_to_undo(check_world, lore):
+    to_the_batch(check_world, lore)
+
+    form(check_world, q1=("skip", ""), q2=("skip", ""), q3=("skip", ""), q4=("skip", ""))
+    second = check_world.next().json
+
+    assert asked(second) == ["AC5", "AC6"]
+    assert progress_of(check_world)["last_batch"] == []
+
+
+def test_a_save_step_run_again_after_a_partial_save_records_each_check_once(check_world, lore):
+    to_the_batch(check_world, lore)
+    check_world.stub.lore = KillAfterWrites(lore, after=2)
+    passed_all(check_world, 4)
+    check_world.next()
+    check_world.stub.lore = lore
+    check_world.next()
+
+    assert progress_of(check_world)["last_batch"] == [[f"AC{n}", "build-it", "passed"] for n in range(1, 5)]
+
+
+def test_a_progress_file_written_before_undo_existed_loads_with_the_new_fields_empty(check_world, lore):
+    to_the_batch(check_world, lore)
+    path = check_world.run_root() / check_run_steps.PROGRESS_FILE
+    old = json.loads(path.read_text())
+    for field in ("last_batch", "put_back", "holding"):
+        del old[field]
+    path.write_text(json.dumps(old))
+
+    passed_all(check_world, 4)
+    second = check_world.next().json
+
+    assert asked(second) == ["AC5", "AC6"]
+    now = progress_of(check_world)
+    assert now["put_back"] == [] and now["holding"] is False and len(now["last_batch"]) == 4
+
+
+def test_a_progress_file_with_a_wrong_shape_is_still_refused_as_unreadable(check_world, lore, capsys):
+    to_the_batch(check_world, lore)
+    path = check_world.run_root() / check_run_steps.PROGRESS_FILE
+    doc = json.loads(path.read_text())
+    del doc["saved"]
+    path.write_text(json.dumps(doc))
+
+    code = check_run_steps.main(
+        ["--repo", str(check_world.repo), "--run", check_world.run, "--step", "next", "--spec", SPEC,
+         "--vault", str(check_world.vault)],
+        runner=lore, env=check_world.env,
+    )
+
+    assert code == 2 and "reason-code: progress-unreadable" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("make", ["symlink", "directory"])
 def test_a_progress_file_that_is_not_a_regular_file_is_refused_like_a_state_file(make, check_world, lore, capsys):
     to_the_batch(check_world, lore)
