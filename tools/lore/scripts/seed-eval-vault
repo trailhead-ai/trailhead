@@ -359,7 +359,10 @@ def seed(records_path: Path) -> None:
             *related,
             stdin=record["body"],
         )
-        record_ids[record["title"]] = created.strip().splitlines()[-1]
+        printed = created.strip().splitlines()
+        if not printed:
+            raise Refusal(f"lore record create printed no record id for {record['title']!r}")
+        record_ids[record["title"]] = printed[-1]
     for index, amend in enumerate(amends):
         record_id = record_ids[amend["record"]]
         try:

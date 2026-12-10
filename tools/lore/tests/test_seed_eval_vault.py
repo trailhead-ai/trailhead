@@ -1085,6 +1085,22 @@ def test_an_amend_lore_refuses_stops_the_seed_naming_the_entry(sandbox):
     assert "Queue spec" in result.stderr
 
 
+def test_a_create_that_prints_no_record_id_is_refused_naming_the_record(sandbox, monkeypatch, capsys):
+    real = load_seeder().run_lore
+
+    def silent_create(python, *args, stdin=None):
+        out = real(python, *args, stdin=stdin)
+        return "" if args[:2] == ("record", "create") else out
+
+    code = seed_in_process(sandbox, [ADR], monkeypatch, run_lore=silent_create)
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert err.startswith("seed-eval-vault: ")
+    assert "Use the fixture queue" in err
+    assert "no record id" in err
+
+
 @pytest.fixture
 def git_denied(sandbox):
     """A PATH whose ``git`` always fails, as inside the runner's sandbox."""
