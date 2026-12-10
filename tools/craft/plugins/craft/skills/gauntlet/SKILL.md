@@ -236,11 +236,13 @@ adjudication — it is delegation of the work you were dispatched to do.** Conso
 5. **Auto-downgrade speculative Criticals**, as the synthesis rules in `_shared/council.md` set out.
    State which and why. **Decision findings.** Rate each `decision-finding:` line from step 1 by the
    severity it prints: Critical for `no-landing`, `landing-unresolved`, `landing-ambiguous`,
-   `dropped-no-reason` and `missing-list`, Important for `duplicate-number` and `no-number`. **None
-   of them is auto-downgraded by item 5.** A decision's landing is answered from the spec's own
-   text, not from a guess about future state. Never write `Dropped` on the operator's behalf: a
-   decision with no landing, or a `Dropped` with no reason, is put to the operator, who decides
-   whether it lands, is dropped, or why.
+   `dropped-no-reason` and `missing-list`, Important for `duplicate-number` and `no-number`. Rate
+   Important each decision the consistency auditor reports under its decision-landings item (item 8)
+   as landing less specific than the decision, naming its entry number. **None of them is
+   auto-downgraded by item 5.** A decision's landing is answered from the spec's own text, not from
+   a guess about future state. Never write `Dropped` on the operator's behalf: a decision with no
+   landing, or a `Dropped` with no reason, is put to the operator, who decides whether it lands, is
+   dropped, or why.
 6. **Rate a criterion the consistency pass reports as compound Critical.** Not one it merely reads
    as long or complex — the compound-criteria section of the auditor's output shape (its item 3),
    naming an assertion the auditor judged independently deliverable. Important and Minor take no
