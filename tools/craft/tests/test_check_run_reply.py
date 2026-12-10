@@ -88,6 +88,70 @@ def test_stop_alone_is_a_stop_in_text_mode_and_in_a_choice_box():
     assert isinstance(rr.read_batch_reply(form(q1=("passed", ""), q3=(None, "STOP")), IDS), rr.Stopped)
 
 
+@pytest.mark.parametrize("raw", ["undo", "Undo", "UNDO", "  undo  ", "\n\tUndo \n\n"])
+def test_undo_alone_is_an_undo_with_no_answers_in_text_mode(raw):
+    read = rr.read_batch_reply(raw, IDS, allow_undo=True)
+
+    assert isinstance(read, rr.Undo)
+    assert not hasattr(read, "answers")
+
+
+@pytest.mark.parametrize("words", ["undo", " Undo ", "UNDO\n"])
+def test_undo_in_one_choiceless_question_is_an_undo_beside_valid_choices(words):
+    others = dict(q1=("passed", "ok"), q3=("failed", "bad"))
+    read = rr.read_batch_reply(form(q2=(None, words), **others), IDS, allow_undo=True)
+
+    assert isinstance(read, rr.Undo)
+
+
+def test_the_word_undo_inside_a_note_is_a_note_not_an_undo():
+    text = rr.read_batch_reply("1 passed undo this\n2 failed undo\n3 skip", IDS, allow_undo=True)
+    assert isinstance(text, rr.Answered)
+    assert text.answers[0] == rr.Answer("passed", "undo this")
+    assert text.answers[1] == rr.Answer("failed", "undo")
+    boxed = rr.read_batch_reply(form(q1=("passed", "undo it"), q2=("skip", "undo"), q3=("passed", "")), IDS,
+                                allow_undo=True)
+    assert isinstance(boxed, rr.Answered) and boxed.answers[0] == rr.Answer("passed", "undo it")
+    typed = rr.read_batch_reply(form(q1=(None, "undo it"), q2=("passed", ""), q3=("passed", "")), IDS,
+                                allow_undo=True)
+    assert isinstance(typed, rr.Refused)
+
+
+def test_stop_wins_when_undo_and_a_stop_are_in_the_same_choice_form_reply():
+    read = rr.read_batch_reply(form(q1=(None, "undo"), q2=(None, "stop"), q3=("passed", "")), IDS, allow_undo=True)
+
+    assert isinstance(read, rr.Stopped)
+    read = rr.read_batch_reply(form(q1=(None, "stop"), q2=(None, "undo"), q3=("passed", "")), IDS, allow_undo=True)
+    assert isinstance(read, rr.Stopped)
+
+
+def test_undo_is_refused_as_before_when_undo_is_not_allowed():
+    text = rr.read_batch_reply("undo", IDS)
+    assert isinstance(text, rr.Refused) and "line 1" in text.reason
+    assert isinstance(rr.read_batch_reply("undo", IDS, allow_undo=False), rr.Refused)
+    boxed = rr.read_batch_reply(form(q2=(None, "undo"), q1=("passed", ""), q3=("passed", "")), IDS)
+    assert isinstance(boxed, rr.Refused) and "check 2" in boxed.reason
+    assert boxed.ask_again == rr.FORM_SHAPE and text.ask_again == rr.TEXT_SHAPE
+
+
+def test_a_stop_is_still_a_stop_when_undo_is_allowed():
+    assert isinstance(rr.read_batch_reply(" stop ", IDS, allow_undo=True), rr.Stopped)
+
+
+def test_an_undo_refusal_never_echoes_the_operators_text():
+    secret = "hunter2-sk-live-0123456789"
+    reads = [
+        rr.read_batch_reply(f"undo {secret}", IDS, allow_undo=True),
+        rr.read_batch_reply(f"undo {secret}", IDS),
+        rr.read_batch_reply(form(q1=(None, f"undo {secret}"), q2=("passed", ""), q3=("passed", "")), IDS,
+                            allow_undo=True),
+    ]
+
+    for read in reads:
+        assert isinstance(read, rr.Refused)
+        assert secret not in read.reason and secret not in read.ask_again
+
+
 def test_the_word_stop_inside_a_note_is_not_a_stop():
     read = rr.read_batch_reply("1 failed stop sign missing\n2 passed\n3 passed", IDS)
     assert isinstance(read, rr.Answered) and read.answers[0] == rr.Answer("failed", "stop sign missing")
