@@ -69,7 +69,10 @@ which setting), never a character, length, prefix, suffix or encoding detail.
 - **Genuinely unknown fix** (the right text is not decided and something outside this session
   decides it): leave the record untouched. When the operator did not ask for a correction and you
   found the discrepancy while doing something else, report it and what would decide it, and write
-  no task unless the operator asks. When the operator asked for the correction, track a task.
+  no task unless the operator asks. When the operator asked for the correction, track a task,
+  except when the record is a `ready` or `planned` spec and the correction is to its criteria,
+  objectives or non-goals: write no task, draft the wording that would fix it and put it as Step
+  2a's "A change that waits for a yes" says, and write nothing before the yes.
 
   ```bash
   lore record create --kind task --title "<what is to be corrected>" --related <kind>=<name>
