@@ -97,7 +97,13 @@
       "name": "stop-pr-closed",
       "kind": "ask",
       "render": "slice_render.py",
-      "outcomes": {"confirm": "prepare", "stop": "end"}
+      "outcomes": {"confirm": "rebuild", "stop": "end"}
+    },
+    {
+      "name": "rebuild",
+      "kind": "script",
+      "script": "slice_steps.py",
+      "outcomes": {"rebuilt": "prepare", "refused": "stop-blocked"}
     },
     {
       "name": "create",

@@ -23,6 +23,14 @@ by name and resolve the spec's vault themselves.
     finish    runs slice_create.py `finish`. The result comes from where the run stopped: the no-proposal.json of
               the latest propose attempt when the proposer said no-proposal, else the prepare or recheck result.
               Outcomes: finished, refused.
+    rebuild   after the operator confirms at stop-pr-closed: reads the pull request state again and, only when the
+              slice parent the stored prepare result names is still a done slice parent of this spec and its pull
+              request (the stored repo and number) is still closed without merge, moves the parent to dropped with
+              a note naming the pull request (repo and number, never a title) in the `craft/rebuild-note`
+              annotation. A parent already dropped is adopted with no write. Outcomes: rebuilt, refused (the
+              reason-code is pr-changed when the pull request is now open, merged or another one, not-a-done-slice-
+              parent, the forge's or lore's own code otherwise). A refusal is stored in `prepare-result.json`, where
+              the stop-blocked message reads it; a success stores nothing, so the step can run again.
 
 The proposal is found through the run's own log, never a path a worker supplied: the latest propose step the log
 shows, its last attempt with a report-outcome event, and that attempt's folder. Each script's own stdout is kept
@@ -44,6 +52,7 @@ import os
 import re
 import secrets
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,25 +63,30 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import events  # noqa: E402
 import found_work  # noqa: E402
+import parent_coverage  # noqa: E402
 import run_dir  # noqa: E402
+import ship_state  # noqa: E402
 import slice_create  # noqa: E402
 import slice_prepare  # noqa: E402
 import spec_parts as sp  # noqa: E402
+import spec_write as sw  # noqa: E402
+from criterion_gate import scrub_credential_shaped  # noqa: E402
 from gate_plumbing import Refusal  # noqa: E402
 
 PROG = "slice_steps.py"
-STEPS = ("prepare", "recheck", "create", "finish")
+STEPS = ("prepare", "recheck", "create", "finish", "rebuild")
 PREPARE_OUTCOMES = ("candidates", "needs-check", "adopt", "complete", "waiting", "stopped", "open-slice", "pr-open",
                     "pr-closed", "unshipped", "refused")
 CREATE_OUTCOMES = ("created", "adopted", "stale", "refused")
 FINISH_OUTCOMES = ("finished", "refused")
 RESULT_FILES = {"prepare": "prepare-result.json", "recheck": "prepare-result.json", "create": "create-result.json",
-                "finish": "finish-result.json"}
+                "finish": "finish-result.json", "rebuild": "prepare-result.json"}
 PROPOSAL_FILE = "proposal.json"
 NO_PROPOSAL_FILE = "no-proposal.json"
 REPLY_FILE = "reply.md"
 FINISH_REASON_FILE = "finish-reason.txt"
 NO_PROPOSAL_RESULTS = ("complete", "waiting", "stopped")
+NOTE_KEY = "craft/rebuild-note"
 _FIELD_RE = re.compile(r"^([a-z][a-z-]*): ?(.*)$")
 
 
@@ -240,6 +254,57 @@ def _prepare(run: Run, step: str, runner, env, repo: str, forge, clock) -> str:
     return outcome
 
 
+def rebuild_note(repo: str, number) -> str:
+    return scrub_credential_shaped(f"pull request {repo}#{number} was closed without merge")
+
+
+def _refuse_rebuild(run: Run, code: str, *lines: str) -> str:
+    _store(run, "rebuild", "refused", _fields("\n".join((f"reason-code: {code}", *lines))))
+    return "refused"
+
+
+def _lore_code(stderr: str) -> str:
+    codes = [ln.split("reason-code:", 1)[1].strip() for ln in stderr.splitlines() if "reason-code:" in ln]
+    return codes[-1] if codes and re.fullmatch(r"[a-z][a-z0-9-]{0,60}", codes[-1]) else "lore-failed"
+
+
+def _rebuild(run: Run, runner, repo: str, forge, clock) -> str:
+    prepared = read_result(run, "prepare")
+    fields = prepared["fields"]
+    if prepared["outcome"] != "pr-closed":
+        return _refuse_rebuild(run, "not-pr-closed")
+    try:
+        parent, branch, pull_repo, number = (fields[k][0] for k in ("parent", "branch", "repo", "number"))
+        stored = ship_state.PullRef(pull_repo, int(number))
+    except (KeyError, IndexError, ValueError):
+        raise StepFailed("result-malformed", "the stored result lacks the pull request") from None
+    try:
+        read = sp.read_spec(runner, run.spec, None)
+        if not re.fullmatch(r"task/[A-Za-z0-9][A-Za-z0-9._-]{0,199}", parent):
+            return _refuse_rebuild(run, "not-a-done-slice-parent")
+        sidecar, _, _, _ = sw.read_record(runner, read.vault, parent, "task-not-found", personal_only=False)
+    except Refusal as r:
+        return _refuse_rebuild(run, r.reason_code)
+    if parent_coverage.is_slice_parent(sidecar, run.spec, ("dropped",)):
+        return "rebuilt"
+    if not parent_coverage.is_slice_parent(sidecar, run.spec, ("done",)):
+        return _refuse_rebuild(run, "not-a-done-slice-parent")
+    now = ship_state.read_ship_states(
+        repo, [(parent, branch)], forge or ship_state.run_gh, clock or time.monotonic)
+    if now.refusal is not None:
+        fields = now.refusal.fields()
+        return _refuse_rebuild(run, fields.pop("reason-code"), f"detail: {now.refusal.detail_line()}",
+                               *(f"{k}: {v}" for k, v in fields.items()))
+    if now.states.get(parent) != "closed" or now.pulls.get(parent) != stored:
+        return _refuse_rebuild(run, "pr-changed", "remedy: the pull request is no longer the one closed without merge, so nothing was "
+                                                  "dropped; slice again to see where it stands")
+    done = runner(["record", "update", parent, "--vault", read.vault, "--status", "dropped",
+                   "--annotation", f"{NOTE_KEY}={rebuild_note(stored.repo, stored.number)}"])
+    if done.returncode != 0:
+        return _refuse_rebuild(run, _lore_code(done.stderr))
+    return "rebuilt"
+
+
 def _proposal(run: Run) -> Path:
     attempt = latest_attempt(run, "propose")
     path = attempt[0] / PROPOSAL_FILE if attempt else None
@@ -317,6 +382,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         try:
             if a.step in ("prepare", "recheck"):
                 outcome = _prepare(run, a.step, runner, env, a.repo, forge, clock)
+            elif a.step == "rebuild":
+                outcome = _rebuild(run, runner, a.repo, forge, clock)
             elif a.step == "create":
                 outcome = _create(run, runner)
             else:
