@@ -163,8 +163,12 @@ def test_a_survey_that_ran_no_search_is_said_once_after_the_planned_tasks_and_be
 
 
 def test_a_survey_that_searched_leaves_the_stop_unchanged():
-    assert shown(survey_ran_no_search=False) == shown()
-    assert "prior-art survey" not in shown()
+    flagged = shown(survey_ran_no_search=True)
+    survey_section = f"## {pr.HEAD_SURVEY}\n\n{pr.NO_SEARCH_LINE}\n\n"
+
+    assert survey_section in flagged
+    assert flagged.replace(survey_section, "", 1) == shown(survey_ran_no_search=False)
+    assert "prior-art survey" not in shown(survey_ran_no_search=False)
 
 
 def test_each_downgrade_is_shown_with_the_reason_the_council_gave():
