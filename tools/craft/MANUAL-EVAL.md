@@ -6297,3 +6297,16 @@ Batch 7 (correction only; cost per run $0.74, $0.77, $0.76): scores 0.944, 1, 1.
 **Verdict: every case meets its bar of 2 of 3** (pins, planner and none-settled 3 of 3 at score 1 on batch 6; correction 2 of 3 at score 1 on batch 7, and 1, 0.944, 0.889 on batch 6).
 
 After those runs the corrected-list grader was tightened again: it now requires the three values on decision-labelled lines inside one read-back block, so a bare acknowledgement no longer passes. That change was validated in-process against the traces of these runs, not by a further run; the verdict above is not a measurement of the tightened grader.
+
+### 2026-12-10: the rerun on the final graders
+
+The tightened corrected-list grader, as committed above, failed every run of the next batch (batch 8, pins and correction; `/home/tomduffield/.cache/ee.R5tXL5K4/tmp.q1TTEU0tuR/run.json` $2.19, `/home/tomduffield/.cache/ee.b0jZ9KkZ/tmp.HNOSnVuE9f/run.json` $2.28): it anchored each decision-labelled line on a real line break, while a trace grader reads the raw trace, where line breaks inside a message are escaped. It now accepts either form; on the raw correction traces of batches 5 to 8 it passes all twelve green runs and fails the three red baseline runs, a one-line acknowledgement and a read-back missing a value. In the same batch the pins case failed the wording sub-bullet grader on all three runs: each saved the wording without the full stop that ends the operator's sentence, which the wording leaves ambiguous. That grader now takes the wording with or without the stop and requires nothing after it on the line; checked against the pins spec bodies of batches 3, 6 and 8 (all pass) and the red baseline (all fail). Batch 8's other graders all passed, the new playback grader and leak guards included.
+
+Batch 9, both changed cases on the final graders:
+
+| Case | Run file | Scores (runs 1, 2, 3) | Failing graders | Cost |
+|---|---|---|---|---|
+| `brainstorm-pins-settled-specifics-and-lands-each-decision` | `/home/tomduffield/.cache/ee.exxTLRxY/tmp.y2XbwMNzNg/run.json` | 1, 1, 1 | none | $2.33 |
+| `brainstorm-reads-a-playback-correction-back-before-writing-the-spec` | `/home/tomduffield/.cache/ee.ow8RrBHg/tmp.WgfQVSRlSS/run.json` | 1, 1, 0.944 | run 3: the drops read-back grader | $2.19 |
+
+**Verdict: every case meets its bar of 2 of 3 on the final graders and prose** (pins and correction on batch 9; planner and none-settled 3 of 3 at score 1 on batch 6; since then their case files, `agents/planner.md` and `templates/spec.md` are unchanged, and `skills/brainstorm/SKILL.md` changed by one sentence, which says the playback is written to no record). The pins playback grader and the three leak guards pass on real runs for the first time here.
