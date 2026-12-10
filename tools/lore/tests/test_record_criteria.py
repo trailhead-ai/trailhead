@@ -48,6 +48,55 @@ def test_declared_skips_unidentified_bullets_and_sub_headings():
     assert [i for i, _ in declared_criteria(body)] == ["AC1", "AC2"]
 
 
+_DECISION_SECTIONS = {
+    "entries": (
+        "## Decisions\n\n"
+        "- **D1.** The export is named `report.csv`, per AC3 → AC1, AC2\n"
+        "- **D2.** Keep the legacy flag \u2192 Dropped \u2014 the operator rejected it\n"
+        "- **D3.** Retries stop after `3` tries \u2192 `## Slices`, AC2\n"
+    ),
+    "none-settled": "## Decisions\n\nNone settled in this brainstorm.\n",
+    "planner-unconfirmed": (
+        "## Decisions\n\nThe operator has not confirmed this list.\n\n"
+        "- **D1.** Use the shared parser \u2192 AC1\n"
+    ),
+    "wrapped-lines-that-look-like-criteria-and-ledger-entries": (
+        "## Decisions\n\n"
+        "- **D1.** The operator wants the label to read\n"
+        "- **AC9.** exactly this wording \u2192 AC1\n"
+        "- **D2.** Hand the rest to a slice (`task/not-a-slice`, closed 2026-01-01, covers AC1)\n"
+    ),
+}
+
+_AC_BLOCK = "## Acceptance Criteria\n\n- **AC1.** first\n- **AC2.** second\n\n"
+_SLICES_BLOCK = "## Slices\n\n- first slice (`task/alpha`, closed 2026-01-01, covers AC1)\n"
+
+
+def _spec_with_decisions(section, where):
+    ac, slices = _AC_BLOCK, _SLICES_BLOCK
+    if where == "before-criteria":
+        return f"# Spec\n\nintro\n\n{section}\n{ac}{slices}"
+    if where == "between-criteria-and-slices":
+        return f"# Spec\n\nintro\n\n{ac}{section}\n{slices}"
+    return f"# Spec\n\nintro\n\n{ac}{slices}\n{section}"
+
+
+@pytest.mark.parametrize("where", ["before-criteria", "between-criteria-and-slices", "after-slices"])
+@pytest.mark.parametrize("section", list(_DECISION_SECTIONS))
+def test_criteria_readers_give_the_same_result_with_a_decisions_section(section, where):
+    plain = f"# Spec\n\nintro\n\n{_AC_BLOCK}{_SLICES_BLOCK}"
+    with_section = _spec_with_decisions(_DECISION_SECTIONS[section], where)
+    history = hist(["AC3"])
+
+    def read(body):
+        return declared_criteria(body), criteria_state(body, history), ledger_entries(body)
+
+    expected = read(plain)
+    assert expected[1]["declared"] == ["AC1", "AC2"]
+    assert expected[2] == [("alpha", ["AC1"], [])]
+    assert read(with_section) == expected
+
+
 def test_declared_heading_is_case_insensitive():
     body = spec("- **AC1.** one", heading="## acceptance CRITERIA")
     assert [i for i, _ in declared_criteria(body)] == ["AC1"]

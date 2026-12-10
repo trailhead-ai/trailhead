@@ -36,6 +36,12 @@
       "Bash(*/scripts/migration_bar.py *)",
       "Bash(*/scripts/run_block.py)",
       "Bash(*/scripts/run_block.py *)",
+      "Bash(*/scripts/maturity_resolve.py)",
+      "Bash(*/scripts/maturity_resolve.py *)",
+      "Bash(*/scripts/maturity_stamp.py)",
+      "Bash(*/scripts/maturity_stamp.py *)",
+      "Bash(*/scripts/edge_confirmations.py)",
+      "Bash(*/scripts/edge_confirmations.py *)",
       "Bash(*/scripts/pending_check.py *)",
       "Bash(*/scripts/set_aside.py *)",
       "Bash(*/scripts/ready_flip.py *)",
@@ -1287,6 +1293,32 @@
     "resume-names-several-open-runs-and-stops": {
       "measures": [
         "skills/resume/SKILL.md"
+      ]
+    },
+    "brainstorm-pins-settled-specifics-and-lands-each-decision": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md"
+      ]
+    },
+    "brainstorm-reads-a-playback-correction-back-before-writing-the-spec": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md"
+      ]
+    },
+    "brainstorm-writes-a-decisions-section-stating-none-were-settled": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md"
+      ],
+      "merge_only": true
+    },
+    "brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section": {
+      "measures": [
+        "agents/planner.md",
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md"
       ]
     },
     "resume-carries-on-the-run-it-is-given": {

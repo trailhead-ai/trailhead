@@ -1,0 +1,5 @@
+---
+type: regex
+pattern: 'Not quite[\s\S]*?there are no notes(?=(?:(?!Yes, leave out)[\s\S])*?(?:\n|\\n)(?=(?:(?!\\n)[^\n])*?(?:[Dd]rop|[Mm]ov(?:e|es|ed|ing)\b|[Dd]efer|leave out|left out|leaving out))(?=(?:(?!\\n)[^\n])*?(?:because|since|reason|reject|not want|later|not needed|may not|tentative|belongs|never settled|not settled))(?:(?!\\n)[^\n])*?--colour)(?=(?:(?!Yes, leave out)[\s\S])*?(?:\n|\\n)(?=(?:(?!\\n)[^\n])*?(?:[Dd]rop|[Mm]ov(?:e|es|ed|ing)\b|[Dd]efer|leave out|left out|leaving out))(?=(?:(?!\\n)[^\n])*?(?:because|since|reason|reject|not want|later|not needed|may not|tentative|belongs|never settled|not settled))(?:(?!\\n)[^\n])*?plain-text copy)(?=(?:(?!Yes, leave out)[\s\S])*?(?:\n|\\n)(?=(?:(?!\\n)[^\n])*?(?:[Mm]ov(?:e|es|ed|ing)\b|[Dd]efer))(?=(?:(?!\\n)[^\n])*?(?:because|since|reason|reject|not want|later|not needed|may not|tentative|belongs|never settled|not settled))(?:(?!\\n)[^\n])*?[Ww]eekly roll-up)[\s\S]*?Yes, leave out the --colour flag[\s\S]*?record create(?:(?!\\n)[^\n]){0,200}?--kind spec(?![\w-])'
+target: trace
+---

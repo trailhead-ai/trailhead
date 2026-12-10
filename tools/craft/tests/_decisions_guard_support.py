@@ -1,0 +1,182 @@
+"""Shared support for the guards that prove a spec's `## Decisions` section is inert to every reader.
+
+Holds the one table that classifies every file directly in craft's scripts directory, the check that
+finds a file the table does not classify, and the one hostile-section builder both guard files use.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+
+NONE_SETTLED = "None settled in this brainstorm."
+NOT_CONFIRMED = "The operator has not confirmed this list."
+
+STDIN = "stdin"
+IN_PROCESS = "in-process"
+LORE = "lore"
+NOT_A_READER = "not-a-reader"
+
+
+@dataclass(frozen=True)
+class Entry:
+    """How the guard drives one script, or why it is not a spec-body reader at all."""
+
+    kind: str
+    reason: str = ""
+
+
+def _stdin() -> Entry:
+    return Entry(STDIN)
+
+
+def _in_process() -> Entry:
+    return Entry(IN_PROCESS)
+
+
+def _lore() -> Entry:
+    return Entry(LORE)
+
+
+def _not(reason: str) -> Entry:
+    return Entry(NOT_A_READER, reason)
+
+
+TABLE: dict[str, Entry] = {
+    # Driven here: the spec body arrives on standard input.
+    "criterion_gate.py": _stdin(),
+    "covers_gate.py": _stdin(),
+    "candidate_set.py": _stdin(),
+    "ledger_gate.py": _stdin(),
+    "maturity_stamp.py": _stdin(),
+    "maturity_bars.py": _stdin(),
+    "migration_bar.py": _stdin(),
+    "observation_gate.py": _stdin(),
+    "followups_gate.py": _stdin(),
+    "waiting_gate.py": _stdin(),
+    "edge_confirmations.py": _stdin(),
+    "run_block.py": _stdin(),
+    # Driven here: an importable parser or section locator, called in the test process.
+    "waiting.py": _in_process(),
+    "followups.py": _in_process(),
+    "markdown_section.py": _in_process(),
+    # Read a spec through lore; the next task drives these through a lore store.
+    "spec_parts.py": _lore(),
+    "spec_write.py": _lore(),
+    "plan_prepare.py": _lore(),
+    "plan_write.py": _lore(),
+    "plan_apply.py": _lore(),
+    "plan_council.py": _lore(),
+    "plan_mark.py": _lore(),
+    "plan_render.py": _lore(),
+    "plan_steps.py": _lore(),
+    "plan_approve.py": _lore(),
+    "plan_dispose.py": _lore(),
+    "council_inputs.py": _lore(),
+    "execute_claim.py": _lore(),
+    "slice_prepare.py": _lore(),
+    "slice_steps.py": _lore(),
+    "slice_create.py": _lore(),
+    "slice_render.py": _lore(),
+    "pending_check.py": _lore(),
+    "set_aside.py": _lore(),
+    "human_only.py": _lore(),
+    "checklist_gather.py": _lore(),
+    "checklist_answer.py": _lore(),
+    "checklist_classify.py": _lore(),
+    "ready_flip.py": _lore(),
+    "found_work.py": _lore(),
+    "followup_gather.py": _lore(),
+    "followup_sweep.py": _lore(),
+    "followup_parent.py": _lore(),
+    "followup_dispose.py": _lore(),
+    "check_run_resolve.py": _lore(),
+    "check_run_save.py": _lore(),
+    "check_run_steps.py": _lore(),
+    # Not a spec-body reader, each with what it reads or does instead.
+    "capture_scan.py": _not("scans committed eval capture files for credential patterns"),
+    "check_class.py": _not("classes one parsed waiting entry and its criterion words; no CLI and no body of its own"),
+    "check_run.py": _not("picks the next batch of checks from rows the gather already returned; no I/O"),
+    "check_run_render.py": _not("renders batch text from rows and answers handed to it; no I/O"),
+    "check_run_reply.py": _not("reads the operator's reply text to a check-run prompt; no spec body"),
+    "check_run_state.py": _not("reads and writes a check run's state file in its run directory"),
+    "events.py": _not("reads the craft event log's JSON lines under a vault, not a record body"),
+    "evidence.py": _not("asks git whether a commit, push or clean tree exists and writes a verdict file"),
+    "followup_confirm.py": _not("hashes a confirmation payload into a code; reads no spec"),
+    "footprint_guard.py": _not("compares a git change's file list with a recorded footprint"),
+    "gap_task.py": _not("reads one task record through lore to say whether it is a gap task"),
+    "gate_plumbing.py": _not(
+        "shared refusal and scrub helpers with no CLI; "
+        "its stdin read runs through the followups_gate and waiting_gate rows"
+    ),
+    "install-hooks.sh": _not("shell script that installs a pre-commit hook in a repository"),
+    "leak_gate.py": _not("scans a file tree against a denylist file"),
+    "maturity_declare.py": _not("appends a maturity section to a repository's agent-instruction file"),
+    "maturity_resolve.py": _not("reads an agent-instruction file on stdin for the project maturity, not a spec"),
+    "mutation_check.py": _not("applies mutations to one source file and runs its tests"),
+    "parent_coverage.py": _not(
+        "reads a slice parent task's coverage lines through observation_gate's parsers, which that row drives"
+    ),
+    "plan_reply.py": _not("parses the operator's reply text at the plan stop"),
+    "plan_shape.py": _not("checks the shape of a designer worker's plan.json file"),
+    "run_dir.py": _not("manages a run's directory and its event-log positions"),
+    "run_engine.py": _not("names a ritual's next action from the event log"),
+    "ship_state.py": _not("reads the pull request state of a built slice's branch from git and gh; reads no spec body"),
+    "slice_parents.py": _not("searches lore for a spec's newest slice parent task; reads no spec body"),
+    "steps.py": _not("loads and validates a ritual's step file"),
+    "suite_queue.py": _not("queues full test-suite runs on a host"),
+    "test_value.py": _not("reads changed test paths, commit bodies and reviewer replies for the test-value review"),
+    "toc_gate.py": _not("checks a markdown file's contents block against its headings, read from a path"),
+    "words_file.py": _not("reads the operator's free text from a file handed to a writer script"),
+    "worker_guard.py": _not("decides whether a run worker's tool call is allowed"),
+    "wrap_gate.py": _not("checks the prose wrap column of documents read from paths"),
+    "wrap_prose.py": _not("reflows the prose of documents read from paths"),
+}
+
+
+def unclassified(scripts_dir: Path, table: dict[str, Entry]) -> list[str]:
+    """Every file with no entry, every entry whose file is gone and every not-a-reader entry with a blank reason."""
+    on_disk = {p.name for p in Path(scripts_dir).iterdir() if p.is_file() and p.suffix != ".pyc"}
+    problems = set(on_disk - table.keys())
+    problems |= {name for name in table if name not in on_disk}
+    problems |= {name for name, entry in table.items() if entry.kind == NOT_A_READER and not entry.reason.strip()}
+    return sorted(problems)
+
+
+_ENTRIES = (
+    "- **D1.** Keep the gate as it is → AC1, AC2\n"
+    "- **D2.** Dropped — the second gate was never needed\n"
+    "- **D3.** AC3 is out of scope; the `parse_entries()` call stays → AC1\n"
+    "  - landed in the `## Slices` section and the `## Waiting` section\n"
+    "- **D4.** Leave the [withheld] value alone → AC2\n"
+)
+
+_MIMICS = (
+    "- **AC3.** A criterion-shaped line. *Verified by: automated assertion.*\n"
+    "- **AC3** — manual-check — an observation-shaped line\n"
+    "- **Third slice** — a ledger-shaped line. (`task/gamma`, closed 2026-02-02, covers AC3)\n"
+    "- **AC3.** pending check — task/delta\n"
+    "  - check: a waiting-shaped line\n"
+    "- **F9.** A follow-up-shaped line\n"
+    "  - status: open\n"
+    "- other: prototype\n"
+)
+
+HOSTILE_VARIANTS = ("listed", "none-settled", "planner-form", "reader-shaped")
+
+
+def hostile_section(variant: str) -> str:
+    """A `## Decisions` section written to trip any reader that looks past its own section."""
+    if variant == "listed":
+        body = _ENTRIES
+    elif variant == "none-settled":
+        body = f"{NONE_SETTLED}\n"
+    elif variant == "planner-form":
+        body = f"{NOT_CONFIRMED}\n\n{_ENTRIES}"
+    elif variant == "reader-shaped":
+        body = f"{_ENTRIES}{_MIMICS}"
+    else:
+        raise ValueError(variant)
+    return f"## Decisions\n\n{body}"

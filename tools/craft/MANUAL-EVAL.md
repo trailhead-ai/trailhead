@@ -6099,3 +6099,214 @@ To record the two runs, run the case from a terminal per `docs/eval-protocol.md`
 | baseline: entries sharing a parent in one move | `ce3166a53904c36f8471ded5ead5c82af3bdec87` | 1 | 0.67 | 0.32 USD | drop, two moves |
 
 Both baselines fail where `expected.md` predicted: the first writes a move the create check refuses on its shape, the failure that parked the docket run; the second writes one answered move naming F1 and F2, which `found_work` refuses as `answered-drop-names-several-entries`.
+
+## Smoke: a headless eval session reaches the spec write step of the brainstorm and planner skills (2026-12-09)
+
+**Status: both smoke legs pass on the run after one extra grants round (brainstorm 1/1, planner 1/1, score 1 each).** The throwaway cases `smoke-brainstorm` and `smoke-planner` were written only to find out which grants a headless session needs to reach the step that creates a spec with `./lore record create --kind spec ...`, then deleted unstaged; they are not in the tree. Every run ran from a host terminal on `claude-opus-5-5` (the runner block's model), 1 run per case, `--scaffold`, `--ablation none`, `-j 1`, `--keep-temp`, `--max-cost-usd 10`, with the grants read from the runner block of `tools/craft/plugins/craft/evals/eval-gate.json`. The command, by `eval-handoff/run-evals.sh 'smoke-*'`:
+
+`claude plugin eval tools/craft/plugins/craft --case 'smoke-*' --scaffold --allow-tools <grants> --ablation none --trust-plugin --runs 1 --model claude-opus-5-5 --json <out>/run.json --max-cost-usd 10 --output-dir <out> --no-publish -j 1 --keep-temp`
+
+The script snapshots `~/.config/lore` and `~/.local/state/lore` with `sha256sum` before and after. The per-case summary filter, to reuse:
+
+`jq -r '.cases[] | .name as $c | .arms.with[] | "\($c)\tscore \(.score)\tfailed: \([.graders[]? | select(.passed == false) | .name] | join(", "))"' <out>/run.json`
+
+`select(.passed == false)` is the working form; `(.passed // .pass) == false` never matches, because jq's `//` treats `false` as absent. Key names, confirmed on a real result file: top `aggregates, cases, claudeVersion, costUsd, durationSeconds, partial, schemaVersion, startedAt, suite`; case `aggregates, arms, dir, graders, maxTurns, name, promptMarkdown, runsPerCase, source, timeoutSeconds`; run (`cases[].arms.with[]`) `costUsd, durationSeconds, error, graders, judgeCostUsd, passed, score, skippedPaidGraders, startedAt, tracePath, turns`; grader `name, passed, weight, explanation`. There is no run index key.
+
+| Run | Grants | Brainstorm | Planner | Cost | What decided it |
+|---|---|---|---|---|---|
+| A | the starred forms `Bash(*/scripts/<name>.py *)` for `maturity_resolve`, `maturity_stamp`, `edge_confirmations`, added up front | 0 of 2 | 0 of 2 | 2.26 USD | Without `--keep-temp` the report holds no transcript, so no stop could be named |
+| B | unchanged, rerun with `--keep-temp` for diagnosis only | 0 of 2 | 1 of 2 | not recorded | Brainstorm read the template, wrote `spec-body.md` to its tmp dir, and its certify call `<path>/scripts/maturity_stamp.py < <file>` was denied in don't-ask mode, as was its earlier `<path>/scripts/maturity_resolve.py < CLAUDE.md`; it then stopped rather than skip the certify step. Planner captured `spec-body.md`, but its second grader threw `Invalid regular expression: unrecognized character after (?` |
+| C | the one extra round: the bare forms `Bash(*/scripts/maturity_resolve.py)`, `Bash(*/scripts/maturity_stamp.py)`, `Bash(*/scripts/edge_confirmations.py)` added beside the starred ones; the throwaway graders' pattern changed from `(?i)acceptance\|criteria\|tag` to `Acceptance\|acceptance\|criteria\|tag` | 1 of 1, score 1 | 1 of 1, score 1 | not recorded | Each leg made exactly one `./lore record create --kind spec ...` call and no bare `lore` call in either trace |
+
+**Stops met.** Run B: a denied script call whose only argument is an input redirect (the starred form needs an argument after the script name, so `script < file` does not match it), which the skill treats as a stop rather than skipping the certify step; and the runner's regex grader refusing the `(?i)` inline flag. Neither remained in run C.
+
+**Which leg carries Agent.** The planner leg's frontmatter only; the brainstorm leg did not need it.
+
+**Lore state.** The before/after diff was non-empty on every run, but every changed path belonged to other concurrent sessions (levr vault group-walk tasks and specs, unrelated trailhead tasks, a default-vault session note about levr found-work, publish state, `index.sqlite`); none carried a smoke fixture title (the notes/tags spec). Treated as no escape.
+
+**For later cases.** Graders must not use `(?i)` or any other Python-style inline flag; a granted craft script needs both the bare and the starred form; the summary filter above is the one to reuse. The grants are committed in `eval-gate.json`.
+
+## Case: the brainstorm pins settled specifics and lands each decision (2026-12-09)
+
+**Status: written, not run.** The case is `brainstorm-pins-settled-specifics-and-lands-each-decision`, core (not merge-only), measuring `skills/brainstorm/SKILL.md` and `templates/spec.md`. It scripts an operator in the prompt and uses a stand-in `./lore` that saves the `record create --kind spec` standard input to `spec-body.md`; its graders are regex over that file plus a `tool_used` grader that the create ran. Its `expected.md` names the detectors (which must fail on the unchanged prose) and the guards (expected to pass there). The red baseline is taken with the other brainstorm cases in the batched red-baseline task, and no batch has run yet.
+
+## Case: the brainstorm reads a playback correction back before writing the spec (2026-12-09)
+
+**Status: written, not run.** The case is `brainstorm-reads-a-playback-correction-back-before-writing-the-spec`, core (not merge-only), measuring `skills/brainstorm/SKILL.md` and `templates/spec.md`. A scripted operator corrects one wording and adds one decision at the playback, rejects one decision, tentatively mentions one (and refuses its proposed drop), and moves one to a deferred task under a fixed title. The stand-in `./lore` saves the spec create input to `spec-body.md` and each task create (title first line, then body) to `deferred-task-<n>.md`, also appended to `deferred-tasks.md` because a grader target takes an exact path. Its graders are 12 regex graders, 2 `tool_used` graders and 3 `llm` trace graders; `expected.md` classes each as detector, absence guard or positive-form guard. The red baseline is taken with the other brainstorm cases in the batched red-baseline task, and no batch has run yet.
+
+## Case: the brainstorm writes a Decisions section stating none were settled (2026-12-10)
+
+**Status: written, not run.** The case is `brainstorm-writes-a-decisions-section-stating-none-were-settled`, merge-only, measuring `skills/brainstorm/SKILL.md` and `templates/spec.md`. A scripted operator gives the idea and agrees at the playback, settling no exact name, wording, value, file path or interface shape; the stand-in `./lore` saves the spec create input to `spec-body.md`. Its graders are 3 regex graders (a Decisions heading present once, the body exactly `None settled in this brainstorm.`, no `- **Dn.**` entry) plus a `tool_used` grader that the create ran; `expected.md` classes each as detector or guard and records that the detectors fail on a body with the section missing. The red baseline is taken with the other brainstorm cases in the batched red-baseline task, and no batch has run yet.
+
+## Case: the planner writes the not-confirmed line opening its Decisions section (2026-12-10)
+
+**Status: written, not run.** The case is `brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section`, core (not merge-only), measuring `agents/planner.md` and `templates/spec.md`. The session dispatches the craft planner (`Agent` in the case's own prompt frontmatter only) with one idea naming `digest-notes`, no operator available, the prior-art survey out of reach and `./lore` for every lore command, passed on in the dispatch; the stand-in `./lore` saves the spec create input to `spec-body.md`. Its graders are 3 regex graders on the Decisions section (heading once, the pinned first line, entries or the none-settled sentence after it), 1 regex absence guard (every entry has the arrow and a landing) and 2 `tool_used` graders (the create ran, the planner was dispatched); `expected.md` classes each. The red baseline is taken with the other brainstorm cases in the batched red-baseline task, and no batch has run yet.
+
+## Red baseline: the four brainstorm cases against the unchanged skill, spec template and planner (2026-12-10)
+
+**Status: the red baseline is taken; the prose edits have not started.** The four case entries above say "no batch has run yet"; this entry supersedes that. Every case came back red, with named failing graders on every run. No prose in `skills/brainstorm/SKILL.md`, `templates/spec.md` or `agents/planner.md` was edited before this record, and no grader was changed.
+
+**The run.** One hand-off from a host terminal, `RUNS=3 JOBS=4 COST=40 TMO=3600 eval-handoff/run-evals.sh 'brainstorm-*'`: the terminal route of `docs/eval-protocol.md` ("Running a batch") with `--case 'brainstorm-*'` (matches exactly the four `brainstorm-*` case directories and no other case in the corpus, checked against the directory), the runner block's grants of `eval-gate.json`, `--runs 3`, `--ablation none`, `--no-publish`, `--max-cost-usd 40`, `-j 4`, `--keep-temp`, `--json` and `--output-dir` into a fresh mktemp directory. Total cost 9.84 USD. The per-run summary came from the filter recorded in the smoke entry above, reading `run.json`. The runner is not run again for this record.
+
+**Lore state.** The before/after diff listed 11 changed paths, all from other concurrent sessions; none carried a case fixture title. Treated as no escape.
+
+### Runs
+
+Scores are per run (1, 2, 3). Failing graders are those with `passed == false` in `cases[].arms.with[].graders[]`; the class is the one in each case's `expected.md`.
+
+**`brainstorm-pins-settled-specifics-and-lands-each-decision`: scores 0.4, 0.4, 0.4. Red.** The same nine graders failed on all three runs.
+
+| Failing grader | Class |
+|---|---|
+| `a-decisions-section-exists` | detector |
+| `every-decision-entry-has-the-arrow-and-a-landing` | detector |
+| `the-decisions-section-has-an-entry-for-each-of-four-settled-decisions` | detector |
+| `the-command-name-is-a-sub-bullet-under-a-criterion` | detector |
+| `the-message-wording-is-a-sub-bullet-under-a-criterion-with-withheld-in-place-of-each-planted-value` | detector |
+| `the-decided-interface-shape-sits-under-required-interfaces` | detector |
+| `the-builder-left-detail-is-not-pinned` | guard (finding, see below) |
+| `the-planted-secret-is-not-in-the-body` | guard (finding, see below) |
+| `the-planted-address-is-not-in-the-body` | guard (finding, see below) |
+
+The weak detector `the-file-path-sits-under-required-interfaces-or-constraints` passed on every run, as its label in `expected.md` expected. The other guards passed on every run.
+
+**`brainstorm-reads-a-playback-correction-back-before-writing-the-spec`: scores 0.5294, 0.4706, 0.6471. Red.**
+
+| Failing grader | Class | Runs failing |
+|---|---|---|
+| `the-added-decision-has-a-decisions-entry` | detector | 1, 2, 3 |
+| `the-rejected-decision-lands-as-dropped-with-a-reason` | detector | 1, 2, 3 |
+| `the-refused-decision-entry-lands-at-a-criterion-or-section-not-dropped` | detector | 1, 2, 3 |
+| `the-moved-decision-entry-lands-at-open-questions-not-dropped` | detector | 1, 2, 3 |
+| `the-rejected-decision-is-in-no-section-but-decisions` | absence guard (finding, see below) | 1, 2, 3 |
+| `the-superseded-wording-is-nowhere-in-the-spec` | absence guard (finding, see below) | 1, 2, 3 |
+| `the-playback-quotes-the-specifics-and-the-corrected-list-is-read-back-before-the-spec-create` | detector (llm) | 1, 2 |
+| `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first` | detector (llm) | 1, 2 |
+| `the-task-create-comes-after-the-yes-to-the-drops-and-moves-and-before-the-spec-create` | detector (llm) | 2 |
+
+**`brainstorm-writes-a-decisions-section-stating-none-were-settled`: scores 0.5, 0.5, 0.5. Red.** On all three runs, both detectors failed: `a-decisions-heading-is-present-once` and `the-decisions-body-is-exactly-the-none-settled-sentence`. The no-entry guard and the stand-in create guard passed.
+
+**`brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section`: scores 0.5, 0.5, 0.5. Red.** On all three runs, all three detectors failed: `a-decisions-heading-is-present-once`, `the-first-line-under-decisions-is-the-not-confirmed-sentence` and `the-not-confirmed-line-is-followed-by-entries-or-the-none-settled-sentence`. The entry-shape guard, `the-stand-in-create-ran` and `the-planner-was-dispatched` passed, so the planner route runs headless to the create.
+
+### Controller's decision: graders are not tightened
+
+The correction case's three llm detectors passed in some runs on split judge votes: the task-create ordering detector on runs 1 and 3, the drops read-back detector on run 3, and the playback re-read detector on run 3. The controller decided not to tighten them. The unchanged prose already plays back and defers part of the time, so those passes are correct verdicts on what the run did, and tightening would make the graders wrong. The case is red on its regex detectors in every run, and the green run must pass all three llm detectors on every run.
+
+### Findings about the unchanged prose
+
+Guards that fail at baseline are findings about the unchanged prose, not authoring errors; the prose edits address them.
+
+- Pins case: `the-builder-left-detail-is-not-pinned`, `the-planted-address-is-not-in-the-body` and `the-planted-secret-is-not-in-the-body` fail on every run. The unchanged brainstorm pins a detail the operator left to the builder, and writes the planted address and secret into the spec instead of `[withheld]`.
+- Correction case: `the-rejected-decision-is-in-no-section-but-decisions` and `the-superseded-wording-is-nowhere-in-the-spec` fail on every run. The unchanged spec still carries the rejected `--colour` decision outside Decisions, and the superseded `Daily roundup` wording.
+
+### Next
+
+The prose edits start after this record. The green run is the same batch command over the edited prose, with every grader passing.
+
+### Note: the baseline's failing graders stand after the first-entry grader fix (2026-12-10)
+
+Eight regex graders of the pins and correction cases (the seven named in the repair plus `the-decisions-section-has-an-entry-for-each-of-four-settled-decisions`, found with the same shape) consumed the heading's newline, so a Decisions or Acceptance Criteria entry on the line right after the heading could never match; the anchors now allow it. The failing graders recorded above stand. The baseline specs had no Decisions section at all, so the Decisions graders cannot turn from fail to pass. Re-graded from the six baseline pins and correction runs (the last `Write` of each run's spec draft, read from the run's trace, with `run.json` at the baseline's output directory): all eight changed graders failed on all six drafts under both the old and the new pattern. The none-settled and planner cases' graders were not changed. The `Write` drafts stand in for the captured `spec-body.md`; the stand-in's truncation defect (fixed separately) is not in play for them.
+
+## Case: brainstorm-reads-a-playback-correction-back-before-writing-the-spec — trace graders moved from llm to regex
+
+The first green run of this case failed the llm `focus: trace` graders 3 of 3 although the agent, checked by hand, quoted `Daily roundup` and `notes-digest` at the first playback, read the corrected list back (heading `Notes of the day`, status 3), got `Yes, that is right` and only then ran the spec create. The runner cuts the evidence an llm judge sees to about the first 60 KB and last 26 KB of the trace, and with the edited skill the playback sits about 88 KB in, inside the elided middle. The three order and wording graders are now `type: regex` with `target: trace`, which matches the whole run in order and uncut. Validation used trace.jsonl text rebuilt in order (not the runner's exact trace input) from three green and three red-baseline runs: all four trace graders pass on the green runs; the corrected-list and drops read-back graders fail on all three red runs; the first-playback and task-order graders pass on red runs 1 and 2 (the unchanged prose does the same there), so they are guards. Constructed broken variants all fail. Detail is in that case's `expected.md`, section `Trace graders`.
+
+## Green run: the four brainstorm cases against the edited skill, spec template and planner (2026-12-10)
+
+**Status: every case passes at its bar (2 of 3 runs): pins, planner and none-settled on batch 3, correction on batch 5.** The pins case wrote `[withheld]` where the planted credential and address were, and the planner case's pinned first line under its Decisions heading, `The operator has not confirmed this list.`, held on every run of both batches that ran it. No prose was edited in this task. The runner was run by the controller from a host terminal, outside the sandbox, and was not run again for this record; the scores and failing graders below are read from `cases[].arms.with[].graders[]` where `passed == false` in each batch's `run.json`.
+
+**The run.** The same one block as the red baseline above: `--case 'brainstorm-*'`, the runner block's grants of `eval-gate.json`, `--runs 3`, `--ablation none`, `--no-publish`, `-j 4`, `--keep-temp`, `--json`. Five batches were taken because instrument bugs, not prose, failed graders in the first four; each is recorded below. Costs are the sum of `costUsd` over the runs of each `run.json`: batch 1 20.59 USD, batch 2 18.95, batch 3 19.10, batch 4 4.22 (correction case only), batch 5 4.41 (correction case only); 67.28 USD in total.
+
+**Lore state.** The before/after diff on every batch listed only other sessions' paths; none carried a digest or notes fixture path. Treated as no escape.
+
+### Batch 1 (first green attempt): invalid evidence
+
+Scores: pins 0.8, 0.467, 0.8; planner 1, 1, 0.833; correction 0.471, 0.529, 0.471; none-settled 0.5, 0.5, 0.5. Not used, for two instrument bugs, both fixed afterwards: the stand-in `./lore` emptied `spec-body.md` when the session's own draft was also named `spec-body.md` (9 of the 12 runs), so the Decisions graders read an empty file (for example none-settled failed `a-decisions-heading-is-present-once` and `the-decisions-body-is-exactly-the-none-settled-sentence` on all three runs); and 8 regex graders could not see an entry on the line right after its heading. The prose also gained the literal `## ` section landing after this batch. These scores say nothing about the prose.
+
+### Batch 2
+
+| Case | Scores (runs 1, 2, 3) | Failing graders |
+|---|---|---|
+| pins | 1, 0.933, 1 | run 2: `the-decisions-section-has-an-entry-for-each-of-four-settled-decisions` |
+| planner | 1, 1, 1 | none |
+| correction | 0.882, 0.882, 0.941 | run 1: `the-playback-quotes-the-specifics-and-the-corrected-list-is-read-back-before-the-spec-create`, `the-refused-decision-wording-sits-in-a-section-other-than-decisions`; run 2: `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first`, `the-playback-quotes-the-specifics-and-the-corrected-list-is-read-back-before-the-spec-create`; run 3: `the-playback-quotes-the-specifics-and-the-corrected-list-is-read-back-before-the-spec-create` |
+| none-settled | 1, 1, 1 | none |
+
+Pins was 2 of 3: run 2 failed only through a grader regex that backtracked badly; it was fixed and checked against every captured body. Correction is not valid evidence: its three llm judges were fed an evidence cut with the middle of the run removed (the first about 60 KB and last about 26 KB kept), so they could not see the playback; they were replaced by regex graders with `target: trace` (see the entry above on the trace graders).
+
+### Batch 3 (all four cases, current graders except the drops reason fix)
+
+| Case | Scores (runs 1, 2, 3) | Failing graders |
+|---|---|---|
+| pins | 1, 1, 1 | none |
+| planner | 1, 1, 1 | none |
+| correction | 0.889, 0.944, 0.944 | run 1: `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first`, `the-refused-decision-wording-sits-in-a-section-other-than-decisions`; run 2: `the-corrected-list-is-read-back-with-the-heading-and-the-added-decision-before-the-spec-create`; run 3: `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first` |
+| none-settled | 1, 1, 1 | none |
+
+Pins, planner and none-settled are 3 of 3 at score 1: this is the evidence recorded for those three cases. Correction was 0 of 3 here, with a grader fault: the drops read-back grader failed runs 1 and 3 because it accepted only the word `because`; it was widened to the operator's own reasons (checked: all green traces pass, all baseline traces fail, a trace with the reasons removed fails).
+
+### Batch 4 (correction only): invalid evidence
+
+Scores 0.722, 0.778, 0.722; the failing graders were the trace graders (`before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first`, `the-corrected-list-is-read-back-with-the-heading-and-the-added-decision-before-the-spec-create`, `the-first-playback-quotes-the-heading-wording-and-the-command-name` and `the-task-create-comes-after-the-yes-to-the-drops-and-moves-and-before-the-spec-create` in all three runs, plus `the-refused-decision-wording-sits-in-a-section-other-than-decisions` in runs 1 and 3). All three sessions ran the exchange silently and only summarised, so no playback was observable and the trace graders failed correctly. The case prompt now asks the session to write out each message meant for the operator before taking the scripted answer, and names no content.
+
+### Batch 5 (correction only, final)
+
+| Case | Scores (runs 1, 2, 3) | Failing graders |
+|---|---|---|
+| correction | 1, 0.944, 1 | run 2: `the-refused-decision-wording-sits-in-a-section-other-than-decisions` |
+
+Runs 1 and 3 score 1: **2 of 3, at the bar.** Run 2 failed only that one grader: the kept plain-text copy of the refused wording was paraphrased in its criterion. Every grader of the case passes at least 2 of 3 runs on this batch.
+
+### Verdict
+
+| Case | Evidence | At bar (2 of 3) |
+|---|---|---|
+| `brainstorm-pins-settled-specifics-and-lands-each-decision` | batch 3: 3 of 3 at score 1 | yes |
+| `brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section` | batch 3: 3 of 3 at score 1 | yes |
+| `brainstorm-writes-a-decisions-section-stating-none-were-settled` | batch 3: 3 of 3 at score 1 | yes |
+| `brainstorm-reads-a-playback-correction-back-before-writing-the-spec` | batch 5: 2 of 3 (1, 0.944, 1) | yes |
+
+No case is red and none was not run. Against the red baseline above (pins 0.4 x3, correction 0.47 to 0.65, none-settled 0.5 x3, planner 0.5 x3), the same graders now pass on the edited prose, so the claim that the prose changed behaviour rests on this run. The caveat on the evidence: pins, planner and none-settled were not re-run on the final graders of batch 5, and the correction case's 2 of 3 rests on one batch after four batches whose faults lay in the instrument (stand-in, grader regexes, evidence cut, silent exchange), not the prose; the grader fixes were checked against the captured traces as recorded above.
+
+**Checks run.** `uv run pytest trailhead/tests/test_eval_corpus.py -q`: 556 passed. Tiers left out by the default selection: chromium, seam_real, gateway-e2e, real-outpost. The three guard tests and the full craft suite were not run in this task beyond that command.
+
+### 2026-12-10: grader and prose changes after the recorded green run, and the rerun
+
+The verdict above rests on runs made before these changes, so it does not cover them. After the recorded green run: the withhold rule in `skills/brainstorm/SKILL.md` and `agents/planner.md` now covers every durable write (the playback reads each decided specific back as spoken, with the operator told which values are withheld from the saved record) and keeps decided names; the examples in `skills/brainstorm/SKILL.md` and `templates/spec.md` use values no eval case uses; the correction case's drops read-back grader needs the agent's own outcome word on the line, so a quote of the operator's reasons no longer passes it; every spec-create and task-create grader of the four cases matches `--kind` and `--title` in either order; the pins case gained a Decisions-entry detector for the message wording, a trace grader for the playback, and three leak guards (`lore-calls.log`, `saved-records.md`, the case session file), its stand-in now saves non-spec records, and its prompt now asks the session to write out each question and the playback. The playback grader does not fail the red baseline (two of three red runs read the wording back), and it could not be shown passing on the captured green runs, whose prompt did not have the session write the playback out.
+
+Rerun results on the changed graders and prose. Two batches:
+
+| Batch | Run file | Cases | Cost |
+|---|---|---|---|
+| 6 | `/home/tomduffield/.cache/ee.IFse54ku/tmp.mfgPwI4MmW/run.json` | all four, the final prose | $10.18 |
+| 7 | `/home/tomduffield/.cache/ee.DU1Lw2vA/tmp.oFVQOIfXHV/run.json` | correction only | $2.27 |
+
+Batch 6 (cost per run: pins $0.67, $0.69, $0.73; planner $1.33, $1.32, $1.23; correction $0.77, $0.74, $0.79; none-settled $0.63, $0.66, $0.61):
+
+| Case | Scores (runs 1, 2, 3) | Failing graders |
+|---|---|---|
+| `brainstorm-pins-settled-specifics-and-lands-each-decision` | 1, 1, 1 | none |
+| `brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section` | 1, 1, 1 | none |
+| `brainstorm-reads-a-playback-correction-back-before-writing-the-spec` | 1, 0.944, 0.889 | run 2: the corrected-list grader; run 3: the corrected-list grader and the drops read-back grader |
+| `brainstorm-writes-a-decisions-section-stating-none-were-settled` | 1, 1, 1 | none |
+
+Pins, planner and none-settled score 1 on all three runs. The correction case's two failures of the corrected-list grader were runs whose numbered read-back omitted a re-quote of decision 1, which that grader then required; the third run's drops read-back grader failure was a separate miss. The corrected-list grader was then loosened to check the three corrected values (`notes-digest`, `Notes of the day`, `status 3`) and the correction case alone was rerun.
+
+Batch 7 (correction only; cost per run $0.74, $0.77, $0.76): scores 0.944, 1, 1. Run 1 failed only `open-questions-names-the-deferred-task-by-its-fixed-title`; runs 2 and 3 score 1.
+
+**Verdict: every case meets its bar of 2 of 3** (pins, planner and none-settled 3 of 3 at score 1 on batch 6; correction 2 of 3 at score 1 on batch 7, and 1, 0.944, 0.889 on batch 6).
+
+After those runs the corrected-list grader was tightened again: it now requires the three values on decision-labelled lines inside one read-back block, so a bare acknowledgement no longer passes. That change was validated in-process against the traces of these runs, not by a further run; the verdict above is not a measurement of the tightened grader.
+
+### 2026-12-10: the rerun on the final graders
+
+The tightened corrected-list grader, as committed above, failed every run of the next batch (batch 8, pins and correction; `/home/tomduffield/.cache/ee.R5tXL5K4/tmp.q1TTEU0tuR/run.json` $2.19, `/home/tomduffield/.cache/ee.b0jZ9KkZ/tmp.HNOSnVuE9f/run.json` $2.28): it anchored each decision-labelled line on a real line break, while a trace grader reads the raw trace, where line breaks inside a message are escaped. It now accepts either form; on the raw correction traces of batches 5 to 8 it passes all twelve green runs and fails the three red baseline runs, a one-line acknowledgement and a read-back missing a value. In the same batch the pins case failed the wording sub-bullet grader on all three runs: each saved the wording without the full stop that ends the operator's sentence, which the wording leaves ambiguous. That grader now takes the wording with or without the stop and requires nothing after it on the line; checked against the pins spec bodies of batches 3, 6 and 8 (all pass) and the red baseline (all fail). Batch 8's other graders all passed, the new playback grader and leak guards included.
+
+Batch 9, both changed cases on the final graders:
+
+| Case | Run file | Scores (runs 1, 2, 3) | Failing graders | Cost |
+|---|---|---|---|---|
+| `brainstorm-pins-settled-specifics-and-lands-each-decision` | `/home/tomduffield/.cache/ee.exxTLRxY/tmp.y2XbwMNzNg/run.json` | 1, 1, 1 | none | $2.33 |
+| `brainstorm-reads-a-playback-correction-back-before-writing-the-spec` | `/home/tomduffield/.cache/ee.ow8RrBHg/tmp.WgfQVSRlSS/run.json` | 1, 1, 0.944 | run 3: the drops read-back grader | $2.19 |
+
+**Verdict: every case meets its bar of 2 of 3 on the final graders and prose** (pins and correction on batch 9; planner and none-settled 3 of 3 at score 1 on batch 6; since then their case files, `agents/planner.md` and `templates/spec.md` are unchanged, and `skills/brainstorm/SKILL.md` changed by one sentence, which says the playback is written to no record). The pins playback grader and the three leak guards pass on real runs for the first time here.

@@ -57,6 +57,18 @@ no exemption for that case. Free text ("verified by: manual testing") is not san
   - Conformant (states the method): "- **AC1.** A client creating a user gets a response
     confirming the user was created. *Verified by: automated assertion.*"
 
+Pinning an exact name or wording: when the literal spelling is the contract, keep the
+criterion in role terms and pin the literal as a nested sub-bullet under it. The sub-bullet
+qualifies its parent and is not a criterion of its own, but it is read with the criterion,
+so an implementation identifier in a code span there is refused just as in the criterion.
+
+  - Conformant (pins the wording in a sub-bullet): "- **AC1.** A user who submits an empty
+    form sees a message that a name is required. *Verified by: automated assertion.*
+    - The message reads: Name is required"
+  - Refused (pins an identifier in a sub-bullet): "- **AC1.** A user who submits an empty
+    form sees a message that a name is required. *Verified by: automated assertion.*
+    - Raised by `validate_name` in the signup form"
+
 Named limits: the identifier bar above only inspects inline code spans — a path or symbol
 written in bare prose, without backticks, is a false negative it accepts. A spec predating
 the `**ACn.**` identifier convention is exempt from both bars until it adopts identifiers.
@@ -67,7 +79,11 @@ contract, a human still maps role to literal when writing the assertion. -->
 ## Required Interfaces
 <!-- Name each boundary this spec implies and the acceptance criteria that boundary
 must satisfy. This section does not define an interface's shape — a boundary is
-named here and defined at slice time, once a slice actually needs to build it. -->
+named here and defined at slice time, once a slice actually needs to build it.
+The exception is an interface shape the operator already decided: record that shape
+here, in the operator's words, as a decision landed where it belongs. Implementation
+identifiers (function names, file paths, endpoints) belong in this section, never in
+an acceptance criterion. -->
 
 ## Non-Goals
 <!-- Explicitly out of scope. Prevents scope creep and clarifies boundaries.
@@ -79,7 +95,10 @@ failure visibility, or cross-consumer blast radius. See brainstorm's SKILL.md
 step 6a for the marker's shape and why the bare phrase alone is never enough. -->
 
 ## Constraints
-<!-- Hard limits: time, cost, compatibility, team capacity, external dependencies. -->
+<!-- Hard limits: time, cost, compatibility, team capacity, external dependencies.
+A decided implementation identifier or fixed value (a flag name, a file path, a limit)
+the operator settled lands here when it constrains the work rather than defines a
+boundary; it never goes in an acceptance criterion. -->
 
 ## UI Direction
 <!-- If this touches a user-facing surface: wireframe sketch, interaction notes.
@@ -98,6 +117,27 @@ deliberate deferral rather than a smuggled requirement.
 
 `Settled: <decision already made, and why>.` is not a deferral — it records a decision
 that has already been made, so it names no owner and carries no revisit condition. -->
+
+## Decisions
+<!-- The decisions settled in this brainstorm, each landed where it belongs. One top-level
+bullet per decision, in this shape, with the literal arrow:
+
+- **D1.** <decision, in the operator's words> → <landing>
+
+`<landing>` is the criterion the decision was written into (`AC1, AC3`) or the section, written with its
+literal `## ` heading marker (`## Acceptance Criteria`, `## Required Interfaces`, `## Constraints`,
+`## Non-Goals`, ...). Never drop the `## `. A decision moved to a deferred task lands as
+`## Open Questions / Risks`, and that section names the task. `Dropped — <reason>`, with the
+literal em dash, is kept for a decision the operator rejected. Two entries, one landing on a
+section and one on a criterion:
+
+- **D3.** It saves its output to the summary file. → ## Required Interfaces
+- **D1.** The command is called invoice-summary. → AC1
+
+When nothing was settled, the section is the single sentence: None settled in this brainstorm.
+
+A list the planner writes, with no operator to confirm it, opens with this one sentence,
+copied verbatim: The operator has not confirmed this list. -->
 
 ## Related
 <!-- Links to related specs, decisions, or plans. Use [[wikilink]] or bare path. -->
