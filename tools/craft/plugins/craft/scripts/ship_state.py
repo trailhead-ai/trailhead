@@ -34,6 +34,8 @@ A `Refusal` is built only from fixed codes, the member name (manifest, charset-c
 the parsed repo and the PR number, and for `branch-in-sibling-worktree` the worktree path when it is a plain
 absolute path; nothing git or gh printed reaches it. `fields()` gives them under the names the gate prints:
 `reason-code`, `detail-code`, `member`, `branch`, `worktree`, `repo`, `number` (a field that is None is left out).
+`lines()` gives the `key: value` lines a refused step stores: `reason-code`, then `detail` (the fixed detail
+line), then the other fields that are set.
 """
 
 from __future__ import annotations
@@ -125,6 +127,11 @@ class Refusal:
             if value is not None:
                 out[key] = value
         return out
+
+    def lines(self) -> list[str]:
+        fields = self.fields()
+        return [f"reason-code: {fields.pop('reason-code')}", f"detail: {self.detail_line()}",
+                *(f"{key}: {value}" for key, value in fields.items())]
 
     def detail_line(self) -> str:
         subject = []

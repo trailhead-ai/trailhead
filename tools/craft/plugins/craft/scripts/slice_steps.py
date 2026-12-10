@@ -87,6 +87,7 @@ REPLY_FILE = "reply.md"
 FINISH_REASON_FILE = "finish-reason.txt"
 NO_PROPOSAL_RESULTS = ("complete", "waiting", "stopped")
 NOTE_KEY = "craft/rebuild-note"
+PARENT_RE = re.compile(r"task/[A-Za-z0-9][A-Za-z0-9._-]{0,199}")  # a task id of the safe-name shape
 _FIELD_RE = re.compile(r"^([a-z][a-z-]*): ?(.*)$")
 
 
@@ -280,7 +281,7 @@ def _rebuild(run: Run, runner, repo: str, forge, clock) -> str:
         raise StepFailed("result-malformed", "the stored result lacks the pull request") from None
     try:
         read = sp.read_spec(runner, run.spec, None)
-        if not re.fullmatch(r"task/[A-Za-z0-9][A-Za-z0-9._-]{0,199}", parent):
+        if not PARENT_RE.fullmatch(parent):
             return _refuse_rebuild(run, "not-a-done-slice-parent")
         sidecar, _, _, _ = sw.read_record(runner, read.vault, parent, "task-not-found", personal_only=False)
     except Refusal as r:
@@ -292,9 +293,8 @@ def _rebuild(run: Run, runner, repo: str, forge, clock) -> str:
     now = ship_state.read_ship_states(
         repo, [(parent, branch)], forge or ship_state.run_gh, clock or time.monotonic)
     if now.refusal is not None:
-        fields = now.refusal.fields()
-        return _refuse_rebuild(run, fields.pop("reason-code"), f"detail: {now.refusal.detail_line()}",
-                               *(f"{k}: {v}" for k, v in fields.items()))
+        _store(run, "rebuild", "refused", _fields("\n".join(now.refusal.lines())))
+        return "refused"
     if now.states.get(parent) != "closed" or now.pulls.get(parent) != stored:
         return _refuse_rebuild(run, "pr-changed", "remedy: the pull request is no longer the one closed without merge, so nothing was "
                                                   "dropped; slice again to see where it stands")

@@ -319,7 +319,6 @@ def _open_slice_lines(fields: dict[str, list[str]]) -> list[str]:
     return out
 
 
-_PARENT = re.compile(r"task/[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 _REPO = re.compile(rf"{ship_state._OWNER}/{ship_state._REPO}")
 _NUMBER = re.compile(r"[1-9][0-9]{0,8}")
 _COUNT = re.compile(r"[0-9]{1,6}")
@@ -345,7 +344,7 @@ def _pull_url(fields: dict[str, list[str]]) -> str | None:
 
 
 def _built_slice_lines(fields: dict[str, list[str]], what: str) -> list[str]:
-    parent = _one(fields, "parent", _PARENT)
+    parent = _one(fields, "parent", steps.PARENT_RE)
     branch = _one(fields, "branch", ship_state.LABEL_RE)
     url = _pull_url(fields)
     name = parent or "a built slice"

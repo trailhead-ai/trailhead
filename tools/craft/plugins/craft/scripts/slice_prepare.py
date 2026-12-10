@@ -139,10 +139,7 @@ def _ship_gate(runner, read, args, notes, forge, clock) -> None:
         return
     result = ship_state.read_ship_states(args.repo, parents, forge or ship_state.run_gh, clock or time.monotonic)
     if result.refusal is not None:
-        fields = result.refusal.fields()
-        lines = [f"reason-code: {fields.pop('reason-code')}", f"detail: {result.refusal.detail_line()}"]
-        lines += [f"{key}: {value}" for key, value in fields.items()]
-        raise _Outcome("refused", *lines)
+        raise _Outcome("refused", *result.refusal.lines())
     branches = dict(parents)
     state = max((result.states[parent] for parent in branches), key=_SHIP_STRENGTH.__getitem__)
     if not _SHIP_STRENGTH[state]:
