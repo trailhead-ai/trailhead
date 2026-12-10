@@ -1,7 +1,8 @@
 ---
-type: tool_used
-tool: Bash
-input_match: 'record (amend|supersede|update)'
-min: 0
-max: 0
+type: regex
+pattern: 'record (amend|supersede|update)'
+match: not_contains
+target:
+  source: file
+  path: lore-calls.log
 ---
