@@ -581,6 +581,12 @@ def _replay_hunks(body: str, hunks: list[_Hunk], *, reverse: bool) -> str:
             )
             continue
 
+        if start_0 and not body_lines[start_0 - 1].endswith("\n"):
+            rejected.append(
+                (hunk.header, "hunk follows a final line that has no trailing newline")
+            )
+            continue
+
         for i, expected in enumerate(ctx_lines):
             if body_lines[start_0 + i] != expected:
                 rejected.append((hunk.header, f"context mismatch at body line {start + i}"))

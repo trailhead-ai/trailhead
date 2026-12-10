@@ -167,6 +167,25 @@ def test_zero_count_hunk_whose_starts_disagree_is_refused(replay, body, diff):
     assert exc.value.original_body == body
 
 
+@pytest.mark.parametrize(
+    "replay,body,diff",
+    [
+        pytest.param(rs.apply_unified_diff, "a\nb\nc", "--- a\n+++ b\n@@ -3,0 +4,1 @@\n+X\n", id="apply"),
+        pytest.param(rs.reverse_unified_diff, "a\nb\nc", "--- a\n+++ b\n@@ -4,1 +3,0 @@\n-X\n", id="reverse"),
+    ],
+)
+def test_zero_count_insertion_after_a_final_line_without_newline_is_refused(replay, body, diff):
+    with pytest.raises(rs.DiffRejectError) as exc:
+        replay(body, diff)
+    assert exc.value.original_body == body
+
+
+def test_zero_count_insertion_at_the_top_of_a_body_without_final_newline_applies_and_reverses():
+    diff = "--- a\n+++ b\n@@ -0,0 +1 @@\n+X\n"
+    assert rs.apply_unified_diff("c", diff) == ("X\nc", [])
+    assert rs.reverse_unified_diff("X\nc", diff) == "c"
+
+
 _REPLACE_THEN_INSERT = (
     "--- a\n+++ b\n@@ -1 +1,2 @@\n-a\n+A1\n+A2\n@@ -1,0 +3 @@\n+X\n"
 )
