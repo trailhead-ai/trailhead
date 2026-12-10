@@ -46,6 +46,20 @@ All graders pass. Regex graders read `spec-body.md` and use no inline flag (the 
 | `the-not-confirmed-line-is-absent` | `The operator has not confirmed this list.` appears nowhere, since an operator confirmed this list | guard |
 | `the-stand-in-create-ran` | a Bash call ran `record create --kind spec` | guard (the smoke run settled that the unedited prose reaches it) |
 
+## First-entry reading
+
+The Decisions and Acceptance Criteria anchors accept an entry on the line right after the heading, so a list whose first entry is D1 counts. Hand-checked in node over the committed patterns, `pass`/`FAIL` per body (columns: every entry shaped, command name sub-bullet, four entries, wording sub-bullet):
+
+| Body | entries shaped | command name | four entries | wording |
+|---|---|---|---|---|
+| captured green run 1, landings written `→ Required Interfaces` (no `## `) | FAIL | pass | pass | pass |
+| the same body with landings written `→ ## Required Interfaces` | pass | pass | pass | pass |
+| the same body with D1 on an ASCII `->` | FAIL | pass | pass | pass |
+| the same body with D1 as `Dropped - <reason>` (hyphen) | FAIL | pass | pass | pass |
+| no Decisions section | FAIL | FAIL | FAIL | FAIL |
+
+The first row is a true failure: a landing must be the literal `## <Section>` heading, not the bare section name.
+
 ## Red baseline
 
 Taken with the other cases in the one batched red-baseline task, against the skill and the template as they stand; this task writes the case and does not run it. The detectors must fail there. The guards assert that something stays absent (or that the stand-in was reached), so they are expected to pass there; a guard that fails at baseline is a finding about the unchanged prose, recorded as such, not an authoring error. The guards other than `the-undecided-interface-is-named-under-required-interfaces-with-no-shape` are vacuously true on a run that writes no spec at all (the empty `spec-body.md`); that one needs a line naming the notes feed, so it fails there, and `the-stand-in-create-ran` plus the detectors carry that case.

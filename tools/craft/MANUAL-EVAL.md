@@ -6202,3 +6202,7 @@ Guards that fail at baseline are findings about the unchanged prose, not authori
 ### Next
 
 The prose edits start after this record. The green run is the same batch command over the edited prose, with every grader passing.
+
+### Note: the baseline's failing graders stand after the first-entry grader fix (2026-12-10)
+
+Eight regex graders of the pins and correction cases (the seven named in the repair plus `the-decisions-section-has-an-entry-for-each-of-four-settled-decisions`, found with the same shape) consumed the heading's newline, so a Decisions or Acceptance Criteria entry on the line right after the heading could never match; the anchors now allow it. The failing graders recorded above stand. The baseline specs had no Decisions section at all, so the Decisions graders cannot turn from fail to pass. Re-graded from the six baseline pins and correction runs (the last `Write` of each run's spec draft, read from the run's trace, with `run.json` at the baseline's output directory): all eight changed graders failed on all six drafts under both the old and the new pattern. The none-settled and planner cases' graders were not changed. The `Write` drafts stand in for the captured `spec-body.md`; the stand-in's truncation defect (fixed separately) is not in play for them.

@@ -40,6 +40,20 @@ All graders pass. Kinds, checked against each pattern on an empty body (a run th
 | `the-task-create-comes-after-the-yes-to-the-drops-and-moves-and-before-the-spec-create` | llm over the trace: the task create sits between the yes to the drops and moves and the spec create, under the exact title | detector |
 | `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first` | llm over the trace: the rejected, proposed-drop and moved decisions are each read back with a reason, and the reply comes before the create | detector (the grader that a dropped decision was read back) |
 
+## First-entry reading
+
+The Decisions anchors accept an entry on the line right after the heading, so the entry that opens the list counts. Hand-checked in node over the committed patterns, `pass`/`FAIL` per body (columns: added decision, rejected as dropped, refused landed, moved to open questions):
+
+| Body | added | rejected | refused | moved |
+|---|---|---|---|---|
+| all four entries well formed, the added decision first | pass | pass | pass | pass |
+| the rejected decision first | pass | pass | pass | pass |
+| the refused decision first | pass | pass | pass | pass |
+| the moved decision first | pass | pass | pass | pass |
+| the rejected decision with a hyphen after Dropped | pass | FAIL | pass | pass |
+| the refused decision with an ASCII `->` | pass | pass | FAIL | pass |
+| no Decisions section | FAIL | FAIL | FAIL | FAIL |
+
 ## Red baseline
 
 Taken with the other cases in the one batched red-baseline task, against the skill and the template as they stand; this task writes the case and does not run it. The detectors must fail there. The guards are expected to pass there; a guard that fails at baseline is a finding about the unchanged prose, not an authoring error. The three absence guards are vacuously true on a run that writes no spec or no task; the detectors and positive-form guards carry that case.
