@@ -24,6 +24,8 @@ Each function takes data and returns text; the run's steps adapter calls them.
   only when `blockers`, from `check_run_save.undo_blockers`, is empty); `undo_refusal(blockers)` -> the one
   sentence refusing an undo for those blockers; `undone_line(results)` -> the line after an undo saying which
   checks were put back and which were not (`results` are `check_run_save.UndoResult`s).
+* `hold_text(saved, takeback, blockers, notice="")` -> the message held after the last batch saved something: the
+  saved line, the take-back, whether undo is available (offered only when `blockers` is empty) and the stop line.
 * `followup_text(items, numbers, saved="")` -> the follow-up message asking the failed checks `numbers`
   (1-based, in the batch) what failed.
 * `end_report(spec_name, saved=, skipped=, closed=, stopped=, pending_left=, unsaved=, vault=, last_saved=)` -> the
@@ -312,6 +314,18 @@ def undo_refusal(blockers) -> str:
     else:
         why = _closed_now(blockers)
     return words_file.flatten(f"Your undo was refused and nothing was changed, because {why}; {_UNDO_STAYS}.")
+
+
+HOLD_UNDO_OFFER = "You can put the checks saved above back to waiting: type undo."
+HOLD_STOP = "To finish the run and see the report, type stop."
+HOLD_NOT_READ = "Your reply was not read: the only replies here are undo and stop. Please type undo or stop."
+
+
+def hold_text(saved: str, takeback: str, blockers, notice: str = "") -> str:
+    """The message held after the last batch: the saved line and take-back, whether undo is available and the way
+    to stop. It has no checks and no questions."""
+    offer = HOLD_UNDO_OFFER if not blockers else undo_availability(blockers)
+    return "\n\n".join(part for part in (notice, saved, takeback, offer, HOLD_STOP) if part) + "\n"
 
 
 def undone_line(results) -> str:

@@ -26,7 +26,7 @@ Ordering, saving and refusal handling are scripts and the step file. The skill h
   spec with pending checks; several specs are listed with their counts and nothing starts. It closes a
   check run left open on the spec and prints the command that opens a fresh one.
 - **Which step comes next.** The step file names, for each step and each outcome the step prints, the
-  step that follows: `next` goes to `ask-batch`, or to `finish` when nothing is left; `save` goes back to
+  step that follows: `next` goes to `ask-batch`, to `ask-last` when the last batch saved something, or to `finish` when nothing is left; `save` goes back to
   `next`, to `ask-followup` when failed answers carry no words, or to `ask-batch` again when the reply
   could not be read; a stop or an unreadable or unwritable state file goes to `finish`.
 - **Order of the checks.** `check_run.next_batch` takes the pending checks the spec holds, leaves out
@@ -51,6 +51,22 @@ Ordering, saving and refusal handling are scripts and the step file. The skill h
   checks and is written only through `check_run_state.write_state`. The batch on show, the saved
   answers and the pending saved line live in a progress file in the run directory, written before the
   state file, so a step run again after an interruption does not save a check twice.
+- **Undo.** Typing `undo` at the prompt after a batch that saved something (or at the hold below) puts
+  that batch's checks back to waiting: each gets a fixed-words `waiting` line through the waiting gate's
+  put-back path, the state file stops treating them as answered, and the next batch asks them first. One
+  routine does the writes, in an order a run again can finish after an interruption; a failure a run
+  again could fix parks the run. An undo is refused whole, writing nothing, when lore (read at the time
+  of the undo) shows the criterion of any check it would put back as closed, or cannot say: reopening a
+  criterion voids its coverage, which an undo cannot restore, so every answer stays saved and the
+  printed take-back command is not an undo. The prompt and the hold say beforehand whether undo is
+  available, from the same read, and offer it only when it is.
+- **The hold.** When the last batch saved something and nothing is left to ask, `next` goes to `ask-last`
+  instead of `finish`. It shows the batch's saved line and take-back and waits for `undo` or `stop`
+  (the `undo` step reads the reply). Undo goes back to `next` and asks those checks again, then holds
+  again once they are answered; an undo refused for a closed criterion or because lore cannot say is
+  shown with the same sentence as at a batch prompt and the hold is asked again; any other reply is
+  refused with the reply shape and asked again, saving nothing. Stop goes to `finish`, which gives the
+  normal end report, not the stopped one. A last batch that saved nothing ends with no hold.
 - **The report.** `finish` writes the end report: whether the run was stopped, the answers saved by
   kind, the checks skipped, the last batch's saved line with each refused answer, the failed checks left
   without a description, the take-back commands and how to carry on.

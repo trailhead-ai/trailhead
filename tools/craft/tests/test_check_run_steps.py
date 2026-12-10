@@ -217,6 +217,32 @@ def to_the_closed_batch(world, lore):
     return ask
 
 
+def through_the_hold(world):
+    """Run on from a last batch just answered: the hold is asked, stop is typed and the end action comes back."""
+    hold = world.next().json
+    assert hold["step"] == "ask-last", hold
+    answer(world, "reply", "stop")
+    return world.next().json
+
+
+def to_the_hold(world, lore):
+    """The hold after a last batch of two failed answers on open criteria: the first batch passed, AC1 to AC4 closed."""
+    to_the_second_batch(world, lore)
+    form(world, q1=("failed", "broke 5"), q2=("failed", "broke 6"))
+    ask = world.next().json
+    assert ask["step"] == "ask-last", ask
+    return ask
+
+
+def to_the_closing_hold(world, lore):
+    """The hold after a last batch of two passed answers, which closed AC5 and AC6."""
+    to_the_second_batch(world, lore)
+    passed_all(world, 2)
+    ask = world.next().json
+    assert ask["step"] == "ask-last", ask
+    return ask
+
+
 def close_elsewhere(lore, cid):
     shown = json.loads(lore(["record", "show", "--json", "--vault", "default", f"spec/{SPEC}"]).stdout)
     done = lore(["record", "amend", f"spec/{SPEC}", "--vault", "default", "--close", cid, "--initiated-by",
@@ -363,6 +389,35 @@ def scenario_undo_typed_at_the_second_batch(world, lore, monkeypatch):
     world.next()
 
 
+def scenario_last_batch_saved(world, lore, monkeypatch):
+    to_the_hold(world, lore)
+
+
+def scenario_undo_typed_at_the_hold(world, lore, monkeypatch):
+    to_the_hold(world, lore)
+    answer(world, "reply", "undo")
+    world.next()
+
+
+def scenario_closing_last_batch_undo_typed_at_the_hold(world, lore, monkeypatch):
+    to_the_closing_hold(world, lore)
+    answer(world, "reply", "undo")
+    world.next()
+
+
+def scenario_state_unreadable_at_the_hold_reply(world, lore, monkeypatch):
+    to_the_hold(world, lore)
+    garble_state(world)
+    answer(world, "reply", "undo")
+    world.next()
+
+
+def scenario_stop_typed_at_the_hold(world, lore, monkeypatch):
+    to_the_hold(world, lore)
+    answer(world, "reply", "stop")
+    world.next()
+
+
 def scenario_state_unreadable_at_the_followup_reply(world, lore, monkeypatch):
     to_the_followup(world, lore)
     garble_state(world)
@@ -386,6 +441,10 @@ ROUTES = [
     (scenario_followup_not_readable, "save-followup", "refused", "ask-followup"),
     (scenario_stop_typed_at_the_followup, "save-followup", "stopped", "finish"),
     (scenario_state_unreadable_at_the_followup_reply, "save-followup", "unreadable", "finish"),
+    (scenario_last_batch_saved, "next", "hold", "ask-last"),
+    (scenario_undo_typed_at_the_hold, "undo", "undone", "next"),
+    (scenario_closing_last_batch_undo_typed_at_the_hold, "undo", "refused", "ask-last"),
+    (scenario_state_unreadable_at_the_hold_reply, "undo", "unreadable", "finish"),
     (scenario_none, "finish", "finished", "end"),
 ]
 
@@ -492,7 +551,7 @@ def test_a_skipped_check_stays_waiting_and_is_not_asked_again_in_the_run(check_w
     assert asked(second) == ["AC5", "AC6"]
     assert state_of(check_world).skipped == keys("AC1")
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
     assert end["action"] == "end" and statuses(lore)["AC1"] == "waiting"
     assert [e["step"] for e in check_world.log("ask")].count("ask-batch") == 2
 
@@ -662,6 +721,9 @@ def test_the_end_report_after_a_last_batch_names_what_was_saved_and_each_refused
     edit_spec(lore, remove_entry_of("AC6"))
 
     passed_all(check_world, 2)
+    hold = check_world.next().json
+    assert hold["step"] == "ask-last"
+    answer(check_world, "reply", "stop")
     end = check_world.next().json
 
     lines = end["report"].splitlines()
@@ -675,7 +737,7 @@ def test_the_end_report_of_a_finished_run_names_a_failed_check_left_without_a_de
     check_world.next()
 
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
 
     lines = end["report"].splitlines()
     assert "The run was stopped." not in lines
@@ -701,7 +763,7 @@ def test_a_batch_whose_closed_criteria_cannot_be_read_offers_no_take_back(failin
     assert "--reopen" not in text and "Taking back" not in text
     assert NO_TAKE_BACK_NOTICE in text
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
     assert "--reopen AC1" not in end["report"] and "--reopen AC2" not in end["report"]
     assert NO_TAKE_BACK_NOTICE in end["report"].splitlines()
 
@@ -728,7 +790,7 @@ def test_a_criterion_closed_by_another_writer_during_the_batch_gets_no_take_back
     assert other["done"] and "--reopen AC1" in text and "--reopen AC4" in text
     assert "--reopen AC6" not in text
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
     assert "--reopen AC6" not in end["report"] and "--reopen AC5" in end["report"]
 
 
@@ -794,7 +856,7 @@ def test_the_run_ends_when_every_pending_check_is_answered_skipped_or_unsaved_wi
     check_world.next()
 
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
 
     assert end["action"] == "end" and end["closed"] is True
     lines = end["report"].splitlines()
@@ -819,7 +881,7 @@ def test_the_state_file_is_left_as_it_was_by_an_interruption_between_its_temp_wr
     assert not list(check_world.run_root().glob(".check-run-state-*"))
     check_world.stub.before_rename = None
 
-    end = check_world.next().json
+    end = through_the_hold(check_world)
 
     assert end["action"] == "end" and statuses(lore)["AC6"] == "passed" and statuses(lore)["AC5"] == "waiting"
     assert [e["step"] for e in check_world.log("ask")].count("ask-batch") == 2
@@ -1048,7 +1110,7 @@ def test_a_check_run_beside_a_plan_run_on_the_same_spec_runs_to_its_end_when_eve
     passed_all(check_world, 4)
     check_world.next()
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
     assert end["action"] == "end" and end["run"] == check
     assert [e for e in check_world.log() if e["runid"] == plan] == plan_events
     code = run_dir.main(["status", "--json", "--repo", str(check_world.repo), "--vault", str(check_world.vault)],
@@ -1115,7 +1177,7 @@ def test_a_put_back_check_answered_again_is_written_and_counted_once_in_the_end_
     passed_all(check_world, 4)
     check_world.next()
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
 
     assert [line[1] for line in entries(lore)["AC1"].history] == ["waiting", "failed", "waiting", "passed"]
     assert "Saved 6 answers: 6 passed." in end["report"].splitlines()
@@ -1170,7 +1232,7 @@ def test_an_undo_of_a_closing_batch_is_refused_writes_nothing_and_a_later_reply_
     assert len(progress_of(check_world)["last_batch"]) == 4
 
     passed_all(check_world, 2)
-    end = check_world.next().json
+    end = through_the_hold(check_world)
 
     assert end["action"] == "end" and statuses(lore)["AC5"] == statuses(lore)["AC6"] == "passed"
     assert "Saved 6 answers: 6 passed." in end["report"].splitlines()
@@ -1430,3 +1492,188 @@ def test_an_undo_after_the_put_back_checks_were_answered_again_reads_the_closed_
 
     assert "Your undo was refused" in message_of(again) and "AC1 is closed now" in message_of(again)
     assert spec_body(lore) == body and statuses(lore)["AC1"] == "passed"
+
+
+# -- the hold: the end message waits for an undo or a stop after the last batch -------------------------------
+
+
+@pytest.mark.parametrize("kind", ["reply", "stop"])
+def test_the_hold_after_a_last_batch_shows_its_saved_line_and_offers_undo_and_stop_and_typing_stop_gives_the_normal_end_report(
+    kind, check_world, lore
+):
+    ask = to_the_hold(check_world, lore)
+
+    text = message_of(ask)
+    assert text.startswith("Saved: AC5 failed, AC6 failed.")
+    assert "type undo" in text and "type stop" in text and "Undo is not available" not in text
+    assert "Check 1 of" not in text
+
+    answer(check_world, kind, "stop")
+    end = check_world.next().json
+
+    lines = end["report"].splitlines()
+    assert end["action"] == "end"
+    assert "Saved: AC5 failed, AC6 failed." in lines
+    assert not any("The run was stopped" in line or "still waiting" in line for line in lines)
+    assert "Saved 6 answers: 4 passed, 2 failed." in lines
+
+
+def test_undo_typed_at_the_hold_puts_the_last_batch_back_asks_it_first_and_holds_again_once_it_is_answered(
+    check_world, lore
+):
+    to_the_hold(check_world, lore)
+
+    answer(check_world, "reply", "undo")
+    nxt = check_world.next().json
+
+    assert nxt["step"] == "ask-batch" and asked(nxt) == ["AC5", "AC6"]
+    assert message_of(nxt).startswith("Put back to waiting: AC5, AC6.")
+    assert statuses(lore)["AC5"] == statuses(lore)["AC6"] == "waiting"
+    assert state_of(check_world).not_to_ask_again == keys("AC1", "AC2", "AC3", "AC4")
+
+    form(check_world, q1=("failed", "still broke 5"), q2=("failed", "still broke 6"))
+    again = check_world.next().json
+
+    assert again["step"] == "ask-last" and message_of(again).startswith("Saved: AC5 failed, AC6 failed.")
+    answer(check_world, "reply", "stop")
+    end = check_world.next().json
+    assert "Saved 6 answers: 4 passed, 2 failed." in end["report"].splitlines()
+
+
+def test_undo_typed_at_the_hold_of_a_last_batch_that_closed_a_criterion_is_refused_writes_nothing_and_holds_again(
+    check_world, lore
+):
+    ask = to_the_closing_hold(check_world, lore)
+    text = message_of(ask)
+    assert "Undo is not available for the last batch: AC5 is closed now" in text and "type undo" not in text
+    assert "type stop" in text
+    body, state = spec_body(lore), (check_world.run_root() / check_run_state.STATE_FILE).read_bytes()
+
+    answer(check_world, "reply", "undo")
+    again = check_world.next().json
+
+    refused = message_of(again)
+    assert again["step"] == "ask-last"
+    sentence = next(line for line in refused.splitlines() if line.startswith("Your undo was refused"))
+    assert "AC5 is closed now" in sentence and 'closed by the check "the banner shows 3"' in sentence
+    assert "every answer stays saved" in sentence and "the take-back command is not an undo" in sentence
+    assert spec_body(lore) == body
+    assert (check_world.run_root() / check_run_state.STATE_FILE).read_bytes() == state
+    assert len(progress_of(check_world)["last_batch"]) == 2
+
+    answer(check_world, "reply", "stop")
+    end = check_world.next().json
+    assert end["action"] == "end" and "The run was stopped." not in end["report"].splitlines()
+
+
+def test_the_hold_says_undo_is_not_available_when_lore_cannot_say_which_criteria_are_closed_and_still_takes_stop(
+    check_world, lore
+):
+    to_the_second_batch(check_world, lore)
+    form(check_world, q1=("failed", "broke 5"), q2=("failed", "broke 6"))
+    lore.inject(["record", "criteria"], returncode=1, stderr="lore is busy")
+    ask = check_world.next().json
+
+    text = message_of(ask)
+    assert ask["step"] == "ask-last"
+    assert "Undo is not available for the last batch: lore could not say which criteria are closed." in text
+    assert "type undo" not in text and "type stop" in text
+
+
+def test_a_hold_notice_names_the_refusal_of_this_hold_and_a_batch_prompt_notice_does_not_carry_into_it(
+    check_world, lore
+):
+    to_the_second_batch(check_world, lore)
+    answer(check_world, "reply", "what is this")
+    assert "Your reply was not read" in message_of(check_world.next().json)
+    form(check_world, q1=("failed", "broke 5"), q2=("failed", "broke 6"))
+    ask = check_world.next().json
+
+    assert ask["step"] == "ask-last" and "Your reply was not read" not in message_of(ask)
+
+
+@pytest.mark.parametrize("text", ["passed", "1 passed fine", "undo that", '{"q1": {"choice": "passed", "words": ""}}'])
+def test_other_text_at_the_hold_is_refused_with_the_reply_shape_asked_again_and_saves_nothing(
+    text, check_world, lore
+):
+    to_the_hold(check_world, lore)
+    body, state = spec_body(lore), (check_world.run_root() / check_run_state.STATE_FILE).read_bytes()
+
+    answer(check_world, "reply", text)
+    again = check_world.next().json
+
+    shown = message_of(again)
+    assert again["step"] == "ask-last"
+    assert "Your reply was not read" in shown and "type undo or stop" in shown
+    assert shown.count("Saved: AC5 failed, AC6 failed.") == 1
+    assert spec_body(lore) == body
+    assert (check_world.run_root() / check_run_state.STATE_FILE).read_bytes() == state
+
+
+def test_an_undo_failure_a_run_again_could_fix_at_the_hold_parks_the_run_and_the_step_run_again_finishes_it(
+    check_world, lore
+):
+    to_the_hold(check_world, lore)
+    lore.inject(lambda argv, stdin: argv[:2] == ["record", "update"], times=1)
+
+    answer(check_world, "reply", "undo")
+    parked = check_world.next().json
+
+    assert parked["action"] == "park" and parked["reason"] == "script-failed" and parked["step"] == "undo"
+    assert len(progress_of(check_world)["last_batch"]) == 2 and len(progress_of(check_world)["put_back"]) == 2
+
+    nxt = check_world.next().json
+
+    assert asked(nxt) == ["AC5", "AC6"]
+    assert [waiting_lines(lore, f"AC{n}") for n in (5, 6)] == [1, 1]
+
+
+@pytest.mark.parametrize("kind", ["skips", "refusals"])
+def test_a_last_batch_that_saved_nothing_ends_the_run_with_no_hold(kind, check_world, lore):
+    to_the_second_batch(check_world, lore)
+    if kind == "skips":
+        form(check_world, q1=("skip", ""), q2=("skip", ""))
+    else:
+        edit_spec(lore, remove_entry_of("AC6"))
+        edit_spec(lore, remove_entry_of("AC5"))
+        passed_all(check_world, 2)
+    end = check_world.next().json
+
+    assert end["action"] == "end"
+    assert "ask-last" not in entered(check_world)
+
+
+def test_a_spec_that_cannot_be_read_when_the_last_batch_is_done_ends_the_run_through_the_report(check_world, lore):
+    to_the_second_batch(check_world, lore)
+
+    def next_step_read(argv, stdin):
+        script_argv = check_world.stub.argvs[-1][1]
+        return argv[:2] == ["record", "show"] and script_argv[script_argv.index("--step") + 1] == "next"
+
+    lore.inject(next_step_read)
+    form(check_world, q1=("failed", "broke 5"), q2=("failed", "broke 6"))
+    end = check_world.next().json
+
+    assert end["action"] == "end" and "ask-last" not in entered(check_world)
+    assert "The spec could not be read" in end["report"]
+
+
+def test_a_state_file_that_cannot_be_read_at_the_hold_reply_ends_the_run_through_the_report(check_world, lore):
+    to_the_hold(check_world, lore)
+    garble_state(check_world)
+
+    answer(check_world, "reply", "undo")
+    end = check_world.next().json
+
+    assert end["action"] == "end" and "state file could not be read" in end["report"]
+
+
+def test_a_stop_at_a_batch_prompt_after_an_undo_at_the_hold_is_still_reported_as_stopped(check_world, lore):
+    to_the_hold(check_world, lore)
+    answer(check_world, "reply", "undo")
+    check_world.next()
+
+    answer(check_world, "stop", "stop")
+    end = check_world.next().json
+
+    assert "The run was stopped." in end["report"].splitlines()

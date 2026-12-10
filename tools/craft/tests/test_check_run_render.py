@@ -525,3 +525,23 @@ def test_the_report_of_a_run_that_finished_carries_no_stopped_line_and_no_carry_
     assert "stopped" not in text and "carry on" not in text
     assert 'Not saved, no description given: check 2, AC3: "The banner shows the count."' in lines
     assert "come back next time" not in text and "still waiting" not in text
+
+
+def test_the_hold_text_leads_with_its_notice_then_the_saved_line_and_take_back_then_the_offer_and_the_stop_line():
+    takeback = render.takeback_text("my-spec", "default", ["AC3"])
+
+    shown = render.hold_text("Saved: AC3 closed.", takeback, (), "NOTICE")
+
+    assert shown.index("NOTICE") < shown.index("Saved: AC3 closed.") < shown.index("--reopen AC3")
+    assert shown.index("--reopen AC3") < shown.index("type undo") < shown.index("type stop")
+    assert "Check 1 of" not in shown
+
+
+def test_the_hold_text_without_undo_gives_the_reason_does_not_offer_it_and_still_offers_stop():
+    closed = render.hold_text("Saved: AC3 closed.", "", (crs.Blocker("AC3", "the banner shows 3"),))
+    unsure = render.hold_text("Saved: AC3 closed.", "", (crs.Blocker(None, None, True),))
+
+    assert 'Undo is not available for the last batch: AC3 is closed now (closed by the check "the banner shows 3")' in closed
+    assert "lore could not say" in unsure
+    for shown in (closed, unsure):
+        assert "type undo" not in shown and "type stop" in shown

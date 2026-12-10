@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check-run steps: the one script every script step and every ask render of the checks step file names.
 
-    check_run_steps.py --repo R --run RUNID --step next|save|save-followup|finish|ask-batch|ask-followup
+    check_run_steps.py --repo R --run RUNID --step next|save|save-followup|undo|finish|ask-batch|ask-followup|ask-last
                        --spec S [--vault V]
 
 The run engine runs a script step as `python <script> --repo R --run RUNID --step STEPNAME --spec SPEC [--vault V]`
@@ -83,8 +83,8 @@ from gate_plumbing import Refusal  # noqa: E402
 from slice_steps import StepFailed, open_run  # noqa: E402
 
 PROG = "check_run_steps.py"
-SCRIPT_STEPS = ("next", "save", "save-followup", "finish")
-RENDER_STEPS = ("ask-batch", "ask-followup")
+SCRIPT_STEPS = ("next", "save", "save-followup", "undo", "finish")
+RENDER_STEPS = ("ask-batch", "ask-followup", "ask-last")
 PROGRESS_FILE = "check-run-progress.json"
 CHANGED_CODES = ("criterion-changed", "check-changed", "how-changed")
 UNKNOWN = "unknown"
@@ -101,11 +101,11 @@ def _fresh_progress() -> dict:
         "saved": [], "skipped": [], "closed": [], "unsaved": [], "awaiting": [], "refused_as_changed": [],
         "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""},
         "batch": {"items": [], "opening": "", "saved": "", "takeback": "", "notice": ""},
-        "last_batch": [], "put_back": [], "holding": False, "undone_for": None,
+        "last_batch": [], "put_back": [], "holding": False, "undone_for": None, "hold_notice": "",
     }
 
 
-UNDO_FIELDS = ("last_batch", "put_back", "holding", "undone_for")
+UNDO_FIELDS = ("last_batch", "put_back", "holding", "undone_for", "hold_notice")
 
 
 def _load_progress(run) -> dict:
@@ -212,8 +212,11 @@ def _next(run, runner) -> str:
         rows, state.skipped, state.not_to_ask_again, state.awaiting_description, refused, put_back
     )
     if batch.finished:
+        hold = bool(prog["last_batch"])
+        prog["holding"] = hold
         _store_progress(run, prog)
-        return "done"
+        return "hold" if hold else "done"
+    prog["holding"] = False
     prog["batch"] = {
         "items": [
             {"key": list(check_run.check_key(i.row)), "shown": save_mod.shown_of(i.row)._asdict(),
@@ -385,6 +388,13 @@ def _save_followup(run, runner, before_rename) -> str:
 # -- undoing -------------------------------------------------------------------------------------------------
 
 
+def _notice_to(prog: dict, hold: bool, text: str) -> None:
+    if hold:
+        prog["hold_notice"] = text
+    else:
+        prog["batch"]["notice"] = text
+
+
 def _undo_checks(prog: dict) -> list:
     return [(_key(s), s[2]) for s in prog["last_batch"]]
 
@@ -397,21 +407,38 @@ def _undo_availability(run, runner, prog: dict) -> str:
     return render.undo_availability(blockers)
 
 
-def _undo(run, runner, prog: dict, state, before_rename) -> str:
+def _undo_step(run, runner, before_rename) -> str:
+    """The reply to the hold after the last batch: undo puts the last batch back, anything else but stop is refused."""
+    prog = _load_progress(run)
+    state = _read_state(run, prog)
+    if isinstance(state, check_run_state.Unreadable):
+        return "unreadable"
+    _, text = _latest_answer(run)
+    read = reply.read_batch_reply(text, (), allow_undo=True)
+    if isinstance(read, reply.Undo):
+        return _undo(run, runner, prog, state, before_rename, hold=True)
+    if isinstance(read, reply.Stopped):
+        return "stopped"
+    prog["hold_notice"] = render.HOLD_NOT_READ
+    _store_progress(run, prog)
+    return "refused"
+
+
+def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> str:
     """Put the last saved batch back to waiting; the outcome is `undone` or `refused`. A failure a run again
     could fix raises `StepFailed`, which parks the run with this step left to run again."""
     committed = bool(prog["last_batch"] and prog["put_back"])
     if not prog["last_batch"]:
         if prog["put_back"] and prog["undone_for"] == _latest_answer_id(run):
             return "undone"
-        prog["batch"]["notice"] = render.NOTHING_TO_UNDO
+        _notice_to(prog, hold, render.NOTHING_TO_UNDO)
         _store_progress(run, prog)
         return "refused"
     spec_id, checks = f"spec/{run.spec}", _undo_checks(prog)
     if not committed:
         blockers = save_mod.undo_blockers(runner, prog["vault"], spec_id, checks)
         if blockers:
-            prog["batch"]["notice"] = render.undo_refusal(blockers)
+            _notice_to(prog, hold, render.undo_refusal(blockers))
             _store_progress(run, prog)
             return "refused"
         prog["put_back"] = [list(key) for key, _ in checks]
@@ -432,6 +459,8 @@ def _undo(run, runner, prog: dict, state, before_rename) -> str:
     prog["undone_for"] = _latest_answer_id(run)
     prog["carry"]["saved"] = render.undone_line(results)
     prog["batch"]["notice"] = ""
+    prog["hold_notice"] = ""
+    prog["holding"] = False
     _store_progress(run, prog)
     return "undone"
 
@@ -445,7 +474,7 @@ def _stop_answered(run) -> bool:
 
 def _finish(run, runner) -> list[str]:
     prog = _load_progress(run)
-    stopped = bool(prog["stopped"] or prog["problem"] or _stop_answered(run))
+    stopped = bool(prog["stopped"] or prog["problem"] or (_stop_answered(run) and not prog["holding"]))
     try:
         rows, _, _ = checklist_gather.gather_spec(runner, run.spec)
         pending_left = render.count_rows(rows)[0]
@@ -479,6 +508,9 @@ def _render(run, runner, step: str) -> str:
         saved = " ".join(t for t in (batch["notice"], batch["saved"]) if t)
         undo = _undo_availability(run, runner, prog)
         return json.dumps(render.batch_questions(items, batch["opening"], saved, batch["takeback"], undo))
+    if step == "ask-last":
+        blockers = save_mod.undo_blockers(runner, prog["vault"], f"spec/{run.spec}", _undo_checks(prog))
+        return render.hold_text(prog["carry"]["saved"], prog["carry"]["takeback"], blockers, prog["hold_notice"])
     numbers = [n for n, _ in prog["awaiting"]]
     saved = "\n\n".join(t for t in (batch["notice"], prog["carry"]["saved"]) if t)
     return render.followup_text(items, numbers, saved) + "\n"
@@ -516,6 +548,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             outcome = _save(run, runner, before_rename)
         elif a.step == "save-followup":
             outcome = _save_followup(run, runner, before_rename)
+        elif a.step == "undo":
+            outcome = _undo_step(run, runner, before_rename)
         else:
             outcome = "finished"
             _store_result(run, a.step, outcome, {"report": _finish(run, runner)})

@@ -7,6 +7,7 @@
       "script": "check_run_steps.py",
       "outcomes": {
         "batch": "ask-batch",
+        "hold": "ask-last",
         "done": "finish",
         "unreadable": "finish",
         "failed": "finish"
@@ -56,6 +57,26 @@
         "stopped": "finish",
         "unreadable": "finish",
         "failed": "finish"
+      }
+    },
+    {
+      "name": "ask-last",
+      "kind": "ask",
+      "render": "check_run_steps.py",
+      "outcomes": {
+        "reply": "undo",
+        "stop": "finish"
+      }
+    },
+    {
+      "name": "undo",
+      "kind": "script",
+      "script": "check_run_steps.py",
+      "outcomes": {
+        "undone": "next",
+        "refused": "ask-last",
+        "stopped": "finish",
+        "unreadable": "finish"
       }
     },
     {
