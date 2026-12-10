@@ -684,8 +684,9 @@ def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
 
 def list_open_runs(ctx: Ctx, repo: str) -> list[dict]:
     """The open runs of the placement `repo` is in, oldest run id first, as {run, ritual, spec, since_seconds,
-    holder, held_here} (seconds since the run's last event; the host holding the run, and whether it is this one). Reads only: a skipped log line is warned about on stderr, as `status`
-    does, and every command that then acts on a run re-reads its log and fails closed."""
+    holder, held_here}: seconds since the run's last event, the host holding the run, and whether it is this one.
+    Reads only: a skipped log line is warned about on stderr, as `status` does, and every command that then acts
+    on a run re-reads its log and fails closed."""
     pl = _place(ctx.git, repo, ctx.env)
     return [
         {
