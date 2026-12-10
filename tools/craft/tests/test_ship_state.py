@@ -323,11 +323,13 @@ def test_gh_is_asked_with_an_explicit_get_method(tmp_path):
     assert argv[argv.index("--method") + 1] == "GET"
 
 
-def test_gh_is_pinned_to_github_com_whatever_host_the_environment_names(tmp_path):
+def test_gh_is_pinned_to_github_com_even_when_the_environment_names_another_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_HOST", "ghe.example.com")
     gh = Gh()
     read_lone(lone(tmp_path), gh)
     argv = gh.calls[0][0]
     assert argv[argv.index("--hostname") + 1] == "github.com"
+    assert "ghe.example.com" not in argv
 
 
 def test_a_git_repository_named_by_the_environment_does_not_stand_in_for_the_member(tmp_path, monkeypatch):
