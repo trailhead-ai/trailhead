@@ -756,9 +756,19 @@ def test_a_refusal_for_the_first_of_two_parents_leaves_the_second_never_read(tmp
     assert gh.repos == ["o/a"]
 
 
-def test_the_default_budget_is_below_the_engine_script_timeout():  # inert-gate: allow seam smoke
-    assert 0 < ship_state.DEFAULT_BUDGET_SECONDS < run_engine.SCRIPT_TIMEOUT_SECONDS
-    assert ship_state.PER_CALL_TIMEOUT_SECONDS <= ship_state.DEFAULT_BUDGET_SECONDS
+def test_the_default_budget_stops_a_read_of_slow_forge_calls_before_the_engine_script_timeout(tmp_path):
+    clock = Clock()
+
+    class SlowGh(Gh):
+        def __call__(self, argv, timeout):
+            self.clock.t += timeout
+            return super().__call__(argv, timeout)
+
+    gh = SlowGh(clock=clock)
+    parents = [(f"task/p{i}", BRANCH) for i in range(2 * run_engine.SCRIPT_TIMEOUT_SECONDS // ship_state.PER_CALL_TIMEOUT_SECONDS)]
+    res = ship_state.read_ship_states(lone(tmp_path), parents, gh, clock)
+    assert res.refusal is not None and res.refusal.code == "forge-budget-spent"
+    assert 0 < clock.t < run_engine.SCRIPT_TIMEOUT_SECONDS
 
 
 # --- 8. the real forge (opt-in) -------------------------------------------------------------------------------
