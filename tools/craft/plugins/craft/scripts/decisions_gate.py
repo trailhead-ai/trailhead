@@ -50,7 +50,7 @@ criterion are underivable. The optional map is a JSON object, old criterion id -
 present in the edited body, and outranks the derived renumber. Files are read with the stdin cap. Before the write
 it prints one line per rewrite to stdout, `repoint-rewrite: <key> | <old landing> | <new landing> | <changes>` (changes
 `AC3 -> AC4, ...`). It refuses (exit 2, reason-code landing-would-break) only a landing target that resolved in the
-original and resolves to nothing, or is ambiguous, after the edits, or would mix criteria and sections; each refused
+original and resolves to nothing, or is ambiguous, after the edits, or would combine criteria and sections; each refused
 entry is a stderr line `repoint-refused: <key> | <old landing> | <target> -> <none|ambiguous|## heading (...)>`. A
 landing already broken in the original is left as it is.
 

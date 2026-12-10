@@ -120,7 +120,7 @@ where each settled decision lands; this check reads the record's `--json` envelo
 with no list is judged by its creation date:
 
 ```sh
-lore record show <spec-id> --vault <vault> --json | python3 ${CLAUDE_PLUGIN_ROOT}/scripts/decisions_gate.py check --record-json
+lore record show <spec-id> --vault <vault> --json | ${CLAUDE_PLUGIN_ROOT}/scripts/decisions_gate.py check --record-json
 ```
 
 Exit 0 prints either `decisions-check: ok`, one `decision-finding: <Critical|Important> <key> <code>
@@ -561,7 +561,7 @@ renumber or move a criterion a decision lands on. Write the spec body as it stan
 the body with every accepted edit and the `## Gauntlet` section applied to another, then run:
 
 ```sh
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/decisions_gate.py repoint --original <original-body-file> --edited <edited-body-file> --out <repointed-body-file>
+${CLAUDE_PLUGIN_ROOT}/scripts/decisions_gate.py repoint --original <original-body-file> --edited <edited-body-file> --out <repointed-body-file>
 ```
 
 Add `--map <map-file>` when the operator supplied one: a JSON object whose keys are old criterion
