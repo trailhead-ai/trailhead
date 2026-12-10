@@ -115,6 +115,25 @@ written. The reason codes it emits, and what clears each:
 - `ready-gap-task-unreadable`: the gap task could not be checked (exit 2); retry once the vault is
   readable.
 
+**Then check the decision list, beside the criterion gate.** The spec's `## Decisions` list says
+where each settled decision lands; this check reads the record's `--json` envelope, because a spec
+with no list is judged by its creation date:
+
+```sh
+lore record show <spec-id> --vault <vault> --json | python3 ${CLAUDE_PLUGIN_ROOT}/scripts/decisions_gate.py check --record-json
+```
+
+Exit 0 prints either `decisions-check: ok`, one `decision-finding: <Critical|Important> <key> <code>
+<targets>` line per finding, or `decisions-check: skipped spec-predates-decision-list
+cutoff=<date>`. Print the skipped line to the operator as it stands: that spec predates the list and
+is not owed one. The findings are input to adjudication (step 4) and never stop the run here.
+**Every exit 2 refuses the run**, as the criterion gate's other exits do:
+`reason-code: decisions-cutoff-unset` (the cutoff the gate compares a spec's creation date to has
+not been set), `reason-code: missing-created-at`, `reason-code: unparseable-created-at`,
+`reason-code: malformed-record-json`, `reason-code: missing-record-body`,
+`reason-code: duplicate-decisions-heading` and the stdin codes. Name the code and its `reason:`
+line, stop, and write nothing.
+
 **Named limits.** The gate inspects inline code spans only — a criterion naming an implementation
 detail in bare prose, with no surrounding backticks, is a false negative it accepts. A spec
 predating the `**ACn.**` convention takes the carve-out above and is never subject to either bar.
@@ -215,7 +234,13 @@ adjudication — it is delegation of the work you were dispatched to do.** Conso
 4. **Drop the editorial.** Wording preferences, section-ordering suggestions, and style notes are
    not spec defects. Cut them silently.
 5. **Auto-downgrade speculative Criticals**, as the synthesis rules in `_shared/council.md` set out.
-   State which and why.
+   State which and why. **Decision findings.** Rate each `decision-finding:` line from step 1 by the
+   severity it prints: Critical for `no-landing`, `landing-unresolved`, `landing-ambiguous`,
+   `dropped-no-reason` and `missing-list`, Important for `duplicate-number` and `no-number`. **None
+   of them is auto-downgraded by item 5.** A decision's landing is answered from the spec's own
+   text, not from a guess about future state. Never write `Dropped` on the operator's behalf: a
+   decision with no landing, or a `Dropped` with no reason, is put to the operator, who decides
+   whether it lands, is dropped, or why.
 6. **Rate a criterion the consistency pass reports as compound Critical.** Not one it merely reads
    as long or complex — the compound-criteria section of the auditor's output shape (its item 3),
    naming an assertion the auditor judged independently deliverable. Important and Minor take no
@@ -528,6 +553,27 @@ only point at which anyone looks at it before it is permanent:
   review evidence — a claim about the record, evaluated as one, not the record's settled design
   content. That is the `receiving-code-review` pattern (`skills/receiving-code-review/SKILL.md`,
   applied to another write path in `_shared/refine.md`); cite it, do not restate it.
+
+**Before the write, repoint the decision landings the accepted edits moved.** An accepted edit can
+renumber or move a criterion a decision lands on. Write the spec body as it stands to one file, and
+the body with every accepted edit and the `## Gauntlet` section applied to another, then run:
+
+```sh
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/decisions_gate.py repoint --original <original-body-file> --edited <edited-body-file> --out <repointed-body-file>
+```
+
+Add `--map <map-file>` when the operator supplied one: a JSON object whose keys are old criterion
+ids (`AC3`) and whose values are the id the criterion now has in the edited body (`AC4`) or a
+`## Heading` that occurs once there. Exit 0 prints one `repoint-rewrite: <key> | <old landing> |
+<new landing> | <changes>` line per decision it rewrote. Show the operator those lines **before**
+anything is written, then take `$EDITS` as the unified diff (`diff -u`) of the original body file
+against the repointed `--out` file, so the one atomic write below carries the rewritten landings.
+**Exit 2 with `reason-code: landing-would-break` refuses**: it writes `--out` nowhere and prints
+nothing on stdout; each `repoint-refused:` line on stderr names a decision, its old landing and the
+target the accepted edits left unresolved or ambiguous. For each, tell the operator the decision,
+its old landing and the accepted edit that broke it, and ask them to supply a map file for it or to
+reject that edit; once they answer, run the repoint again. Any other exit 2 is a refusal named by
+its `reason-code:` line. A landing already broken before the edits never blocks the write.
 
 1. **One atomic write.** Every `resolved` edit and the review's findings detail apply as a single
    `lore record update --diff` write. Not one write per Critical, and not some of the edits now with
