@@ -712,3 +712,433 @@ def test_the_real_script_exits_0_on_findings_and_2_on_unreadable_input():
         "decision-finding: Critical D1 landing-unresolved AC9\n",
     )
     assert (unreadable.returncode, reason_code(unreadable)) == (2, "empty-stdin")
+
+
+# --- (4) repoint: landings follow the criteria the gauntlet's accepted edits renumber or move --------------------
+
+TEXTS = {n: f"Criterion number {n} says its own thing." for n in range(1, 30)}
+
+
+def crit_spec(criteria: list[tuple[int, str]], decisions: str | None, after: str = "") -> str:
+    bullets = "\n".join(f"- **AC{n}.** {text} *Verified by: automated assertion.*" for n, text in criteria)
+    body = f"# Spec\n\n## Acceptance Criteria\n\n{bullets}\n\n## Constraints\n\nA limit.\n"
+    if decisions is not None:
+        body += "\n## Decisions\n\n" + decisions
+    return body + after
+
+
+def base(*numbers: int) -> list[tuple[int, str]]:
+    return [(n, TEXTS[n]) for n in numbers]
+
+
+def run_repoint(tmp_path, capsys, original: str | bytes, edited: str | bytes, map_obj=None, map_text=None):
+    def put(name: str, content: str | bytes) -> Path:
+        path = tmp_path / name
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
+        return path
+
+    args = ["repoint", "--original", str(put("original.md", original)), "--edited", str(put("edited.md", edited))]
+    if map_obj is not None or map_text is not None:
+        args += ["--map", str(put("map.json", map_text if map_text is not None else json.dumps(map_obj)))]
+    out_path = tmp_path / "out.md"
+    args += ["--out", str(out_path)]
+    code = dg.main(args)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err, (out_path.read_bytes().decode() if out_path.exists() else None)
+
+
+def landing_of(body: str, key: str) -> str:
+    [line] = [ln for ln in body.splitlines() if ln.startswith(f"- **{key}.**")]
+    return line.rsplit("→", 1)[1].strip()
+
+
+def test_a_shift_renumber_rewrites_every_landing_in_one_pass_so_none_is_rewritten_twice(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC3\n- **D2.** Two. → AC4\n- **D3.** Three. → AC1\n"
+    original = crit_spec(base(1, 2, 3, 4), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2]), (3, "A brand new criterion."), (4, TEXTS[3]), (5, TEXTS[4])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert code == 0
+    assert [landing_of(out, k) for k in ("D1", "D2", "D3")] == ["AC4", "AC5", "AC1"]
+
+
+def test_a_swap_of_two_criteria_swaps_their_landings(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC3\n- **D2.** Two. → AC4\n"
+    original = crit_spec(base(1, 2, 3, 4), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2]), (3, TEXTS[4]), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, landing_of(out, "D1"), landing_of(out, "D2")) == (0, "AC4", "AC3")
+
+
+def test_a_list_landing_is_rewritten_element_by_element(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1, AC3, AC4\n"
+    original = crit_spec(base(1, 2, 3, 4), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2]), (3, TEXTS[4]), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, landing_of(out, "D1")) == (0, "AC1, AC4, AC3")
+
+
+def test_a_landing_wrapped_over_two_lines_is_rewritten_in_place(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1,\n  AC3\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2]), (3, "Inserted."), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out) == (0, edited.replace("AC1,\n  AC3", "AC1,\n  AC4"))
+
+
+def test_only_the_landing_after_the_arrow_changes_not_an_id_quoted_in_the_wording(tmp_path, capsys):
+    decisions = "- **D1.** Keep AC3 as written, and an arrow → AC3 note stays. → AC3\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out) == (0, edited.replace("note stays. → AC3\n", "note stays. → AC4\n"))
+
+
+def test_a_dropped_entry_and_an_untouched_spec_come_back_byte_identical(tmp_path, capsys):
+    decisions = "- **D1.** Gone. → Dropped — AC3 was cut, see AC4\n- **D2.** Kept. → AC1\n"
+    original = crit_spec(base(1, 2, 3, 4), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3]), (5, TEXTS[4])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+    same_code, same_out, _, same = run_repoint(tmp_path, capsys, original, original)
+
+    assert (code, out) == (0, edited)
+    assert (same_code, same_out, same) == (0, "", original)
+
+
+def test_a_spec_whose_edited_body_has_no_decisions_section_comes_back_unchanged(tmp_path, capsys):
+    original = crit_spec(base(1, 2), None)
+
+    code, out, _, written = run_repoint(tmp_path, capsys, original, original + "\nMore.\n")
+
+    assert (code, out, written) == (0, "", original + "\nMore.\n")
+
+
+def test_line_endings_other_than_newline_survive_a_rewrite(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC3\n- **D2.** Two. → AC1\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(
+        tmp_path, capsys, original.replace("\n", "\r\n").encode(), edited.replace("\n", "\r\n").encode()
+    )
+
+    assert (code, out) == (0, edited.replace("\n", "\r\n").replace("→ AC3\r\n", "→ AC4\r\n"))
+
+
+def test_a_criterion_moved_into_a_section_lands_on_the_heading_through_an_explicit_map(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC2\n"
+    original = crit_spec(base(1, 2), decisions)
+    edited = crit_spec(base(1), decisions, after="")
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "## Constraints"})
+
+    assert (code, landing_of(out, "D1")) == (0, "## Constraints")
+
+
+def test_an_explicit_map_outranks_the_derived_renumber(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC3\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2]), (3, "Inserted."), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC3": "AC2"})
+
+    assert (code, landing_of(out, "D1")) == (0, "AC2")
+
+
+def rewrite_lines(out: str) -> list[list[str]]:
+    return [ln.split(": ", 1)[1].split(" | ") for ln in out.splitlines() if ln.startswith("repoint-rewrite: ")]
+
+
+def test_the_rewrite_list_has_one_line_per_applied_rewrite_and_matches_a_diff_of_the_output(tmp_path, capsys):
+    decisions = (
+        "- **D1.** One. → AC3\n- **D2.** Two. → AC1, AC4\n- **D3.** Three. → AC1\n"
+        "- **D4.** Four. → Dropped — AC3 went\n- **D5.** Five. → ## Constraints\n"
+    )
+    original = crit_spec(base(1, 2, 3, 4), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2]), (3, "Inserted."), (4, TEXTS[3]), (5, TEXTS[4])], decisions)
+
+    code, out, _, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert code == 0
+    assert rewrite_lines(out) == [
+        ["D1", "AC3", "AC4", "AC3 -> AC4"],
+        ["D2", "AC1, AC4", "AC1, AC5", "AC4 -> AC5"],
+    ]
+    changed = [
+        after.split(".**")[0].removeprefix("- **")
+        for before, after in zip(edited.splitlines(), written.splitlines())
+        if before != after
+    ]
+    assert changed == [row[0] for row in rewrite_lines(out)]
+
+
+def test_a_landing_whose_criterion_the_edits_removed_is_refused_naming_entry_landing_and_change(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1\n- **D2.** Two. → AC17\n"
+    original = crit_spec(base(1, 17), decisions)
+    edited = crit_spec(base(1), decisions)
+
+    code, out, err, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out, written) == (2, "", None)
+    assert "reason-code: landing-would-break" in err
+    assert "repoint-refused: D2 | AC17 | AC17 -> none" in err.splitlines()
+
+
+def test_a_criterion_renumbered_with_new_words_is_refused_until_a_map_supplies_the_target(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC17\n"
+    original = crit_spec(base(1, 17), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (18, "Entirely different words.")], decisions)
+
+    refused = run_repoint(tmp_path, capsys, original, edited)
+    accepted = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC17": "AC18"})
+
+    assert (refused[0], refused[3]) == (2, None)
+    assert (accepted[0], landing_of(accepted[3], "D1")) == (0, "AC18")
+
+
+def test_an_already_broken_landing_is_left_alone_while_an_unrelated_renumber_is_rewritten(tmp_path, capsys, monkeypatch):
+    decisions = "- **D1.** Broken before. → AC9\n- **D2.** Real. → AC3\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3])], decisions)
+
+    code, out, _, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert code == 0
+    assert (landing_of(written, "D1"), landing_of(written, "D2")) == ("AC9", "AC4")
+    assert [row[0] for row in rewrite_lines(out)] == ["D2"]
+    _, check_out, _ = run_check(monkeypatch, capsys, written.encode())
+    assert check_lines(check_out) == ["decision-finding: Critical D1 landing-unresolved AC9"]
+
+
+def test_a_list_landing_with_one_broken_and_one_real_target_rewrites_the_real_one(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC9, AC3\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3])], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, landing_of(out, "D1")) == (0, "AC9, AC4")
+
+
+def test_a_list_landing_with_one_real_target_that_becomes_dangling_is_refused(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1, AC3\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec(base(1, 2), decisions)
+
+    code, _, err, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out) == (2, None)
+    assert "repoint-refused: D1 | AC1, AC3 | AC3 -> none" in err.splitlines()
+
+
+def test_a_section_landing_whose_heading_the_edits_removed_is_refused(tmp_path, capsys):
+    decisions = "- **D1.** One. → ## Constraints\n"
+    original = crit_spec(base(1), decisions)
+    edited = original.replace("## Constraints\n\nA limit.", "## Limits\n\nA limit.")
+
+    code, _, err, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out) == (2, None)
+    assert "repoint-refused: D1 | ## Constraints | ## Constraints -> none" in err.splitlines()
+
+
+def test_a_landing_that_would_mix_criteria_and_a_section_is_refused(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1, AC2\n"
+    original = crit_spec(base(1, 2), decisions)
+    edited = crit_spec(base(1), decisions)
+
+    code, _, err, out = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "## Constraints"})
+
+    assert (code, out) == (2, None)
+    assert "repoint-refused: D1 | AC1, AC2 | AC2 -> ## Constraints (a landing is criteria or sections, not both)" in (
+        err.splitlines()
+    )
+
+
+def twin_spec(numbers: list[int], decisions: str) -> str:
+    return crit_spec([(n, "The same words in two criteria.") for n in numbers] + [(9, TEXTS[9])], decisions)
+
+
+def test_a_landing_on_one_of_two_identical_criteria_that_is_renumbered_is_refused_until_mapped(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC2\n"
+    original = twin_spec([1, 2], decisions)
+    edited = twin_spec([1, 3], decisions)
+
+    refused = run_repoint(tmp_path, capsys, original, edited)
+    mapped = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "AC3"})
+
+    assert (refused[0], refused[3]) == (2, None)
+    assert "repoint-refused: D1 | AC2 | AC2 -> ambiguous" in refused[2].splitlines()
+    assert (mapped[0], landing_of(mapped[3], "D1")) == (0, "AC3")
+
+
+def test_a_landing_on_the_identical_criterion_that_kept_its_number_is_not_refused(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1\n"
+    original = twin_spec([1, 2], decisions)
+    edited = twin_spec([1, 3], decisions)
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out) == (0, edited)
+
+
+def test_identical_criteria_whose_numbers_did_not_change_refuse_nothing(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1, AC2\n"
+    original = twin_spec([1, 2], decisions)
+    edited = twin_spec([1, 2], decisions).replace("## Constraints\n\nA limit.", "## Constraints\n\nA new limit.")
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out) == (0, edited)
+
+
+MAP_EDITED = crit_spec(base(1, 4), "- **D1.** One. → AC1\n")
+
+
+@pytest.mark.parametrize(
+    ("map_text", "code"),
+    [
+        ("not json {", "malformed-map-json"),
+        ('["AC1"]', "malformed-map-json"),
+        ('{"AC1": "AC99"}', "map-target-absent"),
+        ('{"AC1": "## No Such Heading"}', "map-target-absent"),
+        ('{"AC1": "AC4; rm -rf ~"}', "malformed-map-target"),
+        ('{"AC1": "Constraints"}', "malformed-map-target"),
+        ('{"AC1": 4}', "malformed-map-target"),
+        ('{"## Constraints": "AC4"}', "malformed-map-key"),
+    ],
+    ids=["not-json", "not-object", "ac-absent", "heading-absent", "shell-text", "bare-word", "non-string", "bad-key"],
+)
+def test_a_bad_map_exits_2_with_its_reason_code_and_writes_nothing(tmp_path, capsys, map_text, code):
+    original = crit_spec(base(1, 4), "- **D1.** One. → AC1\n")
+
+    got, out, err, written = run_repoint(tmp_path, capsys, original, MAP_EDITED, map_text=map_text)
+
+    assert (got, out, written) == (2, "", None)
+    assert f"reason-code: {code}" in err
+
+
+def test_a_map_value_naming_a_criterion_present_in_the_edited_body_is_accepted(tmp_path, capsys):
+    original = crit_spec(base(1, 4), "- **D1.** One. → AC1\n")
+
+    code, _, _, out = run_repoint(tmp_path, capsys, original, MAP_EDITED, map_obj={"AC1": "AC4"})
+
+    assert (code, landing_of(out, "D1")) == (0, "AC4")
+
+
+def test_an_unreadable_oversized_non_utf8_or_empty_input_file_exits_2_with_its_reason_code(tmp_path, capsys):
+    good = crit_spec(base(1), "- **D1.** One. → AC1\n")
+    out_path = tmp_path / "out.md"
+    (tmp_path / "good.md").write_text(good)
+    (tmp_path / "huge.md").write_bytes(b"x" * (256 * 1024 + 1))
+    (tmp_path / "bad.md").write_bytes(b"\xff\xfe\x00")
+    (tmp_path / "empty.md").write_text("  \n")
+
+    def run(original: str, edited: str = "good.md") -> tuple[int, str]:
+        argv = ["repoint", "--original", str(tmp_path / original), "--edited", str(tmp_path / edited), "--out", str(out_path)]
+        code = dg.main(argv)
+        return code, capsys.readouterr().err
+
+    for name, expected in [
+        ("missing.md", "unreadable-file"),
+        ("huge.md", "file-too-large"),
+        ("bad.md", "non-utf8-file"),
+        ("empty.md", "empty-file"),
+    ]:
+        code, err = run(name)
+        assert (name, code, f"reason-code: {expected}" in err) == (name, 2, True)
+    code, err = run("good.md", "empty.md")
+    assert (code, "reason-code: empty-file" in err) == (2, True)
+    assert not out_path.exists()
+
+
+def test_an_oversized_map_file_exits_2_before_it_is_parsed(tmp_path, capsys):
+    good = crit_spec(base(1), "- **D1.** One. → AC1\n")
+
+    code, _, err, out = run_repoint(tmp_path, capsys, good, good, map_text='{"AC1": "' + "A" * (256 * 1024) + '"}')
+
+    assert (code, out) == (2, None)
+    assert "reason-code: file-too-large" in err
+
+
+def test_a_second_decisions_heading_or_criteria_heading_exits_2_with_its_duplicate_reason_code(tmp_path, capsys):
+    good = crit_spec(base(1), "- **D1.** One. → AC1\n")
+
+    two_decisions = run_repoint(tmp_path, capsys, good, good + "\n## Decisions\n\n- **D2.** Two. → AC1\n")
+    two_criteria = run_repoint(tmp_path, capsys, good, good + "\n## Acceptance Criteria\n\n- **AC2.** Again.\n")
+
+    assert (two_decisions[0], two_criteria[0]) == (2, 2)
+    assert "reason-code: duplicate-decisions-heading" in two_decisions[2]
+    assert "reason-code: duplicate-acceptance-criteria-heading" in two_criteria[2]
+
+
+def test_the_real_script_repoints_through_files_and_writes_nothing_on_refusal(tmp_path):
+    decisions = "- **D1.** One. → AC3\n"
+    original = crit_spec(base(1, 2, 3), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3])], decisions)
+    (tmp_path / "o.md").write_text(original)
+    (tmp_path / "e.md").write_text(edited)
+    ok = subprocess.run(
+        [sys.executable, str(GATE), "repoint", "--original", str(tmp_path / "o.md"), "--edited", str(tmp_path / "e.md"),
+         "--out", str(tmp_path / "ok.md")],
+        capture_output=True, text=True, timeout=60,
+    )
+    (tmp_path / "e2.md").write_text(crit_spec(base(1), decisions))
+    refused = subprocess.run(
+        [sys.executable, str(GATE), "repoint", "--original", str(tmp_path / "o.md"), "--edited", str(tmp_path / "e2.md"),
+         "--out", str(tmp_path / "no.md")],
+        capture_output=True, text=True, timeout=60,
+    )
+
+    assert (ok.returncode, ok.stdout) == (0, "repoint-rewrite: D1 | AC3 | AC4 | AC3 -> AC4\n")
+    assert landing_of((tmp_path / "ok.md").read_text(), "D1") == "AC4"
+    assert refused.returncode == 2 and not (tmp_path / "no.md").exists()
+    assert "reason-code: landing-would-break" in refused.stderr
+
+
+def test_an_out_path_that_cannot_be_written_exits_2_with_its_reason_code(tmp_path, capsys):
+    good = crit_spec(base(1), "- **D1.** One. → AC1\n")
+    (tmp_path / "g.md").write_text(good)
+
+    (tmp_path / "e.md").write_text(crit_spec([(1, "Inserted."), (2, TEXTS[1])], "- **D1.** One. → AC1\n"))
+
+    code = dg.main(
+        ["repoint", "--original", str(tmp_path / "g.md"), "--edited", str(tmp_path / "e.md"),
+         "--out", str(tmp_path / "no-such-dir" / "out.md")]
+    )
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "reason-code: unwritable-out" in captured.err
+    assert captured.out == "repoint-rewrite: D1 | AC1 | AC2 | AC1 -> AC2\n"
+
+
+def test_two_identical_criteria_collapsed_into_one_at_a_new_number_make_a_landing_on_either_underivable(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1\n"
+    original = twin_spec([1, 2], decisions)
+    edited = twin_spec([3], decisions)
+
+    code, _, err, out = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out) == (2, None)
+    assert "repoint-refused: D1 | AC1 | AC1 -> ambiguous" in err.splitlines()
+
+
+def test_a_criterion_reworded_in_place_keeps_its_landing_without_a_rewrite(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC2\n"
+    original = crit_spec(base(1, 2), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Reworded entirely.")], decisions)
+
+    code, out, _, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out, written) == (0, "", edited)

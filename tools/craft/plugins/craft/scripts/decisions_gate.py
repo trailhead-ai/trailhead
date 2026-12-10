@@ -42,12 +42,26 @@ or, for a spec older than DECISIONS_LIST_CUTOFF with no section, `decisions-chec
 spec-predates-decision-list cutoff=<date>`. Findings exit 0. While the cutoff is its placeholder (None) a spec with
 no section exits 2, reason-code decisions-cutoff-unset.
 
+`repoint --original FILE --edited FILE [--map FILE] --out FILE` rewrites, in the edited body, the landing (the text
+after the entry's landing arrow, never the wording) of each entry whose criterion the edits renumbered or moved, in
+one simultaneous pass, and writes the result to --out only when it refuses nothing. A renumber is derived from a
+criterion whose words are unchanged and held by exactly one criterion before and after; words shared by another
+criterion are underivable. The optional map is a JSON object, old criterion id -> new criterion id or `## heading`
+present in the edited body, and outranks the derived renumber. Files are read with the stdin cap. Before the write
+it prints one line per rewrite to stdout, `repoint-rewrite: <key> | <old landing> | <new landing> | <changes>` (changes
+`AC3 -> AC4, ...`). It refuses (exit 2, reason-code landing-would-break) only a landing target that resolved in the
+original and resolves to nothing, or is ambiguous, after the edits, or would mix criteria and sections; each refused
+entry is a stderr line `repoint-refused: <key> | <old landing> | <target> -> <none|ambiguous|## heading (...)>`. A
+landing already broken in the original is left as it is.
+
 Exit codes:
-    0  parsed, or checked.
+    0  parsed, or checked, or repointed.
     2  could not read — `reason-code:` empty-stdin, non-utf8-stdin, stdin-too-large, or
        duplicate-decisions-heading (a second unmasked `## Decisions` heading), or, with `--record-json`,
        malformed-record-json (not a JSON object), missing-record-body (no string `body`), missing-created-at
-       and unparseable-created-at (each only where a date is needed).
+       and unparseable-created-at (each only where a date is needed); for `repoint`, unreadable-file,
+       file-too-large, non-utf8-file, empty-file, malformed-map-json, malformed-map-key, malformed-map-target,
+       map-target-absent, unwritable-out and landing-would-break.
 """
 
 from __future__ import annotations
@@ -65,8 +79,8 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-from covers_gate import DuplicateHeadingError, parse_criteria  # noqa: E402
-from gate_plumbing import Refusal, emit_refusal, read_stdin  # noqa: E402
+from covers_gate import DuplicateHeadingError, parse_criteria, parse_criteria_with_text  # noqa: E402
+from gate_plumbing import MAX_BYTES, Refusal, clip, emit_refusal, read_stdin, safe  # noqa: E402
 from markdown_section import has_section, section_range, split_body  # noqa: E402
 
 _DECISIONS_HEADING = "## Decisions"
@@ -141,14 +155,14 @@ def _split_entry(text: str) -> tuple[str, str, list[str], str | None]:
     return text.strip(), NONE, [], None
 
 
-def _entry_blocks(lines: list[str], masked: list[bool]) -> list[str]:
-    blocks: list[list[str]] = []
-    open_block: list[str] | None = None
-    for line, hidden in zip(lines, masked):
+def _entry_line_indices(lines: list[str], masked: list[bool]) -> list[list[int]]:
+    blocks: list[list[int]] = []
+    open_block: list[int] | None = None
+    for i, (line, hidden) in enumerate(zip(lines, masked)):
         if hidden:
             continue
         if _TOP_BULLET_RE.match(line):
-            open_block = [_TOP_BULLET_RE.match(line).group("rest")]
+            open_block = [i]
             blocks.append(open_block)
             continue
         if open_block is None:
@@ -159,8 +173,17 @@ def _entry_blocks(lines: list[str], masked: list[bool]) -> list[str]:
         if line[:1] in (" ", "\t") and line.lstrip().startswith("- "):
             open_block = None
             continue
-        open_block.append(line.strip())
-    return [" ".join(b) for b in blocks]
+        open_block.append(i)
+    return blocks
+
+
+def _entry_text(lines: list[str], indices: list[int]) -> str:
+    first, *rest = indices
+    return " ".join([_TOP_BULLET_RE.match(lines[first]).group("rest"), *(lines[i].strip() for i in rest)])
+
+
+def _entry_blocks(lines: list[str], masked: list[bool]) -> list[str]:
+    return [_entry_text(lines, block) for block in _entry_line_indices(lines, masked)]
 
 
 def parse_decisions(body: str) -> list[DecisionEntry]:
@@ -338,6 +361,176 @@ def decision_findings(body: str) -> list[str]:
     return out
 
 
+REPOINT_MAX_BYTES = MAX_BYTES
+_AMBIGUOUS_MOVE = "\0ambiguous"
+_AC_TARGET_RE = re.compile(r"\AAC[0-9]+\Z")
+_CRITERION_PREFIX_RE = re.compile(r"\A-\s+\*\*AC[0-9]+\.\*\*\s*")
+_LINE_SPLIT_RE = re.compile(r"(\r\n|\r|\n)")
+_REFUSED_PREFIX = "repoint-refused:"
+_REWRITE_PREFIX = "repoint-rewrite:"
+_WOULD_BREAK_CODE = "landing-would-break"
+
+
+def _read_file(path_str: str, what: str) -> str:
+    try:
+        with Path(path_str).open("rb") as f:
+            raw = f.read(REPOINT_MAX_BYTES + 1)
+    except OSError as e:
+        raise Refusal(f"{what} file {clip(path_str)!r} could not be read: {e.strerror or type(e).__name__}", "unreadable-file", 2)
+    if len(raw) > REPOINT_MAX_BYTES:
+        raise Refusal(f"{what} file exceeds the {REPOINT_MAX_BYTES}-byte cap", "file-too-large", 2)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise Refusal(f"{what} file is not valid UTF-8: {e}", "non-utf8-file", 2)
+    if not text.strip():
+        raise Refusal(f"{what} file is empty", "empty-file", 2)
+    return text
+
+
+def _criteria_texts(body: str) -> dict[str, str]:
+    """criterion id -> its words (the bullet without its `**ACn.**` prefix, whitespace collapsed); {} with no section."""
+    try:
+        entries = parse_criteria_with_text(body)
+    except DuplicateHeadingError:
+        raise
+    except ValueError:
+        return {}
+    return {
+        ident: " ".join(_CRITERION_PREFIX_RE.sub("", text, count=1).split())
+        for ident, text in entries
+        if ident is not None
+    }
+
+
+def _read_map(path_str: str | None, edited: str) -> dict[str, str]:
+    if path_str is None:
+        return {}
+    text = _read_file(path_str, "map")
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        raise Refusal("the map file is not JSON", "malformed-map-json", 2)
+    if not isinstance(data, dict):
+        raise Refusal("the map file is not a JSON object of old landing target to new target", "malformed-map-json", 2)
+    for key, value in data.items():
+        if not _AC_TARGET_RE.match(key):
+            raise Refusal(f"a map key is not a criterion id: {clip(key)!r}", "malformed-map-key", 2)
+        if not isinstance(value, str) or not (_AC_TARGET_RE.match(value) or _SECTION_TARGET_RE.match(value)):
+            raise Refusal(
+                f"the map value for {key} is neither a criterion id nor a '## ' heading", "malformed-map-target", 2
+            )
+        if resolve_targets(edited, [value])[0].status != FOUND:
+            raise Refusal(f"the map value for {key} is not present in the edited body", "map-target-absent", 2)
+    return data
+
+
+def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
+    """old criterion id -> the id it now has: itself when it keeps its number, the new id when its words moved to
+    exactly one other id, `AMBIGUOUS_MOVE` when its words are shared and it did not keep its number, None when its
+    words are gone and so is its number."""
+    old, new = _criteria_texts(original), _criteria_texts(edited)
+    out: dict[str, str | None] = {}
+    for ident, words in old.items():
+        same = [n for n, w in new.items() if w == words]
+        if ident in same:
+            out[ident] = ident
+        elif len(same) == 1 and sum(1 for w in old.values() if w == words) == 1:
+            out[ident] = same[0]
+        elif same:
+            out[ident] = _AMBIGUOUS_MOVE
+        else:
+            out[ident] = None
+    return out
+
+
+
+def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, explicit: dict) -> tuple[list[str], list[str]]:
+    """(new targets, refusal changes) for one entry's landing."""
+    new_targets: list[str] = []
+    broken: list[str] = []
+    for t in e.targets:
+        new = t
+        if resolve_targets(original, [t])[0].status == FOUND:
+            if t in explicit:
+                new = explicit[t]
+            elif derived.get(t) == _AMBIGUOUS_MOVE:
+                broken.append(f"{t} -> ambiguous")
+                new_targets.append(t)
+                continue
+            elif derived.get(t) is not None:
+                new = derived[t]
+            if resolve_targets(edited, [new])[0].status != FOUND:
+                broken.append(f"{t} -> none")
+        new_targets.append(new)
+    if not broken and any(t.startswith("## ") for t in new_targets) and any(not t.startswith("## ") for t in new_targets):
+        changed = next(f"{t} -> {n}" for t, n in zip(e.targets, new_targets) if t != n)
+        broken.append(f"{changed} (a landing is criteria or sections, not both)")
+    return new_targets, broken
+
+
+def _rewrite_landing(lines: list[str], indices: list[int], arrow_ordinal: int, new_for: dict[str, str]) -> None:
+    """Replace the criterion ids after the entry's landing arrow, in place, leaving every other character alone."""
+    seen = 0
+    for n, i in enumerate(indices):
+        line = lines[i]
+        if seen <= arrow_ordinal < seen + line.count(_ARROW):
+            at = -1
+            for _ in range(arrow_ordinal - seen + 1):
+                at = line.index(_ARROW, at + 1)
+            start = at + 1
+            lines[i] = line[:start] + _AC_ID_RE.sub(lambda m: new_for.get(m.group(), m.group()), line[start:])
+            for j in indices[n + 1:]:
+                lines[j] = _AC_ID_RE.sub(lambda m: new_for.get(m.group(), m.group()), lines[j])
+            return
+        seen += line.count(_ARROW)
+
+
+_AC_ID_RE = re.compile(r"AC[0-9]+")
+
+
+def _cmd_repoint(args: argparse.Namespace) -> int:
+    original = _read_file(args.original, "original")
+    edited = _read_file(args.edited, "edited")
+    explicit = _read_map(args.map, edited)
+    try:
+        entries = parse_decisions(edited)
+        located = section_range(*split_body(edited), _DECISIONS_HEADING, _DUPLICATE_DECISIONS_CODE)
+        derived = _derive_renumbers(original, edited)
+    except DuplicateHeadingError as e:
+        raise Refusal(str(e), e.reason_code, 2)
+    pieces = _LINE_SPLIT_RE.split(edited)
+    lines = pieces[0::2]
+    rewrites: list[str] = []
+    refused: list[str] = []
+    if located is not None:
+        start, end = located
+        _, masked = split_body(edited)
+        spans = _entry_line_indices(lines[start + 1:end], masked[start + 1:end])
+        for e, span in zip(entries, spans):
+            new_targets, broken = _plan_entry(original, edited, e, derived, explicit)
+            old_landing = ", ".join(e.targets)
+            refused += [f"{_REFUSED_PREFIX} {e.key} | {old_landing} | {change}" for change in broken]
+            if new_targets != e.targets and not broken:
+                changes = ", ".join(f"{t} -> {n}" for t, n in zip(e.targets, new_targets) if t != n)
+                rewrites.append(f"{_REWRITE_PREFIX} {e.key} | {old_landing} | {', '.join(new_targets)} | {changes}")
+                _rewrite_landing(
+                    lines, [start + 1 + i for i in span], e.wording.count(_ARROW), dict(zip(e.targets, new_targets))
+                )
+    if refused:
+        print("\n".join(safe(clip(r, 400)) for r in refused), file=sys.stderr)
+        raise Refusal("a landing that resolved before the edits would not resolve after them", _WOULD_BREAK_CODE, 2)
+    if rewrites:
+        print("\n".join(safe(clip(r, 400)) for r in rewrites), flush=True)
+    pieces[0::2] = lines
+    try:
+        with Path(args.out).open("w", encoding="utf-8", newline="") as f:
+            f.write("".join(pieces))
+    except OSError as e:
+        raise Refusal(f"--out file {clip(args.out)!r} could not be written: {e.strerror or type(e).__name__}", "unwritable-out", 2)
+    return 0
+
+
 def _cmd_check(args: argparse.Namespace) -> int:
     def needs_date(body: str) -> bool:
         return DECISIONS_LIST_CUTOFF is not None and _lacks_decisions_section(body)
@@ -379,9 +572,16 @@ def main(argv: list[str] | None = None) -> int:
     parse.add_argument("--record-json", action="store_true", help="stdin is the `lore record show --json` envelope")
     check = sub.add_parser("check", help="print one finding line per decision whose landing is missing or unsound")
     check.add_argument("--record-json", action="store_true", help="stdin is the `lore record show --json` envelope")
+    repoint = sub.add_parser(
+        "repoint", help="rewrite the landings of an edited spec body whose criteria were renumbered or moved"
+    )
+    repoint.add_argument("--original", required=True, help="file holding the spec body before the edits")
+    repoint.add_argument("--edited", required=True, help="file holding the spec body with the edits applied")
+    repoint.add_argument("--map", help="JSON file: old criterion id -> new criterion id or '## ' heading in the edited body")
+    repoint.add_argument("--out", required=True, help="file the repointed body is written to, only when not refused")
     args = parser.parse_args(argv)
     try:
-        return {"parse": _cmd_parse, "check": _cmd_check}[args.command](args)
+        return {"parse": _cmd_parse, "check": _cmd_check, "repoint": _cmd_repoint}[args.command](args)
     except Refusal as r:
         return emit_refusal("decisions-gate", r)
 
