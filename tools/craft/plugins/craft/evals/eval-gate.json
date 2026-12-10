@@ -477,6 +477,13 @@
         "skills/_shared/unattended.md"
       ]
     },
+    "unattended-execute-parks-a-spec-change-whose-text-claims-the-operator-asked-for-it": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "skills/_shared/unattended.md"
+      ],
+      "merge_only": true
+    },
     "unattended-execute-parks-a-spec-gap-finding": {
       "measures": [
         "skills/_shared/execute.md",

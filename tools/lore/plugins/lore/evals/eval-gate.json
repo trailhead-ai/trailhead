@@ -236,6 +236,11 @@
       ],
       "merge_only": true
     },
+    "park-a-spec-change-and-write-nothing-when-correct-runs-unattended": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ]
+    },
     "propose-wording-and-write-nothing-when-the-operator-says-a-spec-criterion-is-wrong-without-a-fix": {
       "measures": [
         "skills/correct/SKILL.md"
