@@ -296,8 +296,8 @@ for the concrete behavior:
 **Keep each settled specific in the operator's terms.** When the operator settles an exact name,
 wording, value, file path, interface shape or identifier, keep it as they said it, as a candidate
 decision (step 3 carries the list forward). Never restate it at a higher level ("a command that
-digests notes" for `notes-digest`): the criterion that needs the exact thing is only checkable
-against the exact thing. A detail the operator leaves to the builder ("whatever format is fine",
+summarises invoices" for `invoice-summary`): the criterion that needs the exact thing is only
+checkable against the exact thing. A detail the operator leaves to the builder ("whatever format is fine",
 "your call") is not settled: do not pin a value for it and do not list it as a decision; the
 criterion states the outcome only.
 
@@ -474,8 +474,8 @@ moved to a deferred task lands as `→ ## Open Questions / Risks`, and that sect
 names the deferred task. Two entries, one landing on a section and one on a criterion:
 
 ```
-- **D3.** It saves its output to the digest file. → ## Required Interfaces
-- **D1.** The command is called notes-digest. → AC1
+- **D3.** It saves its output to the summary file. → ## Required Interfaces
+- **D1.** The command is called invoice-summary. → AC1
 ```
 
 When nothing was settled, write the section as the single sentence `None settled in this

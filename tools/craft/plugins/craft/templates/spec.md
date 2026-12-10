@@ -131,8 +131,8 @@ literal `## ` heading marker (`## Acceptance Criteria`, `## Required Interfaces`
 literal em dash, is kept for a decision the operator rejected. Two entries, one landing on a
 section and one on a criterion:
 
-- **D3.** It saves its output to the digest file. → ## Required Interfaces
-- **D1.** The command is called notes-digest. → AC1
+- **D3.** It saves its output to the summary file. → ## Required Interfaces
+- **D1.** The command is called invoice-summary. → AC1
 
 When nothing was settled, the section is the single sentence: None settled in this brainstorm.
 
