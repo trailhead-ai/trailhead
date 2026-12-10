@@ -7,9 +7,11 @@ reads the body on stdin and exits 2, with a reason-code, when it cannot read the
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import decisions_gate as dg  # noqa: E402
+from _lore_runner import LoreRunner  # noqa: E402
 
 SPEC_TOP = """\
 # Spec
@@ -362,3 +365,122 @@ def test_no_subcommand_is_a_usage_error():
     result = subprocess.run([sys.executable, str(GATE)], input=b"x", capture_output=True, timeout=60)
 
     assert result.returncode == 2
+
+
+# --- (7) the lore record --json envelope as input ------------------------------------------------------------------
+
+
+def envelope(body, created_at="2026-12-10T19:56:45Z", **over) -> bytes:
+    record = {"body": body, "sidecar": {"created-at": created_at}, **over}
+    return json.dumps({k: v for k, v in record.items() if v is not None}).encode()
+
+
+def read_input(monkeypatch, stdin: bytes, *args, **kwargs):
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin), encoding="utf-8"))
+    return dg.read_gate_input(*args, **kwargs)
+
+
+def reason_code(result) -> str:
+    lines = [ln for ln in result.stderr.decode().splitlines() if "reason-code: " in ln]
+    return lines[0].split("reason-code: ")[1] if lines else ""
+
+
+def test_a_real_lore_envelope_gives_the_stored_body_and_the_stored_created_at(tmp_path, monkeypatch):
+    runner = LoreRunner(tmp_path, vaults=("trailhead",))
+    stored = spec("- **D1.** Kept. → AC1\n")
+    assert runner(["record", "create", "--kind", "spec", "--title", "Envelope", "--vault", "trailhead"], stored).returncode == 0
+    shown = runner(["record", "show", "spec/envelope", "--vault", "trailhead", "--json"])
+    assert shown.returncode == 0
+    sidecar_value = json.loads(shown.stdout)["sidecar"]["created-at"]
+
+    body, created_at = read_input(monkeypatch, shown.stdout.encode(), record_json=True, need_created_at=lambda body: True)
+
+    assert body == stored
+    assert created_at == datetime.fromisoformat(sidecar_value.replace("Z", "+00:00"))
+    assert created_at.tzinfo is not None
+
+
+def test_the_envelope_gives_the_same_entries_as_the_plain_body():
+    body = spec("- **D1.** Kept. → AC1, AC2\n- **D2.** Gone. → Dropped — no longer needed\n")
+
+    plain = run_gate(body.encode())
+    wrapped = run_gate(envelope(body), "parse", "--record-json")
+
+    assert (wrapped.returncode, json.loads(wrapped.stdout)) == (0, json.loads(plain.stdout))
+    assert len(json.loads(wrapped.stdout)["entries"]) == 2
+
+
+def test_plain_stdin_gives_the_body_and_no_created_at(monkeypatch):
+    assert read_input(monkeypatch, b"# Spec\n") == ("# Spec\n", None)
+
+
+@pytest.mark.parametrize(
+    ("created_at", "expected"),
+    [
+        ("2026-12-10T19:56:45Z", datetime(2026, 12, 10, 19, 56, 45, tzinfo=timezone.utc)),
+        ("2026-12-10T19:56:45+02:00", datetime(2026, 12, 10, 19, 56, 45, tzinfo=timezone(timedelta(hours=2)))),
+        ("2026-12-10T19:56:45-0530", datetime(2026, 12, 10, 19, 56, 45, tzinfo=timezone(-timedelta(hours=5, minutes=30)))),
+    ],
+)
+def test_created_at_with_a_z_suffix_or_a_numeric_offset_parses_to_an_aware_datetime(monkeypatch, created_at, expected):
+    _, parsed = read_input(monkeypatch, envelope("# S\n", created_at), record_json=True, need_created_at=lambda body: True)
+
+    assert parsed == expected
+    assert parsed.utcoffset() == expected.utcoffset()
+
+
+@pytest.mark.parametrize(
+    ("stdin", "code"),
+    [
+        (b"{not json", "malformed-record-json"),
+        (b"[1, 2]", "malformed-record-json"),
+        (json.dumps({"sidecar": {"created-at": "2026-12-10T19:56:45Z"}}).encode(), "missing-record-body"),
+        (json.dumps({"body": 5, "sidecar": {"created-at": "2026-12-10T19:56:45Z"}}).encode(), "missing-record-body"),
+        (envelope("# Spec\n", created_at=None), "missing-created-at"),
+        (json.dumps({"body": "# Spec\n"}).encode(), "missing-created-at"),
+        (json.dumps({"body": "# Spec\n", "sidecar": {"created-at": ""}}).encode(), "missing-created-at"),
+        (envelope("# Spec\n", "yesterday"), "unparseable-created-at"),
+        (envelope("# Spec\n", "2026-12-10T19:56:45"), "unparseable-created-at"),
+        (envelope("# Spec\n", 20261210), "unparseable-created-at"),
+    ],
+)
+def test_a_bad_envelope_exits_2_with_its_own_reason_code_when_a_date_is_needed(stdin, code):
+    result = run_gate(stdin, "parse", "--record-json")
+
+    assert (result.returncode, reason_code(result)) == (2, code)
+
+
+def test_a_missing_or_bad_created_at_is_not_an_error_when_the_spec_has_a_decisions_section():
+    body = spec("- **D1.** Kept. → AC1\n")
+
+    missing = run_gate(envelope(body, created_at=None), "parse", "--record-json")
+    bad = run_gate(envelope(body, "yesterday"), "parse", "--record-json")
+
+    assert (missing.returncode, bad.returncode) == (0, 0)
+
+
+def test_two_decisions_headings_in_an_envelope_report_the_duplicate_not_a_missing_date():
+    body = spec("- **D1.** A. → AC1\n", after="\n## Decisions\n\nNone settled in this brainstorm.\n")
+
+    result = run_gate(envelope(body, created_at=None), "parse", "--record-json")
+
+    assert (result.returncode, reason_code(result)) == (2, "duplicate-decisions-heading")
+
+
+def test_a_date_is_needed_only_when_the_caller_says_so(monkeypatch):
+    stdin = envelope("# Spec\n", created_at=None)
+
+    assert read_input(monkeypatch, stdin, record_json=True) == ("# Spec\n", None)
+    with pytest.raises(dg.Refusal) as caught:
+        read_input(monkeypatch, stdin, record_json=True, need_created_at=lambda body: True)
+    assert caught.value.reason_code == "missing-created-at"
+
+
+@pytest.mark.parametrize(
+    ("stdin", "code"),
+    [(b"", "empty-stdin"), (b"\xff\xfe", "non-utf8-stdin"), (b"x" * (256 * 1024 + 1), "stdin-too-large")],
+)
+def test_an_unreadable_envelope_keeps_the_plain_stdin_reason_codes(stdin, code):
+    result = run_gate(stdin, "parse", "--record-json")
+
+    assert (result.returncode, reason_code(result)) == (2, code)

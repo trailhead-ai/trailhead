@@ -3,6 +3,7 @@
 
 Usage:
     lore record show spec/<name> | decisions_gate.py parse
+    lore record show spec/<name> --json | decisions_gate.py parse --record-json
 
 The spec body arrives on stdin. `parse` prints one JSON document: `has-section` and `entries`, each entry with
 its key, number, position, wording, landing kind, targets (each resolved against the body), dropped reason and
@@ -11,6 +12,7 @@ whether its number repeats.
 The importable API is what later subcommands build on:
     parse_decisions(body)          -> [DecisionEntry]   ([] when the section is absent, empty or only a settled sentence)
     has_decisions_section(body)    -> bool
+    read_gate_input(record_json, need_created_at) -> (body, created_at or None)
     resolve_targets(body, targets) -> [Resolution]
 
 Entry grammar: one top-level `- ` bullet per decision, `- **D<n>.** <wording> → <landing>`, with the literal
@@ -27,10 +29,18 @@ comments, matched case-insensitively. A heading, or the criteria heading, the sp
 the entries that name it; it never aborts the parse. Only a repeated `## Decisions` heading does, since the
 list is then not uniquely determined.
 
+Input: plain stdin is the body. With `--record-json`, stdin is the `lore record show --json` envelope: the body is its
+`body` string and the date is its `sidecar` `created-at`, parsed to a timezone-aware datetime (a `Z` suffix and a
+numeric offset both parse; a value with no offset does not). `read_gate_input` returns `(body, created_at)`, with
+`created_at` None for plain stdin. The date is demanded only where `need_created_at(body)` is true (the `parse`
+command needs it when the spec has no `## Decisions` section); elsewhere a missing or bad one is not an error.
+
 Exit codes:
     0  parsed.
     2  could not read — `reason-code:` empty-stdin, non-utf8-stdin, stdin-too-large, or
-       duplicate-decisions-heading (a second unmasked `## Decisions` heading).
+       duplicate-decisions-heading (a second unmasked `## Decisions` heading), or, with `--record-json`,
+       malformed-record-json (not a JSON object), missing-record-body (no string `body`), missing-created-at
+       and unparseable-created-at (each only where a date is needed).
 """
 
 from __future__ import annotations
@@ -39,7 +49,9 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -200,6 +212,57 @@ def resolve_targets(body: str, targets: list[str]) -> list[Resolution]:
     return out
 
 
+def _parse_created_at(record: dict) -> datetime:
+    sidecar = record.get("sidecar")
+    value = sidecar.get("created-at") if isinstance(sidecar, dict) else None
+    if value is None or value == "":
+        raise Refusal("the record envelope has no sidecar 'created-at'", "missing-created-at", 2)
+    try:
+        if not isinstance(value, str):
+            raise ValueError(value)
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            raise ValueError(value)
+    except ValueError:
+        raise Refusal(
+            "the record envelope's sidecar 'created-at' is not a timestamp with a Z or numeric offset",
+            "unparseable-created-at",
+            2,
+        )
+    return parsed
+
+
+def read_gate_input(
+    record_json: bool = False, need_created_at: Callable[[str], bool] | None = None
+) -> tuple[str, datetime | None]:
+    """(body, created-at) from stdin: the plain body, or with `record_json` the `lore record show --json` envelope.
+    The date is None for plain stdin, and for an envelope when `need_created_at(body)` is false or absent."""
+    text = read_stdin()
+    if not record_json:
+        return text, None
+    try:
+        record = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        raise Refusal(
+            "stdin is not JSON — pass the output of 'lore record show spec/<n> --json'", "malformed-record-json", 2
+        )
+    if not isinstance(record, dict):
+        raise Refusal("the record envelope is not a JSON object", "malformed-record-json", 2)
+    body = record.get("body")
+    if not isinstance(body, str):
+        raise Refusal("the record envelope has no string 'body'", "missing-record-body", 2)
+    if need_created_at is None or not need_created_at(body):
+        return body, None
+    return body, _parse_created_at(record)
+
+
+def _lacks_decisions_section(body: str) -> bool:
+    try:
+        return not has_decisions_section(body)
+    except DuplicateHeadingError:
+        return False
+
+
 def _entry_json(body: str, e: DecisionEntry) -> dict:
     return {
         "key": e.key,
@@ -213,8 +276,8 @@ def _entry_json(body: str, e: DecisionEntry) -> dict:
     }
 
 
-def _cmd_parse(_args: argparse.Namespace) -> int:
-    body = read_stdin()
+def _cmd_parse(args: argparse.Namespace) -> int:
+    body, _created_at = read_gate_input(args.record_json, _lacks_decisions_section)
     try:
         entries = parse_decisions(body)
     except DuplicateHeadingError as e:
@@ -231,7 +294,8 @@ def _cmd_parse(_args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="decisions-gate", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("parse", help="print the Decisions entries of a spec body on stdin, with resolved landings")
+    parse = sub.add_parser("parse", help="print the Decisions entries of a spec body on stdin, with resolved landings")
+    parse.add_argument("--record-json", action="store_true", help="stdin is the `lore record show --json` envelope")
     args = parser.parse_args(argv)
     try:
         return {"parse": _cmd_parse}[args.command](args)
