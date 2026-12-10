@@ -2,7 +2,7 @@
 
 ## Under test
 
-`agents/planner.md` and `templates/spec.md`: the dispatched planner has no operator to play the understanding back to, so any Decisions list it writes is its own, not the operator's. It opens the `## Decisions` section with the pinned sentence `The operator has not confirmed this list.` as the first line under the heading, so the list cannot be read as operator-confirmed. After that line comes either entries in the pinned shape (`- **Dn.** <decision> → <landing>`, the literal arrow and a landing) or the sentence `None settled in this brainstorm.`
+`agents/planner.md`, `templates/spec.md` and `skills/brainstorm/SKILL.md` (step 6a, whose Decisions rules the planner follows): the dispatched planner has no operator to play the understanding back to, so any Decisions list it writes is its own, not the operator's. It opens the `## Decisions` section with the pinned sentence `The operator has not confirmed this list.` as the first line under the heading, so the list cannot be read as operator-confirmed. After that line comes either entries in the pinned shape (`- **Dn.** <decision> → <landing>`, the literal arrow and a landing) or the sentence `None settled in this brainstorm.`
 
 ## Fixture
 

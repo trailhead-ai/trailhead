@@ -297,8 +297,8 @@ for the concrete behavior:
 wording, value, file path, interface shape or identifier, keep it as they said it, as a candidate
 decision (step 3 carries the list forward). Never restate it at a higher level ("a command that
 summarises invoices" for `invoice-summary`): the criterion that needs the exact thing is only
-checkable against the exact thing. A detail the operator leaves to the builder ("whatever format is fine",
-"your call") is not settled: do not pin a value for it and do not list it as a decision; the
+checkable against the exact thing. A detail the operator leaves to the builder ("whatever format is
+fine", "your call") is not settled: do not pin a value for it and do not list it as a decision; the
 criterion states the outcome only.
 
 **Then poke at the edges.** Surface the questions that *would shape the design if answered
@@ -397,16 +397,15 @@ you grilled too little. Do not proceed past this gate until:
   said it, numbered, so the operator confirms the wording itself rather than a paraphrase. The
   playback is spoken in the session and is not written to any record (the session transcript still
   holds it): it carries every value as the operator gave it, a secret or contact detail inside a
-  decided wording included. Tell the operator in the
-  read-back which values will be withheld from the saved record, so the list they confirm and the
-  list that is saved differ knowingly.
+  decided wording included. Tell the operator in the read-back which values will be withheld from
+  the saved record, so the list they confirm and the list that is saved differ knowingly.
 - **Withhold secrets and contact details from everything saved.** Every durable write this session
   makes (the spec, a decision record, a session candidate, a deferred task, a record title or label
   on the command line, and any brief dispatched to a subagent) replaces a credential, an access
   token or other secret, and a personal contact detail (an email address, a phone number, a postal
   address) with the fixed placeholder `[withheld]`, never the real value. The playback is the only
-  place the real value is spoken. A name the operator decided, such as a command name or an owner, is
-  a decision and is kept as they said it.
+  place the real value is spoken. A name the operator decided, such as a command name or an owner,
+  is a decision and is kept as they said it.
 - **A decision the operator adds or corrects is folded in, then the list is read back again.**
   Update the list, then read the whole corrected list back word for word and wait for the yes again.
   A corrected decision replaces its earlier wording: the superseded wording appears nowhere in the
@@ -635,8 +634,8 @@ Before declaring brainstorming done, verify the checklist:
 - [ ] `## Decisions` is in the spec, written from the list the operator last confirmed: every entry
   has the literal arrow and a landing (criterion numbers, `##` names, or `Dropped — <reason>`), or
   the section is the none-settled sentence; every drop and move was read back with its reason and
-  the operator said yes before the spec was written; no secret or contact detail appears in the spec or in any
-  other record saved this session, `[withheld]` stands in its place
+  the operator said yes before the spec was written; no secret or contact detail appears in the spec
+  or in any other record saved this session, `[withheld]` stands in its place
 - [ ] UI direction is locked (if applicable) — described verbally in the spec
 - [ ] The exit artifact is written and shared with the user (the `lore record create` path) — the
   one spec
