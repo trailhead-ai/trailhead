@@ -62,6 +62,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import events  # noqa: E402
+import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
 import parent_coverage  # noqa: E402
 import run_dir  # noqa: E402
@@ -177,7 +178,7 @@ def answer_argv(run: Run) -> list[str]:
 
 def read_json(path: Path, code: str):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(run_dir.read_regular_text(path))
     except (OSError, ValueError):
         raise StepFailed(code, f"{path.name} is missing or is not JSON") from None
 
@@ -288,6 +289,10 @@ def _rebuild(run: Run, runner, repo: str, forge, clock) -> str:
         return "rebuilt"
     if not parent_coverage.is_slice_parent(sidecar, run.spec, ("done",)):
         return _refuse_rebuild(run, "not-a-done-slice-parent")
+    if gather._labels(sidecar).get(slice_prepare.BRANCH_LABEL) != branch:
+        return _refuse_rebuild(run, "branch-label-changed", "remedy: the parent's craft/branch label is no longer the "
+                                                            "branch the pull request was read for, so nothing was "
+                                                            "dropped; slice again to see where it stands")
     now = ship_state.read_ship_states(
         repo, [(parent, branch)], forge or ship_state.run_gh, clock or time.monotonic)
     if now.refusal is not None:

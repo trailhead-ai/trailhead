@@ -985,10 +985,10 @@ def rebuild_argv(world):
     return [*argv[: argv.index("--step") + 1], "rebuild", *argv[argv.index("--step") + 2 :]]
 
 
-def run_rebuild(world, lore):
+def run_rebuild(world, lore, forge=None):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = slice_steps.main(rebuild_argv(world), runner=lore, env=world.env, forge=world.stub.forge,
+        code = slice_steps.main(rebuild_argv(world), runner=lore, env=world.env, forge=forge or world.stub.forge,
                                 clock=world.stub.clock)
     return code, out.getvalue(), err.getvalue()
 
@@ -1112,6 +1112,37 @@ def test_a_parent_that_is_not_a_slice_parent_of_the_spec_is_refused_and_not_drop
     prepared = json.loads(path.read_text())
     assert prepared["fields"]["reason-code"] == ["not-a-done-slice-parent"]
     assert revisions(lore, [stray]) == before
+
+
+def test_a_stored_branch_that_is_not_the_parents_branch_label_is_refused_and_nothing_is_written(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+    path = slice_world.run_root() / "prepare-result.json"
+    doc = json.loads(path.read_text())
+    doc["fields"]["branch"] = ["slice/another-branch"]
+    path.write_text(json.dumps(doc))
+    slice_world.stub.forge.answers["slice/another-branch"] = [cap("closed")]
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    code, out, _ = run_rebuild(slice_world, lore)
+
+    assert code == 0 and '"outcome": "refused"' in out
+    assert json.loads(path.read_text())["fields"]["reason-code"] == ["branch-label-changed"]
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_a_stored_result_that_is_a_symlink_is_not_followed_by_the_rebuild(slice_world, lore, tmp_path):
+    at_closed_stop(slice_world, lore)
+    path = slice_world.run_root() / "prepare-result.json"
+    elsewhere = tmp_path / "elsewhere-result.json"
+    elsewhere.write_text(path.read_text())
+    path.unlink()
+    path.symlink_to(elsewhere)
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    code, out, err = run_rebuild(slice_world, lore)
+
+    assert code == 2 and "reason-code: result-missing" in err
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
 
 
 def test_the_drop_note_names_the_repo_and_number_and_is_scrubbed_of_credential_shaped_text():
