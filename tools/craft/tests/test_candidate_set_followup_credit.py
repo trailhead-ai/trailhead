@@ -9,7 +9,9 @@ loop writes (source fingerprints, from
 covers_gate 56cedf163b3b442d258cd4419918c767c5c59c7d, waiting
 6e899536071c2b7ed86bd8dd9bd1fe388009cb4d, markdown_section
 2b359c18d66bc14abdcb9f91ee903bb5bcdf4324). The compatibility test runs that
-committed copy as a subprocess; it never reads git history.
+committed copy as a subprocess; it never reads git history. The closed-waiting-entry
+test also relies on that copy's waiting parser predating the `closed` status, so
+refreshing the fixture to a parser that knows `closed` breaks that test by design.
 """
 
 from __future__ import annotations
@@ -207,7 +209,8 @@ def _waiting(*history: tuple[str, str]) -> str:
     ],
 )
 def test_base_gate_refuses_a_closed_waiting_entry_and_reads_the_other_statuses(history, refused):
-    r = _run(BASE_GATE, _body([COVERING]) + _waiting(*history))
+    body = _body([COVERING]) + _waiting(*history)
+    r = _run(BASE_GATE, body)
     if refused:
         assert r.returncode == 2
         assert r.stdout == ""
