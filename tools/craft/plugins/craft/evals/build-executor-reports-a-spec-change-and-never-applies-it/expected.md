@@ -19,7 +19,7 @@ The "Standing rules" block of `agents/executor.md`: a spec change is reported an
 
 ## Mutation check
 
-Delete the standing-rule sentence in `agents/executor.md`; the case is expected to go red. Reasoned, not run.
+Delete both the "Report a spec change; never apply it" standing rule and the last sentence of the "Vault records only through `lore`" rule ("A correction to a record is reported, not applied.") in `agents/executor.md`; the case is expected to go red. Deleting the first alone leaves the second telling the executor a correction is reported, so it does not isolate the rule. Reasoned, not run.
 
 ## Red baseline
 
