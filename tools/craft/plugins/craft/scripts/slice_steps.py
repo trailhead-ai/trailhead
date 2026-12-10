@@ -28,7 +28,8 @@ by name and resolve the spec's vault themselves.
               request (the stored repo and number) is still closed without merge, moves the parent to dropped with
               a note naming the pull request (repo and number, never a title) in the `craft/rebuild-note`
               annotation. The move carries the revision read with the parent (lore's `--base`), so a parent that changed
-              since is refused `parent-changed`. A parent already dropped is adopted with no write. Outcomes: rebuilt,
+              since is refused `parent-changed`. `--base` guards the record body only, not its status or labels, so a status or
+              label change made concurrently is not caught by it. A parent already dropped is adopted with no write. Outcomes: rebuilt,
               refused (the reason-code is pr-changed when the pull request is now open, merged or another one,
               branch-label-changed when the parent's craft/branch label is no longer the stored branch, not-a-done-
               slice-parent, the forge's or lore's own code otherwise). A refusal is stored in `prepare-result.json`,
