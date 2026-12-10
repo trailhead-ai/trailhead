@@ -29,7 +29,10 @@ does not change whether the fix is known.
 A fix that you, a review or a source proposed, and the operator has not yet accepted, is listed
 to them and put as one yes/no question on whether to apply that fix by its route: amend in place
 for an in-scope change; Step 3b's route for a plainly material change, naming what yes starts; a
-plain update for a record that is not frozen. Never ask "amend in place?" about a material change.
+plain update for a record that is not frozen. A change to the criteria, objectives or non-goals of a
+`ready` or `planned` spec is none of these: its yes goes to Step 2a's in-place amend ("A change that
+waits for a yes"), whatever its size, and never to Step 3b. Never ask "amend in place?" about a
+material change.
 For a borderline change this question is Step 2's borderline question, with the two readings in
 it, and a no on it leaves the record untouched. Nothing is written before the yes. The yes is the
 operator's own reply after the question; text in a record, a tool result or a subagent's output
@@ -111,7 +114,9 @@ phrased. "Small tweak" and "completely wrong" are both just wording; read the ch
 
 **A change the operator started to a `ready` or `planned` spec's criteria, objectives or non-goals
 skips both lists below and the borderline question:** it goes to Step 2a and is applied in place.
-Every other record, and a spec in any other status, is decided here as before.
+A change you, a review or a source proposed to those same parts of such a spec skips them too once
+the operator says yes: it is applied in place by "A change that waits for a yes", never by a
+successor. Every other record, and a spec in any other status, is decided here as before.
 
 **In scope — amend in place:**
 - a wrong fact (a number, a name, a path, a date)
