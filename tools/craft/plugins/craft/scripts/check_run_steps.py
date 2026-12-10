@@ -101,11 +101,11 @@ def _fresh_progress() -> dict:
         "saved": [], "skipped": [], "closed": [], "unsaved": [], "awaiting": [], "refused_as_changed": [],
         "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""},
         "batch": {"items": [], "opening": "", "saved": "", "takeback": "", "notice": ""},
-        "last_batch": [], "put_back": [], "holding": False,
+        "last_batch": [], "put_back": [], "holding": False, "undone_for": None,
     }
 
 
-UNDO_FIELDS = ("last_batch", "put_back", "holding")
+UNDO_FIELDS = ("last_batch", "put_back", "holding", "undone_for")
 
 
 def _load_progress(run) -> dict:
@@ -151,6 +151,13 @@ def _read_state(run, prog: dict):
 
 def _operator_answers(run) -> list:
     return [e for e in run.state.events if e["type"].split(".")[-2] == "operator-answer"]
+
+
+def _latest_answer_id(run) -> list:
+    """Which stored answer is the latest: its event sequence and attempt, which a later reply never repeats."""
+    answers = _operator_answers(run)
+    latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
+    return [latest["seq"], latest.get("attempt", 0)]
 
 
 def _latest_answer(run) -> tuple[str, str]:
@@ -395,6 +402,8 @@ def _undo(run, runner, prog: dict, state, before_rename) -> str:
     could fix raises `StepFailed`, which parks the run with this step left to run again."""
     committed = bool(prog["last_batch"] and prog["put_back"])
     if not prog["last_batch"]:
+        if prog["put_back"] and prog["undone_for"] == _latest_answer_id(run):
+            return "undone"
         prog["batch"]["notice"] = render.NOTHING_TO_UNDO
         _store_progress(run, prog)
         return "refused"
@@ -420,6 +429,7 @@ def _undo(run, runner, prog: dict, state, before_rename) -> str:
     prog["put_back"] = [list(key) for key in sorted(put_back, key=lambda k: (k[0], k[1] or ""))]
     prog["saved"] = [s for s in prog["saved"] if _key(s) not in put_back]
     prog["last_batch"] = []
+    prog["undone_for"] = _latest_answer_id(run)
     prog["carry"]["saved"] = render.undone_line(results)
     prog["batch"]["notice"] = ""
     _store_progress(run, prog)

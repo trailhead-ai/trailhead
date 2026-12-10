@@ -1286,6 +1286,45 @@ def test_an_undo_interrupted_between_the_waiting_lines_and_the_state_write_is_fi
     assert [waiting_lines(lore, f"AC{n}") for n in range(1, 5)] == [1, 1, 1, 1]
 
 
+def test_a_save_step_run_again_after_a_finished_undo_goes_to_the_undone_outcome_and_writes_nothing_more(
+    check_world, lore, monkeypatch
+):
+    to_the_failed_batch(check_world, lore)
+    real_store = check_run_steps._store_result
+
+    def cut_off(run, step, outcome, fields=None):
+        if step == "save":
+            raise Interrupted()
+        return real_store(run, step, outcome, fields)
+
+    monkeypatch.setattr(check_run_steps, "_store_result", cut_off)
+    answer(check_world, "reply", "undo")
+    parked = check_world.next().json
+
+    assert parked["action"] == "park" and parked["reason"] == "script-failed"
+    done = progress_of(check_world)
+    assert done["last_batch"] == [] and len(done["put_back"]) == 4
+    state_bytes = (check_world.run_root() / check_run_state.STATE_FILE).read_bytes()
+    monkeypatch.setattr(check_run_steps, "_store_result", real_store)
+
+    nxt = check_world.next().json
+
+    ran = [e["data"]["outcome"] for e in check_world.log("preparation-step") if e["step"] == "save"]
+    assert ran[-1] == "undone"
+    assert nxt["step"] == "ask-batch" and asked(nxt) == ["AC1", "AC2", "AC3", "AC4"]
+    assert message_of(nxt).startswith("Put back to waiting: AC1, AC2, AC3, AC4.")
+    assert [waiting_lines(lore, f"AC{n}") for n in range(1, 5)] == [1, 1, 1, 1]
+    assert (check_world.run_root() / check_run_state.STATE_FILE).read_bytes() == state_bytes
+    after = progress_of(check_world)
+    assert [after[k] for k in ("saved", "last_batch", "put_back")] == [done[k] for k in ("saved", "last_batch", "put_back")]
+
+    answer(check_world, "reply", "undo")
+    again = check_world.next().json
+
+    assert "There is nothing to undo" in message_of(again)
+    assert [waiting_lines(lore, f"AC{n}") for n in range(1, 5)] == [1, 1, 1, 1]
+
+
 def test_a_lore_write_failing_on_one_check_parks_the_run_and_the_step_run_again_finishes_the_undo(check_world, lore):
     to_the_failed_batch(check_world, lore)
     updates = {"n": 0}
