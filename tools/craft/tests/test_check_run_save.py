@@ -457,3 +457,259 @@ def test_a_write_that_fails_in_lore_never_prints_lores_own_text_in_the_result(wo
 
     assert (res.saved, res.code) == (False, "write-failed")
     assert "SECRET-LORE-TEXT" not in res.line
+
+
+# --- undo: put saved checks back to waiting -------------------------------------
+
+
+def undo_world(tmp_path, monkeypatch):
+    monkeypatch.setenv(waiting_gate.TODAY_ENV, TODAY)
+    return World(
+        tmp_path,
+        entries=(
+            pending("AC1", check="first check on AC1"),
+            pending("AC1", check="second check on AC1", slice_="second"),
+            pending("AC2"),
+            pending("AC3"),
+        ),
+    )
+
+
+def undo(world, checks, *, runner=None):
+    world.lore.calls.clear()
+    return crs.undo(runner or world.lore, world.vault, world.spec, checks)
+
+
+def blockers(world, checks, *, runner=None):
+    return crs.undo_blockers(runner or world.lore, world.vault, world.spec, checks)
+
+
+def waiting_lines(world, cid, slice_=SLICE):
+    return [h for h in world.entry(cid, slice_).history if h[1] == "waiting" and h[2] == waiting_gate.PUT_BACK_WORDS]
+
+
+def save_all(world, answers):
+    for cid, slice_, answer in answers:
+        res = save(world, cid=cid, slice_=slice_, answer=answer, notes="because", shown=shown_for(cid)._replace(
+            check=world.entry(cid, slice_).check))
+        assert res.saved, res
+
+
+def test_undo_puts_passed_failed_and_closed_answers_back_to_waiting_and_keeps_closed_criteria_closed(
+    tmp_path, monkeypatch
+):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC1", SLICE, "passed"), ("AC1", "second", "closed"), ("AC2", SLICE, "failed")])
+    before = {k: w.entry(*k).history for k in (("AC1", SLICE), ("AC1", "second"), ("AC2", SLICE))}
+    checks = [(("AC1", SLICE), "passed"), (("AC1", "second"), "closed"), (("AC2", SLICE), "failed")]
+
+    results = undo(w, checks)
+
+    assert [(r.key, r.put_back, r.code) for r in results] == [(k, True, None) for k, _ in checks]
+    for (cid, slice_), history in before.items():
+        entry = w.entry(cid, slice_)
+        assert entry.status == "waiting"
+        assert entry.history == (*history, (TODAY, "waiting", waiting_gate.PUT_BACK_WORDS))
+    assert w.criteria()[0]["closed"] == ["AC1"]
+    assert all(argv[:2] == ["record", "update"] for argv in w.writes())
+
+
+def test_undo_leaves_a_check_answered_since_as_it_is_and_still_puts_back_the_next(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed"), ("AC3", SLICE, "failed")])
+    before = w.entry("AC2").history
+
+    results = undo(w, [(("AC2", SLICE), "passed"), (("AC3", SLICE), "failed")])
+
+    assert [(r.put_back, r.code, r.rerun) for r in results] == [(False, "answered-since", False), (True, None, False)]
+    assert results[0].line.startswith("refused: AC2 answered-since")
+    assert w.entry("AC2").history == before
+    assert w.entry("AC3").status == "waiting"
+
+
+def test_undo_carries_through_a_change_made_elsewhere_between_its_read_and_its_write(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+
+    racing = Racing(w, unrelated_edit)
+    (res,) = undo(w, [(("AC2", SLICE), "failed")], runner=racing)
+
+    assert (res.put_back, res.code) == (True, None)
+    assert racing.made == 1
+    assert w.entry("AC1", "other1").history[-1][1] == "waiting"
+    assert len(waiting_lines(w, "AC2")) == 1
+
+
+def test_a_rerun_after_a_partial_undo_puts_back_the_rest_and_writes_no_second_line_to_the_first(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed"), ("AC3", SLICE, "failed")])
+    checks = [(("AC2", SLICE), "failed"), (("AC3", SLICE), "failed")]
+    undo(w, checks[:1])
+
+    results = undo(w, checks)
+
+    assert [(r.put_back, r.code) for r in results] == [(True, None), (True, None)]
+    assert len(waiting_lines(w, "AC2")) == 1
+    assert len(waiting_lines(w, "AC3")) == 1
+    assert len(w.writes()) == 1
+
+
+def test_a_lore_write_failure_on_one_check_is_one_a_rerun_could_change_and_the_next_is_still_put_back(
+    tmp_path, monkeypatch
+):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed"), ("AC3", SLICE, "failed")])
+    inject_write(w.lore, ["record", "update"], returncode=1, stderr="boom", times=1)
+
+    results = undo(w, [(("AC2", SLICE), "failed"), (("AC3", SLICE), "failed")])
+
+    assert [(r.put_back, r.code, r.rerun) for r in results] == [(False, "write-failed", True), (True, None, False)]
+    assert w.entry("AC2").status == "failed"
+    assert w.entry("AC3").status == "waiting"
+
+
+def test_a_check_whose_entry_is_gone_is_one_a_rerun_could_not_change(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+
+    (res,) = undo(w, [(("AC4", "gone"), "failed")])
+
+    assert (res.put_back, res.code, res.rerun) == (False, "entry-not-found", False)
+    assert w.writes() == []
+
+
+@pytest.mark.parametrize(
+    "inject_on, code",
+    [
+        (["record", "show"], "spec-unreadable"),
+        (["record", "update", "--help"], "lore-too-old"),
+    ],
+)
+def test_a_spec_that_cannot_be_read_or_a_lore_too_old_is_one_a_rerun_could_change(
+    tmp_path, monkeypatch, inject_on, code
+):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+    if code == "spec-unreadable":
+        w.lore.inject(inject_on, raises=FileNotFoundError())
+    else:
+        w.lore.inject(inject_on, returncode=0, stdout="usage: update")
+
+    (res,) = undo(w, [(("AC2", SLICE), "failed")])
+
+    assert (res.put_back, res.code, res.rerun) == (False, code, True)
+
+
+def test_a_spec_that_keeps_changing_is_refused_as_stale_and_one_a_rerun_could_change(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+
+    (res,) = undo(w, [(("AC2", SLICE), "failed")], runner=Racing(w, unrelated_edit, times=99))
+
+    assert (res.put_back, res.code, res.rerun) == (False, "stale", True)
+
+
+def test_the_put_back_line_is_fixed_text_and_the_operators_words_never_reach_the_undo_argv(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    res = save(w, cid="AC2", answer="failed", notes="marker-7d2e --close AC3")
+    assert res.saved, res
+
+    (out,) = undo(w, [(("AC2", SLICE), "failed")])
+
+    assert out.put_back
+    assert w.entry("AC2").history[-1] == (TODAY, "waiting", waiting_gate.PUT_BACK_WORDS)
+    assert w.criteria()[0].get("closed", []) == []
+    for argv, stdin in w.lore.calls:
+        assert not any("marker-7d2e" in token for token in argv)
+        assert "waiting: marker-7d2e" not in (stdin or "")
+
+
+def test_undo_reopens_no_criterion_and_writes_nothing_but_the_waiting_line(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "passed")])
+
+    undo(w, [(("AC2", SLICE), "passed")])
+
+    assert [argv[:2] for argv in w.writes()] == [["record", "update"]]
+    assert w.criteria()[0]["closed"] == ["AC2"]
+
+
+@pytest.mark.parametrize("code", ["answered-since", *waiting_gate.PUT_BACK_REASON_CODES])
+def test_every_undo_refusal_code_is_a_named_writer_code(code):
+    assert code in crs.REASON_CODES
+    assert (code in crs.RERUN_CODES) is False
+
+
+def test_the_codes_a_rerun_could_change_are_the_read_write_stale_and_lore_age_refusals():
+    assert set(crs.RERUN_CODES) == {"spec-unreadable", "write-failed", "stale", "lore-too-old"}
+
+
+# --- undo_blockers ---------------------------------------------------------------
+
+
+def close_directly(world, cid):
+    shown = world.show()
+    done = world.lore(["record", "amend", world.spec, "--vault", world.vault, "--close", cid,
+                       "--initiated-by", "operator", "--reason", "closed outside the list",
+                       "--base", shown["revision"]], shown["body"])
+    world.lore.calls.pop()
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_passed_answer_that_closed_an_open_criterion_is_returned_with_that_checks_words(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "passed")])
+
+    assert blockers(w, [(("AC2", SLICE), "passed")]) == (crs.Blocker("AC2", "the banner shows 3"),)
+
+
+def test_a_failed_answer_on_a_criterion_another_check_closed_names_the_other_check(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC1", SLICE, "passed"), ("AC1", "second", "failed")])
+
+    assert blockers(w, [(("AC1", "second"), "failed")]) == (crs.Blocker("AC1", "first check on AC1"),)
+
+
+def test_a_criterion_closed_with_no_passed_or_closed_history_line_is_returned_with_no_check(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+    close_directly(w, "AC2")
+
+    assert blockers(w, [(("AC2", SLICE), "failed")]) == (crs.Blocker("AC2", None),)
+
+
+def test_failed_answers_on_open_criteria_and_no_checks_return_nothing(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed"), ("AC3", SLICE, "failed")])
+
+    assert blockers(w, [(("AC2", SLICE), "failed"), (("AC3", SLICE), "failed")]) == ()
+    assert blockers(w, []) == ()
+
+
+@pytest.mark.parametrize("failure", ["criteria", "show"])
+def test_a_lore_failure_on_the_closed_read_gives_the_cannot_say_result_not_nothing(tmp_path, monkeypatch, failure):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+    w.lore.inject(["record", failure], raises=FileNotFoundError())
+
+    result = blockers(w, [(("AC2", SLICE), "failed")])
+
+    assert result and all(b.cannot_say for b in result)
+
+
+def test_a_criterion_closed_between_two_calls_changes_the_second_calls_answer(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "failed")])
+    checks = [(("AC2", SLICE), "failed")]
+
+    first = blockers(w, checks)
+    close_directly(w, "AC2")
+    second = blockers(w, checks)
+
+    assert (first, second) == ((), (crs.Blocker("AC2", None),))
+
+
+def test_a_closed_answer_counts_as_the_line_that_closed_the_criterion(tmp_path, monkeypatch):
+    w = undo_world(tmp_path, monkeypatch)
+    save_all(w, [("AC2", SLICE, "closed")])
+
+    assert blockers(w, [(("AC2", SLICE), "closed")]) == (crs.Blocker("AC2", "the banner shows 3"),)

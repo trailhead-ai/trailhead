@@ -33,6 +33,23 @@ The operator's notes are flattened to one line with control and format character
 certified by `waiting_gate.certify_answer` (a credential-shaped text is refused there), and travel only
 in the stdin body, never in an argv; the close reasons are fixed text. An unclassified check is
 answered without a class and is never classified. Lore's own output is never put in the result.
+
+`undo(runner, vault, spec_id, checks)` puts back to waiting the checks one batch saved. `checks` is a
+sequence of `(key, answer saved)`; each is read fresh and given one `waiting` line with the fixed words
+`waiting_gate.PUT_BACK_WORDS`, certified by `waiting_gate.certify_put_back`, in one guarded `record update`
+(history stays append-only). A check already waiting counts as put back and gets no second line, so a
+re-run after an interruption finishes the rest. A check whose latest line is not the answer saved is left
+as it is (`answered-since`). It returns one `UndoResult(key, put_back, code, rerun, line)` per check and a
+refusal on one never stops the next; `rerun` is true for the codes in `RERUN_CODES` (the spec could not be
+read or written, it kept changing, lore too old), which a later run could change. No words come from the
+operator; it reopens no criterion and writes no ledger line.
+
+`undo_blockers(runner, vault, spec_id, checks)` re-reads lore's closed state and the spec at call time
+(nothing is kept between calls) and returns a tuple of `Blocker(criterion, check, cannot_say)`: one per
+distinct criterion of `checks` that is closed now, whether or not the batch closed it, with `check` the
+words of the check on that criterion whose history holds a `passed` or `closed` line, or None when no
+entry holds one. When lore cannot say, or the spec cannot be read, the tuple is one `Blocker` with
+`cannot_say` true, never empty. The caller refuses the undo before any write when the tuple is not empty.
 """
 
 from __future__ import annotations
@@ -89,8 +106,10 @@ OWN_CODES = (
     "write-failed",
     "stale",
 )
+UNDO_CODES = ("answered-since", *waiting_gate.PUT_BACK_REASON_CODES)
+RERUN_CODES = ("spec-unreadable", "write-failed", "stale", "lore-too-old")
 REASON_CODES = tuple(
-    dict.fromkeys((*OWN_CODES, *waiting_gate.ANSWER_REASON_CODES, *_GATE_CODES, *sorted(waiting.REASON_CODES)))
+    dict.fromkeys((*OWN_CODES, *UNDO_CODES, *waiting_gate.ANSWER_REASON_CODES, *_GATE_CODES, *sorted(waiting.REASON_CODES)))
 )
 
 
@@ -105,6 +124,20 @@ class SaveResult(NamedTuple):
     saved: bool
     code: str | None
     line: str
+
+
+class UndoResult(NamedTuple):
+    key: tuple
+    put_back: bool
+    code: str | None
+    rerun: bool
+    line: str
+
+
+class Blocker(NamedTuple):
+    criterion: str | None
+    check: str | None
+    cannot_say: bool = False
 
 
 class _AlreadyClosed(Exception):
@@ -243,3 +276,80 @@ def save(runner, vault: str, spec_id: str, key: tuple, shown: Shown, answer: str
         raise Refusal(f"{spec_id} kept changing while {criterion} was saved", "stale", 1)
     except Refusal as r:
         return SaveResult(False, r.reason_code, _line(r, criterion))
+
+
+def _put_back_attempt(runner, vault: str, spec_id: str, key: tuple, answer: str) -> None:
+    """One read, check and put-back write. Raises `Refusal` (`stale` when lore says the spec moved after
+    the read)."""
+    body, revision = _read_spec(runner, vault, spec_id)
+    try:
+        entries = sw.spec_entries(body)
+    except Refusal:
+        raise Refusal("the spec's '## Waiting' section does not parse", "malformed-section", 2)
+    entry = entries.get(key)
+    if entry is None:
+        raise Refusal(f"no pending check for {key[0]} under task/{key[1]}", "entry-not-found", 1)
+    if entry.status == "waiting":
+        return
+    if entry.status != answer:
+        raise Refusal(f"{key[0]} was answered '{entry.status}' since '{answer}' was saved", "answered-since", 1)
+    today = waiting_gate._today()
+    line = (today.isoformat(), "waiting", waiting_gate.PUT_BACK_WORDS)
+    proposed = _append_history(body, entry, "  - " + " ".join((line[0], "waiting:", line[2])))
+    waiting_gate.certify_put_back(body, proposed, today)
+    _guarded_write(
+        runner, sw.update_argv(spec_id, vault, revision), vault, spec_id, revision, proposed,
+        lambda b: _landed(b, entry, line),
+    )
+
+
+def _undo_one(runner, vault: str, spec_id: str, key: tuple, answer: str) -> UndoResult:
+    criterion = key[0]
+    try:
+        _check_shapes(vault, spec_id, key)
+        _probe(runner, amend=False)
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                _put_back_attempt(runner, vault, spec_id, key, answer)
+            except Refusal as r:
+                if r.reason_code == "stale":
+                    continue
+                raise
+            return UndoResult(key, True, None, False, f"put back: {criterion}")
+        raise Refusal(f"{spec_id} kept changing while {criterion} was put back", "stale", 1)
+    except Refusal as r:
+        return UndoResult(key, False, r.reason_code, r.reason_code in RERUN_CODES, _line(r, criterion))
+
+
+def undo(runner, vault: str, spec_id: str, checks) -> list[UndoResult]:
+    """Put each `(key, answer saved)` of `checks` back to waiting; see the module docstring."""
+    return [_undo_one(runner, vault, spec_id, key, answer) for key, answer in checks]
+
+
+def undo_blockers(runner, vault: str, spec_id: str, checks) -> tuple:
+    """The criteria of `checks` closed now, each with the check that closed it; see the module
+    docstring."""
+    criteria = list(dict.fromkeys(key[0] for key, _ in checks))
+    if not criteria:
+        return ()
+    closed = read_closed(runner, vault, spec_id)
+    try:
+        entries = sw.spec_entries(_read_spec(runner, vault, spec_id)[0])
+    except Refusal:
+        entries = None
+    if closed is None or entries is None:
+        return (Blocker(None, None, True),)
+    found = []
+    for criterion in criteria:
+        if criterion not in closed:
+            continue
+        closer = next(
+            (
+                e
+                for e in entries.values()
+                if e.criterion_id == criterion and any(status in ("passed", "closed") for _, status, _ in e.history)
+            ),
+            None,
+        )
+        found.append(Blocker(criterion, closer.check if closer is not None else None))
+    return tuple(found)

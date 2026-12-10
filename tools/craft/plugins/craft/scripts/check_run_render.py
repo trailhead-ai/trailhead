@@ -119,6 +119,16 @@ REFUSAL_SENTENCES = {
     "unterminated-fence": "the waiting section holds an unterminated code fence",
     "closed-wording-invalid": "the closed line's wording was not accepted",
     "closed-not-allowed": "only the check run closes a check",
+    "answered-since": "the check was answered again after it was saved",
+    "put-back-missing": "the put-back line was missing",
+    "put-back-adds-entry": "the put-back would have added an entry",
+    "more-than-one-put-back": "the write held more than one put-back",
+    "put-back-not-pending-check": "the put-back was not for a pending check",
+    "put-back-entry-waiting": "the check is already waiting",
+    "put-back-entry-not-answered": "the check holds no answer to put back",
+    "put-back-status-invalid": "the put-back line's status was not waiting",
+    "put-back-not-dated-today": "the put-back line was not dated today",
+    "put-back-words-invalid": "the put-back line's words were not the fixed words",
 }
 _GENERIC_REFUSAL = "the writer refused it"
 
