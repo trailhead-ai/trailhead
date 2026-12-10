@@ -53,3 +53,6 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 - An `llm` judge on `trace` sees only the first 12 and last 12 messages of the session; the clauses it grades are about the final message.
 - `tool_used` reads every call but matches a JavaScript regex over the tool input's JSON text, so single quotes are written `\x27` in its patterns.
 
+## Deviation from pre-registration (2026-12-10): graders and fixture after the first batch
+
+The two final-message graders said "asks no question", which contradicted the closing block the prose sets: Step 3c's linked-record coverage ends with its one question when a linked record still repeats the old text, and this fixture seeds two such records. Both graders now allow that one closing question about linked records and fail on any other question.

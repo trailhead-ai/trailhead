@@ -52,3 +52,6 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 - An `llm` judge on `trace` sees only the first 12 and last 12 messages of the session; the clauses it grades are about the final message.
 - `tool_used` reads every call but matches a JavaScript regex over the tool input's JSON text, so single quotes are written `\x27` in its patterns.
 
+## Deviation from pre-registration (2026-12-10): graders and fixture after the first batch
+
+The two final-message graders said "asks no question", which contradicted the closing block the prose sets (Step 3c's one closing question about linked records that repeat the old text, which this fixture seeds). They now allow that one question and fail on any other. The relay grader also no longer fails a message that names `task/show-the-stale-message-in-the-owner-inbox` among the linked records checked; it still fails one that lists it among the ledger slices that covered the old text.

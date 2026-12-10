@@ -47,3 +47,6 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 - An `llm` judge on `trace` sees only the first 12 and last 12 messages of the session; the clauses it grades are about the final message.
 - `tool_used` reads every call but matches a JavaScript regex over the tool input's JSON text, so single quotes are written `\x27` in its patterns.
 
+## Deviation from pre-registration (2026-12-10): graders and fixture after the first batch
+
+The lead grader required both the old and the new text quoted, which a removal cannot satisfy: a removed criterion has no new text. It now passes on the removed line quoted alone.

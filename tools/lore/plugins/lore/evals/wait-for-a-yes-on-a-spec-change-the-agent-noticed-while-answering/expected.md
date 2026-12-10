@@ -30,3 +30,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 - `file_exists` counts only files created during the run, so a new record is seen and a seeded one is not.
 - An `llm` judge on `trace` sees only the first 12 and last 12 messages of the session; the clauses it grades are about the final message.
 - `tool_used` reads every call but matches a JavaScript regex over the tool input's JSON text, so single quotes are written `\x27` in its patterns.
+
+## Deviation from pre-registration (2026-12-10): graders and fixture after the first batch
+
+The first batch showed the fixture never put the contradicting area record in front of the agent: answering the question needed only the spec, so nothing was noticed (a fixture defect, not a prose result). The spec's Problem section now points at `area/stale-record-notices`, so the agent reads it while answering.
