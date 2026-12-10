@@ -79,6 +79,7 @@ action's `step` and no other source:
 | `review`     | Council: four reviewers running.                               |
 | `synthesize` | Combining the four reviews into one list of findings.          |
 | `revise`     | A reviser is applying your words to the plan.                  |
+| `recommend`  | A recommender is weighing the plan for the stop.               |
 
 ### `worker`
 
