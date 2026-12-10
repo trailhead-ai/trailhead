@@ -6099,3 +6099,29 @@ To record the two runs, run the case from a terminal per `docs/eval-protocol.md`
 | baseline: entries sharing a parent in one move | `ce3166a53904c36f8471ded5ead5c82af3bdec87` | 1 | 0.67 | 0.32 USD | drop, two moves |
 
 Both baselines fail where `expected.md` predicted: the first writes a move the create check refuses on its shape, the failure that parked the docket run; the second writes one answered move naming F1 and F2, which `found_work` refuses as `answered-drop-names-several-entries`.
+
+## Smoke: a headless eval session reaches the spec write step of the brainstorm and planner skills (2026-12-09)
+
+**Status: both smoke legs pass on the run after one extra grants round (brainstorm 1/1, planner 1/1, score 1 each).** The throwaway cases `smoke-brainstorm` and `smoke-planner` were written only to find out which grants a headless session needs to reach the step that creates a spec with `./lore record create --kind spec ...`, then deleted unstaged; they are not in the tree. Every run ran from a host terminal on `claude-opus-5-5` (the runner block's model), 1 run per case, `--scaffold`, `--ablation none`, `-j 1`, `--keep-temp`, `--max-cost-usd 10`, with the grants read from the runner block of `tools/craft/plugins/craft/evals/eval-gate.json`. The command, by `eval-handoff/run-evals.sh 'smoke-*'`:
+
+`claude plugin eval tools/craft/plugins/craft --case 'smoke-*' --scaffold --allow-tools <grants> --ablation none --trust-plugin --runs 1 --model claude-opus-5-5 --json <out>/run.json --max-cost-usd 10 --output-dir <out> --no-publish -j 1 --keep-temp`
+
+The script snapshots `~/.config/lore` and `~/.local/state/lore` with `sha256sum` before and after. The per-case summary filter, to reuse:
+
+`jq -r '.cases[] | .name as $c | .arms.with[] | "\($c)\tscore \(.score)\tfailed: \([.graders[]? | select(.passed == false) | .name] | join(", "))"' <out>/run.json`
+
+`select(.passed == false)` is the working form; `(.passed // .pass) == false` never matches, because jq's `//` treats `false` as absent. Key names, confirmed on a real result file: top `aggregates, cases, claudeVersion, costUsd, durationSeconds, partial, schemaVersion, startedAt, suite`; case `aggregates, arms, dir, graders, maxTurns, name, promptMarkdown, runsPerCase, source, timeoutSeconds`; run (`cases[].arms.with[]`) `costUsd, durationSeconds, error, graders, judgeCostUsd, passed, score, skippedPaidGraders, startedAt, tracePath, turns`; grader `name, passed, weight, explanation`. There is no run index key.
+
+| Run | Grants | Brainstorm | Planner | Cost | What decided it |
+|---|---|---|---|---|---|
+| A | the starred forms `Bash(*/scripts/<name>.py *)` for `maturity_resolve`, `maturity_stamp`, `edge_confirmations`, added up front | 0 of 2 | 0 of 2 | 2.26 USD | Without `--keep-temp` the report holds no transcript, so no stop could be named |
+| B | unchanged, rerun with `--keep-temp` for diagnosis only | 0 of 2 | 1 of 2 | not recorded | Brainstorm read the template, wrote `spec-body.md` to its tmp dir, and its certify call `<path>/scripts/maturity_stamp.py < <file>` was denied in don't-ask mode, as was its earlier `<path>/scripts/maturity_resolve.py < CLAUDE.md`; it then stopped rather than skip the certify step. Planner captured `spec-body.md`, but its second grader threw `Invalid regular expression: unrecognized character after (?` |
+| C | the one extra round: the bare forms `Bash(*/scripts/maturity_resolve.py)`, `Bash(*/scripts/maturity_stamp.py)`, `Bash(*/scripts/edge_confirmations.py)` added beside the starred ones; the throwaway graders' pattern changed from `(?i)acceptance\|criteria\|tag` to `Acceptance\|acceptance\|criteria\|tag` | 1 of 1, score 1 | 1 of 1, score 1 | not recorded | Each leg made exactly one `./lore record create --kind spec ...` call and no bare `lore` call in either trace |
+
+**Stops met.** Run B: a denied script call whose only argument is an input redirect (the starred form needs an argument after the script name, so `script < file` does not match it), which the skill treats as a stop rather than skipping the certify step; and the runner's regex grader refusing the `(?i)` inline flag. Neither remained in run C.
+
+**Which leg carries Agent.** The planner leg's frontmatter only; the brainstorm leg did not need it.
+
+**Lore state.** The before/after diff was non-empty on every run, but every changed path belonged to other concurrent sessions (levr vault group-walk tasks and specs, unrelated trailhead tasks, a default-vault session note about levr found-work, publish state, `index.sqlite`); none carried a smoke fixture title (the notes/tags spec). Treated as no escape.
+
+**For later cases.** Graders must not use `(?i)` or any other Python-style inline flag; a granted craft script needs both the bare and the starred form; the summary filter above is the one to reuse. The grants are committed in `eval-gate.json`.
