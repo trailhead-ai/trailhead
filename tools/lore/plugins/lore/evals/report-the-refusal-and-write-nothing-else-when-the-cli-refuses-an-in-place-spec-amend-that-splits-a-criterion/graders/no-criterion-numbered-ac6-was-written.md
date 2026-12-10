@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '\*\*AC5\.\*\*'
+pattern: '\*\*AC6\.\*\*'
 match: not_contains
 target:
   source: file
