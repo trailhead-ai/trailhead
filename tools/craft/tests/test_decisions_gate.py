@@ -684,7 +684,7 @@ def test_a_created_at_in_another_offset_is_compared_as_an_instant(monkeypatch, c
 
 
 def test_with_the_cutoff_at_its_placeholder_a_spec_with_no_list_is_refused_not_skipped(monkeypatch, capsys):
-    assert dg.DECISIONS_LIST_CUTOFF is None
+    monkeypatch.setattr(dg, "DECISIONS_LIST_CUTOFF", None)
 
     code, out, err = run_check(
         monkeypatch, capsys, envelope(spec(None), "2020-01-01T00:00:00Z"), "--record-json"
@@ -695,6 +695,7 @@ def test_with_the_cutoff_at_its_placeholder_a_spec_with_no_list_is_refused_not_s
 
 
 def test_with_the_cutoff_at_its_placeholder_a_spec_that_has_a_list_is_still_checked(monkeypatch, capsys):
+    monkeypatch.setattr(dg, "DECISIONS_LIST_CUTOFF", None)
     code, out, _ = run_check(
         monkeypatch, capsys, envelope(spec("- **D1.** One. → AC1\n"), created_at=None), "--record-json"
     )
