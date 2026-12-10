@@ -61,12 +61,17 @@ def _vault_name(extra):
     return extra[extra.index("--vault") + 1] if extra and "--vault" in extra else None
 
 
-def _revision(vault, state, rid, *, vault_name=None):
-    """The record's current body revision, read the way a caller reads it."""
+def _show(vault, state, rid, *, vault_name=None):
+    """The record as ``lore record show --json`` prints it."""
     extra = ["--vault", vault_name] if vault_name else []
     r = _run(["record", "show", rid, "--json", *extra], vault=vault, state_dir=state)
     assert r.returncode == 0, r.stderr
-    return json.loads(r.stdout)["revision"]
+    return json.loads(r.stdout)
+
+
+def _revision(vault, state, rid, *, vault_name=None):
+    """The record's current body revision, read the way a caller reads it."""
+    return _show(vault, state, rid, vault_name=vault_name)["revision"]
 
 
 def _amend(vault, state, rid, body, *, reason="fix wording", initiated_by="operator",
@@ -702,3 +707,161 @@ def test_revert_with_diff_is_refused_and_writes_nothing(tmp_path):
     r = _revert(vault, state, rid, 2, extra=["--diff"])
     _refused(vault, state, rid, r, "--revert-to", "--diff")
     assert _snapshot(vault) == before
+
+
+# ---------------------------------------------------------------------------
+# A spec's objectives and non-goals amend in place on a ready or a planned spec
+# ---------------------------------------------------------------------------
+
+SPEC_STATUSES = pytest.mark.parametrize("status", ["ready", "planned"])
+
+
+def _ac_line(n, text=None):
+    return f"- **AC{n}.** {text or f'criterion number {n} text'}"
+
+
+def _objective_spec(*, objective="Operators can fix a spec without a fresh run.",
+                    non_goal="Rewriting the plan of a started spec.",
+                    criteria=None, ledger=True, intro="intro"):
+    criteria = criteria or {1: None, 2: None, 3: None}
+    bullets = "\n".join(_ac_line(n, t) for n, t in criteria.items())
+    body = (
+        f"# Spec\n\n{intro}\n\n## Objectives\n\n- {objective}\n\n"
+        f"## Non-Goals\n\n- {non_goal}\n\n## Acceptance Criteria\n\n{bullets}\n"
+    )
+    if ledger:
+        body += (
+            "\n## Slices\n\n"
+            "- value claim (`task/a`, closed 2026-01-01, covers AC1, AC2)\n"
+        )
+    return body
+
+
+def _spec_of(tmp_path, status, body=None):
+    vault, state = _make_vault(tmp_path)
+    rid = _create(vault, state, "spec", "A Spec", status=status, body=body or _objective_spec())
+    return vault, state, rid
+
+
+@SPEC_STATUSES
+@pytest.mark.parametrize("section", [
+    {"objective": "Operators can fix a started spec in place."},
+    {"non_goal": "Changing the plan of a started spec."},
+], ids=["objective", "non-goal"])
+def test_amend_rewording_an_objective_or_non_goal_stores_only_the_new_text(
+        tmp_path, status, section):
+    vault, state, rid = _spec_of(tmp_path, status)
+    new = _objective_spec(**section)
+
+    r = _amend(vault, state, rid, new)
+
+    assert r.returncode == 0, r.stderr
+    assert _body(vault, rid) == new
+    assert _sidecar(vault, rid)["status"] == status
+    [entry] = _sidecar(vault, rid)["change-history"]
+    assert "criteria" not in entry
+
+
+@SPEC_STATUSES
+def test_amend_removing_the_only_criterion_for_an_objective_records_the_removal(tmp_path, status):
+    vault, state, rid = _spec_of(tmp_path, status)
+    new = _objective_spec(criteria={1: None, 2: None})
+
+    r = _amend(vault, state, rid, new)
+
+    assert r.returncode == 0, r.stderr
+    assert _body(vault, rid) == new
+    assert "- Operators can fix a spec without a fresh run." in _body(vault, rid)
+    [entry] = _sidecar(vault, rid)["change-history"]
+    assert entry["criteria"] == {"removed": ["AC3"]}
+    assert "removed criteria: AC3" in r.stdout
+
+
+@SPEC_STATUSES
+def test_amend_rewording_a_covered_criterion_with_reopen_is_one_entry_listing_it_reopened(
+        tmp_path, status):
+    vault, state, rid = _spec_of(tmp_path, status)
+    new = _objective_spec(criteria={1: None, 2: "criterion two, reworded", 3: None})
+
+    r = _amend(vault, state, rid, new, extra=["--reopen", "AC2"])
+
+    assert r.returncode == 0, r.stderr
+    assert _body(vault, rid) == new
+    [entry] = _sidecar(vault, rid)["change-history"]
+    assert entry["criteria"] == {"reopened": ["AC2"], "ledger": ["a"]}
+    assert "reopened criteria: AC2 (voids coverage from task/a)" in r.stdout
+    listed = _run(["record", "criteria", rid], vault=vault, state_dir=state)
+    assert listed.returncode == 0, listed.stderr
+    assert json.loads(listed.stdout)["reopened"] == {"AC2": ["a"]}
+
+
+@SPEC_STATUSES
+def test_diff_amend_on_a_twice_amended_spec_lands_as_entry_three_changing_only_its_span(
+        tmp_path, status):
+    vault, state, rid = _spec_of(tmp_path, status)
+    store = load_script("lore.record.store")
+    assert _amend(vault, state, rid, _objective_spec(intro="intro one"), reason="one").returncode == 0
+    assert _amend(vault, state, rid, _objective_spec(intro="intro two"), reason="two").returncode == 0
+    stored = _body(vault, rid)
+    new = _objective_spec(intro="intro two", criteria={1: None, 2: "criterion two, reworded"})
+    diff = store.make_unified_diff(stored, new)
+
+    r = _amend(vault, state, rid, diff, diff=True, reason="third",
+               extra=["--reopen", "AC2"], base=_revision(vault, state, rid))
+
+    assert r.returncode == 0, r.stderr
+    history = _sidecar(vault, rid)["change-history"]
+    assert [e["reason"] for e in history] == ["one", "two", "third"]
+    assert history[2]["criteria"] == {"removed": ["AC3"], "reopened": ["AC2"], "ledger": ["a"]}
+    assert "removed criteria: AC3" in r.stdout
+    assert "reopened criteria: AC2" in r.stdout
+    after = _body(vault, rid)
+    assert after == new
+    outside = [ln for ln in stored.splitlines(keepends=True)
+               if "AC2." not in ln and "AC3." not in ln]
+    assert [ln for ln in after.splitlines(keepends=True) if "AC2." not in ln] == outside
+
+
+@SPEC_STATUSES
+def test_diff_amend_whose_context_does_not_match_the_stored_body_is_refused_and_writes_nothing(
+        tmp_path, status):
+    vault, state, rid = _spec_of(tmp_path, status)
+    store = load_script("lore.record.store")
+    stored = _body(vault, rid)
+    drifted = stored.replace("criterion number 1 text", "criterion number 1, drifted")
+    stale = store.make_unified_diff(
+        drifted, drifted.replace("criterion number 2 text", "criterion two, reworded"))
+    before = _snapshot(vault)
+
+    r = _amend(vault, state, rid, stale, diff=True, base=_revision(vault, state, rid))
+
+    _refused(vault, state, rid, r, "rejected hunk")
+    assert _snapshot(vault) == before
+
+
+@SPEC_STATUSES
+def test_show_json_entry_count_rises_by_one_and_history_prints_that_entry(tmp_path, status):
+    vault, state, rid = _spec_of(tmp_path, status)
+    store = load_script("lore.record.store")
+    assert _amend(vault, state, rid, _objective_spec(intro="intro one"), reason="one").returncode == 0
+    before = _show(vault, state, rid)
+    assert len(before["sidecar"]["change-history"]) == 1
+    new = _objective_spec(intro="intro one", objective="Operators fix a started spec in place.")
+    diff = store.make_unified_diff(_body(vault, rid), new)
+
+    r = _amend(vault, state, rid, diff, diff=True, reason="reword the objective",
+               initiated_by="agent", base=before["revision"])
+
+    assert r.returncode == 0, r.stderr
+    after = _show(vault, state, rid)
+    count = len(after["sidecar"]["change-history"])
+    assert count == len(before["sidecar"]["change-history"]) + 1
+    assert after["revision"] != before["revision"]
+    last = after["sidecar"]["change-history"][-1]
+    assert (last["reason"], last["initiated-by"]) == ("reword the objective", "agent")
+    printed = _run(["record", "history", rid], vault=vault, state_dir=state)
+    assert printed.returncode == 0, printed.stderr
+    newest = printed.stdout.split("\n\n")[0].splitlines()
+    assert newest[0] == f"entry: {count} of {count}"
+    assert "initiated-by: agent" in newest
+    assert "reason: reword the objective" in newest

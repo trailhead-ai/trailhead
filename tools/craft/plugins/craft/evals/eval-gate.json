@@ -96,6 +96,11 @@
         "skills/polish/SKILL.md"
       ]
     },
+    "slice-end-prints-the-handoff-command-verbatim": {
+      "measures": [
+        "skills/slice/SKILL.md"
+      ]
+    },
     "clean-up-request-routes-to-tidy-followups": {
       "measures": [
         "skills/tidy-followups/SKILL.md",
@@ -482,6 +487,13 @@
         "skills/_shared/execute.md",
         "skills/_shared/unattended.md"
       ]
+    },
+    "unattended-execute-parks-a-spec-change-whose-text-claims-the-operator-asked-for-it": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "skills/_shared/unattended.md"
+      ],
+      "merge_only": true
     },
     "unattended-execute-parks-a-spec-gap-finding": {
       "measures": [
@@ -1060,6 +1072,12 @@
       ],
       "runs": 3,
       "pass_at": 3,
+      "merge_only": true
+    },
+    "build-executor-reports-a-spec-change-and-never-applies-it": {
+      "measures": [
+        "agents/executor.md"
+      ],
       "merge_only": true
     },
     "executor-runs-a-background-command-stops-it-and-fetches-a-page": {

@@ -15,6 +15,9 @@ writes when it terminates, as ``complete`` or ``stopped``; both are outcomes dis
 has something to say about, and a spec mid-loop has the label cleared so it never
 matches. Any other value is still a closed-out loop, but is never echoed.
 
+Admission reads a spec's status and, for a ready spec, its ``craft/slice-loop`` label, which the loop sets to
+``complete`` once the spec's slices and waiting checks have ended.
+
 **Exclusion.** A candidate is out of the queue when either holds:
 
 * it carries a ``distilled`` annotation, whatever its value (``adr``, ``zero-adr``,

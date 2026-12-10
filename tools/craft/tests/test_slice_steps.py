@@ -17,14 +17,17 @@ from pathlib import Path
 
 import pytest
 from _lore_runner import LoreRunner
+from _waiting_entry import check_entry_with_history
 from test_run_engine import AGENTS, SPEC, Stub, World, hermetic  # noqa: F401
-from test_run_dir import env_for, make_repo
-from test_slice_prepare import FOLDED, ONE, SET_ASIDE
+from test_run_dir import env_for
+from test_ship_state import BRANCH, Clock, Ws, cap
+from test_slice_prepare import FOLDED, ONE, SET_ASIDE, TWO, ByBranch
 from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import events  # noqa: E402
+import run_engine  # noqa: E402
 import followups  # noqa: E402
 import slice_render  # noqa: E402
 import slice_steps  # noqa: E402
@@ -38,9 +41,10 @@ REPLY = '```json\n{"verdicts": [{"id": "F1", "verdict": "keep", "reason": "the h
 class RealScripts(Stub):
     """The engine's script seam running the real slice scripts in-process, recording the argv each got."""
 
-    def __init__(self, lore, env):
+    def __init__(self, lore, env, forge=None, clock=None):
         super().__init__()
         self.lore, self.env = lore, env
+        self.forge, self.clock = forge, clock
         self.argvs: list[tuple[str, list[str]]] = []
 
     def script(self, path, args):
@@ -49,7 +53,8 @@ class RealScripts(Stub):
         main = {"slice_steps.py": slice_steps.main, "slice_render.py": slice_render.main}[name]
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = main(list(args), runner=self.lore, env=self.env)
+            extra = {"forge": self.forge, "clock": self.clock} if name == "slice_steps.py" else {}
+            code = main(list(args), runner=self.lore, env=self.env, **extra)
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
 
@@ -63,7 +68,17 @@ def slice_world(tmp_path, capsys, lore):
     vault = tmp_path / "vault"
     vault.mkdir()
     env = env_for(tmp_path)
-    world = World(tmp_path, capsys, vault, make_repo(tmp_path / "repo"), env, RealScripts(lore, env), lore)
+    ship = tmp_path / "ship"
+    ship.mkdir()
+    ws = Ws(ship)
+    ws.add("a", holds=True)
+    (ws.root / "manifest.json").write_text(
+        json.dumps({"group": "grp", "slug": "engine", "owner": "hosta",
+                    "members": [{"name": n, "worktree_path": str(p)} for n, p in ws.members]})
+    )
+    clock = Clock()
+    stub = RealScripts(lore, env, ByBranch(clock=clock), clock)
+    world = World(tmp_path, capsys, vault, ws.root, env, stub, lore)
     world.use(json.loads(STEP_FILE.read_text()))
     return world
 
@@ -113,31 +128,44 @@ def answer(world, kind, text="ok"):
 # -- the prepare step: one row per outcome the step file routes ---------------------------------
 
 
-def seed_candidates(lore):
+def seed_candidates(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ledger=[]))
 
 
-def seed_needs_check(lore):
+def seed_needs_check(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ledger=[], followups=ENTRY))
     seed_done_slice(lore, SPEC)
 
 
-def seed_complete(lore):
+def seed_complete(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ONE, ledger=[]))
     seed_done_slice(lore, SPEC)
 
 
-def seed_waiting(lore):
+def seed_waiting(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ONE, ledger=[], waiting=SET_ASIDE))
 
 
-def seed_open_slice(lore):
+def seed_open_slice(lore, world=None):
     seed_spec(lore, SPEC, spec_body(ledger=[]))
     seed_task(lore, "open slice", "**Value claim:** x.\n", "in-progress", SPEC)
 
 
-def seed_refused(lore):
+def seed_refused(lore, world=None):
     seed_spec(lore, SPEC, spec_body(), status="draft")
+
+
+def seed_ship(kind):
+    """A done slice parent labelled with its branch, which one member of the workspace holds, and the forge
+    answering `kind` (open, closed, merged) for that branch, or no pull request at all for None."""
+
+    def seed(lore, world):
+        seed_spec(lore, SPEC, spec_body(ledger=[]))
+        seed_task(lore, "alpha slice", "**Value claim:** x.\n\n**Covers:** AC1\n", "done", SPEC,
+                  labels=("craft/slice-parent=", f"craft/branch={BRANCH}"))
+        world.stub.forge.answers[BRANCH] = [cap(kind)] if kind else []
+
+    return seed
 
 
 PREPARE_ROWS = [
@@ -147,6 +175,9 @@ PREPARE_ROWS = [
     (seed_waiting, "waiting", "stop-result"),
     (seed_open_slice, "open-slice", "stop-blocked"),
     (seed_refused, "refused", "stop-blocked"),
+    (seed_ship(None), "unshipped", "end"),
+    (seed_ship("open"), "pr-open", "stop-pr-open"),
+    (seed_ship("closed"), "pr-closed", "stop-pr-closed"),
 ]
 
 
@@ -154,12 +185,12 @@ PREPARE_ROWS = [
     "seed, outcome, next_step", PREPARE_ROWS, ids=[row[1] for row in PREPARE_ROWS]
 )
 def test_prepare_outcome_routes_to_the_step_the_ritual_names(seed, outcome, next_step, slice_world, lore):
-    seed(lore)
+    seed(lore, slice_world)
     slice_world.open()
 
     first = slice_world.next().json
 
-    assert first["step"] == next_step, first
+    assert first.get("step", first["action"]) == next_step, first
     name, argv = slice_world.stub.argvs[0]
     assert name == "slice_steps.py"
     assert argv[:2] == ["--repo", str(slice_world.repo)] and argv[argv.index("--step") + 1] == "prepare"
@@ -167,6 +198,110 @@ def test_prepare_outcome_routes_to_the_step_the_ritual_names(seed, outcome, next
     assert argv[argv.index("--run") + 1] == slice_world.run
     result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
     assert (result["step"], result["outcome"]) == ("prepare", outcome)
+
+
+RECHECK_ROWS = [(None, "unshipped", "end"), ("open", "pr-open", "stop-pr-open"),
+                ("closed", "pr-closed", "stop-pr-closed")]
+
+
+@pytest.mark.parametrize("kind, outcome, next_step", RECHECK_ROWS, ids=[row[1] for row in RECHECK_ROWS])
+def test_recheck_outcome_routes_to_the_step_the_ritual_names(kind, outcome, next_step, slice_world, lore):
+    seed_spec(lore, SPEC, spec_body(ledger=[], followups=ENTRY))
+    seed_task(lore, "alpha slice", "**Value claim:** x.\n\n**Covers:** AC1\n", "done", SPEC,
+              labels=("craft/slice-parent=", f"craft/branch={BRANCH}"))
+    slice_world.stub.forge.answers[BRANCH] = [cap("merged")]
+    slice_world.open()
+    check = slice_world.next().json
+    assert check["step"] == "check-entries"
+    slice_world.stub.forge.answers[BRANCH] = [cap(kind)] if kind else []
+
+    worker_returns(slice_world, check, "checked")
+    after = slice_world.next().json
+
+    assert after.get("step", after["action"]) == next_step, after
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (result["step"], result["outcome"]) == ("recheck", outcome)
+
+
+SHIP_RECORDS = ["task/alpha-slice", f"spec/{SPEC}"]
+
+
+def test_answering_stop_at_the_pull_request_wait_closes_the_run_and_changes_no_record(slice_world, lore):
+    seed_ship("open")(lore, slice_world)
+    slice_world.open()
+    ask = slice_world.next().json
+    assert ask["step"] == "stop-pr-open"
+    before = revisions(lore, SHIP_RECORDS)
+
+    answer(slice_world, "stop")
+    done = slice_world.next().json
+
+    assert done["action"] == "end" and revisions(lore, SHIP_RECORDS) == before
+
+
+def test_a_run_left_waiting_on_an_open_pull_request_offers_the_next_slice_after_the_merge(slice_world, lore):
+    seed_ship("open")(lore, slice_world)
+    slice_world.open()
+    first = slice_world.next().json
+    assert first["step"] == "stop-pr-open"
+    slice_world.stub.forge.answers[BRANCH] = [cap("merged")]
+
+    again = slice_world.next().json
+    assert (again["action"], again["step"]) == ("ask", "stop-pr-open")
+    answer(slice_world, "confirm")
+    resumed = slice_world.next().json
+
+    assert (resumed["action"], resumed["step"]) == ("worker", "propose")
+
+
+def test_a_new_run_opened_after_the_merge_goes_straight_to_the_next_slice_proposal(slice_world, lore):
+    seed_ship("merged")(lore, slice_world)
+    slice_world.open()
+
+    first = slice_world.next().json
+
+    assert (first["action"], first["step"]) == ("worker", "propose")
+    assert slice_world.log("step-entered")[0]["step"] == "prepare"
+
+
+def test_a_run_resumed_after_the_pull_request_was_opened_reports_it_open_and_not_unshipped(slice_world, lore):
+    seed_ship(None)(lore, slice_world)
+    slice_world.open()
+    ended = slice_world.next().json
+    first = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert ended["action"] == "end" and first["outcome"] == "unshipped"
+    slice_world.stub.forge.answers[BRANCH] = [cap("open")]
+    slice_world.open()
+
+    resumed = slice_world.next().json
+
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (resumed["step"], result["outcome"]) == ("stop-pr-open", "pr-open")
+    assert result["fields"]["number"] == ["15306"]
+
+
+def test_the_unshipped_run_names_the_slice_parent_in_the_stored_prepare_result(slice_world, lore):
+    seed_ship(None)(lore, slice_world)
+    slice_world.open()
+
+    slice_world.next()
+
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert result["fields"]["parent"] == ["task/alpha-slice"] and result["fields"]["branch"] == [BRANCH]
+
+
+def test_waiting_on_an_open_pull_request_and_confirming_again_and_again_never_parks_the_run(slice_world, lore):
+    seed_ship("open")(lore, slice_world)
+    slice_world.open()
+    rounds = run_engine.STEP_VISIT_CAP + 2
+
+    for _ in range(rounds):
+        ask = slice_world.next().json
+        assert (ask["action"], ask["step"]) == ("ask", "stop-pr-open"), ask
+        answer(slice_world, "confirm")
+
+    entered = [e for e in slice_world.log("step-entered") if e["step"] == "prepare"]
+    assert len(entered) == rounds and rounds > run_engine.STEP_VISIT_CAP
 
 
 @pytest.mark.parametrize("break_char", ["\r", "\x0b", "\x0c", "\x85", "\u2028"])
@@ -621,10 +756,61 @@ def test_a_complete_spec_is_finished_without_asking_a_worker(slice_world, lore):
     assert ask["step"] == "stop-result"
 
     answer(slice_world, "confirm")
-    slice_world.next()
+    done = slice_world.next().json
 
     assert "craft/slice-loop=complete" in labels_of(lore)
     assert slice_world.stub.dispatch_calls == []
+    assert done["action"] == "end" and done["handoff"] == f"/craft:distill spec/{SPEC}"
+
+
+QUEUE_HEADINGS = ("waiting:", "deferred, no linked task (distill each by target):")
+
+
+def distill_queue_lists(lore) -> dict[str, list[str]]:
+    """The names `lore distill-queue` lists under each heading, read only after a clean exit."""
+    got = lore(["distill-queue"])
+    assert got.returncode == 0, got.stderr
+    lists: dict[str, list[str]] = {heading: [] for heading in QUEUE_HEADINGS}
+    under = None
+    for line in got.stdout.splitlines():
+        if line in lists:
+            under = line
+        elif line.startswith("  ") and under:
+            lists[under].append(line.split()[0])
+    return lists
+
+
+@pytest.mark.parametrize(
+    "first, second, outcome",
+    [
+        ("passed", "passed", "complete"),
+        ("closed", "closed", "complete"),
+        ("released", "released", "complete"),
+        ("closed", "passed", "complete"),
+        (None, None, "waiting"),
+        ("closed", None, "waiting"),
+    ],
+    ids=["passed-passed", "closed-closed", "released-released", "closed-passed", "waiting-waiting", "closed-waiting"],
+)
+def test_a_spec_the_loop_completed_is_queued_for_distilling_only_when_every_waiting_entry_has_ended(
+    first, second, outcome, slice_world, lore
+):
+    waiting = check_entry_with_history("AC1", first) + check_entry_with_history("AC2", second)
+    seed_spec(lore, SPEC, spec_body(TWO, ledger=[], waiting=waiting))
+    seed_done_slice(lore, SPEC, covers="AC1, AC2")
+    slice_world.open()
+    ask = slice_world.next().json
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (ask["step"], result["outcome"]) == ("stop-result", outcome)
+
+    answer(slice_world, "confirm")
+    slice_world.next()
+
+    queue = distill_queue_lists(lore)
+    queued = any(name.endswith(f"/spec/{SPEC}") for name in queue[QUEUE_HEADINGS[0]])
+    deferred = any(name.endswith(f"/spec/{SPEC}") for name in queue[QUEUE_HEADINGS[1]])
+    finished = outcome == "complete"
+    assert ("craft/slice-loop=complete" in labels_of(lore), queued, deferred) == (finished, finished, False)
 
 
 def test_confirming_a_stopped_prepare_records_the_stop_with_the_entries_that_caused_it(slice_world, lore):
@@ -761,3 +947,227 @@ def test_a_proposal_for_another_spec_reaches_the_stop_saying_what_is_wrong_with_
 
     assert "proposal refused: invalid-proposal" in text
     assert "the proposal is for another spec" in text
+
+
+# -- the rebuild step: a closed-unmerged slice parent is dropped when the operator chooses to rebuild --------
+
+
+def test_lore_moves_a_done_slice_parent_to_dropped_with_a_note_and_changes_nothing_else(slice_world, lore):
+    seed_ship("closed")(lore, slice_world)
+    before = json.loads(lore(["record", "show", "--json", "task/alpha-slice"]).stdout)["sidecar"]
+
+    moved = lore(["record", "update", "task/alpha-slice", "--status", "dropped",
+                  "--annotation", f"{slice_steps.NOTE_KEY}=a note"])
+
+    assert moved.returncode == 0, moved.stderr
+    after = json.loads(lore(["record", "show", "--json", "task/alpha-slice"]).stdout)["sidecar"]
+    changed = {k for k in {*before, *after} if before.get(k) != after.get(k)}
+    assert (after["status"], after["annotations"][slice_steps.NOTE_KEY]) == ("dropped", "a note")
+    assert changed <= {"status", "annotations", "updated-at"}, changed
+
+
+PARENT = "task/alpha-slice"
+
+
+def at_closed_stop(world, lore):
+    seed_ship("closed")(lore, world)
+    world.open()
+    ask = world.next().json
+    assert ask["step"] == "stop-pr-closed", ask
+    return ask
+
+
+def sidecar_of(lore, record_id=PARENT):
+    return json.loads(lore(["record", "show", "--json", record_id]).stdout)["sidecar"]
+
+
+def rebuild_argv(world):
+    argv = next(a for n, a in world.stub.argvs if n == "slice_steps.py")
+    return [*argv[: argv.index("--step") + 1], "rebuild", *argv[argv.index("--step") + 2 :]]
+
+
+def run_rebuild(world, lore):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = slice_steps.main(rebuild_argv(world), runner=lore, env=world.env, forge=world.stub.forge,
+                                clock=world.stub.clock)
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_confirming_the_closed_ask_drops_the_parent_with_a_note_and_offers_its_criteria_again(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+    before = revisions(lore, [f"spec/{SPEC}"])
+    closed = json.loads((slice_world.run_root() / "prepare-result.json").read_text())["fields"]
+
+    answer(slice_world, "confirm")
+    after = slice_world.next().json
+
+    sidecar = sidecar_of(lore)
+    note = sidecar["annotations"][slice_steps.NOTE_KEY]
+    assert sidecar["status"] == "dropped"
+    assert note == f"pull request {closed['repo'][0]}#{closed['number'][0]} was closed without merge"
+    assert revisions(lore, [f"spec/{SPEC}"]) == before
+    prepared = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (after["step"], prepared["outcome"]) == ("propose", "candidates")
+    assert "AC1" in prepared["fields"]["candidates"][0].split(", ")
+
+
+def test_stopping_at_the_closed_ask_writes_nothing(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    answer(slice_world, "stop")
+    done = slice_world.next().json
+
+    assert done["action"] == "end" and revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_running_the_rebuild_step_twice_writes_once_and_both_runs_succeed(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+
+    first = run_rebuild(slice_world, lore)
+    once = revisions(lore, [PARENT, f"spec/{SPEC}"])
+    second = run_rebuild(slice_world, lore)
+
+    assert (first[0], second[0]) == (0, 0), (first, second)
+    assert '{"outcome": "rebuilt"}' in second[1]
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == once
+    assert sidecar_of(lore)["status"] == "dropped"
+
+
+@pytest.mark.parametrize("now", ["open", "merged"])
+def test_a_pull_request_that_changed_since_the_ask_is_refused_as_changed_and_nothing_is_written(
+    now, slice_world, lore
+):
+    at_closed_stop(slice_world, lore)
+    slice_world.stub.forge.answers[BRANCH] = [cap(now)]
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    answer(slice_world, "confirm")
+    blocked = slice_world.next().json
+
+    prepared = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (blocked["step"], prepared["outcome"], prepared["fields"]["reason-code"]) == (
+        "stop-blocked", "refused", ["pr-changed"])
+    assert "pr-changed" in message_of(slice_world, blocked)
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_a_different_closed_pull_request_than_the_one_asked_about_is_refused_as_changed_and_nothing_is_written(
+    slice_world, lore
+):
+    at_closed_stop(slice_world, lore)
+    slice_world.stub.forge.answers[BRANCH] = [cap("closed", 1)]
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    answer(slice_world, "confirm")
+    blocked = slice_world.next().json
+
+    prepared = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (blocked["step"], prepared["fields"]["reason-code"]) == ("stop-blocked", ["pr-changed"])
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_an_unreadable_forge_refuses_the_rebuild_and_nothing_is_written(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+    slice_world.stub.forge.answers[BRANCH] = subprocess.CompletedProcess([], 1, "", "boom")
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    answer(slice_world, "confirm")
+    blocked = slice_world.next().json
+
+    prepared = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (blocked["step"], prepared["fields"]["reason-code"]) == ("stop-blocked", ["pr-unreadable"])
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_a_lore_refusal_of_the_status_move_ends_at_stop_blocked_with_its_reason_code_and_changes_nothing(
+    slice_world, lore
+):
+    at_closed_stop(slice_world, lore)
+    lore.inject(lambda argv, stdin: argv[:3] == ["record", "update", PARENT] and "--status" in argv,
+                stderr="lore: refused\nreason-code: status-not-allowed\n")
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    answer(slice_world, "confirm")
+    blocked = slice_world.next().json
+
+    prepared = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (blocked["step"], prepared["fields"]["reason-code"]) == ("stop-blocked", ["status-not-allowed"])
+    assert "status-not-allowed" in message_of(slice_world, blocked)
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_a_parent_that_is_not_a_slice_parent_of_the_spec_is_refused_and_not_dropped(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+    path = slice_world.run_root() / "prepare-result.json"
+    doc = json.loads(path.read_text())
+    stray = seed_task(lore, "stray task", "**Value claim:** x.\n", "done", "some-other-spec", labels=())
+    doc["fields"]["parent"] = [stray]
+    path.write_text(json.dumps(doc))
+    before = revisions(lore, [stray])
+
+    code, out, err = run_rebuild(slice_world, lore)
+
+    assert code == 0 and '"outcome": "refused"' in out
+    prepared = json.loads(path.read_text())
+    assert prepared["fields"]["reason-code"] == ["not-a-done-slice-parent"]
+    assert revisions(lore, [stray]) == before
+
+
+def test_a_stored_branch_that_is_not_the_parents_branch_label_is_refused_and_nothing_is_written(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+    path = slice_world.run_root() / "prepare-result.json"
+    doc = json.loads(path.read_text())
+    doc["fields"]["branch"] = ["slice/another-branch"]
+    path.write_text(json.dumps(doc))
+    slice_world.stub.forge.answers["slice/another-branch"] = [cap("closed")]
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    code, out, _ = run_rebuild(slice_world, lore)
+
+    assert code == 0 and '"outcome": "refused"' in out
+    assert json.loads(path.read_text())["fields"]["reason-code"] == ["branch-label-changed"]
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_a_stored_result_that_is_a_symlink_is_not_followed_by_the_rebuild(slice_world, lore, tmp_path):
+    at_closed_stop(slice_world, lore)
+    path = slice_world.run_root() / "prepare-result.json"
+    elsewhere = tmp_path / "elsewhere-result.json"
+    elsewhere.write_text(path.read_text())
+    path.unlink()
+    path.symlink_to(elsewhere)
+    before = revisions(lore, [PARENT, f"spec/{SPEC}"])
+
+    code, out, err = run_rebuild(slice_world, lore)
+
+    assert code == 2 and "reason-code: result-missing" in err
+    assert revisions(lore, [PARENT, f"spec/{SPEC}"]) == before
+
+
+def test_a_parent_whose_revision_moved_after_it_was_read_is_refused_as_changed_and_not_dropped(slice_world, lore):
+    at_closed_stop(slice_world, lore)
+
+    def lore_that_reported_an_older_revision(argv, stdin=None):
+        done = lore(argv, stdin)
+        if argv[:3] == ["record", "show", "--json"] and PARENT in argv:
+            doc = json.loads(done.stdout)
+            doc["revision"] = "0" * 64
+            return subprocess.CompletedProcess(argv, 0, json.dumps(doc), "")
+        return done
+
+    code, out, _ = run_rebuild(slice_world, lore_that_reported_an_older_revision)
+
+    assert code == 0 and '"outcome": "refused"' in out
+    assert json.loads((slice_world.run_root() / "prepare-result.json").read_text())["fields"]["reason-code"] == [
+        "parent-changed"]
+    assert sidecar_of(lore)["status"] == "done"
+
+
+def test_the_drop_note_names_the_repo_and_number_and_is_scrubbed_of_credential_shaped_text():
+    clean = slice_steps.rebuild_note("acme/widgets", 15306)
+    scrubbed = slice_steps.rebuild_note("owner/AKIAIABCDEFGHIJKLMNO", 7)
+
+    assert clean == "pull request acme/widgets#15306 was closed without merge"
+    assert "AKIAIABCDEFGHIJKLMNO" not in scrubbed and "[redacted]" in scrubbed

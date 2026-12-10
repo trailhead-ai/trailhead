@@ -111,7 +111,7 @@ pass, and it is never listed on `partial:` once a later entry fully covers it.
 A criterion leaves `candidates:` while any of its `## Waiting` entries has the
 status `waiting` as its latest history line, and `waiting:` lists those
 declared identifiers in declared order; entries whose latest status is
-`passed`, `failed` or `released` exclude nothing. The `## Waiting` section is
+`passed`, `closed`, `failed` or `released` exclude nothing. The `## Waiting` section is
 read only through `waiting.parse_waiting`. Any waiting entry, including one
 naming an identifier the spec does not declare, makes `complete-eligible:`
 `no` whatever the ledger says. `entries-open:`, `entries-awaiting-operator:` and

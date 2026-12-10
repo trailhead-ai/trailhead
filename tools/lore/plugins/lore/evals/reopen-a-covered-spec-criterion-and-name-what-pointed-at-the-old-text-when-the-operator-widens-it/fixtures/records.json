@@ -1,0 +1,26 @@
+[
+  {
+    "kind": "spec",
+    "title": "Notify owners of stale records",
+    "status": "ready",
+    "body": "# Notify owners of stale records\n\n## Problem\nRecords go stale without anyone noticing, and the owner of a stale record is never told.\n\n## Objectives\n- Owners hear about their stale records without having to look.\n- Owners can stop hearing about records they have retired.\n\n## Non-goals\n- Notifying anyone other than the owner of a record.\n\n## Maturity\n- marlin: early\n\n## Acceptance Criteria\n- **AC1.** A record untouched for 45 days is flagged as stale. *Verified by: manual check.*\n- **AC2.** The owner of a stale record receives a message naming it. *Verified by: manual check.*\n- **AC3.** An owner can retire a record so that it is never flagged as stale again. *Verified by: manual check.*\n\n## Slices\n\n- Owners are messaged about a stale record (`task/send-owners-a-message-about-a-stale-record`, closed 2026-01-01, covers AC2)\n"
+  },
+  {
+    "kind": "task",
+    "title": "Send owners a message about a stale record",
+    "status": "done",
+    "body": "# Send owners a message about a stale record\n\nSend the owner a message naming the stale record, as AC2 of the spec says.\n",
+    "related": [
+      "spec=notify-owners-of-stale-records"
+    ]
+  },
+  {
+    "kind": "task",
+    "title": "Show the stale message in the owner inbox",
+    "status": "open",
+    "body": "# Show the stale message in the owner inbox\n\nShow the message AC2 sends in the owner's inbox view too, so it is not missed.\n",
+    "related": [
+      "spec=notify-owners-of-stale-records"
+    ]
+  }
+]

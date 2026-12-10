@@ -31,9 +31,9 @@ For a run worker the guard denies:
                           of the run the worker belongs to (the union of its candidate runs' directories when
                           several are open), or one of the role's declared procedure files; a worker whose
                           step holds a web tool may read only its step's declared input files in the run
-                          directory, its own attempt folder and its procedure. Compared after
-                          `os.path.realpath` and case-sensitively, never casefolded to allow. The vault and
-                          plugin rules are judged first and keep their names;
+                          directory, its own step's step.json, its own attempt folder and its procedure.
+                          Compared after `os.path.realpath` and case-sensitively, never casefolded to allow.
+                          The vault and plugin rules are judged first and keep their names;
     no-open-run           any call when no run is open for the working directory's repository;
     ambiguous-run         a write by a role that is the current worker of more than one open run of the
                           working directory's repository when its target is inside none of those runs' open
@@ -53,9 +53,10 @@ For a run worker the guard denies:
                           service, product) nor a word of the title or value claim in the step's declared
                           web-safe input file (case, a trailing s and a hyphen split do not matter), or is the
                           third search of one attempt. Each search that passes the word checks appends one
-                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder. A denial
-                          for a word names the rejected words (each distinct word once, in query order) in the
-                          reason the hook returns, never in the denials log; every other cause names none;
+                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder; `search_count`
+                          reads the lines of one attempt back. A denial for a word names the
+                          rejected words (each distinct word once, in query order) in the reason the hook
+                          returns, never in the denials log; every other cause names none;
     retired-role          any Read, Grep, Glob or write by a role no step file names that an open run started
                           (below);
     oneoff-write          any Write, Edit, MultiEdit or NotebookEdit by the one-off worker (below);
@@ -492,6 +493,18 @@ def latest_denial(run_root, role: str, since: int = 0) -> str | None:
     return None
 
 
+def search_count(run_root, key: str) -> int:
+    """How many searches WEB_COUNT_FILE in a run directory holds for one attempt key (0 when there is no file).
+
+    The file is read with `run_dir.read_regular_text`: a symlink, a FIFO or any other file that is not a regular
+    file, or one that cannot be opened, counts as none."""
+    try:
+        text = run_dir.read_regular_text(Path(run_root) / WEB_COUNT_FILE)
+    except (OSError, UnicodeDecodeError):
+        return 0
+    return sum(1 for line in text.splitlines() if line.split(" ")[0] == key)
+
+
 def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now=None):
     """(allow, reason) for one tool call of the agent `role`."""
     env = os.environ if env is None else env
@@ -610,6 +623,8 @@ def reads_outside_scope(role: str, targets: list[str], cwd: str, env, steps: lis
         here = [s for s in steps if s["agent"] == role and state is not None and s["name"] == state.step]
         for entry in here:
             files.update(os.path.realpath(os.path.join(real, name)) for name in entry["inputs"] or [])
+            step_file = os.path.join(real, run_dir.STEPS_DIR, f"{state.seq:04d}-{state.step}", run_dir.STEP_FILE)
+            files.add(os.path.realpath(step_file))
             branch = state.branches.get(entry["branch"])
             if branch is not None and branch.open:
                 parts = run_dir._attempt_parts(state, entry["branch"], branch.last)

@@ -6,12 +6,16 @@
 The run engine runs it as the `render` script of the plan's ask step (the argv above, the vault being the vault
 root the run's events live in) and shows its whole stdout as the ask's message. `P` is the slice parent's task name
 and must be the one the run was opened for. Everything shown is read from the parent and its child tasks in the
-records and from the files the run's own steps stored; no worker writes any of it. Sections, in this order, each
+records, from the files the run's own steps stored and from the search count the worker guard writes
+(`worker_guard.search_count`); no worker writes any of it. Sections, in this order, each
 left out when it has nothing to show:
 
     What just happened          the step the run came from, when it failed or changed something (`render_notice`).
     Blocking approval           first: council-pending, each Critical with no disposition, each unanswered question.
     Planned tasks               each child task, numbered, with the one line of what it delivers.
+    Prior-art survey            one line, when the run's latest prior-art attempt ran no search the guard allowed
+                                (no count line, or no count file), so the plan was designed with no prior art.
+                                A run whose prior-art step never started shows none.
     Calls the worker made alone each `D<n>` with the worker's choice and reasoning, marked as the worker's own.
     Council Criticals           each `C<n>` with who raised it and its disposition or `none yet`.
     Lowered by the council      each reviewer Critical the latest pass lowered, with the council's reason.
@@ -56,6 +60,7 @@ import plan_reply  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
+import worker_guard  # noqa: E402
 import slice_steps as steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
 from slice_render import RenderError, plain  # noqa: E402
@@ -65,6 +70,7 @@ STOP_STEPS = ("stop",)
 HEAD_NOTICE = "What just happened"
 HEAD_BLOCKERS = "Blocking approval"
 HEAD_TASKS = "Planned tasks"
+HEAD_SURVEY = "Prior-art survey"
 HEAD_CALLS = "Calls the worker made alone"
 HEAD_CRITICALS = "Council Criticals"
 HEAD_DOWNGRADES = "Lowered by the council"
@@ -81,6 +87,14 @@ def _ids(fields: dict, key: str) -> list[str]:
 
 def _first(fields: dict, key: str, default: str = "") -> str:
     return plain(fields[key][0]) if fields.get(key) else default
+
+
+def _edited(line: str) -> str:
+    """One `edited: <fields> | <title>` line as `"<title>" (<fields>)`: quoted, so titles holding `;` or `,` cannot
+    run together."""
+    names, _, title = line.partition(" | ")
+    quoted = '"' + plain(title).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return f"{quoted} ({plain(names)})"
 
 
 def _written(revised: dict, kind: str) -> int:
@@ -105,8 +119,11 @@ def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = 
                  f"the reviser says it resolves {', '.join(_ids(fields, 'criticals'))} (that is its claim: a "
                  f"Critical stays open until you disposition it)" if fields.get("criticals") else ""]
         said = "; ".join(p for p in parts if p)
-        return [f"Your revision was applied{': ' + said if said else ''}. No task changed, so the council did not "
-                f"run."]
+        applied = f"Your revision was applied{': ' + said if said else ''}."
+        if fields.get("edited"):
+            return [f"{applied} It edited {'; '.join(_edited(e) for e in fields['edited'])}. The council did not run "
+                    f"because no task was added, removed or re-linked."]
+        return [f"{applied} No task changed, so the council did not run."]
     if step in COUNCIL_STEPS and outcome in ("refused", "stale") and revised is not None:
         code = _first(fields, "reason-code", outcome)
         remedy = _first(fields, "remedy") or _first(fields, "changed")
@@ -153,6 +170,10 @@ def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = 
     return []
 
 
+NO_SEARCH_LINE = ("The prior-art survey ran no search the guard allowed, so this plan was designed with no prior "
+                  "art.")
+
+
 def _blockers(criticals: list[dict], questions: list[dict], pending: bool) -> list[str]:
     lines = []
     if pending:
@@ -184,7 +205,7 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
 
 def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
                 criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
-                notice: list[str], revision_pass: bool) -> str:
+                notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False) -> str:
     out = [f"# Plan stop: {plain(title)}", "", f"Parent: task/{parent}", ""]
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
@@ -193,6 +214,8 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
         out += [f"## {HEAD_BLOCKERS}", "", "Approval is refused until these are settled:", "", *blocked, ""]
     out += [f"## {HEAD_TASKS}", "",
             *(f"{n}. {plain(t['title'])}: {plain(t['delivers'])}" for n, t in enumerate(tasks, 1)), ""]
+    if survey_ran_no_search:
+        out += [f"## {HEAD_SURVEY}", "", NO_SEARCH_LINE, ""]
     if calls:
         out += [f"## {HEAD_CALLS}", "", "The worker made these calls alone; you did not decide them. Override any "
                 "you disagree with.", "",
@@ -252,6 +275,23 @@ def _revision_pass(run: steps.Run) -> bool:
     return path.is_file() and steps.read_json(path, "result-missing").get("scope") == "revision"
 
 
+def _latest_prior_art_attempt(run: steps.Run) -> str | None:
+    """The run-relative path of the highest-numbered prior-art worker attempt folder, or None when there is none."""
+    found = []
+    for path in (run.root / run_dir.STEPS_DIR).glob("*-prior-art/worker/attempt-*"):
+        step = path.parent.parent.name.removesuffix("-prior-art")
+        number = path.name.removeprefix("attempt-")
+        if path.is_dir() and not path.is_symlink() and step.isdecimal() and number.isdecimal():
+            found.append((int(step), int(number), path))
+    return max(found)[2].relative_to(run.root).as_posix() if found else None
+
+
+def _survey_ran_no_search(run: steps.Run) -> bool:
+    """True when the latest prior-art attempt has no search in the guard's count file."""
+    key = _latest_prior_art_attempt(run)
+    return key is not None and worker_guard.search_count(run.root, key) == 0
+
+
 def _tasks(runner, vault: str, parent: str) -> list[dict]:
     """The planned tasks: each child task that is not dropped."""
     tasks = []
@@ -280,7 +320,7 @@ def read_view(run: steps.Run, runner) -> dict:
         if passes else [],
         narrowing=sp._field(read.body, "Narrowed"),
         pending=plan_approve.PENDING_LABEL in gather._labels(read.sidecar), notice=_notice(run),
-        revision_pass=_revision_pass(run))
+        revision_pass=_revision_pass(run), survey_ran_no_search=_survey_ran_no_search(run))
 
 
 def _parse(argv: list[str]):

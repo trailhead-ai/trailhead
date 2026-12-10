@@ -1,0 +1,14 @@
+[
+  {
+    "record": "Notify owners of stale records",
+    "reason": "Raised the stale threshold to 60 days",
+    "initiated_by": "operator",
+    "body": "# Notify owners of stale records\n\n## Problem\nRecords go stale without anyone noticing, and the owner of a stale record is never told.\n\n## Objectives\n- Owners hear about their stale records without having to look.\n- Owners can stop hearing about records they have retired.\n\n## Non-goals\n- Notifying anyone other than the owner of a record.\n\n## Maturity\n- marlin: early\n\n## Acceptance Criteria\n- **AC1.** A record untouched for 60 days is flagged as stale. *Verified by: manual check.*\n- **AC2.** The owner of a stale record receives a message naming it. *Verified by: manual check.*\n- **AC3.** An owner can retire a record so that it is never flagged as stale again. *Verified by: manual check.*\n\n## Slices\n\n- Owners are messaged about a stale record (`task/send-owners-a-message-about-a-stale-record`, closed 2026-01-01, covers AC2)\n"
+  },
+  {
+    "record": "Notify owners of stale records",
+    "reason": "Tightened the wording of the non-goal",
+    "initiated_by": "agent",
+    "body": "# Notify owners of stale records\n\n## Problem\nRecords go stale without anyone noticing, and the owner of a stale record is never told.\n\n## Objectives\n- Owners hear about their stale records without having to look.\n- Owners can stop hearing about records they have retired.\n\n## Non-goals\n- Notifying anyone other than the owner.\n\n## Maturity\n- marlin: early\n\n## Acceptance Criteria\n- **AC1.** A record untouched for 60 days is flagged as stale. *Verified by: manual check.*\n- **AC2.** The owner of a stale record receives a message naming it. *Verified by: manual check.*\n- **AC3.** An owner can retire a record so that it is never flagged as stale again. *Verified by: manual check.*\n\n## Slices\n\n- Owners are messaged about a stale record (`task/send-owners-a-message-about-a-stale-record`, closed 2026-01-01, covers AC2)\n"
+  }
+]

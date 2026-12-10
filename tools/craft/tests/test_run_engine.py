@@ -22,6 +22,7 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _lore_runner import LoreRunner
@@ -1624,6 +1625,160 @@ def test_the_end_action_has_no_continue_when_the_result_is_not_an_approval(world
     action = world.next().json
 
     assert (action["parent"], action["continue"]) == ("task/the-new-slice", None)
+
+
+def _one_script_step(name, outcome):
+    return {
+        "steps": [
+            {"name": name, "kind": "script", "script": "creator.py", "outcomes": {outcome: "finish"}},
+            {"name": "finish", "kind": "end"},
+        ],
+    }
+
+
+def test_the_end_action_after_a_recheck_that_found_the_slice_unshipped_reads_the_shared_prepare_result(world):
+    world.use(_one_script_step("recheck", "unshipped"))
+    world.stub.scripts["creator.py"] = [{"outcome": "unshipped"}]
+    world.open("slice")
+    _leave_result(world, "prepare-result.json", "unshipped", {"parent": ["task/the-built-slice"], "branch": ["x"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["parent"] == "task/the-built-slice"
+    assert action["handoff"] == "/portage:pull_request create"
+
+
+def test_the_end_action_after_a_refused_rebuild_says_why_from_the_shared_prepare_result(world):
+    world.use(_one_script_step("rebuild", "refused"))
+    world.stub.scripts["creator.py"] = [{"outcome": "refused"}]
+    world.open("slice")
+    _leave_result(world, "prepare-result.json", "refused", {"reason-code": ["not-pr-closed"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end"
+    assert "reason-code: not-pr-closed" in action["message"]
+
+
+def test_a_recheck_step_of_another_ritual_reads_its_own_result_file_not_the_slice_prepare_result(world):
+    world.use(_one_script_step("recheck", "unshipped"))
+    world.stub.scripts["creator.py"] = [{"outcome": "unshipped"}]
+    world.open("alpha")
+    _leave_result(world, "prepare-result.json", "unshipped", {"parent": ["task/the-built-slice"], "branch": ["x"]})
+    _leave_result(world, "recheck-result.json", "unshipped", {"parent": ["task/its-own"], "branch": ["x"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["parent"] == "task/its-own"
+
+
+def test_the_end_action_after_an_unshipped_run_names_the_parent_and_the_attended_pull_request_command(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "unshipped", {"parent": ["task/the-built-slice"], "branch": ["x"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["parent"] == "task/the-built-slice"
+    assert action["handoff"] == "/portage:pull_request create"
+    assert "--unattended" not in action["handoff"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"parent": []}, {"parent": ["task/x y"]}, {"parent": ["task/x; rm -rf ~"]}, {"parent": ["x"]},
+     {"parent": ["task/-bad"]}, {"parent": [7]}],
+    ids=["no-parent", "empty-parent", "space", "shell-text", "no-task-prefix", "leading-dash", "not-text"],
+)
+def test_the_end_action_after_an_unshipped_run_offers_no_command_for_a_parent_that_is_not_name_shaped(world, fields):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "unshipped", fields)
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["handoff"] is None and action["parent"] is None
+
+
+def test_the_end_action_for_a_complete_spec_hands_off_distill_with_the_runs_own_spec_name(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", "finished", {"result": ["complete"], "spec": ["spec/someone-else"]})
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["handoff"] == f"/craft:distill spec/{SPEC}"
+
+
+@pytest.mark.parametrize(
+    ("spec", "handoff"),
+    [
+        ("a-name-shaped-spec", "/craft:distill spec/a-name-shaped-spec"),
+        ("x; rm -rf ~", None),
+        ("-bad", None),
+        ("two words", None),
+    ],
+    ids=["name-shaped", "shell-text", "leading-dash", "space"],
+)
+def test_the_end_handoff_for_a_complete_spec_is_distill_only_when_the_opened_spec_is_name_shaped(
+    tmp_path, spec, handoff
+):
+    # run_dir.py's open refuses a spec that is not name-shaped and the event log skips such an event, so the
+    # engine's own guard is reached only by handing last_handoff a state whose opened spec was forged.
+    (tmp_path / "create-result.json").write_text(
+        json.dumps({"step": "create", "outcome": "finished", "fields": {"result": ["complete"]}})
+    )
+    state = SimpleNamespace(
+        events=[{"type": "craft.run.preparation-step.v1", "step": "create", "data": {"outcome": "created"}}],
+        opened={"spec": spec, "ritual": "slice"},
+    )
+    engine = object.__new__(run_engine.Engine)
+    engine.root = tmp_path
+
+    assert engine.last_handoff(state, None) == handoff
+
+
+@pytest.mark.parametrize(
+    ("outcome", "fields"),
+    [
+        ("finished", {"result": ["waiting"]}),
+        ("finished", {"result": ["stopped"]}),
+        ("finished", {}),
+        ("finished", {"result": ["complete\n/craft:evil"]}),
+        ("refused", {"result": ["complete"]}),
+        ("stale", {"result": ["complete"], "parent": ["task/a"]}),
+        ("approved", {"parent": ["task/the-plan"], "continue": ["execute"]}),
+        ("created", {"parent": ["task/the-new-slice"]}),
+        ("adopted", {"parent": ["task/the-open-slice"]}),
+    ],
+    ids=["waiting", "stopped", "no-result-field", "result-with-text", "refused", "stale", "approved", "created",
+         "adopted"],
+)
+def test_the_end_action_has_no_handoff_unless_the_run_ended_unshipped_or_complete(world, outcome, fields):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    _leave_result(world, "create-result.json", outcome, fields)
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["handoff"] is None
+
+
+def test_the_end_action_for_a_complete_spec_hands_off_nothing_when_the_result_file_is_a_symlink(world):
+    world.use(CREATE_FIRST)
+    world.stub.scripts["creator.py"] = [{"outcome": "created"}]
+    world.open()
+    elsewhere = world.tmp_path / "elsewhere-result.json"
+    elsewhere.write_text(json.dumps({"step": "create", "outcome": "finished", "fields": {"result": ["complete"]}}))
+    (world.run_root() / "create-result.json").symlink_to(elsewhere)
+
+    action = world.next().json
+
+    assert action["action"] == "end" and action["handoff"] is None
 
 
 def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_moves_on(world):

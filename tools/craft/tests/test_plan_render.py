@@ -153,6 +153,24 @@ def test_a_narrowing_is_shown_and_its_absence_leaves_no_section():
     assert f"## {pr.HEAD_NARROWING}" not in shown()
 
 
+def test_a_survey_that_ran_no_search_is_said_once_after_the_planned_tasks_and_before_the_workers_calls():
+    text = shown(survey_ran_no_search=True)
+
+    (line,) = [ln for ln in text.splitlines() if "prior-art survey ran no search" in ln]
+    assert "designed with no prior art" in line
+    assert text.count("prior-art survey ran no search") == 1
+    assert text.index(f"## {pr.HEAD_TASKS}") < text.index(line) < text.index(f"## {pr.HEAD_CALLS}")
+
+
+def test_a_survey_that_searched_leaves_the_stop_unchanged():
+    flagged = shown(survey_ran_no_search=True)
+    survey_section = f"## {pr.HEAD_SURVEY}\n\n{pr.NO_SEARCH_LINE}\n\n"
+
+    assert survey_section in flagged
+    assert flagged.replace(survey_section, "", 1) == shown(survey_ran_no_search=False)
+    assert "prior-art survey" not in shown(survey_ran_no_search=False)
+
+
 def test_each_downgrade_is_shown_with_the_reason_the_council_gave():
     text = shown(downgrades=[{"title": "Log names a user", "raised_by": ["Security"],
                               "downgrade_reason": "speculative, no concrete user named"}])
@@ -270,6 +288,23 @@ def test_a_revision_that_changed_no_task_says_what_it_recorded_and_that_no_counc
     assert lines == ["Your revision was applied: answered Q1; overridden D2; the reviser says it resolves C1 (that is "
                      "its claim: a Critical stays open until you disposition it). No task changed, so the council "
                      "did not run."]
+
+
+def test_a_revision_that_edited_tasks_without_restructuring_names_them_with_the_fields_and_says_why_no_council_ran():
+    edited = ["delivers, test contract | Second task", "files | Third; last task"]
+
+    lines = pr.render_notice("apply", "unchanged", {"answered": ["Q1"], "edited": edited})
+
+    assert lines == ['Your revision was applied: answered Q1. It edited "Second task" (delivers, test contract); '
+                     '"Third; last task" (files). The council did not run because no task was added, removed or '
+                     're-linked.']
+
+
+def test_an_edited_tasks_title_holding_a_pipe_is_still_named_whole():
+    lines = pr.render_notice("apply", "unchanged", {"edited": ["resolves | A | B task"]})
+
+    assert lines == ['Your revision was applied. It edited "A | B task" (resolves). The council did not run because '
+                     'no task was added, removed or re-linked.']
 
 
 def test_a_council_step_that_failed_after_a_reshaping_revision_counts_the_tasks_the_revision_changed():

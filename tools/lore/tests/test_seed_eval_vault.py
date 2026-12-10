@@ -974,6 +974,138 @@ def test_malformed_session_json_is_refused_before_anything_is_written(sandbox, s
     assert not (sandbox / "home" / "cwd" / "lore").exists()
 
 
+AMEND_ONE = {
+    "record": "Queue spec",
+    "reason": "tighten the first criterion",
+    "initiated_by": "operator",
+    "body": SPEC_BODY.replace("The first thing holds.", "The first thing holds always."),
+}
+AMEND_TWO = {
+    "record": "Queue spec",
+    "reason": "agent rewords the second criterion",
+    "initiated_by": "agent",
+    "body": AMEND_ONE["body"].replace("The second thing holds.", "The second thing holds too."),
+}
+
+
+def write_amends(sandbox: Path, amends) -> Path:
+    path = sandbox / "amends.json"
+    path.write_text(amends if isinstance(amends, str) else json.dumps(amends), encoding="utf-8")
+    return path
+
+
+def history_entries(sandbox: Path, record_id: str) -> list[tuple[str, str, str]]:
+    """Each history entry as (number, initiated-by, reason), newest first, as ``lore record history`` prints it."""
+    result = seeded_lore(sandbox, "record", "history", record_id)
+    assert result.returncode == 0, result.stderr
+    entries, number, by = [], None, None
+    for line in result.stdout.splitlines():
+        if line.startswith("entry: "):
+            number = line.split()[1]
+        elif line.startswith("initiated-by: "):
+            by = line.removeprefix("initiated-by: ")
+        elif line.startswith("reason: "):
+            entries.append((number, by, line.removeprefix("reason: ")))
+    return entries
+
+
+def test_amends_json_beside_records_seeds_numbered_history_in_file_order(sandbox):
+    write_amends(sandbox, [AMEND_ONE, AMEND_TWO])
+    result = seed(sandbox, [SPEC])
+    assert result.returncode == 0, result.stderr
+
+    assert history_entries(sandbox, "spec/queue-spec") == [
+        ("2", "agent", AMEND_TWO["reason"]),
+        ("1", "operator", AMEND_ONE["reason"]),
+    ]
+    assert show(sandbox, "spec/queue-spec")["body"] == AMEND_TWO["body"]
+
+
+def test_reversed_amends_json_seeds_the_reversed_history_and_the_other_final_body(sandbox):
+    write_amends(sandbox, [AMEND_TWO, AMEND_ONE])
+    result = seed(sandbox, [SPEC])
+    assert result.returncode == 0, result.stderr
+
+    assert history_entries(sandbox, "spec/queue-spec") == [
+        ("2", "operator", AMEND_ONE["reason"]),
+        ("1", "agent", AMEND_TWO["reason"]),
+    ]
+    assert show(sandbox, "spec/queue-spec")["body"] == AMEND_ONE["body"]
+
+
+def test_no_amends_json_seeds_no_history(sandbox):
+    result = seed(sandbox, [SPEC])
+    assert result.returncode == 0, result.stderr
+
+    assert history_entries(sandbox, "spec/queue-spec") == []
+    assert show(sandbox, "spec/queue-spec")["body"] == SPEC_BODY
+
+
+def test_an_amend_is_resolved_by_record_title_and_touches_only_that_record(sandbox):
+    write_amends(sandbox, [{**AMEND_ONE, "record": "Wire the queue", "body": "Wired again.\n"}])
+    result = seed(sandbox, [SPEC, TASK])
+    assert result.returncode == 0, result.stderr
+
+    assert history_entries(sandbox, "task/wire-the-queue") == [("1", "operator", AMEND_ONE["reason"])]
+    assert history_entries(sandbox, "spec/queue-spec") == []
+
+
+@pytest.mark.parametrize(
+    "records,amends,named",
+    [
+        ([SPEC], "not json", "not valid JSON"),
+        ([SPEC], {"record": "Queue spec"}, "must hold a JSON list"),
+        ([SPEC], [{**AMEND_ONE, "extra": 1}], "extra"),
+        ([SPEC], [{k: v for k, v in AMEND_ONE.items() if k != "reason"}], "reason"),
+        ([SPEC], [{**AMEND_ONE, "record": "No such record"}], "No such record"),
+        ([SPEC, {**TASK, "title": "Queue spec"}], [AMEND_ONE], "matches 2 records"),
+        ([SPEC], [{**AMEND_ONE, "initiated_by": "robot"}], "initiated_by"),
+        ([SPEC], [{**AMEND_ONE, "body": 7}], "body"),
+        ([SPEC], [{**AMEND_ONE, "reason": ["x"]}], "reason"),
+    ],
+    ids=["not-json", "not-a-list", "unknown-field", "missing-field", "no-title-match",
+         "two-title-matches", "bad-initiated-by", "body-not-string", "reason-not-string"],
+)
+def test_malformed_amends_json_is_refused_before_anything_is_written(sandbox, records, amends, named):
+    write_amends(sandbox, amends)
+    result = seed(sandbox, records)
+
+    assert result.returncode != 0
+    assert result.stderr.startswith("seed-eval-vault: ")
+    assert named in result.stderr
+    assert snapshot(sandbox / "home" / "cwd") == {}
+
+
+def test_an_amend_lore_refuses_stops_the_seed_naming_the_entry(sandbox):
+    write_amends(sandbox, [AMEND_ONE, {**AMEND_TWO, "body": "# A spec with no criteria\n"}])
+    result = seed(sandbox, [SPEC])
+
+    assert result.returncode != 0
+    assert "amend 1" in result.stderr
+    assert "Queue spec" in result.stderr
+    cwd = sandbox / "home" / "cwd"
+    assert not (cwd / "lore").exists()
+    stored = (cwd / "vault" / "spec" / "queue-spec.md").read_text(encoding="utf-8")
+    assert AMEND_ONE["body"] in stored
+    assert "A spec with no criteria" not in stored
+
+
+def test_a_create_that_prints_no_record_id_is_refused_naming_the_record(sandbox, monkeypatch, capsys):
+    real = load_seeder().run_lore
+
+    def silent_create(python, *args, stdin=None):
+        out = real(python, *args, stdin=stdin)
+        return "" if args[:2] == ("record", "create") else out
+
+    code = seed_in_process(sandbox, [ADR], monkeypatch, run_lore=silent_create)
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert err.startswith("seed-eval-vault: ")
+    assert "Use the fixture queue" in err
+    assert "no record id" in err
+
+
 @pytest.fixture
 def git_denied(sandbox):
     """A PATH whose ``git`` always fails, as inside the runner's sandbox."""

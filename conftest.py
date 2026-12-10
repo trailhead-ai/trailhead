@@ -8,7 +8,8 @@ from tier_closing_line import pytest_unconfigure  # noqa: F401
 # dotfiles. Unless TRAILHEAD_GATEWAY_E2E=1 it is not collected, so a default run does not count
 # its tests as skips against the suite's skipped-count ceiling. The files that start a real Outpost
 # need only the sibling Outpost checkout (a camp workspace has one, GitHub CI does not), so they have
-# their own switch, TRAILHEAD_REAL_OUTPOST=1.
+# their own switch, TRAILHEAD_REAL_OUTPOST=1. The real-forge ship-state test needs a merged, deleted branch
+# on a real repository and an authenticated gh, so it has its own switch, TRAILHEAD_SHIP_STATE_REAL=1.
 _OPT_IN_FILES = {
     "test_gateway_e2e_andromeda.py": "TRAILHEAD_GATEWAY_E2E",
     "test_gateway_e2e_outpost_reader.py": "TRAILHEAD_GATEWAY_E2E",
@@ -16,6 +17,7 @@ _OPT_IN_FILES = {
     "test_gateway_command_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_outpost_open_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_gateway_e2e_credential_scan_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
+    "test_ship_state_real_forge.py": "TRAILHEAD_SHIP_STATE_REAL",
 }
 
 

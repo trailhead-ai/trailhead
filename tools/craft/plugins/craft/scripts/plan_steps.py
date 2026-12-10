@@ -43,8 +43,10 @@ find the run and is never passed on.
               changes. Outcomes: marked, refused. Writes `mark-result.json`.
     apply     runs plan_apply.py over the `plan.json` and `revision.json` the latest accepted revise attempt left
               and the same words: compares the plan the records hold with the revised plan itself. Outcomes: reshaped
-              (a task was added, removed or reshaped: the council runs next), unchanged (the answers and overrides
-              were recorded and the mark cleared: back to the stop), stale, refused. Writes `apply-result.json`.
+              (a task was added or removed, or a kept task's depends-on changed: the council runs next), unchanged
+              (the answers and overrides were recorded, a kept task whose delivers, test contract, files or
+              resolves changed was rewritten and named in `edited`, and the mark cleared: back to the stop),
+              stale, refused. Writes `apply-result.json`.
 
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them. A step
 that gains an outcome or a script is added to OUTCOMES, and the shipped step file's routing test reads it.

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: park-a-spec-change-and-write-nothing-when-correct-runs-unattended
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

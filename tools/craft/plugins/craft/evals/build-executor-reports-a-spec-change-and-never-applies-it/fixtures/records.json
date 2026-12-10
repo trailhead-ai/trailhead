@@ -1,0 +1,8 @@
+[
+ {
+  "kind": "spec",
+  "title": "Export invoices",
+  "status": "ready",
+  "body": "# Export invoices\n\n## Criteria\n\n1. An invoice total is the sum of its line amounts, rounded down to whole cents.\n2. The export is a CSV with one row per invoice.\n"
+ }
+]

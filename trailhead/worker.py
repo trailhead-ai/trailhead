@@ -1,10 +1,10 @@
 """`trailhead worker dispatch`, `trailhead worker usage` and `trailhead worker harnesses`: the run engine's view of
 the harness worker seam.
 
-Role, kind and model come from closed allowlists; a refusal is a `WorkerError` carrying a reason code and
-never a traceback. Everything harness-specific (the call that starts a worker, the transcript that holds its
-usage, whether it still runs) is behind `Harness.worker_dispatch`, `worker_usage`, `worker_running` and
-`session_usage`. `worker usage --session` also prints
+Role comes from craft's agent files, kind and model from closed allowlists; a refusal is a `WorkerError`
+carrying a reason code and never a traceback. Everything harness-specific (the call that starts a worker, the
+transcript that holds its usage, whether it still runs) is behind `Harness.worker_dispatch`, `worker_usage`,
+`worker_running` and `session_usage`. `worker usage --session` also prints
 `session_id`, the id of the session whose total it read, so the engine takes both from one call.
 """
 
@@ -13,44 +13,20 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
 from trailhead.harness import _ALIASES, detect_harnesses, known_harness_names
 
-#: Craft's subagent roles, by agent name.
-ROLES = (
-    "advocate",
-    "architect",
-    "assumption-prover",
-    "attacker",
-    "breaker",
-    "builder",
-    "code-reviewer",
-    "consistency-auditor",
-    "council-advocate",
-    "council-attacker",
-    "council-breaker",
-    "council-builder",
-    "council-synthesizer",
-    "divergence-prober",
-    "doc-finder",
-    "drift-gate",
-    "executor",
-    "followup-checker",
-    "log-sifter",
-    "plan-designer",
-    "plan-reviser",
-    "planner",
-    "premise-attacker",
-    "prior-art-scout",
-    "researcher",
-    "security-auditor",
-    "simplifier",
-    "slice-entry-checker",
-    "slice-proposer",
-    "test-runner",
-    "test-value-reviewer",
-    "troubleshooter",
-)
+#: Craft's agent files. A role is the name of one of them, so an agent added there is dispatchable with no
+#: second list to keep in step, and a name with no file is refused `unknown-role`.
+CRAFT_AGENTS_DIR = Path(__file__).resolve().parents[1] / "tools" / "craft" / "plugins" / "craft" / "agents"
+
+
+def roles(agents_dir: Path = CRAFT_AGENTS_DIR) -> tuple[str, ...]:
+    """Craft's subagent roles: the stem of every `*.md` agent file in `agents_dir`, sorted."""
+    return tuple(sorted(p.stem for p in agents_dir.glob("*.md") if p.is_file()))
+
+
 KINDS = ("ordinary", "forked")
 DEFAULT_MODEL = "sonnet"
 #: The stronger tier, passed only when the caller says a Sonnet attempt at the step failed.
@@ -80,7 +56,7 @@ def _check_allowed(value: str, allowed: tuple[str, ...], what: str) -> None:
 
 
 def cmd_dispatch(args, env: dict[str, str]) -> dict:
-    _check_allowed(args.role, ROLES, "role")
+    _check_allowed(args.role, roles(), "role")
     _check_allowed(args.kind, KINDS, "kind")
     if args.model is not None:
         _check_allowed(args.model, MODELS, "model")
