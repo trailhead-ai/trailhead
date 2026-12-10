@@ -51,7 +51,9 @@ and its tests. Never read a record or a vault file.
    against an API you have not read.
 2. **Change what the words ask and no more.** Keep every task, call and line the words do not touch
    exactly as `plan` holds it, word for word: a task you did not mean to change that differs by a
-   word counts as reshaped and sends the plan back to the council.
+   word is still written and still a change the operator did not ask for. It does not send the plan
+   back to the council on its own: only adding or removing a task or changing a kept task's
+   `depends_on` does.
 3. **Every task follows TDD.** A task you add or change keeps the shape the designer's tasks have:
    `title` (letters, digits, spaces and `,.:;()/+_-`, at most 120 characters), `delivers`,
    `test_contract` whose first line is `Extends: <path>::<test>` or `Extends: none — <why>`, `files`
