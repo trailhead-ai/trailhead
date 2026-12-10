@@ -482,8 +482,11 @@ out, so a review title that holds `$( )` or a backtick expands nothing.
 
   - **Both:** give the whole corrected body on stdin as a heredoc: end the command line with
     `<<'EOF'`, put the body on the lines that follow, and close it with a line holding only `EOF`.
-    Run it as that one command, with no pipe and nothing chained after it. Replace the wrong text
-    everywhere in the body and add no "corrected" note; the why belongs in `--reason`.
+    Use instead of `EOF`, in both places, any delimiter word of letters, digits and underscores that
+    is not the whole of any line of the body (a body re-emitted from a read-back included); when no
+    such word can be found, write nothing and report why. Run it as that one command, with no pipe
+    and nothing chained after it. Replace the wrong text everywhere in the body and add no
+    "corrected" note; the why belongs in `--reason`.
 - **Never a task, except when the fix is unknown.** A known fix is never offered as a task, not even
   as an alternative to applying it. The fix is unknown only when nothing within this session's reach
   decides the right text, because something outside it does. A fact you can read in the code, the
