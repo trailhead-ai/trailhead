@@ -71,6 +71,7 @@ TABLE: dict[str, Entry] = {
     "plan_council.py": _lore(),
     "plan_mark.py": _lore(),
     "plan_render.py": _lore(),
+    "plan_view.py": _not("read through plan_write and exercised through plan_render's lore driver"),
     "plan_steps.py": _lore(),
     "plan_approve.py": _lore(),
     "plan_dispose.py": _lore(),

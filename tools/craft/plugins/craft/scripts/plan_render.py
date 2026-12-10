@@ -52,17 +52,13 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import council_inputs  # noqa: E402
-import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
-import plan_approve  # noqa: E402
-import plan_council  # noqa: E402
 import plan_reply  # noqa: E402
 import plan_steps  # noqa: E402
-import plan_write  # noqa: E402
+import plan_view  # noqa: E402
 import run_dir  # noqa: E402
 import worker_guard  # noqa: E402
 import slice_steps as steps  # noqa: E402
-import spec_parts as sp  # noqa: E402
 from slice_render import RenderError, plain  # noqa: E402
 
 PROG = "plan_render.py"
@@ -292,35 +288,9 @@ def _survey_ran_no_search(run: steps.Run) -> bool:
     return key is not None and worker_guard.search_count(run.root, key) == 0
 
 
-def _tasks(runner, vault: str, parent: str) -> list[dict]:
-    """The planned tasks: each child task that is not dropped."""
-    tasks = []
-    for child, status in sorted(found_work._children_of(runner, vault, parent)):
-        if status == "dropped":
-            continue
-        record = plan_write._read_in(runner, vault, child)
-        tasks.append({"name": child, "title": str(record.sidecar.get("title", child)),
-                      "delivers": sp._field(record.body, "Delivers") or "(no delivers line)"})
-    return tasks
-
-
 def read_view(run: steps.Run, runner) -> dict:
-    read = plan_write._read_parent(runner, run.spec)
-    if not sp._section_text(read.body, plan_write.PLAN_HEADING):
-        raise RenderError("the parent holds no plan section")
-    calls, questions = plan_write.read_plan_calls(read.body)
-    answers = plan_approve.read_answers(read.body)
-    passes = plan_council.read_passes(read.body)
-    return dict(
-        parent=run.spec, title=str(read.sidecar.get("title", run.spec)),
-        tasks=_tasks(runner, read.vault, run.spec), calls=calls,
-        questions=[{**q, "answer": answers.get(q["id"])} for q in questions],
-        criticals=plan_council.read_criticals(read.body),
-        downgrades=[d for kind in ("important", "minor") for d in passes[-1][kind] if d["downgrade_reason"]]
-        if passes else [],
-        narrowing=sp._field(read.body, "Narrowed"),
-        pending=plan_approve.PENDING_LABEL in gather._labels(read.sidecar), notice=_notice(run),
-        revision_pass=_revision_pass(run), survey_ran_no_search=_survey_ran_no_search(run))
+    return dict(plan_view.read_plan(runner, run.spec), notice=_notice(run), revision_pass=_revision_pass(run),
+                survey_ran_no_search=_survey_ran_no_search(run))
 
 
 def _parse(argv: list[str]):
