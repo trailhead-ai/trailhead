@@ -1299,6 +1299,7 @@
     "brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section": {
       "measures": [
         "agents/planner.md",
+        "skills/brainstorm/SKILL.md",
         "templates/spec.md"
       ]
     },
