@@ -1,0 +1,364 @@
+"""Tests for the decisions gate's reader: a spec body in, decision entries and their resolved landings out.
+
+`parse_decisions` turns the single `## Decisions` section into entries (key, wording, landing kind, targets,
+dropped reason); `resolve_targets` says for each target whether the spec has it. The command line (`parse`)
+reads the body on stdin and exits 2, with a reason-code, when it cannot read the section.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS_DIR = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+GATE = SCRIPTS_DIR / "decisions_gate.py"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import decisions_gate as dg  # noqa: E402
+
+SPEC_TOP = """\
+# Spec
+
+## Acceptance Criteria
+
+- **AC1.** A client gets a response. *Verified by: automated assertion.*
+- **AC3.** A reviewer reads the page. *Verified by: design doc review.*
+- **AC10.** A tenth criterion. *Verified by: automated assertion.*
+
+## Required Interfaces
+
+A boundary.
+"""
+
+
+def spec(decisions: str | None, top: str = SPEC_TOP, after: str = "") -> str:
+    body = top.rstrip("\n") + "\n"
+    if decisions is not None:
+        body += "\n## Decisions\n\n" + decisions
+    return body + after
+
+
+def run_gate(stdin: bytes, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(GATE), *(args or ("parse",))], input=stdin, capture_output=True, timeout=60
+    )
+
+
+# --- (1) landing kinds -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "kind", "targets", "reason"),
+    [
+        ("- **D1.** The command is called invoice-summary. → AC1", dg.CRITERIA, ["AC1"], None),
+        ("- **D2.** Two things at once. → AC1, AC3", dg.CRITERIA, ["AC1", "AC3"], None),
+        ("- **D3.** It saves its output. → ## Required Interfaces", dg.SECTION, ["## Required Interfaces"], None),
+        ("- **D4.** Rejected. → Dropped — the operator changed their mind", dg.DROPPED, [], "the operator changed their mind"),
+        ("- **D5.** Rejected, no reason. → Dropped", dg.DROPPED, [], ""),
+    ],
+)
+def test_an_entry_parses_to_its_landing_kind_and_targets(line, kind, targets, reason):
+    [entry] = dg.parse_decisions(spec(line + "\n"))
+
+    assert (entry.kind, entry.targets, entry.dropped_reason) == (kind, targets, reason)
+
+
+def test_an_entry_carries_its_number_key_and_wording():
+    [entry] = dg.parse_decisions(spec("- **D7.** Keep the gate as it is. → AC1\n"))
+
+    assert (entry.number, entry.key, entry.wording, entry.position) == (7, "D7", "Keep the gate as it is.", 1)
+
+
+def test_a_landing_naming_two_sections_keeps_both_targets():
+    [entry] = dg.parse_decisions(spec("- **D1.** Both. → ## Required Interfaces, ## Acceptance Criteria\n"))
+
+    assert (entry.kind, entry.targets) == (dg.SECTION, ["## Required Interfaces", "## Acceptance Criteria"])
+
+
+@pytest.mark.parametrize(
+    "landing",
+    ["Required Interfaces", "AC1 and a section", "AC1, ## Required Interfaces", "# Required Interfaces", "Dropped because"],
+)
+def test_a_landing_that_is_no_known_shape_is_kind_none(landing):
+    [entry] = dg.parse_decisions(spec(f"- **D1.** Something. → {landing}\n"))
+
+    assert (entry.kind, entry.targets) == (dg.NONE, [])
+
+
+# --- (2) resolution ------------------------------------------------------------------------------------------
+
+
+def test_a_criterion_in_the_acceptance_criteria_resolves_and_an_absent_one_does_not():
+    body = spec("")
+
+    assert [(r.target, r.status) for r in dg.resolve_targets(body, ["AC1", "AC2"])] == [
+        ("AC1", dg.FOUND),
+        ("AC2", dg.ABSENT),
+    ]
+
+
+def test_ac1_does_not_resolve_by_matching_inside_ac10():
+    body = spec("", top=SPEC_TOP.replace("- **AC1.**", "- **AC2.**"))
+
+    assert [r.status for r in dg.resolve_targets(body, ["AC1", "AC10"])] == [dg.ABSENT, dg.FOUND]
+
+
+def test_a_heading_resolves_ignoring_case_and_an_absent_one_does_not():
+    body = spec("")
+
+    assert [(r.target, r.status) for r in dg.resolve_targets(body, ["## required interfaces", "## Constraints"])] == [
+        ("## required interfaces", dg.FOUND),
+        ("## Constraints", dg.ABSENT),
+    ]
+
+
+def test_a_heading_target_without_the_marker_does_not_resolve():
+    assert [r.status for r in dg.resolve_targets(spec(""), ["Required Interfaces", "# Required Interfaces"])] == [
+        dg.ABSENT,
+        dg.ABSENT,
+    ]
+
+
+def test_a_heading_inside_a_fence_or_comment_does_not_resolve():
+    body = spec("", after="\n```\n## Constraints\n```\n\n<!--\n## Non-Goals\n-->\n")
+
+    assert [r.status for r in dg.resolve_targets(body, ["## Constraints", "## Non-Goals"])] == [dg.ABSENT, dg.ABSENT]
+
+
+def test_a_repeated_heading_is_ambiguous_for_its_entry_and_parsing_goes_on():
+    body = spec(
+        "- **D1.** One. → ## Constraints\n- **D2.** Two. → AC1\n",
+        after="\n## Constraints\n\nfirst\n\n## Constraints\n\nsecond\n",
+    )
+
+    entries = dg.parse_decisions(body)
+    resolved = [[r.status for r in dg.resolve_targets(body, e.targets)] for e in entries]
+
+    assert resolved == [[dg.AMBIGUOUS], [dg.FOUND]]
+
+
+def test_every_criterion_is_ambiguous_when_the_spec_repeats_its_criteria_heading():
+    body = spec("", after="\n## Acceptance Criteria\n\n- **AC9.** Again.\n")
+
+    assert [r.status for r in dg.resolve_targets(body, ["AC1"])] == [dg.AMBIGUOUS]
+
+
+def test_a_spec_with_no_criteria_heading_resolves_no_criterion():
+    body = "# Spec\n\n## Required Interfaces\n\nx\n"
+
+    assert [r.status for r in dg.resolve_targets(body, ["AC1"])] == [dg.ABSENT]
+
+
+# --- (3) the two settled sentences -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "None settled in this brainstorm.\n",
+        "The operator has not confirmed this list.\n",
+        "The operator has not confirmed this list.\n\nNone settled in this brainstorm.\n",
+        "",
+    ],
+)
+def test_the_settled_sentences_and_an_empty_section_parse_to_no_entries(section):
+    assert dg.parse_decisions(spec(section)) == []
+
+
+def test_a_planner_list_opener_does_not_hide_the_entries_after_it():
+    entries = dg.parse_decisions(spec("The operator has not confirmed this list.\n\n- **D1.** A. → AC1\n"))
+
+    assert [e.key for e in entries] == ["D1"]
+
+
+def test_a_spec_with_no_decisions_section_parses_to_no_entries_and_says_it_has_none():
+    body = spec(None)
+
+    assert (dg.parse_decisions(body), dg.has_decisions_section(body)) == ([], False)
+
+
+def test_a_spec_with_the_section_says_it_has_one_even_when_it_is_empty():
+    assert dg.has_decisions_section(spec("")) is True
+
+
+# --- (4) boundaries ------------------------------------------------------------------------------------------------
+
+
+def test_many_entries_parse_in_order_with_their_positions():
+    body = spec("".join(f"- **D{n}.** Decision {n}. → AC1\n" for n in (3, 1, 2)))
+
+    assert [(e.key, e.position) for e in dg.parse_decisions(body)] == [("D3", 1), ("D1", 2), ("D2", 3)]
+
+
+def test_an_entry_with_no_arrow_is_kind_none_and_keeps_all_its_text_as_wording():
+    [entry] = dg.parse_decisions(spec("- **D1.** A decision with no landing written\n"))
+
+    assert (entry.kind, entry.targets, entry.wording) == (dg.NONE, [], "A decision with no landing written")
+
+
+def test_an_entry_with_no_number_is_keyed_by_its_position():
+    entries = dg.parse_decisions(spec("- **D1.** First. → AC1\n- Second, unnumbered. → AC3\n"))
+
+    assert [(e.key, e.number, e.wording) for e in entries] == [("D1", 1, "First."), ("#2", None, "Second, unnumbered.")]
+
+
+def test_an_oversized_number_is_treated_as_no_number():
+    [entry] = dg.parse_decisions(spec(f"- **D{'9' * 5000}.** Huge. → AC1\n"))
+
+    assert (entry.number, entry.key) == (None, "#1")
+
+
+def test_a_duplicate_number_marks_both_entries_and_keeps_each_landing():
+    entries = dg.parse_decisions(spec("- **D1.** First. → AC1\n- **D1.** Second. → AC3\n- **D2.** Third. → AC1\n"))
+
+    assert [(e.key, e.targets, e.duplicate) for e in entries] == [
+        ("D1", ["AC1"], True),
+        ("D1", ["AC3"], True),
+        ("D2", ["AC1"], False),
+    ]
+
+
+def test_an_arrow_inside_the_decision_wording_splits_at_the_landing_arrow():
+    [entry] = dg.parse_decisions(spec("- **D1.** Map a → b before c → AC3\n"))
+
+    assert (entry.wording, entry.kind, entry.targets) == ("Map a → b before c", dg.CRITERIA, ["AC3"])
+
+
+def test_an_arrow_inside_a_dropped_reason_stays_in_the_reason():
+    [entry] = dg.parse_decisions(spec("- **D1.** Rejected. → Dropped — the a → b rename was refused\n"))
+
+    assert (entry.wording, entry.kind, entry.dropped_reason) == ("Rejected.", dg.DROPPED, "the a → b rename was refused")
+
+
+def test_a_dropped_reason_ending_in_a_criterion_id_after_an_arrow_stays_in_the_reason():
+    [entry] = dg.parse_decisions(spec("- **D1.** Rejected. → Dropped — superseded by the rename → AC3\n"))
+
+    assert (entry.wording, entry.kind, entry.targets, entry.dropped_reason) == (
+        "Rejected.",
+        dg.DROPPED,
+        [],
+        "superseded by the rename → AC3",
+    )
+
+
+def test_an_entry_wrapped_over_two_lines_is_one_entry():
+    [entry] = dg.parse_decisions(spec("- **D1.** A long decision that\n  wraps onto a second line. → AC1\n"))
+
+    assert (entry.wording, entry.targets) == ("A long decision that wraps onto a second line.", ["AC1"])
+
+
+def test_a_landing_wrapped_onto_the_next_line_is_read():
+    [entry] = dg.parse_decisions(spec("- **D1.** Decision. →\n  AC1, AC3\n"))
+
+    assert (entry.wording, entry.targets) == ("Decision.", ["AC1", "AC3"])
+
+
+def test_a_nested_sub_bullet_is_not_part_of_its_entry():
+    entries = dg.parse_decisions(
+        spec("- **D1.** Decision. → AC1\n  - landed also → AC3\n  - more\n- **D2.** Next. → AC3\n")
+    )
+
+    assert [(e.key, e.wording, e.targets) for e in entries] == [("D1", "Decision.", ["AC1"]), ("D2", "Next.", ["AC3"])]
+
+
+def test_the_section_ends_at_the_next_heading():
+    body = spec("- **D1.** In. → AC1\n", after="\n## Related\n\n- **D2.** Out. → AC1\n")
+
+    assert [e.key for e in dg.parse_decisions(body)] == ["D1"]
+
+
+def test_crlf_line_endings_parse_like_lf():
+    body = spec("- **D1.** A. → AC1\n- **D2.** B. → AC3\n").replace("\n", "\r\n")
+
+    assert [(e.key, e.targets) for e in dg.parse_decisions(body)] == [("D1", ["AC1"]), ("D2", ["AC3"])]
+
+
+# --- (5) masked regions --------------------------------------------------------------------------------------------
+
+
+def test_a_list_inside_a_fenced_block_is_ignored():
+    assert dg.parse_decisions(spec("```\n- **D1.** Fenced. → AC1\n```\n- **D2.** Real. → AC3\n")) == [
+        e for e in dg.parse_decisions(spec("- **D2.** Real. → AC3\n"))
+    ]
+
+
+def test_a_list_inside_an_html_comment_is_ignored():
+    entries = dg.parse_decisions(spec("<!--\n- **D1.** Commented. → AC1\n-->\n- **D2.** Real. → AC3\n"))
+
+    assert [e.key for e in entries] == ["D2"]
+
+
+def test_a_decisions_heading_inside_a_fence_is_not_the_section():
+    body = "# Spec\n\n```\n## Decisions\n\n- **D1.** Fenced. → AC1\n```\n"
+
+    assert (dg.parse_decisions(body), dg.has_decisions_section(body)) == ([], False)
+
+
+# --- (6) the command line -----------------------------------------------------------------------------------------
+
+
+def test_the_parse_command_prints_each_entry_with_its_resolved_targets():
+    body = spec("- **D1.** Kept. → AC1, AC2\n- **D2.** Gone. → Dropped — no longer needed\n")
+
+    result = run_gate(body.encode())
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {
+        "has-section": True,
+        "entries": [
+            {
+                "key": "D1",
+                "number": 1,
+                "position": 1,
+                "wording": "Kept.",
+                "kind": "criteria",
+                "targets": [{"target": "AC1", "status": "found"}, {"target": "AC2", "status": "absent"}],
+                "dropped-reason": None,
+                "duplicate": False,
+            },
+            {
+                "key": "D2",
+                "number": 2,
+                "position": 2,
+                "wording": "Gone.",
+                "kind": "dropped",
+                "targets": [],
+                "dropped-reason": "no longer needed",
+                "duplicate": False,
+            },
+        ],
+    }
+
+
+def test_two_decisions_headings_exit_2_with_a_duplicate_heading_reason_code():
+    body = spec("- **D1.** A. → AC1\n", after="\n## Decisions\n\nNone settled in this brainstorm.\n")
+
+    result = run_gate(body.encode())
+
+    assert (result.returncode, "reason-code: duplicate-decisions-heading" in result.stderr.decode()) == (2, True)
+
+
+@pytest.mark.parametrize(
+    ("stdin", "code"),
+    [
+        (b"", "empty-stdin"),
+        (b"  \n", "empty-stdin"),
+        (b"## Decisions\n\n\xff\xfe\n", "non-utf8-stdin"),
+        (b"x" * (256 * 1024 + 1), "stdin-too-large"),
+    ],
+)
+def test_unreadable_stdin_exits_2_with_its_reason_code(stdin, code):
+    result = run_gate(stdin)
+
+    assert (result.returncode, f"reason-code: {code}" in result.stderr.decode()) == (2, True)
+
+
+def test_no_subcommand_is_a_usage_error():
+    result = subprocess.run([sys.executable, str(GATE)], input=b"x", capture_output=True, timeout=60)
+
+    assert result.returncode == 2

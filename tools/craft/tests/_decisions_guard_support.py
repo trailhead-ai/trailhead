@@ -102,6 +102,10 @@ TABLE: dict[str, Entry] = {
     "check_run_render.py": _not("renders batch text from rows and answers handed to it; no I/O"),
     "check_run_reply.py": _not("reads the operator's reply text to a check-run prompt; no spec body"),
     "check_run_state.py": _not("reads and writes a check run's state file in its run directory"),
+    "decisions_gate.py": _not(
+        "reads the Decisions section on purpose: parses its entries and resolves their landings, so a changed "
+        "section is meant to change what it reports"
+    ),
     "events.py": _not("reads the craft event log's JSON lines under a vault, not a record body"),
     "evidence.py": _not("asks git whether a commit, push or clean tree exists and writes a verdict file"),
     "followup_confirm.py": _not("hashes a confirmation payload into a code; reads no spec"),
