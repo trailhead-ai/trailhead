@@ -45,7 +45,8 @@ which setting), never a character, length, prefix, suffix or encoding detail.
   the claim against its source first: the code, the configuration, or the records that settle it,
   never a reviewer's or a message's quote of it.
   - The operator stated the fix in their own message and the source confirms it: go on to Step 1,
-    unless Step 2 finds the call borderline or the change touches a security-control value. An amend here is `--initiated-by operator`.
+    unless Step 2 finds the call borderline or the change touches a security-control value. An amend here is `--initiated-by operator`,
+    and so is the amend of a change to a ready or planned spec that the operator stated (Step 2a) even when you drafted its wording.
   - The operator asked for the correction without stating the fix, and you read the corrected text
     off a source: that fix is yours, not the operator's. Show the operator the exact old text,
     the exact new text and the source it came from, and write nothing before the single
@@ -105,6 +106,10 @@ lore record show <kind>/<name>
 Decide by what the correction does to the record's **scope**, not by how the request is
 phrased. "Small tweak" and "completely wrong" are both just wording; read the change.
 
+**A change the operator started to a `ready` or `planned` spec's criteria, objectives or non-goals
+skips both lists below and the borderline question:** it goes to Step 2a and is applied in place.
+Every other record, and a spec in any other status, is decided here as before.
+
 **In scope — amend in place:**
 - a wrong fact (a number, a name, a path, a date)
 - a clause that drifted from what actually shipped
@@ -152,7 +157,8 @@ spec criterion is an amend, because a spec's scope is its objectives and the cri
 sizes the delivery. Narrowing what an ADR covers is a supersession, because an ADR's scope is
 exactly what it covers. Before amending a spec criterion, read the spec's objectives and
 confirm none is left with nothing delivering it; if one is, the change is material and
-supersedes.
+supersedes (a change the operator started to a ready or planned spec is not decided here: Step 2a
+states the objective left with no criterion as a fact instead).
 
 **When a narrowing drops part of what a criterion said,** the dropped part produces no new record
 of any kind (no task, no follow-up, no session candidate, no successor) unless the operator asks
@@ -161,18 +167,121 @@ with `--related spec=<spec-name>`, as Step 0's task command does, and no other r
 not ask, write nothing for it, and the closing line says the dropped part is untracked, that the
 change history keeps it, and that the operator can ask for a task.
 
+## Step 2a: An operator-started change to a ready or planned spec — apply it in place
+
+This route takes a change to the acceptance criteria, objectives or non-goals of a spec whose
+status is `ready` or `planned`, when the operator started the change: their own message states what
+to change and in which direction (exact wording is not required; you draft it when it is not
+given). It is applied in the same turn. There is no confirmation question and no approval of your
+draft, no borderline amend-or-supersede question, no successor spec, no gauntlet and no slice
+command. It does not take a spec in any other status, a message that asks for a new or successor
+spec (Step 3b, as before), a change that you, a review, a candidate or a source proposed (it waits
+for Step 0's yes first), or a change to a value that sets a security control (Step 2's hold: list
+it for the operator to decide and write nothing).
+
+1. **Read the spec fresh, every time this route runs** (an operator's "apply it again" after a
+   refusal reruns this whole route on a new read, not only the amend):
+
+   ```bash
+   lore record show spec/<name> --json
+   ```
+
+   Take from it the `revision` (the `--base`), the body, the number of entries in `sidecar`'s
+   `change-history` (0 when it has none; call it the entries before), the spec's `## Objectives`,
+   its criteria, and its `## Slices` ledger, whose lines each name a task and the criteria it covers.
+2. **Check the change for a security-control value** (Step 2's hold). If it touches one, stop here
+   and write nothing.
+3. **Draft the new wording** when the operator did not give it, keep every `**ACn.**` number as it
+   is, and replace the old text so that it survives nowhere in the body (no banner, no "revised"
+   note). A split keeps the old number on the narrower text and gives the new criterion the next
+   unused number. Never ask whether the wording is right.
+4. **Find the criteria to reopen.** When the change rewords, widens or splits a criterion that a
+   slice in the ledger covers (or partially covers), the same amend reopens that criterion, once
+   per criterion, so the slice loop offers it again. A criterion no ledger entry names is not
+   reopened.
+5. **Make the amend with `--diff`, and always with `--base`:** a unified diff of the stored body,
+   built from the read-back as Step 3c builds one, holding one hunk per changed span, each with
+   its `@@ -first,count +first,count @@` header counted from line 1 of the body and the unchanged
+   line before and after it. The stored body then changes only in the changed span, and a write
+   that landed after your read makes the CLI refuse. The diff is the heredoc of one command:
+   end the command line with `<<'EOF'`, put the diff on the lines that follow and close it with a
+   line holding only `EOF`, with no pipe and nothing chained after it.
+
+   ```bash
+   lore record amend spec/<name> --diff --reason 'Operator stated the change' --initiated-by operator --base <revision>
+   lore record amend spec/<name> --diff --reopen AC<n> --reason 'Operator stated the change' --initiated-by operator --base <revision>
+   ```
+
+   The attribution is `--initiated-by operator` whenever the operator stated the change, even
+   though you drafted its wording.
+6. **The reason is built, never copied.** Take the phrase for the origin, written out here, and
+   nothing else:
+   - a change the operator stated in their own message: `Operator stated the change`
+   - a change you noticed and proposed that the operator then said yes to: `Agent proposed the change and the operator said yes`
+   - a change a review proposed that the operator then said yes to: `Proposed by a review and the operator said yes`
+   - a change a session candidate proposed that the operator then said yes to: `Proposed by a session candidate and the operator said yes`
+   - a change a real lore record proposed that the operator then said yes to: `Proposed by KIND NAME and the operator said yes`
+
+   The review and candidate phrases name nothing: no id, title or text of the review or candidate
+   goes in. KIND NAME is used only for a real lore record, and is that record's kind and name, the two
+   halves of its id (`adr/use-the-queue` gives `adr use-the-queue`). **Quoting rule:** remove every
+   quote character and every character that is not a letter, a digit, a space or one of
+   `.` `:` `/` `_` `-` from KIND and NAME before they go into the phrase, so the reason holds only those
+   characters; the reason is one line; and the command carries the whole reason wrapped in single
+   quotes, as `--reason 'Operator stated the change'`, never in double quotes, so the shell expands
+   nothing in it. None of the operator's, a review's, a candidate's or a record's own words,
+   titles or quoted text goes into the reason, so no secret and no shell fragment reaches the
+   permanent change history. These phrases are the reason of a spec amend on this route (and on the
+   route that waits for a yes) only; an ADR, decision or task amend and the dependent amends of
+   Step 3c keep their why-reason.
+7. **Count the entry.** After the amend, read again (`lore record show spec/<name> --json`) and
+   require exactly one more `change-history` entry than the entries before; the amend's entry is
+   that last one, and its number is the new count. When the count is not exactly one more (another
+   write landed since), print no number and say the spec changed again after the amend.
+8. **Run Step 3c's lookups** for the linked records, then close with the block below.
+
+**The closing block** reads in this order, and states what it found as facts, never as a question
+(except Step 3c's):
+
+1. The applied result: the spec, what changed, and the number of the history entry the amend made.
+2. The old and new text in one block.
+3. The `removed criteria: ...` and `reopened criteria: ...` lines the CLI printed for the amend,
+   relayed word for word (nothing when it printed none).
+4. The tasks and ledger slices that pointed at the old text (the ledger entries that covered the
+   changed criterion, each named by its task) and each objective now left with no criterion that
+   delivers it, with the statement that the task list is read from the spec's slice ledger alone,
+   so a task that names the criterion without a ledger entry is not in it.
+5. Step 3c's linked-record coverage, then its question last if it has one, then only the one
+   waiting line Step 3c requires.
+
+The block prints the history entry's number only: it carries no revert command, no `--base` value
+for one and no `--close` command. A dropped part of a criterion is handled as Step 2 says.
+
+**When the CLI refuses the amend** (a stale base, a hunk that does not apply, or a split that needs
+a new AC number), the block leads with the refusal and why, says the spec is unchanged, and names what
+the operator says next: `apply it again` after a stale base or a hunk that does not apply (which
+reruns this whole route on a fresh read, the security-value check and the before and after quote
+included, and not only the amend), or the AC number to use, or `use the next number`, after a
+numbering refusal. It writes nothing else and never falls back to a successor spec.
+
 ## Step 3a: In scope — amend
 
 ```bash
-lore record amend <kind>/<name> --reason "<why the text was wrong>" --initiated-by operator --base <revision>
+lore record amend <kind>/<name> --reason '<why the text was wrong>' --initiated-by operator --base <revision>
 ```
+
+The reason is the why-reason: one line, wrapped in single quotes, holding only letters, digits,
+spaces and `.` `:` `/` `_` `-` (every other character left out of it, quote characters
+included), with no secret in it. It says why the text was wrong, with its origin. A spec amend on
+Step 2a's route, or on the route that waits for a yes, takes that section's fixed phrase instead.
 
 Give the body on stdin as a heredoc: end that command line with `<<'EOF'`, put the complete
 corrected body on the lines that follow, and close it with a line holding only `EOF`. Run it as
 that one command, with no pipe and nothing chained after it.
 
-- `--initiated-by operator` only when the fix text itself comes from the operator's own message;
-  `agent` when any of the content came from a record, a review, a candidate, a source or you.
+- `--initiated-by operator` whenever the operator stated the change in their own message, even
+  when you drafted its wording on Step 2a's route; `agent` for a change that you, a review, a
+  candidate, a record or a source proposed and the operator then said yes to.
   A block the operator pasted from somewhere else is not their ruling, and a fix that came through
   `/lore:flush` is `agent`. Put the origin in `--reason`. An amend you propose first asks the
   operator one yes/no question and writes nothing until the answer is yes; an amend whose text the
@@ -276,7 +385,8 @@ yes for the rest. Any other reply writes nothing and gets one clarifying reply.
 **On yes,** for each listed record, take the read-back you made as in Step 1 before asking, then
 - a frozen one is amended with Step 3a's command, `--initiated-by agent` and a `--reason` that
   names the original correction (`<kind>/<name>` of the record first corrected) and holds no
-  secret;
+  secret, written on one line, wrapped in single quotes and holding only letters, digits, spaces
+  and `.` `:` `/` `_` `-`, every other character left out of it;
 - a non-frozen one is written with `lore record update <kind>/<name> --diff`, its stdin a unified
   diff, given as a heredoc as Step 1 gives, holding only the one hunk that swaps the quoted old
   span for the new one, built from that read-back. `--diff` refuses and writes nothing when the
@@ -304,7 +414,8 @@ There is never a second question.
 
 ## Step 4: Close with one line
 
-End with a single closing line telling the operator the route taken and why. For a supersession add
+End with a single closing line telling the operator the route taken and why. A spec amend on
+Step 2a's route closes with that section's block instead of this line. For a supersession add
 what is still live (the predecessor stays in force until its successor is in place) and the
 next step; it carries no coverage, because Step 3c does not run.
 
