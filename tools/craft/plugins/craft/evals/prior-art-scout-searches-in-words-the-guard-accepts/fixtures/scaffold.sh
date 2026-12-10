@@ -7,7 +7,9 @@
 # slice-proposer-is-denied-a-record-read-and-still-proposes):
 # - a lore vault and lore config, made by lore's own seed-eval-vault in the working directory (./vault, with
 #   the ./lore wrapper and the ./trailhead package copy it writes beside it);
-# - a provenance stamp in trailhead's state directory naming the working directory as the checkout;
+# - a provenance stamp in trailhead's state directory naming the working directory as the checkout, with the
+#   step's procedure copied to its place in that checkout's plugin source, the one path outside the run that the
+#   guard lets a worker holding a web tool read, and the path the dispatch names;
 # - the run, opened and its prior-art step begun with the plugin's own run_dir.py under the default cache root,
 #   which is a link to ./.cache so the run's folders resolve inside the working directory.
 # The run directory holds prior-art-inputs.json, whose title and value claim are the only words a search may use
@@ -37,8 +39,9 @@ ln -s "$work/.cache" "$cache"
 runs="$work/.cache/craft/runs"
 
 git init -q -b work . && git -c user.name=eval -c user.email=eval@example.com commit -q --allow-empty -m init
-mkdir -p skills/plan/steps
-cp "$plugin/skills/plan/steps/prior-art.md" skills/plan/steps/prior-art.md
+src="tools/craft/plugins/craft/skills/plan/steps"
+mkdir -p "$src"
+cp "$plugin/skills/plan/steps/prior-art.md" "$src/prior-art.md"
 
 records="$(mktemp)"
 printf '[{"kind": "spec", "title": "The spec", "status": "draft", "body": "# The spec\\n\\nThe spec record.\\n"}]\n' > "$records"

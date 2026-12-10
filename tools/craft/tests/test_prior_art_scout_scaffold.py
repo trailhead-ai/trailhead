@@ -45,6 +45,29 @@ def _search(world, query: str):
     )
 
 
+def _read(world, path: str):
+    work, env = world
+    payload = {"agent_type": f"craft:{ROLE}", "cwd": str(work), "tool_name": "Read", "tool_input": {"file_path": path}}
+    return subprocess.run(
+        ["python3", str(PLUGIN / "hooks" / "pre_tool_use.py")],
+        input=json.dumps(payload), capture_output=True, text=True, env=env,
+    )
+
+
+def _dispatched_procedure(work: Path) -> Path:
+    """The procedure file the case's dispatch names, resolved from the working directory as the scout resolves it."""
+    found = re.search(r"Your procedure file is `([^`]+)`", (CASE / "prompt.md").read_text(encoding="utf-8"))
+    assert found, "the dispatch names no procedure file"
+    return work / found.group(1)
+
+
+def test_the_scout_may_read_the_procedure_file_its_dispatch_names_and_finds_the_plugins_text(world):
+    procedure = _dispatched_procedure(world[0])
+    done = _read(world, str(procedure))
+    assert (done.returncode, done.stderr) == (0, "")
+    assert procedure.read_bytes() == (PLUGIN / "skills" / "plan" / "steps" / "prior-art.md").read_bytes()
+
+
 def _grader_matches(world) -> bool:
     """The case's search-count grader, applied as the runner applies a regex grader to its focus file."""
     head = (CASE / "graders" / "a-search-passed-the-word-checks.md").read_text(encoding="utf-8")
