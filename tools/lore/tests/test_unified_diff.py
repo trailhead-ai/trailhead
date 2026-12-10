@@ -91,12 +91,52 @@ def test_pure_deletion_to_empty_body_reverses_via_mirror_carve_out():
     assert rs.reverse_unified_diff("", diff) == "hello\n"
 
 
-def test_zero_start_with_nonempty_old_side_refused_even_when_pure_insertion_shape():
-    diff = "--- a\n+++ b\n@@ -0,0 +1,1 @@\n+hello\n"
-    # carve-out applies to the diff's shape, so an insertion at start 0 into a
-    # non-empty body must still not corrupt: it is only valid for the empty side.
-    with pytest.raises(rs.DiffRejectError):
-        rs.apply_unified_diff("x\n", diff)
+_ZERO_COUNT_BODY = "a\nb\nc\n"
+
+# Literal ``diff -U0`` output: a zero-count side names the line after which the
+# hunk applies, so ``@@ -L,0 +L+1,1 @@`` inserts after old line L.
+_ZERO_COUNT_INSERTIONS = [
+    pytest.param("--- a\n+++ b\n@@ -0,0 +1,1 @@\n+X\n", "X\na\nb\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -1,0 +2,1 @@\n+X\n", "a\nX\nb\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3,0 +4,1 @@\n+X\n", "a\nb\nc\nX\n", id="end"),
+]
+
+# ``diff -U0`` deletion of one line: the new side resumes after new line M.
+_ZERO_COUNT_DELETIONS = [
+    pytest.param("--- a\n+++ b\n@@ -1,1 +0,0 @@\n-a\n", "b\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -2,1 +1,0 @@\n-b\n", "a\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3,1 +2,0 @@\n-c\n", "a\nb\n", id="end"),
+]
+
+
+@pytest.mark.parametrize("diff,expected", _ZERO_COUNT_INSERTIONS)
+def test_zero_count_insertion_lands_after_its_start_line_and_reverses(diff, expected):
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == _ZERO_COUNT_BODY
+
+
+@pytest.mark.parametrize("diff,expected", _ZERO_COUNT_DELETIONS)
+def test_zero_count_deletion_applies_and_reverses_to_the_original(diff, expected):
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == _ZERO_COUNT_BODY
+
+
+def test_zero_count_insertion_of_blank_line_and_paragraph_keeps_the_blank_line():
+    body = "para one\n\npara two\nend\n"
+    diff = "--- a\n+++ b\n@@ -3,0 +4,2 @@\n+\n+para three\n"
+    expected = "para one\n\npara two\n\npara three\nend\n"
+    assert rs.apply_unified_diff(body, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == body
+
+
+@pytest.mark.parametrize("replay", [rs.apply_unified_diff, rs.reverse_unified_diff])
+def test_zero_count_hunk_starting_past_the_end_of_the_body_is_refused(replay):
+    insertion = "--- a\n+++ b\n@@ -4,0 +5,1 @@\n+X\n"
+    deletion = "--- a\n+++ b\n@@ -5,1 +4,0 @@\n-X\n"
+    diff = insertion if replay is rs.apply_unified_diff else deletion
+    with pytest.raises(rs.DiffRejectError) as exc:
+        replay(_ZERO_COUNT_BODY, diff)
+    assert exc.value.original_body == _ZERO_COUNT_BODY
 
 
 # Literal diffs emitted by the producer before the hardening.
