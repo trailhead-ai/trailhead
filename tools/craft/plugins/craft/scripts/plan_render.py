@@ -83,6 +83,14 @@ def _first(fields: dict, key: str, default: str = "") -> str:
     return plain(fields[key][0]) if fields.get(key) else default
 
 
+def _edited(line: str) -> str:
+    """One `edited: <fields> | <title>` line as `"<title>" (<fields>)`: quoted, so titles holding `;` or `,` cannot
+    run together."""
+    names, _, title = line.partition(" | ")
+    quoted = '"' + plain(title).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return f"{quoted} ({plain(names)})"
+
+
 def _written(revised: dict, kind: str) -> int:
     return sum(1 for w in revised.get("write", []) if w.startswith(f"{kind} |"))
 
@@ -107,7 +115,7 @@ def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = 
         said = "; ".join(p for p in parts if p)
         applied = f"Your revision was applied{': ' + said if said else ''}."
         if fields.get("edited"):
-            return [f"{applied} It edited {'; '.join(plain(t) for t in fields['edited'])}. The council did not run "
+            return [f"{applied} It edited {'; '.join(_edited(e) for e in fields['edited'])}. The council did not run "
                     f"because no task was added, removed or re-linked."]
         return [f"{applied} No task changed, so the council did not run."]
     if step in COUNCIL_STEPS and outcome in ("refused", "stale") and revised is not None:

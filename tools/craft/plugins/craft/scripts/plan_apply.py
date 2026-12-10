@@ -24,8 +24,8 @@ says how many writes had landed, and a re-run resumes.
                 lists is dropped (`drop-child`: status `dropped` with the reason "removed at plan revision"), so
                 neither the council nor the stop lists it again.
     unchanged   no task was added, removed or re-linked: the plan section was written (and any kept task whose delivers,
-                test contract, files or resolves lines differ was rewritten, named in one `edited: <title>` line
-                each), the mark was cleared and no council runs. The same lines.
+                test contract, files or resolves lines differ was rewritten, named in one `edited: <fields> | <title>` line
+                each, `<fields>` listing which of delivers, test contract, files and resolves changed), the mark was cleared and no council runs. The same lines.
     stale       `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one
     plan_mark.py
                 recorded nor one the intent log shows this run produced.
@@ -202,6 +202,21 @@ def _task_shape(task: dict) -> tuple:
     rewrites; whether the council reviews it is decided by added, removed and re-linked tasks (`_links`) alone."""
     return (task["title"], task["delivers"], task["test_contract"], tuple(task["files"]),
             tuple(sorted(task["depends_on"])), tuple(sorted(task["resolves"])))
+
+
+_EDITED_FIELDS = (("delivers", "delivers"), ("test_contract", "test contract"), ("files", "files"),
+                  ("resolves", "resolves"))
+
+
+def _field_shape(task: dict, key: str):
+    return tuple(sorted(task[key])) if key == "resolves" else task[key] if key != "files" else tuple(task[key])
+
+
+def _edited_line(held: dict, form: dict) -> str:
+    """`<fields> | <title>`: which of delivers, test contract, files and resolves differ (the title is the rest of the
+    line after the first ` | `, so a title holding one stays whole)."""
+    changed = [name for key, name in _EDITED_FIELDS if _field_shape(held, key) != _field_shape(form, key)]
+    return f"{', '.join(changed)} | {form['title']}"
 
 
 def _links(task: dict) -> tuple:
@@ -557,7 +572,7 @@ def _run(args, runner, git) -> plan_write.Outcome:
     held = {t["title"]: t for t in cur.plan["tasks"]}
     reshaped = bool(removed) or any(
         t["title"] not in held or _links(held[t["title"]]) != _links(_record_form(t)) for t in plan["tasks"])
-    edited = [t["title"] for t in plan["tasks"]
+    edited = [_edited_line(held[t["title"]], _record_form(t)) for t in plan["tasks"]
               if t["title"] in held and _task_shape(held[t["title"]]) != _task_shape(_record_form(t))]
     route = _pinned(log, f"{digest}:route", "route:" + ("reshaped" if reshaped else "unchanged")).removeprefix("route:")
     # Not under the revision's digest prefix: council_inputs counts the `done` events under that prefix as writes.
@@ -573,7 +588,7 @@ def _run(args, runner, git) -> plan_write.Outcome:
         if revision[key]:
             lines.append(f"{label}: {', '.join(revision[key])}")
     if route == "unchanged":
-        lines.extend(f"edited: {title}" for title in edited)
+        lines.extend(f"edited: {line}" for line in edited)
     return plan_write.Outcome(route, lines)
 
 

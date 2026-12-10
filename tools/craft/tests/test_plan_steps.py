@@ -3579,10 +3579,10 @@ CONTENT_EDITS = [
 ]
 
 
-@pytest.mark.parametrize("edit, text, edited, folded", [(e, t, d, f) for _, e, t, d, f in CONTENT_EDITS],
+@pytest.mark.parametrize("case, edit, text, edited, folded", CONTENT_EDITS,
                          ids=[i for i, *_ in CONTENT_EDITS])
 def test_a_revision_that_edits_only_a_kept_tasks_content_writes_it_clears_the_mark_and_skips_the_council(
-    edit, text, edited, folded, plan_world, lore, capsys, tmp_path
+    case, edit, text, edited, folded, plan_world, lore, capsys, tmp_path
 ):
     action = revising(plan_world, lore, capsys, tmp_path, "reply", "change the second task\n", folded=folded)
     before = task_revisions(lore)
@@ -3603,9 +3603,11 @@ def test_a_revision_that_edits_only_a_kept_tasks_content_writes_it_clears_the_ma
         t: r for t, r in before.items() if t not in edited}
     for title in edited:
         assert f"update-child | task/{children_by_title(lore)[title][0]} | {title}" in stored["fields"]["write"]
-    assert stored["fields"]["edited"] == edited
+    field = case.replace("_", " ")
+    assert stored["fields"]["edited"] == [f"{field} | {t}" for t in edited]
     message = Path(after["message_file"]).read_text()
-    assert "Your revision was applied" in message and all(t in message for t in edited)
+    assert "Your revision was applied" in message
+    assert " ".join(f'"{t}" ({field});' for t in edited).rstrip(";") in message
     assert "The council did not run because no task was added, removed or re-linked." in message
 
 
@@ -3622,9 +3624,32 @@ def test_a_revision_that_edits_two_linked_tasks_files_still_skips_the_council_an
     stored = plan_world.stub.stored["apply-result.json"]
     assert (stored["outcome"], (after["action"], after["step"])) == ("unchanged", ("ask", "stop"))
     assert PENDING not in labels_of(lore)
-    assert sorted(stored["fields"]["edited"]) == ["Second task", "Third task"]
+    assert sorted(stored["fields"]["edited"]) == ["files | Second task", "files | Third task"]
     message = Path(after["message_file"]).read_text()
-    assert "Second task" in message and "Third task" in message
+    assert '"Second task" (files); "Third task" (files)' in message
+
+
+def test_a_revision_that_changes_two_fields_of_one_task_names_both_fields_in_the_pin_and_the_notice(
+    plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "rework the second task\n")
+    tasks = [{**t, "delivers": "Second task now works offline.", "files": ["tools/craft/plugins/craft/scripts/other.py"]}
+             if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
+
+    revised_returns(plan_world, action, revised_plan(tasks=tasks), claim())
+    after = plan_world.next().json
+
+    assert plan_world.stub.stored["apply-result.json"]["fields"]["edited"] == ["delivers, files | Second task"]
+    assert '"Second task" (delivers, files)' in Path(after["message_file"]).read_text()
+
+
+def test_the_edited_line_does_not_name_resolves_that_were_only_listed_in_another_order():
+    held = {"title": "Second task", "delivers": "old", "test_contract": "c", "files": ["a.py"], "depends_on": [],
+            "resolves": ["F1", "F2"]}
+
+    line = plan_apply._edited_line(held, {**held, "delivers": "new", "resolves": ["F2", "F1"]})
+
+    assert line == "delivers | Second task"
 
 
 def with_second_depending_on_nothing():
@@ -3971,7 +3996,7 @@ def test_a_content_only_revision_killed_after_the_task_write_re_runs_naming_the_
 
     rc, fields, err = apply_revision(lore, capsys, out_dir, words_file, plan, claim(), repo=target)
 
-    assert (rc, fields["outcome"], fields["edited"]) == (0, ["unchanged"], ["Second task"]), err
+    assert (rc, fields["outcome"], fields["edited"]) == (0, ["unchanged"], ["delivers | Second task"]), err
 
 
 def test_a_parent_changed_after_the_mark_is_stale_and_nothing_is_written(lore, capsys, tmp_path, target):

@@ -272,11 +272,21 @@ def test_a_revision_that_changed_no_task_says_what_it_recorded_and_that_no_counc
                      "did not run."]
 
 
-def test_a_revision_that_edited_tasks_without_restructuring_names_them_and_says_why_no_council_ran():
-    lines = pr.render_notice("apply", "unchanged", {"answered": ["Q1"], "edited": ["Second task", "Third, last task"]})
+def test_a_revision_that_edited_tasks_without_restructuring_names_them_with_the_fields_and_says_why_no_council_ran():
+    edited = ["delivers, test contract | Second task", "files | Third; last task"]
 
-    assert lines == ["Your revision was applied: answered Q1. It edited Second task; Third, last task. The council "
-                     "did not run because no task was added, removed or re-linked."]
+    lines = pr.render_notice("apply", "unchanged", {"answered": ["Q1"], "edited": edited})
+
+    assert lines == ['Your revision was applied: answered Q1. It edited "Second task" (delivers, test contract); '
+                     '"Third; last task" (files). The council did not run because no task was added, removed or '
+                     're-linked.']
+
+
+def test_an_edited_tasks_title_holding_a_pipe_is_still_named_whole():
+    lines = pr.render_notice("apply", "unchanged", {"edited": ["resolves | A | B task"]})
+
+    assert lines == ['Your revision was applied. It edited "A | B task" (resolves). The council did not run because '
+                     'no task was added, removed or re-linked.']
 
 
 def test_a_council_step_that_failed_after_a_reshaping_revision_counts_the_tasks_the_revision_changed():
