@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: brainstorm-writes-a-decisions-section-stating-none-were-settled
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
