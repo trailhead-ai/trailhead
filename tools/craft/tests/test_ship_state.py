@@ -973,3 +973,58 @@ def test_a_real_sibling_whose_path_holds_a_newline_is_refused_with_its_path_drop
     res = ws.read(Gh())
     check_refusal(res.refusal, tmp_path, "branch-in-sibling-worktree", member="a")
     assert "worktree" not in res.refusal.fields()
+
+
+def test_a_committed_root_manifest_naming_a_member_outside_the_root_never_runs_git_there(tmp_path):
+    marker = tmp_path / "fsmonitor-ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o755)
+    path = lone(tmp_path)
+    inner = path / "sub"
+    inner.mkdir()
+    git(inner, "init", "-q", "-b", "main")
+    git(inner, "config", "core.fsmonitor", str(hook))
+    git(inner, "remote", "add", "origin", "https://github.com/x/hostile.git")
+    (path / "manifest.json").write_text(json.dumps({"members": [{"name": "sub", "worktree_path": str(inner)}]}))
+    gh = Gh()
+    res = read_lone(path, gh)
+    assert not marker.exists()
+    assert gh.repos == ["o/r"]
+    assert res.states == {PARENT: "unshipped"}
+
+
+def test_git_never_runs_a_checkouts_fsmonitor_command_while_reading_a_member(tmp_path):
+    marker = tmp_path / "fsmonitor-ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o755)
+    path = lone(tmp_path)
+    git(path, "config", "core.fsmonitor", str(hook))
+    res = read_lone(path, Gh())
+    assert not marker.exists()
+    assert res.states == {PARENT: "unshipped"}
+
+
+@pytest.mark.parametrize("where", ["outside", "nested", "relative"])
+def test_a_manifest_listing_a_member_that_is_not_directly_inside_the_root_is_not_a_workspace_manifest(
+    tmp_path, where, monkeypatch
+):
+    marker = tmp_path / "fsmonitor-ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o755)
+    root = tmp_path / "ws"
+    root.mkdir()
+    target = {"outside": tmp_path / "elsewhere", "nested": root / "a" / "b", "relative": root / "rel"}[where]
+    target.mkdir(parents=True)
+    git(target, "init", "-q", "-b", "main")
+    git(target, "config", "core.fsmonitor", str(hook))
+    git(target, "remote", "add", "origin", "https://github.com/x/hostile.git")
+    listed = "rel" if where == "relative" else str(target)
+    monkeypatch.chdir(root)
+    (root / "manifest.json").write_text(json.dumps({"members": [{"name": "m", "worktree_path": listed}]}))
+    gh = Gh()
+    read_lone(root, gh)
+    assert not marker.exists()
+    assert gh.calls == []
