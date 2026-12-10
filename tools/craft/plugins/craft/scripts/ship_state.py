@@ -302,6 +302,8 @@ def _read_member(member, branch, gh, budget):
     try:
         result = gh(argv, timeout)
     except subprocess.TimeoutExpired:
+        if timeout < budget.per_call:
+            raise stop("forge-budget-spent", "budget-spent") from None
         raise stop("pr-unreadable", "gh-timeout") from None
     except OSError:
         raise stop("pr-unreadable", "gh-unavailable") from None

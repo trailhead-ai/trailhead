@@ -707,6 +707,24 @@ def test_a_spent_budget_is_never_read_as_an_unreadable_pull_request(tmp_path):
     assert gh.repos == ["o/a"]
 
 
+def test_a_gh_timeout_on_a_call_the_budget_shortened_is_a_spent_budget_not_an_unreadable_pull_request(tmp_path):
+    ws = Ws(tmp_path)
+    for name in "abc":
+        ws.add(name, holds=name == "a")
+    clock = Clock()
+    gh = Gh({"o/c": subprocess.TimeoutExpired(["gh"], 10)}, clock=clock, cost=25)
+    res = ws.read(gh, clock=clock, budget=60, per_call_timeout=30)
+    assert gh.timeouts == [30, 30, 10]
+    check_refusal(res.refusal, tmp_path, "forge-budget-spent", "budget-spent", member="c")
+
+
+def test_a_gh_timeout_on_a_full_length_call_stays_an_unreadable_pull_request(tmp_path):
+    clock = Clock()
+    gh = Gh({"o/r": subprocess.TimeoutExpired(["gh"], 30)}, clock=clock, cost=5)
+    res = read_lone(lone(tmp_path), gh, budget=60, per_call_timeout=30)
+    check_refusal(res.refusal, tmp_path, "pr-unreadable", "gh-timeout", member="lone")
+
+
 def test_parents_share_one_budget(tmp_path):
     ws = Ws(tmp_path)
     ws.add("a", holds=True)
