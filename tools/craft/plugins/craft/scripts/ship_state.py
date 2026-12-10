@@ -7,7 +7,8 @@
 lone checkout. `parents` is a list of `(parent, branch)` pairs: the done slice parent's id and its `craft/branch`
 label. `gh(argv, timeout) -> subprocess.CompletedProcess` runs gh (`run_gh` is the real one); `clock() -> float` is
 a monotonic clock in seconds; `budget` caps the total gh time of the whole call, below
-`run_engine.SCRIPT_TIMEOUT_SECONDS`. Git is run for real, in the members.
+`run_engine.SCRIPT_TIMEOUT_SECONDS`. Git is run for real, in the members, with the repository-selecting GIT_* variables dropped from its environment; gh is
+pinned to github.com whatever GH_HOST says.
 
 It returns a `ShipRead`: `states` maps each parent classified so far to `open`, `merged`, `closed` or `unshipped`,
 `pulls` maps a parent classified `open` or `closed` to the `PullRef(repo, number)` of the pull request that decided
@@ -46,6 +47,8 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import run_dir
 
 REFUSAL_CODES = frozenset(
     {
@@ -171,7 +174,7 @@ def _git(args, cwd):
         return subprocess.run(
             ["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace",
             timeout=GIT_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL,
-            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+            env={**{k: v for k, v in os.environ.items() if k not in run_dir._GIT_ENV_STRIP}, "GIT_OPTIONAL_LOCKS": "0"},
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return subprocess.CompletedProcess(args, 127, "", "")
@@ -280,7 +283,7 @@ def _read_member(member, branch, gh, budget):
         raise stop("forge-budget-spent", "budget-spent")
     owner = member.repo.split("/")[0]
     argv = [
-        "gh", "api", "--method", "GET", f"repos/{member.repo}/pulls",
+        "gh", "api", "--hostname", "github.com", "--method", "GET", f"repos/{member.repo}/pulls",
         "-f", f"head={owner}:{branch}", "-f", "state=all", "-f", "per_page=100",
     ]  # fmt: skip
     try:

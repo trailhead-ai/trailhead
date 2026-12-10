@@ -312,6 +312,25 @@ def test_gh_is_asked_with_an_explicit_get_method(tmp_path):
     assert argv[argv.index("--method") + 1] == "GET"
 
 
+def test_gh_is_pinned_to_github_com_whatever_host_the_environment_names(tmp_path):
+    gh = Gh()
+    read_lone(lone(tmp_path), gh)
+    argv = gh.calls[0][0]
+    assert argv[argv.index("--hostname") + 1] == "github.com"
+
+
+def test_a_git_repository_named_by_the_environment_does_not_stand_in_for_the_member(tmp_path, monkeypatch):
+    elsewhere = new_base(tmp_path / "elsewhere")
+    git(elsewhere, "remote", "add", "origin", "https://github.com/x/other.git")
+    checkout = lone(tmp_path)
+    monkeypatch.setenv("GIT_DIR", str(elsewhere / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(elsewhere))
+    gh = Gh()
+    res = read_lone(checkout, gh)
+    assert gh.repos == ["o/r"]
+    assert res.states == {PARENT: "unshipped"}
+
+
 def test_head_state_and_per_page_arrive_as_separate_fields(tmp_path):
     gh = Gh()
     read_lone(lone(tmp_path), gh)
