@@ -53,9 +53,10 @@ For a run worker the guard denies:
                           service, product) nor a word of the title or value claim in the step's declared
                           web-safe input file (case, a trailing s and a hyphen split do not matter), or is the
                           third search of one attempt. Each search that passes the word checks appends one
-                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder. A denial
-                          for a word names the rejected words (each distinct word once, in query order) in the
-                          reason the hook returns, never in the denials log; every other cause names none;
+                          line to WEB_COUNT_FILE in the run directory, outside every attempt folder; `search_count`
+                          reads the lines of one attempt back. A denial for a word names the
+                          rejected words (each distinct word once, in query order) in the reason the hook
+                          returns, never in the denials log; every other cause names none;
     retired-role          any Read, Grep, Glob or write by a role no step file names that an open run started
                           (below);
     oneoff-write          any Write, Edit, MultiEdit or NotebookEdit by the one-off worker (below);
@@ -490,6 +491,19 @@ def latest_denial(run_root, role: str, since: int = 0) -> str | None:
         elif line.strip():
             return None
     return None
+
+
+def search_count(run_root, key: str) -> int:
+    """How many searches WEB_COUNT_FILE in a run directory holds for one attempt key (0 when there is no file).
+
+    The file is opened without following a symlink, as `latest_denial` opens the denials log; one that cannot be
+    opened counts as none."""
+    try:
+        fd = os.open(Path(run_root) / WEB_COUNT_FILE, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as f:
+            return sum(1 for line in f if line.split(" ")[0] == key)
+    except OSError:
+        return 0
 
 
 def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now=None):

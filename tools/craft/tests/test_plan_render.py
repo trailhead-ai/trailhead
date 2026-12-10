@@ -153,6 +153,19 @@ def test_a_narrowing_is_shown_and_its_absence_leaves_no_section():
     assert f"## {pr.HEAD_NARROWING}" not in shown()
 
 
+def test_a_survey_that_ran_no_search_is_said_once_after_the_planned_tasks_and_before_the_workers_calls():
+    text = shown(survey_ran_no_search=True)
+
+    (line,) = [ln for ln in text.splitlines() if "prior-art survey ran no search" in ln]
+    assert "\n" not in line and "designed with no prior art" in line
+    assert text.index(f"## {pr.HEAD_TASKS}") < text.index(line) < text.index(f"## {pr.HEAD_CALLS}")
+
+
+def test_a_survey_that_searched_leaves_the_stop_unchanged():
+    assert shown(survey_ran_no_search=False) == shown()
+    assert "prior-art survey" not in shown()
+
+
 def test_each_downgrade_is_shown_with_the_reason_the_council_gave():
     text = shown(downgrades=[{"title": "Log names a user", "raised_by": ["Security"],
                               "downgrade_reason": "speculative, no concrete user named"}])

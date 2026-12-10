@@ -45,6 +45,7 @@ import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
+import worker_guard  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import steps  # noqa: E402
 
@@ -1955,6 +1956,104 @@ def designed_run(plan_world, lore, plan):
     stray.mkdir(parents=True, exist_ok=True)
     (stray / "plan.json").write_text(json.dumps({**GOOD, "tasks": [task("A decoy")]}))
     worker_returns(plan_world, designer, "designed", {"plan.json": plan})
+
+
+NO_SEARCH_LINE = "prior-art survey ran no search"
+
+
+def lore_with_default_vault(lore, vault):
+    """`lore` answering `vault ls` with the run's own vault as the personal one, as the guard's run reader asks."""
+    listing = [{"name": "default", "scope": "default", "shared": False, "path": str(vault), "records": []}]
+
+    def run(argv, stdin=None):
+        if list(argv[:3]) == ["vault", "ls", "--json"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(listing), "")
+        return lore(argv) if stdin is None else lore(argv, stdin)
+
+    return run
+
+
+def stop_after_the_scout(world, lore, *, searches=0, before_stop=None) -> str:
+    """The stop's message for a run whose scout `searches` times through the guard's own decision, then returned."""
+    seed_design(lore)
+    open_plan_run(world)
+    scout = world.next().json
+    for n in range(searches):
+        allow, reason = worker_guard.decide(
+            "prior-art-scout", "WebSearch", {"query": f"existing library{' hook' * n}"}, {"cwd": str(world.repo)},
+            env=world.env, runner=lore_with_default_vault(lore, world.vault))
+        assert allow, reason
+    worker_returns(world, scout, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designer = world.next().json
+    plan = {**GOOD, "give_backs": [], "tasks": [{**t, "resolves": []} for t in GOOD["tasks"]]}
+    worker_returns(world, designer, "designed", {"plan.json": plan})
+    review_returns(world, world.next().json, FIRST)
+    synth = world.next().json
+    (attempt_dir(synth) / "council.json").write_text(json.dumps(
+        {"critical": [], "important": [], "minor": [], "corrections": []}))
+    world.put_report(synth, outcome="synthesized", files=["council.json"])
+    world.returned("w-synth", "worker")
+    if before_stop:
+        before_stop(Path(scout["inputs"]["run_dir"]), scout)
+    return shown_stop(world)[1]
+
+
+def test_a_stop_after_a_scout_that_ran_no_search_the_guard_allowed_says_so_after_the_planned_tasks(
+    plan_world, lore
+):
+    message = stop_after_the_scout(plan_world, lore)
+
+    (line,) = [ln for ln in message.splitlines() if NO_SEARCH_LINE in ln]
+    assert message.index("## Planned tasks") < message.index(line) < message.index("## Calls the worker made alone")
+
+
+def test_a_stop_after_a_scout_with_a_counted_search_carries_no_such_line(plan_world, lore):
+    assert NO_SEARCH_LINE not in stop_after_the_scout(plan_world, lore, searches=1)
+
+
+def test_a_search_counted_only_for_an_earlier_prior_art_attempt_does_not_suppress_the_line(plan_world, lore):
+    def retried(root, scout):
+        (Path(attempt_dir(scout)).parent / "attempt-2").mkdir()
+
+    assert NO_SEARCH_LINE in stop_after_the_scout(plan_world, lore, searches=1, before_stop=retried)
+
+
+def test_the_latest_prior_art_attempt_is_the_highest_numbered_not_the_last_in_name_order(plan_world, lore):
+    def tenth(root, scout):
+        folder = Path(attempt_dir(scout)).parent
+        (folder / "attempt-2").mkdir()
+        (folder / "attempt-10").mkdir()
+        key = (folder / "attempt-10").relative_to(root).as_posix()
+        assert worker_guard._count_search(root, key)
+
+    assert NO_SEARCH_LINE not in stop_after_the_scout(plan_world, lore, before_stop=tenth)
+
+
+def test_a_folder_or_file_that_is_not_a_numbered_attempt_folder_is_not_taken_for_the_latest_attempt(
+    plan_world, lore
+):
+    def strays(root, scout):
+        folder = Path(attempt_dir(scout)).parent
+        (folder / "attempt-draft").mkdir()
+        (folder / "attempt-99").write_text("not a folder")
+
+    assert NO_SEARCH_LINE not in stop_after_the_scout(plan_world, lore, searches=1, before_stop=strays)
+
+
+def test_a_symlinked_count_file_is_not_followed_so_the_line_shows(plan_world, lore, tmp_path):
+    def linked(root, scout):
+        key = Path(attempt_dir(scout)).relative_to(root).as_posix()
+        planted = tmp_path / "planted.log"
+        planted.write_text(f"{key} aa\n")
+        (root / worker_guard.WEB_COUNT_FILE).symlink_to(planted)
+
+    assert NO_SEARCH_LINE in stop_after_the_scout(plan_world, lore, before_stop=linked)
+
+
+def test_a_stop_for_a_run_whose_prior_art_step_never_started_has_no_such_line(plan_world, lore, capsys, tmp_path):
+    world = stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+
+    assert NO_SEARCH_LINE not in shown_stop(world)[1]
 
 
 def test_the_write_step_applies_the_latest_design_attempts_plan_and_never_a_file_a_worker_names(plan_world, lore):
