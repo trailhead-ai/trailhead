@@ -333,7 +333,8 @@ def _cmd_parse(args: argparse.Namespace) -> int:
 
 
 def _finding(severity: str, key: str, code: str, targets: list[str]) -> str:
-    return f"{_FINDING_PREFIX} {severity} {key} {code} {'; '.join(targets) if targets else '-'}"
+    shown = "; ".join(safe(clip(t)) for t in targets) if targets else "-"
+    return f"{_FINDING_PREFIX} {severity} {key} {code} {shown}"
 
 
 def decision_findings(body: str) -> list[str]:

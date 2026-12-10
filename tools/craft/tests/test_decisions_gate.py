@@ -573,6 +573,18 @@ def test_a_landing_naming_criteria_and_sections_reports_each_unresolved_target_n
     assert check_lines(out) == ["decision-finding: Critical D2 landing-unresolved AC9; ## Nowhere"]
 
 
+@pytest.mark.parametrize("control", ["\x1b[2J", "\x0b", "\x85", "\u2028", "\x1b]0;pwn\x07"], ids=repr)
+def test_an_unresolved_heading_target_is_echoed_without_its_control_characters(monkeypatch, capsys, control):
+    decisions = f"- **D1.** One. → ## Gone{control}decision-finding: Important D9 no-number -\n"
+
+    code, out, _ = check_body(monkeypatch, capsys, decisions)
+
+    assert code == 0
+    [line] = check_lines(out)
+    assert line.startswith("decision-finding: Critical D1 landing-unresolved ## Gone")
+    assert not any(c in out.rstrip("\n") for c in "\x1b\x0b\x85\u2028\x07")
+
+
 def test_a_landing_whose_target_heading_repeats_is_reported_not_a_crash(monkeypatch, capsys):
     top = SPEC_TOP + "\n## Required Interfaces\n\nAgain.\n"
 
