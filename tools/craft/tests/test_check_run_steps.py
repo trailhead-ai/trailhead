@@ -1400,6 +1400,33 @@ def test_a_save_step_run_again_after_a_finished_undo_goes_to_the_undone_outcome_
     assert [waiting_lines(lore, f"AC{n}") for n in range(1, 5)] == [1, 1, 1, 1]
 
 
+def test_a_save_step_run_again_after_an_undo_that_put_nothing_back_goes_to_the_undone_outcome_and_says_so(
+    check_world, lore, monkeypatch
+):
+    to_the_failed_batch(check_world, lore)
+    for n in range(1, 5):
+        edit_spec(lore, answered_elsewhere(f"AC{n}", f"broke {n}"))
+    real_store = check_run_steps._store_result
+
+    def cut_off(run, step, outcome, fields=None):
+        if step == "save":
+            raise Interrupted()
+        return real_store(run, step, outcome, fields)
+
+    monkeypatch.setattr(check_run_steps, "_store_result", cut_off)
+    answer(check_world, "reply", "undo")
+    parked = check_world.next().json
+
+    assert parked["action"] == "park" and parked["reason"] == "script-failed"
+    monkeypatch.setattr(check_run_steps, "_store_result", real_store)
+
+    nxt = check_world.next().json
+
+    ran = [e["data"]["outcome"] for e in check_world.log("preparation-step") if e["step"] == "save"]
+    assert ran[-1] == "undone"
+    assert message_of(nxt).startswith("Nothing was put back.")
+
+
 def test_a_lore_write_failing_on_one_check_parks_the_run_and_the_step_run_again_finishes_the_undo(check_world, lore):
     to_the_failed_batch(check_world, lore)
     updates = {"n": 0}

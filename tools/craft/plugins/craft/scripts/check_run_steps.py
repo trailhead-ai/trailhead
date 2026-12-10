@@ -314,7 +314,7 @@ def _save(run, runner, before_rename) -> str:
     _, text = _latest_answer(run)
     items = prog["batch"]["items"]
     read = reply.read_batch_reply(
-        text, render.QUESTION_IDS[: len(items)], allow_undo=bool(prog["last_batch"] or prog["put_back"])
+        text, render.QUESTION_IDS[: len(items)], allow_undo=bool(prog["last_batch"] or prog["put_back"] or _undone_here(run, prog))
     )
     if isinstance(read, reply.Stopped):
         prog["stopped"] = True
@@ -399,6 +399,11 @@ def _notice_to(prog: dict, hold: bool, text: str) -> None:
         prog["batch"]["notice"] = text
 
 
+def _undone_here(run, prog: dict) -> bool:
+    """Whether the latest answer is the one whose undo has finished, so a run again reaches `undone`."""
+    return prog["undone_for"] is not None and prog["undone_for"] == _latest_answer_id(run)
+
+
 def _undo_checks(prog: dict) -> list:
     return [(_key(s), s[2]) for s in prog["last_batch"]]
 
@@ -436,7 +441,7 @@ def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> 
     """Put the last saved batch back to waiting; the outcome is `undone` or `refused`. A failure a run again
     could fix raises `StepFailed`, which parks the run with this step left to run again."""
     if not prog["last_batch"]:
-        if prog["put_back"] and prog["undone_for"] == _latest_answer_id(run):
+        if _undone_here(run, prog):
             return "undone"
         _notice_to(prog, hold, render.NOTHING_TO_UNDO)
         _store_progress(run, prog)

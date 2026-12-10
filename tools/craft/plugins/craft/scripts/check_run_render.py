@@ -278,7 +278,7 @@ UNDO_OFFER = (
     "choice empty and type undo in the words; nothing else in that reply is saved."
 )
 NOTHING_TO_UNDO = (
-    "There is nothing to undo: the last batch's saved checks were already put back, so nothing was changed."
+    "There is nothing to undo: the last batch has no saved check left to put back, so nothing was changed."
 )
 _UNDO_STAYS = (
     "every answer stays saved, and the take-back command is not an undo: it voids the coverage of the "
