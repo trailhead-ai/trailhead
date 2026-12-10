@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from _lore_runner import LoreRunner, seam_env
+from _waiting_entry import check_entry_with_history
 from test_found_work import restored_followups
 from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
 
@@ -94,6 +95,52 @@ def case_every_criterion_covered_by_a_done_slice(lore):
 def case_everything_left_waits_on_a_check(lore):
     return [seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], waiting=SET_ASIDE))], [], {
         "outcome": ["waiting"], "waiting": ["AC1"]}
+
+
+ENDED = ("passed", "closed", "released")
+TWO = {
+    "AC1": "First works. *Verified by: automated assertion.*",
+    "AC2": "Second works. *Verified by: automated assertion.*",
+}
+
+
+def _ended_entry_beside_a_covering_slice(status):
+    def case(lore):
+        waiting = check_entry_with_history("AC1", status)
+        spec = seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], waiting=waiting))
+        return [spec, seed_done_slice(lore, "the-spec")], [], {"outcome": ["complete"], "ended": ["criteria-met"]}
+
+    case.__name__ = f"case_a_{status}_entry_ends_the_spec_once_a_done_slice_covers_it"
+    return case
+
+
+def _ended_entry_without_a_covering_slice(status):
+    def case(lore):
+        waiting = check_entry_with_history("AC1", status)
+        return [seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], waiting=waiting))], [], {
+            "outcome": ["candidates"], "candidates": ["AC1"]}
+
+    case.__name__ = f"case_a_{status}_entry_leaves_an_uncovered_criterion_a_candidate"
+    return case
+
+
+def case_an_entry_still_waiting_holds_the_spec_waiting_despite_a_covering_slice(lore):
+    spec = seed_spec(lore, "the-spec", spec_body(ONE, ledger=[], waiting=check_entry_with_history("AC1")))
+    return [spec, seed_done_slice(lore, "the-spec")], [], {"outcome": ["waiting"], "waiting": ["AC1"]}
+
+
+def case_closed_on_one_criterion_with_the_other_still_waiting_is_waiting_on_the_other(lore):
+    waiting = check_entry_with_history("AC1", "closed") + check_entry_with_history("AC2")
+    spec = seed_spec(lore, "the-spec", spec_body(TWO, ledger=[], waiting=waiting))
+    return [spec, seed_done_slice(lore, "the-spec", covers="AC1, AC2")], [], {
+        "outcome": ["waiting"], "waiting": ["AC2"]}
+
+
+def case_closed_on_one_criterion_with_passed_on_the_other_is_complete(lore):
+    waiting = check_entry_with_history("AC1", "closed") + check_entry_with_history("AC2", "passed")
+    spec = seed_spec(lore, "the-spec", spec_body(TWO, ledger=[], waiting=waiting))
+    return [spec, seed_done_slice(lore, "the-spec", covers="AC1, AC2")], [], {
+        "outcome": ["complete"], "ended": ["criteria-met"]}
 
 
 def case_a_failed_check_returns_its_criterion_to_the_candidates(lore):
@@ -178,6 +225,11 @@ def case_ledger_line_whose_parent_does_not_exist(lore):
 CASES = [
     case_candidates, case_draft, case_planned, case_complete_status,
     case_every_criterion_covered_by_a_done_slice, case_everything_left_waits_on_a_check,
+    case_an_entry_still_waiting_holds_the_spec_waiting_despite_a_covering_slice,
+    *[_ended_entry_beside_a_covering_slice(status) for status in ENDED],
+    *[_ended_entry_without_a_covering_slice(status) for status in ENDED],
+    case_closed_on_one_criterion_with_the_other_still_waiting_is_waiting_on_the_other,
+    case_closed_on_one_criterion_with_passed_on_the_other_is_complete,
     case_a_failed_check_returns_its_criterion_to_the_candidates,
     case_entries_folded_into_a_slice_that_ended, case_a_done_slice_without_coverage_leaves_completion_uncertified,
     case_open_slice_parent, case_an_open_slice_parent_that_is_blocked_is_refused_with_its_reason,
