@@ -509,22 +509,13 @@ def _read_words(path: Path) -> str:
         raise Refusal("the operator's words could not be read", "bad-reply", 1) from None
 
 
-def _route(log: IntentLog, key: str, computed: str) -> str:
+def _pinned(log: IntentLog, key: str, computed: str) -> str:
+    """`computed`, pinned in the intent log under `key` by the first run: a re-run after the writes landed would
+    compute something else from the records, so it reads the first run's value back instead."""
     for event in log.events:
         if event["key"] == key and event["event"] == "done":
-            return event["write"].removeprefix("route:")
-    log.done(key, f"route:{computed}", {})
-    return computed
-
-
-def _edited(log: IntentLog, key: str, computed: list[str]) -> list[str]:
-    """The titles of the kept tasks this revision edits, pinned in the intent log the way the route is: a re-run
-    after the update-child write landed finds no edited task in the records, so it reads the first run's. The key does
-    not start with the revision's digest prefix: council_inputs counts the `done` events under that prefix as writes."""
-    for event in log.events:
-        if event["key"] == key and event["event"] == "done":
-            return json.loads(event["write"].removeprefix("edited:"))
-    log.done(key, "edited:" + json.dumps(computed), {})
+            return event["write"]
+    log.done(key, computed, {})
     return computed
 
 
@@ -566,8 +557,9 @@ def _run(args, runner, git) -> plan_write.Outcome:
         t["title"] not in held or _links(held[t["title"]]) != _links(_record_form(t)) for t in plan["tasks"])
     edited = [t["title"] for t in plan["tasks"]
               if t["title"] in held and _task_shape(held[t["title"]]) != _task_shape(_record_form(t))]
-    route = _route(log, f"{digest}:route", "reshaped" if reshaped else "unchanged")
-    edited = _edited(log, f"edited:{digest}", edited)
+    route = _pinned(log, f"{digest}:route", "route:" + ("reshaped" if reshaped else "unchanged")).removeprefix("route:")
+    # Not under the revision's digest prefix: council_inputs counts the `done` events under that prefix as writes.
+    edited = json.loads(_pinned(log, f"edited:{digest}", "edited:" + json.dumps(edited)).removeprefix("edited:"))
     writes = build_writes(ctx, cur, plan, route)
     plan_write._settle(ctx, writes, log)
     stale = plan_write._stale(ctx, log)

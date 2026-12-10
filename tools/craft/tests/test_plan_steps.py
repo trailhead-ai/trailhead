@@ -3385,10 +3385,6 @@ def with_second_and_third_files(files):
             for t in three_task_plan()["tasks"]]
 
 
-def with_second_files(files):
-    return [{**t, "files": files} if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
-
-
 def revising(world, lore, capsys, tmp_path, kind="reply", words="tighten the second task\n", **stop):
     """The stop answered with `kind`/`words`; the action the engine prints next (the reviser's)."""
     stop_world(world, lore, capsys, tmp_path, **{"answered": False, **stop})
