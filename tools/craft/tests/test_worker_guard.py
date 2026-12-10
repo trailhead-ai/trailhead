@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -1547,6 +1548,24 @@ class TestWebRules:
         (world.root / COUNT_FILE).symlink_to(real)
 
         assert worker_guard.search_count(world.root, key) == 0
+
+    def test_the_search_count_helper_returns_zero_for_a_fifo_at_the_count_file_path_without_blocking(
+        self, world, scout
+    ):
+        os.mkfifo(world.root / COUNT_FILE)
+        found = []
+        reader = threading.Thread(
+            target=lambda: found.append(worker_guard.search_count(world.root, "steps/0001-prior-art/worker/attempt-1")),
+            daemon=True)
+        reader.start()
+        reader.join(5)
+        if reader.is_alive():
+            with open(world.root / COUNT_FILE, "wb"):
+                pass
+            reader.join(5)
+            pytest.fail("search_count blocked on a FIFO at the count-file path")
+
+        assert found == [0]
 
     def test_a_search_with_no_run_open_is_denied(self, world):
         denied(world.call(search(world, "existing library")), "WebSearch", "no-open-run", role="prior-art-scout")

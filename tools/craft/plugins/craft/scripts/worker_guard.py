@@ -496,14 +496,13 @@ def latest_denial(run_root, role: str, since: int = 0) -> str | None:
 def search_count(run_root, key: str) -> int:
     """How many searches WEB_COUNT_FILE in a run directory holds for one attempt key (0 when there is no file).
 
-    The file is opened without following a symlink, as `latest_denial` opens the denials log; one that cannot be
-    opened counts as none."""
+    The file is read with `run_dir.read_regular_text`: a symlink, a FIFO or any other file that is not a regular
+    file, or one that cannot be opened, counts as none."""
     try:
-        fd = os.open(Path(run_root) / WEB_COUNT_FILE, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as f:
-            return sum(1 for line in f if line.split(" ")[0] == key)
-    except OSError:
+        text = run_dir.read_regular_text(Path(run_root) / WEB_COUNT_FILE)
+    except (OSError, UnicodeDecodeError):
         return 0
+    return sum(1 for line in text.splitlines() if line.split(" ")[0] == key)
 
 
 def decide(role: str, tool_name, tool_input, payload, env=None, runner=None, now=None):
