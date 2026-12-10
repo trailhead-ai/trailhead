@@ -2569,9 +2569,13 @@ def test_a_reviewer_finding_that_holds_a_token_shaped_value_is_still_refused(tmp
      ({**GOOD_FINDINGS, "findings": [finding("F1", "Minor", "A"), finding("F1", "Minor", "B")]}, "bad-id"),
      ({**GOOD_FINDINGS, "findings": [finding("one", "Minor", "A")]}, "bad-id"),
      ({**GOOD_FINDINGS, "findings": [finding("F1", "Minor", "A\nB")]}, "unsafe-text"),
-     ({**GOOD_FINDINGS, "confidence": ""}, "bad-type")],
+     ({**GOOD_FINDINGS, "confidence": ""}, "bad-type"),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Minor", "A", what_fails="")]}, None),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Important", "A", what_fails=" ", suggested="")]}, None),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Minor", "A", what_fails=3)]}, "bad-type"),
+     ({**GOOD_FINDINGS, "findings": [finding("F1", "Minor", "")]}, "bad-type")],
     ids=["holds", "not-json", "missing-key", "severity", "critical-no-failure", "duplicate-id", "id-shape",
-         "line-break", "confidence"],
+         "line-break", "confidence", "empty-what-fails", "blank-optionals", "what-fails-not-text", "empty-issue"],
 )
 def test_a_reviewers_findings_file_is_judged_at_the_report_by_its_shape(doc, code, tmp_path):
     assert check(tmp_path, "findings.json", doc) == code

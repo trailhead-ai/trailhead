@@ -16,8 +16,9 @@ for both) and returns None when it holds, or (reason-code, reason).
 
     findings.json   {"findings": [{id `F<n>`, severity (Critical | Important | Minor), issue, what_fails,
                     suggested}], "confidence": str}. `id` is unique in the file; `what_fails` is required on a
-                    Critical; every string is one line of at most MAX_TEXT characters with no control character or
-                    credential-like text. A finding is named `<branch>/<id>` (a ref) wherever it is cited.
+                    Critical; a blank `what_fails` or `suggested` reads as absent; every other string is one
+                    line of at most MAX_TEXT characters with no control character or credential-like text. A
+                    finding is named `<branch>/<id>` (a ref) wherever it is cited.
     council.json    {"critical": [ITEM], "important": [ITEM], "minor": [ITEM], "corrections": [CORRECTION]}. An ITEM
                     is {title, from: [ref, ...]} and, in `important` and `minor` only, may carry
                     `downgraded_from_critical`: the reason a reviewer's Critical was lowered. A CORRECTION is
@@ -209,11 +210,17 @@ def _judge_findings(doc: dict) -> list[dict]:
             raise _Bad("bad-severity", f"a finding's severity is one of {', '.join(SEVERITIES)}")
         if raw["severity"] == "Critical" and not str(raw.get("what_fails", "")).strip():
             raise _Bad("critical-without-failure", "a Critical names what concretely fails")
-        for key in ("issue", "what_fails", "suggested"):
-            if key in raw:
-                _text(raw[key], key)
-        out.append({"id": ident, "severity": raw["severity"], "issue": raw["issue"],
-                    "what_fails": raw.get("what_fails", ""), "suggested": raw.get("suggested", "")})
+        _text(raw["issue"], "issue")
+        optional = {}
+        for key in ("what_fails", "suggested"):
+            value = raw.get(key, "")
+            # A blank optional field says the same as leaving it out; a value of another type is still refused.
+            if isinstance(value, str) and not value.strip():
+                value = ""
+            else:
+                _text(value, key)
+            optional[key] = value
+        out.append({"id": ident, "severity": raw["severity"], "issue": raw["issue"], **optional})
     return out
 
 
