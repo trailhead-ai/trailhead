@@ -40,6 +40,7 @@
       "Bash(*/scripts/set_aside.py *)",
       "Bash(*/scripts/ready_flip.py *)",
       "Bash(*/scripts/handed_out.py *)",
+      "Bash(*/scripts/spec_adapt.py *)",
       "Bash(*/scripts/criterion_gate.py *)",
       "Bash(*/scripts/observation_gate.py)",
       "Bash(git status --porcelain)",
@@ -980,6 +981,12 @@
       "measures": [
         "skills/_shared/execute.md",
         "scripts/handed_out.py"
+      ]
+    },
+    "build-names-craft-adapt-when-the-slice-has-unadapted-spec-changes": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "scripts/spec_adapt.py"
       ]
     },
     "build-asks-after-the-same-step-fails-twice": {

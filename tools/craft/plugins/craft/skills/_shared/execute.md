@@ -829,6 +829,17 @@ reports every finding, drift lines and the design-doc line together, rather than
 only after the operator has rebased. Execute never commits the design doc itself, so plan's write
 step stays its one owner.
 
+**The adaptation notice.** On the parent-with-children shape only, in the same pass, read which spec
+changes the slice has not adapted to; the listing writes nothing. Run
+`${CLAUDE_PLUGIN_ROOT}/scripts/spec_adapt.py read --spec <spec-name> --parent <parent-name> --entries ""`
+(the spec is the one the parent links) and take the numbers in its `not-adapted` list. When there
+are any, show one line in the build's output before the first dispatch: "The spec has changes this
+slice has not adapted to (change-history entries 4, 6). Run /craft:adapt to adapt it; this build
+goes on as planned." Numbers only, never a criterion's words. When the listing cannot be read (it
+exits non-zero), show "The check for spec changes this slice has not adapted to could not be made;
+the build goes on. Run /craft:adapt to check." Either line is a notice: it never stops the run,
+changes the verdict above, blocks or delays a dispatch, or adapts anything.
+
 ### Claiming the run at first dispatch
 
 **Check the plan's marks before anything is written.** A parent that still carries

@@ -45,6 +45,7 @@ import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
+import slice_steps  # noqa: E402
 import spec_adapt  # noqa: E402
 import worker_guard  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -631,6 +632,74 @@ def test_each_prepare_outcome_is_routed_by_the_shipped_step_file_and_stored_for_
     assert (result["step"], result["outcome"]) == ("prepare", outcome)
     assert first["step"] == steps.load_steps(
         STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]["prepare"]["outcomes"][outcome]
+
+
+def amend_spec_times(lore, times):
+    """Amend the ready spec `times` times through the real `lore record amend`; each amend is one change-history
+    entry made after the parent was created."""
+    for n in range(1, times + 1):
+        shown = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)
+        criteria = {**sp_criteria(), "AC2": f"Second thing works, take {n}. *Verified by: manual check.*"}
+        done = lore(["record", "amend", f"spec/{SPEC}", "--reason", "change the spec", "--initiated-by", "operator",
+                     "--base", shown["revision"]], spec_body(criteria))
+        assert done.returncode == 0, done.stderr
+
+
+def sp_criteria():
+    return {"AC1": "First thing works. *Verified by: automated assertion.*",
+            "AC2": "Second thing works. *Verified by: manual check.*",
+            "AC3": "Third thing works. *Verified by: automated assertion.*"}
+
+
+@pytest.mark.parametrize("amends, adapted, listed", [
+    (0, None, None), (1, None, ["1"]), (3, None, ["1, 2, 3"]), (3, "2", ["1, 3"]), (2, "1,2", None)],
+    ids=["none", "one", "many", "adapted-one-not-named", "all-adapted"])
+def test_prepare_lists_the_spec_entries_the_parent_has_not_adapted_to_by_number_and_changes_no_outcome(
+    amends, adapted, listed, lore, capsys, tmp_path
+):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore, labels=("craft/slice-parent=", *((f"craft/adapted-entries={adapted}",) if adapted else ())))
+    amend_spec_times(lore, amends)
+    before = revisions(lore, [f"spec/{SPEC}", f"task/{PARENT}"])
+
+    rc, fields, err, _ = prepare(lore, capsys, tmp_path)
+
+    assert (rc, fields["outcome"], fields.get("unadapted")) == (0, ["design"], listed), err
+    assert "unadapted-check-failed" not in fields
+    assert revisions(lore, [f"spec/{SPEC}", f"task/{PARENT}"]) == before
+
+
+def test_prepare_says_the_adaptation_check_could_not_be_made_and_still_reaches_its_outcome(lore, capsys, tmp_path):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore, labels=("craft/slice-parent=", "craft/plan-awaiting-approval=", "craft/adapted-entries=oops"))
+    amend_spec_times(lore, 1)
+    before = revisions(lore, [f"spec/{SPEC}", f"task/{PARENT}"])
+
+    rc, fields, err, _ = prepare(lore, capsys, tmp_path)
+
+    assert (rc, fields["outcome"]) == (0, ["stop"]), err
+    assert fields["unadapted-check-failed"] == ["adapted-entries-unreadable"] and "unadapted" not in fields
+    assert revisions(lore, [f"spec/{SPEC}", f"task/{PARENT}"]) == before
+
+
+def test_the_stop_reads_the_stored_prepare_result_for_the_entries_and_for_a_failed_check(plan_world, lore):
+    seed_stop(lore)
+    amend_spec_times(lore, 2)
+    run_id = open_plan_run(plan_world)
+    plan_world.next()
+    run = slice_steps.open_run(str(plan_world.repo), run_id, str(plan_world.vault), env=plan_world.env, runner=lore)
+
+    assert plan_render._unadapted(run) == (["1", "2"], False)
+
+    stored = run.root / plan_steps.RESULT_FILES["prepare"]
+    doc = json.loads(stored.read_text())
+    doc["fields"] = {"unadapted-check-failed": ["lore-failed"]}
+    stored.write_text(json.dumps(doc))
+    assert plan_render._unadapted(run) == ([], True)
+
+    doc["fields"] = {}
+    stored.write_text(json.dumps(doc))
+    assert plan_render._unadapted(run) == ([], False)
 
 
 def test_a_run_a_refusal_ends_says_why_and_what_to_do(plan_world, lore):

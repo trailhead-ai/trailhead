@@ -323,3 +323,28 @@ def test_a_council_step_that_failed_after_a_reshaping_revision_counts_the_tasks_
 @pytest.mark.parametrize("step, outcome", [("prepare", "stop"), ("prepare", "pending")])
 def test_a_step_with_nothing_to_report_adds_no_notice(step, outcome):
     assert pr.render_notice(step, outcome, {}) == []
+
+
+def test_the_entries_the_slice_has_not_adapted_to_are_named_by_number_beside_craft_adapt():
+    text = shown(unadapted=["4", "6"])
+
+    line = next(ln for ln in text.splitlines() if "/craft:adapt" in ln)
+    assert "4, 6" in line and "entries" in line
+    assert text.index(line) < text.index(f"## {pr.HEAD_TASKS}")
+
+
+def test_one_entry_is_named_in_the_singular():
+    line = next(ln for ln in shown(unadapted=["4"]).splitlines() if "/craft:adapt" in ln)
+
+    assert "entry 4" in line and "entries" not in line
+
+
+@pytest.mark.parametrize("over", [{}, {"unadapted": []}, {"unadapted": [], "adapt_check_failed": False}])
+def test_no_unadapted_entry_leaves_the_stop_exactly_as_it_renders_without_one(over):
+    assert shown(**over) == shown() and "/craft:adapt" not in shown(**over)
+
+
+def test_a_check_that_could_not_be_made_is_said_and_names_craft_adapt():
+    line = next(ln for ln in shown(adapt_check_failed=True).splitlines() if "/craft:adapt" in ln)
+
+    assert "could not be made" in line

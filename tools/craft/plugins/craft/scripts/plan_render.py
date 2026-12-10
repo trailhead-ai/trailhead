@@ -37,6 +37,11 @@ The replies, by answer kind (the engine routes each to its step):
                   latter described as a full re-review). Runs a full-scope council review.
     stop          ends the run and changes nothing.
 
+A line after the notice names the spec's change-history entries the slice has not adapted to by number and points at
+`/craft:adapt`, or says the check could not be made; the plan stop acts on neither. They are read from the
+`unadapted` and `unadapted-check-failed` fields the run's prepare step stored, and the line is left out when there
+is nothing to say.
+
 Pure renderers (`render_stop`, `render_notice`) take what they show as arguments; `main` gathers it.
 """
 
@@ -203,12 +208,27 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
     return out
 
 
+def _adapt_line(unadapted: list[str], check_failed: bool) -> str | None:
+    if check_failed:
+        return ("The check for spec changes this slice has not adapted to could not be made; planning goes on. "
+                "Run /craft:adapt to check.")
+    if not unadapted:
+        return None
+    word = "entry" if len(unadapted) == 1 else "entries"
+    return (f"The spec has changes this slice has not adapted to (change-history {word} {', '.join(unadapted)}). "
+            f"Run /craft:adapt to adapt it; planning does not.")
+
+
 def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
                 criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
-                notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False) -> str:
+                notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False, unadapted: list[str] = (),
+                adapt_check_failed: bool = False) -> str:
     out = [f"# Plan stop: {plain(title)}", "", f"Parent: task/{parent}", ""]
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
+    adapt = _adapt_line(list(unadapted), adapt_check_failed)
+    if adapt:
+        out += [adapt, ""]
     blocked = _blockers(criticals, questions, pending)
     if blocked:
         out += [f"## {HEAD_BLOCKERS}", "", "Approval is refused until these are settled:", "", *blocked, ""]
@@ -275,6 +295,13 @@ def _revision_pass(run: steps.Run) -> bool:
     return path.is_file() and steps.read_json(path, "result-missing").get("scope") == "revision"
 
 
+def _unadapted(run: steps.Run) -> tuple[list[str], bool]:
+    """(the entry numbers the prepare step listed as not adapted to, whether its listing could not be read)."""
+    path = run.root / plan_steps.RESULT_FILES["prepare"]
+    fields = steps.read_json(path, "result-missing")["fields"] if path.is_file() else {}
+    return [n for line in fields.get("unadapted", []) for n in line.split(", ") if n], "unadapted-check-failed" in fields
+
+
 def _latest_prior_art_attempt(run: steps.Run) -> str | None:
     """The run-relative path of the highest-numbered prior-art worker attempt folder, or None when there is none."""
     found = []
@@ -311,6 +338,7 @@ def read_view(run: steps.Run, runner) -> dict:
     calls, questions = plan_write.read_plan_calls(read.body)
     answers = plan_approve.read_answers(read.body)
     passes = plan_council.read_passes(read.body)
+    unadapted, check_failed = _unadapted(run)
     return dict(
         parent=run.spec, title=str(read.sidecar.get("title", run.spec)),
         tasks=_tasks(runner, read.vault, run.spec), calls=calls,
@@ -320,7 +348,8 @@ def read_view(run: steps.Run, runner) -> dict:
         if passes else [],
         narrowing=sp._field(read.body, "Narrowed"),
         pending=plan_approve.PENDING_LABEL in gather._labels(read.sidecar), notice=_notice(run),
-        revision_pass=_revision_pass(run), survey_ran_no_search=_survey_ran_no_search(run))
+        revision_pass=_revision_pass(run), survey_ran_no_search=_survey_ran_no_search(run),
+        unadapted=unadapted, adapt_check_failed=check_failed)
 
 
 def _parse(argv: list[str]):

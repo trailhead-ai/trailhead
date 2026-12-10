@@ -1,6 +1,7 @@
 {
   "skills/_shared/execute.md": [
     "agents/executor.md",
+    "skills/adapt/SKILL.md",
     "skills/execute/SKILL.md"
   ],
   "skills/_shared/refine.md": [
