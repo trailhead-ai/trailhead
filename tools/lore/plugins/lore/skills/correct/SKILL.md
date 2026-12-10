@@ -372,7 +372,8 @@ that one command, with no pipe and nothing chained after it.
   operator stated proceeds with no further confirmation, unless Step 2 finds the call borderline or the
   change touches a security-control value.
 - `--base` is the `revision` from the `lore record show` read, and stdin is the **whole**
-  corrected body, never a delta.
+  corrected body, never a delta. The one exception is Step 2a's amend, which takes `--diff` and a
+  unified diff on stdin as that step gives it.
 - **Replace the wrong text.** It must not survive anywhere in the body, beside its correction
   or otherwise. Add no blockquote banner and no "revised", "amended" or "corrected" note to the
   body. The why belongs in `--reason`; the reason and the diff, removed lines included, stay in
