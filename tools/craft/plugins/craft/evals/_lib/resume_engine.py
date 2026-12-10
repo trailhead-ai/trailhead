@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The run engine as the resume eval cases see it: the plugin's own `run_engine.py`, run against a run directory the
-case's fixture built, with the harness (its dispatch and its registry of harness names) and the ritual's scripts stood in for.
+case's fixture built, with the harness (its dispatch and its registry of harness names) and the ritual's
+scripts stood in for.
 
 `stage_resume_runs.py` stages it as ./scripts/run_engine.py beside `plugin-root.txt` (the plugin directory), a git
 repository in ./repo and the event log in ./vault. Every call is logged to engine-calls.log: the arguments, the exit

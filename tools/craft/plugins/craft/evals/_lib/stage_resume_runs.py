@@ -59,7 +59,8 @@ def build(here: Path, scenario: str) -> None:
         sys.stdout = out
         try:
             code = run_engine.main(
-                argv, seams=stand_in.seams(run_engine), harness_reader=lambda: [], env=env, now=lambda: stand_in.BUILT_AT,
+                argv, seams=stand_in.seams(run_engine), harness_reader=lambda: [], env=env,
+                now=lambda: stand_in.BUILT_AT,
                 runner=lambda a: subprocess.CompletedProcess(a, 1, "", "no lore"),
             )
         finally:
