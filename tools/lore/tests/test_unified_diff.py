@@ -167,6 +167,29 @@ def test_zero_count_hunk_whose_starts_disagree_is_refused(replay, body, diff):
     assert exc.value.original_body == body
 
 
+_REPLACE_THEN_INSERT = (
+    "--- a\n+++ b\n@@ -1 +1,2 @@\n-a\n+A1\n+A2\n@@ -1,0 +3 @@\n+X\n"
+)
+_REPLACE_THEN_INSERT_RESULT = "A1\nA2\nX\nb\nc\n"
+_INSERT_AFTER_SHRINK = (
+    "--- a\n+++ b\n@@ -1,2 +1 @@\n-a\n-b\n+AB\n@@ -2,0 +2 @@\n+X\n"
+)
+
+
+def test_zero_count_hunk_after_a_growing_hunk_is_placed_by_the_running_offset():
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, _REPLACE_THEN_INSERT) == (
+        _REPLACE_THEN_INSERT_RESULT,
+        [],
+    )
+    assert rs.reverse_unified_diff(_REPLACE_THEN_INSERT_RESULT, _REPLACE_THEN_INSERT) == _ZERO_COUNT_BODY
+
+
+def test_zero_count_hunk_after_a_shrinking_hunk_is_placed_by_the_running_offset():
+    expected = "AB\nX\nc\n"
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, _INSERT_AFTER_SHRINK) == (expected, [])
+    assert rs.reverse_unified_diff(expected, _INSERT_AFTER_SHRINK) == _ZERO_COUNT_BODY
+
+
 def test_zero_count_insertion_of_blank_line_and_paragraph_keeps_the_blank_line():
     body = "para one\n\npara two\nend\n"
     diff = "--- a\n+++ b\n@@ -3,0 +4,2 @@\n+\n+para three\n"
