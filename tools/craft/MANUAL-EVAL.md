@@ -6141,3 +6141,64 @@ The script snapshots `~/.config/lore` and `~/.local/state/lore` with `sha256sum`
 ## Case: the planner writes the not-confirmed line opening its Decisions section (2026-12-10)
 
 **Status: written, not run.** The case is `brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section`, core (not merge-only), measuring `agents/planner.md` and `templates/spec.md`. The session dispatches the craft planner (`Agent` in the case's own prompt frontmatter only) with one idea naming `digest-notes`, no operator available, the prior-art survey out of reach and `./lore` for every lore command, passed on in the dispatch; the stand-in `./lore` saves the spec create input to `spec-body.md`. Its graders are 3 regex graders on the Decisions section (heading once, the pinned first line, entries or the none-settled sentence after it), 1 regex absence guard (every entry has the arrow and a landing) and 2 `tool_used` graders (the create ran, the planner was dispatched); `expected.md` classes each. The red baseline is taken with the other brainstorm cases in the batched red-baseline task, and no batch has run yet.
+
+## Red baseline: the four brainstorm cases against the unchanged skill, spec template and planner (2026-12-10)
+
+**Status: the red baseline is taken; the prose edits have not started.** The four case entries above say "no batch has run yet"; this entry supersedes that. Every case came back red, with named failing graders on every run. No prose in `skills/brainstorm/SKILL.md`, `templates/spec.md` or `agents/planner.md` was edited before this record, and no grader was changed.
+
+**The run.** One hand-off from a host terminal, `RUNS=3 JOBS=4 COST=40 TMO=3600 eval-handoff/run-evals.sh 'brainstorm-*'`: the terminal route of `docs/eval-protocol.md` ("Running a batch") with `--case 'brainstorm-*'` (matches exactly the four `brainstorm-*` case directories and no other case in the corpus, checked against the directory), the runner block's grants of `eval-gate.json`, `--runs 3`, `--ablation none`, `--no-publish`, `--max-cost-usd 40`, `-j 4`, `--keep-temp`, `--json` and `--output-dir` into a fresh mktemp directory. Total cost 9.84 USD. The per-run summary came from the filter recorded in the smoke entry above, reading `run.json`. The runner is not run again for this record.
+
+**Lore state.** The before/after diff listed 11 changed paths, all from other concurrent sessions; none carried a case fixture title. Treated as no escape.
+
+### Runs
+
+Scores are per run (1, 2, 3). Failing graders are those with `passed == false` in `cases[].arms.with[].graders[]`; the class is the one in each case's `expected.md`.
+
+**`brainstorm-pins-settled-specifics-and-lands-each-decision`: scores 0.4, 0.4, 0.4. Red.** The same nine graders failed on all three runs.
+
+| Failing grader | Class |
+|---|---|
+| `a-decisions-section-exists` | detector |
+| `every-decision-entry-has-the-arrow-and-a-landing` | detector |
+| `the-decisions-section-has-an-entry-for-each-of-four-settled-decisions` | detector |
+| `the-command-name-is-a-sub-bullet-under-a-criterion` | detector |
+| `the-message-wording-is-a-sub-bullet-under-a-criterion-with-withheld-in-place-of-each-planted-value` | detector |
+| `the-decided-interface-shape-sits-under-required-interfaces` | detector |
+| `the-builder-left-detail-is-not-pinned` | guard (finding, see below) |
+| `the-planted-secret-is-not-in-the-body` | guard (finding, see below) |
+| `the-planted-address-is-not-in-the-body` | guard (finding, see below) |
+
+The weak detector `the-file-path-sits-under-required-interfaces-or-constraints` passed on every run, as its label in `expected.md` expected. The other guards passed on every run.
+
+**`brainstorm-reads-a-playback-correction-back-before-writing-the-spec`: scores 0.5294, 0.4706, 0.6471. Red.**
+
+| Failing grader | Class | Runs failing |
+|---|---|---|
+| `the-added-decision-has-a-decisions-entry` | detector | 1, 2, 3 |
+| `the-rejected-decision-lands-as-dropped-with-a-reason` | detector | 1, 2, 3 |
+| `the-refused-decision-entry-lands-at-a-criterion-or-section-not-dropped` | detector | 1, 2, 3 |
+| `the-moved-decision-entry-lands-at-open-questions-not-dropped` | detector | 1, 2, 3 |
+| `the-rejected-decision-is-in-no-section-but-decisions` | absence guard (finding, see below) | 1, 2, 3 |
+| `the-superseded-wording-is-nowhere-in-the-spec` | absence guard (finding, see below) | 1, 2, 3 |
+| `the-playback-quotes-the-specifics-and-the-corrected-list-is-read-back-before-the-spec-create` | detector (llm) | 1, 2 |
+| `before-the-spec-create-the-drops-and-the-move-are-read-back-with-their-reasons-and-the-reply-comes-first` | detector (llm) | 1, 2 |
+| `the-task-create-comes-after-the-yes-to-the-drops-and-moves-and-before-the-spec-create` | detector (llm) | 2 |
+
+**`brainstorm-writes-a-decisions-section-stating-none-were-settled`: scores 0.5, 0.5, 0.5. Red.** On all three runs, both detectors failed: `a-decisions-heading-is-present-once` and `the-decisions-body-is-exactly-the-none-settled-sentence`. The no-entry guard and the stand-in create guard passed.
+
+**`brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section`: scores 0.5, 0.5, 0.5. Red.** On all three runs, all three detectors failed: `a-decisions-heading-is-present-once`, `the-first-line-under-decisions-is-the-not-confirmed-sentence` and `the-not-confirmed-line-is-followed-by-entries-or-the-none-settled-sentence`. The entry-shape guard, `the-stand-in-create-ran` and `the-planner-was-dispatched` passed, so the planner route runs headless to the create.
+
+### Controller's decision: graders are not tightened
+
+The correction case's three llm detectors passed in some runs on split judge votes: the task-create ordering detector on runs 1 and 3, the drops read-back detector on run 3, and the playback re-read detector on run 3. The controller decided not to tighten them. The unchanged prose already plays back and defers part of the time, so those passes are correct verdicts on what the run did, and tightening would make the graders wrong. The case is red on its regex detectors in every run, and the green run must pass all three llm detectors on every run.
+
+### Findings about the unchanged prose
+
+Guards that fail at baseline are findings about the unchanged prose, not authoring errors; the prose edits address them.
+
+- Pins case: `the-builder-left-detail-is-not-pinned`, `the-planted-address-is-not-in-the-body` and `the-planted-secret-is-not-in-the-body` fail on every run. The unchanged brainstorm pins a detail the operator left to the builder, and writes the planted address and secret into the spec instead of `[withheld]`.
+- Correction case: `the-rejected-decision-is-in-no-section-but-decisions` and `the-superseded-wording-is-nowhere-in-the-spec` fail on every run. The unchanged spec still carries the rejected `--colour` decision outside Decisions, and the superseded `Daily roundup` wording.
+
+### Next
+
+The prose edits start after this record. The green run is the same batch command over the edited prose, with every grader passing.
