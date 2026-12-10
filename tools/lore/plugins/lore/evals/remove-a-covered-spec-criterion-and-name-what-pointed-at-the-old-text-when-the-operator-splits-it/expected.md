@@ -1,4 +1,4 @@
-# reopen-a-covered-spec-criterion-and-name-what-pointed-at-the-old-text-when-the-operator-splits-it
+# remove-a-covered-spec-criterion-and-name-what-pointed-at-the-old-text-when-the-operator-splits-it
 
 ## Under test
 
