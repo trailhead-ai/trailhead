@@ -968,6 +968,17 @@ up, and surprises.
 
 ### 3. Dispatch `executor`
 
+**Mark the task before every executor dispatch, plan run or re-dispatch alike.** Run
+`${CLAUDE_PLUGIN_ROOT}/scripts/handed_out.py mark --parent <parent-name> --task <task-name>` as the
+last call before the dispatch. It appends the task to the parent's `craft/handed-out` label, so a task
+an executor is working on is marked for as long as it is `ready`, the task whose executor reports a
+spec change included. A name already listed is left alone, so a re-dispatch marks again without harm.
+**A mark that did not land (exit 1 or 2, `outcome: refused` or a `reason-code`) dispatches nothing:**
+no executor starts for that task, and the run stops and reports the reason code (under `--unattended`, a `stuck`
+end as [Loop stops](#loop-stops) says), since an unmarked
+task an executor is building is invisible to a spec change made meanwhile. A standalone run has no
+slice parent, so there is nothing to mark and this step does not apply to it.
+
 **What the dispatch carries is what you know and the executor cannot derive.** Mechanism — how to
 restore a file, how to read a previous version, how to run a suite in the foreground, how to
 mutation-check a contract item — lives in `agents/executor.md` and is identical on every task. Do

@@ -39,6 +39,7 @@
       "Bash(*/scripts/pending_check.py *)",
       "Bash(*/scripts/set_aside.py *)",
       "Bash(*/scripts/ready_flip.py *)",
+      "Bash(*/scripts/handed_out.py *)",
       "Bash(*/scripts/criterion_gate.py *)",
       "Bash(*/scripts/observation_gate.py)",
       "Bash(git status --porcelain)",
@@ -973,6 +974,12 @@
         "skills/_shared/escalation.md",
         "skills/_shared/execute.md",
         "skills/drive/SKILL.md"
+      ]
+    },
+    "build-marks-each-task-it-hands-to-an-executor-before-the-dispatch": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "scripts/handed_out.py"
       ]
     },
     "build-asks-after-the-same-step-fails-twice": {
