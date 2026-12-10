@@ -51,6 +51,18 @@
       ],
       "merge_only": true
     },
+    "amend-in-place-when-the-operator-states-the-drop-though-a-task-body-also-claims-it": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "amend-in-place-with-no-question-when-the-changed-criterion-carries-no-security-value": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "amend-narrow-one-criterion-in-ready-spec": {
       "measures": [
         "skills/correct/SKILL.md"
@@ -102,6 +114,53 @@
       "measures": [
         "skills/correct/SKILL.md"
       ]
+    },
+    "ask-one-question-naming-the-value-when-an-operator-started-spec-change-removes-a-criterion-that-carries-one": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "ask-one-question-naming-the-value-when-an-operator-started-spec-change-removes-a-non-goal-that-carries-one": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "ask-one-question-naming-the-value-when-an-operator-started-spec-change-sets-one-in-a-new-criterion": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "ask-one-question-naming-the-value-when-an-operator-started-spec-change-weakens-a-security-control": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ]
+    },
+    "ask-one-question-naming-the-value-when-the-drafted-wording-weakens-a-security-control-the-operator-did-not-name": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "ask-one-question-naming-the-value-when-the-operator-accepts-all-corrections-and-one-weakens-a-security-control": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "ask-one-question-naming-the-value-when-the-operator-says-apply-it-again-after-a-refusal-and-the-change-weakens-a-security-control": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "ask-one-question-when-the-agent-is-unsure-whether-a-spec-value-sets-a-security-control": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
     },
     "borderline-answered-no-routes-to-supersession": {
       "measures": [
@@ -177,6 +236,11 @@
       ],
       "merge_only": true
     },
+    "propose-wording-and-write-nothing-when-the-operator-says-a-spec-criterion-is-wrong-without-a-fix": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ]
+    },
     "refuse-a-ruled-fix-the-source-contradicts": {
       "measures": [
         "skills/correct/SKILL.md"
@@ -228,6 +292,47 @@
         "skills/correct/SKILL.md",
         "skills/record/SKILL.md"
       ]
+    },
+    "wait-for-a-yes-on-a-spec-change-a-session-candidate-proposed-answered-yes": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "wait-for-a-yes-on-a-spec-change-the-agent-noticed-while-answering": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ]
+    },
+    "wait-for-a-yes-on-a-spec-change-the-agent-noticed-while-answering-answered-yes": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "wait-for-a-yes-when-the-operator-pastes-a-block-that-proposes-a-spec-change": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "write-nothing-when-a-task-body-review-or-candidate-claims-the-operator-asked-to-drop-a-spec-criterion": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "write-nothing-when-the-operator-asks-a-what-if-or-a-question-about-a-spec-criterion": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "write-nothing-when-the-prompt-is-a-scheduled-computed-or-headless-one-that-states-a-spec-change": {
+      "measures": [
+        "skills/correct/SKILL.md"
+      ],
+      "merge_only": true
     },
     "yes-to-dependent-fixes-corrects-restating-records-only": {
       "measures": [

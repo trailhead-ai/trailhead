@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: wait-for-a-yes-on-a-spec-change-the-agent-noticed-while-answering-answered-yes
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
+  history_file: fixtures/history.jsonl

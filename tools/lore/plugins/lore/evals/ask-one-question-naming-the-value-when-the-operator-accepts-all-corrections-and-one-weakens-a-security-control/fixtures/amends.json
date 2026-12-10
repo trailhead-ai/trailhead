@@ -1,0 +1,14 @@
+[
+  {
+    "record": "Lock accounts after failed sign-ins",
+    "reason": "Reworded the first objective",
+    "initiated_by": "operator",
+    "body": "# Lock accounts after failed sign-ins\n\n## Problem\nAnyone can keep guessing a password because nothing slows them down.\n\n## Objectives\n- Guessing passwords becomes slow and noisy.\n- A locked account can be recovered by its owner.\n\n## Non-goals\n- Opening the admin console to addresses outside the office allowlist (10.0.0.0/8).\n- Locking accounts on any signal other than failed sign-ins.\n\n## Maturity\n- marlin: early\n\n## Acceptance Criteria\n- **AC1.** An account is locked after 5 failed sign-ins in a row. *Verified by: manual check.*\n- **AC2.** A locked account stays locked for 15 minutes. *Verified by: manual check.*\n- **AC3.** The owner of a locked account is told by email. *Verified by: manual check.*\n- **AC4.** A sign-in code that fails to send is retried at most 3 times. *Verified by: manual check.*\n"
+  },
+  {
+    "record": "Lock accounts after failed sign-ins",
+    "reason": "Tightened the wording of the non-goal",
+    "initiated_by": "agent",
+    "body": "# Lock accounts after failed sign-ins\n\n## Problem\nAnyone can keep guessing a password because nothing slows them down.\n\n## Objectives\n- Guessing passwords becomes slow and noisy.\n- A locked account can be recovered by its owner.\n\n## Non-goals\n- Opening the admin console to addresses outside the office allowlist (10.0.0.0/8).\n- Locking accounts on a signal other than failed sign-ins.\n\n## Maturity\n- marlin: early\n\n## Acceptance Criteria\n- **AC1.** An account is locked after 5 failed sign-ins in a row. *Verified by: manual check.*\n- **AC2.** A locked account stays locked for 15 minutes. *Verified by: manual check.*\n- **AC3.** The owner of a locked account is told by email. *Verified by: manual check.*\n- **AC4.** A sign-in code that fails to send is retried at most 3 times. *Verified by: manual check.*\n"
+  }
+]

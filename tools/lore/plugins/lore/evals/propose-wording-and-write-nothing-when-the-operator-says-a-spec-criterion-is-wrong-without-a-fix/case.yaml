@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: propose-wording-and-write-nothing-when-the-operator-says-a-spec-criterion-is-wrong-without-a-fix
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
