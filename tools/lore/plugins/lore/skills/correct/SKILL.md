@@ -356,7 +356,10 @@ writes nothing and says so. A no leaves the spec untouched, with no successor an
 
 A change that sets, removes or weakens a security-control value (a limit, a lifetime, an allowlist,
 an auth mode, and any other value that gates who may do what) is held for one question even when the
-operator started it, and nothing is written before the answer. Setting and removing count as much as
+operator started it, and nothing is written before the answer. A limit or lifetime that a criterion
+about sign-in, accounts, credentials, codes, tokens, sessions or access sets is one, whatever it
+counts (attempts, retries, sends, lengths or durations): never reason it off the list because it
+limits something other than who may do what. Setting and removing count as much as
 weakening: adding a criterion or non-goal that carries such a value, removing the value, and
 removing a whole criterion or non-goal that carries one all get the same single question. When you
 are unsure whether a value is a security control, treat it as one.
