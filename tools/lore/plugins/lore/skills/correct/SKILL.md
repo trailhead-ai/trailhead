@@ -11,9 +11,10 @@ when the change moves that scope. This skill decides when to act, then makes tha
 carries out the route.
 
 Every body this skill writes goes on stdin as a heredoc. Where it says to close that heredoc with
-`EOF`, use instead any delimiter word that is not the whole of any line of the body you are
-writing (a body you re-emit from a read-back included), and use it in both places. If no such
-word can be found, write nothing and report why.
+`EOF`, use instead any delimiter word of letters, digits and underscores only (`[A-Za-z0-9_]+`)
+that is not the whole of any line of the body you are writing (a body you re-emit from a
+read-back included), and use it in both places. If no such word can be found, write nothing and
+report why.
 
 Every `<kind>` and `<name>` this skill puts into a command, on every route, whether it comes from
 the operator's message or from vault output, must match `^[a-z0-9][a-z0-9-]*$` before it is used;
