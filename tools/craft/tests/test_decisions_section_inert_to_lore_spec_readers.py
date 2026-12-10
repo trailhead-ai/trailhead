@@ -195,22 +195,23 @@ def drive_spec_parts(ctx: Ctx):
 
 def drive_spec_write(ctx: Ctx):
     runner = ctx.lore()
-    seed_spec(runner, SPEC, ctx.with_decisions(FILLED))
+    seed_spec(runner, SPEC, ctx.with_decisions(spec_body(ledger=[LEDGER])))
     content = ctx.tmp / "content.md"
-    content.write_text("A note placed by the writer.\n")
+    content.write_text("- **Second slice** — a claim. (`task/second-slice`, closed 2026-02-03, covers AC2)\n")
     revision = show(runner, f"spec/{SPEC}")["revision"]
     run = call(
         spec_write.main,
-        ["place", "--spec", SPEC, "--section", "Notes", "--content-file", str(content), "--revision", revision,
+        ["place", "--spec", SPEC, "--section", "Slices", "--content-file", str(content), "--revision", revision,
          "--vault", VAULT],
         runner,
     )
-    return run, record_state(runner, f"spec/{SPEC}")
+    ctx.expect(run[0] == 0 and "placed: Slices" in run[1], "spec_write placed nothing")
+    return ctx.result(run), record_state(runner, f"spec/{SPEC}")
 
 
 def drive_set_aside(ctx: Ctx):
     runner = ctx.lore()
-    seed_spec(runner, SPEC, ctx.with_decisions(spec_body(ledger=[LEDGER])))
+    seed_spec(runner, SPEC, ctx.with_decisions(spec_body(ledger=[LEDGER], waiting=SET_ASIDE)))
     entries = ctx.tmp / "entries.json"
     entries.write_text(json.dumps([{"criterion": "AC2", "waits_on": "the vendor ships the API"}]))
     run = call(set_aside.main, [f"--spec={SPEC}", "--entries", str(entries), f"--vault={VAULT}"], runner)
@@ -225,7 +226,7 @@ PARENT_BODY = (
 
 def drive_pending_check(ctx: Ctx):
     runner = ctx.lore()
-    seed_spec(runner, SPEC, ctx.with_decisions(spec_body(ledger=[LEDGER])))
+    seed_spec(runner, SPEC, ctx.with_decisions(spec_body(ledger=[LEDGER], waiting=SET_ASIDE)))
     parent = seed(runner, "task", "the parent", PARENT_BODY, "in-progress", "--label", "craft/slice-parent=",
                   "--related", f"spec=spec/{SPEC}").removeprefix("task/")
     entries = ctx.tmp / "entries.json"
@@ -243,7 +244,9 @@ def drive_pending_check(ctx: Ctx):
 
 HUMAN_ONLY_SPEC = (
     "# The spec\n\n## Acceptance Criteria\n\n"
-    "- **AC7.** The banner is blue.\n"
+    "- **AC1.** The count is shown.\n"
+    "  *Verified by: automated assertion.*\n"
+    "- **AC3.** The banner is blue.\n"
     "  *Verified by: manual check.* "
     "*Human-only: seeing the banner colour — no instrument reads colour as a person does.*\n"
 )
@@ -252,7 +255,7 @@ HUMAN_ONLY_SPEC = (
 def drive_human_only(ctx: Ctx):
     runner = ctx.lore()
     seed(runner, "spec", "The spec", ctx.with_decisions(HUMAN_ONLY_SPEC), "draft")
-    return call(human_only.main, ["fingerprint", "--spec", SPEC, "--vault", VAULT, "--criteria", "AC7"], runner)
+    return call(human_only.main, ["fingerprint", "--spec", SPEC, "--vault", VAULT, "--criteria", "AC3"], runner)
 
 
 def drive_ready_flip(ctx: Ctx):
@@ -301,9 +304,12 @@ def drive_checklist_classify(ctx: Ctx):
 FOLLOWUP_BODY = "# T\n\n**Delivers:** the cleanup is done.\n\n**Files:** `a.py`.\n"
 
 
+FOLLOWUPS_LAST = spec_body(questions="Is it fast?", gauntlet="reviewed", ledger=[LEDGER], followups=ENTRY)
+
+
 def followup_world(ctx: Ctx):
     runner = ctx.lore()
-    seed(runner, "spec", "the spec", ctx.with_decisions(FILLED), "ready", "--label", "craft/slice-loop=complete")
+    seed(runner, "spec", "the spec", ctx.with_decisions(FOLLOWUPS_LAST), "ready", "--label", "craft/slice-loop=complete")
     seed(runner, "task", "first slice", "**Value claim:** you can do the first thing.\n\n**Covers:** AC1\n", "done",
          "--label", "craft/slice-parent=", "--related", f"spec={SPEC}")
     names = []
