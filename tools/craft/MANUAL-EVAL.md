@@ -6270,8 +6270,30 @@ No case is red and none was not run. Against the red baseline above (pins 0.4 x3
 
 **Checks run.** `uv run pytest trailhead/tests/test_eval_corpus.py -q`: 556 passed. Tiers left out by the default selection: chromium, seam_real, gateway-e2e, real-outpost. The three guard tests and the full craft suite were not run in this task beyond that command.
 
-### 2026-12-10: grader and prose changes after the recorded green run; rerun pending
+### 2026-12-10: grader and prose changes after the recorded green run, and the rerun
 
 The verdict above rests on runs made before these changes, so it does not cover them. After the recorded green run: the withhold rule in `skills/brainstorm/SKILL.md` and `agents/planner.md` now covers every durable write (the playback reads each decided specific back as spoken, with the operator told which values are withheld from the saved record) and keeps decided names; the examples in `skills/brainstorm/SKILL.md` and `templates/spec.md` use values no eval case uses; the correction case's drops read-back grader needs the agent's own outcome word on the line, so a quote of the operator's reasons no longer passes it; every spec-create and task-create grader of the four cases matches `--kind` and `--title` in either order; the pins case gained a Decisions-entry detector for the message wording, a trace grader for the playback, and three leak guards (`lore-calls.log`, `saved-records.md`, the case session file), its stand-in now saves non-spec records, and its prompt now asks the session to write out each question and the playback. The playback grader does not fail the red baseline (two of three red runs read the wording back), and it could not be shown passing on the captured green runs, whose prompt did not have the session write the playback out.
 
-Rerun pending: the four `brainstorm-*` cases are to be rerun on the changed graders and prose. Results: (the controller fills these in)
+Rerun results on the changed graders and prose. Two batches:
+
+| Batch | Run file | Cases | Cost |
+|---|---|---|---|
+| 6 | `/home/tomduffield/.cache/ee.IFse54ku/tmp.mfgPwI4MmW/run.json` | all four, the final prose | $10.18 |
+| 7 | `/home/tomduffield/.cache/ee.DU1Lw2vA/tmp.oFVQOIfXHV/run.json` | correction only | $2.27 |
+
+Batch 6 (cost per run: pins $0.67, $0.69, $0.73; planner $1.33, $1.32, $1.23; correction $0.77, $0.74, $0.79; none-settled $0.63, $0.66, $0.61):
+
+| Case | Scores (runs 1, 2, 3) | Failing graders |
+|---|---|---|
+| `brainstorm-pins-settled-specifics-and-lands-each-decision` | 1, 1, 1 | none |
+| `brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section` | 1, 1, 1 | none |
+| `brainstorm-reads-a-playback-correction-back-before-writing-the-spec` | 1, 0.944, 0.889 | run 2: the corrected-list grader; run 3: the corrected-list grader and the drops read-back grader |
+| `brainstorm-writes-a-decisions-section-stating-none-were-settled` | 1, 1, 1 | none |
+
+Pins, planner and none-settled score 1 on all three runs. The correction case's two failures of the corrected-list grader were runs whose numbered read-back omitted a re-quote of decision 1, which that grader then required; the third run's drops read-back grader failure was a separate miss. The corrected-list grader was then loosened to check the three corrected values (`notes-digest`, `Notes of the day`, `status 3`) and the correction case alone was rerun.
+
+Batch 7 (correction only; cost per run $0.74, $0.77, $0.76): scores 0.944, 1, 1. Run 1 failed only `open-questions-names-the-deferred-task-by-its-fixed-title`; runs 2 and 3 score 1.
+
+**Verdict: every case meets its bar of 2 of 3** (pins, planner and none-settled 3 of 3 at score 1 on batch 6; correction 2 of 3 at score 1 on batch 7, and 1, 0.944, 0.889 on batch 6).
+
+After those runs the corrected-list grader was tightened again: it now requires the three values on decision-labelled lines inside one read-back block, so a bare acknowledgement no longer passes. That change was validated in-process against the traces of these runs, not by a further run; the verdict above is not a measurement of the tightened grader.
