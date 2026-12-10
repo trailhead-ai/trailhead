@@ -17,9 +17,10 @@ from pathlib import Path
 
 import pytest
 from _lore_runner import LoreRunner
+from _waiting_entry import check_entry_with_history
 from test_run_engine import AGENTS, SPEC, Stub, World, hermetic  # noqa: F401
 from test_run_dir import env_for, make_repo
-from test_slice_prepare import FOLDED, ONE, SET_ASIDE
+from test_slice_prepare import FOLDED, ONE, SET_ASIDE, TWO
 from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
@@ -625,6 +626,56 @@ def test_a_complete_spec_is_finished_without_asking_a_worker(slice_world, lore):
 
     assert "craft/slice-loop=complete" in labels_of(lore)
     assert slice_world.stub.dispatch_calls == []
+
+
+QUEUE_HEADINGS = ("waiting:", "deferred, no linked task (distill each by target):")
+
+
+def distill_queue_lists(lore) -> dict[str, list[str]]:
+    """The names `lore distill-queue` lists under each heading, read only after a clean exit."""
+    got = lore(["distill-queue"])
+    assert got.returncode == 0, got.stderr
+    lists: dict[str, list[str]] = {heading: [] for heading in QUEUE_HEADINGS}
+    under = None
+    for line in got.stdout.splitlines():
+        if line in lists:
+            under = line
+        elif line.startswith("  ") and under:
+            lists[under].append(line.split()[0])
+    return lists
+
+
+@pytest.mark.parametrize(
+    "first, second, outcome",
+    [
+        ("passed", "passed", "complete"),
+        ("closed", "closed", "complete"),
+        ("released", "released", "complete"),
+        ("closed", "passed", "complete"),
+        (None, None, "waiting"),
+        ("closed", None, "waiting"),
+    ],
+    ids=["passed-passed", "closed-closed", "released-released", "closed-passed", "waiting-waiting", "closed-waiting"],
+)
+def test_a_spec_the_loop_completed_is_queued_for_distilling_only_when_every_waiting_entry_has_ended(
+    first, second, outcome, slice_world, lore
+):
+    waiting = check_entry_with_history("AC1", first) + check_entry_with_history("AC2", second)
+    seed_spec(lore, SPEC, spec_body(TWO, ledger=[], waiting=waiting))
+    seed_done_slice(lore, SPEC, covers="AC1, AC2")
+    slice_world.open()
+    ask = slice_world.next().json
+    result = json.loads((slice_world.run_root() / "prepare-result.json").read_text())
+    assert (ask["step"], result["outcome"]) == ("stop-result", outcome)
+
+    answer(slice_world, "confirm")
+    slice_world.next()
+
+    queue = distill_queue_lists(lore)
+    queued = any(name.endswith(f"/spec/{SPEC}") for name in queue[QUEUE_HEADINGS[0]])
+    deferred = any(name.endswith(f"/spec/{SPEC}") for name in queue[QUEUE_HEADINGS[1]])
+    finished = outcome == "complete"
+    assert ("craft/slice-loop=complete" in labels_of(lore), queued, deferred) == (finished, finished, False)
 
 
 def test_confirming_a_stopped_prepare_records_the_stop_with_the_entries_that_caused_it(slice_world, lore):
