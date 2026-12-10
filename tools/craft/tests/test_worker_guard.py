@@ -604,6 +604,30 @@ class TestReadScope:
             role="prior-art-scout",
         )
 
+    def test_the_scout_may_read_its_current_steps_own_step_file(self, world, scout):
+        step_file = scout.parents[1] / "step.json"
+
+        assert step_file.is_file()
+        allowed(world.call(world.payload("Read", {"file_path": str(step_file)}, agent=SCOUT)))
+
+    @pytest.mark.parametrize("other_dir", ["a different step", "the same step at a different seq"])
+    def test_the_scout_cannot_read_another_steps_step_file(self, world, scout, other_dir):
+        own = scout.parents[1].name
+        name = {"a different step": "0000-other", "the same step at a different seq": "0099-" + own.split("-", 1)[1]}[
+            other_dir
+        ]
+        assert name != own
+        other = world.root / "steps" / name
+        other.mkdir(parents=True)
+        (other / "step.json").write_text("{}")
+
+        denied(
+            world.call(world.payload("Read", {"file_path": str(other / "step.json")}, agent=SCOUT)),
+            "Read",
+            "read-outside-scope",
+            role="prior-art-scout",
+        )
+
     def test_the_scout_cannot_search_its_run_directory_or_working_tree(self, world, scout):
         for path in (world.root, world.repo):
             denied(

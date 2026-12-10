@@ -31,9 +31,9 @@ For a run worker the guard denies:
                           of the run the worker belongs to (the union of its candidate runs' directories when
                           several are open), or one of the role's declared procedure files; a worker whose
                           step holds a web tool may read only its step's declared input files in the run
-                          directory, its own attempt folder and its procedure. Compared after
-                          `os.path.realpath` and case-sensitively, never casefolded to allow. The vault and
-                          plugin rules are judged first and keep their names;
+                          directory, its own step's step.json, its own attempt folder and its procedure.
+                          Compared after `os.path.realpath` and case-sensitively, never casefolded to allow.
+                          The vault and plugin rules are judged first and keep their names;
     no-open-run           any call when no run is open for the working directory's repository;
     ambiguous-run         a write by a role that is the current worker of more than one open run of the
                           working directory's repository when its target is inside none of those runs' open
@@ -610,6 +610,8 @@ def reads_outside_scope(role: str, targets: list[str], cwd: str, env, steps: lis
         here = [s for s in steps if s["agent"] == role and state is not None and s["name"] == state.step]
         for entry in here:
             files.update(os.path.realpath(os.path.join(real, name)) for name in entry["inputs"] or [])
+            step_file = os.path.join(real, run_dir.STEPS_DIR, f"{state.seq:04d}-{state.step}", run_dir.STEP_FILE)
+            files.add(os.path.realpath(step_file))
             branch = state.branches.get(entry["branch"])
             if branch is not None and branch.open:
                 parts = run_dir._attempt_parts(state, entry["branch"], branch.last)
