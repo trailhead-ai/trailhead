@@ -1028,3 +1028,46 @@ def test_a_manifest_listing_a_member_that_is_not_directly_inside_the_root_is_not
     read_lone(root, gh)
     assert not marker.exists()
     assert gh.calls == []
+
+
+@pytest.mark.parametrize("injected", ["count", "parameters"])
+def test_config_injected_through_the_environment_does_not_change_the_origin_read(tmp_path, monkeypatch, injected):
+    if injected == "count":
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", "remote.origin.url")
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://github.com/x/injected.git")
+    else:
+        monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'remote.origin.url=https://github.com/x/injected.git'")
+    gh = Gh()
+    res = read_lone(lone(tmp_path), gh)
+    assert gh.repos == ["o/r"]
+    assert res.states == {PARENT: "unshipped"}
+
+
+@pytest.mark.parametrize("name", ["GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES",
+                                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"])
+def test_every_repository_selecting_variable_is_dropped_from_the_git_environment(name, monkeypatch):
+    monkeypatch.setenv(name, "/nonexistent")
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen.update(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(ship_state.subprocess, "run", fake_run)
+    ship_state._git(["status"], ".")
+    assert name not in seen
+    assert seen["GIT_OPTIONAL_LOCKS"] == "0"
+
+
+def test_a_git_variable_that_does_not_select_a_repository_or_config_still_reaches_git(monkeypatch):
+    monkeypatch.setenv("GIT_DIR_LABEL", "kept")
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen.update(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(ship_state.subprocess, "run", fake_run)
+    ship_state._git(["status"], ".")
+    assert seen["GIT_DIR_LABEL"] == "kept"

@@ -72,6 +72,10 @@ DEFAULT_BUDGET_SECONDS = 240
 GIT_TIMEOUT_SECONDS = 30
 LABEL_MAX = 200
 
+_GIT_STRIP_RE = re.compile(
+    r"GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|NAMESPACE|CEILING_DIRECTORIES"
+    r"|ALTERNATE_OBJECT_DIRECTORIES|PREFIX|CONFIG_COUNT|CONFIG_PARAMETERS|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)"
+)
 LABEL_RE = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._/-]*")
 MEMBER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 WORKTREE_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]*")
@@ -177,7 +181,7 @@ def _git(args, cwd):
         return subprocess.run(
             ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd,
             capture_output=True, text=True, errors="replace", timeout=GIT_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL,
-            env={**{k: v for k, v in os.environ.items() if k not in run_dir._GIT_ENV_STRIP}, "GIT_OPTIONAL_LOCKS": "0"},
+            env={**{k: v for k, v in os.environ.items() if not _GIT_STRIP_RE.fullmatch(k)}, "GIT_OPTIONAL_LOCKS": "0"},
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return subprocess.CompletedProcess(args, 127, "", "")
