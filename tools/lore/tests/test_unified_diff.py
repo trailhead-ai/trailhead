@@ -121,6 +121,52 @@ def test_zero_count_deletion_applies_and_reverses_to_the_original(diff, expected
     assert rs.reverse_unified_diff(expected, diff) == _ZERO_COUNT_BODY
 
 
+# Literal ``/usr/bin/diff -U0`` output of Apple's BSD diff: its zero-count side
+# starts at the line itself where GNU names the line before, so the other side's
+# start decides where the hunk sits.
+_APPLE_INSERTIONS = [
+    pytest.param("--- a\n+++ b\n@@ -1,0 +1 @@\n+X\n", "X\na\nb\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -1,0 +2 @@\n+X\n", "a\nX\nb\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3,0 +4 @@\n+X\n", "a\nb\nc\nX\n", id="end"),
+]
+
+_APPLE_DELETIONS = [
+    pytest.param("--- a\n+++ b\n@@ -1 +1,0 @@\n-a\n", "b\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -2 +1,0 @@\n-b\n", "a\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3 +2,0 @@\n-c\n", "a\nb\n", id="end"),
+]
+
+
+@pytest.mark.parametrize("diff,expected", _APPLE_INSERTIONS + _APPLE_DELETIONS)
+def test_apple_zero_count_hunk_reverses_to_the_original(diff, expected):
+    assert rs.reverse_unified_diff(expected, diff) == _ZERO_COUNT_BODY
+
+
+@pytest.mark.parametrize("diff,expected", _APPLE_INSERTIONS + _APPLE_DELETIONS)
+def test_apple_zero_count_hunk_lands_where_the_other_side_says(diff, expected):
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, diff) == (expected, [])
+
+
+@pytest.mark.parametrize(
+    "replay,body,diff",
+    [
+        pytest.param(
+            rs.apply_unified_diff, _ZERO_COUNT_BODY, "--- a\n+++ b\n@@ -1,0 +3 @@\n+X\n", id="apply-starts-disagree"
+        ),
+        pytest.param(
+            rs.apply_unified_diff, _ZERO_COUNT_BODY, "--- a\n+++ b\n@@ -2,0 +1 @@\n+X\n", id="apply-before-top"
+        ),
+        pytest.param(
+            rs.reverse_unified_diff, "b\nc\n", "--- a\n+++ b\n@@ -3 +1,0 @@\n-a\n", id="reverse-starts-disagree"
+        ),
+    ],
+)
+def test_zero_count_hunk_whose_starts_disagree_is_refused(replay, body, diff):
+    with pytest.raises(rs.DiffRejectError) as exc:
+        replay(body, diff)
+    assert exc.value.original_body == body
+
+
 def test_zero_count_insertion_of_blank_line_and_paragraph_keeps_the_blank_line():
     body = "para one\n\npara two\nend\n"
     diff = "--- a\n+++ b\n@@ -3,0 +4,2 @@\n+\n+para three\n"
