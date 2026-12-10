@@ -86,8 +86,12 @@ which setting), never a character, length, prefix, suffix or encoding detail.
   2a's "A change that waits for a yes" says, and write nothing before the yes.
 
   ```bash
-  lore record create --kind task --title "<what is to be corrected>" --related <kind>=<name>
+  lore record create --kind task --title '<what is to be corrected>' --related <kind>=<name>
   ```
+
+  The title is one line, wrapped in single quotes, never double quotes, and holds only letters,
+  digits, spaces and `.` `:` `/` `_` `-`: every other character, quote characters included, is
+  left out, so a record or review title that holds `$( )` or a backtick expands nothing.
 
   Give the body on stdin as a heredoc: end that command line with `<<'EOF'` (the preamble's delimiter in place of `EOF` when it picks one), put the body on
   the lines that follow, and close it with a line holding only that delimiter. Run it as that one
