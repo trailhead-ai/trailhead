@@ -682,23 +682,19 @@ def _open_runs(ctx: Ctx, pl: Placement) -> list[tuple[dict, str]]:
     return out
 
 
-def list_open_runs(ctx: Ctx, repo: str) -> list[dict]:
-    """The open runs of the placement `repo` is in, oldest run id first, as {run, ritual, spec, since_seconds,
-    holder, held_here}: seconds since the run's last event, the host holding the run, and whether it is this one.
-    Reads only: a skipped log line is warned about on stderr, as `status` does, and every command that then acts
-    on a run re-reads its log and fails closed."""
+def list_open_runs(ctx: Ctx, repo: str, *, holders: bool = False) -> list[dict]:
+    """The open runs of the placement `repo` is in, oldest run id first, as {run, ritual, spec, since_seconds}
+    (seconds since the run's last event); with `holders`, each also names its `holder` host and whether this
+    host holds it (`held_here`). Reads only: a skipped log line is warned about on stderr, as `status` does, and
+    every command that then acts on a run re-reads its log and fails closed."""
     pl = _place(ctx.git, repo, ctx.env)
-    return [
-        {
-            "run": o["runid"],
-            "ritual": o["ritual"],
-            "spec": o["spec"],
-            "since_seconds": _since(ctx, last),
-            "holder": _holder(ctx, pl, o),
-            "held_here": _held_here(ctx, pl, o),
-        }
-        for o, last in _open_runs(ctx, pl)
-    ]
+    rows = []
+    for o, last in _open_runs(ctx, pl):
+        row = {"run": o["runid"], "ritual": o["ritual"], "spec": o["spec"], "since_seconds": _since(ctx, last)}
+        if holders:
+            row.update(holder=_holder(ctx, pl, o), held_here=_held_here(ctx, pl, o))
+        rows.append(row)
+    return rows
 
 
 def _choose(ctx: Ctx, pl: Placement, run_arg: str | None, gaps_ok: bool = False) -> RunState:
@@ -1408,7 +1404,7 @@ def _branch_report(ctx: Ctx, state: RunState) -> dict:
 def _cmd_status(ctx: Ctx, a) -> int:
     pl = _place(ctx.git, a.repo, ctx.env)
     if a.run is None:
-        listing = list_open_runs(ctx, a.repo)
+        listing = list_open_runs(ctx, a.repo, holders=True)
         if a.json:
             print(json.dumps({"open_runs": listing}))
         elif not listing:
