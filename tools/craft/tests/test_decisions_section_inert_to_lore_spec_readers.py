@@ -45,15 +45,8 @@ import found_work  # noqa: E402
 import human_only  # noqa: E402
 import pending_check  # noqa: E402
 import ready_flip  # noqa: E402
-import council_inputs  # noqa: E402
 import execute_claim  # noqa: E402
-import plan_apply  # noqa: E402
-import plan_approve  # noqa: E402
-import plan_council  # noqa: E402
-import plan_dispose  # noqa: E402
 import plan_mark  # noqa: E402
-import plan_prepare  # noqa: E402
-import plan_write  # noqa: E402
 import set_aside  # noqa: E402
 import slice_create  # noqa: E402
 import slice_prepare  # noqa: E402
@@ -117,7 +110,7 @@ class Ctx:
 
 
 def strip_decisions(body: str) -> str:
-    """A record body without its `## Decisions` section: what a write leaves of the spec once the section is set aside."""
+    """A record body without its `## Decisions` section: what a write leaves once the section is set aside."""
     kept, skipping = [], False
     for line in body.split("\n"):
         if line == "## Decisions":
@@ -155,7 +148,9 @@ def record_state(runner, record_id, vault=VAULT):
 
 
 def seed(runner, kind, title, body, status, *extra, vault=VAULT):
-    done = runner(["record", "create", "--kind", kind, "--title", title, "--status", status, "--vault", vault, *extra], body)
+    done = runner(
+        ["record", "create", "--kind", kind, "--title", title, "--status", status, "--vault", vault, *extra], body
+    )
     assert done.returncode == 0, done.stderr
     return done.stdout.splitlines()[0]
 
@@ -260,7 +255,8 @@ def drive_human_only(ctx: Ctx):
 def drive_ready_flip(ctx: Ctx):
     runner = ctx.lore()
     seed(runner, "spec", "The spec", ctx.with_decisions(
-        "# The spec\n\n## Acceptance Criteria\n\n- **AC1.** The count is shown.\n  *Verified by: automated assertion.*\n"
+        "# The spec\n\n## Acceptance Criteria\n\n- **AC1.** The count is shown.\n"
+        "  *Verified by: automated assertion.*\n"
     ), "draft")
     run = call(ready_flip.main, ["--spec", SPEC, "--vault", VAULT], runner)
     return run, record_state(runner, f"spec/{SPEC}")
@@ -308,7 +304,9 @@ FOLLOWUPS_LAST = spec_body(questions="Is it fast?", gauntlet="reviewed", ledger=
 
 def followup_world(ctx: Ctx):
     runner = ctx.lore()
-    seed(runner, "spec", "the spec", ctx.with_decisions(FOLLOWUPS_LAST), "ready", "--label", "craft/slice-loop=complete")
+    seed(
+        runner, "spec", "the spec", ctx.with_decisions(FOLLOWUPS_LAST), "ready", "--label", "craft/slice-loop=complete"
+    )
     seed(runner, "task", "first slice", "**Value claim:** you can do the first thing.\n\n**Covers:** AC1\n", "done",
          "--label", "craft/slice-parent=", "--related", f"spec={SPEC}")
     names = []
@@ -339,7 +337,8 @@ def drive_followup_parent(ctx: Ctx):
 def drive_followup_dispose(ctx: Ctx):
     runner, names = followup_world(ctx)
     file = ctx.tmp / "dispositions.json"
-    file.write_text(json.dumps({"reason": "moot now", "drops": [{"name": names[0], "revision": show(runner, f"task/{names[0]}")["revision"]}]}))
+    revision = show(runner, f"task/{names[0]}")["revision"]
+    file.write_text(json.dumps({"reason": "moot now", "drops": [{"name": names[0], "revision": revision}]}))
     code, out, err = call(followup_dispose.main, ["dispose", SPEC, "--dispositions", str(file), "--preview"], runner)
     return code, ctx.norm(out), ctx.norm(err)
 

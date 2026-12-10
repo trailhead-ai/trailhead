@@ -108,7 +108,8 @@ TABLE: dict[str, Entry] = {
     "footprint_guard.py": _not("compares a git change's file list with a recorded footprint"),
     "gap_task.py": _not("reads one task record through lore to say whether it is a gap task"),
     "gate_plumbing.py": _not(
-        "shared refusal and scrub helpers with no CLI; its stdin read runs through the followups_gate and waiting_gate rows"
+        "shared refusal and scrub helpers with no CLI; "
+        "its stdin read runs through the followups_gate and waiting_gate rows"
     ),
     "install-hooks.sh": _not("shell script that installs a pre-commit hook in a repository"),
     "leak_gate.py": _not("scans a file tree against a denylist file"),

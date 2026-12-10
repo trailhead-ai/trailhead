@@ -34,7 +34,6 @@ from _decisions_guard_support import (  # noqa: E402
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import covers_gate  # noqa: E402
 import followups  # noqa: E402
 import markdown_section  # noqa: E402
 import waiting  # noqa: E402
