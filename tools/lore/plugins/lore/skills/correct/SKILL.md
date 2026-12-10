@@ -81,8 +81,8 @@ which setting), never a character, length, prefix, suffix or encoding detail.
   lore record create --kind task --title "<what is to be corrected>" --related <kind>=<name>
   ```
 
-  Give the body on stdin as a heredoc: end that command line with `<<'EOF'`, put the body on
-  the lines that follow, and close it with a line holding only `EOF`. Run it as that one
+  Give the body on stdin as a heredoc: end that command line with `<<'EOF'` (the preamble's delimiter in place of `EOF` when it picks one), put the body on
+  the lines that follow, and close it with a line holding only that delimiter. Run it as that one
   command, with no pipe and nothing chained after it. The body names the record to correct as
   `kind/name`, what is already known, and what would decide the fix. The body syncs to the
   team: put no tokens, keys, passwords or key-shaped strings in it. Then end with one line
@@ -96,8 +96,8 @@ lore record show <kind>/<name>
 
 - **Not frozen** (a `draft` ADR or spec, a lesson, an area, an open or in-progress task):
   nothing to amend. Edit it with a plain update, reading it back first and giving the whole
-  corrected body, never a delta, on stdin as a heredoc: end the command line with `<<'EOF'`, put
-  the body on the lines that follow, and close it with a line holding only `EOF`. Run it as that
+  corrected body, never a delta, on stdin as a heredoc: end the command line with `<<'EOF'` (the preamble's delimiter in place of `EOF` when it picks one), put
+  the body on the lines that follow, and close it with a line holding only that delimiter. Run it as that
   one command, with no pipe and nothing chained after it. The new body syncs to the team: put
   no tokens, keys, passwords or key-shaped strings in it. Then go to Step 3c.
 
@@ -252,8 +252,8 @@ The steps:
    its `@@ -first,count +first,count @@` header counted from line 1 of the body and the unchanged
    line before and after it. The stored body then changes only in the changed span, and a write
    that landed after your read makes the CLI refuse. The diff is the heredoc of one command:
-   end the command line with `<<'EOF'`, put the diff on the lines that follow and close it with a
-   line holding only `EOF`, with no pipe and nothing chained after it.
+   end the command line with `<<'EOF'` (the preamble's delimiter in place of `EOF` when it picks one), put the diff on the lines that follow and close it with a
+   line holding only that delimiter, with no pipe and nothing chained after it.
 
    ```bash
    lore record amend spec/<name> --diff --reason 'Operator stated the change' --initiated-by operator --base <revision>
@@ -369,8 +369,8 @@ spaces and `.` `:` `/` `_` `-` (every other character left out of it, quote char
 included), with no secret in it. It says why the text was wrong, with its origin. A spec amend on
 Step 2a's route, or on the route that waits for a yes, takes that section's fixed phrase instead.
 
-Give the body on stdin as a heredoc: end that command line with `<<'EOF'`, put the complete
-corrected body on the lines that follow, and close it with a line holding only `EOF`. Run it as
+Give the body on stdin as a heredoc: end that command line with `<<'EOF'` (the preamble's delimiter in place of `EOF` when it picks one), put the complete
+corrected body on the lines that follow, and close it with a line holding only that delimiter. Run it as
 that one command, with no pipe and nothing chained after it.
 
 - `--initiated-by operator` whenever the operator stated the change in their own message, even
