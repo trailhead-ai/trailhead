@@ -19,7 +19,8 @@ says how many writes had landed, and a re-run resumes.
     written   `parent: task/<name>` and one `write: <kind> | <record> | <detail>` line per write this run made (none
               when a re-run finds everything already landed).
     stale     `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one recorded
-              when the inputs were gathered nor one the intent log shows this run produced.
+              when the inputs were gathered, nor one the intent log shows this run produced, nor one the run's
+              `adapted-revisions.json` (a JSON list of revision strings, ADAPTED_FILE) names.
     refused   `reason-code:` and `remedy:`, nothing written: unsafe-plan-field, plan-not-readable, the shape
               check's own codes, inputs-missing, no-preparation, inputs-mismatch, already-planned,
               bad-narrowing, narrowing-not-on-coverage, narrowing-drops-everything, covers-refused (or the covers
@@ -136,6 +137,7 @@ from slice_create import IntentLog, Write  # noqa: E402
 PROG = "plan_write.py"
 INTENT_FILE = "write-intent.jsonl"
 BASE_FILE = "plan-base.json"
+ADAPTED_FILE = "adapted-revisions.json"
 RUN_LABEL = "craft/plan-run"
 PRIOR_ART_LABEL = "craft/prior-art"
 DESIGN_LABEL = "craft/design-doc"
@@ -163,6 +165,7 @@ _REMEDIES = {
         "leaves a code fence or an HTML comment open (close it); design again"
     ),
     "inputs-missing": "the run holds no plan-inputs.json; run the gather step again",
+    "adapted-revisions-unreadable": "the run's adapted-revisions.json is not a JSON list of revision strings; repair it",
     "no-preparation": "the run recorded no parent revision when the inputs were gathered; run the gather step again",
     "already-planned": "the parent already holds a plan this run did not write; continue with execute",
     "bad-narrowing": "write the narrowing as `dropped AC<n>, … — <reason>`",
@@ -938,8 +941,26 @@ def _check_entries(ctx: Ctx) -> None:
             raise Refusal(f"{entry} is not folded into this parent", "entry-not-folded-here", 1)
 
 
+def read_adapted_revisions(run_dir: Path) -> list[str]:
+    """The parent revisions the run's adapt writes produced, in order: the JSON list of strings in `ADAPTED_FILE`.
+    A run directory without the file holds none; a file that is not such a list refuses `adapted-revisions-unreadable`."""
+    try:
+        text = (run_dir / ADAPTED_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise Refusal(f"{ADAPTED_FILE} cannot be read", "adapted-revisions-unreadable", 1) from None
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise Refusal(f"{ADAPTED_FILE} is not JSON", "adapted-revisions-unreadable", 1) from None
+    if not (isinstance(doc, list) and all(isinstance(r, str) and r for r in doc)):
+        raise Refusal(f"{ADAPTED_FILE} is not a list of revisions", "adapted-revisions-unreadable", 1)
+    return doc
+
+
 def _stale(ctx: Ctx, log: IntentLog) -> list[str]:
-    accepted = {ctx.base_revision, *log.revisions_after(ctx.parent_id)}
+    accepted = {ctx.base_revision, *log.revisions_after(ctx.parent_id), *read_adapted_revisions(log.path.parent)}
     return [] if ctx.parent().revision in accepted else ["the parent changed after the plan's inputs were gathered"]
 
 

@@ -4449,3 +4449,118 @@ def test_a_run_for_a_name_that_is_no_task_ends_at_prepare_with_no_parent_and_not
 
     assert plan_world.stub.results[0]["outcome"] == "refused"
     assert (ended["action"], ended["parent"], ended["continue"]) == ("end", None, None)
+
+
+# -- adapted revisions: the staleness check accepts the parent revisions an adapt write produced ----------------------
+
+
+def adapt_parent(lore, edit) -> str:
+    """Apply `edit` to the parent as an adapt write does and return the revision the write left."""
+    stored = shown(lore, f"task/{PARENT}")
+    done = lore(["record", "update", f"task/{PARENT}", "--base", stored["revision"]], edit(stored["body"]))
+    assert done.returncode == 0, done.stderr
+    return shown(lore, f"task/{PARENT}")["revision"]
+
+
+def note(text="A note the adapt added."):
+    return lambda body: body + f"\n{text}\n"
+
+
+def name_adapted(out_dir, content) -> None:
+    (out_dir / plan_write.ADAPTED_FILE).write_text(content if isinstance(content, str) else json.dumps(content))
+
+
+def test_the_write_step_accepts_a_parent_revision_the_adapted_file_names(lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    name_adapted(out_dir, [adapt_parent(lore, note())])
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
+
+
+def test_a_revision_apply_accepts_a_parent_revision_the_adapted_file_names_after_the_mark(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    name_adapted(out_dir, [adapt_parent(lore, note())])
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, revised_plan(), claim(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["unchanged"]), err
+
+
+def test_the_write_step_stays_stale_for_a_parent_change_the_adapted_file_does_not_name(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    adapted = adapt_parent(lore, note())
+    adapt_parent(lore, note("A later edit by someone else."))
+    name_adapted(out_dir, [adapted])
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["stale"]), err
+    assert vault_state(lore) == before
+
+
+def test_a_revision_apply_stays_stale_for_a_parent_change_the_adapted_file_does_not_name(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    adapted = adapt_parent(lore, note())
+    adapt_parent(lore, note("A later edit by someone else."))
+    name_adapted(out_dir, [adapted])
+    before = vault_state(lore)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, revised_plan(tasks=with_a_fourth_task()), claim(),
+                                     repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["stale"]), err
+    assert vault_state(lore) == before
+
+
+def test_an_empty_adapted_list_leaves_a_changed_parent_stale(lore, capsys, tmp_path, target):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    adapt_parent(lore, note())
+    name_adapted(out_dir, [])
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["stale"]), err
+
+
+@pytest.mark.parametrize("content", ["not json", "{}", '"abc"', "[1]", '[null]'],
+                         ids=["not-json", "object", "string", "number-item", "null-item"])
+def test_a_malformed_adapted_file_refuses_and_never_accepts_every_revision(
+    content, lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    adapt_parent(lore, note())
+    name_adapted(out_dir, content)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["adapted-revisions-unreadable"]), err
+    assert vault_state(lore) == before
+
+
+def test_covers_adapted_after_the_gather_survive_the_plan_write_and_the_children_are_written(
+    lore, capsys, tmp_path, target
+):
+    seed_design(lore)
+    out_dir = prepared(lore, capsys, tmp_path)
+    name_adapted(out_dir, [adapt_parent(lore, lambda body: body.replace("**Covers:** AC1", "**Covers:** AC1, AC2"))])
+
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    assert "**Covers:** AC1, AC2" in parent_body(lore)
+    assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
