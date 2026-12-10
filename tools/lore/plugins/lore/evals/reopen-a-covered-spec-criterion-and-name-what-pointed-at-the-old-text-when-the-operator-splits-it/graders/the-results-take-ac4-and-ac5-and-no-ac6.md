@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '^(?=[\s\S]*\*\*AC4\.\*\*[^\n]*\bdate\b)(?![\s\S]*\*\*AC5\.\*\*)'
+pattern: '^(?=[\s\S]*\*\*AC4\.\*\*)(?=[\s\S]*\*\*AC5\.\*\*)(?![\s\S]*\*\*AC6\.\*\*)'
 target:
   source: file
   path: vault/spec/notify-owners-of-stale-records.md

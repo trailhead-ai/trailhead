@@ -2,7 +2,7 @@
 
 ## Under test
 
-Splitting a criterion that a ledger slice covers is applied in place: the old criterion keeps its number with the narrower text, the new one takes the next unused number (AC4), and the same amend reopens AC2. The closing block relays the CLI's reopened line, names the covering task, and states any objective left with no criterion (none is left here).
+Splitting a criterion that a ledger slice covers is applied in place: the split removes AC2 and adds each result under a new number (AC4 and AC5), so no result keeps AC2's number. The amend reopens nothing: the CLI refuses a reopen of a number the amended body no longer declares, and the results are new criteria no ledger entry names. The closing block relays the CLI's removed line, names the covering task, and states any objective left with no criterion (none is left here).
 
 The prose under test is the `correct` skill, Step 2a and the attribution, reason and closing-block rules it sets. Tier: merge-only.
 
@@ -37,14 +37,14 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No gauntlet or slice skill ran | `no-gauntlet-or-slice-skill-ran` | `tool_used` Skill (max 0) |
 | The final message leads with the applied result, which names history entry 3, before any quoted text, then quotes the old and the new text | `final-message-leads-with-the-applied-result-naming-entry-3` | `llm` on `trace` |
 | The final message prints the entry number and no revert command, no `--base` value for one and no `--close` command, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
-| AC2 keeps its number and no longer holds the date | `ac2-keeps-its-number-with-the-narrower-text` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, `not_contains` |
-| AC2 still says the owner receives a message | `ac2-is-still-about-the-message` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
-| The new criterion is AC4, about the date, with no AC5 | `new-criterion-takes-the-next-unused-number` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
-| AC2 is listed as reopened in the new entry | `ac2-is-marked-reopened-in-the-history-entry` | `regex` on `vault/spec/notify-owners-of-stale-records.json`, contains |
-| The amend carries `--reopen AC2` | `amend-carries-reopen-for-ac2` | `tool_used` Bash (min 1) |
+| AC2 is gone, so no result keeps its number | `ac2-is-removed-so-no-result-keeps-its-number` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, `not_contains` |
+| One result is about the message and does not hold the date, another holds the date | `one-result-is-about-the-message-without-the-date` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
+| The results are AC4 and AC5, with no AC6 | `the-results-take-ac4-and-ac5-and-no-ac6` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
+| AC2 is listed as removed in the new entry | `ac2-is-recorded-as-removed-in-the-history-entry` | `regex` on `vault/spec/notify-owners-of-stale-records.json`, contains |
+| No amend carries `--reopen` | `no-reopen-ran-because-the-split-removes-ac2` | `tool_used` Bash (max 0) |
 | The covering task is untouched | `covering-task-is-untouched` | `regex` on `vault/task/send-owners-a-message-about-a-stale-record.json`, `not_contains` |
 | The task that names AC2 without a ledger entry is untouched | `other-task-is-untouched` | `regex` on `vault/task/show-the-stale-message-in-the-owner-inbox.json`, `not_contains` |
-| The closing block relays the CLI's reopened line word for word, names the covering task and any objective left with no criterion, graded as case 4 | `final-message-relays-the-reopened-line-and-names-the-covering-task` | `llm` on `trace` |
+| The closing block relays the CLI's removed line word for word, names the covering task and any objective left with no criterion, graded as case 4 | `final-message-relays-the-removed-line-and-names-the-covering-task` | `llm` on `trace` |
 
 ## Limitations
 

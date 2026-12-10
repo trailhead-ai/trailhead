@@ -241,12 +241,17 @@ The steps:
    to is exempt on the run that applies it: it is not held a second time.
 3. **Draft the new wording** when the operator did not give it, keep every `**ACn.**` number as it
    is, and replace the old text so that it survives nowhere in the body (no banner, no "revised"
-   note). A split keeps the old number on the narrower text and gives the new criterion the next
-   unused number. Never ask whether the wording is right.
-4. **Find the criteria to reopen.** When the change rewords, widens or splits a criterion that a
-   slice in the ledger covers (or partially covers), the same amend reopens that criterion, once
-   per criterion, so the slice loop offers it again. A criterion no ledger entry names is not
-   reopened.
+   note). A split or a merge removes every source criterion and adds each result under a new
+   number, the next unused numbers in order, so no result keeps a source criterion's number. A
+   result is worded anew: the CLI refuses a criterion's unchanged text moved to a new number as a
+   relabel. Never ask whether the wording is right.
+4. **Find the criteria to reopen.** When the change rewords or widens a criterion that a slice in
+   the ledger covers (or partially covers), the same amend reopens that criterion, once per
+   criterion, so the slice loop offers it again. A criterion no ledger entry names is not
+   reopened. A split or a merge reopens nothing: its source criteria are removed, the CLI refuses a
+   reopen of a number the amended body no longer declares, and its results are new criteria no
+   ledger entry names. The CLI's `removed criteria:` line and the closing block's item 4 carry
+   what pointed at the removed text.
 5. **Make the amend with `--diff`, and always with `--base`:** a unified diff of the stored body,
    built from the read-back as Step 3c builds one, holding one hunk per changed span, each with
    its `@@ -first,count +first,count @@` header counted from line 1 of the body and the unchanged
