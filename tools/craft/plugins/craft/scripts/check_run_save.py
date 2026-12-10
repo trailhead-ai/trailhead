@@ -109,7 +109,9 @@ OWN_CODES = (
 UNDO_CODES = ("answered-since", *waiting_gate.PUT_BACK_REASON_CODES)
 RERUN_CODES = ("spec-unreadable", "write-failed", "stale", "lore-too-old")
 REASON_CODES = tuple(
-    dict.fromkeys((*OWN_CODES, *UNDO_CODES, *waiting_gate.ANSWER_REASON_CODES, *_GATE_CODES, *sorted(waiting.REASON_CODES)))
+    dict.fromkeys(
+        (*OWN_CODES, *UNDO_CODES, *waiting_gate.ANSWER_REASON_CODES, *_GATE_CODES, *sorted(waiting.REASON_CODES))
+    )
 )
 
 

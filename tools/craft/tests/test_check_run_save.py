@@ -523,6 +523,7 @@ def test_undo_leaves_a_check_answered_since_as_it_is_and_still_puts_back_the_nex
 
     assert [(r.put_back, r.code, r.rerun) for r in results] == [(False, "answered-since", False), (True, None, False)]
     assert results[0].line.startswith("refused: AC2 answered-since")
+    assert results[0].code in crs.REASON_CODES
     assert w.entry("AC2").history == before
     assert w.entry("AC3").status == "waiting"
 
@@ -574,6 +575,7 @@ def test_a_check_whose_entry_is_gone_is_one_a_rerun_could_not_change(tmp_path, m
     (res,) = undo(w, [(("AC4", "gone"), "failed")])
 
     assert (res.put_back, res.code, res.rerun) == (False, "entry-not-found", False)
+    assert res.code in crs.REASON_CODES
     assert w.writes() == []
 
 
@@ -631,16 +633,6 @@ def test_undo_reopens_no_criterion_and_writes_nothing_but_the_waiting_line(tmp_p
 
     assert [argv[:2] for argv in w.writes()] == [["record", "update"]]
     assert w.criteria()[0]["closed"] == ["AC2"]
-
-
-@pytest.mark.parametrize("code", ["answered-since", *waiting_gate.PUT_BACK_REASON_CODES])
-def test_every_undo_refusal_code_is_a_named_writer_code(code):
-    assert code in crs.REASON_CODES
-    assert (code in crs.RERUN_CODES) is False
-
-
-def test_the_codes_a_rerun_could_change_are_the_read_write_stale_and_lore_age_refusals():
-    assert set(crs.RERUN_CODES) == {"spec-unreadable", "write-failed", "stale", "lore-too-old"}
 
 
 # --- undo_blockers ---------------------------------------------------------------

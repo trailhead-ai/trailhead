@@ -8,7 +8,8 @@ check was refused because it changed) and `finished`, true when no pending check
 
 A check is identified by `check_key(row)`: the entry's (criterion id, bare building slice id).
 The state sets hold those keys; `refused_as_changed` maps a key to the earlier answer.
-Set-aside criteria are never asked. `put_back` holds the keys an undo put back to waiting. Order: put-back checks first, then checks refused as changed, then checks on
+Set-aside criteria are never asked. `put_back` holds the keys an undo put back to waiting.
+Order: put-back checks first, then checks refused as changed, then checks on
 slices that changed existing behaviour, then the check list's order (set date, criterion number).
 """
 

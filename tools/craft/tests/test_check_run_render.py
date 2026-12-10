@@ -541,7 +541,8 @@ def test_the_hold_text_without_undo_gives_the_reason_does_not_offer_it_and_still
     closed = render.hold_text("Saved: AC3 closed.", "", (crs.Blocker("AC3", "the banner shows 3"),))
     unsure = render.hold_text("Saved: AC3 closed.", "", (crs.Blocker(None, None, True),))
 
-    assert 'Undo is not available for the last batch: AC3 is closed now (closed by the check "the banner shows 3")' in closed
+    refusal = 'Undo is not available for the last batch: AC3 is closed now (closed by the check "the banner shows 3")'
+    assert refusal in closed
     assert "lore could not say" in unsure
     for shown in (closed, unsure):
         assert "type undo" not in shown and "type stop" in shown

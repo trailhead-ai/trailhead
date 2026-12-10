@@ -1378,7 +1378,8 @@ def test_a_save_step_run_again_after_a_finished_undo_goes_to_the_undone_outcome_
     assert [waiting_lines(lore, f"AC{n}") for n in range(1, 5)] == [1, 1, 1, 1]
     assert (check_world.run_root() / check_run_state.STATE_FILE).read_bytes() == state_bytes
     after = progress_of(check_world)
-    assert [after[k] for k in ("saved", "last_batch", "put_back")] == [done[k] for k in ("saved", "last_batch", "put_back")]
+    kept = ("saved", "last_batch", "put_back")
+    assert [after[k] for k in kept] == [done[k] for k in kept]
 
     answer(check_world, "reply", "undo")
     again = check_world.next().json
@@ -1498,7 +1499,7 @@ def test_an_undo_after_the_put_back_checks_were_answered_again_reads_the_closed_
 
 
 @pytest.mark.parametrize("kind", ["reply", "stop"])
-def test_the_hold_after_a_last_batch_shows_its_saved_line_and_offers_undo_and_stop_and_typing_stop_gives_the_normal_end_report(
+def test_the_hold_after_a_last_batch_shows_its_saved_line_offers_undo_and_stop_and_typing_stop_ends_normally(
     kind, check_world, lore
 ):
     ask = to_the_hold(check_world, lore)
