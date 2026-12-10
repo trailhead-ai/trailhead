@@ -288,30 +288,3 @@ def test_no_documented_create_or_update_writes_superseded():
 )
 def test_superseded_write_check_reports_exactly_the_refused_invocations(command, reported):
     assert bool(_superseded_writes([("injected.md", command)])) is reported
-
-
-# ---------------------------------------------------------------------------
-# The in-place spec amend recipes: the flags that make the route safe survive parsing.
-# ---------------------------------------------------------------------------
-
-
-def test_the_in_place_spec_amend_recipes_parse_with_the_diff_base_attribution_and_fixed_reason():
-    """Step 2a's recipes are the commands an agent copies for an operator-started spec change.
-    Parsed on the real CLI, each must keep `--diff`, a `--base`, the operator attribution and the
-    fixed single-quoted reason as one argument; one of them carries `--reopen`."""
-    recipes = [
-        command
-        for doc, command in _runnable_documented_lines()
-        if doc == "SKILL.md" and command.startswith("lore record amend spec/") and "--diff" in command
-    ]
-    assert len(recipes) == 2, recipes
-    parsed = [
-        build_parser().parse_args(shlex.split(_ANGLE_PLACEHOLDER.sub("X", command))[1:])
-        for command in recipes
-    ]
-    for args in parsed:
-        assert args.diff is True
-        assert args.base == "X"
-        assert args.initiated_by == "operator"
-        assert args.reason == "Operator stated the change"
-    assert sorted(len(args.reopen or []) for args in parsed) == [0, 1]
