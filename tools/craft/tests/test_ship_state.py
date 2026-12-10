@@ -189,8 +189,7 @@ def check_refusal(r, tmp, code, detail=None, member=None):
     fields = r.fields()
     assert fields["reason-code"] == code
     assert set(fields) <= {"reason-code", "detail-code", "member", "branch", "worktree", "repo", "number"}
-    for line in (r.detail_line(), r.remedy()):
-        assert re.fullmatch(r"[\x20-\x7e]+", line), line
+    assert re.fullmatch(r"[\x20-\x7e]+", r.detail_line()), r.detail_line()
     assert str(tmp) not in r.detail_line()
     for key, value in fields.items():
         if key != "worktree":
@@ -202,7 +201,7 @@ def check_refusal(r, tmp, code, detail=None, member=None):
 
 
 def all_text(r):
-    return [str(v) for v in r.fields().values()] + [r.detail_line(), r.remedy(), repr(r)]
+    return [str(v) for v in r.fields().values()] + [r.detail_line(), repr(r)]
 
 
 def assert_none_of(r, *forbidden):
@@ -524,7 +523,6 @@ def test_a_branch_state_refusal_names_its_member_and_branch_and_is_never_unshipp
     assert_none_of(res.refusal, HOSTILE_BRANCH, HOSTILE_FILE, "$(x)", "\x1b", "`y`")
     assert res.refusal.fields().get("worktree") == extra.get("worktree")
     if code == "branch-in-sibling-worktree":
-        assert extra["worktree"] in res.refusal.remedy()
         assert extra["worktree"] not in res.refusal.detail_line()
 
 

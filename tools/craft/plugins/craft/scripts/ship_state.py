@@ -96,18 +96,6 @@ DETAIL_TEXT = {
     "tracked-changes": "the member has the branch checked out with tracked changes",
     "status-failed": "the member's tracked changes could not be read",
 }
-REMEDY_TEXT = {
-    "pr-unreadable": "run the step again; if it persists, check that gh is authenticated and the forge is reachable",
-    "invalid-branch-label": "correct the parent's craft/branch label to a plain branch name",
-    "branch-not-found": "push or create the branch, or correct the parent's craft/branch label",
-    "no-forge-member": "give a member a github.com origin or work from a workspace that has one",
-    "forge-budget-spent": "run the step again",
-    "branch-not-checked-out": "check the branch out in a member, then run the step again",
-    "branch-in-sibling-worktree": "finish or ship from the worktree that has the branch checked out, not from here",
-    "stale-worktree": "run git worktree prune in the named member",
-    "detached-head": "check the branch out in the named member, then run the step again",
-    "dirty-tree": "commit or discard the tracked changes in the named member, then run the step again",
-}
 
 
 @dataclass(frozen=True)
@@ -145,10 +133,6 @@ class Refusal:
             subject.append(f"branch {self.branch}")
         text = DETAIL_TEXT[self.detail]
         return f"{', '.join(subject)}: {text}" if subject else text
-
-    def remedy(self) -> str:
-        text = REMEDY_TEXT[self.code]
-        return f"{text} ({self.worktree})" if self.worktree else text
 
 
 @dataclass(frozen=True)
