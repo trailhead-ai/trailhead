@@ -371,7 +371,13 @@ def _save_followup(run, runner, before_rename) -> str:
     blanks = {asked[n] for n in read.unsaved}
     prog["unsaved"] += [[n, list(asked[n])] for n in read.unsaved]
     prog["awaiting"] = []
-    _carry(prog, run, outcomes, closed_now, unknown)
+    on_show = {_key(i["key"]) for i in prog["batch"]["items"]}
+    now = {key for key in (_key(s) for s in prog["saved"]) if key in asked.values()}
+    earlier = [
+        (s[0], s[2], save_mod.SaveResult(True, None, f"saved: {s[0]} {s[2]}"))
+        for s in prog["saved"] if _key(s) in on_show and _key(s) not in now
+    ]
+    _carry(prog, run, [*earlier, *outcomes], closed_now, unknown)
     prog["batch"]["notice"] = ""
     _record_batch(prog)
     _store_progress(run, prog)

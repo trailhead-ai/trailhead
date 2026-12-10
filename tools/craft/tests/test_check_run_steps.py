@@ -930,6 +930,24 @@ def test_a_failed_answer_described_in_the_follow_up_is_part_of_its_batch_record(
     ]
 
 
+def test_the_saved_line_after_a_follow_up_names_the_batch_saves_too_and_an_undo_puts_back_all_of_them(
+    check_world, lore
+):
+    to_the_batch(check_world, lore)
+    form(check_world, q1=("failed", "broke 1"), q2=("failed", ""), q3=("failed", ""), q4=("skip", ""))
+    assert check_world.next().json["step"] == "ask-followup"
+    answer(check_world, "reply", "2 it broke\n3 it also broke")
+    nxt = check_world.next().json
+
+    assert message_of(nxt).startswith("Saved: AC1 failed, AC2 failed, AC3 failed.")
+
+    answer(check_world, "reply", "undo")
+    after = check_world.next().json
+
+    assert message_of(after).startswith("Put back to waiting: AC1, AC2, AC3.")
+    assert [statuses(lore)[f"AC{n}"] for n in (1, 2, 3)] == ["waiting"] * 3
+
+
 def test_a_batch_of_only_skips_records_nothing_to_undo(check_world, lore):
     to_the_batch(check_world, lore)
 
