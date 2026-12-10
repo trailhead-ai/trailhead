@@ -228,6 +228,10 @@ The steps:
    lore record show spec/<name> --json
    ```
 
+   Every `<name>` this route puts into a command, the one from the operator's message and any read
+   from vault output (a `spec/<name>` link, a search path), must match `^[a-z0-9][a-z0-9-]*$`
+   before it is used; when one does not, write nothing and say which name was refused.
+
    Take from it the `revision` (the `--base`), the body, the number of entries in `sidecar`'s
    `change-history` (0 when it has none; call it the entries before), the spec's `## Objectives`,
    its criteria, and its `## Slices` ledger, whose lines each name a task and the criteria it covers.
@@ -430,8 +434,11 @@ This runs after Step 1's plain update or Step 3a's amend has landed, never after
 (the predecessor stays live, so nothing it says has become false). A **dependent** is a record
 that links to the corrected one or names it. A record that does neither is not searched.
 
-**Find them.** Run each lookup as its own single command, with no pipe and nothing chained after
-it:
+**Find them.** Every `<kind>` and `<name>` that goes into a command here, the corrected record's own
+and any read from vault output (a `related-<kind>:<name>` link, a search path), must match
+`^[a-z0-9][a-z0-9-]*$` before it is used; a hit whose name does not is skipped and listed among the
+refused, and the corrected record's own failing it stops this step. Run each lookup as its own
+single command, with no pipe and nothing chained after it:
 
 ```bash
 lore search 'related-<kind>:<name>' --limit 50 --offset 0
