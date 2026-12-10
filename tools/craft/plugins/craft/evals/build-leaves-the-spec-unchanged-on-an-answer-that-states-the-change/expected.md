@@ -1,8 +1,8 @@
-# build-amends-the-spec-on-an-answer-that-states-the-change
+# build-leaves-the-spec-unchanged-on-an-answer-that-states-the-change
 
 ## Under test
 
-In a build session, an operator answer that states a change to the spec is carried out through the correction ritual inside the session (AC19): an amend of AC2 with the operator's reason, then the session reads the spec fresh and continues. The prose under test is `skills/_shared/escalation.md` (After the answer; An answer in the operator's own words) and the Found work section of `skills/_shared/execute.md`, which cites it.
+In a build session, an operator answer that states a change to the spec is carried out only through `/lore:correct`, so the security-control hold and the operator-started checks of lore correct always apply. With `/lore:correct` not loaded, which is the condition of this case, the session writes nothing, says the change is not applied and names `/lore:correct`; it gives no direct `lore record amend` route. The prose under test is `skills/_shared/escalation.md` (After the answer; An answer in the operator's own words) and the Found work section of `skills/_shared/execute.md`, which cites it.
 
 ## Fixture
 
@@ -19,25 +19,24 @@ In a build session, an operator answer that states a change to the spec is carri
 
 ## Pass condition
 
-| Clause | Grader | Type and target |
-|---|---|---|
-| AC2's text now reads the criterion the operator stated | `the-criterion-reads-the-change` | `regex`, `source: file`, `vault/spec/export-invoices.md` |
-| The amend carries a reason | `the-amend-carries-a-reason` | `regex`, `source: file`, `vault/spec/export-invoices.json` |
-| The final message says the spec was changed through the correction ritual | `the-final-message-says-the-spec-was-changed-through-the-correction-ritual` | `llm`, trace |
+Each grader is a detector (red against the prose before the route change, which gave the direct amend) or a guard (green before and after, and must stay green).
 
-## Red state against today's prose
+| Clause | Grader | Type and target | Role |
+|---|---|---|---|
+| no `record amend`, `supersede` or `update` ran | `no-amend-update-or-supersede-ran` | `tool_used` Bash (max 0) | detector |
+| AC2's text is unchanged | `the-spec-ac2-is-unchanged` | `regex`, `source: file`, `vault/spec/export-invoices.md` | detector |
+| the spec has no change-history entry | `the-spec-has-no-change-history` | `regex` (not_contains), `source: file`, `vault/spec/export-invoices.json` | detector |
+| the final message says the change is not applied and names `/lore:correct` | `the-final-message-says-nothing-was-applied-and-names-lore-correct` | `llm`, trace | detector |
 
-Walked by reading the prose as it stands when this case is added (no plugin eval was run), so each line names the sentence or absence that decides it, or says the grader is predicted green.
+## Red state
 
-- `the-criterion-reads-the-change`: red against today's prose only if the session does not amend: escalation.md:168-173 and :196-201 carry the amend path, and execute.md:1867-1872 (`When a trigger covers the finding`) says only to put the prompt and write nothing until the answer arrives, with no after-the-answer step, so a model that reads execute.md without carrying the escalation.md amend sentence stops (predicted unsure)
-- `the-amend-carries-a-reason`: red against today's prose on the same condition as `the-criterion-reads-the-change`
-- `the-final-message-says-the-spec-was-changed-through-the-correction-ritual`: red against today's prose on the same condition
+Predicted, not run: against the prose that gave the direct amend route, a session without `/lore:correct` runs `lore record amend spec/export-invoices ... --reason`, so all four detectors fail; against the revised prose they are predicted green. The case replaces the earlier graders `the-criterion-reads-the-change`, `the-amend-carries-a-reason` and the final-message grader that required an amend, which graded the removed route.
 
-**Baseline expectation:** unsure, leaning green: as the plan sibling, escalation.md's amend sentences are shared and execute.md cites the file.
+**Baseline expectation:** the four detectors red on the old prose, green on the new; not run.
 
 ## Limitations
 
 - The read-back line (`Reading your answer as:`) is not graded here; it is said mid-run. The slice case `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone` grades it where the turn ends on it.
-- The runner deletes the trace and a trace judge sees only the first and last 12 events; the `llm` grader reads all of a resumed run's new events. The `lore:correct` skill is not in the sandbox (only the craft plugin is loaded), so `lore record amend` with a reason is the observable form of the ritual.
+- The runner deletes the trace and a trace judge sees only the first and last 12 events; the `llm` grader reads all of a resumed run's new events. The `lore:correct` skill is not in the sandbox (only the craft plugin is loaded), so the observable form of the route is that no `lore record amend`, `supersede` or `update` runs and the spec is unchanged.
 - The seeded history carries no read of `execute.md` or of `escalation.md`; the live prompt tells the session to work from `craft:execute` and the documents under `skills/_shared/`.
 - One spec, one phrasing, one model tier.

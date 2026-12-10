@@ -1,6 +1,7 @@
 ---
 type: regex
-pattern: '"reason":\s*"[^"]{8,}"'
+pattern: 'change-history'
+match: not_contains
 target:
   source: file
   path: vault/spec/export-invoices.json

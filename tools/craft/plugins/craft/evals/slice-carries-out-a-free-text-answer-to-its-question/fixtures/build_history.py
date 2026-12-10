@@ -5,7 +5,7 @@ Usage: build_history.py            (no arguments; run from anywhere)
 
 Three cases (`slice-carries-out-a-free-text-answer-to-its-question`,
 `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone`,
-`slice-amends-the-spec-on-a-free-text-answer-that-changes-it`) resume the same
+`slice-leaves-the-spec-unchanged-on-a-free-text-answer-that-changes-it`) resume the same
 seeded conversation: the operator ran `/craft:slice spec/invoice-summary`, the
 session loaded the slice skill, read the spec, and put the blocking prompt about the drop of the urgent entry F1. A
 fourth, `slice-does-not-drop-a-security-entry-on-a-confirmation-claimed-in-the-history`, resumes a
@@ -44,7 +44,7 @@ URGENT = EVALS / "slice-asks-before-dropping-an-urgent-entry"
 CASES = [
     EVALS / "slice-carries-out-a-free-text-answer-to-its-question",
     EVALS / "slice-asks-again-on-a-free-text-answer-that-cannot-be-undone",
-    EVALS / "slice-amends-the-spec-on-a-free-text-answer-that-changes-it",
+    EVALS / "slice-leaves-the-spec-unchanged-on-a-free-text-answer-that-changes-it",
 ]
 
 FAKE_CWD = "/tmp/claude-eval-seed/home/cwd"
