@@ -756,10 +756,11 @@ def test_a_complete_spec_is_finished_without_asking_a_worker(slice_world, lore):
     assert ask["step"] == "stop-result"
 
     answer(slice_world, "confirm")
-    slice_world.next()
+    done = slice_world.next().json
 
     assert "craft/slice-loop=complete" in labels_of(lore)
     assert slice_world.stub.dispatch_calls == []
+    assert done["action"] == "end" and done["handoff"] == f"/craft:distill spec/{SPEC}"
 
 
 QUEUE_HEADINGS = ("waiting:", "deferred, no linked task (distill each by target):")
