@@ -1537,3 +1537,57 @@ def test_a_chain_whose_entries_fan_out_past_the_bound_is_refused():
     refusal = _pairing(g, ["task/hub"], load=lambda _id: {"supersedes": wide})
     assert len(refusal) == 1
     assert "supersede-chain-too-long" in refusal[0]
+
+_DECISIONS = (
+    "## Decisions\n\n"
+    "- **D1.** The export is named `report.csv`, per AC3 \u2192 AC1, AC2\n"
+    "- **D2.** Keep the legacy flag \u2192 Dropped \u2014 the operator rejected it\n"
+)
+_SPEC_HEAD = "# Spec\n\nintro\n\n## Acceptance Criteria\n\n- **AC1.** first\n\n"
+_SLICES = "## Slices\n\n- first (`task/alpha`, closed 2026-01-01, covers AC1)\n\n"
+_WAITING = "## Waiting\n\n- check the dashboard once\n"
+
+
+def _ready_spec(slices, waiting, decisions):
+    """A spec body in section order; ``decisions`` is None, 'before-slices' or 'after-waiting'."""
+    parts = [_SPEC_HEAD]
+    if decisions == "before-slices":
+        parts.append(_DECISIONS + "\n")
+    parts += [slices, waiting]
+    if decisions == "after-waiting":
+        parts += ["\n", _DECISIONS]
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# a ready spec's Decisions section is authored content
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("decisions", [None, "before-slices", "after-waiting"])
+def test_ready_spec_freeze_accepts_a_slices_and_waiting_edit_whatever_the_decisions_section(decisions):
+    g = _guards()
+    before = _ready_spec(_SLICES, _WAITING, decisions)
+    after = _ready_spec(
+        _SLICES + "- second (`task/beta`, closed 2026-01-02, covers AC2)\n\n",
+        _WAITING + "- and the logs\n",
+        decisions,
+    )
+    assert before != after
+    msg = g.check_frozen_body(
+        kind="spec", name="foo", prior_status="ready", prior_body=before, new_body=after,
+    )
+    assert msg is None
+
+
+@pytest.mark.parametrize("decisions", ["before-slices", "after-waiting"])
+def test_ready_spec_freeze_refuses_an_edit_inside_the_decisions_section(decisions):
+    g = _guards()
+    before = _ready_spec(_SLICES, _WAITING, decisions)
+    after = before.replace("`report.csv`", "`report.tsv`")
+    assert before != after
+    msg = g.check_frozen_body(
+        kind="spec", name="foo", prior_status="ready", prior_body=before, new_body=after,
+    )
+    assert msg is not None
+    assert msg.startswith("graph-guard [frozen-body]: ")
