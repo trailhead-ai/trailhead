@@ -216,6 +216,10 @@ def test_base_gate_refuses_a_closed_waiting_entry_and_reads_the_other_statuses(h
         assert r.stdout == ""
         assert "(unknown-status)" in r.stderr
         assert "reason-code: malformed-waiting-section" in r.stderr
+        current = _run(GATE, body)
+        assert current.returncode == 0, current.stderr
+        assert "waiting: none\n" in current.stdout
+        assert "complete-eligible: yes\n" in current.stdout
     else:
         assert r.returncode == 0, r.stderr
         assert r.stderr == ""
