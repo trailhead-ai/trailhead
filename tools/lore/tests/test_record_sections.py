@@ -481,10 +481,7 @@ def test_an_edit_inside_the_decisions_section_changes_authored_content(decisions
     after = before.replace("`report.csv`", "`report.tsv`")
     assert before != after
     assert not same("spec", before, after)
-
-
-def test_decisions_section_text_survives_in_authored_content():
-    out = authored_content("spec", _ready_spec(_SLICES, _WAITING, "before-slices"))
+    out = authored_content("spec", before)
     assert _DECISIONS.strip() in out
     assert "covers AC1" not in out
     assert "check the dashboard" not in out
