@@ -19,7 +19,7 @@ import pytest
 from _lore_runner import LoreRunner
 from _waiting_entry import check_entry_with_history
 from test_run_engine import AGENTS, SPEC, Stub, World, hermetic  # noqa: F401
-from test_run_dir import env_for, make_repo
+from test_run_dir import env_for
 from test_ship_state import BRANCH, Clock, Ws, cap
 from test_slice_prepare import FOLDED, ONE, SET_ASIDE, TWO, ByBranch
 from test_spec_parts import ENTRY, revisions, seed_done_slice, seed_spec, seed_task, spec_body

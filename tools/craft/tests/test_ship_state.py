@@ -91,7 +91,8 @@ class Gh:
 
     @property
     def repos(self):
-        return [next(a for a in argv if a.startswith("repos/")).split("/", 1)[1].rsplit("/", 1)[0] for argv, _ in self.calls]
+        paths = [next(a for a in argv if a.startswith("repos/")) for argv, _ in self.calls]
+        return [path.split("/", 1)[1].rsplit("/", 1)[0] for path in paths]
 
     @property
     def timeouts(self):
@@ -427,7 +428,9 @@ def test_one_malformed_pulls_element_refuses_the_whole_list(tmp_path, mutate):
 
 # --- 4. labels ------------------------------------------------------------------------------------------------
 
-BAD_LABELS = ["", "-x", "/x", "a..b", "a//b", "a b", "a\x01b", "a\nb", "a;b", "a$(x)", "a`x`", "a'b", "a~b", "é", "a" * 201]
+BAD_LABELS = [
+    "", "-x", "/x", "a..b", "a//b", "a b", "a\x01b", "a\nb", "a;b", "a$(x)", "a`x`", "a'b", "a~b", "é", "a" * 201,
+]
 
 
 @pytest.mark.parametrize("label", BAD_LABELS, ids=[repr(x)[:20] for x in BAD_LABELS])
@@ -545,8 +548,12 @@ BRANCH_STATE_ROWS = [
 ]
 
 
-@pytest.mark.parametrize("setup,code,detail,member", [r[1:] for r in BRANCH_STATE_ROWS], ids=[r[0] for r in BRANCH_STATE_ROWS])
-def test_a_branch_state_refusal_names_its_member_and_branch_and_is_never_unshipped(tmp_path, setup, code, detail, member):
+@pytest.mark.parametrize(
+    "setup,code,detail,member", [r[1:] for r in BRANCH_STATE_ROWS], ids=[r[0] for r in BRANCH_STATE_ROWS]
+)
+def test_a_branch_state_refusal_names_its_member_and_branch_and_is_never_unshipped(
+    tmp_path, setup, code, detail, member
+):
     ws = Ws(tmp_path)
     extra = setup(ws) or {}
     res = ws.read(Gh())
@@ -665,7 +672,9 @@ PULL_ROWS = [
 
 
 @pytest.mark.parametrize("entries,state,number", [r[1:] for r in PULL_ROWS], ids=[r[0] for r in PULL_ROWS])
-def test_an_open_or_closed_parent_carries_the_repo_and_number_of_its_deciding_pull_request(tmp_path, entries, state, number):
+def test_an_open_or_closed_parent_carries_the_repo_and_number_of_its_deciding_pull_request(
+    tmp_path, entries, state, number
+):
     res = read_lone(lone(tmp_path), Gh({"o/r": numbers(*entries)}))
     assert res.states == {PARENT: state}
     assert res.pulls == ({PARENT: ship_state.PullRef("o/r", number)} if number else {})
@@ -795,7 +804,8 @@ def test_the_default_budget_stops_a_read_of_slow_forge_calls_before_the_engine_s
             return super().__call__(argv, timeout)
 
     gh = SlowGh(clock=clock)
-    parents = [(f"task/p{i}", BRANCH) for i in range(2 * run_engine.SCRIPT_TIMEOUT_SECONDS // ship_state.PER_CALL_TIMEOUT_SECONDS)]
+    count = 2 * run_engine.SCRIPT_TIMEOUT_SECONDS // ship_state.PER_CALL_TIMEOUT_SECONDS
+    parents = [(f"task/p{i}", BRANCH) for i in range(count)]
     res = ship_state.read_ship_states(lone(tmp_path), parents, gh, clock)
     assert res.refusal is not None and res.refusal.code == "forge-budget-spent"
     assert 0 < clock.t < run_engine.SCRIPT_TIMEOUT_SECONDS
@@ -889,7 +899,9 @@ def test_no_github_origin_refuses_without_asking_or_checking_the_branch(tmp_path
     res = read_lone(root, gh) if layout == "lone-checkout" else ws.read(gh)
     assert gh.calls == []
     assert res.refusal.code == "no-forge-member" and res.refusal.detail == "no-github-origin"
-    assert res.refusal.fields() == {"reason-code": "no-forge-member", "detail-code": "no-github-origin", "branch": BRANCH}
+    assert res.refusal.fields() == {
+        "reason-code": "no-forge-member", "detail-code": "no-github-origin", "branch": BRANCH
+    }
     assert res.refusal.member is None
     check_refusal(res.refusal, tmp_path, "no-forge-member")
 

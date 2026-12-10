@@ -28,8 +28,9 @@ by name and resolve the spec's vault themselves.
               request (the stored repo and number) is still closed without merge, moves the parent to dropped with
               a note naming the pull request (repo and number, never a title) in the `craft/rebuild-note`
               annotation. The move carries the revision read with the parent (lore's `--base`), so a parent that changed
-              since is refused `parent-changed`. `--base` guards the record body only, not its status or labels, so a status or
-              label change made concurrently is not caught by it. A parent already dropped is adopted with no write. Outcomes: rebuilt,
+              since is refused `parent-changed`. `--base` guards the record body only, not its status or labels, so a
+              status or label change made concurrently is not caught by it. A parent already dropped is adopted
+              with no write. Outcomes: rebuilt,
               refused (the reason-code is pr-changed when the pull request is now open, merged or another one,
               branch-label-changed when the parent's craft/branch label is no longer the stored branch, not-a-done-
               slice-parent, the forge's or lore's own code otherwise). A refusal is stored in `prepare-result.json`,
@@ -218,7 +219,8 @@ def _run_script(main, argv, allowed: tuple[str, ...], runner, what: str, **seams
 
 
 def _store(run: Run, step: str, outcome: str, fields: dict) -> None:
-    sp.write_json_atomically(str(run.root / run_dir.result_file(step, run_dir.SLICE_RITUAL)), {"step": step, "outcome": outcome, "fields": fields})
+    path = str(run.root / run_dir.result_file(step, run_dir.SLICE_RITUAL))
+    sp.write_json_atomically(path, {"step": step, "outcome": outcome, "fields": fields})
 
 
 def _apply_verdicts(run: Run, runner, env) -> None:
@@ -302,8 +304,12 @@ def _rebuild(run: Run, runner, repo: str, forge, clock) -> str:
         _store(run, "rebuild", "refused", _fields("\n".join(now.refusal.lines())))
         return "refused"
     if now.states.get(parent) != "closed" or now.pulls.get(parent) != stored:
-        return _refuse_rebuild(run, "pr-changed", "remedy: the pull request is no longer the one closed without merge, so nothing was "
-                                                  "dropped; slice again to see where it stands")
+        return _refuse_rebuild(
+            run,
+            "pr-changed",
+            "remedy: the pull request is no longer the one closed without merge, so nothing was "
+            "dropped; slice again to see where it stands",
+        )
     done = runner(["record", "update", parent, "--vault", read.vault, "--base", revision, "--status", "dropped",
                    "--annotation", f"{NOTE_KEY}={rebuild_note(stored.repo, stored.number)}"])
     if done.returncode != 0:

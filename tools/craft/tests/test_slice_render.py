@@ -386,7 +386,9 @@ def declared_choices(step):
     return sorted(steps[step]["outcomes"])
 
 
-@pytest.mark.parametrize("step, offer", [("stop-pr-open", "check the pull request again"), ("stop-pr-closed", "rebuild")])
+@pytest.mark.parametrize(
+    "step, offer", [("stop-pr-open", "check the pull request again"), ("stop-pr-closed", "rebuild")]
+)
 def test_a_pull_request_stop_offers_exactly_the_choices_its_step_declares(step, offer, tmp_path):
     text = stop_message(tmp_path, step, PR_STOPS[step], PULL)
     assert sorted(choices_of(text)) == declared_choices(step)
@@ -413,12 +415,15 @@ def test_a_repo_or_number_of_the_wrong_shape_is_unreadable_and_never_a_link(step
 @pytest.mark.parametrize("step", PR_STOPS)
 @pytest.mark.parametrize("fields", [{}, {"repo": [], "number": []}], ids=["absent", "empty"])
 def test_a_missing_repo_and_number_renders_as_unreadable(step, fields, tmp_path):
-    text = stop_message(tmp_path, step, PR_STOPS[step], {k: v for k, v in PULL.items() if k not in ("repo", "number")} | fields)
+    kept = {k: v for k, v in PULL.items() if k not in ("repo", "number")}
+    text = stop_message(tmp_path, step, PR_STOPS[step], kept | fields)
     assert "github.com" not in text and "could not be read" in text
 
 
 @pytest.mark.parametrize("step", PR_STOPS)
-@pytest.mark.parametrize("others, said", [("0", None), ("1", "1 other built slice also"), ("3", "3 other built slices also")])
+@pytest.mark.parametrize(
+    "others, said", [("0", None), ("1", "1 other built slice also"), ("3", "3 other built slices also")]
+)
 def test_a_pull_request_stop_says_how_many_other_built_slices_also_wait(step, others, said, tmp_path):
     text = stop_message(tmp_path, step, PR_STOPS[step], {**PULL, "others": [others]})
     assert ("other built slice" in text) == (said is not None)
@@ -485,7 +490,8 @@ def test_the_not_pr_closed_and_not_a_done_slice_parent_remedies_are_their_own_no
 
 
 def test_a_stored_remedy_is_shown_in_place_of_the_fallback(tmp_path):
-    text = stop_message(tmp_path, "stop-blocked", "refused", {"reason-code": ["pr-changed"], "remedy": ["do the thing"]})
+    fields = {"reason-code": ["pr-changed"], "remedy": ["do the thing"]}
+    text = stop_message(tmp_path, "stop-blocked", "refused", fields)
     assert remedy_of(text) == "Remedy: do the thing."
 
 
@@ -540,10 +546,11 @@ def test_a_sibling_worktree_remedy_without_a_usable_path_renders_without_one(pat
     assert controls_in(text) == []
 
 
+@pytest.mark.usefixtures("hermetic_git")
 def test_a_sibling_worktree_refusal_read_by_the_real_reader_and_stored_by_prepare_names_the_worktree(
-    lore, hermetic_git, capsys, tmp_path
+    request, capsys, tmp_path
 ):
-    fx = Fx(lore, tmp_path)
+    fx = Fx(request.getfixturevalue("lore"), tmp_path)
     _sibling(fx)
     fx.done("alpha slice", BRANCH)
     _, fields, captured, _ = ship_run(fx, capsys, tmp_path)

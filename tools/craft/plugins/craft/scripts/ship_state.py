@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Ship state: whether the pull request of a built slice's branch is open, merged, closed or absent.
 
-    read_ship_states(root, parents, gh, clock, budget=DEFAULT_BUDGET_SECONDS, *, per_call_timeout=PER_CALL_TIMEOUT_SECONDS)
+    read_ship_states(root, parents, gh, clock, budget=DEFAULT_BUDGET_SECONDS, *,
+                     per_call_timeout=PER_CALL_TIMEOUT_SECONDS)
 
-`root` is a workspace root (a directory holding a `manifest.json` that is an object with a `members` list, whose elements
-list `worktree_path` and `name`) or a lone checkout; any other `manifest.json` at the root is that checkout's own file. A manifest
-counts only at a root that is no git checkout and only when every member's `worktree_path` is absolute and directly inside the root
-(as run_dir.workspace_root requires); a checkout's committed manifest never sends git to a directory it names, and git runs
-with core.fsmonitor off and no hooks. `parents` is a list of `(parent, branch)` pairs: the done slice parent's id and its `craft/branch`
-label. `gh(argv, timeout) -> subprocess.CompletedProcess` runs gh (`run_gh` is the real one); `clock() -> float` is
-a monotonic clock in seconds; `budget` caps the total gh time of the whole call, below
-`run_engine.SCRIPT_TIMEOUT_SECONDS`. Git is run for real, in the members, with the repository-selecting GIT_* variables dropped from its environment; gh is
-pinned to github.com whatever GH_HOST says.
+`root` is a workspace root (a directory holding a `manifest.json` that is an object with a `members` list, whose
+elements list `worktree_path` and `name`) or a lone checkout; any other `manifest.json` at the root is that checkout's
+own file. A manifest counts only at a root that is no git checkout and only when every member's `worktree_path` is
+absolute and directly inside the root (as run_dir.workspace_root requires); a checkout's committed manifest never
+sends git to a directory it names, and git runs with core.fsmonitor off and no hooks. `parents` is a list of `(parent,
+branch)` pairs: the done slice parent's id and its `craft/branch` label. `gh(argv, timeout) ->
+subprocess.CompletedProcess` runs gh (`run_gh` is the real one); `clock() -> float` is a monotonic clock in seconds;
+`budget` caps the total gh time of the whole call, below `run_engine.SCRIPT_TIMEOUT_SECONDS`. Git is run for real, in
+the members, with the repository-selecting GIT_* variables dropped from its environment; gh is pinned to github.com
+whatever GH_HOST says.
 
 It returns a `ShipRead`: `states` maps each parent classified so far to `open`, `merged`, `closed` or `unshipped`,
-`pulls` maps a parent classified `open` or `closed` to the `PullRef(repo, number)` of the pull request that decided
-it (the newest (highest-numbered) open or closed-unmerged one in the list of the member that decided; for closed, the first
-such member in manifest order; merged and unshipped parents have no entry), and `refusal` is the first `Refusal` (None when every parent classified), with `parent` the one it arose for. The
-read stops at the first refusal, so no gh call follows it.
+`pulls` maps a parent classified `open` or `closed` to the `PullRef(repo, number)` of the pull request that decided it
+(the newest (highest-numbered) open or closed-unmerged one in the list of the member that decided; for closed, the
+first such member in manifest order; merged and unshipped parents have no entry), and `refusal` is the first `Refusal`
+(None when every parent classified), with `parent` the one it arose for. The read stops at the first refusal, so no gh
+call follows it.
 
 The forge is asked of every member whose origin parses as a github.com owner/repo, in manifest order, for pull
 requests with the head `OWNER:BRANCH` in any state, whether or not that member holds the branch: members are read
@@ -51,7 +54,6 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import run_dir
 
 REFUSAL_CODES = frozenset(
     {
@@ -220,7 +222,8 @@ def _is_workspace_root(root: Path, listed: list) -> bool:
         path = m.get("worktree_path") if isinstance(m, dict) else None
         if not isinstance(path, str) or not os.path.isabs(path):
             return False
-        if os.path.basename(path.rstrip("/")) in ("", ".", "..") or os.path.realpath(os.path.dirname(path.rstrip("/"))) != real_root:
+        stripped = path.rstrip("/")
+        if os.path.basename(stripped) in ("", ".", "..") or os.path.realpath(os.path.dirname(stripped)) != real_root:
             return False
     return True
 
@@ -360,7 +363,11 @@ def _worktrees(member) -> list[dict]:
 def _diagnose(queried, members, branch):
     """The refusal for a branch with no pull request and no holding member."""
     found = next(
-        (m for m in queried if _git(["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], m.path).returncode == 0),
+        (
+            m
+            for m in queried
+            if _git(["show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], m.path).returncode == 0
+        ),
         None,
     )
     if found is None:
@@ -411,7 +418,9 @@ def _classify(branch, members, gh, budget):
     raise _diagnose(queried, members, branch)
 
 
-def read_ship_states(root, parents, gh, clock, budget=DEFAULT_BUDGET_SECONDS, *, per_call_timeout=PER_CALL_TIMEOUT_SECONDS):
+def read_ship_states(
+    root, parents, gh, clock, budget=DEFAULT_BUDGET_SECONDS, *, per_call_timeout=PER_CALL_TIMEOUT_SECONDS
+):
     members = _load_members(root)
     spend = _Budget(clock, budget, per_call_timeout)
     states: dict = {}

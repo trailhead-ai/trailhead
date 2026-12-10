@@ -14,8 +14,8 @@ reopen-abandoned: <reason-code>` to the result for the operator to read.
 `-` (give such a value as `--spec=<value>`). `DIR` is the run directory the files below land in. `--run` is this
 run's id (events.RUNID_RE): a slice parent carrying the label `craft/slice-run=<RUNID>` is one this run created.
 `--repo` is the workspace root (or lone checkout) whose members the pull request check reads (default: the current
-directory). `--after-check` says the check-entries step has run, so entries still without a verdict no longer send the step
-back to it.
+directory). `--after-check` says the check-entries step has run, so entries still without a verdict no longer send
+the step back to it.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome, a refusal
 included, so the engine branches on the line alone. Exit 2 (stderr `slice_prepare.py: reason-code: ...`) is a

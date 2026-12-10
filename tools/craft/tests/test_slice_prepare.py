@@ -29,7 +29,6 @@ import covers_gate  # noqa: E402
 import slice_prepare as prep  # noqa: E402
 import slice_render as sr  # noqa: E402
 import slice_steps  # noqa: E402
-import ship_state  # noqa: E402
 
 RUN = "20261205T101500Z-a1b2c3"
 OTHER_RUN = "20261205T101500Z-ffffff"
@@ -569,7 +568,7 @@ def row_unshipped_untracked_file_only(fx):
 
 
 def row_unshipped_without_upstream_while_another_member_is_dirty_and_ahead(fx):
-    a = fx.ws.add("a", holds=True)
+    fx.ws.add("a", holds=True)
     b = fx.ws.add("b")
     dirty(b)
     (b / "g.txt").write_text("g\n")
@@ -738,7 +737,9 @@ SHIP_CASES = {
     "closed-without-merge": row_closed,
     "no-pull-request-held-clean": row_unshipped,
     "unshipped-with-only-an-untracked-file": row_unshipped_untracked_file_only,
-    "unshipped-with-another-member-dirty-and-ahead": row_unshipped_without_upstream_while_another_member_is_dirty_and_ahead,
+    "unshipped-with-another-member-dirty-and-ahead": (
+        row_unshipped_without_upstream_while_another_member_is_dirty_and_ahead
+    ),
     "unshipped-with-a-gone-upstream": row_unshipped_with_a_gone_upstream,
     "forge-error": unreadable("gh-failed", subprocess.CompletedProcess([], 1, "", "boom")),
     "forge-timeout": unreadable("gh-timeout", subprocess.TimeoutExpired(["gh"], 30)),
@@ -781,7 +782,8 @@ def test_each_pull_request_state_is_reported_and_no_record_changes(name, lore, c
     assert revisions(lore, fx.ids) == before
     assert SECRET not in captured.out + captured.err
     assert HOSTILE_FILE not in captured.out and HOSTILE_BRANCH not in captured.out
-    assert not [line for line in captured.out.splitlines() if str(fx.tmp) in line and not line.startswith(("worktree: ", "inputs: "))]
+    leaked = [line for line in captured.out.splitlines() if str(fx.tmp) in line]
+    assert not [line for line in leaked if not line.startswith(("worktree: ", "inputs: "))]
 
 
 def test_the_sibling_worktree_refusal_names_the_worktree_holding_the_branch(lore, capsys, tmp_path):
@@ -797,7 +799,8 @@ def test_a_refusal_prints_the_detail_line_naming_the_member_and_branch_and_no_re
     _dirty_holder(fx)
     fx.done("alpha slice", BRANCH)
     _, fields, _, _ = ship_run(fx, capsys, tmp_path)
-    assert fields["detail"] == [f"member a, branch {BRANCH}: the member has the branch checked out with tracked changes"]
+    expected = f"member a, branch {BRANCH}: the member has the branch checked out with tracked changes"
+    assert fields["detail"] == [expected]
     assert "remedy" not in fields
 
 
@@ -817,20 +820,24 @@ def test_a_refused_prepare_result_stores_the_pinned_fields_under_their_names(lor
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["listed-by-id", "listed-in-reverse"])
-def test_the_deciding_parent_is_the_first_by_id_whatever_order_the_parents_are_listed_in(lore, capsys, tmp_path, monkeypatch, reverse):
+def test_the_deciding_parent_is_the_first_by_id_whatever_order_the_parents_are_listed_in(
+    lore, capsys, tmp_path, monkeypatch, reverse
+):
     fx = Fx(lore, tmp_path)
     one_member(fx)
     fx.done("alpha slice", BRANCH, "AC1")
     fx.done("beta slice", BRANCH2, "AC2")
     fx.forge({BRANCH: [cap("open", 0)], BRANCH2: [cap("open", 1)]})
     listed = prep.sp.slice_parents
-    monkeypatch.setattr(prep.sp, "slice_parents", lambda *a, **k: (listed(*a, **k)[::-1] if reverse else listed(*a, **k)))
+    monkeypatch.setattr(prep.sp, "slice_parents", lambda *a, **k: listed(*a, **k)[:: -1 if reverse else 1])
     _, fields, _, _ = ship_run(fx, capsys, tmp_path)
     assert (fields["parent"], fields["number"], fields["others"]) == (["task/alpha-slice"], ["15306"], ["1"])
 
 
 @pytest.mark.parametrize("outcome,number", [("pr-open", "15306"), ("pr-closed", "15303")])
-def test_a_stored_prepare_result_carries_the_deciding_pull_request_under_its_field_names(lore, capsys, tmp_path, outcome, number):
+def test_a_stored_prepare_result_carries_the_deciding_pull_request_under_its_field_names(
+    lore, capsys, tmp_path, outcome, number
+):
     fx = Fx(lore, tmp_path)
     one_member(fx)
     fx.done("alpha slice", BRANCH)
