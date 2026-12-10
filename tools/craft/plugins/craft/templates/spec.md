@@ -124,10 +124,15 @@ bullet per decision, in this shape, with the literal arrow:
 
 - **D1.** <decision, in the operator's words> → <landing>
 
-`<landing>` names the section the decision was written into (Acceptance Criteria, Required
-Interfaces, Constraints, Non-Goals, ...). A decision moved to a deferred task lands under
-`Open Questions / Risks`: the landing is that bare section name, and that section names the task. `Dropped — <reason>`, with the
-literal em dash, is kept for a decision the operator rejected.
+`<landing>` is the criterion the decision was written into (`AC1, AC3`) or the section, written with its
+literal `## ` heading marker (`## Acceptance Criteria`, `## Required Interfaces`, `## Constraints`,
+`## Non-Goals`, ...). Never drop the `## `. A decision moved to a deferred task lands as
+`## Open Questions / Risks`, and that section names the task. `Dropped — <reason>`, with the
+literal em dash, is kept for a decision the operator rejected. Two entries, one landing on a
+section and one on a criterion:
+
+- **D3.** It saves its output to the digest file. → ## Required Interfaces
+- **D1.** The command is called notes-digest. → AC1
 
 When nothing was settled, the section is the single sentence: None settled in this brainstorm.
 

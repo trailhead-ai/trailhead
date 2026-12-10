@@ -414,7 +414,7 @@ you grilled too little. Do not proceed past this gate until:
   task's body quotes the decisions it takes over word for word, with the same `[withheld]` rule. If
   the operator refuses a proposed drop, the decision stays: it lands at its criterion or section,
   never as `Dropped`, and stays out of every deferred task body. A decision moved to a deferred task
-  lands in the Decisions list under `Open Questions / Risks`, and that section names the deferred
+  lands in the Decisions list as `→ ## Open Questions / Risks`, and that section names the deferred
   task; `Dropped — <reason>` is kept for decisions the operator rejected.
 - Every open question is resolved, deferred (with a revisit condition), or accepted-as-risk. None
   are merely unasked.
@@ -467,12 +467,19 @@ file and fill in the body sections.
 
 **Write `## Decisions` into every spec**, from the list the operator last confirmed at step 5: one
 entry per confirmed decision, `- **Dn.** <decision, in the operator's words> → <landing>`, with the
-literal arrow `→`. The landing names criterion numbers (`AC1, AC3`), `##` section names, or
-`Dropped — <reason>` with the literal em dash `—`; a decision moved to a deferred task lands under
-`## Open Questions / Risks`: the landing is that bare section name, and the Open Questions / Risks
-section, not the entry, names the deferred task. When nothing was settled, write the section as the
-single sentence `None settled in this brainstorm.` and no entry. Place each specific where it
-belongs, and nowhere else:
+literal arrow `→`. The landing names criterion numbers (`AC1, AC3`), sections written with their
+literal `## ` heading marker, or `Dropped — <reason>` with the literal em dash `—`. A section
+landing keeps the `## `: write `→ ## Required Interfaces`, never `→ Required Interfaces`. A decision
+moved to a deferred task lands as `→ ## Open Questions / Risks`, and that section, not the entry,
+names the deferred task. Two entries, one landing on a section and one on a criterion:
+
+```
+- **D3.** It saves its output to the digest file. → ## Required Interfaces
+- **D1.** The command is called notes-digest. → AC1
+```
+
+When nothing was settled, write the section as the single sentence `None settled in this
+brainstorm.` and no entry. Place each specific where it belongs, and nowhere else:
 
 - a name or wording the user types or sees (a command name, a message) is a product-surface name: it
   sits as a sub-bullet under the criterion it pins, word for word, written as plain text and not as
