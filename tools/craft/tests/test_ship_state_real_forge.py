@@ -1,7 +1,8 @@
 """The real-forge read of ship_state: a merged pull request whose branch is deleted classifies merged.
 
-Opt-in: the file is not collected unless TRAILHEAD_SHIP_STATE_REAL=1 (the root conftest's opt-in gate), so a
-default or tier run never counts it as a skip. It also needs SHIP_STATE_REAL_REPO (owner/repo) and
+Opt-in: under the root config the file is not collected unless TRAILHEAD_SHIP_STATE_REAL=1 (the root conftest's
+opt-in gate), so a default or tier run never counts it as a skip; the seam_real mark keeps it out of a run that
+uses the craft tool's own config. It also needs SHIP_STATE_REAL_REPO (owner/repo) and
 SHIP_STATE_REAL_BRANCH naming a merged, deleted branch of that repository, and an authenticated gh.
 """
 
@@ -20,8 +21,12 @@ import ship_state  # noqa: E402
 
 PARENT = "task/p1"
 
+pytestmark = pytest.mark.seam_real
 
-def test_a_merged_pull_request_whose_branch_is_deleted_classifies_merged_on_the_real_forge(tmp_path):
+
+def test_a_merged_pull_request_whose_branch_is_deleted_classifies_merged_on_the_real_forge(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-global-config"))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
     repo = os.environ.get("SHIP_STATE_REAL_REPO", "")
     branch = os.environ.get("SHIP_STATE_REAL_BRANCH", "")
     if not (re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo) and branch):
