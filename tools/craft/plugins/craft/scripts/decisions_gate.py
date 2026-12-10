@@ -45,14 +45,16 @@ no section exits 2, reason-code decisions-cutoff-unset.
 `repoint --original FILE --edited FILE [--map FILE] --out FILE` rewrites, in the edited body, the landing (the text
 after the entry's landing arrow, never the wording) of each entry whose criterion the edits renumbered or moved, in
 one simultaneous pass, and writes the result to --out only when it refuses nothing. A renumber is derived from a
-criterion whose words are unchanged and held by exactly one criterion before and after; words shared by another
-criterion are underivable, and so is a criterion whose words are gone while its number now holds another original
-criterion's words (or the edits added more new-worded criteria than they removed). The optional map is a JSON object, old criterion id -> new criterion id or `## heading`
+criterion whose words are unchanged and held by exactly one criterion before and after, or whose words are gone but
+recognisably reworded in one edited criterion (difflib ratio over the words, at or above _REWORD_SIMILARITY, a single clear best match
+both ways), which it follows to its new number; words shared by another criterion are underivable (`ambiguous`), and
+so is a criterion whose words are gone with no recognisable reworded match while its number now holds other words
+(`rebound`, distinct from `none`, a number that no longer exists). The optional map is a JSON object, old criterion id -> new criterion id or `## heading`
 present in the edited body, and outranks the derived renumber. Files are read with the stdin cap. Before the write
 it prints one line per rewrite to stdout, `repoint-rewrite: <key> | <old landing> | <new landing> | <changes>` (changes
 `AC3 -> AC4, ...`). It refuses (exit 2, reason-code landing-would-break) only a landing target that resolved in the
 original and resolves to nothing, or is ambiguous, after the edits; each refused
-entry is a stderr line `repoint-refused: <key> | <old landing> | <target> -> <none|ambiguous|## heading (...)>`. A
+entry is a stderr line `repoint-refused: <key> | <old landing> | <target> -> <none|rebound|ambiguous|## heading (...)>`. A
 landing already broken in the original is left as it is.
 
 Exit codes:
@@ -74,6 +76,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -367,6 +370,9 @@ def decision_findings(body: str) -> list[str]:
 
 _AMBIGUOUS_MOVE = "\0ambiguous"
 _REBOUND = "\0rebound"
+_REWORD_SIMILARITY = 0.5
+_WORD_RE = re.compile(r"\w+")
+_VERIFIED_TRAILER_RE = re.compile(r"\s*\*Verified by:.*\Z")
 _CRITERION_PREFIX_RE = re.compile(r"\A-\s+\*\*AC[0-9]+\.\*\*\s*")
 _LINE_SPLIT_RE = re.compile(r"(\r\n|\r|\n)")
 _REFUSED_PREFIX = "repoint-refused:"
@@ -428,16 +434,39 @@ def _read_map(path_str: str | None, edited: str) -> dict[str, str]:
     return data
 
 
+def _recognised_rewordings(old: dict[str, str], new: dict[str, str], gone: list[str], fresh: list[str]) -> dict[str, str]:
+    """gone old id -> the fresh new id whose words are recognisably the old ones reworded: the best match at or above
+    `_REWORD_SIMILARITY`, clearly ahead of the next candidate, and wanting this old id more than any other."""
+    def claim(words: str) -> list[str]:
+        return _WORD_RE.findall(_VERIFIED_TRAILER_RE.sub("", words).lower())
+
+    def scores(word: str, others: list[str], pool: dict[str, str]) -> list[tuple[float, str]]:
+        ranked = sorted(((SequenceMatcher(None, claim(word), claim(pool[o])).ratio(), o) for o in others), reverse=True)
+        return [r for r in ranked if r[0] >= _REWORD_SIMILARITY]
+
+    def best(ranked: list[tuple[float, str]]) -> str | None:
+        return ranked[0][1] if ranked and (len(ranked) == 1 or ranked[0][0] > ranked[1][0]) else None
+
+    out: dict[str, str] = {}
+    for ident in gone:
+        target = best(scores(old[ident], fresh, new))
+        if target is not None and best(scores(new[target], gone, old)) == ident:
+            out[ident] = target
+    return out
+
+
 def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
     """old criterion id -> the id it now has: itself when it keeps its number, the new id when its words moved to
-    exactly one other id, `_AMBIGUOUS_MOVE` when its words are shared and it did not keep its number, None when its
-    words are gone and so is its number, `_REBOUND` when its words are gone but its number now holds other words
-    that cannot be shown to be this criterion reworded in place (the number holds another original criterion's
-    words, or the edits added more new-worded criteria than they removed old ones)."""
+    exactly one other id or were reworded recognisably (difflib ratio over the words, at or above `_REWORD_SIMILARITY`, one clear best
+    match) into one, `_AMBIGUOUS_MOVE` when its words are shared and it did not keep its number, None when its
+    words are gone and so is its number, `_REBOUND` when its words are gone, no edited criterion is recognisably
+    them, and its number now holds other words."""
     old, new = _criteria_texts(original), _criteria_texts(edited)
     old_words = set(old.values())
-    gone = [i for i, w in old.items() if not any(nw == w for nw in new.values())]
+    new_words = set(new.values())
+    gone = [i for i, w in old.items() if w not in new_words]
     fresh = [i for i, w in new.items() if w not in old_words]
+    reworded = _recognised_rewordings(old, new, gone, fresh)
     out: dict[str, str | None] = {}
     for ident, words in old.items():
         same = [n for n, w in new.items() if w == words]
@@ -447,12 +476,12 @@ def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
             out[ident] = same[0]
         elif same:
             out[ident] = _AMBIGUOUS_MOVE
+        elif ident in reworded:
+            out[ident] = reworded[ident]
         elif ident not in new:
             out[ident] = None
-        elif new[ident] in old_words or len(gone) != len(fresh):
-            out[ident] = _REBOUND
         else:
-            out[ident] = ident
+            out[ident] = _REBOUND
     return out
 
 
@@ -470,7 +499,7 @@ def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, exp
                 new_targets.append(t)
                 continue
             elif derived.get(t) == _REBOUND:
-                broken.append(f"{t} -> none")
+                broken.append(f"{t} -> rebound")
                 new_targets.append(t)
                 continue
             elif derived.get(t) is not None:

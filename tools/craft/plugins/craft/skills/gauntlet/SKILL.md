@@ -579,10 +579,13 @@ against the repointed `--out` file, so the one atomic write below carries the re
 nothing on stdout; each `repoint-refused:` line on stderr names a decision, its old landing and the
 target the accepted edits left unresolved or ambiguous. For each, tell the operator the decision,
 its old landing and the accepted edit that broke it, and ask them to supply a map file for it or to
-reject that edit; once they answer, run the repoint again. A refusal over a `##` section landing
-that the edits removed or renamed has no map remedy, since map keys are criterion ids: only
-rejecting that edit clears it. Any other exit 2 is a refusal named by its `reason-code:` line. A
-landing already broken before the edits never blocks the write.
+reject that edit; once they answer, run the repoint again. A `-> rebound` refusal means the edits
+made that criterion's identity uncertain: its number now holds other words and no edited criterion
+is recognisably its words reworded. Ask the operator which criterion it now is; a map is a valid
+answer, including an identity map such as `{"AC1": "AC1"}` for a criterion that was reworded in
+place. A refusal over a `##` section landing that the edits removed or renamed has no map remedy,
+since map keys are criterion ids: only rejecting that edit clears it. Any other exit 2 is a refusal
+named by its `reason-code:` line. A landing already broken before the edits never blocks the write.
 
 1. **One atomic write.** Every `resolved` edit and the review's findings detail apply as a single
    `lore record update --diff` write. Not one write per Critical, and not some of the edits now with

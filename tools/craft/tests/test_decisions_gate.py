@@ -1200,11 +1200,22 @@ def test_two_identical_criteria_collapsed_into_one_at_a_new_number_make_a_landin
 def test_a_criterion_reworded_in_place_keeps_its_landing_without_a_rewrite(tmp_path, capsys):
     decisions = "- **D1.** One. → AC2\n"
     original = crit_spec(base(1, 2), decisions)
-    edited = crit_spec([(1, TEXTS[1]), (2, "Reworded entirely.")], decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2].replace("thing.", "thing, sharpened."))], decisions)
 
     code, out, _, written = run_repoint(tmp_path, capsys, original, edited)
 
     assert (code, out, written) == (0, "", edited)
+
+
+def test_a_criterion_reworded_beyond_recognition_is_refused_as_rebound(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC2\n"
+    original = crit_spec(base(1, 2), decisions)
+    edited = crit_spec([(1, TEXTS[1]), (2, "Reworded entirely.")], decisions)
+
+    code, _, err, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, written) == (2, None)
+    assert "repoint-refused: D1 | AC2 | AC2 -> rebound" in err.splitlines()
 
 
 def test_a_landing_on_a_deleted_criterion_whose_number_a_later_one_slid_into_is_refused(tmp_path, capsys):
@@ -1215,18 +1226,51 @@ def test_a_landing_on_a_deleted_criterion_whose_number_a_later_one_slid_into_is_
     code, out, err, written = run_repoint(tmp_path, capsys, original, edited)
 
     assert (code, out, written) == (2, "", None)
-    assert "repoint-refused: D1 | AC2 | AC2 -> none" in err.splitlines()
+    assert "repoint-refused: D1 | AC2 | AC2 -> rebound" in err.splitlines()
     assert "D2" not in err
 
 
-def test_a_landing_on_a_reworded_criterion_that_moved_past_an_inserted_one_is_refused(tmp_path, capsys):
+def test_a_landing_on_a_reworded_criterion_that_moved_past_an_inserted_one_follows_it_to_its_new_number(tmp_path, capsys):
     decisions = "- **D1.** One. → AC2\n"
     original = crit_spec([(1, "Alpha."), (2, "Beta.")], decisions)
     edited = crit_spec([(1, "Alpha."), (2, "Newly inserted."), (3, "Beta, reworded.")], decisions)
 
+    code, _, _, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, landing_of(written, "D1")) == (0, "AC3")
+
+
+def test_a_deleted_criterion_whose_neighbour_was_reworded_and_another_added_does_not_rebind_the_landing(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC2\n- **D2.** Two. → AC3\n"
+    original = crit_spec([(1, "Alpha."), (2, "Beta."), (3, "Gamma.")], decisions)
+    edited = crit_spec([(1, "Alpha."), (2, "Gamma, reworded."), (3, "Delta new.")], decisions)
+
     code, _, err, written = run_repoint(tmp_path, capsys, original, edited)
-    mapped = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "AC3"})
+    mapped = run_repoint(tmp_path, capsys, original, edited, map_obj={"AC2": "AC2"})
 
     assert (code, written) == (2, None)
-    assert "repoint-refused: D1 | AC2 | AC2 -> none" in err.splitlines()
-    assert (mapped[0], landing_of(mapped[3], "D1")) == (0, "AC3")
+    assert "repoint-refused: D1 | AC2 | AC2 -> rebound" in err.splitlines()
+    assert "D2" not in err
+    assert (mapped[0], landing_of(mapped[3], "D1"), landing_of(mapped[3], "D2")) == (0, "AC2", "AC2")
+
+
+def test_a_deleted_first_criterion_with_a_reworded_second_and_an_added_last_is_refused_not_rebound(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1\n- **D2.** Two. → AC2\n"
+    original = crit_spec([(1, "Alpha."), (2, "Beta."), (3, "Gamma.")], decisions)
+    edited = crit_spec([(1, "Beta, reworded."), (2, "Gamma."), (3, "Delta new.")], decisions)
+
+    code, _, err, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, written) == (2, None)
+    assert "repoint-refused: D1 | AC1 | AC1 -> rebound" in err.splitlines()
+    assert "D2" not in err
+
+
+def test_a_sharpened_criterion_beside_an_unrelated_added_one_keeps_its_landing_with_no_refusal(tmp_path, capsys):
+    decisions = "- **D1.** One. → AC1\n"
+    original = crit_spec([(1, "Alpha."), (2, "Beta.")], decisions)
+    edited = crit_spec([(1, "Alpha, sharpened."), (2, "Beta."), (3, "Delta new.")], decisions)
+
+    code, out, err, written = run_repoint(tmp_path, capsys, original, edited)
+
+    assert (code, out, err, written) == (0, "", "", edited)
