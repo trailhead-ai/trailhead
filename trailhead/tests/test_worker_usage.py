@@ -359,6 +359,24 @@ def test_cli_dispatch_accepts_every_agent_a_shipped_step_file_names(cli_env, rit
     assert json.loads(out)["dispatch"]["arguments"]["subagent_type"] == f"craft:{agent}"
 
 
+def _oneoff_role():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[2] / "tools/craft/plugins/craft/scripts/worker_guard.py"
+    spec = importlib.util.spec_from_file_location("_worker_guard_for_dispatch_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.ONEOFF_ROLE
+
+
+def test_cli_dispatch_accepts_the_role_the_run_engines_oneoff_starts(cli_env):
+    role = _oneoff_role()
+    code, out, err = _cli(["worker", "dispatch", "--role", role, "--kind", "ordinary", "--json"], None)
+    assert (code, err) == (0, "")
+    assert json.loads(out)["dispatch"]["arguments"]["subagent_type"] == f"craft:{role}"
+
+
 # -- whether a worker is still running ---------------------------------------
 
 
