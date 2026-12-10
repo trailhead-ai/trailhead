@@ -389,7 +389,14 @@ def test_the_shipped_agent_definitions_name_which_agents_can_start_another_agent
 
 @pytest.mark.parametrize(
     "tools,starts",
-    [("Read, Task", True), ("Task(worker)", True), ("Read, Agent(worker)", True), ("Read, Write", False)],
+    [
+        ("Read, Task", True),
+        ("Task(worker)", True),
+        ("Read, Agent(worker)", True),
+        ("Read, Agent (worker)", True),
+        ("Read, Task (worker)", True),
+        ("Read, Write", False),
+    ],
 )
 def test_an_agent_granted_task_or_agent_can_start_another_agent(tmp_path, tools, starts):
     agents = _agent(tmp_path, "who", ["---", "name: who", f"tools: {tools}", "---", "body"])

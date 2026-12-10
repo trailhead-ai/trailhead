@@ -1384,13 +1384,17 @@ def test_a_run_killed_around_the_third_child_resumes_and_creates_only_the_childr
     assert "craft/plan-awaiting-approval" in shown(lore, f"task/{PARENT}")["sidecar"]["labels"]
 
 
+@pytest.mark.parametrize("interrupted_run", [WRITE_RUN, "20261208T093000Z-0f1e2d"])
 def test_a_fresh_run_over_a_write_that_crashed_partway_is_refused_naming_the_interrupted_run_not_planned(
-    lore, capsys, tmp_path, target
+    lore, capsys, tmp_path, target, interrupted_run
 ):
     seed_design(lore)
     out_dir = prepared(lore, capsys, tmp_path)
     with pytest.raises(Crash):
-        apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target, runner=CrashingRunner(lore, 5, "before"))
+        apply_plan(
+            lore, capsys, out_dir, three_task_plan(), repo=target, runner=CrashingRunner(lore, 5, "before"),
+            run=interrupted_run,
+        )
     capsys.readouterr()
     fresh = tmp_path / "fresh"
     fresh.mkdir()
@@ -1398,10 +1402,12 @@ def test_a_fresh_run_over_a_write_that_crashed_partway_is_refused_naming_the_int
     rc, fields, err = prepare(lore, capsys, fresh)[:3]
 
     assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["write-interrupted"]), err
-    assert WRITE_RUN in fields["remedy"][0] and f"task/{PARENT}" in fields["remedy"][0]
+    remedy = fields["remedy"][0]
+    assert f"/craft:resume {interrupted_run}" in remedy and f"task/{PARENT}" in remedy
+    assert "run_engine.py" not in remedy
     assert list(fresh.joinpath("out").iterdir()) == []
 
-    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target)
+    rc, fields, err = apply_plan(lore, capsys, out_dir, three_task_plan(), repo=target, run=interrupted_run)
     assert (rc, fields["outcome"]) == (0, ["written"]), err
     rc, fields, err, _ = prepare(lore, capsys, tmp_path / "fresh")
     assert (rc, fields["outcome"]) == (0, ["pending"]), err

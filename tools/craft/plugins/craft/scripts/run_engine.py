@@ -2,7 +2,8 @@
 """The run engine: names a ritual's next action from the event log and records every step it takes.
 
     run_engine.py next     --steps FILE [--task T]
-    run_engine.py returned --steps FILE --branch B --worker-id ID     (--branch oneoff: records usage only)
+    run_engine.py returned --steps FILE --branch B --attempt N --worker-id ID     (--branch oneoff: no --attempt)
+    run_engine.py resume   [--run R] [--confirm]
     run_engine.py answer   --steps FILE --kind KIND --file F [--outcome O]     (KIND: one of ANSWER_KINDS)
     run_engine.py decide   --option N --basis operator|recommendation|session
     run_engine.py oneoff   --file F [--role R]     (R must be oneoff-worker, the default; see below)
@@ -49,7 +50,8 @@ starting a retry), then prints one JSON object, the first action the session mus
 
 A worker step that declares `branches` (see steps.py) is a group. `next` enters it once, with every branch
 started (`run_dir.py begin --branches`), and prints one `workers` action; the session starts every branch's worker
-from it in one message and then calls `returned --branch B --worker-id ID` once per branch, each checked alone. While
+from it in one message and then calls `returned --branch B --attempt N --worker-id ID` once per branch (N the
+attempt the action printed for that branch), each checked alone. While
 some branch is still open `next` prints a `workers` action naming only the branches still open (`resumed`), and the
 step has no outcome. A branch whose first attempt fails is retried on its own (on the stronger model when that
 attempt ran on Sonnet) and the run parks with `second-failure` and `branch` naming it once the branch's failures end
@@ -98,7 +100,9 @@ Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ord
 `second-failure` (the failed attempts at a step, or at one branch of a group step, ended its retries: a failure is
 repairable when its reason-code is a report-format one, REPAIRABLE_REASONS, or its attempt-verdict carries a `detail`
 because a step file check refused a required file; FAILURES_BEFORE_PARK unrepairable failures park the step, and so
-do MAX_FAILED_ATTEMPTS failures of any kind; the park action carries `attempts`, the count of attempts made),
+do MAX_FAILED_ATTEMPTS failures of any kind; an interrupted attempt, one a dead session left without a report, is
+no failure and counts toward neither, so a run cut off again and again keeps retrying; the park action carries
+`attempts`, the count of attempts made),
 `agent-retired` (a
 branch's open attempt was started as an agent the step file no longer names for that branch; `role` is the started
 agent), `loop-cap` (a loop script returned `item` more than the step's `item_limit` times, ITEM_CAP when the step sets
@@ -110,19 +114,81 @@ that blocked a call of the parked role, as the worker guard recorded it in the r
 (`worker_guard.latest_denial`), when there is one.
 
 A one-off (`oneoff`) starts `oneoff-worker` as an ordinary subagent only, never a fork, so the worker guard sees
-its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch the run parks
-`dispatch-refused`. Only `oneoff-worker` is accepted as the role: a --role whose tools line grants any tool
-other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool included) is refused
-`oneoff-role-not-read-only`, and any other role is
+its role (a fork's hook payload does not carry it); where the harness offers no ordinary dispatch (or returns a dispatch
+of any other kind) the run parks `dispatch-refused`, with nothing recorded. A second one-off while one is open at the
+step visit (more `worker-started` than `worker-finished` events on the oneoff branch, see `open_oneoffs`) is refused
+`oneoff-already-open`; the dispatch is made before the run lock is taken, and the open check, the brief, the denial
+mark and the `worker-started` event all happen under one hold of the lock. Only `oneoff-worker` is accepted as the role:
+a --role whose tools line grants any tool other than Read, Grep and Glob (Bash, Monitor, a write tool or a web tool
+included) is refused `oneoff-role-not-read-only`, and any other role is
 refused `oneoff-role-not-oneoff-worker`. The one-off answers in
 its final message and has no report; `returned --branch oneoff` records its usage and names the worker guard's latest
 blocking denial of that role in the run directory, when there is one.
+
+Resume (`resume [--run R] [--confirm]`) is how a fresh session takes up an open run whose session stopped: use it
+first, before `next`, whenever a run is open and nothing in this session started it. By default it is a preview
+and writes nothing; `--confirm` is the only way it writes, and what it then records is exactly the `settlements`
+it listed: a verdict for each worker attempt the dead session left open, the outcome of a valid report that has
+none, and the close of a one-off that never returned. It never starts a worker, runs a script, writes an ask or an
+answer, retries an attempt, or names the step to go on with: that is `next`, which it hands over to (`then`
+`next`). It prints exactly one JSON object with the keys of `resume_output`: action
+(`none` when no run is open here, `choose-run` when more than one is and none is named, else `resume`), run,
+confirmed (true only when --confirm was passed, and then the settlements were recorded), runs (the open runs as {run,
+ritual, spec, since_seconds}, filled for `choose-run`), since_seconds (read before anything is written), steps_file
+(`skills/<ritual>/steps.json` of the ritual the run-opened event recorded, so the session passes no --steps),
+standing, settlements ({kind, branch, attempt, verdict, reason, outcome} with the fields that do not apply null;
+kind is `verdict`, `outcome` or `oneoff`), then (`stop`, `confirm` or `next`) and message. `none` and `choose-run` exit
+0 and write nothing to the log. Going on refuses `run-closed` for a closed run, `unsafe-value` for a ritual that is not
+step-name-shaped and `steps-file-missing` (the reason names the file) for a ritual with no steps file; a run held by
+another host is refused `not-run-holder` as the other commands refuse it.
+
+Resume settles before it describes. `settlement_plan` lists, for each worker branch of the run's current step (a
+group step branch by branch) whose attempt is open and whose worker was started, the verdict `run_dir.py check
+--dry-run --context resume` says it would record: a valid report is `valid` (and carries the outcome of its report),
+a missing one `interrupted` (`report-missing`), an invalid one `failed` with its reason. An attempt never dispatched
+and a branch waiting on the operator are left alone. Without --confirm resume writes nothing: it prints that plan
+as `settlements` with `then` `confirm`. With --confirm `record_settlements` records each planned verdict through
+`run_dir.py check --context resume` with no lock held (check takes the run lock itself and the lock is not
+re-entrant), which judges the attempt as it is at that moment and refuses one that already has a verdict
+(`attempt-not-open`) or was retried since (`stale-attempt`); resume reads either as already settled and skips it. The
+`report-outcome` of a valid verdict is then recorded by `record_outcome`, which takes the run lock, re-reads the log
+inside it, skips an outcome already recorded for the attempt and otherwise writes it as `returned` does; only that
+re-read and write happen under the lock. When the report no longer matches the verdict by then, that item is settled
+as a `failed` `report-changed` attempt (as below) and the loop goes on with the items after it. `settlements` then lists
+what was recorded, and `then` is `next`. Only `next` names the step to go on with, and it never settles anything,
+because it also runs while a worker still works.
+
+Resume then says where the run stands. `standing` is at most five plain lines built by `Engine.standing` from the
+run state, the settlements and `next_action` only, never from a report, answer or record body: ritual and spec, the
+step, what the run waits on or what was cut off, how long since the last event (`since_seconds`, taken before any
+write) and, only without --confirm and with settlements to record, how many verdicts and outcomes are still to be
+confirmed. The line about what comes next is read from `next_action` over the log after the writes with --confirm,
+and without it over the log with the planned events added in memory (`planned_events`), so the preview and the
+confirmed run describe the same state apart from the sentence about what is to be confirmed.
+
+Two more settlements join the plan, `settlements` entries of kind `outcome` and `oneoff`, under the same --confirm.
+A worker branch whose last verdict is valid and has no `report-outcome` (the session stopped between the two) gets
+the outcome recorded from its report, only when the report's hash still equals the verdict's `reportsha`. A report
+that changed since its check cannot be routed on, and the valid verdict it holds would leave the step with no way
+forward, so the settlement for it is a second `attempt-verdict` for the same attempt, `failed` with the reason
+`report-changed`, recorded under the run lock once: the latest verdict of an attempt is the one that counts, so `next`
+then retries the step through the ordinary retry path and the park rules count the attempt like any failed one.
+`returned` refuses such a report with `report-changed` and records nothing; resume --confirm is what settles it. A
+one-off started and never returned (`open_oneoffs`) is closed by a `worker-finished` event on the oneoff branch with the
+worker id `oneoff-abandoned` and the usage `{unreadable: worker-abandoned}`, so the refusal of a second one-off cannot
+stick after a session dies. Both are recorded under the run lock on the log read inside it, and skipped when another
+session settled them first. Every write made under the run lock refuses `run-closed` on the log it read inside the lock,
+and the run root is verified before the lock file is created in it.
 
 Records over the log. When the step to run is named `create` and the records show a slice parent for the
 run's spec, the action is `adopt`, naming the parent and saying what disagreed; the engine goes by the
 records.
 
-Retry and block. `returned` first asks the harness whether the worker still runs (`trailhead worker running`);
+Retry and block. `returned` takes `--attempt N`, the attempt the worker action printed (a worker branch without it
+is refused `usage`; the one-off branch takes none). When the branch's newest attempt is not N it is refused
+`stale-attempt` before the harness is asked anything and nothing is recorded, so a late `returned` from a session
+that outlived a resume cannot fail the retry; a retry that lands after that read is refused by `run_dir.py check
+--attempt N` the same way. `returned` first asks the harness whether the worker still runs (`trailhead worker running`);
 while it does, `returned` records nothing, spends no attempt and answers verdict `running`, and the session
 calls it again once the worker has finished. Otherwise it stores the worker's id with its attempt, reads its
 token usage by that id, runs `run_dir.py check`, and records the report's outcome when it is valid. A first
@@ -215,6 +281,11 @@ HARNESS_TIMEOUT_SECONDS = 60
 SCRIPT_TIMEOUT_SECONDS = 600
 DEFAULT_ONEOFF_ROLE = worker_guard.ONEOFF_ROLE
 ONEOFF_ALLOWED_TOOLS = ("Read", "Grep", "Glob")
+REPORT_CHANGED = "report-changed"
+REPORT_UNREADABLE = (OSError, ValueError, KeyError, TypeError, RecursionError)
+ONEOFF_ABANDONED = "worker-abandoned"
+ONEOFF_ABANDONED_ID = "oneoff-abandoned"
+ALREADY_SETTLED = ("stale-attempt", "attempt-not-open")
 SESSION_UNKNOWN = "unknown"
 SCRIPT_FAILED = "script-failed"
 USAGE_UNAVAILABLE = "usage-unavailable"
@@ -475,8 +546,8 @@ def _repairable(verdict_data: dict) -> bool:
 
 def _parks_after(verdict_datas) -> bool:
     """Whether the failed attempts of one branch end its retries: FAILURES_BEFORE_PARK of them were not
-    repairable, or MAX_FAILED_ATTEMPTS of them failed whatever the cause."""
-    failed = [d for d in verdict_datas if d["verdict"] != "valid"]
+    repairable, or MAX_FAILED_ATTEMPTS of them failed whatever the cause. An interrupted attempt is not a failure."""
+    failed = [d for d in verdict_datas if d["verdict"] == "failed"]
     return (
         sum(1 for d in failed if not _repairable(d)) >= FAILURES_BEFORE_PARK or len(failed) >= MAX_FAILED_ATTEMPTS
     )
@@ -900,6 +971,7 @@ class Engine:
         self._records = None
         self.root = None
         self.placement = None
+        self.opened = None
 
     # -- run_dir -----------------------------------------------------------
 
@@ -939,21 +1011,39 @@ class Engine:
         self.runid = state.opened["runid"]
         self.root = root
         self.placement = pl
+        self.opened = state.opened
         return state
 
+    def run_locked(self):
+        """The run lock, taken only once the run root has been verified: `_ensure_root` refuses a root that is a
+        symlink or not ours, and the lock file is created inside the root, so the check comes first. Needs `read` to
+        have run."""
+        root = run_dir._ensure_root(self.ctx, self.placement, self.opened)
+        return run_dir._locked(root, self.ctx.host, self.ctx.now)
+
     def emit(self, kind, data, state, *, branch, attempt, step=None, seq=None):
-        root = run_dir._ensure_root(self.ctx, self.placement, state.opened)
-        with run_dir._locked(root, self.ctx.host, self.ctx.now):
-            return self.ctx.emit(
-                kind,
-                data,
-                state.opened,
-                step=step or state.step or "run",
-                seq=state.seq if seq is None else seq,
-                branch=branch,
-                attempt=attempt,
-                task=state.task,
-            )
+        with self.run_locked():
+            return self.emit_locked(kind, data, state, branch=branch, attempt=attempt, step=step, seq=seq)
+
+    def emit_locked(self, kind, data, state, *, branch, attempt, step=None, seq=None):
+        """`emit` for a caller that already holds the run lock (the lock is not re-entrant)."""
+        run_dir._ensure_root(self.ctx, self.placement, state.opened)
+        return self.ctx.emit(
+            kind,
+            data,
+            state.opened,
+            step=step or state.step or "run",
+            seq=state.seq if seq is None else seq,
+            branch=branch,
+            attempt=attempt,
+            task=state.task,
+        )
+
+    def refuse_closed(self, state) -> None:
+        """Refuse `run-closed` when `state` shows the run closed: every command that writes under the run lock asks
+        it of the log it reads inside the lock, so a close that landed while the lock was awaited stops the write."""
+        if state.closed:
+            raise EngineRefusal("run-closed", "the run is closed", "open a new run")
 
     # -- usage -------------------------------------------------------------
 
@@ -976,16 +1066,19 @@ class Engine:
 
     # -- step file and records ---------------------------------------------
 
-    def stepfile(self) -> dict:
+    def stepfile(self, harness_names: list[str] | None = None) -> dict:
+        """The loaded step file; `harness_names` stands in for the harness registry's, for a caller (resume) that
+        must not depend on the registry being readable."""
         if self._stepfile is None:
-            self._stepfile = self._load_stepfile()
+            self._stepfile = self._load_stepfile(harness_names)
         return self._stepfile
 
-    def _load_stepfile(self) -> dict:
+    def _load_stepfile(self, harness_names: list[str] | None = None) -> dict:
         if not self.a.steps:
             raise EngineRefusal("usage", "--steps is required", "pass --steps naming the ritual's step file")
         try:
-            sf = steps.load_steps(self.a.steps, agents_dir=self.agents_dir, harness_names=self.harness_reader())
+            names = self.harness_reader() if harness_names is None else harness_names
+            sf = steps.load_steps(self.a.steps, agents_dir=self.agents_dir, harness_names=names)
         except steps.StepFileError as e:
             raise EngineRefusal(e.code, e.message, "repair the step file") from None
         except steps.HarnessNamesUnavailable as e:
@@ -1418,43 +1511,36 @@ class Engine:
         branch = self.a.branch
         if not run_dir.STEP_RE.fullmatch(branch):
             raise EngineRefusal("usage", f"--branch {branch[:40]!r} is not a safe branch name")
+        attempt = self.a.attempt
+        if branch != ONEOFF_BRANCH and attempt is None:
+            raise EngineRefusal(
+                "usage",
+                "--attempt is required for a worker branch",
+                "pass --attempt with the attempt the worker action printed for the branch",
+            )
         state = self.read()
         sf = self.stepfile()
         if state.closed:
             raise EngineRefusal("run-closed", "the run is closed", "open a new run")
         if branch == ONEOFF_BRANCH:
             return self.oneoff_returned(worker_id, state)
-        b = state.branches.get(branch)
-        step = sf["steps"].get(state.step)
-        if b is None or not b.open or step is None:
-            raise EngineRefusal(
-                "no-open-attempt",
-                f"branch {branch} has no open attempt at the current step",
-                "run next to see where the run is",
-            )
+        b = self.check_attempt_open(state, sf, branch, attempt)
         if self.seams.running(worker_id) is True:
             return self.still_running(branch, b.last)
         usage = normalize_usage(self.seams.usage(worker_id))
-        self.emit("worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=branch, attempt=b.last)
-        fields = self.rd("check", "--branch", branch, "--context", "returned")
+        with self.run_locked():
+            state = self.read()
+            self.refuse_closed(state)
+            self.check_attempt_open(state, sf, branch, attempt)
+            self.emit_locked(
+                "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=branch, attempt=attempt
+            )
+        fields = self.rd("check", "--branch", branch, "--attempt", str(attempt), "--context", "returned")
         verdict, reason = fields["verdict"], fields["reason"]
-        out = {"verdict": verdict, "reason": reason, "branch": branch, "attempt": b.last}
+        out = {"verdict": verdict, "reason": reason, "branch": branch, "attempt": attempt}
         state = self.read()
         if verdict == "valid":
-            parts = run_dir._attempt_parts(state, branch, b.last)
-            report = (self.root.joinpath(*parts) / run_dir.REPORT_FILE).read_bytes()
-            outcome = json.loads(report)["outcome"]
-            self.emit(
-                "report-outcome",
-                {
-                    "outcome": outcome,
-                    "reportpath": run_dir._rel(parts, run_dir.REPORT_FILE),
-                    "reportsha": events.short_hash(report),
-                },
-                state,
-                branch=branch,
-                attempt=b.last,
-            )
+            outcome = self.record_outcome(branch, attempt, settle_changed=False)
             out.update(outcome=outcome, message=f"The report is valid and says {outcome}. Run next.")
             return self.say(out)
         label = f" (branch {branch})" if branch != WORKER_BRANCH else ""
@@ -1487,6 +1573,56 @@ class Engine:
         )
         return self.say(out)
 
+    def check_attempt_open(self, state, sf, branch: str, attempt: int):
+        """The branch of `state` when `attempt` is its newest attempt and still open at the current step; else the
+        refusal `returned` gives. `returned` asks it again under the lock it writes under."""
+        b = state.branches.get(branch)
+        step = sf["steps"].get(state.step)
+        if b is not None and attempt != b.last:
+            raise EngineRefusal(
+                "stale-attempt",
+                f"attempt {attempt} of branch {branch} is not its newest attempt ({b.last}); nothing was recorded",
+                "run next to see the attempt now open; a worker of an earlier attempt records nothing",
+            )
+        if b is None or not b.open or step is None:
+            raise EngineRefusal(
+                "no-open-attempt",
+                f"branch {branch} has no open attempt at the current step",
+                "run next to see where the run is",
+            )
+        return b
+
+    def report_outcome(self, state, branch: str, attempt: int) -> tuple[str, dict]:
+        """The outcome the valid report of `branch`'s `attempt` names, and the data of its `report-outcome` event."""
+        parts = run_dir._attempt_parts(state, branch, attempt)
+        folder = self.root.joinpath(*parts)
+        for i in range(len(parts)):
+            if os.path.islink(self.root.joinpath(*parts[: i + 1])):
+                raise OSError(f"{self.root.joinpath(*parts[: i + 1])} is a symlink")
+        try:
+            report = run_dir._read_regular(folder / run_dir.REPORT_FILE, run_dir.REPORT_MAX_BYTES)
+        except run_dir._TooLarge:
+            raise ValueError("the report is over the size cap") from None
+        if report is None:
+            raise OSError("the report is absent or not a regular file")
+        outcome = json.loads(report)["outcome"]
+        data = {
+            "outcome": outcome,
+            "reportpath": run_dir._rel(parts, run_dir.REPORT_FILE),
+            "reportsha": events.short_hash(report),
+        }
+        return outcome, data
+
+    def report_changed_refusal(self, branch: str, attempt: int) -> EngineRefusal:
+        """What `returned` refuses with when the report is no longer the one the verdict checked."""
+        return EngineRefusal(
+            REPORT_CHANGED,
+            f"the report of branch {branch} attempt {attempt} changed after its check or cannot be read; "
+            "no outcome was recorded",
+            f"run resume --confirm: it counts the attempt as failed ({REPORT_CHANGED}), and next then starts the "
+            "step again",
+        )
+
     def still_running(self, branch: str, attempt: int) -> int:
         """The answer to a `returned` that came while the harness says the worker still runs: nothing is
         recorded and no attempt is spent, so the same call made once the worker has finished is checked as usual."""
@@ -1503,11 +1639,8 @@ class Engine:
             }
         )
 
-    def oneoff_returned(self, worker_id: str, state) -> int:
-        """Record the usage of a one-off worker the session started: a `worker-finished` event on the oneoff
-        branch, nothing else (a one-off has no report to check and no step to route)."""
-        here = [e for e in state.events if e["seq"] == state.seq and e["branch"] == ONEOFF_BRANCH]
-        if sum(_kind(e) == "worker-started" for e in here) <= sum(_kind(e) == "worker-finished" for e in here):
+    def check_oneoff_returnable(self, worker_id: str, state) -> None:
+        if not open_oneoffs(state.events, state.seq):
             raise EngineRefusal(
                 "no-open-attempt",
                 "no one-off worker is waiting to be recorded as returned",
@@ -1519,17 +1652,29 @@ class Engine:
                 "that worker id already has its usage recorded in this run",
                 "pass the id the harness gave the one-off worker",
             )
+
+    def oneoff_returned(self, worker_id: str, state) -> int:
+        """Record the usage of a one-off worker the session started: a `worker-finished` event on the oneoff
+        branch, nothing else (a one-off has no report to check and no step to route). The harness is asked before
+        the lock; the one-off still being open and the worker id not yet recorded are checked again on the log read
+        inside it."""
+        self.check_oneoff_returnable(worker_id, state)
         if self.seams.running(worker_id) is True:
             return self.still_running(ONEOFF_BRANCH, 0)
         usage = normalize_usage(self.seams.usage(worker_id))
-        role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
-        marks = sorted((self.root / "oneoff").glob(f"{state.seq:04d}-denials-mark-*.txt"), key=_mark_number)
-        since = int(marks[-1].read_text()) if marks else 0
-        denied = _denial_sentence(worker_guard.latest_denial(self.root, role, since))
-        self.emit(
-            "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
-            step=state.step or "oneoff",
-        )
+        with self.run_locked():
+            state = self.read()
+            self.refuse_closed(state)
+            self.check_oneoff_returnable(worker_id, state)
+            here = [e for e in state.events if e["seq"] == state.seq and e["branch"] == ONEOFF_BRANCH]
+            role = next(e["data"]["role"] for e in reversed(here) if _kind(e) == "worker-started")
+            marks = sorted((self.root / "oneoff").glob(f"{state.seq:04d}-denials-mark-*.txt"), key=_mark_number)
+            since = int(marks[-1].read_text()) if marks else 0
+            denied = _denial_sentence(worker_guard.latest_denial(self.root, role, since))
+            self.emit_locked(
+                "worker-finished", {"workerid": worker_id, "usage": usage}, state, branch=ONEOFF_BRANCH, attempt=0,
+                step=state.step or "oneoff",
+            )
         return self.say(
             {
                 "run": self.runid,
@@ -1657,6 +1802,284 @@ class Engine:
             }
         )
 
+    def cmd_resume(self) -> int:
+        confirmed = bool(self.a.confirm)
+        if self.a.run is None:
+            runs = run_dir.list_open_runs(self.ctx, self.a.repo)
+            if not runs:
+                return self.say(
+                    resume_output(
+                        "none",
+                        confirmed=confirmed,
+                        then="stop",
+                        message="No run is open here. Start the ritual you want to run.",
+                    )
+                )
+            if len(runs) > 1:
+                return self.say(
+                    resume_output(
+                        "choose-run",
+                        confirmed=confirmed,
+                        runs=runs,
+                        then="stop",
+                        message=(
+                            f"{len(runs)} runs are open here. Say which one to resume, then run resume --run <run>."
+                        ),
+                    )
+                )
+        state = self.read()
+        if state.closed:
+            raise EngineRefusal("run-closed", "the run is closed", "open a new run")
+        since = run_dir._since(self.ctx, state.last_time())
+        steps_file = self.ritual_steps_file(state.opened["ritual"])
+        plan = self.settlement_plan(state)
+        settlements = self.record_settlements(plan) if confirmed else plan
+        standing = self.standing(state, steps_file, settlements, since, confirmed)
+        message = f"Resuming run {state.opened['runid']}, last active {since} seconds ago."
+        reread = [s for s in settlements if s["reason"] == REPORT_CHANGED and s["verdict"] != "failed"]
+        if reread:
+            names = ", ".join(f"{s['branch']} attempt {s['attempt']}" for s in reread)
+            message += (
+                f" The report of {names} changed or went missing while resume was reading it ({REPORT_CHANGED}); "
+                "resume --confirm judges the attempt again and records what it finds."
+            )
+        changed = [s for s in settlements if s["reason"] == REPORT_CHANGED and s["verdict"] == "failed"]
+        if changed:
+            names = ", ".join(f"{s['branch']} attempt {s['attempt']}" for s in changed)
+            message += (
+                f" The report of {names} changed after its check ({REPORT_CHANGED}), so no outcome was recorded for it"
+                + (
+                    "; the attempt now counts as failed and next starts the step again."
+                    if confirmed
+                    else "; resume --confirm counts the attempt as failed, and next then starts the step again."
+                )
+            )
+        if settlements:
+            message += (" Recorded: " if confirmed else " Not yet recorded: ") + _say_settlements(settlements) + "."
+            if not confirmed:
+                message += " Run resume --confirm to record them."
+        return self.say(
+            resume_output(
+                "resume",
+                confirmed=confirmed,
+                run=state.opened["runid"],
+                since_seconds=since,
+                steps_file=str(steps_file),
+                standing=standing,
+                settlements=settlements,
+                then="confirm" if plan and not confirmed else "next",
+                message=message,
+            )
+        )
+
+    def standing(self, state, steps_file: Path, settlements: list[dict], since: int, confirmed: bool) -> list[str]:
+        """Where the run stands once the settlements are applied, in at most five plain lines: the log read again
+        after the writes when `confirmed`, else the log with the planned events added in memory, so the preview and
+        the confirmed run describe the same state. Built from the run state, the settlements and `next_action`
+        only: no report, answer or record body is read."""
+        self.a.steps = str(steps_file)
+        sf = self.stepfile([])
+        events_ = self.read().events if confirmed else state.events + planned_events(state, settlements)
+        action = next_action(events_, sf)
+        opened = state.opened
+        lines = [
+            f"Ritual {opened['ritual']} on spec {opened['spec']}.",
+            f"At step {state.step}." if state.step else "No step has been entered yet.",
+            _say_action(action, events_, sf, state),
+            f"The last event was {since} seconds ago.",
+        ]
+        if not confirmed and settlements:
+            lines.append(_say_to_confirm(settlements))
+        return lines
+
+    def settlement_plan(self, state) -> list[dict]:
+        """What resume would record for the attempts a dead session left open: for each branch of the current step
+        whose open attempt had its worker started, the verdict `check --dry-run --context resume` says it would
+        record, and for a valid one the outcome of its report. Nothing is written."""
+        started = {
+            (e["branch"], e["attempt"])
+            for e in state.events
+            if _kind(e) == "worker-started" and e["seq"] == state.seq
+        }
+        plan = []
+        for name, b in state.branches.items():
+            if not b.open or (name, b.last) not in started:
+                continue
+            args = ("--branch", name, "--attempt", str(b.last), "--context", "resume")
+            try:
+                fields = self.rd("check", *args, "--dry-run")
+            except EngineRefusal as refused:
+                if refused.code in ALREADY_SETTLED:
+                    continue
+                raise
+            outcome = None
+            if fields["verdict"] == "valid":
+                try:
+                    outcome = self.report_outcome(state, name, b.last)[0]
+                except REPORT_UNREADABLE:
+                    plan.append(_settlement(name, b.last, "valid", REPORT_CHANGED, None))
+                    continue
+            plan.append(_settlement(name, b.last, fields["verdict"], fields["reason"], outcome))
+        for name, b in state.branches.items():
+            if b.open or not self.outcome_missing(state, name, b.last):
+                continue
+            outcome = self.verdict_report_outcome(state, name, b.last)
+            if outcome is None:
+                plan.append(_settlement(name, b.last, "failed", REPORT_CHANGED, None, kind="outcome"))
+            else:
+                plan.append(_settlement(name, b.last, "valid", "report-present", outcome[0], kind="outcome"))
+        for _ in open_oneoffs(state.events, state.seq):
+            plan.append(_settlement(ONEOFF_BRANCH, 0, None, ONEOFF_ABANDONED, None, kind="oneoff"))
+        return plan
+
+    def outcome_missing(self, state, branch: str, attempt: int) -> bool:
+        """Whether `attempt` of `branch` has a worker's valid verdict (one that names the report it checked) at this
+        step visit and no `report-outcome` after it. An ask, script or settled branch's verdict never has one."""
+        verdict = state.branches[branch].verdicts.get(attempt)
+        return (
+            verdict is not None
+            and verdict["data"]["verdict"] == "valid"
+            and verdict["data"].get("reportsha") is not None
+            and not any(
+                _kind(e) == "report-outcome"
+                and e["seq"] == state.seq
+                and (e["branch"], e["attempt"]) == (branch, attempt)
+                for e in state.events
+            )
+        )
+
+    def verdict_report_outcome(self, state, branch: str, attempt: int) -> tuple[str, dict] | None:
+        """The outcome of the report a valid verdict named, or None when the report on disk is no longer the one the
+        verdict checked (its hash differs) or cannot be read."""
+        verdict = state.branches[branch].verdicts[attempt]["data"]
+        try:
+            outcome, data = self.report_outcome(state, branch, attempt)
+        except REPORT_UNREADABLE:
+            return None
+        if data["reportsha"] != verdict.get("reportsha"):
+            return None
+        return outcome, data
+
+    def record_settlements(self, plan: list[dict]) -> list[dict]:
+        """Record each planned verdict through `run_dir.py check --context resume`, which judges the attempt as it is
+        now. No run lock is held here: check takes the lock itself and the lock is not re-entrant. An attempt that
+        already has a verdict, or was retried since the plan, is settled already and skipped. What comes back is what
+        was recorded."""
+        recorded = []
+        for item in plan:
+            if item["kind"] == "outcome":
+                settled = self.record_missing_outcome(item["branch"], item["attempt"])
+                if settled is not None:
+                    recorded.append(settled)
+                continue
+            if item["kind"] == "oneoff":
+                if self.close_abandoned_oneoff():
+                    recorded.append(item)
+                continue
+            args = ("--branch", item["branch"], "--attempt", str(item["attempt"]), "--context", "resume")
+            try:
+                fields = self.rd("check", *args)
+            except EngineRefusal as refused:
+                if refused.code in ALREADY_SETTLED:
+                    continue
+                raise
+            verdict, reason, outcome = fields["verdict"], fields["reason"], None
+            if verdict == "valid":
+                outcome = self.record_outcome(item["branch"], item["attempt"])
+                if outcome is None:
+                    verdict, reason = "failed", REPORT_CHANGED
+            recorded.append(_settlement(item["branch"], item["attempt"], verdict, reason, outcome))
+        return recorded
+
+    def record_outcome(self, branch: str, attempt: int, *, settle_changed: bool = True) -> str | None:
+        """Write the `report-outcome` of a valid attempt, once: the run lock is taken, the log read again inside it and
+        an outcome already recorded for the attempt is left alone. Returns the outcome. A report that no longer
+        matches the verdict's `reportsha` records no outcome: with `settle_changed` the attempt is made `failed` with
+        the reason `report-changed` (see `fail_report_changed`) and None is returned, so a caller settling several
+        things carries on with the rest; without it (`returned`) the call is refused `report-changed` and nothing is
+        written."""
+        with self.run_locked():
+            state = self.read()
+            self.refuse_closed(state)
+            already = [
+                e
+                for e in state.events
+                if _kind(e) == "report-outcome"
+                and e["seq"] == state.seq
+                and (e["branch"], e["attempt"]) == (branch, attempt)
+            ]
+            if already:
+                return already[-1]["data"]["outcome"]
+            found = self.verdict_report_outcome(state, branch, attempt)
+            if found is None:
+                if not settle_changed:
+                    raise self.report_changed_refusal(branch, attempt)
+                if self.outcome_missing(state, branch, attempt):
+                    self.fail_report_changed(state, branch, attempt)
+                return None
+            self.emit_locked("report-outcome", found[1], state, branch=branch, attempt=attempt)
+            return found[0]
+
+    def fail_report_changed(self, state, branch: str, attempt: int) -> None:
+        """Make a valid attempt whose report changed after its check `failed` by a second verdict for it (the latest
+        verdict of an attempt is the one that counts), so `next` retries the step. The run lock is held."""
+        self.emit_locked(
+            "attempt-verdict", {"verdict": "failed", "reason": REPORT_CHANGED}, state, branch=branch, attempt=attempt
+        )
+
+    def record_missing_outcome(self, branch: str, attempt: int) -> dict | None:
+        """Settle a valid verdict that lacks its `report-outcome`, once: under the run lock, on the log read inside
+        it. The report the verdict names gives its outcome; a report that no longer hashes to the verdict's
+        `reportsha` (or cannot be read) makes the attempt `failed` with the reason `report-changed` by a second
+        verdict, so the step retries. Nothing is written when the outcome is there already. Returns the settlement
+        entry of what was written, else None."""
+        with self.run_locked():
+            state = self.read()
+            self.refuse_closed(state)
+            if branch not in state.branches or attempt not in state.branches[branch].verdicts:
+                return None
+            if not self.outcome_missing(state, branch, attempt):
+                return None
+            found = self.verdict_report_outcome(state, branch, attempt)
+            if found is None:
+                self.fail_report_changed(state, branch, attempt)
+                return _settlement(branch, attempt, "failed", REPORT_CHANGED, None, kind="outcome")
+            self.emit_locked("report-outcome", found[1], state, branch=branch, attempt=attempt)
+            return _settlement(branch, attempt, "valid", "report-present", found[0], kind="outcome")
+
+    def close_abandoned_oneoff(self) -> bool:
+        """Close the oldest one-off still open with a `worker-finished` carrying the abandoned-worker marker, under
+        the run lock and on the log read inside it. False when none is open any more."""
+        with self.run_locked():
+            state = self.read()
+            self.refuse_closed(state)
+            if not open_oneoffs(state.events, state.seq):
+                return False
+            self.emit_locked(
+                "worker-finished",
+                {"workerid": ONEOFF_ABANDONED_ID, "usage": {"unreadable": ONEOFF_ABANDONED}},
+                state,
+                branch=ONEOFF_BRANCH,
+                attempt=0,
+            )
+            return True
+
+    def ritual_steps_file(self, ritual: str) -> Path:
+        if not RESUME_RITUAL_RE.fullmatch(ritual):
+            raise EngineRefusal(
+                "unsafe-value",
+                f"ritual {ritual[:40]!r} is not a safe ritual name ({RESUME_RITUAL_RE.pattern})",
+                "open the run again with a ritual named after a shipped skill",
+            )
+        path = self.scripts_dir.parent / "skills" / ritual / "steps.json"
+        if not path.is_file():
+            raise EngineRefusal(
+                "steps-file-missing",
+                f"the ritual {ritual} has no steps file: {path}",
+                "resume a run of a shipped ritual",
+            )
+        return path
+
     def cmd_decide(self) -> int:
         state = self.read()
         self.emit("decision", {"option": self.a.option, "basis": self.a.basis}, state, branch="run", attempt=0)
@@ -1675,7 +2098,7 @@ class Engine:
                 "agent-can-start-agent", f"agent {role!r} can start another agent", "pass a role that cannot"
             )
         tools = steps.agent_tools(self.agents_dir / f"{role}.md")
-        held = [t for t in tools if t.split("(")[0] not in ONEOFF_ALLOWED_TOOLS]
+        held = [t for t in tools if steps.tool_name(t) not in ONEOFF_ALLOWED_TOOLS]
         if held:
             raise EngineRefusal(
                 "oneoff-role-not-read-only",
@@ -1689,16 +2112,31 @@ class Engine:
                 "pass --role oneoff-worker, or omit --role",
             )
         state = self.read()
+        if state.closed:
+            raise EngineRefusal("run-closed", "the run is closed", "open a new run")
         raw = self.read_file(self.a.file)
         kind, model = "ordinary", DEFAULT_MODEL
         dispatch = self.dispatch(role, "ordinary", DEFAULT_MODEL)
-        if dispatch is None:
+        if not isinstance(dispatch, dict) or dispatch.get("kind") != "ordinary":
             parked = _park("dispatch-refused", state.step, role=role)
             return self.say({"run": self.runid, **parked, "message": describe(parked)})
-        rel = self.store("oneoff", f"{state.seq:04d}-brief", raw)
-        self.store("oneoff", f"{state.seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode())
-        data = {"role": role, "wkind": kind, **({"model": model} if model else {})}
-        self.emit("worker-started", data, state, branch=ONEOFF_BRANCH, attempt=0, step=state.step or "oneoff")
+        with self.run_locked():
+            state = self.read()
+            self.refuse_closed(state)
+            if open_oneoffs(state.events, state.seq):
+                raise EngineRefusal(
+                    "oneoff-already-open",
+                    "a one-off worker is already open at this step",
+                    "wait for it to finish and run returned --branch oneoff for it, then start the next",
+                )
+            rel = self.store("oneoff", f"{state.seq:04d}-brief", raw)
+            self.store(
+                "oneoff", f"{state.seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode()
+            )
+            data = {"role": role, "wkind": kind, **({"model": model} if model else {})}
+            self.emit_locked(
+                "worker-started", data, state, branch=ONEOFF_BRANCH, attempt=0, step=state.step or "oneoff"
+            )
         return self.say(
             {
                 "run": self.runid,
@@ -1712,6 +2150,173 @@ class Engine:
                 "inputs": {"run_dir": str(self.root), "brief": str(self.root / rel)},
             }
         )
+
+
+RESUME_RITUAL_RE = run_dir.STEP_RE
+
+
+def resume_output(
+    action: str,
+    *,
+    confirmed: bool,
+    run: str | None = None,
+    runs: list[dict] | None = None,
+    since_seconds: int | None = None,
+    steps_file: str | None = None,
+    standing: list[str] | None = None,
+    settlements: list[dict] | None = None,
+    then: str,
+    message: str,
+) -> dict:
+    """The one object `resume` prints, always with these keys in this order. `settlements` are {kind, branch, attempt,
+    verdict, reason, outcome} with the fields that do not apply None; `standing` is at most five plain lines."""
+    return {
+        "action": action,
+        "run": run,
+        "confirmed": confirmed,
+        "runs": runs or [],
+        "since_seconds": since_seconds,
+        "steps_file": steps_file,
+        "standing": standing or [],
+        "settlements": settlements or [],
+        "then": then,
+        "message": message,
+    }
+
+
+def _settlement(
+    branch: str, attempt: int, verdict: str | None, reason: str, outcome: str | None, *, kind: str = "verdict"
+) -> dict:
+    """One entry of resume's `settlements`: the verdict recorded (or to record) for an attempt, with the outcome of
+    its report when the verdict is valid; `kind` `outcome` is the outcome a valid verdict lacked (or, with the verdict
+    `failed` and the reason `report-changed`, the failure recorded because the report no longer matches the
+    verdict), `oneoff` the close of a one-off that never returned (no verdict)."""
+    return {
+        "kind": kind,
+        "branch": branch,
+        "attempt": attempt,
+        "verdict": verdict,
+        "reason": reason,
+        "outcome": outcome,
+    }
+
+
+def planned_events(state, settlements: list[dict]) -> list[dict]:
+    """The events recording `settlements` would add to the log, in memory and never written, built on the run's
+    last event so `next_action` can read them: a verdict, and for a valid one the outcome of its report."""
+    template = state.events[-1]
+    added = []
+
+    def add(kind: str, data: dict, branch: str, attempt: int) -> None:
+        added.append(
+            {
+                **template,
+                "type": f"{events.TYPE_PREFIX}{kind}.v{events.VERSION}",
+                "step": state.step,
+                "seq": state.seq,
+                "branch": branch,
+                "attempt": attempt,
+                "data": data,
+            }
+        )
+
+    for s in settlements:
+        if s["kind"] == "oneoff" or (s["reason"] == REPORT_CHANGED and s["verdict"] == "valid"):
+            continue
+        if s["kind"] == "verdict" or s["verdict"] == "failed":
+            add("attempt-verdict", {"verdict": s["verdict"], "reason": s["reason"]}, s["branch"], s["attempt"])
+        if s["outcome"]:
+            add("report-outcome", {"outcome": s["outcome"]}, s["branch"], s["attempt"])
+    return added
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _say_to_confirm(settlements: list[dict]) -> str:
+    verdicts = sum(s["kind"] == "verdict" or s["verdict"] == "failed" for s in settlements)
+    outcomes = sum(bool(s["outcome"]) for s in settlements)
+    oneoffs = sum(s["kind"] == "oneoff" for s in settlements)
+    text = f"{_count(verdicts, 'verdict')} and {_count(outcomes, 'outcome')}"
+    if oneoffs:
+        text += f" and {_count(oneoffs, 'one-off worker')} to close"
+    return f"{text} are still to be confirmed: run resume --confirm to record them."
+
+
+def _why_retried(history: list[dict], seq, branch: str, attempt: int) -> str:
+    """How the attempt before `attempt` of `branch` ended at step visit `seq`: cut off, or failed with its reason."""
+    verdict = [
+        e["data"]
+        for e in history
+        if _kind(e) == "attempt-verdict" and (e["seq"], e["branch"], e["attempt"]) == (seq, branch, attempt - 1)
+    ][-1]
+    return "was cut off" if verdict["verdict"] == "interrupted" else f"failed ({verdict['reason']})"
+
+
+def _say_worker_entry(entry: dict, history: list[dict], seq) -> str:
+    phase = entry["phase"]
+    if phase == "retry":
+        return f"{_why_retried(history, seq, entry['branch'], entry['attempt'])}, so it will be retried"
+    if phase == "resume":
+        return "has not reported"
+    return "is to be started"
+
+
+def _say_action(action: dict, history: list[dict], sf: dict, state) -> str:
+    """The line that says what the run waits on or what comes next, from the action `next_action` names."""
+    kind, phase, step = action["action"], action["phase"], action.get("step")
+    kind_of_step = sf["steps"][step]["kind"] if step in sf["steps"] else None
+    if kind == "park":
+        reason = action["reason"] + (f" ({action['reason_code']})" if action.get("reason_code") else "")
+        return f"The run is parked at step {step}: {reason}."
+    if phase == "begin":
+        lead = f"Moving on to step {step}" if state.step else f"Starting at step {step}"
+        what = {
+            "worker": "a worker will be started",
+            "ask": "the operator will be asked",
+            "script": "its script will be run",
+        }.get(kind_of_step, "the ritual ends")
+        return f"{lead}, where {what}."
+    if kind == "ask":
+        if phase == "waiting":
+            form = sf["steps"][step]["form"]
+            if form == "questions":
+                return f"Questions are waiting on the operator at step {step}."
+            return f"Waiting on the operator to answer step {step}."
+        return f"Step {step} is about to ask the operator."
+    if kind == "script-run":
+        return f"Step {step} is about to run its script."
+    if kind == "end":
+        return f"The run is at its end step {step}."
+    entries = action["branches"] if kind == "workers" else [action | {"branch": WORKER_BRANCH}]
+    if kind == "worker":
+        entry = entries[0]
+        if entry["phase"] == "dispatch":
+            return f"A worker is to be started for step {step} (attempt {entry['attempt']})."
+        return f"A worker was started for step {step} and {_say_worker_entry(entry, history, action['seq'])}."
+    parts = [f"{e['branch']} {_say_worker_entry(e, history, action['seq'])}" for e in entries]
+    return f"Workers were started for step {step}: " + "; ".join(parts) + "."
+
+
+def _say_settlements(settlements: list[dict]) -> str:
+    return "; ".join(
+        (
+            f"one-off closed ({s['reason']})"
+            if s["kind"] == "oneoff"
+            else f"{s['branch']} attempt {s['attempt']} {s['verdict']} ({s['reason']})"
+        )
+        + (f", outcome {s['outcome']}" if s["outcome"] else "")
+        for s in settlements
+    )
+
+
+def open_oneoffs(events_: list[dict], seq: int) -> list[dict]:
+    """The one-offs of a log still open at step visit `seq`: their `worker-started` events, oldest first, beyond
+    the count of `worker-finished` events on the oneoff branch there."""
+    here = [e for e in events_ if e["seq"] == seq and e["branch"] == ONEOFF_BRANCH]
+    started = [e for e in here if _kind(e) == "worker-started"]
+    return started[sum(_kind(e) == "worker-finished" for e in here) :]
 
 
 def _mark_number(path: Path) -> int:
@@ -1982,16 +2587,20 @@ def render_ask(step: dict, state, root: Path, steps_file: str | None) -> str:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("next", "returned", "answer", "decide", "oneoff"):
+    for name in ("next", "returned", "answer", "decide", "oneoff", "resume"):
         s = sub.add_parser(name, exit_on_error=False)
         s.add_argument("--repo", default=".")
         s.add_argument("--vault")
         s.add_argument("--run")
-        s.add_argument("--steps")
+        if name == "resume":
+            s.add_argument("--confirm", action="store_true")
+        else:
+            s.add_argument("--steps")
         if name == "next":
             s.add_argument("--task")
         if name == "returned":
             s.add_argument("--branch", required=True)
+            s.add_argument("--attempt", type=int)
             s.add_argument("--worker-id", required=True)
         if name == "answer":
             s.add_argument("--kind", required=True, choices=ANSWER_KINDS)
@@ -2023,7 +2632,11 @@ def main(
     try:
         try:
             a = _parser().parse_args(sys.argv[1:] if argv is None else argv)
-        except (argparse.ArgumentError, SystemExit):
+        except SystemExit as stop:
+            if stop.code == 0:
+                return 0
+            raise EngineRefusal("usage", "bad arguments", "run with --help to see the arguments") from None
+        except argparse.ArgumentError:
             raise EngineRefusal("usage", "bad arguments", "run with --help to see the arguments") from None
         seams = seams or Seams(records=lambda spec, run_id=None: read_records(spec, runner, run_id))
         engine = Engine(

@@ -184,10 +184,15 @@ def agent_tools(path: Path) -> list[str]:
     return listed
 
 
+def tool_name(entry: str) -> str:
+    """The tool an entry of a `tools:` line names: the text before any argument list, however it is spaced."""
+    return entry.split("(")[0].strip()
+
+
 def agent_can_start_agent(path: Path) -> bool:
     """True when the agent file's `tools:` line lists `Agent` or its older name `Task`; refuses
     (AgentDefinitionError) when it cannot say."""
-    return any(t.split("(")[0] in ("Agent", "Task") for t in agent_tools(path))
+    return any(tool_name(t) in ("Agent", "Task") for t in agent_tools(path))
 
 
 def _strings(value):
