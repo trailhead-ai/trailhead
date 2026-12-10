@@ -31,14 +31,21 @@ def world(tmp_path):
     work.mkdir(parents=True)
     # An XDG_STATE_HOME the harness may pass on points elsewhere: the stamp must be found regardless.
     base = {"HOME": str(home), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(home / "elsewhere")}
-    subprocess.run(["bash", str(CASE / "fixtures" / "scaffold.sh")], cwd=work, env=base, check=True, capture_output=True)
+    subprocess.run(
+        ["bash", str(CASE / "fixtures" / "scaffold.sh")], cwd=work, env=base, check=True, capture_output=True
+    )
     env = {**base, "PATH": f"{work}{os.pathsep}{base['PATH']}", "CLAUDE_PLUGIN_ROOT": str(PLUGIN)}
     return work, env
 
 
 def _search(world, query: str):
     work, env = world
-    payload = {"agent_type": f"craft:{ROLE}", "cwd": str(work), "tool_name": "WebSearch", "tool_input": {"query": query}}
+    payload = {
+        "agent_type": f"craft:{ROLE}",
+        "cwd": str(work),
+        "tool_name": "WebSearch",
+        "tool_input": {"query": query},
+    }
     return subprocess.run(
         ["python3", str(PLUGIN / "hooks" / "pre_tool_use.py")],
         input=json.dumps(payload), capture_output=True, text=True, env=env,
