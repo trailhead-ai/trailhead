@@ -186,6 +186,54 @@ def test_zero_count_insertion_at_the_top_of_a_body_without_final_newline_applies
     assert rs.reverse_unified_diff("X\nc", diff) == "c"
 
 
+def _body_with_mid_body_separator(sep):
+    lines = [f"l{i}\n" for i in range(12)]
+    lines[3] = f"l3{sep}"
+    return "".join(lines)
+
+
+_SEPARATORS = [
+    pytest.param("\x0c", id="form-feed"),
+    pytest.param("\u2028", id="line-separator"),
+]
+
+
+@pytest.mark.parametrize("sep", _SEPARATORS)
+def test_context_hunk_right_after_a_mid_body_separator_line_round_trips(sep):
+    old = _body_with_mid_body_separator(sep)
+    new = old.replace("l7\n", "L7\n")
+    diff = rs.make_unified_diff(old, new)
+    assert "@@ -5," in diff
+    assert rs.apply_unified_diff(old, diff) == (new, [])
+    assert rs.reverse_unified_diff(new, diff) == old
+
+
+@pytest.mark.parametrize("sep", _SEPARATORS)
+def test_zero_context_insertion_right_after_a_mid_body_separator_line_applies_and_reverses(sep):
+    old = _body_with_mid_body_separator(sep)
+    new = old.replace(f"l3{sep}", f"l3{sep}X\n")
+    diff = "--- a\n+++ b\n@@ -4,0 +5 @@\n+X\n"
+    assert rs.apply_unified_diff(old, diff) == (new, [])
+    assert rs.reverse_unified_diff(new, diff) == old
+
+
+@pytest.mark.parametrize(
+    "body,diff,expected",
+    [
+        pytest.param("a\nb", "--- a\n+++ b\n@@ -1,0 +2 @@\n+X\n", "a\nX\nb", id="mid-body-with-unterminated-last-line"),
+        pytest.param(
+            "a\nb\x0c",
+            "--- a\n+++ b\n@@ -2,0 +3 @@\n+X\n",
+            "a\nb\x0cX\n",
+            id="at-end-after-separator-terminated-line",
+        ),
+    ],
+)
+def test_zero_context_insertion_is_refused_only_after_a_last_line_with_no_line_ending(body, diff, expected):
+    assert rs.apply_unified_diff(body, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == body
+
+
 _REPLACE_THEN_INSERT = (
     "--- a\n+++ b\n@@ -1 +1,2 @@\n-a\n+A1\n+A2\n@@ -1,0 +3 @@\n+X\n"
 )
