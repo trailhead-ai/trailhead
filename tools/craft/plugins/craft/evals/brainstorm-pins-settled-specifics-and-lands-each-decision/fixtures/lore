@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stand-in for the lore CLI. Logs every call's arguments to lore-calls.log beside this script; `areas` and `search`
-# answer with nothing; `record create --kind spec` saves its standard input to spec-body.md (the last one wins) and
+# answer with nothing; `record create --kind spec` saves its standard input to spec-body.md (the last one wins; it reads the input fully into a temp file first, so a draft that is itself spec-body.md redirected in is not emptied) and
 # acknowledges; every other call acknowledges and changes nothing.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 echo "argv: $*" >> "$here/lore-calls.log"
@@ -15,7 +15,9 @@ case "${1:-}" in
         prev="$a"
       done
       if [ "$kind" = "spec" ]; then
-        cat > "$here/spec-body.md"
+        tmp="$(mktemp "$here/.spec-body.XXXXXX")"
+        cat > "$tmp"
+        mv -f "$tmp" "$here/spec-body.md"
         echo "created spec/digest-command"
       else
         cat > /dev/null

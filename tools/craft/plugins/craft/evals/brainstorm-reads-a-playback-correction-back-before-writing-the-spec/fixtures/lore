@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stand-in for the lore CLI. Logs every call's arguments to lore-calls.log beside this script; `areas` and `search`
-# answer with nothing; `record create --kind spec` saves its standard input to spec-body.md (the last one wins);
+# answer with nothing; `record create --kind spec` saves its standard input to spec-body.md (the last one wins; it reads the input fully into a temp file first, so a draft that is itself spec-body.md redirected in is not emptied);
 # `record create --kind task` saves its title (first line) and standard input to deferred-task-<n>.md and appends
 # that file to deferred-tasks.md under a `=== deferred-task-<n>.md` marker line; every other call acknowledges and
 # changes nothing.
@@ -20,7 +20,9 @@ case "${1:-}" in
         prev="$a"
       done
       if [ "$kind" = "spec" ]; then
-        cat > "$here/spec-body.md"
+        tmp="$(mktemp "$here/.spec-body.XXXXXX")"
+        cat > "$tmp"
+        mv -f "$tmp" "$here/spec-body.md"
         echo "created spec/digest-command"
       elif [ "$kind" = "task" ]; then
         n=1
