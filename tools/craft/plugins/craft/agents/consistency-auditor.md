@@ -117,14 +117,13 @@ to catch:
 
 ### 5. Decision landings (only when the spec has a `## Decisions` list)
 
-When the spec carries a Decisions list, each entry is `D<n>. <decision> → <landing>`. For every
-entry whose landing resolves to a criterion or section in the spec, compare what the landing says
-with what the decision says. A landing is **less specific than the decision** when the decision
+When the spec carries a Decisions list, each entry is `- **D<n>.** <decision> → <landing>`. For
+every entry whose landing resolves to a criterion or section in the spec, compare what the landing
+says with what the decision says. A landing is **less specific than the decision** when the decision
 settles something concrete (a number, limit, name, path or format) and the landing states only that
-such a thing exists or is bounded. Example: `D2. A summary is cut off at 200 characters. → AC2`,
-where AC2 reads only "A summary has a length limit." Report each such decision by its entry number
-(`D2`), quoting the decision and the landing. A landing that states the decision exactly is not a
-finding.
+such a thing exists or is bounded. Example: `- **D4.** Retries stop after three attempts. → AC6`,
+where AC6 reads only "Retries are bounded." Report each such decision by its entry number (`D4`),
+quoting the decision and the landing. A landing that states the decision exactly is not a finding.
 
 Leave the mechanical checks to the script that reads the list: a decision with no landing, a landing
 that does not resolve, and a dropped decision with no reason. Do not report them, so the same gap is
