@@ -13,6 +13,9 @@
         "waiting": "stop-result",
         "stopped": "stop-result",
         "open-slice": "stop-blocked",
+        "pr-open": "stop-pr-open",
+        "pr-closed": "stop-pr-closed",
+        "unshipped": "end",
         "refused": "stop-blocked"
       }
     },
@@ -36,6 +39,9 @@
         "waiting": "stop-result",
         "stopped": "stop-result",
         "open-slice": "stop-blocked",
+        "pr-open": "stop-pr-open",
+        "pr-closed": "stop-pr-closed",
+        "unshipped": "end",
         "refused": "stop-blocked"
       }
     },
@@ -80,6 +86,24 @@
       "kind": "ask",
       "render": "slice_render.py",
       "outcomes": {"stop": "end"}
+    },
+    {
+      "name": "stop-pr-open",
+      "kind": "ask",
+      "render": "slice_render.py",
+      "outcomes": {"confirm": "prepare", "stop": "end"}
+    },
+    {
+      "name": "stop-pr-closed",
+      "kind": "ask",
+      "render": "slice_render.py",
+      "outcomes": {"confirm": "rebuild", "stop": "end"}
+    },
+    {
+      "name": "rebuild",
+      "kind": "script",
+      "script": "slice_steps.py",
+      "outcomes": {"rebuilt": "prepare", "refused": "stop-blocked"}
     },
     {
       "name": "create",

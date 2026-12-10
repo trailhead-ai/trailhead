@@ -20,6 +20,9 @@ GATEWAY_GATE = "TRAILHEAD_GATEWAY_E2E"
 # Likewise: the files that start a real Outpost are left out unless this is set.
 REAL_OUTPOST_TIER = "real-outpost"
 REAL_OUTPOST_GATE = "TRAILHEAD_REAL_OUTPOST"
+# Likewise: the real-forge ship-state test is left out unless this is set.
+SHIP_STATE_TIER = "ship-state-real"
+SHIP_STATE_GATE = "TRAILHEAD_SHIP_STATE_REAL"
 
 
 def deselected_tiers(markexpr: str) -> list[str]:
@@ -37,6 +40,12 @@ def pytest_unconfigure(config):
     if os.environ.get(REAL_OUTPOST_GATE) != "1":
         left_out.append(REAL_OUTPOST_TIER)
         notes.append(f" ({REAL_OUTPOST_TIER}: {REAL_OUTPOST_GATE}=1, needs the sibling Outpost checkout)")
+    if os.environ.get(SHIP_STATE_GATE) != "1":
+        left_out.append(SHIP_STATE_TIER)
+        notes.append(
+            f" ({SHIP_STATE_TIER}: {SHIP_STATE_GATE}=1 with SHIP_STATE_REAL_REPO and SHIP_STATE_REAL_BRANCH naming"
+            " a merged, deleted branch, and an authenticated gh)"
+        )
     if left_out:
         config.get_terminal_writer().line(
             f"deselected tiers: {', '.join(left_out)} — run them with {ALL_TIERS_COMMAND}{''.join(notes)}"

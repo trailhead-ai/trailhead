@@ -1,0 +1,1202 @@
+[
+ {
+  "number": 15306,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-10T03:17:03Z",
+  "head": {
+   "ref": "bump-go-1.27.5"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15303,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-10T00:08:59Z",
+  "head": {
+   "ref": "fix/pr-merge-match-head-commit-sha-validation"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15302,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-09T14:02:33Z",
+  "head": {
+   "ref": "dependabot/go_modules/golang.org/x/sys-0.51.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15297,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-08T23:27:19Z",
+  "head": {
+   "ref": "patch-1"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15296,
+  "state": "closed",
+  "merged_at": "2026-12-08T23:38:29Z",
+  "created_at": "2026-12-08T20:33:48Z",
+  "head": {
+   "ref": "bagtoad/repo-hillclimb-skill"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15294,
+  "state": "closed",
+  "merged_at": "2026-12-09T09:44:00Z",
+  "created_at": "2026-12-08T14:02:04Z",
+  "head": {
+   "ref": "dependabot/go_modules/golang.org/x/crypto-0.60.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15293,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-08T13:26:26Z",
+  "head": {
+   "ref": "tidy-dev-record-bug-fixer-outcomes"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15292,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-08T12:37:55Z",
+  "head": {
+   "ref": "tidy-dev-auto-merge-bug-fixer-prs"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15288,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-08T02:46:37Z",
+  "head": {
+   "ref": "copilot/task-59704711-212613049-6ac3f956-3584-58de-b11c-aafe5e516024"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15286,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-08T02:14:37Z",
+  "head": {
+   "ref": "copilot/task-59704711-212613049-4fcbcaeb-5536-5bb4-a4e7-e1bc03e18b67"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15281,
+  "state": "closed",
+  "merged_at": "2026-12-07T15:44:45Z",
+  "created_at": "2026-12-07T14:02:19Z",
+  "head": {
+   "ref": "dependabot/github_actions/actions/setup-node-7.2.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15279,
+  "state": "closed",
+  "merged_at": "2026-12-07T12:02:29Z",
+  "created_at": "2026-12-07T11:14:05Z",
+  "head": {
+   "ref": "niik-fix-cli-exercise-cross-spawn"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15277,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-06T22:02:26Z",
+  "head": {
+   "ref": "fix/run-rerun-job-error-message"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15276,
+  "state": "closed",
+  "merged_at": "2026-12-07T17:39:20Z",
+  "created_at": "2026-12-06T21:37:04Z",
+  "head": {
+   "ref": "bagtoad/split-gh-skill-references"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15270,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-06T02:56:18Z",
+  "head": {
+   "ref": "fix/15092-skill-update-resolution-errors"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15268,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-06T00:04:05Z",
+  "head": {
+   "ref": "bagtoad/ma-09-scoped-ssh"
+  },
+  "base": {
+   "ref": "bagtoad/ma-08-owner-bindings"
+  }
+ },
+ {
+  "number": 15267,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T21:46:45Z",
+  "head": {
+   "ref": "bagtoad/ma-08-owner-bindings"
+  },
+  "base": {
+   "ref": "bagtoad/ma-07-reset-edit-attribution"
+  }
+ },
+ {
+  "number": 15266,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T19:11:18Z",
+  "head": {
+   "ref": "bagtoad/ma-07-reset-edit-attribution"
+  },
+  "base": {
+   "ref": "bagtoad/ma-06-explain-and-docs"
+  }
+ },
+ {
+  "number": 15257,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T12:33:17Z",
+  "head": {
+   "ref": "bagtoad/ma-06-explain-and-docs"
+  },
+  "base": {
+   "ref": "bagtoad/ma-05-auth-use-cmd"
+  }
+ },
+ {
+  "number": 15256,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T10:48:20Z",
+  "head": {
+   "ref": "bagtoad/ma-05-auth-use-cmd"
+  },
+  "base": {
+   "ref": "bagtoad/ma-04-auth-identity-cmd"
+  }
+ },
+ {
+  "number": 15253,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T08:45:03Z",
+  "head": {
+   "ref": "bagtoad/ma-04-auth-identity-cmd"
+  },
+  "base": {
+   "ref": "bagtoad/ma-03-identity-store"
+  }
+ },
+ {
+  "number": 15252,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T07:10:34Z",
+  "head": {
+   "ref": "bagtoad/ma-03-identity-store"
+  },
+  "base": {
+   "ref": "bagtoad/ma-02-account-override"
+  }
+ },
+ {
+  "number": 15251,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T05:52:20Z",
+  "head": {
+   "ref": "fix/api-host-gateway-go127"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15250,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T05:25:02Z",
+  "head": {
+   "ref": "bagtoad/ma-02-account-override"
+  },
+  "base": {
+   "ref": "bagtoad/ma-01-authresolve"
+  }
+ },
+ {
+  "number": 15249,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T05:11:08Z",
+  "head": {
+   "ref": "bagtoad/ff-03-startup-worker"
+  },
+  "base": {
+   "ref": "bagtoad/ff-02-core-package"
+  }
+ },
+ {
+  "number": 15248,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T03:45:20Z",
+  "head": {
+   "ref": "bagtoad/ma-01-authresolve"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15247,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T03:39:37Z",
+  "head": {
+   "ref": "bagtoad/ff-02-core-package"
+  },
+  "base": {
+   "ref": "bagtoad/ff-01-os-primitives"
+  }
+ },
+ {
+  "number": 15246,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-05T02:25:40Z",
+  "head": {
+   "ref": "bagtoad/ff-01-os-primitives"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15239,
+  "state": "closed",
+  "merged_at": "2026-12-04T18:58:57Z",
+  "created_at": "2026-12-04T18:11:06Z",
+  "head": {
+   "ref": "bagtoad/fix-dependabot-alerts"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15238,
+  "state": "closed",
+  "merged_at": "2026-12-04T16:53:41Z",
+  "created_at": "2026-12-04T16:24:37Z",
+  "head": {
+   "ref": "bagtoad/pr-review-attach-flag"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15237,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-04T15:39:01Z",
+  "head": {
+   "ref": "copilot/task-59704711-212613049-1d4e29d7-2dde-5ed1-a2fe-02a2929cc72e"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15236,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-04T15:30:20Z",
+  "head": {
+   "ref": "realbazar-patch-1"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15235,
+  "state": "closed",
+  "merged_at": "2026-12-04T17:50:50Z",
+  "created_at": "2026-12-04T15:26:55Z",
+  "head": {
+   "ref": "babakks/sha256-repo-support"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15233,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-12-04T14:02:14Z",
+  "head": {
+   "ref": "dependabot/go_modules/charm.land/glamour/v2-2.1.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15232,
+  "state": "closed",
+  "merged_at": "2026-12-04T14:52:24Z",
+  "created_at": "2026-12-04T13:55:02Z",
+  "head": {
+   "ref": "tidy-dev-copilot-setup-lint-cli-exercise"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15223,
+  "state": "closed",
+  "merged_at": "2026-12-03T23:56:25Z",
+  "created_at": "2026-12-03T14:59:03Z",
+  "head": {
+   "ref": "babakks/event-hint-feature-detection"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15221,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-03T05:26:49Z",
+  "head": {
+   "ref": "fix/15186-watch-job-annotations"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15220,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-03T02:06:49Z",
+  "head": {
+   "ref": "fix-search-prs-locked-filter"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15213,
+  "state": "closed",
+  "merged_at": "2026-12-03T15:22:34Z",
+  "created_at": "2026-12-02T11:06:02Z",
+  "head": {
+   "ref": "babakks/refresh-reject-warning"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15207,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-12-01T19:28:34Z",
+  "head": {
+   "ref": "fix/gh-skill-pagination-flags"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15206,
+  "state": "closed",
+  "merged_at": "2026-12-01T17:14:29Z",
+  "created_at": "2026-12-01T16:28:46Z",
+  "head": {
+   "ref": "babakks/event-preview-docs-hint"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15205,
+  "state": "closed",
+  "merged_at": "2026-12-01T19:36:50Z",
+  "created_at": "2026-12-01T14:31:10Z",
+  "head": {
+   "ref": "dependabot/go_modules/github.com/theupdateframework/go-tuf/v2-2.6.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15203,
+  "state": "closed",
+  "merged_at": "2026-12-01T19:36:35Z",
+  "created_at": "2026-12-01T11:37:23Z",
+  "head": {
+   "ref": "dependabot/npm_and_yarn/evals/cross-spawn-7.1.2"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15196,
+  "state": "closed",
+  "merged_at": "2026-12-01T11:35:21Z",
+  "created_at": "2026-11-30T14:03:29Z",
+  "head": {
+   "ref": "dependabot/go_modules/github.com/charmbracelet/x/ansi-0.12.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15195,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-30T14:03:10Z",
+  "head": {
+   "ref": "dependabot/go_modules/github.com/theupdateframework/go-tuf/v2-2.5.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15194,
+  "state": "closed",
+  "merged_at": "2026-12-01T19:36:41Z",
+  "created_at": "2026-11-30T14:03:02Z",
+  "head": {
+   "ref": "dependabot/github_actions/codeql-actions-e174a0ad77"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15193,
+  "state": "closed",
+  "merged_at": "2026-12-01T19:36:46Z",
+  "created_at": "2026-11-30T14:02:55Z",
+  "head": {
+   "ref": "dependabot/go_modules/charm.land/bubbletea/v2-2.2.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15192,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-30T10:02:55Z",
+  "head": {
+   "ref": "fix/issue-list-search-quoted-negated-15187"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15190,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-30T03:18:22Z",
+  "head": {
+   "ref": "fix/issue-list-search-qualifiers-15187"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15183,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-28T14:20:36Z",
+  "head": {
+   "ref": "fix/run-rerun-skip-workflow-lookup"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15180,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-27T18:26:25Z",
+  "head": {
+   "ref": "fix/terse-usage-trailing-newline-15179"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15178,
+  "state": "closed",
+  "merged_at": "2026-12-01T14:45:41Z",
+  "created_at": "2026-11-27T11:44:06Z",
+  "head": {
+   "ref": "babakks/refresh-storage-errors"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15177,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-27T08:54:34Z",
+  "head": {
+   "ref": "jobscout/15129-gh-api-suggests-auth-refresh-for-missing"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15175,
+  "state": "closed",
+  "merged_at": "2026-11-26T19:38:30Z",
+  "created_at": "2026-11-26T17:58:05Z",
+  "head": {
+   "ref": "copilot/gh-skill-add-wp-studio-support"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15173,
+  "state": "closed",
+  "merged_at": "2026-11-26T16:03:43Z",
+  "created_at": "2026-11-26T14:03:30Z",
+  "head": {
+   "ref": "dependabot/go_modules/github.com/sigstore/sigstore-go-1.4.1"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15172,
+  "state": "closed",
+  "merged_at": "2026-11-26T12:46:59Z",
+  "created_at": "2026-11-26T12:38:47Z",
+  "head": {
+   "ref": "babakks/fix-skill-install-windows-test"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15159,
+  "state": "closed",
+  "merged_at": "2026-11-25T21:55:25Z",
+  "created_at": "2026-11-25T16:23:33Z",
+  "head": {
+   "ref": "babakks/refresh-reject-guard"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15158,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-25T06:37:40Z",
+  "head": {
+   "ref": "fix-skill-install-lock-key"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15157,
+  "state": "closed",
+  "merged_at": "2026-11-24T23:23:10Z",
+  "created_at": "2026-11-24T22:44:38Z",
+  "head": {
+   "ref": "bagtoad/govulncheck-fix"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15152,
+  "state": "closed",
+  "merged_at": "2026-11-24T22:39:53Z",
+  "created_at": "2026-11-24T21:41:59Z",
+  "head": {
+   "ref": "bagtoad/git-helper-logout-cleanup"
+  },
+  "base": {
+   "ref": "bagtoad/oauth-logout-revocation"
+  }
+ },
+ {
+  "number": 15149,
+  "state": "closed",
+  "merged_at": "2026-11-24T17:58:05Z",
+  "created_at": "2026-11-23T21:59:09Z",
+  "head": {
+   "ref": "tidy-dev-cli-assessor-prerequisites"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15146,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-23T17:54:01Z",
+  "head": {
+   "ref": "fix/run-rerun-workflow-404"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15145,
+  "state": "closed",
+  "merged_at": "2026-11-23T18:24:25Z",
+  "created_at": "2026-11-23T14:03:33Z",
+  "head": {
+   "ref": "dependabot/go_modules/github.com/charmbracelet/x/ansi-0.11.10"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15144,
+  "state": "closed",
+  "merged_at": "2026-11-23T15:08:34Z",
+  "created_at": "2026-11-23T14:03:30Z",
+  "head": {
+   "ref": "dependabot/go_modules/charm.land/bubbles/v2-2.2.2"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15143,
+  "state": "closed",
+  "merged_at": "2026-11-23T15:07:41Z",
+  "created_at": "2026-11-23T14:03:24Z",
+  "head": {
+   "ref": "dependabot/github_actions/actions/create-github-app-token-3.4.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15142,
+  "state": "closed",
+  "merged_at": "2026-11-23T15:07:13Z",
+  "created_at": "2026-11-23T14:03:20Z",
+  "head": {
+   "ref": "dependabot/github_actions/codeql-actions-52f35185bf"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15141,
+  "state": "closed",
+  "merged_at": "2026-11-23T16:21:58Z",
+  "created_at": "2026-11-23T14:03:19Z",
+  "head": {
+   "ref": "dependabot/go_modules/charm.land/bubbletea/v2-2.1.2"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15140,
+  "state": "closed",
+  "merged_at": "2026-11-23T14:56:15Z",
+  "created_at": "2026-11-23T14:03:13Z",
+  "head": {
+   "ref": "dependabot/go_modules/github.com/klauspost/compress-1.20.5"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15134,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-22T20:22:53Z",
+  "head": {
+   "ref": "revert-14964-dependabot/github_actions/codeql-actions-92276e7fb0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15128,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-22T05:46:44Z",
+  "head": {
+   "ref": "patch-1"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15127,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-22T04:14:35Z",
+  "head": {
+   "ref": "fix/skill-update-check-failure"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15117,
+  "state": "closed",
+  "merged_at": "2026-11-23T12:45:23Z",
+  "created_at": "2026-11-20T14:03:23Z",
+  "head": {
+   "ref": "dependabot/github_actions/actions/setup-go-7.1.0"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15111,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-11-20T01:54:00Z",
+  "head": {
+   "ref": "fix/issue-14946-existing-linked-branch"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15109,
+  "state": "closed",
+  "merged_at": "2026-11-19T18:46:29Z",
+  "created_at": "2026-11-19T18:04:57Z",
+  "head": {
+   "ref": "bagtoad/feature-detection"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15108,
+  "state": "open",
+  "merged_at": null,
+  "created_at": "2026-11-19T17:46:39Z",
+  "head": {
+   "ref": "bagtoad/expiring-login-tokens"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15107,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-19T17:29:52Z",
+  "head": {
+   "ref": "fix/alias-infinite-expansion"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15105,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-19T09:22:45Z",
+  "head": {
+   "ref": "feature"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15103,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-19T07:19:18Z",
+  "head": {
+   "ref": "fix/run-cancel-409-error"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15102,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-19T05:39:00Z",
+  "head": {
+   "ref": "add-s390x-build"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15100,
+  "state": "closed",
+  "merged_at": "2026-11-24T22:39:52Z",
+  "created_at": "2026-11-18T23:08:00Z",
+  "head": {
+   "ref": "bagtoad/oauth-logout-revocation"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15098,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-18T19:52:12Z",
+  "head": {
+   "ref": "fix/pager-empty-args"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15095,
+  "state": "closed",
+  "merged_at": "2026-11-20T13:14:16Z",
+  "created_at": "2026-11-18T14:03:17Z",
+  "head": {
+   "ref": "dependabot/go_modules/charm.land/lipgloss/v2-2.1.1"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15094,
+  "state": "closed",
+  "merged_at": "2026-11-18T16:49:36Z",
+  "created_at": "2026-11-18T12:10:58Z",
+  "head": {
+   "ref": "babakks/event-listen-dup-note"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15089,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-17T23:37:34Z",
+  "head": {
+   "ref": "asset-mime-types"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15087,
+  "state": "closed",
+  "merged_at": null,
+  "created_at": "2026-11-17T21:31:19Z",
+  "head": {
+   "ref": "fix/search-quoted-keyword"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15086,
+  "state": "closed",
+  "merged_at": "2026-11-17T23:35:09Z",
+  "created_at": "2026-11-17T19:19:51Z",
+  "head": {
+   "ref": "dependabot/npm_and_yarn/evals/zod-4.6.6"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15085,
+  "state": "closed",
+  "merged_at": "2026-11-17T23:35:14Z",
+  "created_at": "2026-11-17T19:19:51Z",
+  "head": {
+   "ref": "dependabot/npm_and_yarn/evals/hono/node-server-2.1.9"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15084,
+  "state": "closed",
+  "merged_at": "2026-11-17T23:35:19Z",
+  "created_at": "2026-11-17T19:19:50Z",
+  "head": {
+   "ref": "dependabot/npm_and_yarn/evals/hono-4.13.19"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ },
+ {
+  "number": 15083,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:33Z",
+  "created_at": "2026-11-17T17:44:23Z",
+  "head": {
+   "ref": "babakks/event-copilot-review"
+  },
+  "base": {
+   "ref": "babakks/event-check-suite"
+  }
+ },
+ {
+  "number": 15081,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:31Z",
+  "created_at": "2026-11-17T17:11:51Z",
+  "head": {
+   "ref": "babakks/event-check-suite"
+  },
+  "base": {
+   "ref": "babakks/event-listen-deleted-sub"
+  }
+ },
+ {
+  "number": 15080,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:29Z",
+  "created_at": "2026-11-17T17:11:46Z",
+  "head": {
+   "ref": "babakks/event-listen-deleted-sub"
+  },
+  "base": {
+   "ref": "babakks/event-listen-flush"
+  }
+ },
+ {
+  "number": 15079,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:28Z",
+  "created_at": "2026-11-17T17:11:43Z",
+  "head": {
+   "ref": "babakks/event-listen-flush"
+  },
+  "base": {
+   "ref": "babakks/event-evals"
+  }
+ },
+ {
+  "number": 15078,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:26Z",
+  "created_at": "2026-11-17T17:11:39Z",
+  "head": {
+   "ref": "babakks/event-evals"
+  },
+  "base": {
+   "ref": "babakks/event-hints"
+  }
+ },
+ {
+  "number": 15077,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:24Z",
+  "created_at": "2026-11-17T17:11:36Z",
+  "head": {
+   "ref": "babakks/event-hints"
+  },
+  "base": {
+   "ref": "babakks/event-sub-delete"
+  }
+ },
+ {
+  "number": 15076,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:23Z",
+  "created_at": "2026-11-17T17:11:33Z",
+  "head": {
+   "ref": "babakks/event-sub-delete"
+  },
+  "base": {
+   "ref": "babakks/event-sub-view"
+  }
+ },
+ {
+  "number": 15075,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:21Z",
+  "created_at": "2026-11-17T17:11:29Z",
+  "head": {
+   "ref": "babakks/event-sub-view"
+  },
+  "base": {
+   "ref": "babakks/event-sub-create"
+  }
+ },
+ {
+  "number": 15074,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:19Z",
+  "created_at": "2026-11-17T17:11:25Z",
+  "head": {
+   "ref": "babakks/event-sub-create"
+  },
+  "base": {
+   "ref": "babakks/event-sub-list"
+  }
+ },
+ {
+  "number": 15073,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:17Z",
+  "created_at": "2026-11-17T17:11:21Z",
+  "head": {
+   "ref": "babakks/event-sub-list"
+  },
+  "base": {
+   "ref": "babakks/event-listen"
+  }
+ },
+ {
+  "number": 15072,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:15Z",
+  "created_at": "2026-11-17T17:11:17Z",
+  "head": {
+   "ref": "babakks/event-listen"
+  },
+  "base": {
+   "ref": "babakks/event-client"
+  }
+ },
+ {
+  "number": 15071,
+  "state": "closed",
+  "merged_at": "2026-11-17T19:18:14Z",
+  "created_at": "2026-11-17T17:11:13Z",
+  "head": {
+   "ref": "babakks/event-client"
+  },
+  "base": {
+   "ref": "trunk"
+  }
+ }
+]

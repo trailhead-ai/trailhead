@@ -2,7 +2,7 @@
 """Slice prepare: the slice step file's `prepare` script step. It carries the mechanical checks that come before a
 slice is proposed and reports which way the step goes. It writes no record but that reopening.
 
-    slice_prepare.py --spec S --dir DIR [--run RUNID] [--vault V] [--after-check]
+    slice_prepare.py --spec S --dir DIR [--run RUNID] [--repo R] [--vault V] [--after-check]
 
 The one write it makes is found_work.py's `reopen-abandoned` (its library entry, through the operator's lore
 session), run on each pass once the spec is ready, no slice is open and the ledger is certified, before the
@@ -13,13 +13,15 @@ reopen-abandoned: <reason-code>` to the result for the operator to read.
 `S` is a bare spec name or `spec/<name>`; it must match the safe-name shape with no `..` segment and no leading
 `-` (give such a value as `--spec=<value>`). `DIR` is the run directory the files below land in. `--run` is this
 run's id (events.RUNID_RE): a slice parent carrying the label `craft/slice-run=<RUNID>` is one this run created.
-`--after-check` says the check-entries step has run, so entries still without a verdict no longer send the step
-back to it.
+`--repo` is the workspace root (or lone checkout) whose members the pull request check reads (default: the current
+directory). `--after-check` says the check-entries step has run, so entries still without a verdict no longer send
+the step back to it.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome, a refusal
 included, so the engine branches on the line alone. Exit 2 (stderr `slice_prepare.py: reason-code: ...`) is a
 script that could not run: bad usage or an unexpected failure. Checks run in this order and the first to fire
-decides:
+decides (the pull request check, `pr-open`, `pr-closed` and `unshipped` below, comes after the open-slice guard
+and before the reopen write):
 
     refused     `reason-code: <code>` and `remedy: <words>`. Codes: invalid-name (the spec argument), spec-not-found,
                 status-draft (remedy: run the gauntlet), status-planned (continue with execute on its plan parent),
@@ -34,6 +36,18 @@ decides:
     open-slice  one `open-slice: task/<name> | <title> | <code>` per open slice parent that is not stuck on a
                 manual check; <code> is pending_check.py's reason (build-unfinished, parent-blocked, ...) or
                 `unread`. A task linked to the spec without the label `craft/slice-parent` is not an open slice.
+    pr-open     `parent: task/<name>`, `branch: <label>`, `repo: OWNER/REPO`, `number: N`, `others: K`: a done
+                slice parent's pull request is open, so no further slice is started and nothing is written. The
+                parent is the first by id of the done parents in the deciding state; repo and number name its
+                pull request and K counts the other done parents in the same state.
+    pr-closed   the same lines: a pull request was closed without merging.
+    unshipped   `parent` and `branch` only (first by id): a done slice's branch is built and has no pull request yet.
+                Over several done parents the strongest of open, closed, unshipped decides, in that order; merged
+                ones fall through to the candidates. Each done parent with a `craft/branch` label is resolved
+                against the forge by that branch name (ship_state.py, one forge budget for the whole pass); one
+                without the label is skipped with a note. A refusal there is `outcome: refused` with
+                `reason-code`, `detail` (the fixed detail line) and the fields ship_state pins (`detail-code`,
+                `member`, `branch`, `worktree`, `repo`, `number`, those that are set); it carries no remedy line.
     needs-check `items: <n>`, `items-file: DIR/items.json` (and DIR/open-entries.json beside it) and
                 `check-parent: task/<name>`: open follow-up entries carry no verdict and a done or dropped slice
                 parent exists to check them under. After the check-entries step, run again with --after-check.
@@ -58,6 +72,7 @@ import contextlib
 import io
 import json
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -68,10 +83,12 @@ if str(_SCRIPT_DIR) not in sys.path:
 import events  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
+import ship_state  # noqa: E402
 import spec_parts as sp  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "slice_prepare.py"
+BRANCH_LABEL = "craft/branch"
 INPUTS_FILE = "slice-inputs.json"
 ITEMS_FILE = "items.json"
 _STATUS_REFUSALS = {
@@ -104,6 +121,38 @@ def _refused(code: str, remedy: str) -> _Outcome:
     return _Outcome("refused", f"reason-code: {code}", f"remedy: {remedy}")
 
 
+_SHIP_STRENGTH = {"open": 3, "closed": 2, "unshipped": 1, "merged": 0}
+_SHIP_OUTCOME = {"open": "pr-open", "closed": "pr-closed", "unshipped": "unshipped"}
+
+
+def _ship_gate(runner, read, args, notes, forge, clock) -> None:
+    """Read the pull request state of every done slice parent; raise the outcome when one is open, closed or
+    unshipped, or a refusal; return when every one is merged or unlabelled."""
+    parents = []
+    for name, sidecar, _ in sp.slice_parents(runner, read.vault, read.name, "status:done", ("done",)):
+        label = gather._labels(sidecar).get(BRANCH_LABEL)
+        if label is None:
+            notes.append(f"no craft/branch label on task/{name}, so its pull request was not read")
+        else:
+            parents.append((f"task/{name}", label))
+    if not parents:
+        return
+    result = ship_state.read_ship_states(args.repo, parents, forge or ship_state.run_gh, clock or time.monotonic)
+    if result.refusal is not None:
+        raise _Outcome("refused", *result.refusal.lines())
+    branches = dict(parents)
+    state = max((result.states[parent] for parent in branches), key=_SHIP_STRENGTH.__getitem__)
+    if not _SHIP_STRENGTH[state]:
+        return
+    sharing = sorted(parent for parent in branches if result.states[parent] == state)
+    deciding = sharing[0]
+    lines = [f"parent: {deciding}", f"branch: {branches[deciding]}"]
+    if state != "unshipped":
+        pull = result.pulls[deciding]
+        lines += [f"repo: {pull.repo}", f"number: {pull.number}", f"others: {len(sharing) - 1}"]
+    raise _Outcome(_SHIP_OUTCOME[state], *lines)
+
+
 def _write_check_files(runner, state: sp.Gathered, out_dir: Path) -> int:
     args = SimpleNamespace(spec=f"spec/{state.read.name}", dir=str(out_dir), held=None, vault=state.read.vault)
     try:
@@ -123,7 +172,7 @@ def _reopen_note(runner, read) -> str | None:
     return f"reopen-abandoned: {reasons[0] if reasons else 'unknown'}"
 
 
-def _decide(runner, args, out_dir: Path, notes: list[str] | None = None) -> _Outcome:
+def _decide(runner, args, out_dir: Path, notes: list[str] | None = None, forge=None, clock=None) -> _Outcome:
     try:
         name = sp.bare_spec(args.spec)
     except Refusal as r:
@@ -146,6 +195,7 @@ def _decide(runner, args, out_dir: Path, notes: list[str] | None = None) -> _Out
             "open-slice",
             *(f"open-slice: task/{n} | {title} | {code}" for n, title, code in parents["blocking"]),
         )
+    _ship_gate(runner, read, args, notes if notes is not None else [], forge, clock)
     sp.gather_state(runner, read, parents)  # result discarded: this call is a gate that refuses before the reopen write
     note = _reopen_note(runner, read)
     if note and notes is not None:
@@ -192,15 +242,18 @@ def _parse(argv: list[str]):
     ap.add_argument("--spec", required=True)
     ap.add_argument("--dir", required=True)
     ap.add_argument("--run")
+    ap.add_argument("--repo", default=".")
     ap.add_argument("--vault")
     ap.add_argument("--after-check", action="store_true")
     args = ap.parse_args(argv)
     if args.run is not None and not events.RUNID_RE.fullmatch(args.run):
         raise Refusal("--run must be a run id", "invalid-arguments", 2)
+    if not Path(args.repo).is_dir():
+        raise Refusal("--repo must be an existing directory", "invalid-arguments", 2)
     return args
 
 
-def main(argv: list[str], runner=None) -> int:
+def main(argv: list[str], runner=None, forge=None, clock=None) -> int:
     runner = runner or gather.lore_runner
     try:
         args = _parse(argv)
@@ -209,7 +262,7 @@ def main(argv: list[str], runner=None) -> int:
             raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
         notes: list[str] = []
         try:
-            outcome = _decide(runner, args, out_dir, notes)
+            outcome = _decide(runner, args, out_dir, notes, forge, clock)
         except Refusal as r:
             if r.exit_code == 2 and r.reason_code in ("invalid-arguments", "unsafe-output"):
                 raise
