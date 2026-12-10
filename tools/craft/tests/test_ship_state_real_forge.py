@@ -1,8 +1,8 @@
 """The real-forge read of ship_state: a merged pull request whose branch is deleted classifies merged.
 
 Opt-in: under the root config the file is not collected unless TRAILHEAD_SHIP_STATE_REAL=1 (the root conftest's
-opt-in gate), so a default or tier run never counts it as a skip; the seam_real mark keeps it out of a run that
-uses the craft tool's own config. It also needs SHIP_STATE_REAL_REPO (owner/repo) and
+opt-in gate), so a default or tier run never counts it as a skip; under the craft tool's own config the seam_real
+mark keeps it out of the default selection. It also needs SHIP_STATE_REAL_REPO (owner/repo) and
 SHIP_STATE_REAL_BRANCH naming a merged, deleted branch of that repository, and an authenticated gh.
 """
 
