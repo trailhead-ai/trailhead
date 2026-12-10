@@ -129,11 +129,14 @@ def test_zero_count_insertion_of_blank_line_and_paragraph_keeps_the_blank_line()
     assert rs.reverse_unified_diff(expected, diff) == body
 
 
-@pytest.mark.parametrize("replay", [rs.apply_unified_diff, rs.reverse_unified_diff])
-def test_zero_count_hunk_starting_past_the_end_of_the_body_is_refused(replay):
-    insertion = "--- a\n+++ b\n@@ -4,0 +5,1 @@\n+X\n"
-    deletion = "--- a\n+++ b\n@@ -5,1 +4,0 @@\n-X\n"
-    diff = insertion if replay is rs.apply_unified_diff else deletion
+@pytest.mark.parametrize(
+    "replay,diff",
+    [
+        pytest.param(rs.apply_unified_diff, "--- a\n+++ b\n@@ -4,0 +5,1 @@\n+X\n", id="apply-insertion"),
+        pytest.param(rs.reverse_unified_diff, "--- a\n+++ b\n@@ -5,1 +4,0 @@\n-X\n", id="reverse-deletion"),
+    ],
+)
+def test_zero_count_hunk_starting_past_the_end_of_the_body_is_refused(replay, diff):
     with pytest.raises(rs.DiffRejectError) as exc:
         replay(_ZERO_COUNT_BODY, diff)
     assert exc.value.original_body == _ZERO_COUNT_BODY
