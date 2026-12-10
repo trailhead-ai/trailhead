@@ -126,7 +126,7 @@ bullet per decision, in this shape, with the literal arrow:
 
 `<landing>` names the section the decision was written into (Acceptance Criteria, Required
 Interfaces, Constraints, Non-Goals, ...). A decision moved to a deferred task lands under
-`Open Questions / Risks` and its landing names that task. `Dropped — <reason>`, with the
+`Open Questions / Risks`: the landing is that bare section name, and that section names the task. `Dropped — <reason>`, with the
 literal em dash, is kept for a decision the operator rejected.
 
 When nothing was settled, the section is the single sentence: None settled in this brainstorm.

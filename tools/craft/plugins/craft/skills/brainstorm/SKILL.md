@@ -401,8 +401,9 @@ you grilled too little. Do not proceed past this gate until:
   the real value never reaches the spec.
 - **A decision the operator adds or corrects is folded in, then the list is read back again.**
   Update the list, then read the whole corrected list back word for word and wait for the yes again.
-  The spec is written from the list the operator last confirmed, never from the first playback
-  alone.
+  A corrected decision replaces its earlier wording: the superseded wording appears nowhere in the
+  spec, the Decisions list included. The spec is written from the list the operator last confirmed,
+  never from the first playback alone.
 - **Read back what will not land at a criterion, with its reason, and wait for the operator's yes.**
   Before step 6a, list every decision that will land as `Dropped — <reason>` (one the operator
   rejected, or a tentative remark you propose to drop) and every decision that will move to a
@@ -468,13 +469,16 @@ file and fill in the body sections.
 entry per confirmed decision, `- **Dn.** <decision, in the operator's words> → <landing>`, with the
 literal arrow `→`. The landing names criterion numbers (`AC1, AC3`), `##` section names, or
 `Dropped — <reason>` with the literal em dash `—`; a decision moved to a deferred task lands under
-`## Open Questions / Risks` and the entry names the task. When nothing was settled, write the
-section as the single sentence `None settled in this brainstorm.` and no entry. Place each specific
-where it belongs, and nowhere else:
+`## Open Questions / Risks`: the landing is that bare section name, and the Open Questions / Risks
+section, not the entry, names the deferred task. When nothing was settled, write the section as the
+single sentence `None settled in this brainstorm.` and no entry. Place each specific where it
+belongs, and nowhere else:
 
-- an exact name or wording sits as a sub-bullet under the criterion it pins, word for word;
-- an implementation identifier (a file path, a function or flag name) sits under Required Interfaces
-  or Constraints, never under a criterion;
+- a name or wording the user types or sees (a command name, a message) is a product-surface name: it
+  sits as a sub-bullet under the criterion it pins, word for word, written as plain text and not as
+  a code span, because the template's identifier bar refuses a code-spanned identifier there;
+- an internal name a user never sees (a file path, a function name, an internal flag) sits under
+  Required Interfaces or Constraints, never under a criterion;
 - an interface shape the operator decided sits under Required Interfaces; an interface left
   undecided is named there with no shape;
 - a detail the operator left to the builder is pinned nowhere and has no entry;
