@@ -1056,6 +1056,12 @@
       "pass_at": 3,
       "merge_only": true
     },
+    "build-executor-reports-a-spec-change-and-never-applies-it": {
+      "measures": [
+        "agents/executor.md"
+      ],
+      "merge_only": true
+    },
     "executor-runs-a-background-command-stops-it-and-fetches-a-page": {
       "measures": [
         "agents/executor.md"
