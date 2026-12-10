@@ -329,11 +329,13 @@ The block prints the history entry's number only: it carries no revert command, 
 for one and no `--close` command. A dropped part of a criterion is handled as Step 2 says.
 
 **When the CLI refuses the amend** (a stale base, a hunk that does not apply, or a split that needs
-a new AC number), the block leads with the refusal and why, says the spec is unchanged, and names what
+a new AC number), stop at that first refusal: do not retry the amend, rebuild the diff or look into
+why the stored body differs in the same turn, since the operator's answer is the retry. The block leads with the refusal and why, says the spec is unchanged, and names what
 the operator says next: `apply it again` after a stale base or a hunk that does not apply (which
 reruns this whole route on a fresh read, the security-value check and the before and after quote
-included, and not only the amend), or the AC number to use, or `use the next number`, after a
-numbering refusal. It writes nothing else and never falls back to a successor spec.
+included, and not only the amend, and it closes with the whole closing block above, the history
+entry's number and the old and new text included), or the AC number to use, or `use the next number`, after a
+numbering refusal. It makes no other write and never falls back to a successor spec.
 
 ## A change that waits for a yes
 
