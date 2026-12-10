@@ -43,7 +43,8 @@ record    appends one pass to the parent's `## Council Review` section and clear
                       per reviewer Critical that neither stands in `critical` nor sits in `important` or `minor`
                       with a `downgraded_from_critical` reason), restatement-unmatched (a `downgraded_from_critical`
                       reason that opens `restates C<n>` where C<n> is not in the revision pass's `prior` Criticals
-                      with a disposition other than `fix requested`; in full scope none is), unknown-finding (a ref no reviewer wrote), no-plan,
+                      with a disposition other than `fix requested`; in full scope none is), unknown-finding
+                      (a ref no reviewer wrote), no-plan,
                       findings-missing, inputs-missing, duplicate-council-review-heading, the shape check's own
                       codes, not-a-slice-parent, parent-not-found.
 

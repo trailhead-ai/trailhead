@@ -201,8 +201,10 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
             str(plan_write._read_in(runner, vault, child).sidecar.get("title", child))), out_dir)
     doc = {
         "parent": name, "title": gather.sanitize_title(str(sidecar.get("title", name))), "spec": spec,
-        "value_claim": safe(sp._field(body, "Value claim") or ""), "narrowed": safe(sp._field(body, "Narrowed") or ""),
-        "plan": plan_prepare._lines(plan), "scope": "revision" if revised else "full", "children": children, "criteria": criteria, "maturity": maturity,
+        "value_claim": safe(sp._field(body, "Value claim") or ""),
+        "narrowed": safe(sp._field(body, "Narrowed") or ""),
+        "plan": plan_prepare._lines(plan), "scope": "revision" if revised else "full",
+        "children": children, "criteria": criteria, "maturity": maturity,
         "cross_cutting": CROSS_CUTTING,
     }
     if revised:

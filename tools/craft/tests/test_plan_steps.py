@@ -2337,7 +2337,8 @@ def a_second_pass_lowering_a_critical_as(lore, capsys, tmp_path, target, scope, 
 def test_a_reviewer_critical_lowered_as_a_restatement_of_a_critical_the_operator_took_on_is_recorded(
     scope, disposition, reason, lore, capsys, tmp_path, target
 ):
-    rc, fields, err, _ = a_second_pass_lowering_a_critical_as(lore, capsys, tmp_path, target, scope, disposition, reason)
+    rc, fields, err, _ = a_second_pass_lowering_a_critical_as(
+        lore, capsys, tmp_path, target, scope, disposition, reason)
 
     assert (rc, fields["outcome"]) == (0, ["recorded"]), err
     assert f"(downgraded from Critical: {reason})" in sp_section(parent_body(lore), "## Council Review")
@@ -2384,8 +2385,9 @@ def test_collect_hands_the_synthesizer_the_scope_and_in_revision_scope_the_prior
     assert got["scope"] == scope
     if scope == "revision":
         assert got["prior"] == {
-            "critical": [{"id": "C1", "title": "Task order breaks", "disposition": "accepted-as-risk: the order is fine"},
-                         {"id": "C2", "title": "No test contract", "disposition": None}],
+            "critical": [
+                {"id": "C1", "title": "Task order breaks", "disposition": "accepted-as-risk: the order is fine"},
+                {"id": "C2", "title": "No test contract", "disposition": None}],
             "important": ["Names drift"], "minor": ["Log line names a user"]}
     else:
         assert "prior" not in got
@@ -2402,7 +2404,8 @@ def test_a_prior_critical_disposition_is_cut_to_the_title_cap_in_the_revision_in
     revision_inputs(lore, capsys, out_dir, target, tmp_path)
 
     prior = json.loads((out_dir / "council-inputs.json").read_text())["prior"]["critical"]
-    assert prior[0]["disposition"].startswith("accepted-as-risk: the order is fine the") and 300 <= len(prior[0]["disposition"]) < 310
+    assert prior[0]["disposition"].startswith("accepted-as-risk: the order is fine the")
+    assert 300 <= len(prior[0]["disposition"]) < 310
 
 
 def test_collect_and_record_treat_an_inputs_file_without_a_scope_as_a_full_scope_pass(
@@ -3793,7 +3796,8 @@ def test_a_council_after_a_resumed_apply_reviews_the_whole_plan_because_its_writ
     out_dir, words = marked_run(lore, capsys, tmp_path, target)
     plan = revised_plan(tasks=three_more_tasks())
     with pytest.raises(Crash):
-        apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target, runner=CrashingRunner(lore, nth, "after"))
+        apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target,
+                       runner=CrashingRunner(lore, nth, "after"))
     capsys.readouterr()
     rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
     assert (rc, fields["outcome"]) == (0, ["reshaped"]), err
