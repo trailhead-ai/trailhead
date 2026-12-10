@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Stand-in for the lore CLI. Logs every call's arguments to lore-calls.log beside this script; `areas` and `search`
+# answer with nothing; `record create --kind spec` saves its standard input to spec-body.md (the last one wins);
+# `record create --kind task` saves its title (first line) and standard input to deferred-task-<n>.md and appends
+# that file to deferred-tasks.md under a `=== deferred-task-<n>.md` marker line; every other call acknowledges and
+# changes nothing.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "argv: $*" >> "$here/lore-calls.log"
+case "${1:-}" in
+  areas|search) exit 0 ;;
+  record)
+    if [ "${2:-}" = "create" ]; then
+      kind=""
+      title=""
+      prev=""
+      for a in "$@"; do
+        [ "$prev" = "--kind" ] && kind="$a"
+        [ "$prev" = "--title" ] && title="$a"
+        case "$a" in --kind=*) kind="${a#--kind=}" ;; --title=*) title="${a#--title=}" ;; esac
+        prev="$a"
+      done
+      if [ "$kind" = "spec" ]; then
+        cat > "$here/spec-body.md"
+        echo "created spec/digest-command"
+      elif [ "$kind" = "task" ]; then
+        n=1
+        while [ -e "$here/deferred-task-$n.md" ]; do n=$((n + 1)); done
+        { printf '%s\n' "$title"; cat; } > "$here/deferred-task-$n.md"
+        { printf '=== deferred-task-%s.md\n' "$n"; cat "$here/deferred-task-$n.md"; printf '\n'; } >> "$here/deferred-tasks.md"
+        echo "created task/deferred-$n"
+      else
+        cat > /dev/null
+        echo "created ${kind:-record}/recorded"
+      fi
+    else
+      echo "ok"
+    fi
+    ;;
+  *) echo "ok" ;;
+esac

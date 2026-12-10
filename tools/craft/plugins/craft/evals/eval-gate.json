@@ -1283,6 +1283,12 @@
         "templates/spec.md"
       ]
     },
+    "brainstorm-reads-a-playback-correction-back-before-writing-the-spec": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md"
+      ]
+    },
     "resume-carries-on-the-run-it-is-given": {
       "measures": [
         "skills/resume/SKILL.md"
