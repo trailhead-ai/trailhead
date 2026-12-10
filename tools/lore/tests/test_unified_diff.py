@@ -91,12 +91,191 @@ def test_pure_deletion_to_empty_body_reverses_via_mirror_carve_out():
     assert rs.reverse_unified_diff("", diff) == "hello\n"
 
 
-def test_zero_start_with_nonempty_old_side_refused_even_when_pure_insertion_shape():
-    diff = "--- a\n+++ b\n@@ -0,0 +1,1 @@\n+hello\n"
-    # carve-out applies to the diff's shape, so an insertion at start 0 into a
-    # non-empty body must still not corrupt: it is only valid for the empty side.
-    with pytest.raises(rs.DiffRejectError):
-        rs.apply_unified_diff("x\n", diff)
+_ZERO_COUNT_BODY = "a\nb\nc\n"
+
+# Literal ``diff -U0`` output: a zero-count side names the line after which the
+# hunk applies, so ``@@ -L,0 +L+1,1 @@`` inserts after old line L.
+_ZERO_COUNT_INSERTIONS = [
+    pytest.param("--- a\n+++ b\n@@ -0,0 +1,1 @@\n+X\n", "X\na\nb\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -1,0 +2,1 @@\n+X\n", "a\nX\nb\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3,0 +4,1 @@\n+X\n", "a\nb\nc\nX\n", id="end"),
+]
+
+# ``diff -U0`` deletion of one line: the new side resumes after new line M.
+_ZERO_COUNT_DELETIONS = [
+    pytest.param("--- a\n+++ b\n@@ -1,1 +0,0 @@\n-a\n", "b\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -2,1 +1,0 @@\n-b\n", "a\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3,1 +2,0 @@\n-c\n", "a\nb\n", id="end"),
+]
+
+
+@pytest.mark.parametrize("diff,expected", _ZERO_COUNT_INSERTIONS)
+def test_zero_count_insertion_lands_after_its_start_line_and_reverses(diff, expected):
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == _ZERO_COUNT_BODY
+
+
+@pytest.mark.parametrize("diff,expected", _ZERO_COUNT_DELETIONS)
+def test_zero_count_deletion_applies_and_reverses_to_the_original(diff, expected):
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == _ZERO_COUNT_BODY
+
+
+# Literal ``/usr/bin/diff -U0`` output of Apple's BSD diff: its zero-count side
+# starts at the line itself where GNU names the line before, so the other side's
+# start decides where the hunk sits.
+_APPLE_INSERTIONS = [
+    pytest.param("--- a\n+++ b\n@@ -1,0 +1 @@\n+X\n", "X\na\nb\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -1,0 +2 @@\n+X\n", "a\nX\nb\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3,0 +4 @@\n+X\n", "a\nb\nc\nX\n", id="end"),
+]
+
+_APPLE_DELETIONS = [
+    pytest.param("--- a\n+++ b\n@@ -1 +1,0 @@\n-a\n", "b\nc\n", id="top"),
+    pytest.param("--- a\n+++ b\n@@ -2 +1,0 @@\n-b\n", "a\nc\n", id="middle"),
+    pytest.param("--- a\n+++ b\n@@ -3 +2,0 @@\n-c\n", "a\nb\n", id="end"),
+]
+
+
+@pytest.mark.parametrize("diff,expected", _APPLE_INSERTIONS + _APPLE_DELETIONS)
+def test_apple_zero_count_hunk_reverses_to_the_original(diff, expected):
+    assert rs.reverse_unified_diff(expected, diff) == _ZERO_COUNT_BODY
+
+
+@pytest.mark.parametrize("diff,expected", _APPLE_INSERTIONS + _APPLE_DELETIONS)
+def test_apple_zero_count_hunk_lands_where_the_other_side_says(diff, expected):
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, diff) == (expected, [])
+
+
+@pytest.mark.parametrize(
+    "replay,body,diff",
+    [
+        pytest.param(
+            rs.apply_unified_diff, _ZERO_COUNT_BODY, "--- a\n+++ b\n@@ -1,0 +3 @@\n+X\n", id="apply-starts-disagree"
+        ),
+        pytest.param(
+            rs.apply_unified_diff, _ZERO_COUNT_BODY, "--- a\n+++ b\n@@ -2,0 +1 @@\n+X\n", id="apply-before-top"
+        ),
+        pytest.param(
+            rs.reverse_unified_diff, "b\nc\n", "--- a\n+++ b\n@@ -3 +1,0 @@\n-a\n", id="reverse-starts-disagree"
+        ),
+    ],
+)
+def test_zero_count_hunk_whose_starts_disagree_is_refused(replay, body, diff):
+    with pytest.raises(rs.DiffRejectError) as exc:
+        replay(body, diff)
+    assert exc.value.original_body == body
+
+
+@pytest.mark.parametrize(
+    "replay,body,diff",
+    [
+        pytest.param(rs.apply_unified_diff, "a\nb\nc", "--- a\n+++ b\n@@ -3,0 +4,1 @@\n+X\n", id="apply"),
+        pytest.param(rs.reverse_unified_diff, "a\nb\nc", "--- a\n+++ b\n@@ -4,1 +3,0 @@\n-X\n", id="reverse"),
+    ],
+)
+def test_zero_count_insertion_after_a_final_line_without_newline_is_refused(replay, body, diff):
+    with pytest.raises(rs.DiffRejectError) as exc:
+        replay(body, diff)
+    assert exc.value.original_body == body
+
+
+def test_zero_count_insertion_at_the_top_of_a_body_without_final_newline_applies_and_reverses():
+    diff = "--- a\n+++ b\n@@ -0,0 +1 @@\n+X\n"
+    assert rs.apply_unified_diff("c", diff) == ("X\nc", [])
+    assert rs.reverse_unified_diff("X\nc", diff) == "c"
+
+
+def _body_with_mid_body_separator(sep):
+    lines = [f"l{i}\n" for i in range(12)]
+    lines[3] = f"l3{sep}"
+    return "".join(lines)
+
+
+_SEPARATORS = [
+    pytest.param("\x0c", id="form-feed"),
+    pytest.param("\u2028", id="line-separator"),
+]
+
+
+@pytest.mark.parametrize("sep", _SEPARATORS)
+def test_context_hunk_right_after_a_mid_body_separator_line_round_trips(sep):
+    old = _body_with_mid_body_separator(sep)
+    new = old.replace("l7\n", "L7\n")
+    diff = rs.make_unified_diff(old, new)
+    assert "@@ -5," in diff
+    assert rs.apply_unified_diff(old, diff) == (new, [])
+    assert rs.reverse_unified_diff(new, diff) == old
+
+
+@pytest.mark.parametrize("sep", _SEPARATORS)
+def test_zero_context_insertion_right_after_a_mid_body_separator_line_applies_and_reverses(sep):
+    old = _body_with_mid_body_separator(sep)
+    new = old.replace(f"l3{sep}", f"l3{sep}X\n")
+    diff = "--- a\n+++ b\n@@ -4,0 +5 @@\n+X\n"
+    assert rs.apply_unified_diff(old, diff) == (new, [])
+    assert rs.reverse_unified_diff(new, diff) == old
+
+
+@pytest.mark.parametrize(
+    "body,diff,expected",
+    [
+        pytest.param("a\nb", "--- a\n+++ b\n@@ -1,0 +2 @@\n+X\n", "a\nX\nb", id="mid-body-with-unterminated-last-line"),
+        pytest.param(
+            "a\nb\x0c",
+            "--- a\n+++ b\n@@ -2,0 +3 @@\n+X\n",
+            "a\nb\x0cX\n",
+            id="at-end-after-separator-terminated-line",
+        ),
+    ],
+)
+def test_zero_context_insertion_is_refused_only_after_a_last_line_with_no_line_ending(body, diff, expected):
+    assert rs.apply_unified_diff(body, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == body
+
+
+_REPLACE_THEN_INSERT = (
+    "--- a\n+++ b\n@@ -1 +1,2 @@\n-a\n+A1\n+A2\n@@ -1,0 +3 @@\n+X\n"
+)
+_REPLACE_THEN_INSERT_RESULT = "A1\nA2\nX\nb\nc\n"
+_INSERT_AFTER_SHRINK = (
+    "--- a\n+++ b\n@@ -1,2 +1 @@\n-a\n-b\n+AB\n@@ -2,0 +2 @@\n+X\n"
+)
+
+
+def test_zero_count_hunk_after_a_growing_hunk_is_placed_by_the_running_offset():
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, _REPLACE_THEN_INSERT) == (
+        _REPLACE_THEN_INSERT_RESULT,
+        [],
+    )
+    assert rs.reverse_unified_diff(_REPLACE_THEN_INSERT_RESULT, _REPLACE_THEN_INSERT) == _ZERO_COUNT_BODY
+
+
+def test_zero_count_hunk_after_a_shrinking_hunk_is_placed_by_the_running_offset():
+    expected = "AB\nX\nc\n"
+    assert rs.apply_unified_diff(_ZERO_COUNT_BODY, _INSERT_AFTER_SHRINK) == (expected, [])
+    assert rs.reverse_unified_diff(expected, _INSERT_AFTER_SHRINK) == _ZERO_COUNT_BODY
+
+
+def test_zero_count_insertion_of_blank_line_and_paragraph_keeps_the_blank_line():
+    body = "para one\n\npara two\nend\n"
+    diff = "--- a\n+++ b\n@@ -3,0 +4,2 @@\n+\n+para three\n"
+    expected = "para one\n\npara two\n\npara three\nend\n"
+    assert rs.apply_unified_diff(body, diff) == (expected, [])
+    assert rs.reverse_unified_diff(expected, diff) == body
+
+
+@pytest.mark.parametrize(
+    "replay,diff",
+    [
+        pytest.param(rs.apply_unified_diff, "--- a\n+++ b\n@@ -4,0 +5,1 @@\n+X\n", id="apply-insertion"),
+        pytest.param(rs.reverse_unified_diff, "--- a\n+++ b\n@@ -5,1 +4,0 @@\n-X\n", id="reverse-deletion"),
+    ],
+)
+def test_zero_count_hunk_starting_past_the_end_of_the_body_is_refused(replay, diff):
+    with pytest.raises(rs.DiffRejectError) as exc:
+        replay(_ZERO_COUNT_BODY, diff)
+    assert exc.value.original_body == _ZERO_COUNT_BODY
 
 
 # Literal diffs emitted by the producer before the hardening.
