@@ -75,6 +75,7 @@ import check_run_save as save_mod  # noqa: E402
 import check_run_state  # noqa: E402
 import checklist_gather  # noqa: E402
 import events  # noqa: E402
+import followup_gather as gather  # noqa: E402
 import run_dir  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import words_file  # noqa: E402
@@ -109,6 +110,29 @@ def _fresh_progress() -> dict:
 UNDO_FIELDS = ("last_batch", "put_back", "holding", "undone_for", "hold_notice", "written")
 
 
+def _strings(entry, count: int) -> bool:
+    return isinstance(entry, list) and len(entry) == count and all(isinstance(x, str) for x in entry)
+
+
+def _well_shaped(doc: dict) -> bool:
+    """Whether the values later steps index into have the shape the steps wrote: a safe vault name, and
+    `[criterion, slice, answer]`, `[criterion, slice]` and `[criterion, slice, date, answer, words]` entries."""
+    vault = doc.get("vault")
+    if vault is not None and not (isinstance(vault, str) and gather._shape_ok(vault) and "/" not in vault):
+        return False
+    for field in ("saved", "last_batch"):
+        entries = doc.get(field, [])
+        if not isinstance(entries, list) or not all(
+            _strings(e, 3) and e[2] in save_mod.ANSWERS for e in entries
+        ):
+            return False
+    put_back, written = doc.get("put_back", []), doc.get("written", [])
+    return (
+        isinstance(put_back, list) and all(_strings(e, 2) for e in put_back)
+        and isinstance(written, list) and all(_strings(e, 5) for e in written)
+    )
+
+
 def _load_progress(run) -> dict:
     path = run.root / PROGRESS_FILE
     if not os.path.lexists(path):
@@ -121,6 +145,8 @@ def _load_progress(run) -> dict:
     old_keys = set(fresh) - set(UNDO_FIELDS)
     if not isinstance(doc, dict) or not old_keys <= set(doc) <= set(fresh):
         raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} has the wrong shape")
+    if not _well_shaped(doc):
+        raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} holds a value of the wrong shape")
     return {**fresh, **doc}
 
 

@@ -1001,6 +1001,42 @@ def test_a_progress_file_with_a_wrong_shape_is_still_refused_as_unreadable(check
     assert code == 2 and "reason-code: progress-unreadable" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("vault", "--vault"),
+        ("vault", "a/b"),
+        ("vault", 7),
+        ("last_batch", [["AC1"]]),
+        ("last_batch", [["AC1", "build-it", "bogus"]]),
+        ("last_batch", [[1, "build-it", "passed"]]),
+        ("last_batch", ["AC1"]),
+        ("last_batch", "AC1"),
+        ("put_back", [["AC1"]]),
+        ("put_back", [["AC1", 2]]),
+        ("put_back", [None]),
+        ("saved", [["AC1", "build-it"]]),
+        ("written", [["AC1", "build-it", "2026-11-16", "failed"]]),
+    ],
+)
+def test_a_progress_file_with_a_malformed_value_is_refused_as_unreadable_not_a_crash(
+    field, value, check_world, lore, capsys
+):
+    to_the_batch(check_world, lore)
+    path = check_world.run_root() / check_run_steps.PROGRESS_FILE
+    doc = json.loads(path.read_text())
+    doc[field] = value
+    path.write_text(json.dumps(doc))
+
+    code = check_run_steps.main(
+        ["--repo", str(check_world.repo), "--run", check_world.run, "--step", "next", "--spec", SPEC,
+         "--vault", str(check_world.vault)],
+        runner=lore, env=check_world.env,
+    )
+
+    assert code == 2 and "reason-code: progress-unreadable" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("make", ["symlink", "directory"])
 def test_a_progress_file_that_is_not_a_regular_file_is_refused_like_a_state_file(make, check_world, lore, capsys):
     to_the_batch(check_world, lore)
