@@ -171,7 +171,9 @@ class TestCraftInventory:
         # the slice pass's checking step over every ready spec's unchecked
         # follow-ups. restore-followups brings back follow-up entries the
         # checker dropped or merged, after the operator confirms. resume takes up
-        # an open run in a fresh session from where its session stopped.
+        # an open run in a fresh session from where its session stopped. adapt
+        # carries a slice forward after the operator changes its spec mid-run,
+        # revising or dropping the unbuilt tasks the change touches.
         m = load_manifest(_CRAFT_MANIFEST)
         assert set(m.skills) == {
             "polish",
@@ -192,6 +194,7 @@ class TestCraftInventory:
             "sweep-followups",
             "restore-followups",
             "resume",
+            "adapt",
         }
 
     def test_shared_not_selectable(self):

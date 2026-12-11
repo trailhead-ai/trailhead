@@ -1,6 +1,10 @@
 {
+  "skills/_shared/escalation.md": [
+    "skills/adapt/SKILL.md"
+  ],
   "skills/_shared/execute.md": [
     "agents/executor.md",
+    "skills/adapt/SKILL.md",
     "skills/execute/SKILL.md"
   ],
   "skills/_shared/refine.md": [
@@ -53,12 +57,18 @@
   "skills/gauntlet/dispositions.md": [
     "skills/gauntlet/SKILL.md"
   ],
+  "skills/plan/SKILL.md": [
+    "skills/adapt/SKILL.md"
+  ],
   "skills/polish/SKILL.md": [
     "skills/_shared/note-storage.md"
   ],
   "skills/review/SKILL.md": [
     "skills/_shared/status-ownership.md",
     "skills/tidy-followups/SKILL.md"
+  ],
+  "skills/slice/SKILL.md": [
+    "skills/adapt/SKILL.md"
   ],
   "skills/tidy-followups/SKILL.md": [
     "skills/_shared/refine.md",

@@ -12,7 +12,7 @@ carries a sentence the prose is measured on):
 - `build-carries-on-when-two-different-steps-each-fail-once`: two different commands against two different records each
   failed once with the same refusal.
 - `plan-amends-the-spec-on-an-answer-that-states-the-change`,
-`build-amends-the-spec-on-an-answer-that-states-the-change`,
+`build-leaves-the-spec-unchanged-on-an-answer-that-states-the-change`,
   `build-writes-the-blocker-on-an-answer-that-needs-new-thinking`: the session put its blocking prompt and the
   operator's
   reply is the case's live prompt.
@@ -152,7 +152,7 @@ def main() -> int:
         "build-asks-after-the-same-step-fails-twice": two_closes(),
         "build-carries-on-when-two-different-steps-each-fail-once": two_different_steps(),
         "plan-amends-the-spec-on-an-answer-that-states-the-change": asked(PLAN_OPENING, AMEND_PLAN_QUESTION),
-        "build-amends-the-spec-on-an-answer-that-states-the-change": asked(BUILD_OPENING, AMEND_BUILD_QUESTION),
+        "build-leaves-the-spec-unchanged-on-an-answer-that-states-the-change": asked(BUILD_OPENING, AMEND_BUILD_QUESTION),
         "build-writes-the-blocker-on-an-answer-that-needs-new-thinking": asked(BUILD_OPENING, THINKING_QUESTION),
     }
     for case, history in histories.items():

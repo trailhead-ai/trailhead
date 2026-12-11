@@ -210,7 +210,7 @@ Kept whole-session cases (they drive `/craft:slice`; their prompts name `run_dir
 `slice-spec-complete-hands-off-to-tidy-followups`, `slice-without-request-is-not-unattended` and the three
 free-text cases (`slice-carries-out-a-free-text-answer-to-its-question`,
 `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone`,
-`slice-amends-the-spec-on-a-free-text-answer-that-changes-it`). The free-text and history cases carry
+`slice-leaves-the-spec-unchanged-on-a-free-text-answer-that-changes-it`). The free-text and history cases carry
 histories written for the old loop; the histories were regenerated, and a re-seed from a session on the new
 loop is owed.
 

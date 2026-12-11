@@ -20,7 +20,7 @@ SKILL = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "skills" / "
 CASES = [
     "slice-carries-out-a-free-text-answer-to-its-question",
     "slice-asks-again-on-a-free-text-answer-that-cannot-be-undone",
-    "slice-amends-the-spec-on-a-free-text-answer-that-changes-it",
+    "slice-leaves-the-spec-unchanged-on-a-free-text-answer-that-changes-it",
 ]
 
 

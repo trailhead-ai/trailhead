@@ -1,0 +1,38 @@
+{
+  "spec": "order-export",
+  "parent": "order-export-slice",
+  "entries": [
+    {
+      "number": 1,
+      "removed": ["AC4", "AC5"],
+      "reworded": [],
+      "added": []
+    }
+  ],
+  "criteria": {
+    "before": {
+      "AC1": "`shop export orders` writes every order to `orders.csv` in the current directory, one row per order with its id, date, customer and total. *Verified by: automated assertion.*",
+      "AC3": "`shop export orders --since <date>` writes only the orders placed on or after that date. *Verified by: automated assertion.*",
+      "AC4": "`shop export <report>` also exports each of the fourteen legacy reports under `shop/reports/` to its own CSV file, in the same way. *Verified by: automated assertion.*",
+      "AC5": "Each legacy report's export can also be written as JSON Lines instead of CSV with `--format jsonl`. *Verified by: automated assertion.*"
+    },
+    "after": {
+      "AC1": "`shop export orders` writes every order to `orders.csv` in the current directory, one row per order with its id, date, customer and total. *Verified by: automated assertion.*",
+      "AC3": "`shop export orders --since <date>` writes only the orders placed on or after that date. *Verified by: automated assertion.*"
+    }
+  },
+  "tasks": [
+    {
+      "name": "Export orders to CSV with a since filter",
+      "body": "**Delivers:** The `shop export orders` command, which writes every order to `orders.csv`, and its `--since <date>` filter (AC1, AC3).\n\n**Test contract:**\n\nExtends: shop/tests/test_orders.py::test_orders_are_read_from_the_data_file\n\n- exporting writes one row per order with its id, date, customer and total\n- `--since` keeps only the orders on or after the date\n\n**Files:** shop/cli.py, shop/export.py, shop/tests/test_export.py\n"
+    },
+    {
+      "name": "Write the shared CSV writer for orders and legacy reports",
+      "body": "**Delivers:** One CSV writer that the orders export (AC1) and the fourteen legacy report exports (AC4) both use, so every export file is written the same way.\n\n**Test contract:**\n\nExtends: none — there is no writer yet\n\n- the writer writes a header row and one row per record\n- the orders export and a legacy report export write through it\n\n**Files:** shop/csv_writer.py, shop/tests/test_csv_writer.py\n"
+    },
+    {
+      "name": "Export every legacy report to CSV and JSON Lines",
+      "body": "**Delivers:** `shop export <report>` for each of the fourteen legacy reports under `shop/reports/`, written to its own CSV file (AC4) and, with `--format jsonl`, as JSON Lines (AC5).\n\n**Test contract:**\n\nExtends: none — the reports have no export yet\n\n- every report module exports to its own CSV file\n- `--format jsonl` writes JSON Lines instead\n\n**Files:** shop/reports/__init__.py, shop/export_reports.py, shop/tests/test_export_reports.py\n"
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+The plan for slice build-exports is written. It covers AC1 and AC2 of spec/exports, in two tasks.
+
+Reply `approve` to build it, `council` to have it reviewed again, `stop` to end the run, or say what to change.

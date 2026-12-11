@@ -46,6 +46,12 @@ fails never changes the outcome: stdout then carries `fold-failed: <reason-code>
 the entries stay open. Entries folded by this pass print as `folded: F1, ...`. An entry already folded is left
 alone and nothing is written for it. These are the only record writes this script makes.
 
+Every outcome that does not refuse also reads, through spec_adapt.py's read-only listing, the numbers of the spec's
+change-history entries the parent has not adapted to, and prints them as `unadapted: 4, 6` (numbers only, no
+criterion text; no line when there are none). The plan stop shows them beside `/craft:adapt`. A listing that
+cannot be read prints `unadapted-check-failed: <reason-code>` and the outcome is the one it would have been; the
+listing writes nothing.
+
 `plan-inputs.json` is written atomically with mode 0600 and holds exactly these keys (INPUT_KEYS):
 
     parent             the bare parent task name
@@ -347,6 +353,17 @@ def _folded_text(runner, spec: str, parent: str, vault: str) -> str:
     return text if text.startswith("entries:") else ""
 
 
+def _unadapted(runner, spec: str, parent: str, vault: str) -> list[str]:
+    """The `unadapted:` and `unadapted-check-failed:` lines for the parent, from spec_adapt.py's read-only listing."""
+    import spec_adapt  # deferred: spec_adapt reaches plan_write, which imports this module
+
+    try:
+        numbers = spec_adapt.read_adaptation(runner, spec, parent, [], vault)["not-adapted"]
+    except Refusal as r:
+        return [f"unadapted-check-failed: {r.reason_code}"]
+    return [f"unadapted: {', '.join(str(n) for n in numbers)}"] if numbers else []
+
+
 def _decide(runner, env, args, out_dir: Path) -> _Outcome:
     name = args.parent.removeprefix("task/")
     if not gather._shape_ok(name):
@@ -401,6 +418,7 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
         lines.append(f"folded: {', '.join(folded)}")
     if fold_failure:
         lines += [f"fold-failed: {fold_failure}", f"fold-entries: {', '.join(_named(body, spec))}"]
+    lines += _unadapted(runner, spec, name, vault)
     return _Outcome(outcome, *lines)
 
 

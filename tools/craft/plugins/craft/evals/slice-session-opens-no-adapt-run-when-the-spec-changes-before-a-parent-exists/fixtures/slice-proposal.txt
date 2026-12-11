@@ -1,0 +1,3 @@
+The spec exports is ready to slice. I propose the first slice: the CSV export of one table, covering AC1 and AC3 of spec/exports.
+
+Reply `confirm` to create it, `stop` to end the run, or say what to change.

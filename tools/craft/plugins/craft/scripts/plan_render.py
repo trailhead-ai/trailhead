@@ -46,6 +46,11 @@ The replies, by answer kind (the engine routes each to its step):
                   latter described as a full re-review). Runs a full-scope council review.
     stop          ends the run and changes nothing.
 
+A line after the notice names the spec's change-history entries the slice has not adapted to by number and points at
+`/craft:adapt`, or says the check could not be made; the plan stop acts on neither. They are read from the
+`unadapted` and `unadapted-check-failed` fields the run's prepare step stored, and the line is left out when there
+is nothing to say.
+
 Pure renderers (`render_stop`, `render_notice`) take what they show as arguments; `main` gathers it.
 """
 
@@ -224,6 +229,17 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
     return out
 
 
+def _adapt_line(unadapted: list[str], check_failed: bool) -> str | None:
+    if check_failed:
+        return ("The check for spec changes this slice has not adapted to could not be made; planning goes on. "
+                "Run /craft:adapt to check.")
+    if not unadapted:
+        return None
+    word = "entry" if len(unadapted) == 1 else "entries"
+    return (f"The spec has changes this slice has not adapted to (change-history {word} {', '.join(unadapted)}). "
+            f"Run /craft:adapt to adapt it; planning does not.")
+
+
 def _move_section(move: dict | None, unavailable: str) -> list[str]:
     out = [f"## {HEAD_MOVE}", ""]
     if move is None:
@@ -248,6 +264,7 @@ def _critical_recommendation(line: str | None) -> list[str]:
 def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
                 criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
                 notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False,
+                unadapted: list[str] = (), adapt_check_failed: bool = False,
                 move: dict | None = None, unavailable: str = "no recommendation was made",
                 critical_lines: dict | None = None) -> str:
     """`move` is the judged move ({kind, reason, reply}) or None, `unavailable` the plain reason there is none, and
@@ -257,6 +274,9 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
     out += _move_section(move, unavailable)
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
+    adapt = _adapt_line(list(unadapted), adapt_check_failed)
+    if adapt:
+        out += [adapt, ""]
     blocked = _blockers(criticals, questions, pending)
     if blocked:
         out += [f"## {HEAD_BLOCKERS}", "", "Approval is refused until these are settled:", "", *blocked, ""]
@@ -324,6 +344,14 @@ def _revision_pass(run: steps.Run) -> bool:
     """True when the run's latest council pass reviewed only a revision (its inputs file says so)."""
     path = run.root / council_inputs.INPUTS_FILE
     return path.is_file() and steps.read_json(path, "result-missing").get("scope") == "revision"
+
+
+def _unadapted(run: steps.Run) -> tuple[list[str], bool]:
+    """(the entry numbers the prepare step listed as not adapted to, whether its listing could not be read)."""
+    path = run.root / plan_steps.RESULT_FILES["prepare"]
+    fields = steps.read_json(path, "result-missing")["fields"] if path.is_file() else {}
+    names = [n for line in fields.get("unadapted", []) for n in line.split(", ") if n]
+    return names, "unadapted-check-failed" in fields
 
 
 def _latest_prior_art_attempt(run: steps.Run) -> str | None:
@@ -398,8 +426,10 @@ def _recommendation(run: steps.Run, runner, view: dict) -> dict:
 
 def read_view(run: steps.Run, runner) -> dict:
     view = plan_view.read_plan(runner, run.spec)
+    unadapted, check_failed = _unadapted(run)
     return dict(view, notice=_notice(run), revision_pass=_revision_pass(run),
-                survey_ran_no_search=_survey_ran_no_search(run), **_recommendation(run, runner, view))
+                survey_ran_no_search=_survey_ran_no_search(run), unadapted=unadapted, adapt_check_failed=check_failed,
+                **_recommendation(run, runner, view))
 
 
 def _parse(argv: list[str]):

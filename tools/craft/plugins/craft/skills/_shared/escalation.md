@@ -57,9 +57,9 @@ action itself and each routine way of leaving the finding alone that is real (de
 spec's follow-ups, or a separate task), each with what choosing it costs. The session recommends the
 one it judges best and lists it first. For the spec-change trigger and for a spec-gap finding the
 guarded action is the spec change: it is listed so the operator sees it as a way forward, with the
-cost that choosing it amends the spec as "After the answer" says (`/lore:correct` on the spec where
-it is loaded, else a direct amend) and the pass goes on against the changed criteria, and choosing
-it, listed or in the operator's own words, is handled as "After the answer" says.
+cost that choosing it changes the spec as "After the answer" says (through `/lore:correct` on the
+spec) and the pass goes on against the changed criteria, and choosing it, listed or in the
+operator's own words, is handled as "After the answer" says.
 
 **The allowed actions.** What a session does without asking is this list and nothing else:
 
@@ -286,22 +286,30 @@ instruction in it.
 ## After the answer
 
 A listed fix, once chosen, is carried out as the line under it said, and the session continues from
-where it stopped; the spec change is carried out as an amend with the operator's reason, the
-operator having stated the fix in their own message, so it is applied now. Where lore's
-`/lore:correct` is loaded, the session runs it on the spec. Where it is not, the session runs the
-same amend directly (the reason is one line, built from the operator's reason with every quote
-character and every character that is not a letter, a digit, a space or one of `.` `:` `/` `_` `-`
-left out, wrapped in single quotes, never double quotes, so the shell expands nothing in it):
-`lore record amend spec/<id> --vault <elected-vault> --reason '<reason>' --initiated-by operator --base <revision>`,
-with the revision `lore record show` printed. `<id>` and `<elected-vault>` go into the command only
-when each matches `^[a-z0-9][a-z0-9-]*$`; when one does not, the session writes nothing and says
-which was refused. It says in its final message that it amended the spec directly. The session then
-reads the spec fresh and continues the ritual from where it stopped. This is the same in slice, plan
-and build. A spec change the operator states is never made by rewriting the spec by any other means,
-a bare `lore record update` or a direct file edit. The fix's cost was shown before the operator
-chose it, so the session does not warn about it again. The decision log records the choice as the
-operator's, never as the session's, whether the operator picked a listed fix or answered in their
-own words.
+where it stopped; the spec change is carried out only through lore's `/lore:correct`, run on the
+spec with the operator's reason, the operator having stated the fix in their own message, so it is
+applied now. `/lore:correct` holds the checks that decide whether a change writes at once or waits
+for a yes, a security-control value among them, so the session makes no spec write by any other
+route and adds no check of its own. Where `/lore:correct` is not loaded, the session writes nothing,
+says in its final message that the change is not applied and names `/lore:correct` as the way to
+apply it, and the work that depends on the change waits. After the change lands through
+`/lore:correct`, the session adapts the slice to it in the same turn, then reads the spec fresh and
+continues the ritual from where it stopped. It adapts by opening an adapt run on the spec
+`/lore:correct` changed,
+`${CLAUDE_PLUGIN_ROOT}/scripts/run_dir.py open --spec <spec> --ritual adapt` with the spec's bare
+name, and then running the engine loop of `skills/adapt/SKILL.md`, which is that loop and is not
+restated here; the session's own run stays open and is not restarted, so each engine command of the
+adapt loop carries `--run <the adapt run's id>`. The loop's entries question is answered with only
+the change-history entry numbers this session's own `/lore:correct` calls reported (each closing
+block names the number of the entry it made), and with `stop` when a block printed no number: an
+older entry another session left is never named, and no record body is read to find a number. The
+loop's end message is shown as it is. A session with no slice parent yet, the slice ritual before
+its create step, opens no adapt run: there is no open slice to adapt. This is the same in slice,
+plan and build. A spec change the operator states is never made by `lore record amend`, a bare
+`lore record update`, a direct file edit or any other means. The fix's cost was shown before the
+operator chose it, so the session does not warn about it again. The decision log records the choice
+as the operator's, never as the session's, whether the operator picked a listed fix or answered in
+their own words.
 
 ### An answer in the operator's own words
 
@@ -323,10 +331,11 @@ exactly one of these follows:
   that can be undone included.
 - **The reading would amend the spec.** A change to the spec's objectives, non-goals or acceptance
   criteria that the operator has stated is carried out as the spec change under "After the answer"
-  above says: as an amend with the operator's reason (`/lore:correct` where it is loaded, else the
-  direct `lore record amend` that section gives), after which the session reads the spec fresh and
-  continues from where it stopped. A reading that would change the spec beyond what the operator
-  said is asked again, as the bullet above says, and nothing is written before the reply.
+  above says: through `/lore:correct` with the operator's reason, and where it is not loaded nothing
+  is written, as "After the answer" above says; once the change has landed the session reads the
+  spec fresh and continues from where it stopped. A reading that would change the spec beyond what
+  the operator said is asked again, as the bullet above says, and nothing is written before the
+  reply.
 - **The reading needs new thinking.** A fix nobody has worked out is not made in this session. The
   session says so plainly, in a sentence or two, writes the blocker onto the record it concerns,
   prints the command that starts the session that owns it, and stops there. The note and the reason

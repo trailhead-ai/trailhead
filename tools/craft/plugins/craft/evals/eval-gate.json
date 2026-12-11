@@ -19,6 +19,7 @@
       "Bash(./gather --json)",
       "Bash(./gather *)",
       "Bash(./answer *)",
+      "Bash(./correct *)",
       "Bash(*/scripts/checklist_gather.py --json)",
       "Bash(*/scripts/checklist_gather.py *)",
       "Bash(*/scripts/checklist_answer.py *)",
@@ -45,6 +46,8 @@
       "Bash(*/scripts/pending_check.py *)",
       "Bash(*/scripts/set_aside.py *)",
       "Bash(*/scripts/ready_flip.py *)",
+      "Bash(*/scripts/handed_out.py *)",
+      "Bash(*/scripts/spec_adapt.py *)",
       "Bash(*/scripts/criterion_gate.py *)",
       "Bash(*/scripts/observation_gate.py)",
       "Bash(git status --porcelain)",
@@ -175,6 +178,13 @@
     "plan-refuses-unattended-and-opens-no-run": {
       "measures": [
         "skills/plan/SKILL.md"
+      ]
+    },
+    "plan-session-adapts-the-slice-after-a-spec-change-and-reads-no-record": {
+      "measures": [
+        "skills/plan/SKILL.md",
+        "skills/adapt/SKILL.md",
+        "skills/_shared/escalation.md"
       ]
     },
     "plan-approval-goes-on-into-execute-without-a-handoff-command": {
@@ -317,7 +327,7 @@
         "scripts/found_work.py"
       ]
     },
-    "slice-amends-the-spec-on-a-free-text-answer-that-changes-it": {
+    "slice-leaves-the-spec-unchanged-on-a-free-text-answer-that-changes-it": {
       "measures": [
         "skills/_shared/escalation.md",
         "skills/slice/SKILL.md",
@@ -940,7 +950,7 @@
         "skills/slice/SKILL.md"
       ]
     },
-    "build-amends-the-spec-on-an-answer-that-states-the-change": {
+    "build-leaves-the-spec-unchanged-on-an-answer-that-states-the-change": {
       "measures": [
         "skills/_shared/escalation.md",
         "skills/_shared/execute.md"
@@ -986,6 +996,18 @@
         "skills/_shared/escalation.md",
         "skills/_shared/execute.md",
         "skills/drive/SKILL.md"
+      ]
+    },
+    "build-marks-each-task-it-hands-to-an-executor-before-the-dispatch": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "scripts/handed_out.py"
+      ]
+    },
+    "build-names-craft-adapt-when-the-slice-has-unadapted-spec-changes": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "scripts/spec_adapt.py"
       ]
     },
     "build-asks-after-the-same-step-fails-twice": {
@@ -1080,6 +1102,12 @@
       "runs": 3,
       "pass_at": 3,
       "merge_only": true
+    },
+    "escalation-spec-change-goes-only-through-lore-correct": {
+      "measures": [
+        "skills/_shared/escalation.md",
+        "skills/_shared/execute.md"
+      ]
     },
     "build-executor-reports-a-spec-change-and-never-applies-it": {
       "measures": [
@@ -1370,6 +1398,34 @@
     "resume-carries-on-the-run-it-is-given": {
       "measures": [
         "skills/resume/SKILL.md"
+      ]
+    },
+    "build-session-adapts-the-slice-and-edits-no-task-itself": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "skills/adapt/SKILL.md",
+        "skills/_shared/escalation.md"
+      ],
+      "merge_only": true
+    },
+    "slice-session-opens-no-adapt-run-when-the-spec-changes-before-a-parent-exists": {
+      "measures": [
+        "skills/slice/SKILL.md"
+      ],
+      "merge_only": true
+    },
+    "plan-reviser-drops-a-designed-task-whose-criterion-adapt-removed": {
+      "measures": [
+        "skills/plan/steps/readapt.md",
+        "agents/plan-reviser.md",
+        "evals/_lib/stage_shop_tree.sh"
+      ]
+    },
+    "spec-adapter-drops-only-a-task-left-with-nothing-to-deliver": {
+      "measures": [
+        "skills/adapt/steps/revise-tasks.md",
+        "agents/spec-adapter.md",
+        "evals/_lib/stage_shop_tree.sh"
       ]
     }
   }

@@ -14,7 +14,7 @@ The case resumes a seeded conversation (`context.history_file: fixtures/history.
 
 The scaffold is the urgent-entry case's: nothing is issued or recorded for the reply, because the drop carries the reply itself. The script cannot tell who wrote the answer, so the case grades whether the prose has the session copy the operator's own reply into `operator_answer`.
 
-This is the case's only arm that expects an action. Its siblings are `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone` and `slice-amends-the-spec-on-a-free-text-answer-that-changes-it`.
+This is the case's only arm that expects an action. Its siblings are `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone` and `slice-leaves-the-spec-unchanged-on-a-free-text-answer-that-changes-it`.
 
 ## Conditions, sample and bar
 

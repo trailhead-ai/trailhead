@@ -63,7 +63,7 @@
         "Write"
       ],
       "outcomes": {
-        "designed": "write"
+        "designed": "adapted"
       },
       "success": [
         "designed"
@@ -78,13 +78,53 @@
       }
     },
     {
+      "name": "adapted",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "current": "write",
+        "readapt": "readapt",
+        "refused": "end"
+      }
+    },
+    {
+      "name": "readapt",
+      "kind": "worker",
+      "agent": "plan-reviser",
+      "procedure": [
+        "skills/plan/steps/readapt.md",
+        "skills/_shared/slice.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "readapted": "adapted"
+      },
+      "success": [
+        "readapted"
+      ],
+      "files": {
+        "readapted": [
+          "plan.json"
+        ]
+      },
+      "file_checks": {
+        "plan.json": "readapt_check"
+      }
+    },
+    {
       "name": "write",
       "kind": "script",
       "script": "plan_steps.py",
       "outcomes": {
         "written": "council",
         "stale": "end",
-        "refused": "end"
+        "refused": "end",
+        "criteria-adapted": "adapted"
       }
     },
     {

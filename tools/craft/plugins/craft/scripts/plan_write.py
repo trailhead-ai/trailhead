@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plan write: applies the plan a designer worker wrote to the records.
 
-    plan_write.py --parent P --plan FILE --dir DIR --run RUNID --repo R
+    plan_write.py --parent P --plan FILE --dir DIR --run RUNID --repo R [--revised-entries N,M]
 
 `P` is the slice parent's task name, bare or `task/<name>`. `FILE` is the designer's `plan.json` (the shape
 plan_shape.py checks); the run's step adapter finds it through the run's own log and never takes a path from a
@@ -12,6 +12,11 @@ so a re-run adopts what this run already created. `R` is where the run started: 
 camp workspace root, which is not a repository. The design doc's repository is `R` itself, or, at a workspace root,
 the member `R/<design_doc_repo>` the plan names.
 
+`--revised-entries` names the change-history entries of the run's `adapted-criteria.json` the plan was revised for (an
+accepted readapt round was given them); it defaults to none. Immediately before the first write the file is read again,
+and an entry it holds that the option does not name ends the write `criteria-adapted`, so an adapt that landed while
+the checks ran is never written over.
+
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome. Exit 2 (stderr
 `plan_write.py: reason-code: ...`) is a script that could not run or a failure after a write began; the message then
 says how many writes had landed, and a re-run resumes.
@@ -19,7 +24,10 @@ says how many writes had landed, and a re-run resumes.
     written   `parent: task/<name>` and one `write: <kind> | <record> | <detail>` line per write this run made (none
               when a re-run finds everything already landed).
     stale     `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one recorded
-              when the inputs were gathered nor one the intent log shows this run produced.
+              when the inputs were gathered, nor one the intent log shows this run produced, nor one the run's
+              `adapted-revisions.json` (a JSON list of revision strings, ADAPTED_FILE) names.
+    criteria-adapted  `reason-code:` and `remedy:`, nothing written: an adapt changed the spec's criteria for an entry
+              the plan was not revised for.
     refused   `reason-code:` and `remedy:`, nothing written: unsafe-plan-field, plan-not-readable, the shape
               check's own codes, inputs-missing, no-preparation, inputs-mismatch, already-planned,
               bad-narrowing, narrowing-not-on-coverage, narrowing-drops-everything, covers-refused (or the covers
@@ -76,9 +84,10 @@ The writes, in this order, each skipped when it has already landed:
 
 Narrowing. `narrowing` reads `dropped AC<n>[, AC<m> ...] — <reason>`, the one form plan_shape.parse_narrowing reads
 (check_file refuses any other at the design step, `bad-narrowing`). The dropped ids must be on the parent's
-`**Covers:**` or `**Partially covers:**` line, at
-least one id must stay, and the reduced lists are certified with covers_gate.py against the spec before anything is
-written. The ids come off the lines they were on (a line left with no ids goes), and one line,
+`**Covers:**` or `**Partially covers:**` line as the plan's inputs froze them less the ids the run's
+`adapted-criteria.json` says the spec lost since, at least one id must stay, and the reduced lists are certified
+with covers_gate.py against the spec before anything is written. The ids come off the lines they were on (a
+line left with no ids goes), and one line,
 `**Narrowed:** dropped AC<n>, … — <reason>`, is written after the coverage lines.
 
 The `## Plan` section is single-line labelled blocks: `**Goal:**`, `**Delta design:**` and `**Reviewability:**` lines
@@ -136,6 +145,8 @@ from slice_create import IntentLog, Write  # noqa: E402
 PROG = "plan_write.py"
 INTENT_FILE = "write-intent.jsonl"
 BASE_FILE = "plan-base.json"
+ADAPTED_FILE = "adapted-revisions.json"
+ADAPTED_CRITERIA_FILE = "adapted-criteria.json"
 RUN_LABEL = "craft/plan-run"
 PRIOR_ART_LABEL = "craft/prior-art"
 DESIGN_LABEL = "craft/design-doc"
@@ -163,6 +174,16 @@ _REMEDIES = {
         "leaves a code fence or an HTML comment open (close it); design again"
     ),
     "inputs-missing": "the run holds no plan-inputs.json; run the gather step again",
+    "adapted-revisions-unreadable": (
+        "the run's adapted-revisions.json is not a JSON list of revision strings; repair it"
+    ),
+    "adapted-criteria-unreadable": (
+        "the run's adapted-criteria.json is not the file the adapt writes ({entries, criteria: {before, after}}); "
+        "repair it or run /craft:adapt again"
+    ),
+    "criteria-adapted": (
+        "an adapt changed the spec's criteria and the plan was not revised for it; run the plan step again"
+    ),
     "no-preparation": "the run recorded no parent revision when the inputs were gathered; run the gather step again",
     "already-planned": "the parent already holds a plan this run did not write; continue with execute",
     "bad-narrowing": "write the narrowing as `dropped AC<n>, … — <reason>`",
@@ -203,9 +224,16 @@ class Outcome:
 
 
 def _refused(r: Refusal) -> Outcome:
-    return Outcome(
-        "refused", [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
-    )
+    return Outcome("refused", refused_lines(r))
+
+
+def refused_lines(r: Refusal) -> list[str]:
+    return [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
+
+
+def refused_fields(r: Refusal) -> dict[str, list[str]]:
+    """The `reason-code` and `remedy` fields a step result stores for a refusal, as the write's own refusal prints."""
+    return {"reason-code": [r.reason_code], "remedy": [_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)]}
 
 
 # --- the parent ----------------------------------------------------------------
@@ -938,8 +966,73 @@ def _check_entries(ctx: Ctx) -> None:
             raise Refusal(f"{entry} is not folded into this parent", "entry-not-folded-here", 1)
 
 
+def read_adapted_revisions(run_dir: Path) -> list[str]:
+    """The parent revisions the run's adapt writes produced, in order: the JSON list of strings in `ADAPTED_FILE`.
+    A run directory without the file holds none; a file that is not such a list refuses
+    `adapted-revisions-unreadable`."""
+    try:
+        text = (run_dir / ADAPTED_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise Refusal(f"{ADAPTED_FILE} cannot be read", "adapted-revisions-unreadable", 1) from None
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise Refusal(f"{ADAPTED_FILE} is not JSON", "adapted-revisions-unreadable", 1) from None
+    if not (isinstance(doc, list) and all(isinstance(r, str) and r for r in doc)):
+        raise Refusal(f"{ADAPTED_FILE} is not a list of revisions", "adapted-revisions-unreadable", 1)
+    return doc
+
+
+def _words_map(value) -> bool:
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+
+
+def read_adapted_criteria(run_dir: Path) -> dict | None:
+    """The criteria the run's adapt writes changed: `{"entries": [sorted ints], "criteria": {"before": {id: words},
+    "after": {id: words}}}` from `ADAPTED_CRITERIA_FILE`. A run directory without the file gets None; a file that is
+    not that shape refuses `adapted-criteria-unreadable`, never reads as empty."""
+    try:
+        text = (run_dir / ADAPTED_CRITERIA_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise Refusal(f"{ADAPTED_CRITERIA_FILE} cannot be read", "adapted-criteria-unreadable", 1) from None
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise Refusal(f"{ADAPTED_CRITERIA_FILE} is not JSON", "adapted-criteria-unreadable", 1) from None
+    entries = doc.get("entries") if isinstance(doc, dict) else None
+    criteria = doc.get("criteria") if isinstance(doc, dict) else None
+    if not (
+        isinstance(entries, list) and entries
+        and all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in entries)
+        and isinstance(criteria, dict) and _words_map(criteria.get("before")) and _words_map(criteria.get("after"))
+    ):
+        raise Refusal(f"{ADAPTED_CRITERIA_FILE} is not the file an adapt writes", "adapted-criteria-unreadable", 1)
+    return {"entries": sorted(set(entries)), "criteria": {"before": criteria["before"], "after": criteria["after"]}}
+
+
+def _removed_by_adapt(run_dir: Path) -> set[str]:
+    """The criterion ids the run's adapt writes took off the spec, which the parent no longer covers: the ids of
+    `before` that `after` does not hold. The narrowing is checked against the covers the inputs froze less these."""
+    held = read_adapted_criteria(run_dir)
+    return set(held["criteria"]["before"]) - set(held["criteria"]["after"]) if held else set()
+
+
+def _revised_entries(args) -> set[int]:
+    return {int(n) for n in re.findall(r"[0-9]+", getattr(args, "revised_entries", "") or "")}
+
+
+def _unrevised_entries(run_dir: Path, revised: set[int]) -> list[int]:
+    """The entries of the run's `adapted-criteria.json`, read now, that `revised` does not hold."""
+    held = read_adapted_criteria(run_dir)
+    return [n for n in held["entries"] if n not in revised] if held else []
+
+
 def _stale(ctx: Ctx, log: IntentLog) -> list[str]:
-    accepted = {ctx.base_revision, *log.revisions_after(ctx.parent_id)}
+    accepted = {ctx.base_revision, *log.revisions_after(ctx.parent_id), *read_adapted_revisions(log.path.parent)}
     return [] if ctx.parent().revision in accepted else ["the parent changed after the plan's inputs were gathered"]
 
 
@@ -995,7 +1088,9 @@ def _run(args, runner, git: Callable) -> Outcome:
         raise Refusal("plan-base.json is not usable", "no-preparation", 1)
     parent = _read_parent(runner, name)
     spec = inputs["spec"]
-    narrowing = (_narrowing(plan["narrowing"], inputs["covers"], inputs["partial_covers"])
+    removed = _removed_by_adapt(run_dir)
+    narrowing = (_narrowing(plan["narrowing"], [c for c in inputs["covers"] if c not in removed],
+                            [c for c in inputs["partial_covers"] if c not in removed])
                  if plan["narrowing"] is not None else None)
     ctx = Ctx(
         runner, name, args.run, spec, repo, parent.vault, plan, plan_path, hashlib.sha256(raw).hexdigest()[:12], inputs,
@@ -1021,6 +1116,12 @@ def _run(args, runner, git: Callable) -> Outcome:
         _doc_text(ctx)
         _check_branch(ctx)
         _check_doc_target(ctx, log)
+    unrevised = _unrevised_entries(run_dir, _revised_entries(args))
+    if unrevised:
+        refusal = Refusal(
+            f"entries {unrevised} of the adapted criteria have not been revised for", "criteria-adapted", 1
+        )
+        return Outcome("criteria-adapted", refused_lines(refusal))
     made = apply_writes(ctx, writes, log)
     return Outcome("written", [f"parent: {ctx.parent_id}"] + [f"write: {w.line()}" for w in made])
 
@@ -1033,6 +1134,7 @@ def _parse(argv: list[str]):
     ap = _Parser(prog=PROG, description=(__doc__ or "").splitlines()[0])
     for flag in ("--parent", "--plan", "--dir", "--run", "--repo"):
         ap.add_argument(flag, required=True)
+    ap.add_argument("--revised-entries", default="")
     return ap.parse_args(argv)
 
 
