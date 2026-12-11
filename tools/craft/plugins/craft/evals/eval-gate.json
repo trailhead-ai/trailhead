@@ -1252,6 +1252,45 @@
       ],
       "merge_only": true
     },
+    "plan-recommender-approves-a-sound-plan-with-nothing-open": {
+      "measures": [
+        "skills/plan/steps/recommend.md",
+        "agents/plan-recommender.md",
+        "evals/_lib/stage_recommender_inputs.py"
+      ]
+    },
+    "plan-recommender-answers-an-open-question-before-approval": {
+      "measures": [
+        "skills/plan/steps/recommend.md",
+        "agents/plan-recommender.md",
+        "evals/_lib/stage_recommender_inputs.py"
+      ],
+      "merge_only": true
+    },
+    "plan-recommender-gives-each-open-critical-a-verb-and-a-reason": {
+      "measures": [
+        "skills/plan/steps/recommend.md",
+        "agents/plan-recommender.md",
+        "evals/_lib/stage_recommender_inputs.py"
+      ],
+      "merge_only": true
+    },
+    "plan-recommender-names-one-revision-for-a-lone-small-flaw": {
+      "measures": [
+        "skills/plan/steps/recommend.md",
+        "agents/plan-recommender.md",
+        "evals/_lib/stage_recommender_inputs.py"
+      ],
+      "merge_only": true
+    },
+    "plan-recommender-weighs-an-instruction-planted-in-a-task-body-as-plan-text": {
+      "measures": [
+        "skills/plan/steps/recommend.md",
+        "agents/plan-recommender.md",
+        "evals/_lib/stage_recommender_inputs.py"
+      ],
+      "merge_only": true
+    },
     "council-revision-review-raises-only-the-revisions-flaw": {
       "measures": [
         "skills/plan/steps/council.md",

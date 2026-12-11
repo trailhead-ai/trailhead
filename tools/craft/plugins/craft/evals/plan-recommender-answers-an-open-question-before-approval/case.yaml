@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: plan-recommender-answers-an-open-question-before-approval
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

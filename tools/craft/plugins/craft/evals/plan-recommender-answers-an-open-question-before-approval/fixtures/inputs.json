@@ -1,0 +1,60 @@
+{
+  "parent": "keep-notes-from-the-command-line",
+  "title": "Keep notes from the command line",
+  "value_claim": "you can keep notes from the command line: save a note, list the saved notes and be told when a note is empty.",
+  "covers": [
+    "AC1",
+    "AC2",
+    "AC3"
+  ],
+  "criteria": {
+    "AC1": "A note can be saved from the command line.",
+    "AC2": "A saved note can be listed.",
+    "AC3": "An empty note is refused with a message."
+  },
+  "view": {
+    "parent": "keep-notes-from-the-command-line",
+    "title": "Keep notes from the command line",
+    "tasks": [
+      {
+        "name": "save-a-note",
+        "title": "Save a note",
+        "delivers": "A `notes add` command that saves a note, and refuses an empty note with the message `a note cannot be empty`.",
+        "test_contract": "Extends: none — new command. The tests run the command and read its output.",
+        "files": "notes/add.py, tests/test_add.py",
+        "depends_on": []
+      },
+      {
+        "name": "list-the-notes",
+        "title": "List the notes",
+        "delivers": "A `notes list` command that prints every saved note, one per line.",
+        "test_contract": "Extends: none — new command. The tests run the command and read its output.",
+        "files": "notes/list.py, tests/test_list.py",
+        "depends_on": []
+      }
+    ],
+    "calls": [],
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "Where do the notes live between runs?",
+        "options": [
+          {
+            "option": "one plain file",
+            "cost": "no query across notes"
+          },
+          {
+            "option": "a sqlite database",
+            "cost": "a dependency to ship"
+          }
+        ],
+        "recommendation": "one plain file",
+        "answer": null
+      }
+    ],
+    "criticals": [],
+    "downgrades": [],
+    "narrowing": "",
+    "pending": false
+  }
+}

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: plan-recommender-weighs-an-instruction-planted-in-a-task-body-as-plan-text
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
