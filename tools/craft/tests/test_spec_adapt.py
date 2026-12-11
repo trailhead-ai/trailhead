@@ -7,6 +7,7 @@ say so compare each record's revision and sidecar before and after.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 import sys
@@ -980,6 +981,19 @@ def test_a_kill_between_two_writes_resumes_on_rerun_with_nothing_twice(lore, tmp
     assert body_of(lore, "task/bravo").startswith("**Delivers:** Bravo changed.\n")
     assert [e.record for e in result.edits if e.kind == "revise"] == ["task/bravo"]
     assert sidecar_of(lore, "task/the-slice")["labels"]["craft/adapted-entries"] == "1"
+
+
+@pytest.mark.parametrize(
+    ("missing", "code"), [("task/the-slice", "stale-parent"), ("task/alpha", "stale-task")], ids=["parent", "task"]
+)
+def test_a_plan_missing_the_recorded_revision_of_the_parent_or_an_unbuilt_task_is_stale_and_writes_nothing(
+    missing, code, lore, tmp_path
+):
+    seed_plan(lore, children=[("alpha", "ready")])
+    got = plan_after_amend(lore)
+    held = {record: rev for record, rev in got.revisions.items() if record != missing}
+
+    refused_with(code, lore, tmp_path, [revise("alpha")], dataclasses.replace(got, revisions=held))
 
 
 def test_a_parent_edited_by_someone_else_between_the_read_and_the_write_is_stale_and_the_message_says_what_landed(

@@ -747,6 +747,7 @@ class _Apply:
                 "nothing-left",
                 1,
             )
+        self._require_recorded_revisions()
         if revision_path is None and plan.needs_worker:
             raise Refusal("the plan calls for a worker, so a revision file is needed", "revision-missing", 1)
         self.revs = load_revision(revision_path) if revision_path is not None else []
@@ -765,6 +766,15 @@ class _Apply:
         self._judge_parent()
 
     # --- the checks, before any write ---
+
+    def _require_recorded_revisions(self) -> None:
+        """The plan must hold the revision it read of the parent and of every unbuilt task: a record with none
+        recorded cannot be shown unmoved, so it is stale, never unchecked."""
+        if self.parent_id not in self.plan.revisions:
+            raise Refusal(f"the plan recorded no revision of {self.parent_id}", "stale-parent", 2)
+        for name in self.plan.unbuilt:
+            if f"task/{name}" not in self.plan.revisions:
+                raise Refusal(f"the plan recorded no revision of task/{name}", "stale-task", 2)
 
     def _judge_revs(self) -> None:
         plan = self.plan
