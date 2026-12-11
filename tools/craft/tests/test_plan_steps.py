@@ -4156,6 +4156,76 @@ def apply_revision(lore, capsys, out_dir, words_file, plan, revision, *, repo, k
     return rc, fields_of(out.out), out.err
 
 
+def tasks_resolving_the_first_entry():
+    return [{**t, "resolves": ["F1"]} if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
+
+
+def marked_run_that_gave_an_entry_back(lore, capsys, tmp_path, target):
+    """A plan written over two folded entries, resolving F1 and giving F2 back, reviewed and marked for a revision."""
+    seed_spec(lore, SPEC, spec_body(followups=TWO_ENTRIES) + "\n## Maturity\n\n- trailhead: production\n")
+    seed_parent(lore, body=BODY + f"\n**Folds:** spec/{SPEC}#F1, spec/{SPEC}#F2\n")
+    out_dir = prepared(lore, capsys, tmp_path)
+    plan = three_task_plan(tasks=tasks_resolving_the_first_entry(),
+                           give_backs=[{"entry": "F2", "reason": "its work would balloon the slice"}])
+    rc, fields, err = apply_plan(lore, capsys, out_dir, plan, repo=target)
+    assert (rc, fields["outcome"]) == (0, ["written"]), err
+    per_branch, doc = two_criticals()
+    record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
+    (out_dir / "answers").mkdir()
+    words_file = out_dir / "answers" / "0010-reply-1.txt"
+    words_file.write_text("tighten the second task\n")
+    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words_file), "--kind", "reply"],
+                        runner=lore)
+    out = capsys.readouterr()
+    assert rc == 0 and fields_of(out.out)["outcome"] == ["marked"], out.err
+    return out_dir, words_file
+
+
+def test_a_revision_of_a_plan_that_gave_an_entry_back_applies_without_placing_that_entry_again(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run_that_gave_an_entry_back(lore, capsys, tmp_path, target)
+    tasks = [{**t, "delivers": "a tighter second task"} if t["title"] == "Second task" else t
+             for t in tasks_resolving_the_first_entry()]
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, revised_plan(tasks=tasks), claim(), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["unchanged"]), (fields, err)
+    assert fields["edited"] == ["delivers | Second task"]
+
+
+def test_a_revision_that_gives_back_an_entry_the_plan_already_gave_back_is_refused_and_writes_nothing(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run_that_gave_an_entry_back(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+    plan = revised_plan(tasks=tasks_resolving_the_first_entry(),
+                        give_backs=[{"entry": "F2", "reason": "its work would balloon the slice"}])
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(), repo=target)
+
+    assert rc == 0 and fields["outcome"] == ["refused"], err
+    assert fields["reason-code"] == ["resolve-not-folded"]
+    assert vault_state(lore) == before
+
+
+def test_a_mark_that_cannot_read_the_folded_entries_is_refused_and_leaves_the_plan_unmarked(
+    lore, capsys, tmp_path, target
+):
+    out_dir = two_open_criticals(lore, capsys, tmp_path, target, folded=True)
+    words_file = out_dir / "reply.txt"
+    words_file.write_text("tighten the second task\n")
+    lore.inject(lambda argv, stdin: argv[:2] == ["record", "show"] and f"spec/{SPEC}" in argv, stderr="boom")
+
+    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words_file), "--kind", "reply"],
+                        runner=lore)
+
+    fields = fields_of(capsys.readouterr().out)
+    assert rc == 0 and fields["outcome"] == ["refused"]
+    assert plan_mark.PENDING_LABEL not in labels_of(lore)
+    assert not (out_dir / plan_apply.INPUTS_FILE).exists()
+
+
 def three_more_tasks():
     return three_task_plan()["tasks"] + [
         task("Fourth task", depends_on=["Third task"]), task("Fifth task", depends_on=["Fourth task"]),
