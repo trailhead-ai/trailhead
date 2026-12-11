@@ -23,8 +23,9 @@ who initiated each, and, at the end, the edits that were made.
               exactly those entries and, when an unbuilt task is affected, writes the worker's inputs file
               (`adapt-inputs.json`). The plan is kept in `adapt-plan.json`. Outcomes: revise (a worker revises the
               unbuilt tasks), apply (nothing for a worker to do), refused.
-    apply     checks the spec is still ready and the entries still unadapted, then applies the plan with the worker's `adapt-revision.json` (found through the run's log, never a path
-              a worker names), to the records as they stand now, and to every plan run open for the parent.
+    apply     checks the spec is still ready and the entries still unadapted, then applies the plan with the
+              worker's `adapt-revision.json` (found through the run's log, never a path a worker names), to the
+              records as they stand now, and to every plan run open for the parent.
               Outcomes: applied, stale (a record changed since the plan: `stale-task`, `stale-parent`,
               `built-task`), refused. Stores the edits as `report` lines of `apply-result.json`.
 
@@ -175,7 +176,10 @@ def _survey(run: slice_steps.Run, runner, vault) -> str:
     if view.parent is None:
         said = "Nothing to adapt: the spec has no open slice parent, so no slice is in flight."
     elif not view.offered:
-        said = f"Nothing to adapt: slice {_line(view.parent)} has adapted to every change made to the spec since it began."
+        said = (
+            f"Nothing to adapt: slice {_line(view.parent)} has adapted to every change made to the spec "
+            "since it began."
+        )
     else:
         _store(run, "survey", "entries", {"parent": [view.parent]})
         return "entries"

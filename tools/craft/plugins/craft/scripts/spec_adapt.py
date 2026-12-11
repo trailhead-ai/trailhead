@@ -331,7 +331,9 @@ class AdaptPlan:
         return {
             "spec": self.spec,
             "parent": self.parent,
-            "covers-edit": None if edit is None else {"covers": edit.covers, "partial": edit.partial, "dropped": edit.dropped},
+            "covers-edit": None
+            if edit is None
+            else {"covers": edit.covers, "partial": edit.partial, "dropped": edit.dropped},
             "observation-lines-to-drop": self.observation_lines_to_drop,
             "unbuilt": self.unbuilt,
             "built": self.built,
@@ -749,7 +751,8 @@ class _Apply:
                 )
         for rev in sorted(self.revs, key=lambda r: r.name):
             if rev.action == "drop" and self._drop_landed(rev.name):
-                self.titles[rev.name] = str(_read_task(self.runner, self.vault, rev.name).sidecar.get("title", rev.name))
+                sidecar = _read_task(self.runner, self.vault, rev.name).sidecar
+                self.titles[rev.name] = str(sidecar.get("title", rev.name))
                 continue
             task = _fresh_unbuilt(self.runner, self.vault, plan.parent, rev.name)
             self.titles[rev.name] = str(task.sidecar.get("title", rev.name))
@@ -838,7 +841,9 @@ class _Apply:
         self._logged("drop", f"task/{rev.name}", write)
         self.landed.append(f"task/{rev.name} dropped")
         after = f"{task.body.rstrip(chr(10))}\n\n## Dropped\n\n{self.note}\n"
-        self.result.edits.append(Edit(f"task/{rev.name}", "drop", _scrubbed(task.body), _scrubbed(after), rev.explanation))
+        self.result.edits.append(
+            Edit(f"task/{rev.name}", "drop", _scrubbed(task.body), _scrubbed(after), rev.explanation)
+        )
 
     def _write_parent(self, stored: plan_write.ParentRead, body: str | None, labels: dict[str, str]) -> None:
         argv = sw.update_argv(self.parent_id, self.vault, stored.revision)
@@ -886,7 +891,11 @@ class _Apply:
         held = parse_adapted_entries(label) if label is not None else []
         value = ",".join(str(n) for n in sorted({*held, *self.numbers}))
         body = stored.body
-        gone_lines = [cov.lines[cov.obs_lines[c]] for c in self.plan.observation_lines_to_drop if c in dropped and c in cov.obs_lines]
+        gone_lines = [
+            cov.lines[cov.obs_lines[c]]
+            for c in self.plan.observation_lines_to_drop
+            if c in dropped and c in cov.obs_lines
+        ]
         if dropped:
             if not covers and not partial:
                 raise Refusal("the adapt would leave the parent covering nothing", "nothing-left", 1)
@@ -900,12 +909,16 @@ class _Apply:
         if body == stored.body and value == label:
             return
         labels = {ADAPTED_LABEL: value}
-        self._logged("covers", self.parent_id, lambda: self._write_parent(stored, None if body == stored.body else body, labels))
+        self._logged(
+            "covers", self.parent_id,
+            lambda: self._write_parent(stored, None if body == stored.body else body, labels),
+        )
         self.landed.append(f"{self.parent_id} covers")
         if body != stored.body:
             self.result.edits.append(Edit(
                 self.parent_id, "covers",
-                _scrubbed(_coverage_text(cov.covers, cov.partial, gone_lines)), _scrubbed(_coverage_text(covers, partial, [])),
+                _scrubbed(_coverage_text(cov.covers, cov.partial, gone_lines)),
+                _scrubbed(_coverage_text(covers, partial, [])),
             ))
         self.result.edits.append(Edit(self.parent_id, "adapted-entries", label, value))
         self._note_revision()
@@ -949,7 +962,9 @@ class _Apply:
         return self.result
 
 
-def apply_adaptation(runner, plan: AdaptPlan, revision_path, run_dirs, entries, vault: str | None = None) -> AdaptResult:
+def apply_adaptation(
+    runner, plan: AdaptPlan, revision_path, run_dirs, entries, vault: str | None = None
+) -> AdaptResult:
     """Apply the adaptation `plan` calls for. `revision_path` is the worker's revision file (None when the plan
     called for no worker); `run_dirs` the run directories of the plan runs open for the parent; `entries` the
     change-history entry numbers the plan was made for. Every check runs before the first write, so a refusal

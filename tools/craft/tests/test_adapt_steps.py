@@ -355,7 +355,8 @@ def test_an_entry_made_before_the_slice_existed_is_refused_as_not_offered(adapt_
     end = adapt_world.next().json
 
     assert "Entry 2" in shown and "Entry 1" not in shown
-    assert "The prepare step ended it: refused." in end["message"] and "reason-code: entry-not-offered" in end["message"]
+    assert "The prepare step ended it: refused." in end["message"]
+    assert "reason-code: entry-not-offered" in end["message"]
     assert vault_revisions(lore) == before
 
 
@@ -507,7 +508,8 @@ def test_a_script_step_run_for_another_spec_than_the_runs_is_refused(adapt_world
     open_run(adapt_world)
 
     code = adapt_steps.main(["--repo", str(adapt_world.repo), "--run", adapt_world.run, "--step", "survey",
-                             "--spec", "another-spec", "--vault", str(adapt_world.vault)], runner=lore, env=adapt_world.env)
+                             "--spec", "another-spec", "--vault", str(adapt_world.vault)],
+                            runner=lore, env=adapt_world.env)
 
     assert code == 2 and "reason-code: spec-mismatch" in capsys.readouterr().err
 

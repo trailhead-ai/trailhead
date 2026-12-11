@@ -4637,7 +4637,7 @@ def test_covers_adapted_after_the_gather_survive_the_plan_write_and_the_children
     assert sorted(children_by_title(lore)) == ["First task", "Second task", "Third task"]
 
 
-# -- an adapt on a written run: the stored plan and the reshaping reply that follows ------------------------------------
+# -- an adapt on a written run: the stored plan and the reshaping reply that follows -----------------------------
 
 ADAPT_REVISED = {
     "delivers": "Second task now works as adapted.",
@@ -4707,7 +4707,7 @@ def test_a_malformed_adapted_plan_json_refuses_the_write_step_and_is_never_read_
     assert children_by_title(lore) == {}
 
 
-def test_after_an_adapt_on_a_written_run_the_stored_plan_holds_no_task_for_the_dropped_criterion_and_a_second_write_adds_nothing(
+def test_after_an_adapt_on_a_written_run_the_stored_plan_has_no_task_for_the_dropped_criterion_and_a_rewrite_adds_none(
     plan_world, lore, tmp_path
 ):
     designed_and_written(plan_world, lore)
@@ -4812,7 +4812,7 @@ def stored_fields(world, step) -> dict:
     return json.loads((world.run_root() / plan_steps.RESULT_FILES[step]).read_text())["fields"]
 
 
-def test_an_adapt_between_design_and_write_sends_the_run_through_readapt_and_the_children_hold_no_task_for_the_removed_criterion(
+def test_an_adapt_between_design_and_write_sends_the_run_through_readapt_and_children_hold_no_task_for_removed_crit(
     plan_world, lore
 ):
     plan = designed_awaiting_write(plan_world, lore)

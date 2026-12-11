@@ -166,12 +166,16 @@ _REMEDIES = {
         "leaves a code fence or an HTML comment open (close it); design again"
     ),
     "inputs-missing": "the run holds no plan-inputs.json; run the gather step again",
-    "adapted-revisions-unreadable": "the run's adapted-revisions.json is not a JSON list of revision strings; repair it",
+    "adapted-revisions-unreadable": (
+        "the run's adapted-revisions.json is not a JSON list of revision strings; repair it"
+    ),
     "adapted-criteria-unreadable": (
         "the run's adapted-criteria.json is not the file the adapt writes ({entries, criteria: {before, after}}); "
         "repair it or run /craft:adapt again"
     ),
-    "criteria-adapted": "an adapt changed the spec's criteria and the plan was not revised for it; run the plan step again",
+    "criteria-adapted": (
+        "an adapt changed the spec's criteria and the plan was not revised for it; run the plan step again"
+    ),
     "no-preparation": "the run recorded no parent revision when the inputs were gathered; run the gather step again",
     "already-planned": "the parent already holds a plan this run did not write; continue with execute",
     "bad-narrowing": "write the narrowing as `dropped AC<n>, … — <reason>`",
@@ -954,7 +958,8 @@ def _check_entries(ctx: Ctx) -> None:
 
 def read_adapted_revisions(run_dir: Path) -> list[str]:
     """The parent revisions the run's adapt writes produced, in order: the JSON list of strings in `ADAPTED_FILE`.
-    A run directory without the file holds none; a file that is not such a list refuses `adapted-revisions-unreadable`."""
+    A run directory without the file holds none; a file that is not such a list refuses
+    `adapted-revisions-unreadable`."""
     try:
         text = (run_dir / ADAPTED_FILE).read_text(encoding="utf-8")
     except FileNotFoundError:

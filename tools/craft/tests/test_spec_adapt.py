@@ -134,7 +134,11 @@ def test_a_verification_change_alone_is_a_reword_that_keeps_the_trailer(lore, ca
 def test_only_the_named_entries_are_facts_and_the_other_is_listed_by_number_alone(lore, capsys):
     seed(lore)
     amend(lore, {**CRITERIA, "AC1": "First thing changed. *Verified by: automated assertion.*"})
-    amend(lore, {**CRITERIA, "AC1": "First thing changed. *Verified by: automated assertion.*", "AC3": "Third differs. *Verified by: manual check.*"})
+    amend(lore, {
+        **CRITERIA,
+        "AC1": "First thing changed. *Verified by: automated assertion.*",
+        "AC3": "Third differs. *Verified by: manual check.*",
+    })
     amend(lore, {"AC1": "First thing changed. *Verified by: automated assertion.*", "AC2": CRITERIA["AC2"]})
     doc = facts(lore, capsys, "3")
     assert [e["number"] for e in doc["entries"]] == [3]
@@ -203,7 +207,10 @@ def test_an_entry_made_in_the_parents_creation_second_is_listed_as_not_adapted(l
 
 
 def test_a_reword_on_a_continuation_line_of_the_last_entry_is_read_from_the_bodies(lore, capsys):
-    seed_spec(lore, "the-spec", spec_body({**CRITERIA, "AC2": "Second thing works,\n  and stays up. *Verified by: manual check.*"}))
+    seed_spec(lore, "the-spec", spec_body({
+        **CRITERIA,
+        "AC2": "Second thing works,\n  and stays up. *Verified by: manual check.*",
+    }))
     seed_task(lore, "the slice", "x\n", "in-progress", "spec/the-spec")
     amend(lore, {**CRITERIA, "AC2": "Second thing works,\n  and stays down. *Verified by: manual check.*"})
     entry = by_number(facts(lore, capsys, "1"))[1]
@@ -234,7 +241,10 @@ def test_an_entry_the_history_does_not_hold_is_refused_entry_not_found(lore, cap
     assert "2" in err
 
 
-@pytest.mark.parametrize("entries", ["0", "-1", "x", "1.5", "1,,2", "01"], ids=["zero", "negative", "word", "float", "empty-part", "leading-zero"])
+@pytest.mark.parametrize(
+    "entries", ["0", "-1", "x", "1.5", "1,,2", "01"],
+    ids=["zero", "negative", "word", "float", "empty-part", "leading-zero"],
+)
 def test_an_entry_that_is_not_a_positive_integer_is_refused_bad_entry(entries, lore, capsys):
     seed(lore)
     rc, out, err = read(lore, capsys, entries)
@@ -439,7 +449,9 @@ def test_a_criterion_the_parent_does_not_cover_that_left_the_spec_changes_nothin
     seed_plan(lore)
     amend(lore, without("AC5"))
     got = plan(lore)
-    assert (got.covers_edit, got.observation_lines_to_drop, got.nothing_left, got.needs_worker) == (None, [], False, False)
+    assert (got.covers_edit, got.observation_lines_to_drop, got.nothing_left, got.needs_worker) == (
+        None, [], False, False,
+    )
 
 
 def test_removing_every_covered_criterion_reports_a_slice_with_nothing_left(lore):
@@ -599,7 +611,10 @@ def test_the_inputs_file_scrubs_a_credential_shaped_text_from_a_task_body(lore, 
     secret = "ghp_" + "a1B2c3D4" * 4 + "wxyz"
     seed_plan(lore, children=[("alpha", "open")])
     revision = json.loads(lore(["record", "show", "--json", "task/alpha"]).stdout)["revision"]
-    planted = lore(["record", "update", "task/alpha", "--base", revision], CHILD_BODY.format(name="alpha") + f"\nkey {secret}\n")
+    planted = lore(
+        ["record", "update", "task/alpha", "--base", revision],
+        CHILD_BODY.format(name="alpha") + f"\nkey {secret}\n",
+    )
     assert planted.returncode == 0, planted.stderr
     got = plan_after_amend(lore)
     assert secret in got.inputs["tasks"][0]["body"]
@@ -745,7 +760,9 @@ def conflict_on(lore, record="task/the-slice", needle=None):
             return False
         state["fired"] = True
         shown = json.loads(lore._run_real(["record", "show", "--json", record], None).stdout)
-        done = lore._run_real(["record", "update", record, "--base", shown["revision"]], shown["body"] + "\nsomeone else\n")
+        done = lore._run_real(
+            ["record", "update", record, "--base", shown["revision"]], shown["body"] + "\nsomeone else\n"
+        )
         assert done.returncode == 0, done.stderr
         return True
 
@@ -768,14 +785,18 @@ def test_a_revised_task_is_rewritten_in_its_three_fields_and_a_task_not_named_is
 
 def test_a_revision_keeps_the_resolves_lines_of_the_task_it_rewrites(lore, tmp_path):
     seed_plan(lore, children=[("alpha", "ready")])
-    resolves = CHILD_BODY.format(name="alpha").replace("thing for alpha.", "thing for alpha.\nResolves spec/the-spec#F1")
+    resolves = CHILD_BODY.format(name="alpha").replace(
+        "thing for alpha.", "thing for alpha.\nResolves spec/the-spec#F1"
+    )
     revision = json.loads(lore(["record", "show", "--json", "task/alpha"]).stdout)["revision"]
     assert lore(["record", "update", "task/alpha", "--base", revision], resolves).returncode == 0
     got = plan_after_amend(lore)
 
     apply_to(lore, tmp_path, [revise("alpha")], got)
 
-    assert body_of(lore, "task/alpha").startswith("**Delivers:** Delivers the changed thing.\nResolves spec/the-spec#F1\n")
+    assert body_of(lore, "task/alpha").startswith(
+        "**Delivers:** Delivers the changed thing.\nResolves spec/the-spec#F1\n"
+    )
 
 
 def test_a_dropped_task_gets_status_dropped_and_a_reason_naming_the_amend_by_its_entry_number(lore, tmp_path):
@@ -1079,7 +1100,8 @@ def test_the_stored_plan_names_no_design_doc_even_when_the_parent_carries_one_so
     lore, tmp_path
 ):
     written_world(lore)
-    assert lore(["record", "update", "task/the-slice", "--label", "craft/design-doc=docs/design/the-doc.md"]).returncode == 0
+    labelled = lore(["record", "update", "task/the-slice", "--label", "craft/design-doc=docs/design/the-doc.md"])
+    assert labelled.returncode == 0
     run = make_run(tmp_path, "run", written=True)
 
     apply_to(lore, tmp_path, [revise("alpha"), drop("bravo")], run_dirs=[run])
@@ -1108,9 +1130,9 @@ def test_the_plan_section_names_the_entries_and_the_dropped_and_revised_titles_i
     after = body_of(lore, "task/the-slice")
     sentence = "Adapted to spec change-history entry 1; dropped: bravo; revised: alpha."
     assert after.count(sentence) == 1
-    assert [l for l in after.splitlines() if "Reviewability" in l] == [f"**Reviewability:** Small. {sentence}"]
-    unchanged = [l for l in before.splitlines() if "Reviewability" not in l and not l.startswith("**Covers")]
-    assert all(l in after.splitlines() or "AC2" in l for l in unchanged)
+    assert [ln for ln in after.splitlines() if "Reviewability" in ln] == [f"**Reviewability:** Small. {sentence}"]
+    unchanged = [ln for ln in before.splitlines() if "Reviewability" not in ln and not ln.startswith("**Covers")]
+    assert all(ln in after.splitlines() or "AC2" in ln for ln in unchanged)
     assert WORKER_SENTINEL not in after
     edit = next(e for e in result.edits if e.kind == "plan-section")
     assert (edit.before, edit.after) == ("**Reviewability:** Small.", f"**Reviewability:** Small. {sentence}")

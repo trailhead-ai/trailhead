@@ -299,7 +299,8 @@ def _unadapted(run: steps.Run) -> tuple[list[str], bool]:
     """(the entry numbers the prepare step listed as not adapted to, whether its listing could not be read)."""
     path = run.root / plan_steps.RESULT_FILES["prepare"]
     fields = steps.read_json(path, "result-missing")["fields"] if path.is_file() else {}
-    return [n for line in fields.get("unadapted", []) for n in line.split(", ") if n], "unadapted-check-failed" in fields
+    names = [n for line in fields.get("unadapted", []) for n in line.split(", ") if n]
+    return names, "unadapted-check-failed" in fields
 
 
 def _latest_prior_art_attempt(run: steps.Run) -> str | None:
