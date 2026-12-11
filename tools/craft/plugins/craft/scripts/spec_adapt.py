@@ -46,7 +46,7 @@ read refuses `unreadable-mark` (exit 1) and a parent whose coverage lines cannot
 nothing is planned or written.
 
 This module is also the library the plan and build rituals use: `read_adaptation`, `parse_adapted_entries`,
-`plan_adaptation` and `write_adapt_inputs`.
+`plan_adaptation`, `write_adapt_inputs` and `entries_text`.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ _ID_RE = re.compile(r"^- \*\*(AC\d+)\.\*\*")
 INPUTS_FILE = "adapt-inputs.json"
 REVISION_FILE = "adapt-revision.json"
 ADAPTED_PLAN_FILE = "adapted-plan.json"
-ADAPTED_CRITERIA_FILE = "adapted-criteria.json"
+ADAPTED_CRITERIA_FILE = plan_write.ADAPTED_CRITERIA_FILE
 INTENT_FILE = "adapt-intent.jsonl"
 UNBUILT_STATUSES = ("open", "ready")
 ACTIONS = ("keep", "revise", "drop")
@@ -126,6 +126,18 @@ def parse_adapted_entries(value: str) -> list[int]:
             f"the {ADAPTED_LABEL} label is not a comma list of positive integers", "adapted-entries-unreadable", 2
         )
     return sorted({int(t) for t in value.split(",")})
+
+
+def _adapted_label(sidecar: dict) -> tuple[str | None, list[int]]:
+    """(the raw `craft/adapted-entries` label of a parent's sidecar or None, the numbers it holds). A label that is
+    present and unreadable refuses `adapted-entries-unreadable`."""
+    label = gather._labels(sidecar).get(ADAPTED_LABEL)
+    return label, parse_adapted_entries(label) if label is not None else []
+
+
+def entries_text(numbers: list[int]) -> str:
+    """`entry 3` or `entries 3, 5`: change-history entry numbers as the adapt's sentences name them."""
+    return f"{'entry' if len(numbers) == 1 else 'entries'} {', '.join(map(str, numbers))}"
 
 
 def _checked_numbers(numbers) -> list[int]:
@@ -260,8 +272,7 @@ def _read_adaptation(runner, spec: str, parent: str, numbers, vault: str | None)
     if read.sidecar.get("status") != "ready":
         raise Refusal("the spec is not ready", "spec-not-ready", 1)
     parent_sidecar = _read_parent(runner, read, parent_name)
-    label = gather._labels(parent_sidecar).get(ADAPTED_LABEL)
-    adapted = parse_adapted_entries(label) if label is not None else []
+    adapted = _adapted_label(parent_sidecar)[1]
     baseline = parent_sidecar.get("created-at")
     if not isinstance(baseline, str):
         raise Refusal("the parent's creation time is not readable", "malformed-sidecar", 2)
@@ -588,15 +599,13 @@ def load_revision(path) -> list[TaskRevision]:
 
 def drop_reason(numbers: list[int]) -> str:
     """The reason a dropped task records, built from the amend's change-history entry numbers alone."""
-    label = "entry" if len(numbers) == 1 else "entries"
-    return f"the spec's change history {label} {', '.join(map(str, numbers))} removed a criterion this task delivered"
+    return f"the spec's change history {entries_text(numbers)} removed a criterion this task delivered"
 
 
 def adapt_sentence(numbers: list[int], dropped: list[str], revised: list[str]) -> str:
     """The sentence the Plan section's Reviewability line gains: the entry numbers and the titles of the tasks
     dropped and revised, nothing a worker or the operator wrote."""
-    label = "entry" if len(numbers) == 1 else "entries"
-    text = f"Adapted to spec change-history {label} {', '.join(map(str, numbers))}"
+    text = f"Adapted to spec change-history {entries_text(numbers)}"
     if dropped:
         text += f"; dropped: {', '.join(dropped)}"
     if revised:
@@ -772,17 +781,19 @@ class _Apply:
             [c for c in (edit.dropped if edit else []) if c in held],
         )
 
+    def _certify(self, covers: list[str], partial: list[str]) -> None:
+        """The coverage lists left once a criterion is dropped: never empty, and certified against the spec."""
+        if not covers and not partial:
+            raise Refusal("the adapt would leave the parent covering nothing", "nothing-left", 1)
+        parent_coverage.certify_covers(self.spec_body, covers, partial)
+
     def _judge_parent(self) -> None:
         stored = _stored(self.runner, self.vault, self.plan.parent)
         cov = parent_coverage.ParentCoverage(stored.body)
         covers, partial, dropped = self._lists(cov)
         if dropped:
-            if not covers and not partial:
-                raise Refusal("the adapt would leave the parent covering nothing", "nothing-left", 1)
-            parent_coverage.certify_covers(self.spec_body, covers, partial)
-        label = gather._labels(stored.sidecar).get(ADAPTED_LABEL)
-        if label is not None:
-            parse_adapted_entries(label)
+            self._certify(covers, partial)
+        _adapted_label(stored.sidecar)  # an unreadable label refuses here, before any write
         self.sentence = adapt_sentence(
             self.numbers,
             [self.titles[r.name] for r in sorted(self.revs, key=lambda r: r.name) if r.action == "drop"],
@@ -806,15 +817,26 @@ class _Apply:
     def _revisions(self, ids: list[str]) -> dict[str, str]:
         return {i: sw.read_record(self.runner, self.vault, i, "record-not-found", personal_only=False)[2] for i in ids}
 
-    def _task_write(self, name: str, task: _Task, body: str | None, extra: list[str], what: str) -> None:
-        argv = [*sw.update_argv(f"task/{name}", self.vault, task.revision), *extra]
+    def _update(
+        self, record_id: str, revision: str, extra: list[str], body: str | None, *, missing: str, stale: str,
+        failed: str, what: str,
+    ) -> None:
+        """One `lore record update --base revision` of `record_id`. A refusal names `stale` when the record moved
+        since it was read, else `failed`."""
+        argv = [*sw.update_argv(record_id, self.vault, revision), *extra]
         done = sw.write_record(self.runner, argv, body)
         if done is not None and done.returncode == 0:
             return
         sw.refuse_if_base_rejected(done)
-        if sw.revision_changed(self.runner, self.vault, f"task/{name}", task.revision, "task-not-found"):
-            raise Refusal(f"task/{name} changed after it was read", "stale-task", 2)
-        raise Refusal(f"lore could not {what} task/{name}", "child-write-failed", 2)
+        if sw.revision_changed(self.runner, self.vault, record_id, revision, missing):
+            raise Refusal(f"{record_id} changed after it was read", stale, 2)
+        raise Refusal(f"lore could not {what} {record_id}", failed, 2)
+
+    def _task_write(self, name: str, task: _Task, body: str | None, extra: list[str], what: str) -> None:
+        self._update(
+            f"task/{name}", task.revision, extra, body,
+            missing="task-not-found", stale="stale-task", failed="child-write-failed", what=what,
+        )
 
     def _revise(self, rev: TaskRevision) -> None:
         task = _fresh_unbuilt(self.runner, self.vault, self.plan.parent, rev.name)
@@ -846,16 +868,11 @@ class _Apply:
         )
 
     def _write_parent(self, stored: plan_write.ParentRead, body: str | None, labels: dict[str, str]) -> None:
-        argv = sw.update_argv(self.parent_id, self.vault, stored.revision)
-        for key, value in labels.items():
-            argv += ["--label", f"{key}={value}"]
-        done = sw.write_record(self.runner, argv, body)
-        if done is not None and done.returncode == 0:
-            return
-        sw.refuse_if_base_rejected(done)
-        if sw.revision_changed(self.runner, self.vault, self.parent_id, stored.revision, "parent-not-found"):
-            raise Refusal(f"{self.parent_id} changed after it was read", "stale-parent", 2)
-        raise Refusal(f"lore could not write {self.parent_id}", "parent-write-failed", 2)
+        extra = [arg for key, value in labels.items() for arg in ("--label", f"{key}={value}")]
+        self._update(
+            self.parent_id, stored.revision, extra, body,
+            missing="parent-not-found", stale="stale-parent", failed="parent-write-failed", what="write",
+        )
 
     def _note_revision(self) -> None:
         """Append the parent's current revision to each gathered run's adapted-revisions.json, keeping every
@@ -887,8 +904,7 @@ class _Apply:
         stored = _stored(self.runner, self.vault, self.plan.parent)
         cov = parent_coverage.ParentCoverage(stored.body)
         covers, partial, dropped = self._lists(cov)
-        label = gather._labels(stored.sidecar).get(ADAPTED_LABEL)
-        held = parse_adapted_entries(label) if label is not None else []
+        label, held = _adapted_label(stored.sidecar)
         value = ",".join(str(n) for n in sorted({*held, *self.numbers}))
         body = stored.body
         gone_lines = [
@@ -897,9 +913,7 @@ class _Apply:
             if c in dropped and c in cov.obs_lines
         ]
         if dropped:
-            if not covers and not partial:
-                raise Refusal("the adapt would leave the parent covering nothing", "nothing-left", 1)
-            parent_coverage.certify_covers(self.spec_body, covers, partial)
+            self._certify(covers, partial)
             lines: list[str | None] = list(cov.lines)
             for c in self.plan.observation_lines_to_drop:
                 if c in dropped and c in cov.obs_lines:
@@ -1004,23 +1018,15 @@ def plan_command(args, runner) -> int:
 
 def _parse(argv: list[str]):
     ap = _Parser(prog=PROG, description=__doc__.splitlines()[0])
+    common = _Parser(add_help=False)
+    common.add_argument("--spec", required=True)
+    common.add_argument("--parent", required=True)
+    common.add_argument("--entries", required=True)
+    common.add_argument("--vault")
     sub = ap.add_subparsers(dest="command", required=True, parser_class=_Parser)
-    p = sub.add_parser("read")
-    p.add_argument("--spec", required=True)
-    p.add_argument("--parent", required=True)
-    p.add_argument("--entries", required=True)
-    p.add_argument("--vault")
-    q = sub.add_parser("plan")
-    q.add_argument("--spec", required=True)
-    q.add_argument("--parent", required=True)
-    q.add_argument("--entries", required=True)
-    q.add_argument("--vault")
-    q.add_argument("--run-dir")
-    w = sub.add_parser("apply")
-    w.add_argument("--spec", required=True)
-    w.add_argument("--parent", required=True)
-    w.add_argument("--entries", required=True)
-    w.add_argument("--vault")
+    sub.add_parser("read", parents=[common])
+    sub.add_parser("plan", parents=[common]).add_argument("--run-dir")
+    w = sub.add_parser("apply", parents=[common])
     w.add_argument("--revision")
     w.add_argument("--run-dir", action="append")
     return ap.parse_args(argv)

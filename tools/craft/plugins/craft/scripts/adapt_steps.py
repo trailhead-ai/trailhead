@@ -229,11 +229,10 @@ def _prepare(run: slice_steps.Run, runner, vault) -> str:
         raise Refusal("every criterion the slice covers left the spec", "nothing-left", 1)
     if plan.needs_worker:
         spec_adapt.write_adapt_inputs(plan, run.root)
-    sp.write_json_atomically(
-        str(run.root / PLAN_FILE), {"entries": sorted(set(numbers)), "plan": dataclasses.asdict(plan)}
-    )
+    entries = sorted(set(numbers))
+    sp.write_json_atomically(str(run.root / PLAN_FILE), {"entries": entries, "plan": dataclasses.asdict(plan)})
     outcome = "revise" if plan.needs_worker else "apply"
-    _store(run, "prepare", outcome, {"parent": [plan.parent], "entries": [",".join(map(str, sorted(set(numbers))))]})
+    _store(run, "prepare", outcome, {"parent": [plan.parent], "entries": [",".join(map(str, entries))]})
     return outcome
 
 
@@ -272,13 +271,9 @@ def _plan_run_dirs(repo: str, parent: str, runner, env, vault, git, now, hostnam
     return dirs
 
 
-def _numbers_text(numbers: list[int]) -> str:
-    return f"{'entry' if len(numbers) == 1 else 'entries'} {', '.join(map(str, numbers))}"
-
-
 def _report(result: spec_adapt.AdaptResult, plan: spec_adapt.AdaptPlan) -> list[str]:
-    cause = f"Caused by spec change-history {_numbers_text(result.entries)}."
-    lines = [f"Adapted slice {_line(plan.parent)} to spec change-history {_numbers_text(result.entries)}."]
+    cause = f"Caused by spec change-history {spec_adapt.entries_text(result.entries)}."
+    lines = [f"Adapted slice {_line(plan.parent)} to spec change-history {spec_adapt.entries_text(result.entries)}."]
     for edit in result.edits:
         text = (f"- {_line(edit.record)} ({_line(edit.kind)}) Before: {_quoted(edit.before, EDIT_TEXT_MAX)} "
                 f"After: {_quoted(edit.after, EDIT_TEXT_MAX)} {cause}")

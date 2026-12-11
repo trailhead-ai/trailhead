@@ -222,10 +222,9 @@ def _adapted(run: slice_steps.Run, step: str) -> str:
         _store(run, step, "current", {})
         return "current"
     plan = slice_steps.read_json(_current_plan(run), "plan-unreadable")
-    label = "entry" if len(pending) == 1 else "entries"
     doc = {
         "entries": pending,
-        "words": f"Revise the plan for the spec change in change-history {label} {', '.join(map(str, pending))}.",
+        "words": f"Revise the plan for the spec change in change-history {spec_adapt.entries_text(pending)}.",
         "plan": plan,
         "criteria": held["criteria"],
     }
