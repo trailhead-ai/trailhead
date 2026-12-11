@@ -1211,3 +1211,20 @@ def test_the_apply_command_refuses_with_the_reason_code_and_exit_one_and_writes_
     assert rc == 1
     assert "reason-code: unknown-task" in capsys.readouterr().err
     assert vault_revisions(lore) == before
+
+
+def test_a_stop_after_the_adapted_criteria_and_before_the_parent_write_leaves_the_plan_run_told_of_them(
+    lore, tmp_path
+):
+    written_world(lore)
+    run = make_run(tmp_path, "run")
+    lore.inject(
+        lambda argv, stdin: argv[:3] == ["record", "update", "task/the-slice"] and "--label" in argv,
+        returncode=1, stderr="boom",
+    )
+
+    with pytest.raises(Refusal):
+        apply_to(lore, tmp_path, [keep("alpha")], run_dirs=[run])
+
+    assert "craft/adapted-entries" not in sidecar_of(lore, "task/the-slice")["labels"]
+    assert sa.plan_write.read_adapted_criteria(run)["entries"] == [1]

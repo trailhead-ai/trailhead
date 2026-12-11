@@ -958,6 +958,7 @@ class _Apply:
 
     def run(self) -> AdaptResult:
         try:
+            self._criteria()
             for rev in sorted(self.revs, key=lambda r: r.name):
                 if rev.action == "revise":
                     self._revise(rev)
@@ -968,7 +969,6 @@ class _Apply:
             if self.written:
                 self._plan_section()
             self._covers()
-            self._criteria()
         except Refusal as r:
             if not self.landed:
                 raise
@@ -983,7 +983,8 @@ def apply_adaptation(
     called for no worker); `run_dirs` the run directories of the plan runs open for the parent; `entries` the
     change-history entry numbers the plan was made for. Every check runs before the first write, so a refusal
     writes nothing. The writes then run in this order, each against a fresh read and a fresh `--base` revision:
-    unbuilt task revisions and drops (a task's status and the parent's handed-out mark re-read immediately before
+    the adapted criteria into each open plan run that has not written its plan (first, so a stop later leaves
+    that run refusing to write until it has revised for them), unbuilt task revisions and drops (a task's status and the parent's handed-out mark re-read immediately before
     its write), the parent's Plan section when a run has written its plan, then the parent's covers lines,
     observation lines and `craft/adapted-entries` label in one write. A refusal after a write names what landed.
     Rerunning with the same plan resumes: what landed is not written again. Returns the `AdaptResult`."""
