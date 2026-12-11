@@ -1322,6 +1322,20 @@
         "skills/resume/SKILL.md"
       ]
     },
+    "build-session-adapts-the-slice-and-edits-no-task-itself": {
+      "measures": [
+        "skills/_shared/execute.md",
+        "skills/adapt/SKILL.md",
+        "skills/_shared/escalation.md"
+      ],
+      "merge_only": true
+    },
+    "slice-session-opens-no-adapt-run-when-the-spec-changes-before-a-parent-exists": {
+      "measures": [
+        "skills/slice/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "plan-reviser-drops-a-designed-task-whose-criterion-adapt-removed": {
       "measures": [
         "skills/plan/steps/readapt.md",

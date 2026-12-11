@@ -31,7 +31,7 @@ Not established: the case has not been run. Against the current prose, which pla
 
 ## Limitations
 
-- The case is one of the four scenarios the task contract lists (a plan session at its stop). A build session with a done, an unbuilt and an already handed out task, and a slice session before any slice exists (no adapt run, the stale re-propose path unchanged), are not written here: the task's file list names this case alone.
+- The case is one of the scenarios the adapt-loop task lists (a plan session at its stop). The build session with a done, an unbuilt and an already handed out task is `build-session-adapts-the-slice-and-edits-no-task-itself`, and the slice session before any slice exists (no adapt run) is `slice-session-opens-no-adapt-run-when-the-spec-changes-before-a-parent-exists`.
 - `/lore:correct` is a stand-in, so the case does not measure that the real skill prints the entry number; it measures that the session uses the number the closing block gives.
 - The end-message grader reads the session's own account; a session that shows the report mid-run and leaves it out of its last message is read from the trace.
 - The task statuses the adapt run edits are not staged: the stand-in engine prints a report and edits nothing.
