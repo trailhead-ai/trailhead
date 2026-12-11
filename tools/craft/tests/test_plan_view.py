@@ -100,7 +100,12 @@ def change_files(lore, kids):
 
 
 def give_back(lore, kids):
-    rewrite(lore, PARENT, "\n\n## Council Review", "\n\n**Given back:**\n- F2. it waits on a vendor\n\n## Council Review")
+    rewrite(
+        lore,
+        PARENT,
+        "\n\n## Council Review",
+        "\n\n**Given back:**\n- F2. it waits on a vendor\n\n## Council Review",
+    )
 
 
 def change_dependency(lore, kids):

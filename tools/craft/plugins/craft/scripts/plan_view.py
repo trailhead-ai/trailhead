@@ -8,9 +8,9 @@
                               reason}) and the council-pending mark. A parent with no plan section raises
                               slice_render.RenderError.
     fingerprint(view)         sha256 hex over the view as canonical JSON, so a recommendation can be tied to the exact
-                              plan state it weighed. It covers what `read_plan` returns and nothing a renderer adds; `given_back`
-                              counts only when it lists an entry, so a view with none fingerprints as one without
-                              the key.
+                              plan state it weighed. It covers what `read_plan` returns and nothing a renderer adds;
+                              `given_back` counts only when it lists an entry, so a view with none
+                              fingerprints as one without the key.
 
 It reads records and writes nothing. It imports neither plan_render nor plan_steps: they import it.
 """

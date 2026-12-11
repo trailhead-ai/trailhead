@@ -4231,7 +4231,7 @@ def test_entries_given_back_at_the_design_and_at_a_revision_are_all_listed_on_th
     out_dir, words = marked_written_plan(
         lore, capsys, tmp_path, target, spec=spec_body(followups=TWO_ENTRIES + "\n" + ENTRY_F3)
         + "\n## Maturity\n\n- trailhead: production\n",
-        parent_body=TWO_FOLDED_PARENT.replace(f"#F2\n", f"#F2, spec/{SPEC}#F3\n"),
+        parent_body=TWO_FOLDED_PARENT.replace("#F2\n", f"#F2, spec/{SPEC}#F3\n"),
         plan=three_task_plan(tasks=tasks_resolving(second=["F1"], third=["F2"]),
                              give_backs=[{"entry": "F3", "reason": "it belongs to the next slice"}]))
     plan = three_task_plan(tasks=tasks_resolving_the_first_entry(),
