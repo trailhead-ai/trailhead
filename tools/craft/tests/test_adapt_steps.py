@@ -582,7 +582,7 @@ BAD_REVISIONS = [
     ({"tasks": [{"name": "alpha", "action": "keep", "extra": 1}]}, "revision-keys"),
     ({"tasks": [], "extra": 1}, "revision-keys"),
     ({"tasks": [{"name": "ghost", "action": "keep"}]}, "unknown-task"),
-    ({"tasks": [{"name": "alpha", "action": "keep"}, {"name": "outside", "action": "drop"}]}, "unknown-task"),
+    ({"tasks": [{"name": "alpha", "action": "keep"}, {"name": "outside", "action": "drop", "explanation": "why"}]}, "unknown-task"),
 ]
 
 
@@ -600,6 +600,26 @@ def test_a_revision_file_with_an_unknown_key_or_a_task_outside_the_input_set_fai
     got = adapt_world.returned()
 
     assert got.json["verdict"] == "failed" and got.json["reason"] == code, got.out
+
+
+def test_a_drop_with_no_explanation_gets_the_worker_a_second_attempt_and_the_apply_still_lands(adapt_world, lore):
+    seed_unbuilt(lore)
+    open_run(adapt_world)
+    to_the_question(adapt_world)
+    reply(adapt_world, "1")
+    first = adapt_world.next().json
+    hand_in_unchecked(first, {"tasks": [revise("alpha"), drop("bravo", explanation="  ")]})
+
+    failed = adapt_world.returned()
+    second = adapt_world.next().json
+
+    assert failed.json["verdict"] == "failed" and failed.json["reason"] == "drop-without-explanation", failed.out
+    assert (second["action"], second["step"]) == ("worker", "revise-tasks")
+    got = return_revision(adapt_world, second, [revise("alpha"), drop("bravo")])
+    assert got.json["verdict"] == "valid", got.out
+    end = adapt_world.next().json
+    assert end["closed"] is True and "reason-code" not in end["message"]
+    assert sidecar_of(lore, "task/bravo")["status"] == "dropped"
 
 
 def test_a_worker_that_fails_twice_parks_the_run_with_the_parent_and_tasks_untouched(adapt_world, lore):

@@ -41,7 +41,8 @@ refuse with (`spec-not-ready`, `not-a-slice-parent`, `entry-not-found`, `already
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them.
 
 `check_file` is the step file's check of the worker's `adapt-revision.json`: the file must hold exactly the
-documented keys (spec_adapt.load_revision) and name only tasks of the worker's inputs file.
+documented keys (spec_adapt.load_revision), give every drop an explanation (apply refuses a drop without one, so
+the worker is sent back for it) and name only tasks of the worker's inputs file.
 """
 
 from __future__ import annotations
@@ -317,6 +318,9 @@ def check_file(path: Path, run_dir: Path | None = None) -> tuple[str, str] | Non
         tasks = spec_adapt.load_revision(path)
     except Refusal as refusal:
         return refusal.reason_code, str(refusal)
+    unexplained = [t.name for t in tasks if t.action == "drop" and not t.explanation.strip()]
+    if unexplained:
+        return "drop-without-explanation", "a drop needs the worker's explanation of what it left undelivered"
     if run_dir is None:
         return None
     try:
