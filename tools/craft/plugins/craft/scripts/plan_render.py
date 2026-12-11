@@ -92,7 +92,7 @@ import run_dir  # noqa: E402
 import worker_guard  # noqa: E402
 import slice_steps as steps  # noqa: E402
 import stop_page  # noqa: E402
-from slice_render import RenderError, plain  # noqa: E402
+from slice_render import RenderError, full_command, plain  # noqa: E402
 
 PROG = "plan_render.py"
 STOP_STEPS = ("stop",)
@@ -269,22 +269,33 @@ def _move_section(move: dict | None, unavailable: str) -> list[str]:
     return out + [""]
 
 
+def _worker_said(line: str) -> str:
+    """What the worker's recommendation line for a Critical says, after its `Recommendation, ` lead."""
+    said = plan_reply.parse(line).criticals[0]
+    return f"{WORKER_LABEL}: {said.verb} - {plain(said.words) or 'no reason given'}"
+
+
 def _critical_recommendation(line: str | None) -> list[str]:
     if line is None:
         return [f"  {NO_RECOMMENDATION}"]
-    said = plan_reply.parse(line).criticals[0]
-    return [f"  Recommendation, {WORKER_LABEL}: {said.verb} - {plain(said.words) or 'no reason given'}",
-            f"      {line}"]
+    return [f"  Recommendation, {_worker_said(line)}", f"      {line}"]
+
+
+def _raised_by(finding: dict) -> str:
+    return f"(raised by: {', '.join(plain(r) for r in finding['raised_by'])})"
 
 
 def _critical_line(c: dict) -> str:
-    return (f"- {c['id']}. {plain(c['title'])} (raised by: {', '.join(plain(r) for r in c['raised_by'])}) - "
+    return (f"- {c['id']}. {plain(c['title'])} {_raised_by(c)} - "
             f"disposition: {plain(c['disposition']) if c['disposition'] else 'none yet'}")
 
 
+def _question_state(q: dict) -> str:
+    return "unanswered" if q["answer"] is None else f"answered: {plain(q['answer'])}"
+
+
 def _question_lines(q: dict) -> list[str]:
-    state = "unanswered" if q["answer"] is None else f"answered: {plain(q['answer'])}"
-    return [f"- {q['id']}. {plain(q['question'])} ({state})",
+    return [f"- {q['id']}. {plain(q['question'])} ({_question_state(q)})",
             *(f"  - option: {plain(o['option'])} (cost: {plain(o['cost'])})" for o in q["options"]),
             f"  - recommended: {plain(q['recommendation'])}"]
 
@@ -328,8 +339,8 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
     out.append("")
     if downgrades:
         out += [f"## {HEAD_DOWNGRADES}", "",
-                *(f"- {plain(d['title'])} (raised by: {', '.join(plain(r) for r in d['raised_by'])}) - lowered "
-                  f"from Critical: {plain(d['downgrade_reason'])}" for d in downgrades), ""]
+                *(f"- {plain(d['title'])} {_raised_by(d)} - lowered from Critical: {plain(d['downgrade_reason'])}"
+                  for d in downgrades), ""]
     if questions:
         out += [f"## {HEAD_QUESTIONS}", ""]
         for q in questions:
@@ -365,10 +376,7 @@ def _group_of(disposition: str | None) -> str:
 
 
 def _recommended(line: str | None) -> str:
-    if line is None:
-        return NO_RECOMMENDATION
-    said = plan_reply.parse(line).criticals[0]
-    return f"recommendation, {WORKER_LABEL}: {said.verb} - {plain(said.words) or 'no reason given'}"
+    return NO_RECOMMENDATION if line is None else f"recommendation, {_worker_said(line)}"
 
 
 def _critical_sections(criticals: list[dict], critical_lines: dict) -> list:
@@ -376,7 +384,7 @@ def _critical_sections(criticals: list[dict], critical_lines: dict) -> list:
         return []
     rows = []
     for c in criticals:
-        text = f"{c['id']}. {plain(c['title'])} (raised by: {', '.join(plain(r) for r in c['raised_by'])})"
+        text = f"{c['id']}. {plain(c['title'])} {_raised_by(c)}"
         extra = _recommended(critical_lines.get(c["id"])) if c["disposition"] is None else plain(c["disposition"])
         rows.append(stop_page.Critical(f"{text} - {extra}", _group_of(c["disposition"])))
     rank = {g: n for n, g in enumerate(CRITICAL_GROUPS)}
@@ -389,8 +397,7 @@ def _question_section(questions: list[dict]) -> list:
         return []
     return [stop_page.QuestionsSection(HEAD_QUESTIONS, tuple(
         stop_page.ParkedQuestion(
-            f"{q['id']}. {plain(q['question'])} ({'unanswered' if q['answer'] is None else 'answered: ' + plain(q['answer'])})"
-            f" - recommended: {plain(q['recommendation'])}",
+            f"{q['id']}. {plain(q['question'])} ({_question_state(q)}) - recommended: {plain(q['recommendation'])}",
             tuple(stop_page.Option(plain(o["option"]), plain(o["cost"])) for o in q["options"]))
         for q in questions))]
 
@@ -441,8 +448,8 @@ def page_model(*, parent: str, title: str, tasks: list[dict], calls: list[dict],
     sections += _critical_sections(criticals, critical_lines)
     if downgrades:
         sections.append(stop_page.CriticalSection(HEAD_DOWNGRADES, tuple(stop_page.Critical(
-            f"{plain(d['title'])} (raised by: {', '.join(plain(r) for r in d['raised_by'])}) - lowered from "
-            f"Critical: {plain(d['downgrade_reason'])}", "lowered by the council") for d in downgrades)))
+            f"{plain(d['title'])} {_raised_by(d)} - lowered from Critical: {plain(d['downgrade_reason'])}",
+            "lowered by the council") for d in downgrades)))
     sections += _question_section(questions)
     if narrowing:
         sections.append(stop_page.NoteSection(HEAD_NARROWING, plain(narrowing)))
@@ -582,13 +589,6 @@ def _parse(argv: list[str]):
     return ap.parse_args(argv)
 
 
-def _full_command(a) -> list[str]:
-    """The command that prints this stop's full message in the terminal: this script with the arguments it ran
-    with, and --full."""
-    return [sys.executable, str(Path(__file__).resolve()), "--repo", a.repo, "--run", a.run, "--step", a.step,
-            "--spec", a.spec, *(["--vault", a.vault] if a.vault else []), "--full"]
-
-
 def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None, publisher=None,
          publish_runner=subprocess.run, temp_root=None) -> int:
     runner = runner or found_work.lore_runner
@@ -601,7 +601,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         view = read_view(run, runner)
         text = render_stop(**view)
         if not a.full:
-            text = stop_page.deliver(page_model(**view), text, run, _full_command(a), runner=publish_runner,
+            text = stop_page.deliver(page_model(**view), text, run, full_command(__file__, a), runner=publish_runner,
                                      publisher=publisher, temp_root=temp_root, env=env)
     except Exception as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)

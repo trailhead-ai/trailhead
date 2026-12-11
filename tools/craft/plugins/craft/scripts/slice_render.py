@@ -510,13 +510,13 @@ def _stop(step: str, run: steps.Run, spec: SpecView, runner) -> tuple[str, stop_
     """The full message of a stop and, for a proposal the plan did not refuse, the page that carries it."""
     notes = steps.read_result(run, "prepare")["fields"].get("note", [])
     if step == "stop":
-        text, built = _proposal_stop(run, spec, runner)
-        return with_notes(text, notes), built(notes) if built else None
+        text, page = _proposal_stop(run, spec, runner, notes)
+        return with_notes(text, notes), page
     return with_notes(_stop_message(step, run, spec, runner), notes), None
 
 
-def _proposal_stop(run: steps.Run, spec: SpecView, runner):
-    """(the full message of a proposal stop, a function from the prepare notes to its page or None when refused)."""
+def _proposal_stop(run: steps.Run, spec: SpecView, runner, notes) -> tuple[str, stop_page.PageModel | None]:
+    """The full message of a proposal stop (before the prepare notes go in) and its page, None when refused."""
     attempt = steps.latest_attempt(run, "propose")
     if attempt is None:
         raise RenderError("the log shows no accepted propose attempt")
@@ -536,9 +536,9 @@ def _proposal_stop(run: steps.Run, spec: SpecView, runner):
         if outcome != "plan":
             blocked = [f"- {c}" for c in fields.get("changed", [])]
         text = render_proposal(proposal, statement, spec, tokens, writes, blocked)
-        return text, lambda notes: page_model(proposal, statement, spec, tokens, writes, blocked, notes)
     except (KeyError, TypeError) as exc:
         raise RenderError(f"proposal.json is not a proposal ({exc})") from None
+    return text, page_model(proposal, statement, spec, tokens, writes, blocked, notes)
 
 
 def _stop_message(step: str, run: steps.Run, spec: SpecView, runner) -> str:
@@ -661,10 +661,10 @@ def page_model(proposal: dict, statement: dict, spec: SpecView, tokens: dict | N
                                tuple(sections))
 
 
-def _full_command(a) -> list[str]:
-    """The command that prints this stop's full message in the terminal: this script with the arguments it ran
-    with, and --full."""
-    return [sys.executable, str(Path(__file__).resolve()), "--repo", a.repo, "--run", a.run, "--step", a.step,
+def full_command(script, a) -> list[str]:
+    """The command that prints a stop's full message in the terminal: `script` (a render script taking this
+    module's arguments) with the arguments it ran with, and --full."""
+    return [sys.executable, str(Path(script).resolve()), "--repo", a.repo, "--run", a.run, "--step", a.step,
             "--spec", a.spec, *(["--vault", a.vault] if a.vault else []), "--full"]
 
 
@@ -685,7 +685,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             raise RenderError("the spec could not be read") from None
         text, page = _stop(a.step, run, spec, runner)
         if page is not None and not a.full:
-            text = stop_page.deliver(page, text, run, _full_command(a), runner=publish_runner,
+            text = stop_page.deliver(page, text, run, full_command(__file__, a), runner=publish_runner,
                                      publisher=publisher, temp_root=temp_root, env=env)
     except (RenderError, steps.StepFailed) as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
