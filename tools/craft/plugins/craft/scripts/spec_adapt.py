@@ -1006,6 +1006,7 @@ class _Apply:
             }
             sp.write_json_atomically(str(path), _scrubbed(doc))
             self.result.files.append(f"{run.dir.name}/{ADAPTED_CRITERIA_FILE}")
+            self.landed.append(f"{run.dir.name}/{ADAPTED_CRITERIA_FILE} criteria")
 
     def run(self) -> AdaptResult:
         try:

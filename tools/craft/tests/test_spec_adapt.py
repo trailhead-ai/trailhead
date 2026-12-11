@@ -1248,6 +1248,20 @@ def test_a_stop_after_the_adapted_criteria_and_before_the_parent_write_leaves_th
     assert sa.plan_write.read_adapted_criteria(run)["entries"] == [1]
 
 
+def test_a_refusal_after_the_adapted_criteria_landed_names_them_among_what_landed(lore, tmp_path):
+    written_world(lore)
+    run = make_run(tmp_path, "run")
+    lore.inject(
+        lambda argv, stdin: argv[:3] == ["record", "update", "task/the-slice"] and "--label" in argv,
+        returncode=1, stderr="boom",
+    )
+
+    with pytest.raises(Refusal) as caught:
+        apply_to(lore, tmp_path, [keep("alpha")], run_dirs=[run])
+
+    assert "landed: run/adapted-criteria.json criteria" in str(caught.value)
+
+
 @pytest.mark.parametrize(
     "content",
     ["not json", "[]", '{"entries": [1]}', '{"entries": [1], "criteria": {"before": {"AC9": 3}, "after": {}}}'],
