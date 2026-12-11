@@ -6,9 +6,10 @@
 The run engine runs it as the `render` script of the plan's ask step (the argv above, the vault being the vault
 root the run's events live in) and shows its whole stdout as the ask's message. `P` is the slice parent's task name
 and must be the one the run was opened for. Everything shown is read from the parent and its child tasks in the
-records, from the files the run's own steps stored and from the search count the worker guard writes
-(`worker_guard.search_count`); no worker writes any of it. Sections, in this order, each
-left out when it has nothing to show (the first is always shown):
+records, from the files the run's own steps stored, from the search count the worker guard writes
+(`worker_guard.search_count`) and, for the recommended move and each Critical's recommendation, from the
+`recommendation.json` the recommend worker wrote (shown as the worker's opinion, only what plan_recommend.judge lets
+through). Sections, in this order, each left out when it has nothing to show (the first is always shown):
 
     Recommended next move       first, headed as the worker's opinion: the kind and the worker's reason, then the
                                 reply line to send on a line of its own; or why no recommendation is available. It is
