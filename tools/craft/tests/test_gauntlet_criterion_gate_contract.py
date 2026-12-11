@@ -13,7 +13,6 @@ have.
 from __future__ import annotations
 
 import io
-import json
 import re
 import shlex
 import subprocess
@@ -46,7 +45,7 @@ def _step(name: str) -> str:
     """The named `### N. ...` step's body, up to the next `### ` heading."""
     text = _skill_text()
     start = text.index(name)
-    rest = text[start + len(name):]
+    rest = text[start + len(name) :]
     end = re.search(r"\n### \d+\.", rest)
     return rest[: end.start()] if end else rest
 
@@ -59,9 +58,7 @@ def _normalize(text: str) -> str:
 
 
 def _run_gate(spec_body: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, str(GATE)], input=spec_body, capture_output=True, text=True
-    )
+    return subprocess.run([sys.executable, str(GATE)], input=spec_body, capture_output=True, text=True)
 
 
 ALL_CLEAN = _fixture("crit_all_clean.md")
@@ -86,10 +83,7 @@ _NON_UTF8_STDIN_REASON_CODE = "reason-code: non-utf8-stdin"
 def _documented_invocation() -> str:
     step1 = _step("### 1. Resolve and read the spec")
     m = re.search(r"```sh\n(.+?)\n```", step1, re.DOTALL)
-    assert m, (
-        "gauntlet/SKILL.md step 1 must show a fenced shell invocation of the "
-        "criterion gate"
-    )
+    assert m, "gauntlet/SKILL.md step 1 must show a fenced shell invocation of the criterion gate"
     command = m.group(1).strip()
     assert "criterion_gate.py" in command, command
     return command
@@ -103,11 +97,7 @@ def _run_documented_invocation(spec_body: str, tmp_path: Path) -> subprocess.Com
     spec_file.write_text(spec_body, encoding="utf-8")
     command = _documented_invocation().replace("<spec-id>", "spec-x")
 
-    script = (
-        f"lore() {{ cat {shlex.quote(str(spec_file))}; }}; "
-        f"CLAUDE_PLUGIN_ROOT={shlex.quote(str(CRAFT))}; "
-        f"{command}"
-    )
+    script = f"lore() {{ cat {shlex.quote(str(spec_file))}; }}; CLAUDE_PLUGIN_ROOT={shlex.quote(str(CRAFT))}; {command}"
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
 
 
@@ -129,10 +119,7 @@ def test_documented_invocation_exits_nonzero_against_a_refused_criterion(tmp_pat
 def _documented_exit0_code() -> int:
     step1 = _step("### 1. Resolve and read the spec")
     m = re.search(r"Exit (\d+) certifies", step1)
-    assert m, (
-        "gauntlet/SKILL.md step 1 must state, as 'Exit N certifies', which "
-        "exit code certifies a clean spec"
-    )
+    assert m, "gauntlet/SKILL.md step 1 must state, as 'Exit N certifies', which exit code certifies a clean spec"
     return int(m.group(1))
 
 
@@ -158,12 +145,9 @@ def _documented_exit1_code() -> int:
 
 def _worked_conformant_criterion() -> str:
     text = _template_text()
-    m = re.search(
-        r"Conformant \(names the role\): \"(- \*\*AC\d+\.\*\* .+?)\"", text, re.DOTALL
-    )
+    m = re.search(r"Conformant \(names the role\): \"(- \*\*AC\d+\.\*\* .+?)\"", text, re.DOTALL)
     assert m, (
-        "templates/spec.md must show a worked conformant criterion example, "
-        "quoted as a literal `- **ACn.** ...` bullet"
+        "templates/spec.md must show a worked conformant criterion example, quoted as a literal `- **ACn.** ...` bullet"
     )
     return m.group(1)
 
@@ -179,9 +163,7 @@ def test_templates_worked_refused_criterion_is_actually_refused():
     """The template's paired 'before' example is not itself taught — but it must
     be a real refusal, or the pairing teaches a false contrast."""
     text = _template_text()
-    m = re.search(
-        r"Refused \(names the endpoint\): \"(- \*\*AC\d+\.\*\* .+?)\"", text, re.DOTALL
-    )
+    m = re.search(r"Refused \(names the endpoint\): \"(- \*\*AC\d+\.\*\* .+?)\"", text, re.DOTALL)
     assert m, "templates/spec.md must show a worked refused criterion example"
     spec_body = f"## Acceptance Criteria\n\n{m.group(1)}\n"
     r = _run_gate(spec_body)
@@ -201,24 +183,18 @@ def test_templates_worked_refused_criterion_is_actually_refused():
 
 def _worked_verification_refused_criterion() -> str:
     text = _template_text()
-    m = re.search(
-        r"Refused \(omits the trailer\): \"(- \*\*AC\d+\.\*\*.+?)\"", text, re.DOTALL
-    )
+    m = re.search(r"Refused \(omits the trailer\): \"(- \*\*AC\d+\.\*\*.+?)\"", text, re.DOTALL)
     assert m, (
-        "templates/spec.md must show a worked example of a criterion refused "
-        "for omitting the verification trailer"
+        "templates/spec.md must show a worked example of a criterion refused for omitting the verification trailer"
     )
     return m.group(1)
 
 
 def _worked_verification_conformant_criterion() -> str:
     text = _template_text()
-    m = re.search(
-        r"Conformant \(states the method\): \"(- \*\*AC\d+\.\*\*.+?)\"", text, re.DOTALL
-    )
+    m = re.search(r"Conformant \(states the method\): \"(- \*\*AC\d+\.\*\*.+?)\"", text, re.DOTALL)
     assert m, (
-        "templates/spec.md must show a worked example of a criterion made "
-        "conformant by stating the verification method"
+        "templates/spec.md must show a worked example of a criterion made conformant by stating the verification method"
     )
     return m.group(1)
 
@@ -267,10 +243,7 @@ def _documented_blocking_codes() -> set[str]:
     idx = step1.index("Every other non-zero exit refuses the run")
     tail = step1[idx:]
     codes = set(re.findall(r"reason-code: [\w-]+", tail))
-    assert codes, (
-        "gauntlet/SKILL.md step 1 must name, in the refusal paragraph, the "
-        "reason-codes that block dispatch"
-    )
+    assert codes, "gauntlet/SKILL.md step 1 must name, in the refusal paragraph, the reason-codes that block dispatch"
     return codes
 
 
@@ -371,9 +344,7 @@ def _documented_args(command: str, subcommand: str) -> list[str]:
 def _real_envelope(tmp_path: Path, body: str) -> Path:
     """`lore record show --json` of a spec really stored through lore, written to a file."""
     runner = LoreRunner(tmp_path / "lore", vaults=("trailhead",))
-    made = runner(
-        ["record", "create", "--kind", "spec", "--title", "Wired", "--vault", "trailhead"], body
-    )
+    made = runner(["record", "create", "--kind", "spec", "--title", "Wired", "--vault", "trailhead"], body)
     assert made.returncode == 0, made.stderr
     shown = runner(["record", "show", "spec/wired", "--vault", "trailhead", "--json"])
     assert shown.returncode == 0, shown.stderr
@@ -384,11 +355,7 @@ def _real_envelope(tmp_path: Path, body: str) -> Path:
 
 def _run_documented_decision_check(envelope: Path) -> subprocess.CompletedProcess:
     command = _documented_decision_check().replace("<spec-id>", "spec/wired").replace("<vault>", "trailhead")
-    script = (
-        f"lore() {{ cat {shlex.quote(str(envelope))}; }}; "
-        f"CLAUDE_PLUGIN_ROOT={shlex.quote(str(CRAFT))}; "
-        f"{command}"
-    )
+    script = f"lore() {{ cat {shlex.quote(str(envelope))}; }}; CLAUDE_PLUGIN_ROOT={shlex.quote(str(CRAFT))}; {command}"
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
 
 
@@ -413,9 +380,7 @@ def _run_documented_check_in_process(envelope: Path, monkeypatch, capsys, cutoff
     return code, captured.out.strip(), captured.err
 
 
-def test_documented_decision_check_skips_a_spec_with_no_list_that_predates_the_cutoff(
-    tmp_path, monkeypatch, capsys
-):
+def test_documented_decision_check_skips_a_spec_with_no_list_that_predates_the_cutoff(tmp_path, monkeypatch, capsys):
     envelope = _real_envelope(tmp_path, _spec_with(None))
     cutoff = datetime.now(timezone.utc) + timedelta(days=30)
     code, out, _ = _run_documented_check_in_process(envelope, monkeypatch, capsys, cutoff)
@@ -473,9 +438,7 @@ def _run_documented_repoint(tmp_path: Path, original: str, edited: str):
 
 def test_documented_repoint_rewrites_a_renumbered_landing_and_prints_the_rewrite(tmp_path):
     decisions = "- **D1.** Show it. → AC2\n"
-    r, out = _run_documented_repoint(
-        tmp_path, _spec_with(decisions), _spec_edited(decisions, removing="AC1")
-    )
+    r, out = _run_documented_repoint(tmp_path, _spec_with(decisions), _spec_edited(decisions, removing="AC1"))
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "repoint-rewrite: D1 | AC2 | AC1 | AC2 -> AC1"
     assert "- **D1.** Show it. → AC1\n" in out.read_text(encoding="utf-8")
@@ -485,9 +448,7 @@ def test_documented_repoint_refuses_with_the_documented_exit_and_writes_nothing_
     tmp_path,
 ):
     decisions = "- **D1.** Show it. → AC2\n"
-    r, out = _run_documented_repoint(
-        tmp_path, _spec_with(decisions), _spec_edited(decisions, removing="AC2")
-    )
+    r, out = _run_documented_repoint(tmp_path, _spec_with(decisions), _spec_edited(decisions, removing="AC2"))
     tail = _normalize(_step("### 5. Recommend, then accept"))
     documented = re.search(r"Exit (\d+) with `reason-code: ([\w-]+)`", tail)
     assert documented, "the accepted tail must state the repoint refusal as 'Exit N with `reason-code: <code>`'"

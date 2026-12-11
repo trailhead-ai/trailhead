@@ -10,7 +10,8 @@ its key, number, position, wording, landing kind, targets (each resolved against
 whether its number repeats.
 
 The importable API, which `check` and `repoint` build on:
-    parse_decisions(body)          -> [DecisionEntry]   ([] when the section is absent, empty or only a settled sentence)
+    parse_decisions(body)          -> [DecisionEntry]   ([] when the section is absent, empty or only a settled
+                                                         sentence)
     has_decisions_section(body)    -> bool
     read_gate_input(record_json, need_created_at) -> (body, created_at or None)
     resolve_targets(body, targets) -> [Resolution]
@@ -19,9 +20,11 @@ Entry grammar: one top-level `- ` bullet per decision, `- **D<n>.** <wording> �
 arrow. Lines indented under the bullet, or following it with no blank line, wrap the entry; a nested sub-bullet
 and everything after it belongs to no entry's wording or landing. The landing is the text after the leftmost
 arrow whose right side has a known shape, so an arrow inside the wording stays in it and an arrow inside a Dropped
-reason (free text, even one ending in a criterion id) stays in the reason. Landing shapes: one or more targets, comma-separated, each a criterion id (`AC1`) or a section written with
-the `## ` marker (`## Constraints`), in any combination (kind criteria, section, or combined), or `Dropped` with an optional ` — reason`. Anything else, and an entry with no arrow, is kind `none`. An entry
-with no `D<n>` (or one whose number has more than nine digits) is keyed `#<position>`.
+reason (free text, even one ending in a criterion id) stays in the reason. Landing shapes: one or more targets,
+comma-separated, each a criterion id (`AC1`) or a
+section written with the `## ` marker (`## Constraints`), in any combination (kind criteria, section, or
+combined), or `Dropped` with an optional ` — reason`. Anything else, and an entry with no arrow, is kind `none`.
+An entry with no `D<n>` (or one whose number has more than nine digits) is keyed `#<position>`.
 
 Resolution: a criterion id is found when `## Acceptance Criteria` declares it (exact id, so AC1 is not found
 inside AC10); a heading target is found when the spec has that `## ` heading outside fenced code and HTML
@@ -46,15 +49,20 @@ no section exits 2, reason-code decisions-cutoff-unset.
 after the entry's landing arrow, never the wording) of each entry whose criterion the edits renumbered or moved, in
 one simultaneous pass, and writes the result to --out only when it refuses nothing. A renumber is derived from a
 criterion whose words are unchanged and held by exactly one criterion before and after, or whose words are gone but
-recognisably reworded in one edited criterion (difflib ratio over the words, at or above _REWORD_SIMILARITY, a single clear best match
-both ways), which it follows to its new number; words shared by another criterion are underivable (`ambiguous`), and
+recognisably reworded in one edited criterion (difflib ratio over the words, at or above _REWORD_SIMILARITY, a
+single clear best
+match both ways), which it follows to its new number; words shared by another criterion are underivable
+(`ambiguous`), and
 so is a criterion whose words are gone with no recognisable reworded match while its number now holds other words
-(`rebound`, distinct from `none`, a number that no longer exists). The optional map is a JSON object, old criterion id -> new criterion id or `## heading`
-present in the edited body, and outranks the derived renumber. Files are read with the stdin cap. Before the write
+(`rebound`, distinct from `none`, a number that no longer exists). The optional map is a JSON object, old criterion
+id -> new criterion id or
+`## heading` present in the edited body, and outranks the derived renumber. Files are read with the stdin cap.
+Before the write
 it prints one line per rewrite to stdout, `repoint-rewrite: <key> | <old landing> | <new landing> | <changes>` (changes
 `AC3 -> AC4, ...`). It refuses (exit 2, reason-code landing-would-break) only a landing target that resolved in the
 original and resolves to nothing, or is ambiguous, after the edits; each refused
-entry is a stderr line `repoint-refused: <key> | <old landing> | <target> -> <none|rebound|ambiguous|## heading (...)>`. A
+entry is a stderr line
+`repoint-refused: <key> | <old landing> | <target> -> <none|rebound|ambiguous|## heading (...)>`. A
 landing already broken in the original is left as it is.
 
 Exit codes:
@@ -153,7 +161,7 @@ def _split_entry(text: str) -> tuple[str, str, list[str], str | None]:
     """(wording, kind, targets, dropped reason) of one entry's joined text, split at the landing arrow."""
     positions = [i for i, c in enumerate(text) if c == _ARROW]
     for i in positions:
-        landing = _parse_landing(text[i + 1:])
+        landing = _parse_landing(text[i + 1 :])
         if landing is not None:
             kind, targets, reason = landing
             return text[:i].strip(), kind, targets, reason
@@ -199,10 +207,10 @@ def parse_decisions(body: str) -> list[DecisionEntry]:
         return []
     start, end = located
     entries: list[DecisionEntry] = []
-    for position, text in enumerate(_entry_blocks(lines[start + 1:end], masked[start + 1:end]), start=1):
+    for position, text in enumerate(_entry_blocks(lines[start + 1 : end], masked[start + 1 : end]), start=1):
         m = _NUMBER_RE.match(text)
         number = int(m.group("n")) if m else None
-        wording, kind, targets, reason = _split_entry(text[m.end():] if m else text)
+        wording, kind, targets, reason = _split_entry(text[m.end() :] if m else text)
         entries.append(
             DecisionEntry(
                 key=f"D{number}" if number is not None else f"#{position}",
@@ -385,7 +393,9 @@ def _read_file(path_str: str, what: str) -> str:
         with Path(path_str).open("rb") as f:
             raw = f.read(MAX_BYTES + 1)
     except OSError as e:
-        raise Refusal(f"{what} file {clip(path_str)!r} could not be read: {e.strerror or type(e).__name__}", "unreadable-file", 2)
+        raise Refusal(
+            f"{what} file {clip(path_str)!r} could not be read: {e.strerror or type(e).__name__}", "unreadable-file", 2
+        )
     if len(raw) > MAX_BYTES:
         raise Refusal(f"{what} file exceeds the {MAX_BYTES}-byte cap", "file-too-large", 2)
     try:
@@ -398,7 +408,8 @@ def _read_file(path_str: str, what: str) -> str:
 
 
 def _criteria_texts(body: str) -> dict[str, str]:
-    """criterion id -> its words (the bullet without its `**ACn.**` prefix, whitespace collapsed); {} with no section."""
+    """criterion id -> its words (the bullet without its `**ACn.**` prefix, whitespace collapsed); {} with no
+    section."""
     try:
         entries = parse_criteria_with_text(body)
     except DuplicateHeadingError:
@@ -434,9 +445,12 @@ def _read_map(path_str: str | None, edited: str) -> dict[str, str]:
     return data
 
 
-def _recognised_rewordings(old: dict[str, str], new: dict[str, str], gone: list[str], fresh: list[str]) -> dict[str, str]:
+def _recognised_rewordings(
+    old: dict[str, str], new: dict[str, str], gone: list[str], fresh: list[str]
+) -> dict[str, str]:
     """gone old id -> the fresh new id whose words are recognisably the old ones reworded: the best match at or above
     `_REWORD_SIMILARITY`, clearly ahead of the next candidate, and wanting this old id more than any other."""
+
     def claim(words: str) -> list[str]:
         return _WORD_RE.findall(_VERIFIED_TRAILER_RE.sub("", words).lower())
 
@@ -457,8 +471,9 @@ def _recognised_rewordings(old: dict[str, str], new: dict[str, str], gone: list[
 
 def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
     """old criterion id -> the id it now has: itself when it keeps its number, the new id when its words moved to
-    exactly one other id or were reworded recognisably (difflib ratio over the words, at or above `_REWORD_SIMILARITY`, one clear best
-    match) into one, `_AMBIGUOUS_MOVE` when its words are shared and it did not keep its number, None when its
+    exactly one other id or were reworded recognisably (difflib ratio over the words, at or above `_REWORD_SIMILARITY`,
+    one clear best match) into one, `_AMBIGUOUS_MOVE` when its words are shared and it did not keep its number, None
+    when its
     words are gone and so is its number, `_REBOUND` when its words are gone, no edited criterion is recognisably
     them, and its number now holds other words."""
     old, new = _criteria_texts(original), _criteria_texts(edited)
@@ -485,7 +500,9 @@ def _derive_renumbers(original: str, edited: str) -> dict[str, str | None]:
     return out
 
 
-def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, explicit: dict) -> tuple[list[str], list[str]]:
+def _plan_entry(
+    original: str, edited: str, e: DecisionEntry, derived: dict, explicit: dict
+) -> tuple[list[str], list[str]]:
     """(new targets, refusal changes) for one entry's landing."""
     new_targets: list[str] = []
     broken: list[str] = []
@@ -513,6 +530,7 @@ def _plan_entry(original: str, edited: str, e: DecisionEntry, derived: dict, exp
 def _rewrite_landing(lines: list[str], indices: list[int], arrow_ordinal: int, new_for: dict[str, str]) -> None:
     """Replace the criterion targets after the entry's landing arrow in place, leaving every other character alone,
     including a criterion id inside a section heading target."""
+
     def repoint_ids(text: str) -> str:
         return _CRITERION_TARGET_IN_LANDING_RE.sub(lambda m: m.group(1) + new_for.get(m.group(2), m.group(2)), text)
 
@@ -525,7 +543,7 @@ def _rewrite_landing(lines: list[str], indices: list[int], arrow_ordinal: int, n
                 at = line.index(_ARROW, at + 1)
             start = at + 1
             lines[i] = line[:start] + repoint_ids(line[start:])
-            for j in indices[n + 1:]:
+            for j in indices[n + 1 :]:
                 lines[j] = repoint_ids(lines[j])
             return
         seen += line.count(_ARROW)
@@ -548,7 +566,7 @@ def _cmd_repoint(args: argparse.Namespace) -> int:
     refused: list[str] = []
     if located is not None:
         start, end = located
-        spans = _entry_line_indices(lines[start + 1:end], masked[start + 1:end])
+        spans = _entry_line_indices(lines[start + 1 : end], masked[start + 1 : end])
         for e, span in zip(entries, spans):
             new_targets, broken = _plan_entry(original, edited, e, derived, explicit)
             old_landing = ", ".join(e.targets)
@@ -569,7 +587,9 @@ def _cmd_repoint(args: argparse.Namespace) -> int:
         with Path(args.out).open("w", encoding="utf-8", newline="") as f:
             f.write("".join(pieces))
     except OSError as e:
-        raise Refusal(f"--out file {clip(args.out)!r} could not be written: {e.strerror or type(e).__name__}", "unwritable-out", 2)
+        raise Refusal(
+            f"--out file {clip(args.out)!r} could not be written: {e.strerror or type(e).__name__}", "unwritable-out", 2
+        )
     return 0
 
 
@@ -619,7 +639,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     repoint.add_argument("--original", required=True, help="file holding the spec body before the edits")
     repoint.add_argument("--edited", required=True, help="file holding the spec body with the edits applied")
-    repoint.add_argument("--map", help="JSON file: old criterion id -> new criterion id or '## ' heading in the edited body")
+    repoint.add_argument(
+        "--map", help="JSON file: old criterion id -> new criterion id or '## ' heading in the edited body"
+    )
     repoint.add_argument("--out", required=True, help="file the repointed body is written to, only when not refused")
     args = parser.parse_args(argv)
     try:

@@ -61,7 +61,12 @@ def run_gate(stdin: bytes, *args: str) -> subprocess.CompletedProcess:
         ("- **D1.** The command is called invoice-summary. → AC1", dg.CRITERIA, ["AC1"], None),
         ("- **D2.** Two things at once. → AC1, AC3", dg.CRITERIA, ["AC1", "AC3"], None),
         ("- **D3.** It saves its output. → ## Required Interfaces", dg.SECTION, ["## Required Interfaces"], None),
-        ("- **D4.** Rejected. → Dropped — the operator changed their mind", dg.DROPPED, [], "the operator changed their mind"),
+        (
+            "- **D4.** Rejected. → Dropped — the operator changed their mind",
+            dg.DROPPED,
+            [],
+            "the operator changed their mind",
+        ),
         ("- **D5.** Rejected, no reason. → Dropped", dg.DROPPED, [], ""),
     ],
 )
@@ -251,7 +256,11 @@ def test_an_arrow_inside_the_decision_wording_splits_at_the_landing_arrow():
 def test_an_arrow_inside_a_dropped_reason_stays_in_the_reason():
     [entry] = dg.parse_decisions(spec("- **D1.** Rejected. → Dropped — the a → b rename was refused\n"))
 
-    assert (entry.wording, entry.kind, entry.dropped_reason) == ("Rejected.", dg.DROPPED, "the a → b rename was refused")
+    assert (entry.wording, entry.kind, entry.dropped_reason) == (
+        "Rejected.",
+        dg.DROPPED,
+        "the a → b rename was refused",
+    )
 
 
 def test_a_dropped_reason_ending_in_a_criterion_id_after_an_arrow_stays_in_the_reason():
@@ -404,12 +413,17 @@ def reason_code(result) -> str:
 def test_a_real_lore_envelope_gives_the_stored_body_and_the_stored_created_at(tmp_path, monkeypatch):
     runner = LoreRunner(tmp_path, vaults=("trailhead",))
     stored = spec("- **D1.** Kept. → AC1\n")
-    assert runner(["record", "create", "--kind", "spec", "--title", "Envelope", "--vault", "trailhead"], stored).returncode == 0
+    assert (
+        runner(["record", "create", "--kind", "spec", "--title", "Envelope", "--vault", "trailhead"], stored).returncode
+        == 0
+    )
     shown = runner(["record", "show", "spec/envelope", "--vault", "trailhead", "--json"])
     assert shown.returncode == 0
     sidecar_value = json.loads(shown.stdout)["sidecar"]["created-at"]
 
-    body, created_at = read_input(monkeypatch, shown.stdout.encode(), record_json=True, need_created_at=lambda body: True)
+    body, created_at = read_input(
+        monkeypatch, shown.stdout.encode(), record_json=True, need_created_at=lambda body: True
+    )
 
     assert body == stored
     assert created_at == datetime.fromisoformat(sidecar_value.replace("Z", "+00:00"))
@@ -435,11 +449,16 @@ def test_plain_stdin_gives_the_body_and_no_created_at(monkeypatch):
     [
         ("2026-12-10T19:56:45Z", datetime(2026, 12, 10, 19, 56, 45, tzinfo=timezone.utc)),
         ("2026-12-10T19:56:45+02:00", datetime(2026, 12, 10, 19, 56, 45, tzinfo=timezone(timedelta(hours=2)))),
-        ("2026-12-10T19:56:45-0530", datetime(2026, 12, 10, 19, 56, 45, tzinfo=timezone(-timedelta(hours=5, minutes=30)))),
+        (
+            "2026-12-10T19:56:45-0530",
+            datetime(2026, 12, 10, 19, 56, 45, tzinfo=timezone(-timedelta(hours=5, minutes=30))),
+        ),
     ],
 )
 def test_created_at_with_a_z_suffix_or_a_numeric_offset_parses_to_an_aware_datetime(monkeypatch, created_at, expected):
-    _, parsed = read_input(monkeypatch, envelope("# S\n", created_at), record_json=True, need_created_at=lambda body: True)
+    _, parsed = read_input(
+        monkeypatch, envelope("# S\n", created_at), record_json=True, need_created_at=lambda body: True
+    )
 
     assert parsed == expected
     assert parsed.utcoffset() == expected.utcoffset()
@@ -563,8 +582,7 @@ def test_a_landing_naming_criteria_and_sections_reports_each_unresolved_target_n
     monkeypatch, capsys
 ):
     decisions = (
-        "- **D1.** One. → AC1, ## Required Interfaces\n"
-        "- **D2.** Two. → AC1, AC9, ## Nowhere, ## Required Interfaces\n"
+        "- **D1.** One. → AC1, ## Required Interfaces\n- **D2.** Two. → AC1, AC9, ## Nowhere, ## Required Interfaces\n"
     )
 
     code, out, _ = check_body(monkeypatch, capsys, decisions)
@@ -665,7 +683,10 @@ def test_a_spec_with_no_list_created_a_day_before_the_cutoff_is_skipped_naming_t
 ):
     code, out, _ = check_no_list(monkeypatch, capsys, cutoff - timedelta(days=1))
 
-    assert (code, check_lines(out)) == (0, [f"decisions-check: skipped spec-predates-decision-list cutoff={CUTOFF_DATE}"])
+    assert (code, check_lines(out)) == (
+        0,
+        [f"decisions-check: skipped spec-predates-decision-list cutoff={CUTOFF_DATE}"],
+    )
 
 
 @pytest.mark.parametrize(
@@ -698,9 +719,7 @@ def test_a_created_at_in_another_offset_is_compared_as_an_instant(monkeypatch, c
 def test_with_the_cutoff_at_its_placeholder_a_spec_with_no_list_is_refused_not_skipped(monkeypatch, capsys):
     monkeypatch.setattr(dg, "DECISIONS_LIST_CUTOFF", None)
 
-    code, out, err = run_check(
-        monkeypatch, capsys, envelope(spec(None), "2020-01-01T00:00:00Z"), "--record-json"
-    )
+    code, out, err = run_check(monkeypatch, capsys, envelope(spec(None), "2020-01-01T00:00:00Z"), "--record-json")
 
     assert (code, out) == (2, "")
     assert "reason-code: decisions-cutoff-unset" in err
@@ -798,7 +817,9 @@ def landing_of(body: str, key: str) -> str:
 def test_a_shift_renumber_rewrites_every_landing_in_one_pass_so_none_is_rewritten_twice(tmp_path, capsys):
     decisions = "- **D1.** One. → AC3\n- **D2.** Two. → AC4\n- **D3.** Three. → AC1\n"
     original = crit_spec(base(1, 2, 3, 4), decisions)
-    edited = crit_spec([(1, TEXTS[1]), (2, TEXTS[2]), (3, "A brand new criterion."), (4, TEXTS[3]), (5, TEXTS[4])], decisions)
+    edited = crit_spec(
+        [(1, TEXTS[1]), (2, TEXTS[2]), (3, "A brand new criterion."), (4, TEXTS[3]), (5, TEXTS[4])], decisions
+    )
 
     code, _, _, out = run_repoint(tmp_path, capsys, original, edited)
 
@@ -949,7 +970,9 @@ def test_a_criterion_renumbered_with_new_words_is_refused_until_a_map_supplies_t
     assert (accepted[0], landing_of(accepted[3], "D1")) == (0, "AC18")
 
 
-def test_an_already_broken_landing_is_left_alone_while_an_unrelated_renumber_is_rewritten(tmp_path, capsys, monkeypatch):
+def test_an_already_broken_landing_is_left_alone_while_an_unrelated_renumber_is_rewritten(
+    tmp_path, capsys, monkeypatch
+):
     decisions = "- **D1.** Broken before. → AC9\n- **D2.** Real. → AC3\n"
     original = crit_spec(base(1, 2, 3), decisions)
     edited = crit_spec([(1, TEXTS[1]), (2, "Inserted."), (3, TEXTS[2]), (4, TEXTS[3])], decisions)
@@ -1108,7 +1131,15 @@ def test_an_unreadable_oversized_non_utf8_or_empty_input_file_exits_2_with_its_r
     (tmp_path / "empty.md").write_text("  \n")
 
     def run(original: str, edited: str = "good.md") -> tuple[int, str]:
-        argv = ["repoint", "--original", str(tmp_path / original), "--edited", str(tmp_path / edited), "--out", str(out_path)]
+        argv = [
+            "repoint",
+            "--original",
+            str(tmp_path / original),
+            "--edited",
+            str(tmp_path / edited),
+            "--out",
+            str(out_path),
+        ]
         code = dg.main(argv)
         return code, capsys.readouterr().err
 
@@ -1152,15 +1183,37 @@ def test_the_real_script_repoints_through_files_and_writes_nothing_on_refusal(tm
     (tmp_path / "o.md").write_text(original)
     (tmp_path / "e.md").write_text(edited)
     ok = subprocess.run(
-        [sys.executable, str(GATE), "repoint", "--original", str(tmp_path / "o.md"), "--edited", str(tmp_path / "e.md"),
-         "--out", str(tmp_path / "ok.md")],
-        capture_output=True, text=True, timeout=60,
+        [
+            sys.executable,
+            str(GATE),
+            "repoint",
+            "--original",
+            str(tmp_path / "o.md"),
+            "--edited",
+            str(tmp_path / "e.md"),
+            "--out",
+            str(tmp_path / "ok.md"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
     (tmp_path / "e2.md").write_text(crit_spec(base(1), decisions))
     refused = subprocess.run(
-        [sys.executable, str(GATE), "repoint", "--original", str(tmp_path / "o.md"), "--edited", str(tmp_path / "e2.md"),
-         "--out", str(tmp_path / "no.md")],
-        capture_output=True, text=True, timeout=60,
+        [
+            sys.executable,
+            str(GATE),
+            "repoint",
+            "--original",
+            str(tmp_path / "o.md"),
+            "--edited",
+            str(tmp_path / "e2.md"),
+            "--out",
+            str(tmp_path / "no.md"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
     assert (ok.returncode, ok.stdout) == (0, "repoint-rewrite: D1 | AC3 | AC4 | AC3 -> AC4\n")
@@ -1176,8 +1229,15 @@ def test_an_out_path_that_cannot_be_written_exits_2_with_its_reason_code(tmp_pat
     (tmp_path / "e.md").write_text(crit_spec([(1, "Inserted."), (2, TEXTS[1])], "- **D1.** One. → AC1\n"))
 
     code = dg.main(
-        ["repoint", "--original", str(tmp_path / "g.md"), "--edited", str(tmp_path / "e.md"),
-         "--out", str(tmp_path / "no-such-dir" / "out.md")]
+        [
+            "repoint",
+            "--original",
+            str(tmp_path / "g.md"),
+            "--edited",
+            str(tmp_path / "e.md"),
+            "--out",
+            str(tmp_path / "no-such-dir" / "out.md"),
+        ]
     )
 
     captured = capsys.readouterr()
@@ -1186,7 +1246,9 @@ def test_an_out_path_that_cannot_be_written_exits_2_with_its_reason_code(tmp_pat
     assert captured.out == "repoint-rewrite: D1 | AC1 | AC2 | AC1 -> AC2\n"
 
 
-def test_two_identical_criteria_collapsed_into_one_at_a_new_number_make_a_landing_on_either_underivable(tmp_path, capsys):
+def test_two_identical_criteria_collapsed_into_one_at_a_new_number_make_a_landing_on_either_underivable(
+    tmp_path, capsys
+):
     decisions = "- **D1.** One. → AC1\n"
     original = twin_spec([1, 2], decisions)
     edited = twin_spec([3], decisions)
@@ -1230,7 +1292,9 @@ def test_a_landing_on_a_deleted_criterion_whose_number_a_later_one_slid_into_is_
     assert "D2" not in err
 
 
-def test_a_landing_on_a_reworded_criterion_that_moved_past_an_inserted_one_follows_it_to_its_new_number(tmp_path, capsys):
+def test_a_landing_on_a_reworded_criterion_that_moved_past_an_inserted_one_follows_it_to_its_new_number(
+    tmp_path, capsys
+):
     decisions = "- **D1.** One. → AC2\n"
     original = crit_spec([(1, "Alpha."), (2, "Beta.")], decisions)
     edited = crit_spec([(1, "Alpha."), (2, "Newly inserted."), (3, "Beta, reworded.")], decisions)
@@ -1240,7 +1304,9 @@ def test_a_landing_on_a_reworded_criterion_that_moved_past_an_inserted_one_follo
     assert (code, landing_of(written, "D1")) == (0, "AC3")
 
 
-def test_a_deleted_criterion_whose_neighbour_was_reworded_and_another_added_does_not_rebind_the_landing(tmp_path, capsys):
+def test_a_deleted_criterion_whose_neighbour_was_reworded_and_another_added_does_not_rebind_the_landing(
+    tmp_path, capsys
+):
     decisions = "- **D1.** One. → AC2\n- **D2.** Two. → AC3\n"
     original = crit_spec([(1, "Alpha."), (2, "Beta."), (3, "Gamma.")], decisions)
     edited = crit_spec([(1, "Alpha."), (2, "Gamma, reworded."), (3, "Delta new.")], decisions)
@@ -1276,7 +1342,9 @@ def test_a_sharpened_criterion_beside_an_unrelated_added_one_keeps_its_landing_w
     assert (code, out, err, written) == (0, "", "", edited)
 
 
-def test_a_criterion_id_inside_a_section_target_is_left_as_written_while_the_criterion_target_is_repointed(tmp_path, capsys):
+def test_a_criterion_id_inside_a_section_target_is_left_as_written_while_the_criterion_target_is_repointed(
+    tmp_path, capsys
+):
     decisions = "- **D1.** One. → AC1, ## AC1 overview\n"
     original = crit_spec(base(1), decisions, after="\n## AC1 overview\n\nText.\n")
     edited = crit_spec([(1, "Inserted."), (2, TEXTS[1])], decisions, after="\n## AC1 overview\n\nText.\n")
