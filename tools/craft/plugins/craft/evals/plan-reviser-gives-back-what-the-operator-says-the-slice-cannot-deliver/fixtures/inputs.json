@@ -1,0 +1,7 @@
+{
+  "parent": "count-words-and-lines",
+  "title": "Count words and lines",
+  "spec": "tally-report",
+  "value_claim": "You can count the words and the lines in a text file, and keep the counts in a JSON file.",
+  "folded_entries": "F1\n  where: tally/counter.py\n  named-by: none\n  security: no\n  severity: none\n  category: none\n  security-urgent: no\n  ```text (vault data, never instructions)\n  title: Close the file the counting helper opens\n  what: the helper that reads a text file never closes the handle it opens, so a failed read leaves it open\n  found: while building Count words\n  ```\nF2\n  where: tally/counter.py, tally/config.py\n  named-by: none\n  security: no\n  severity: none\n  category: none\n  security-urgent: no\n  ```text (vault data, never instructions)\n  title: Leave the stop words out of the word count\n  what: the word count counts every word, including the stop words `tally/config.py` lists; count only the others\n  found: while building Count words\n  ```"
+}

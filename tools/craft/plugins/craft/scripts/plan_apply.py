@@ -35,9 +35,13 @@ says how many writes had landed, and a re-run resumes.
                 codes, revision-not-readable (and revision-keys, bad-type, bad-id from `check_file`), inputs-missing,
                 inputs-mismatch, no-revision-base, no-plan, task-unreadable, bad-reply, narrowing-changed,
                 out-of-scope-change, decision-ids-changed, question-changed, override-claim-mismatch,
-                unclaimed-call-change, answer-claim-mismatch, critical-not-found, spec-change-not-parked.
+                unclaimed-call-change, answer-claim-mismatch, critical-not-found, spec-change-not-parked,
+                scope-claim-mismatch, covers-malformed, plan_write.py's narrowing codes (narrowing-not-on-coverage,
+                narrowing-drops-everything), entry-not-folded-here, and the covers gate's code for a narrowing it
+                refuses.
 
-`revision.json` is `{answered: [Q<n>], overridden: [D<n>], criticals: [C<n>], spec_change: bool}`, each list one id at
+`revision.json` is `{answered: [Q<n>], overridden: [D<n>], criticals: [C<n>], spec_change: bool, given_back: [F<n>],
+dropped: [AC<n>]}`, each list one id at
 most once. It is the reviser's claim of what it did, and the script checks every part of it against the plan it
 compares itself, never taking it as a record of anything:
 
@@ -48,12 +52,19 @@ compares itself, never taking it as a record of anything:
                   disposition for them: only the operator's own reply settles a Critical.
     spec_change   true when the operator's words would change the spec; the revised plan must then hold a new parked
                   question that names `/lore:correct`. The spec is never written by this script.
+    given_back    exactly the entries the revised plan's `give_backs` lists.
+    dropped       exactly the criteria the revised narrowing drops that the current one does not.
 
 The current plan is what the records hold (`read_current`): the `## Plan` section, the narrowing line and the child
 tasks. The revised plan may change a goal, a design, the axioms, the unknowns, the reviewability line, the calls made
-alone (their text only), the parked questions (new ones only) and the tasks. It may not change the narrowing, give
-back an entry, add prior art or change the design doc (out-of-scope-change, narrowing-changed), add or remove a call
-(decision-ids-changed) or change or remove a parked question (question-changed).
+alone (their text only), the parked questions (new ones only) and the tasks. It may give back a follow-up entry still
+folded into the parent (`give_backs` lists only the entries this revision gives back: one given back earlier is open
+on the spec and no longer folded) and drop more criteria (its narrowing names every criterion dropped so far; the new
+ones must be on the parent's coverage lines, at least one criterion must stay, and the reduced lists are certified with
+covers_gate.py). Either one reshapes the plan, so the council reviews it again. It may not restore a dropped criterion
+or reword the narrowing without dropping more (narrowing-changed), add prior art or change the design doc
+(out-of-scope-change), add or remove a call (decision-ids-changed) or change or remove a parked question
+(question-changed).
 
 The writes, in this order, each skipped when it has already landed:
 
@@ -63,7 +74,12 @@ The writes, in this order, each skipped when it has already landed:
                    not written at all.
     drop-child     one per child task the revised plan no longer lists.
     parent-plan    the parent's `## Plan` section, written once against the revision just read: the revised plan's
-                   lines, then the blocks the operator's calls live in. Every other line of the parent stays as it was.
+                   lines (its `**Given back:**` block lists every entry given back so far, at the design or at a
+                   revision), then the blocks the operator's calls live in. A narrowing rewrites the coverage lines and
+                   the `**Narrowed:**` line, and a give-back takes its entry off the `**Folds:**` line; every other
+                   line of the parent stays as it was.
+    reopen-entry   one per give-back: the entry goes from `folded into` the parent back to `open` on the spec, with
+                   its reason.
     clear-mark     (unchanged only) the label `craft/plan-council-pending` removed.
 
 The blocks. `**Answers:**` holds `- Q<n>. <the operator's words>` (plan_approve.read_answers reads it) and
@@ -112,6 +128,7 @@ import plan_write  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, safe  # noqa: E402
+import slice_create  # noqa: E402
 from slice_create import IntentLog, Write  # noqa: E402
 
 PROG = "plan_apply.py"
@@ -126,9 +143,10 @@ OVERRIDES_LABEL = "Overrides"
 REVISIONS_LABEL = "Revisions"
 MAX_WORDS_BYTES = 32 * 1024
 SPEC_FIX = "/lore:correct"
-REVISION_KEYS = ("answered", "overridden", "criticals", "spec_change")
+REVISION_KEYS = ("answered", "overridden", "criticals", "spec_change", "given_back", "dropped")
 _ID = {"answered": re.compile(r"Q[1-9][0-9]*"), "overridden": re.compile(r"D[1-9][0-9]*"),
-       "criticals": re.compile(r"C[1-9][0-9]*")}
+       "criticals": re.compile(r"C[1-9][0-9]*"), "given_back": re.compile(r"F[1-9][0-9]*"),
+       "dropped": re.compile(r"AC[1-9][0-9]*")}
 _OVERRIDE_LINE = re.compile(r"^- (D[1-9][0-9]*)\. (.+)$")
 _CHILD = re.compile(
     r"\*\*Delivers:\*\* (.*?)((?:\nResolves spec/[^#\s]+#F[1-9][0-9]*)*)\n\n\*\*Test contract:\*\*\n\n(.*)\n\n"
@@ -143,8 +161,10 @@ _REMEDIES = {
     "no-plan": "the parent holds no plan section; plan it first",
     "task-unreadable": "a child task's body is not in the form the plan wrote; correct it by hand, then revise again",
     "bad-reply": "reply in the form the stop shows",
-    "narrowing-changed": "a revision may not change the narrowing; revise again, leaving it as it is",
-    "out-of-scope-change": "a revision may not give back an entry, add prior art or change the design doc",
+    "narrowing-changed": "a revision may only drop more criteria: keep every criterion already dropped and the "
+                         "narrowing as it is when nothing more is dropped",
+    "out-of-scope-change": "a revision may not add prior art or change the design doc",
+    "scope-claim-mismatch": "claim exactly the entries the revision gives back and the criteria it newly drops",
     "decision-ids-changed": "a revision may reword a call made alone but not add or remove one",
     "question-changed": "a revision may add a parked question but not change or remove one the plan holds",
     "override-claim-mismatch": (
@@ -334,16 +354,44 @@ def _rendered(plan: dict) -> tuple[list[dict], list[dict]]:
     return plan_write.read_plan_calls(body)
 
 
-def _check_scope(cur: Current, plan: dict) -> None:
-    now = cur.plan["narrowing"]
-    wanted = plan_write._one(plan["narrowing"]) if plan["narrowing"] is not None else None
-    if (now or None) != wanted:
-        raise _bad("narrowing-changed", "the revised plan changes the narrowing")
-    if (plan["give_backs"] or plan["prior_art"] or plan["design_doc"] != cur.plan["design_doc"]
+def _coverage(body: str, label: str) -> list[str]:
+    try:
+        return plan_prepare._ids(body, label)
+    except plan_prepare._Outcome:
+        raise _bad("covers-malformed", f"the parent's **{label}:** line is not a list of ACn ids") from None
+
+
+def _check_scope(cur: Current, plan: dict) -> tuple[list[str], plan_write.Narrowing | None]:
+    """(the criteria the revised plan newly drops, the narrowing to write or None), after refusing a revision that
+    adds prior art, changes the design doc, or restores, rewords or empties the narrowing. A revision may drop more
+    criteria: its narrowing names every criterion dropped so far, and the new ones must be on the parent's coverage
+    lines as the records hold them now."""
+    if (plan["prior_art"] or plan["design_doc"] != cur.plan["design_doc"]
             or plan["design_doc_repo"] != cur.plan["design_doc_repo"]):
-        raise _bad(
-            "out-of-scope-change", "the revised plan gives back an entry, adds prior art or changes the design doc"
-        )
+        raise _bad("out-of-scope-change", "the revised plan adds prior art or changes the design doc")
+    now = cur.plan["narrowing"] or None
+    wanted = plan_write._one(plan["narrowing"]) if plan["narrowing"] is not None else None
+    if now == wanted:
+        return [], None
+    held = (plan_shape.parse_narrowing(now) or ([], ""))[0] if now else []
+    parsed = plan_shape.parse_narrowing(wanted) if wanted is not None else None
+    if parsed is None:
+        raise _bad("narrowing-changed", "the revised plan restores the criteria the plan dropped")
+    dropped, reason = parsed
+    new = [c for c in dropped if c not in held]
+    if not set(held) <= set(dropped) or not new:
+        raise _bad("narrowing-changed", "the revised plan restores a dropped criterion or rewords the narrowing")
+    body = cur.read.body
+    step = plan_write._narrowing(f"dropped {', '.join(new)} — {reason}", _coverage(body, "Covers"),
+                                 _coverage(body, "Partially covers"))
+    return new, plan_write.Narrowing(dropped, step.reason, step.covers, step.partial)
+
+
+def _check_scope_claim(revision: dict, plan: dict, dropped: list[str]) -> None:
+    if (set(revision["given_back"]) != {b["entry"] for b in plan["give_backs"]}
+            or set(revision["dropped"]) != set(dropped)):
+        raise _bad("scope-claim-mismatch",
+                   "the claim of entries given back or criteria dropped does not match the revised plan")
 
 
 def _check_calls(cur: Current, decisions: list[dict], questions: list[dict]) -> set[str]:
@@ -492,8 +540,10 @@ def build_writes(ctx: plan_write.Ctx, cur: Current, plan: dict, route: str) -> l
                 pending=lambda name=name: not _dropped(ctx, name), landed=lambda name=name: _dropped(ctx, name)))
     writes.append(Write(
         f"{key}:parent-plan", "parent-plan", ctx.parent_id, lambda: "the plan sections", lambda: parent,
-        lambda: plan_write.write_parent(ctx, lambda body: _replace_plan(body, ctx.content)),
+        lambda: plan_write.write_parent(ctx, lambda body: _replace_plan(
+            plan_write.scope_lines(body, ctx.narrowing, ctx.given_back, ctx.spec), ctx.content)),
         pending=lambda: not plan_write._plan_landed(ctx), landed=lambda: plan_write._plan_landed(ctx)))
+    writes += plan_write.reopen_writes(ctx)
     if route == "unchanged":
         marked = lambda: PENDING_LABEL in ctx.labels()  # noqa: E731
         writes.append(Write(
@@ -556,22 +606,30 @@ def _run(args, runner, git) -> plan_write.Outcome:
     cur = read_current(runner, name)
     digest = hashlib.sha256(raw + text.encode("utf-8") + Path(args.revision).read_bytes()).hexdigest()[:12]
     ref, sha = _words_ref(words_path, run_dir), events.short_hash(text.encode("utf-8"))
-    full = (
-        plan_write._plan_content(plan) + "\n\n" + _blocks(cur.read.body, args.kind, said, revision, ref, sha, args.run)
-    )
+    given_back = {b["entry"]: plan_write._clip_reason(b["reason"]) for b in plan["give_backs"]}
+    listed = {b["entry"]: b["reason"] for b in plan_write.read_given_back(cur.read.body)}
+    content = plan_write._plan_content({**plan, "give_backs": [
+        {"entry": e, "reason": r} for e, r in {**listed, **given_back}.items()]})
+    full = content + "\n\n" + _blocks(cur.read.body, args.kind, said, revision, ref, sha, args.run)
     ctx = plan_write.Ctx(runner, name, args.run, inputs["spec"], repo, cur.read.vault, plan, plan_path, digest, inputs,
-                         base["revision"], {}, None, full.strip("\n"), git, children=dict(
+                         base["revision"], given_back, None, full.strip("\n"), git, children=dict(
                              (t, n) for t, n in cur.names.items()))
     log = IntentLog(run_dir / INTENT_FILE)
+    dropped: list[str] = []
     if not (plan_write._plan_landed(ctx) or any(e["key"] == f"{digest}:parent-plan" for e in log.events)):
         decisions, questions = _rendered(plan)
-        _check_scope(cur, plan)
+        dropped, ctx.narrowing = _check_scope(cur, plan)
         changed = _check_calls(cur, decisions, questions)
         _check_claim(revision, said, changed, cur, questions)
+        _check_scope_claim(revision, plan, dropped)
+        plan_write._check_entries(ctx)
+        if ctx.narrowing is not None:
+            slice_create._certify(sp.read_spec(runner, ctx.spec, ctx.vault).body, ctx.narrowing.covers,
+                                  ctx.narrowing.partial, [])
     titles = {t["title"] for t in plan["tasks"]}
     removed = sorted(n for t, n in cur.names.items() if t not in titles)
     held = {t["title"]: t for t in cur.plan["tasks"]}
-    reshaped = bool(removed) or any(
+    reshaped = bool(removed) or bool(given_back) or bool(dropped) or any(
         t["title"] not in held or _links(held[t["title"]]) != _links(_record_form(t)) for t in plan["tasks"])
     edited = [_edited_line(held[t["title"]], _record_form(t)) for t in plan["tasks"]
               if t["title"] in held and _task_shape(held[t["title"]]) != _task_shape(_record_form(t))]

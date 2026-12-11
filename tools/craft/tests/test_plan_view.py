@@ -99,12 +99,22 @@ def change_files(lore, kids):
     rewrite(lore, kids["First task"], "**Files:** a.py", "**Files:** a.py, b.py")
 
 
+def give_back(lore, kids):
+    rewrite(
+        lore,
+        PARENT,
+        "\n\n## Council Review",
+        "\n\n**Given back:**\n- F2. it waits on a vendor\n\n## Council Review",
+    )
+
+
 def change_dependency(lore, kids):
     assert lore(["record", "update", f"task/{kids['Second task']}", "--unset-depends-on", kids["First task"]],
                 body_of(lore, kids["Second task"])).returncode == 0
 
 
-@pytest.mark.parametrize("change", [disposition, answer, add_call, change_contract, change_files, change_dependency],
+@pytest.mark.parametrize("change", [disposition, answer, add_call, change_contract, change_files, change_dependency,
+                                    give_back],
                          ids=lambda f: f.__name__)
 def test_the_fingerprint_differs_when_the_plan_state_it_covers_changes(change, lore):
     kids = seed_plan(lore)
@@ -113,6 +123,15 @@ def test_the_fingerprint_differs_when_the_plan_state_it_covers_changes(change, l
     change(lore, kids)
 
     assert fingerprint(lore) != before
+
+
+def test_a_view_that_gave_nothing_back_fingerprints_the_same_with_or_without_the_given_back_key(lore):
+    seed_plan(lore)
+    view = plan_view.read_plan(lore, PARENT)
+
+    without = {k: v for k, v in view.items() if k != "given_back"}
+
+    assert view["given_back"] == [] and plan_view.fingerprint(without) == plan_view.fingerprint(view)
 
 
 def test_the_fingerprint_is_equal_for_two_reads_of_the_same_state(lore):

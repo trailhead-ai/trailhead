@@ -29,6 +29,8 @@ through). Sections, in this order, each left out when it has nothing to show (th
     Lowered by the council      each reviewer Critical the latest pass lowered, with the council's reason.
     Parked questions            each `Q<n>` with its options, costs and recommendation, and its answer once given.
     Narrowing                   the parent's `**Narrowed:**` line.
+    Given back to the spec      one `- F<n>: <reason>` line per follow-up entry the plan handed back, at the design or
+                                at a revision.
     Your choices                the replies the stop takes (below).
 
 Worker text is made one safe line (slice_render.plain), so no field can add a line that begins `- C<n>. `: only a
@@ -93,6 +95,7 @@ HEAD_CRITICALS = "Council Criticals"
 HEAD_DOWNGRADES = "Lowered by the council"
 HEAD_QUESTIONS = "Parked questions"
 HEAD_NARROWING = "Narrowing"
+HEAD_GIVEN_BACK = "Given back to the spec"
 HEAD_CHOICES = "Your choices"
 RECOMMEND_STEP = "recommend"
 RECOMMENDATION_FILE = "recommendation.json"
@@ -266,7 +269,7 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
                 notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False,
                 unadapted: list[str] = (), adapt_check_failed: bool = False,
                 move: dict | None = None, unavailable: str = "no recommendation was made",
-                critical_lines: dict | None = None) -> str:
+                critical_lines: dict | None = None, given_back: list[dict] = ()) -> str:
     """`move` is the judged move ({kind, reason, reply}) or None, `unavailable` the plain reason there is none, and
     `critical_lines` {C<n>: the worker's recommendation line} for the Criticals whose line was kept."""
     critical_lines = critical_lines or {}
@@ -313,6 +316,9 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
         out.append("")
     if narrowing:
         out += [f"## {HEAD_NARROWING}", "", plain(narrowing), ""]
+    if given_back:
+        out += [f"## {HEAD_GIVEN_BACK}", "", "The plan handed these follow-ups back to the spec, where a later slice "
+                "can take them up:", "", *(f"- {plain(g['entry'])}: {plain(g['reason'])}" for g in given_back), ""]
     open_critical = any(c["disposition"] is None for c in criticals)
     out += [f"## {HEAD_CHOICES}", "", *_choices(open_critical, pending, bool(questions), bool(calls), revision_pass)]
     return "\n".join(out) + "\n"

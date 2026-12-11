@@ -1414,6 +1414,13 @@
       ],
       "merge_only": true
     },
+    "plan-reviser-gives-back-what-the-operator-says-the-slice-cannot-deliver": {
+      "measures": [
+        "skills/plan/steps/revise.md",
+        "agents/plan-reviser.md",
+        "evals/_lib/stage_designer_inputs.py"
+      ]
+    },
     "plan-reviser-drops-a-designed-task-whose-criterion-adapt-removed": {
       "measures": [
         "skills/plan/steps/readapt.md",

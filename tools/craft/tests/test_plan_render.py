@@ -160,6 +160,15 @@ def test_a_narrowing_is_shown_and_its_absence_leaves_no_section():
     assert f"## {pr.HEAD_NARROWING}" not in shown()
 
 
+def test_the_entries_given_back_are_listed_with_their_reasons_and_none_leaves_no_section():
+    text = shown(given_back=[{"entry": "F2", "reason": "the vendor API is not ready"},
+                             {"entry": "F3", "reason": "it belongs to the next slice"}])
+
+    assert section(text, pr.HEAD_GIVEN_BACK).splitlines()[-2:] == [
+        "- F2: the vendor API is not ready", "- F3: it belongs to the next slice"]
+    assert f"## {pr.HEAD_GIVEN_BACK}" not in shown()
+
+
 def test_a_survey_that_ran_no_search_is_said_once_after_the_planned_tasks_and_before_the_workers_calls():
     text = shown(survey_ran_no_search=True)
 

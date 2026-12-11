@@ -258,6 +258,11 @@ body weighed as plan text. `evals/_lib/stage_recommender_inputs.py` stages the i
 fingerprint and open lists derived from the case's view. All are `merge_only` except
 `plan-recommender-approves-a-sound-plan-with-nothing-open`, core for the recommender's procedure.
 
+`plan-reviser-gives-back-what-the-operator-says-the-slice-cannot-deliver` runs the reviser's procedure
+(`skills/plan/steps/revise.md`) over a staged `revision-inputs.json` whose reply gives back a folded
+entry and drops a criterion, and judges the `plan.json` and `revision.json` it writes. It is core, the
+only case for that procedure.
+
 ### The test-rules cases
 
 `tests-a-registered-exporter-by-running-it`, `tests-a-changed-default-through-what-it-changes`,
