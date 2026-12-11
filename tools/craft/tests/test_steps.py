@@ -764,3 +764,41 @@ def test_a_worker_without_a_web_tool_may_be_handed_any_input_file(tmp_path, agen
     doc = _doc(_set("draft", "inputs", ["council-inputs.json"]))
 
     assert _load(tmp_path, agents, doc)["steps"]["draft"]["inputs"] == ["council-inputs.json"]
+
+
+def test_a_worker_step_with_on_failure_naming_a_step_loads_with_the_field_read_back(tmp_path, agents):
+    loaded = _load(tmp_path, agents, _doc(_set("draft", "on_failure", "stop")))
+    assert loaded["steps"]["draft"]["on_failure"] == "stop"
+    assert loaded["steps"]["each"]["on_failure"] is None
+
+
+def test_an_on_failure_naming_no_step_is_refused_with_its_own_code(tmp_path, agents):
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "on_failure", "nowhere")))
+    assert (err.code, err.step, err.field) == ("on-failure-unknown-step", "draft", "on_failure")
+
+
+def test_an_on_failure_naming_its_own_step_is_refused_with_its_own_code(tmp_path, agents):
+    err = _refusal(tmp_path, agents, _doc(_set("draft", "on_failure", "draft")))
+    assert (err.code, err.step, err.field) == ("on-failure-self", "draft", "on_failure")
+
+
+def test_an_on_failure_on_a_group_step_is_refused_with_its_own_code(tmp_path, agents):
+    err = _refusal(
+        tmp_path, agents,
+        _doc(_both(_group(("a", "safe", {}), ("b", "reader", {})), _set("draft", "on_failure", "stop")))
+    )
+    assert (err.code, err.step, err.field) == ("on-failure-on-group", "draft", "on_failure")
+
+
+@pytest.mark.parametrize("step", ["confirm", "each", "stop"], ids=["ask", "script", "end"])
+def test_an_on_failure_on_a_step_that_is_not_a_worker_is_refused_with_its_own_code(tmp_path, agents, step):
+    err = _refusal(tmp_path, agents, _doc(_set(step, "on_failure", "stop")))
+    assert (err.code, err.step, err.field) == ("on-failure-not-worker", step, "on_failure")
+
+
+def test_a_step_reached_only_through_an_on_failure_is_not_refused_as_unreachable(tmp_path, agents):
+    def add_rescue(doc):
+        doc["steps"].append({"name": "rescue", "kind": "end"})
+        _step(doc, "draft")["on_failure"] = "rescue"
+
+    assert "rescue" in _load(tmp_path, agents, _doc(add_rescue))["steps"]

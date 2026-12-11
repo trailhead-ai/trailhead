@@ -79,6 +79,7 @@ action's `step` and no other source:
 | `review`     | Council: four reviewers running.                               |
 | `synthesize` | Combining the four reviews into one list of findings.          |
 | `revise`     | A reviser is applying your words to the plan.                  |
+| `recommend`  | A recommender is weighing the plan for the stop.               |
 
 ### `worker`
 
@@ -96,7 +97,8 @@ branch> --attempt <the action's attempt> --worker-id <that
 id>`. It prints whether the report was valid. When it answers the verdict `running`, the worker has
 not finished and nothing was recorded: wait for its finish, then run the same `returned` again. A
 failed first attempt is started again by the next `next`, on the stronger model if the engine says
-so; a second failure parks the run. Then run `next`.
+so; a second failure parks the run, except at a step that names another step to go on to after a
+failure (the recommend step goes on to the stop). Then run `next`.
 
 ### `workers`
 

@@ -11,6 +11,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 import re
 import shutil
 import stat
@@ -41,6 +42,7 @@ import plan_dispose  # noqa: E402
 import plan_mark  # noqa: E402
 import plan_reply  # noqa: E402
 import plan_prepare  # noqa: E402
+import plan_recommend  # noqa: E402
 import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
@@ -628,8 +630,12 @@ def test_each_prepare_outcome_is_routed_by_the_shipped_step_file_and_stored_for_
     assert argv[argv.index("--spec") + 1] == PARENT
     result = plan_world.stub.results[0]
     assert (result["step"], result["outcome"]) == ("prepare", outcome)
-    assert first["step"] == steps.load_steps(
-        STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]["prepare"]["outcomes"][outcome]
+    prepare = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]["prepare"]
+    target = prepare["outcomes"][outcome]
+    if target == "brief":
+        assert plan_world.stub.stored["brief-result.json"]["outcome"] == "unavailable"
+        target = "stop"
+    assert first["step"] == target
 
 
 def test_a_run_a_refusal_ends_says_why_and_what_to_do(plan_world, lore):
@@ -694,12 +700,55 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
     assert loaded["write"]["outcomes"]["written"] == "council"
     assert loaded["stop"]["outcomes"] == {"approve": "approve", "reply": "dispose", "council": "council",
                                           "stop": "end"}
-    assert [loaded["dispose"]["outcomes"][o] for o in ("disposed", "revise", "refused", "stale")] == [
-        "stop", "mark", "stop", "stop"]
+    assert loaded["dispose"]["outcomes"]["revise"] == "mark"
     assert (loaded["mark"]["outcomes"]["marked"], loaded["revise"]["outcomes"]["revised"]) == ("revise", "apply")
-    assert [loaded["apply"]["outcomes"][o] for o in ("reshaped", "unchanged")] == ["council", "stop"]
+    assert loaded["apply"]["outcomes"]["reshaped"] == "council"
+    assert {"brief"} <= set(adapter_steps)
+    assert (loaded["brief"]["outcomes"], loaded["recommend"]["outcomes"]) == (
+        {"briefed": "recommend", "unavailable": "stop"}, {"recommended": "stop"})
+    assert (loaded["recommend"]["agent"], loaded["recommend"]["tools"], loaded["recommend"]["on_failure"]) == (
+        "plan-recommender", ["Read", "Write"], "stop")
+    assert loaded["recommend"]["files"] == {"recommended": ["recommendation.json"]}
+    assert loaded["recommend"]["file_checks"] == {}
     for step in loaded.values():
         assert set(step["outcomes"].values()) <= set(loaded), f"{step['name']} routes to a step the file lacks"
+    assert [n for n, s in loaded.items() if "stop" in s["outcomes"].values()] == ["brief", "recommend"]
+
+
+FORMER_ENTRIES_TO_THE_STOP = [
+    ("prepare", "stop"), ("prepare", "pending"), ("council", "refused"), ("collect", "refused"),
+    ("record", "recorded"), ("record", "stale"), ("record", "refused"), ("approve", "refused"),
+    ("dispose", "disposed"), ("dispose", "refused"), ("dispose", "stale"), ("mark", "refused"),
+    ("apply", "unchanged"), ("apply", "stale"), ("apply", "refused"),
+]
+
+
+@pytest.mark.parametrize("step, outcome", FORMER_ENTRIES_TO_THE_STOP,
+                         ids=[f"{s}-{o}" for s, o in FORMER_ENTRIES_TO_THE_STOP])
+def test_every_route_that_used_to_reach_the_stop_leads_the_engine_to_the_recommend_worker_first(
+    step, outcome, plan_world, lore, capsys, tmp_path
+):
+    assert outcome in plan_steps.OUTCOMES[step]
+    stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(plan_world)
+    doc = json.loads(STEP_FILE.read_text())
+    next(s for s in doc["steps"] if s["name"] == "stop")["outcomes"]["stop"] = step
+    plan_world.use(doc)
+    real = plan_world.stub.script
+
+    def forced(path, args):
+        if Path(path).name == "plan_steps.py" and args[args.index("--step") + 1] == step:
+            return subprocess.CompletedProcess([path], 0, json.dumps({"outcome": outcome}) + "\n", "")
+        return real(path, args)
+
+    plan_world.stub.script = forced
+    reply(plan_world, tmp_path, "stop")
+
+    action = plan_world.next().json
+
+    assert (action["action"], action["step"]) == ("worker", "recommend"), action
+    ran = [a[1][a[1].index("--step") + 1] for a in plan_world.stub.argvs if a[0] == "plan_steps.py"]
+    assert ran[-1] == "brief"
 
 
 # -- the design route on the engine: scout, gather, designer ----------------------------------------------------
@@ -886,11 +935,13 @@ def test_no_council_lens_branch_holds_a_web_tool():
      ("council-advocate", "Agent", "agent-can-start-agent"), ("council-advocate", "Bash", "agent-tool-not-declared"),
      ("council-synthesizer", "WebSearch", "agent-tool-not-declared"),
      ("council-synthesizer", "Agent", "agent-can-start-agent"), ("plan-reviser", "Agent", "agent-can-start-agent"),
-     ("plan-reviser", "Bash", "agent-tool-not-declared"), ("plan-reviser", "WebSearch", "agent-tool-not-declared")],
+     ("plan-reviser", "Bash", "agent-tool-not-declared"), ("plan-reviser", "WebSearch", "agent-tool-not-declared"),
+     ("plan-recommender", "Agent", "agent-can-start-agent"), ("plan-recommender", "Bash", "agent-tool-not-declared"),
+     ("plan-recommender", "WebSearch", "agent-tool-not-declared")],
     ids=["designer-agent", "designer-websearch", "designer-webfetch", "designer-bash", "scout-webfetch", "scout-grep",
          "builder-agent", "builder-bash", "breaker-agent", "breaker-bash", "attacker-agent", "attacker-bash",
          "advocate-agent", "advocate-bash", "synthesizer-websearch", "synthesizer-agent", "reviser-agent",
-         "reviser-bash", "reviser-websearch"],
+         "reviser-bash", "reviser-websearch", "recommender-agent", "recommender-bash", "recommender-websearch"],
 )
 def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_refused(agent, added, code, tmp_path):
     current = ", ".join(steps.agent_tools(AGENTS / f"{agent}.md"))
@@ -1993,6 +2044,9 @@ def stop_after_the_scout(world, lore, *, searches=0, before_stop=None) -> str:
         {"critical": [], "important": [], "minor": [], "corrections": []}))
     world.put_report(synth, outcome="synthesized", files=["council.json"])
     world.returned("w-synth", "worker")
+    action = world.next().json
+    assert action["step"] == "recommend", action
+    recommender_returns(world, action)
     if before_stop:
         before_stop(Path(scout["inputs"]["run_dir"]), scout)
     return shown_stop(world)[1]
@@ -2831,7 +2885,7 @@ def test_a_pending_council_runs_through_review_synthesis_and_record_and_clears_t
     world.put_report(synth, outcome="synthesized", files=["council.json"])
     assert world.returned("w-synth", "worker").json["verdict"] == "valid"
 
-    after = world.next().json
+    after = shown_stop(world)[0]
     assert (after["action"], after["step"]) == ("ask", "stop")
     assert "The council review was recorded: new Critical: C1." in Path(after["message_file"]).read_text()
 
@@ -2851,7 +2905,7 @@ def test_a_synthesis_that_drops_a_reviewer_critical_ends_the_run_refused_and_lea
     world.put_report(synth, outcome="synthesized", files=["council.json"])
     world.returned("w-synth", "worker")
 
-    after = world.next().json
+    after = shown_stop(world)[0]
 
     assert (after["action"], after["step"]) == ("ask", "stop")
     stored = world.stub.recorded[0]
@@ -2871,7 +2925,7 @@ def test_a_first_council_pass_that_fails_leaves_approval_refused_without_a_seede
         {"critical": [], "important": [], "minor": [], "corrections": []}))
     plan_world.put_report(synth, outcome="synthesized", files=["council.json"])
     plan_world.returned("w-synth", "worker")
-    assert plan_world.next().json["step"] == "stop"
+    assert shown_stop(plan_world)[0]["step"] == "stop"
     assert plan_world.stub.recorded[0]["fields"]["reason-code"] == ["critical-dropped"]
     answer_the_question(lore)
 
@@ -3330,8 +3384,21 @@ def stop_world(plan_world, lore, capsys, tmp_path, *, pending=False, answered=Tr
     return plan_world
 
 
+def recommender_returns(world, action, content=None):
+    """The recommend worker of `action` writes `content` (by default a recommendation made on the brief's plan
+    state) and its report comes back valid."""
+    if content is None:
+        brief = json.loads((Path(action["inputs"]["run_dir"]) / "recommend-inputs.json").read_text())
+        content = {"fingerprint": brief["fingerprint"], "kind": "council", "reason": "Run the council.",
+                   "reply": None, "criticals": []}
+    return worker_returns(world, action, "recommended", {"recommendation.json": content})
+
+
 def shown_stop(world) -> tuple[dict, str]:
     action = world.next().json
+    if action.get("step") == "recommend":
+        recommender_returns(world, action)
+        action = world.next().json
     assert (action["action"], action["step"]) == ("ask", "stop"), action
     return action, Path(action["message_file"]).read_text()
 
@@ -3692,7 +3759,7 @@ def test_a_revision_that_only_rewords_a_call_clears_the_mark_routes_unchanged_an
     tasks_before, plan_before = task_revisions(lore), parent_body(lore)
 
     revised_returns(plan_world, action, revised_plan(call="The database."), claim(overridden=["D1"]))
-    after = plan_world.next().json
+    after = shown_stop(plan_world)[0]
 
     stored = plan_world.stub.stored["apply-result.json"]
     body = parent_body(lore)
@@ -3719,7 +3786,7 @@ def test_one_reply_with_dispositions_an_answer_an_override_and_a_fix_is_applied_
 
     revised_returns(plan_world, action, revised_plan(call="The database."),
                     claim(answered=["Q1"], overridden=["D1"], criticals=["C2"]))
-    after = plan_world.next().json
+    after = shown_stop(plan_world)[0]
 
     body = parent_body(lore)
     stored = plan_world.stub.stored["apply-result.json"]
@@ -3753,7 +3820,7 @@ def test_a_revision_that_edits_only_a_kept_tasks_content_writes_it_clears_the_ma
     tasks = [edit(t) if t["title"] in edited else t for t in base]
 
     revised_returns(plan_world, action, revised_plan(tasks=tasks), claim())
-    after = plan_world.next().json
+    after = shown_stop(plan_world)[0]
 
     stored = plan_world.stub.stored["apply-result.json"]
     second = children_by_title(lore)["Second task"][0]
@@ -3782,7 +3849,7 @@ def test_a_revision_that_edits_two_linked_tasks_files_still_skips_the_council_an
     revised_returns(plan_world, action,
                     revised_plan(tasks=with_second_and_third_files(["tools/craft/plugins/craft/scripts/other.py"])),
                     claim())
-    after = plan_world.next().json
+    after = shown_stop(plan_world)[0]
 
     stored = plan_world.stub.stored["apply-result.json"]
     assert (stored["outcome"], (after["action"], after["step"])) == ("unchanged", ("ask", "stop"))
@@ -3804,7 +3871,7 @@ def test_a_revision_that_changes_two_fields_of_one_task_names_both_fields_in_the
              for t in three_task_plan()["tasks"]]
 
     revised_returns(plan_world, action, revised_plan(tasks=tasks), claim())
-    after = plan_world.next().json
+    after = shown_stop(plan_world)[0]
 
     assert plan_world.stub.stored["apply-result.json"]["fields"]["edited"] == ["delivers, files | Second task"]
     assert '"Second task" (delivers, files)' in Path(after["message_file"]).read_text()
@@ -3881,7 +3948,7 @@ def test_an_answer_is_recorded_on_the_parent_as_the_operators_own_words_and_the_
 
     revised_returns(plan_world, action, three_task_plan(), claim(answered=["Q1"]),
                     summary="Q1 answered: paging is not needed")
-    after = plan_world.next().json
+    after = shown_stop(plan_world)[0]
 
     body, message = parent_body(lore), Path(after["message_file"]).read_text()
     assert plan_approve.read_answers(body) == {"Q1": words}
@@ -4449,3 +4516,331 @@ def test_a_run_for_a_name_that_is_no_task_ends_at_prepare_with_no_parent_and_not
 
     assert plan_world.stub.results[0]["outcome"] == "refused"
     assert (ended["action"], ended["parent"], ended["continue"]) == ("end", None, None)
+
+
+# -- the recommend step on the engine: a brief, a worker, and the stop only after both --------------------------------
+
+
+def reach_the_recommender(world, lore, capsys, tmp_path, **stop):
+    stop_world(world, lore, capsys, tmp_path, **{"answered": False, **stop})
+    action = world.next().json
+    assert (action["action"], action["step"]) == ("worker", "recommend"), action
+    return action
+
+
+def test_a_run_reaching_the_stop_first_gets_the_brief_then_the_recommend_worker_and_the_stop_only_after_it_returns(
+    plan_world, lore, capsys, tmp_path
+):
+    action = reach_the_recommender(plan_world, lore, capsys, tmp_path)
+    root = Path(action["inputs"]["run_dir"])
+
+    assert action["agent"] == "plan-recommender"
+    assert [Path(p).name for p in action["procedure"]] == ["recommend.md"]
+    assert [a[1][a[1].index("--step") + 1] for a in plan_world.stub.argvs if a[0] == "plan_steps.py"] == [
+        "prepare", "brief"]
+    brief = json.loads((root / "recommend-inputs.json").read_text())
+    assert set(brief) == set(plan_recommend.INPUT_KEYS)
+    assert stat.S_IMODE((root / "recommend-inputs.json").stat().st_mode) == 0o600
+    assert plan_world.stub.stored["brief-result.json"]["outcome"] == "briefed"
+
+    recommender_returns(plan_world, action)
+    asked = plan_world.next().json
+
+    assert (asked["action"], asked["step"]) == ("ask", "stop")
+
+
+def test_a_recommendation_of_the_wrong_shape_is_accepted_at_the_report_and_the_run_goes_on_to_the_stop(
+    plan_world, lore, capsys, tmp_path
+):
+    action = reach_the_recommender(plan_world, lore, capsys, tmp_path)
+
+    got = recommender_returns(plan_world, action, {"nonsense": 1})
+    asked = plan_world.next().json
+
+    assert got.json["verdict"] == "valid"
+    assert (asked["action"], asked["step"]) == ("ask", "stop")
+
+
+def test_a_recommend_report_naming_no_json_object_is_refused_at_the_report(plan_world, lore, capsys, tmp_path):
+    action = reach_the_recommender(plan_world, lore, capsys, tmp_path)
+    (attempt_dir(action) / "recommendation.json").write_text("[1, 2]")
+    report = {"outcome": "recommended", "summary": "Did it.", "decision": None, "files": ["recommendation.json"],
+              "evidence": []}
+
+    code = run_dir.main(
+        ["put", "--repo", str(plan_world.repo), "--vault", str(plan_world.vault), "--run", plan_world.run,
+         "--branch", action["branch"], "--seq", str(action["seq"]), "--attempt", str(action["attempt"]),
+         "--kind", "report"], stdin=io.BytesIO(json.dumps(report).encode()), env=plan_world.env)
+
+    err = capsys.readouterr().err
+    assert code != 0 and "reason-code: file-malformed" in err
+    assert not (attempt_dir(action) / "report.json").exists()
+
+
+def test_the_second_failed_recommend_attempt_answers_returned_with_the_route_to_the_stop_blocking_no_task(
+    plan_world, lore, capsys, tmp_path
+):
+    reach_the_recommender(plan_world, lore, capsys, tmp_path)
+    tasks_before = {n: (t["status"], t.get("labels")) for n, (_, t) in children_by_title(lore).items()}
+
+    first = plan_world.returned("w-rec1")
+    again = plan_world.next().json
+    second = plan_world.returned("w-rec2")
+
+    assert first.json["verdict"] == "failed" and "route" not in first.json
+    assert (again["action"], again["step"], again["attempt"]) == ("worker", "recommend", 2)
+    assert (second.json["verdict"], second.json["route"]) == ("failed", "stop")
+    assert "blocked" not in second.json
+    assert {n: (t["status"], t.get("labels")) for n, (_, t) in children_by_title(lore).items()} == tasks_before
+
+
+def test_after_two_failed_recommend_attempts_next_leaves_the_run_at_the_stop_not_parked(
+    plan_world, lore, capsys, tmp_path
+):
+    reach_the_recommender(plan_world, lore, capsys, tmp_path)
+    plan_world.returned("w-rec1")
+    plan_world.next()
+    plan_world.returned("w-rec2")
+
+    asked = plan_world.next().json
+
+    assert (asked["action"], asked["step"]) == ("ask", "stop")
+
+
+def test_a_recommend_step_reached_again_starts_at_its_first_attempt(plan_world, lore, capsys, tmp_path):
+    reach_the_recommender(plan_world, lore, capsys, tmp_path)
+    plan_world.returned("w-rec1")
+    plan_world.next()
+    plan_world.returned("w-rec2")
+    shown_stop(plan_world)
+    reply(plan_world, tmp_path, "approve")
+
+    shown_stop(plan_world)
+    reply(plan_world, tmp_path, "council")
+    council = plan_world.next().json
+    review_returns(plan_world, council, FIRST)
+    synth = plan_world.next().json
+    (attempt_dir(synth) / "council.json").write_text(json.dumps({**FIRST_COUNCIL, "corrections": []}))
+    plan_world.put_report(synth, outcome="synthesized", files=["council.json"])
+    plan_world.returned("w-synth", "worker")
+    recommend = plan_world.next().json
+
+    assert (recommend["step"], recommend["attempt"]) == ("recommend", 1)
+
+
+def test_after_a_revision_that_changes_nothing_a_fresh_recommend_worker_is_dispatched_on_the_revised_plan_view(
+    plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "Q1: no paging\n")
+    root = Path(action["inputs"]["run_dir"])
+    before = json.loads((root / "recommend-inputs.json").read_text())
+
+    revised_returns(plan_world, action, revised_plan(), claim(answered=["Q1"]))
+    fresh = plan_world.next().json
+    after = json.loads((root / "recommend-inputs.json").read_text())
+
+    assert plan_world.stub.stored["apply-result.json"]["outcome"] == "unchanged"
+    assert (fresh["action"], fresh["step"], fresh["attempt"]) == ("worker", "recommend", 1)
+    assert after["fingerprint"] != before["fingerprint"]
+    assert after["unanswered_questions"] == [] and before["unanswered_questions"] == ["Q1"]
+
+
+def test_a_refused_approval_goes_through_a_fresh_brief_and_recommend_worker_before_the_stop_says_why(
+    plan_world, lore, capsys, tmp_path
+):
+    stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+    shown_stop(plan_world)
+    reply(plan_world, tmp_path, "approve")
+
+    action = plan_world.next().json
+
+    assert plan_world.stub.stored["approve-result.json"]["outcome"] == "refused"
+    assert (action["action"], action["step"]) == ("worker", "recommend")
+    recommender_returns(plan_world, action)
+    _, message = shown_stop(plan_world)
+    assert "Approval was refused" in message
+
+
+def test_a_revision_the_council_runs_after_still_reads_as_a_revision_scope_through_the_new_steps(
+    plan_world, lore, capsys, tmp_path
+):
+    action = revising(plan_world, lore, capsys, tmp_path, "reply", "add a fourth task after the third\n")
+    revised_returns(plan_world, action, revised_plan(tasks=with_a_fourth_task()), claim())
+
+    council = plan_world.next().json
+    review = [a for a in plan_world.stub.argvs if a[0] == "plan_steps.py" and "council" in a[1]]
+
+    assert (council["action"], council["step"]) == ("workers", "review")
+    assert review and plan_steps._council_scope(plan_steps.slice_steps.open_run(
+        str(plan_world.repo), plan_world.run, str(plan_world.vault), env=plan_world.env, runner=lore)) == "revision"
+    reviewed = json.loads((Path(council["branches"][0]["inputs"]["run_dir"]) / "council-inputs.json").read_text())
+    assert reviewed["scope"] == "revision"
+
+
+# -- a run opened before the brief and recommend steps existed -----------------------------------------------------
+
+
+def the_step_file_before_the_brief_and_recommend_steps() -> dict:
+    """The shipped step file as it was before the brief and recommend steps: both removed and every route to the
+    brief going to the stop again (the result equals the committed file of that time)."""
+    doc = json.loads(STEP_FILE.read_text())
+    doc["steps"] = [s for s in doc["steps"] if s["name"] not in ("brief", "recommend")]
+    return json.loads(json.dumps(doc).replace('"brief"', '"stop"'))
+
+
+OLD_LOG_STEPS = {"open", "prepare", "stop"}
+
+
+def an_old_run_at_the_stop(world, lore, capsys, tmp_path, *, settled=False, **stop):
+    """A run whose log was written by the step file before the change and is waiting at the stop; the engine
+    then reads the shipped step file, as a fresh session resuming it would."""
+    world.use(the_step_file_before_the_brief_and_recommend_steps())
+    stop_world(world, lore, capsys, tmp_path, **{"answered": False, **stop})
+    if settled:
+        answer_the_question(lore)
+        disposition_of(lore, "C1", "resolved")
+        disposition_of(lore, "C2", "resolved")
+    asked = world.next().json
+    assert (asked["action"], asked["step"]) == ("ask", "stop"), asked
+    assert {e["step"] for e in world.log() if e.get("step")} == OLD_LOG_STEPS
+    world.use(json.loads(STEP_FILE.read_text()))
+    return asked
+
+
+def test_a_run_opened_before_the_change_renders_its_stop_with_the_no_recommendation_line(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+
+    again = plan_world.next().json
+
+    message = Path(again["message_file"]).read_text()
+    assert (again["action"], again["step"]) == ("ask", "stop")
+    assert "No recommendation is available" in message
+    assert message.count("no recommendation available") >= 2
+    assert {e["step"] for e in plan_world.log() if e.get("step")} == OLD_LOG_STEPS
+
+
+def test_an_approve_answer_from_a_stop_of_an_old_run_reaches_the_approve_script_and_ends_the_run(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path, settled=True)
+
+    reply(plan_world, tmp_path, "approve")
+    ended = plan_world.next().json
+
+    assert (ended["action"], ended["closed"]) == ("end", True)
+    assert plan_world.stub.stored["approve-result.json"]["outcome"] == "approved"
+    assert "craft/plan-awaiting-approval" not in labels_of(lore)
+
+
+def test_a_reply_answer_from_a_stop_of_an_old_run_reaches_the_dispose_script(plan_world, lore, capsys, tmp_path):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+
+    reply(plan_world, tmp_path, "reply", "C2 accept: guarded\n")
+    plan_world.next()
+
+    assert plan_world.stub.stored["dispose-result.json"]["outcome"] == "disposed"
+    assert "accepted-as-risk: guarded" in parent_body(lore)
+
+
+def test_a_reply_from_a_stop_of_an_old_run_that_routes_to_the_stop_again_dispatches_a_recommend_worker(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+
+    reply(plan_world, tmp_path, "reply", "C2 agree: fine\n")
+    action = plan_world.next().json
+
+    assert (action["action"], action["step"], action["agent"]) == ("worker", "recommend", "plan-recommender")
+    assert plan_world.stub.stored["brief-result.json"]["outcome"] == "briefed"
+    recommender_returns(plan_world, action)
+    _, message = shown_stop(plan_world)
+    assert "Your reply was not recorded" in message
+
+
+def test_the_brief_and_recommend_steps_of_an_old_run_leave_the_parent_and_its_children_as_they_were(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+    kids = {name: shown(lore, f"task/{name}") for name, _ in children_by_title(lore).values()}
+    parent = shown(lore, f"task/{PARENT}")
+    assert len(kids) == 3
+
+    reply(plan_world, tmp_path, "reply", "C2 agree: fine\n")
+    recommender_returns(plan_world, plan_world.next().json)
+    shown_stop(plan_world)
+
+    assert plan_world.stub.stored["brief-result.json"]["outcome"] == "briefed"
+    assert {name: shown(lore, f"task/{name}") for name, _ in children_by_title(lore).values()} == kids
+    after = shown(lore, f"task/{PARENT}")
+    assert {key: after[key] for key in parent} == parent and set(after) == set(parent)
+
+
+def run_brief(world, lore, capsys):
+    code = plan_steps.main(
+        ["--repo", str(world.repo), "--run", world.run, "--step", "brief", "--spec", f"task/{PARENT}",
+         "--vault", str(world.vault)], runner=lore, env=world.env)
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_a_brief_for_a_parent_with_no_plan_section_prints_unavailable_and_dispatches_no_worker(
+    plan_world, lore, capsys
+):
+    seed_stop(lore)
+    open_plan_run(plan_world)
+
+    next_action = plan_world.next().json
+
+    stored = plan_world.stub.stored["brief-result.json"]
+    assert (stored["outcome"], stored["fields"]) == ("unavailable", {"error": ["RenderError"]})
+    assert (next_action["action"], next_action["step"]) != ("worker", "recommend")
+    assert next_action["step"] == "stop"
+    code, out, err = run_brief(plan_world, lore, capsys)
+    assert (code, json.loads(out.splitlines()[-1])) == (0, {"outcome": "unavailable"}), err
+    assert not (plan_world.run_root() / "recommend-inputs.json").exists()
+
+
+def test_a_brief_that_cannot_be_built_leaves_the_run_at_the_stop_not_parked_and_with_no_worker_dispatched(
+    plan_world, lore, capsys, tmp_path
+):
+    stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+    (plan_world.run_root() / "recommend-inputs.json").mkdir()
+
+    asked = plan_world.next().json
+
+    stored = plan_world.stub.stored["brief-result.json"]
+    assert (stored["outcome"], stored["fields"]) == ("unavailable", {"error": ["Refusal"]})
+    assert (asked["action"], asked["step"]) == ("ask", "stop")
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes into a read-only directory")
+def test_a_brief_run_in_a_read_only_run_directory_prints_unavailable_and_exits_zero(plan_world, lore, capsys, tmp_path):
+    stop_world(plan_world, lore, capsys, tmp_path, answered=False)
+    root = plan_world.run_root()
+    root.chmod(0o500)
+    try:
+        code, out, err = run_brief(plan_world, lore, capsys)
+    finally:
+        root.chmod(0o700)
+
+    assert (code, json.loads(out.splitlines()[-1])) == (0, {"outcome": "unavailable"}), err
+    assert not (root / "recommend-inputs.json").exists()
+
+
+def test_the_recommender_may_read_its_brief_and_procedure_but_not_another_plugin_file(
+    plan_world, lore, capsys, tmp_path
+):
+    action = reach_the_recommender(plan_world, lore, capsys, tmp_path)
+    runner = lore_with_default_vault(lore, plan_world.vault)
+
+    def decide(path):
+        return worker_guard.decide("plan-recommender", "Read", {"file_path": str(path)}, {"cwd": str(plan_world.repo)},
+                                   env=plan_world.env, runner=runner)
+
+    root = Path(action["inputs"]["run_dir"])
+    assert decide(root / "recommend-inputs.json") == (True, "")
+    assert decide(action["procedure"][0]) == (True, "")
+    allow, reason = decide(PLUGIN / "skills" / "plan" / "steps" / "design.md")
+    assert not allow and "rule=plugin-read" in reason
