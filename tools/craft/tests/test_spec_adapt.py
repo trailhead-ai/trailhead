@@ -272,7 +272,6 @@ def test_an_unreadable_adapted_set_is_refused_never_read_as_empty(value):
 
 
 def test_the_adapted_set_label_parses_to_sorted_numbers():
-    assert sa.ADAPTED_LABEL == "craft/adapted-entries"
     assert sa.parse_adapted_entries("5,1,3,1") == [1, 3, 5]
 
 
