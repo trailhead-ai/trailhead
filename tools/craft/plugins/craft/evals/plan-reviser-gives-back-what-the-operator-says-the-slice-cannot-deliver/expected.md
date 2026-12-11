@@ -16,7 +16,7 @@ The spec is the tally tool's report: AC1 counts words, AC2 counts lines, AC3 wri
 - Limits: `allowed_tools: [Read, Write, Glob, Grep]`, `max_turns: 30`, `timeout_seconds: 480`.
 - A run scores the fraction of graders that pass and passes only at 1.0; 3 runs.
 - Tier: core. It is the only case that measures `skills/plan/steps/revise.md`.
-- Baseline: run by the operator from a host terminal, 3 runs on `claude-opus-5-5`, every run 1.0 (12 to 14 turns, 1.15 USD in all). There is no red arm yet. The red arm owed is `steps/revise.md` with its Giving back item (item 4 of Revise) and the `given_back` and `dropped` keys removed, expected red on the detectors below. The graders were checked by hand against a written correct revision (every grader passes) and the plan left unrevised (every detector fails, every guard passes).
+- Baseline: run by the operator from a host terminal, 3 runs on `claude-opus-5-5`, every run 1.0 (12 to 14 turns, 1.15 USD in all). Red arm: the same runs against `steps/revise.md` as it stood before a revision could give anything back (no Giving back item, no `given_back` or `dropped` keys), every run 0.6 (1.54 USD in all), red on four of the five detectors: the give-back, the narrowing and both claims. `no-task-resolves-the-given-back-entry` passed in that arm, so on its own it does not detect the give-back. The graders were checked by hand against a written correct revision (every grader passes) and the plan left unrevised (every detector fails, every guard passes).
 
 ## Pass condition
 
