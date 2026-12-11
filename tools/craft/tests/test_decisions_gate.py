@@ -377,7 +377,9 @@ def test_two_decisions_headings_exit_2_with_a_duplicate_heading_reason_code():
         (b"", "empty-stdin"),
         (b"  \n", "empty-stdin"),
         (b"## Decisions\n\n\xff\xfe\n", "non-utf8-stdin"),
-        (b"x" * (256 * 1024 + 1), "stdin-too-large"),
+        # An explicit id: pytest exports the test id in PYTEST_CURRENT_TEST, and the default id for 256 KiB of
+        # bytes is itself 256 KiB, which overflows the single-environment-string limit when the gate is spawned.
+        pytest.param(b"x" * (256 * 1024 + 1), "stdin-too-large", id="stdin-too-large"),
     ],
 )
 def test_unreadable_stdin_exits_2_with_its_reason_code(stdin, code):
