@@ -107,7 +107,8 @@ group step and a step that is not a worker). When the step's failed attempts end
 rule that otherwise parks `second-failure`), `next` routes to that step as it would for a reported outcome, and
 `returned` blocks no task: its output carries `route` (the step name) and no `blocked`, and its message says the
 run goes on to that step and to run next. The role's latest blocking denial, when there is one, is named in the message,
-carried as `denial` and stored under `failure-denials/` (worker_guard.stored_failure_denial) for the step's reader. The count of failed attempts belongs to one visit of the step, so a
+carried as `denial` and stored under `failure-denials/` (worker_guard.stored_failure_denial) for the step's reader.
+The count of failed attempts belongs to one visit of the step, so a
 later visit to the worker starts again at attempt 1. A step without the field parks as before.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),

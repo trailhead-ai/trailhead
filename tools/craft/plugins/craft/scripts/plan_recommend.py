@@ -37,7 +37,8 @@ Reason-codes: wrong-type, missing-key, extra-key, unknown-kind, reply-missing, r
 too-long, credential-like, bad-critical-verb. shape_problem never raises. The worker's report check asks only for a
 JSON object; the render-time judge applies shape_problem, so a malformed file never stops a run short of the stop.
 
-    judge(recommendation, view, blockers=None, council_offered=None)   what may be shown for the stored recommendation against the current plan view
+    judge(recommendation, view, blockers=None, council_offered=None)
+        what may be shown for the stored recommendation against the current plan view
 
 `judge` is pure. It returns a `Judged` (frozen):
 
@@ -45,17 +46,19 @@ JSON object; the render-time judge applies shape_problem, so a malformed file ne
     criticals   the Critical lines that may be shown, in the recommendation's order
     not_shown   [(reason-code, one-line reason)] for everything not shown, move first then each dropped Critical line
 
-A recommendation that fails shape_problem shows nothing: move None, no Critical lines, and its shape code the one reason.
-Move refusals: stale (the fingerprint is not plan_view.fingerprint(view)), approve-blocked-pending,
+A recommendation that fails shape_problem shows nothing: move None, no Critical lines, and its shape code the one
+reason. Move refusals: stale (the fingerprint is not plan_view.fingerprint(view)), approve-blocked-pending,
 approve-blocked-unreviewed, approve-blocked-critical, approve-blocked-question (the first blocker that holds; those the
 view shows are derived from it, and a caller that holds the record body passes plan_approve.blockers(body, labels) as
 `blockers` so approve is never shown where the approve step would refuse, a plan with no council pass included),
 council-not-pending (a council move where the stop offers no council run: `council_offered`, which the caller passes
-as the stop's own condition, or, when it passes none, a plan that is council-pending), answer-target (the reply is not one answer to an unanswered question), override-target (not one override of a call the worker made), revise-reply
-(not a change, or a `fix` line for an open Critical, or the reply does not parse). Critical-line drops:
+as the stop's own condition, or, when it passes none, a plan that is council-pending), answer-target (the reply is
+not one answer to an unanswered question), override-target (not one override of a call the worker made),
+revise-reply (not a change, or a `fix` line for an open Critical, or the reply does not parse). Critical-line drops:
 critical-not-open (the Critical is settled or unknown), critical-line-unparsable (plan_reply does not read the line as
-one Critical line, or the id and verb it parses differ, case aside, from the ones the line states). The Critical lines are judged against the current view whether or not the move is shown,
-and the move whether or not the lines are.
+one Critical line, or the id and verb it parses differ, case aside, from the ones the line states). The Critical
+lines are judged against the current view whether or not the move is shown, and the move whether or not the lines
+are.
 
 It reads records and writes only the brief. It imports neither plan_render nor plan_steps.
 """

@@ -86,8 +86,10 @@ def test_the_brief_holds_the_plan_view_and_its_fingerprint(brief, lore):
 
 
 def good(**changes):
-    doc = {"fingerprint": FINGERPRINT, "kind": "revise", "reason": "Two Criticals are open and one needs a fix.",
-           "reply": "C1 fix add an admin guard to the endpoint", "criticals": ["C1 fix add an admin guard", "C2 accept"]}
+    doc = {"fingerprint": FINGERPRINT, "kind": "revise",
+           "reason": "Two Criticals are open and one needs a fix.",
+           "reply": "C1 fix add an admin guard to the endpoint",
+           "criticals": ["C1 fix add an admin guard", "C2 accept"]}
     return {**doc, **changes}
 
 

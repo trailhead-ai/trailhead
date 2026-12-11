@@ -630,7 +630,8 @@ def test_each_prepare_outcome_is_routed_by_the_shipped_step_file_and_stored_for_
     assert argv[argv.index("--spec") + 1] == PARENT
     result = plan_world.stub.results[0]
     assert (result["step"], result["outcome"]) == ("prepare", outcome)
-    target = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]["prepare"]["outcomes"][outcome]
+    prepare = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]["prepare"]
+    target = prepare["outcomes"][outcome]
     if target == "brief":
         assert plan_world.stub.stored["brief-result.json"]["outcome"] == "unavailable"
         target = "stop"

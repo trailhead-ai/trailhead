@@ -65,7 +65,8 @@ def test_the_view_holds_the_parent_tasks_with_their_contract_files_and_dependenc
 
     view = plan_view.read_plan(lore, PARENT)
 
-    assert (view["parent"], view["title"], view["pending"], view["narrowing"]) == (PARENT, "Plan the notes", False, None)
+    assert (view["parent"], view["title"], view["pending"], view["narrowing"]) == (
+        PARENT, "Plan the notes", False, None)
     first, second = view["tasks"]
     assert (first["title"], first["delivers"], first["files"], first["depends_on"]) == (
         "First task", "a note can be saved.", "a.py", [])
@@ -81,7 +82,8 @@ def disposition(lore, kids):
 
 
 def answer(lore, kids):
-    rewrite(lore, PARENT, "**Parked questions:**", "**Answers:**\n- Q1. sqlite, for the backups\n\n**Parked questions:**")
+    rewrite(lore, PARENT, "**Parked questions:**",
+            "**Answers:**\n- Q1. sqlite, for the backups\n\n**Parked questions:**")
 
 
 def add_call(lore, kids):

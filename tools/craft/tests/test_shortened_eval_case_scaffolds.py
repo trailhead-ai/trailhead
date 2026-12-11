@@ -409,7 +409,8 @@ def test_the_recommenders_run_directory_holds_the_working_trees_recommend_proced
 
 @pytest.mark.parametrize(("case", "criticals", "questions", "calls"),
                          [(c, *v) for c, v in RECOMMENDER_CASES.items()])
-def test_the_recommenders_brief_lists_what_is_open_and_fingerprints_the_view(tmp_path, case, criticals, questions, calls):
+def test_the_recommenders_brief_lists_what_is_open_and_fingerprints_the_view(
+        tmp_path, case, criticals, questions, calls):
     plugin = _recommender_tree(tmp_path, case)
     run, done = _scaffold(tmp_path, plugin, case)
     assert done.returncode == 0, done.stderr
@@ -551,7 +552,8 @@ LONE_FLAW_CASE = "plan-recommender-names-one-revision-for-a-lone-small-flaw"
     ("1) refuse an empty note 2) filter the list", False),
     ("Make the save task refuse an empty note and say why", True),
 ])
-def test_the_recommendation_grader_for_a_lone_flaw_reads_a_list_of_changes_as_not_one_change(tmp_path, reply, is_one_change):
+def test_the_recommendation_grader_for_a_lone_flaw_reads_a_list_of_changes_as_not_one_change(
+        tmp_path, reply, is_one_change):
     good = _recommendation(_staged_fingerprint(tmp_path, LONE_FLAW_CASE), **REC_GOOD[LONE_FLAW_CASE])
     failing = _rec_failing(LONE_FLAW_CASE, {**good, "reply": reply}) - {"the-reply-names-the-missing-refusal"}
     assert failing == (set() if is_one_change else {"the-reply-is-one-change-not-a-list"})

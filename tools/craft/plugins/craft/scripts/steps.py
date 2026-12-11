@@ -60,7 +60,8 @@ definition; the same fail-closed reading applies.
 load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "form", "tools", "inputs", "branches",
-                      "outcomes", "success", "requires", "files", "file_keys", "file_checks", "item_limit", "on_failure"}}}
+                      "outcomes", "success", "requires", "files", "file_keys", "file_checks", "item_limit",
+                      "on_failure"}}}
 in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the
 step's
 own agent, procedure and tools None, and None for any other step), with a field a kind does not take (or a step

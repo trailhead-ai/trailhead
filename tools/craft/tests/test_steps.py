@@ -784,7 +784,8 @@ def test_an_on_failure_naming_its_own_step_is_refused_with_its_own_code(tmp_path
 
 def test_an_on_failure_on_a_group_step_is_refused_with_its_own_code(tmp_path, agents):
     err = _refusal(
-        tmp_path, agents, _doc(_both(_group(("a", "safe", {}), ("b", "reader", {})), _set("draft", "on_failure", "stop")))
+        tmp_path, agents,
+        _doc(_both(_group(("a", "safe", {}), ("b", "reader", {})), _set("draft", "on_failure", "stop")))
     )
     assert (err.code, err.step, err.field) == ("on-failure-on-group", "draft", "on_failure")
 
