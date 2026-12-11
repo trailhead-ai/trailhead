@@ -106,7 +106,8 @@ A single worker step may carry `on_failure`, the name of another step (steps.py 
 group step and a step that is not a worker). When the step's failed attempts end its retries (`_parks_after`, the
 rule that otherwise parks `second-failure`), `next` routes to that step as it would for a reported outcome, and
 `returned` blocks no task: its output carries `route` (the step name) and no `blocked`, and its message says the
-run goes on to that step and to run next. The count of failed attempts belongs to one visit of the step, so a
+run goes on to that step and to run next. The role's latest blocking denial, when there is one, is named in the message,
+carried as `denial` and stored under `failure-denials/` (worker_guard.stored_failure_denial) for the step's reader. The count of failed attempts belongs to one visit of the step, so a
 later visit to the worker starts again at attempt 1. A step without the field parks as before.
 
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
@@ -1624,9 +1625,14 @@ class Engine:
         target = sf["steps"][state.step]["on_failure"]
         if target:
             out["route"] = target
+            denial = worker_guard.latest_denial(self.root, _branch_specs(sf["steps"][state.step])[0]["agent"])
+            if denial:
+                self.store(worker_guard.FAILURE_DENIALS_FOLDER, f"{state.seq:04d}-denial", denial.encode())
+                out["denial"] = denial
             out["message"] = (
                 f"The report at step {state.step} failed its check ({reason}) and its retries are over. The run goes "
-                f"on to step {target} instead, which starts at its first attempt. No record changed. Run next."
+                f"on to step {target} instead, which starts at its first attempt. No record changed."
+                f"{_denial_sentence(denial)} Run next."
             )
             return self.say(out)
         task = self.task(state)

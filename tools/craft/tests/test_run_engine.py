@@ -1361,6 +1361,26 @@ def test_a_second_failure_at_a_step_with_on_failure_routes_the_run_and_blocks_no
     assert (nxt["action"], nxt["step"]) == ("worker", "build")
 
 
+@pytest.mark.parametrize("lines, carried", [
+    ("2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+     "2026-12-06T10:01:00Z role=checker tool=Write rule=no-current-worker\n", "role=planner tool=Read rule=vault-read"),
+    ("2026-12-06T10:00:00Z role=checker tool=Write rule=no-current-worker\n"
+     "2026-12-06T10:01:00Z role=planner tool=Grep rule=plugin-read log-only\n", None)],
+    ids=["own-role-denial", "other-role-and-log-only"])
+def test_a_second_failure_that_routes_on_carries_the_roles_latest_blocking_denial(world, lines, carried):
+    _runs_task_and_on_failure_world(world, "build")
+    (world.run_root() / worker_guard.DENIALS_FILE).write_text(lines)
+
+    out = world.returned(worker_id="w2").json
+
+    stored = worker_guard.stored_failure_denial(world.run_root(), 1)
+    assert out.get("denial") == carried
+    assert (carried is None) == (stored is None) == ("guard" not in out["message"])
+    if carried:
+        assert f"latest denial in this run: {carried}." in out["message"]
+        assert stored == ("planner", "Read", "vault-read")
+
+
 def test_a_second_failure_at_a_step_without_on_failure_still_blocks_the_task_and_says_to_stop(world):
     _runs_task_and_on_failure_world(world, None)
 

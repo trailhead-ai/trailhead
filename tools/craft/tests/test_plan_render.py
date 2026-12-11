@@ -473,6 +473,30 @@ def test_a_stop_with_no_usable_recommendation_says_why_keeps_every_choice_and_ma
     assert Path(plan_world.run_root()).is_dir() and "Kind:" not in text
 
 
+@pytest.mark.parametrize("denial, said", [
+    ("role=plan-recommender tool=Read rule=vault-read", "the recommend worker did not finish, and a read was denied"),
+    ("role=plan-recommender tool=Write rule=write-outside-attempt",
+     "the recommend worker did not finish, and a Write call was denied"),
+    ("role=plan-designer tool=Read rule=vault-read", "the recommend worker did not finish"),
+    ("role=plan-recommender tool=Read rule=vault-read log-only", "the recommend worker did not finish"),
+    (None, "the recommend worker did not finish")],
+    ids=["read", "write", "other-role", "log-only", "none"])
+def test_a_recommender_that_never_finished_says_a_denied_call_when_the_guard_denied_one(
+    denial, said, plan_world, lore, capsys, tmp_path
+):
+    stop_world(plan_world, lore, capsys, tmp_path)
+    assert plan_world.next().json["step"] == "recommend"
+    if denial:
+        (plan_world.run_root() / "worker-denials.log").write_text(f"2026-12-06T10:00:00Z {denial}\n")
+    plan_world.returned("w-rec1")
+    assert plan_world.next().json["step"] == "recommend"
+    plan_world.returned("w-rec2")
+
+    text = shown_stop(plan_world)[1]
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == f"{NOT_AVAILABLE}{said}."
+
+
 def test_a_refused_move_shows_no_worker_critical_line_and_says_none_is_available_under_every_open_critical(
     plan_world, lore, capsys, tmp_path
 ):

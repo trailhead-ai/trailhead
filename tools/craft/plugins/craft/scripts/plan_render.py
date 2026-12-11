@@ -339,6 +339,15 @@ def _survey_ran_no_search(run: steps.Run) -> bool:
     return key is not None and worker_guard.search_count(run.root, key) == 0
 
 
+def _denied(run: steps.Run, seq: int) -> str:
+    """`, and a read was denied` (or the tool's call) when the engine stored a worker guard denial for the recommend
+    step entered at `seq`, else nothing."""
+    found = worker_guard.stored_failure_denial(run.root, seq)
+    if found is None:
+        return ""
+    return f", and {'a read' if found[1] == 'Read' else f'a {found[1]} call'} was denied"
+
+
 def _stored_recommendation(run: steps.Run) -> tuple[object, str | None]:
     """(the recommendation the latest recommend step entry stored, None) or (None, why there is none). Only the
     latest entry counts, and only when it came after the operator's latest answer; an earlier entry is never read."""
@@ -352,7 +361,7 @@ def _stored_recommendation(run: steps.Run) -> tuple[object, str | None]:
         return None, "no recommendation was made since your last reply, and an earlier one is not used"
     reports = [e for e in events if steps._kind(e) == "report-outcome" and e["seq"] == seq and e["branch"] == "worker"]
     if not reports:
-        return None, "the recommend worker did not finish"
+        return None, "the recommend worker did not finish" + _denied(run, seq)
     last = max(reports, key=lambda e: e["attempt"])
     path = (run.root / run_dir.STEPS_DIR / f"{seq:04d}-{RECOMMEND_STEP}" / "worker" / f"attempt-{last['attempt']}"
             / RECOMMENDATION_FILE)

@@ -146,6 +146,8 @@ DENIAL_RE = re.compile(
     r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (role=([a-z0-9-]+) tool=[A-Za-z0-9_]+ rule=[a-z-]+)( log-only)?$"
 )
 LOG_ONLY_MARK = " log-only"
+FAILURE_DENIALS_FOLDER = "failure-denials"
+_FAILURE_DENIAL_RE = re.compile(r"role=([a-z0-9-]+) tool=([A-Za-z0-9_]+) rule=([a-z-]+)")
 PROVENANCE_FILE = "provenance.json"
 PLUGIN_SOURCE = Path("tools") / "craft" / "plugins" / "craft"
 GLOB_CHARS = set("*?[{")
@@ -491,6 +493,20 @@ def latest_denial(run_root, role: str, since: int = 0) -> str | None:
         elif line.strip():
             return None
     return None
+
+
+def stored_failure_denial(run_root, seq: int) -> tuple[str, str, str] | None:
+    """(role, tool, rule) of the denial the run engine stored when the worker step entered at `seq` went on past its
+    final failure (`FAILURE_DENIALS_FOLDER`, files `<seq>-denial-<n>.txt`; the highest `n` counts), or None when it
+    stored none or the file does not read as one denial."""
+    folder = Path(run_root) / FAILURE_DENIALS_FOLDER
+    try:
+        names = [p for p in folder.glob(f"{seq:04d}-denial-*.txt") if p.stem.rsplit("-", 1)[1].isdecimal()]
+        newest = max(names, key=lambda p: int(p.stem.rsplit("-", 1)[1]))
+        found = _FAILURE_DENIAL_RE.fullmatch(run_dir.read_regular_text(newest).strip())
+    except (OSError, ValueError):
+        return None
+    return found.groups() if found else None
 
 
 def search_count(run_root, key: str) -> int:
