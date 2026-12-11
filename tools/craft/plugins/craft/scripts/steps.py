@@ -33,7 +33,8 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              on_failure (the name of another step: when this step's failed attempts end its retries, the run goes
              on to that step instead of parking `second-failure`; optional, on a single worker only, so a group
              step or any other kind is refused `on-failure-on-group` or `on-failure-not-worker`, and a name that
-             is no step `on-failure-unknown-step`; the named step counts as reachable)
+             is no step `on-failure-unknown-step`, the step's own name `on-failure-self`, which would loop the run
+             on one step without end; the named step counts as reachable)
     script   script, outcomes, item_limit (a loop only: the most consecutive `item` outcomes before the run is
              parked `loop-cap`, an integer 1 to 100, never a boolean; the engine-wide 20 when absent)
     ask      outcomes, render (a script that renders the ask's message; optional), form (`questions`: the
@@ -562,6 +563,11 @@ def validate_steps(doc, *, agents_dir, harness_names) -> dict:
                 step["name"],
                 "on_failure",
                 f"on_failure names {step['on_failure']!r}, which is not a step",
+            )
+    for step in steps.values():
+        if step["on_failure"] == step["name"]:
+            raise StepFileError(
+                "on-failure-self", step["name"], "on_failure", "on_failure names the step itself, which would loop"
             )
     start = next(iter(steps))
     seen, stack = {start}, [start]
