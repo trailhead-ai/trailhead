@@ -34,10 +34,13 @@ task, choose exactly one action.
   words that left the spec. Rewrite only the fields that must change to match the new criteria, and
   keep every other word of the task as it is. A task you revise carries all three fields:
   `delivers`, `test_contract` and `files`.
-- **drop**: the task delivered a criterion that left the spec, and after the change it has nothing
-  left to deliver. Drop a task only when every thing it delivered is gone. A task that still
-  delivers something that remains in the spec is revised, never dropped, and a task is never dropped
-  because its words need work. When you are unsure between revise and drop, revise.
+- **drop**: the task delivered criteria that left the spec or were reworded, and after the change it
+  has nothing left to deliver. Drop a task only when every thing it delivered is gone or now says
+  something else, so that nothing the task builds is still wanted. A task that still delivers
+  something the spec keeps as it was is revised, never dropped, and a task is never dropped because
+  its words need work. A drop needs an `explanation` that says which criteria the task delivered and
+  what became of each; a drop without one is refused. When you are unsure between revise and drop,
+  revise.
 
 You name every unbuilt task in `tasks` of the inputs file exactly once, and no other name.
 

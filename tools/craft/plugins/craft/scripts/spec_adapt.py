@@ -320,7 +320,8 @@ class AdaptPlan:
     `covers_edit` is None when no covered or partly covered id left the spec; it is never an id added. A slice
     whose every covered id left the spec has `nothing_left` set and its `covers_edit` lists empty: the plan does
     not empty a parent, and a caller refuses it. `unbuilt` is every child in status open or ready that the
-    parent's craft/handed-out mark does not name; `built` is every other child. `needs_worker` is set when the
+    parent's craft/handed-out mark does not name; `built` is every other child. `touched` is every covered or
+    partly covered id an entry removed or reworded. `needs_worker` is set when the
     entries removed or reworded a covered id and an unbuilt task exists. `inputs` is the spec-adapter's inputs
     document (None unless `needs_worker`), written only by `write_adapt_inputs`.
     """
@@ -336,6 +337,7 @@ class AdaptPlan:
     not_adapted: list[int]
     inputs: dict | None
     criteria: dict | None = None
+    touched: list[str] = field(default_factory=list)
 
     def as_json(self, inputs_file: str | None = None) -> dict:
         edit = self.covers_edit
@@ -440,6 +442,7 @@ def plan_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
         not_adapted=facts["not-adapted"],
         inputs=inputs,
         criteria=criteria,
+        touched=sorted((removed | reworded) & set(held), key=_id_order),
     )
 
 
@@ -599,7 +602,7 @@ def load_revision(path) -> list[TaskRevision]:
 
 def drop_reason(numbers: list[int]) -> str:
     """The reason a dropped task records, built from the amend's change-history entry numbers alone."""
-    return f"the spec's change history {entries_text(numbers)} removed a criterion this task delivered"
+    return f"the spec's change history {entries_text(numbers)} removed or reworded a criterion this task delivered"
 
 
 def adapt_sentence(numbers: list[int], dropped: list[str], revised: list[str]) -> str:
@@ -753,10 +756,17 @@ class _Apply:
         for rev in self.revs:
             if rev.name not in known:
                 raise Refusal(f"task/{rev.name} is no child of the parent", "unknown-task", 1)
-            if rev.action == "drop" and plan.covers_edit is None:
+            if rev.action == "drop" and not plan.touched:
                 raise Refusal(
-                    f"no covered criterion left the spec, so task/{rev.name} has no changed criterion behind a drop",
+                    f"no covered criterion left the spec or was reworded, so task/{rev.name} has no changed "
+                    "criterion behind a drop",
                     "drop-without-change",
+                    1,
+                )
+            if rev.action == "drop" and not rev.explanation.strip():
+                raise Refusal(
+                    f"a drop of task/{rev.name} needs the worker's explanation of what it left undelivered",
+                    "drop-without-explanation",
                     1,
                 )
         for rev in sorted(self.revs, key=lambda r: r.name):

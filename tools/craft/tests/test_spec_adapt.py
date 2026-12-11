@@ -807,7 +807,7 @@ def test_a_dropped_task_gets_status_dropped_and_a_reason_naming_the_amend_by_its
     record = json.loads(lore(["record", "show", "--json", "task/alpha"]).stdout)
     assert record["sidecar"]["status"] == "dropped"
     assert record["body"].endswith(
-        "\n\n## Dropped\n\nReason: the spec's change history entry 1 removed a criterion this task delivered\n"
+        "\n\n## Dropped\n\nReason: the spec's change history entry 1 removed or reworded a criterion this task delivered\n"
     )
     assert WORKER_SENTINEL not in record["body"] and OPERATOR_SENTINEL not in record["body"]
     assert any(e.kind == "drop" and e.record == "task/alpha" for e in result.edits)
@@ -820,14 +820,31 @@ def test_a_reason_names_every_entry_number_the_adapt_was_given(lore, tmp_path):
 
     apply_to(lore, tmp_path, [drop("alpha")], plan(lore, (1, 2)), entries=(1, 2))
 
-    assert "change history entries 1, 2 removed" in body_of(lore, "task/alpha")
+    assert "change history entries 1, 2 removed or reworded" in body_of(lore, "task/alpha")
 
 
-def test_a_worker_claim_to_drop_a_task_when_no_covered_criterion_left_the_spec_is_refused(lore, tmp_path):
+def test_a_worker_claim_to_drop_a_task_when_no_covered_criterion_changed_is_refused(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, {**without(), "AC5": "Thing 5 works better. *Verified by: automated assertion.*"})
+
+    refused_with("drop-without-change", lore, tmp_path, [drop("alpha")])
+
+
+def test_a_task_left_with_nothing_to_deliver_by_a_reword_of_a_covered_criterion_is_dropped(lore, tmp_path):
     seed_plan(lore, children=[("alpha", "ready")])
     amend(lore, {**without(), "AC1": "Thing 1 works better. *Verified by: automated assertion.*"})
 
-    refused_with("drop-without-change", lore, tmp_path, [drop("alpha")])
+    result = apply_to(lore, tmp_path, [drop("alpha")])
+
+    assert sidecar_of(lore, "task/alpha")["status"] == "dropped"
+    assert [e.kind for e in result.edits if e.record == "task/alpha"] == ["drop"]
+
+
+def test_a_drop_without_the_workers_explanation_is_refused_and_nothing_is_written(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    amend(lore, without("AC2"))
+
+    refused_with("drop-without-explanation", lore, tmp_path, [drop("alpha", explanation="  ")])
 
 
 @pytest.mark.parametrize("status", ["done", "blocked", "in-progress", "dropped"])
