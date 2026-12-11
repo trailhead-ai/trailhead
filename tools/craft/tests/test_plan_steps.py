@@ -4660,7 +4660,8 @@ def adapt_the_run(world, lore, tmp_path, tasks):
                  "--base", stored["revision"]], body)
     assert done.returncode == 0, done.stderr
     names = {title: name for title, (name, _) in children_by_title(lore).items()}
-    revision = tmp_path / "adapt-revision.json"
+    revision = tmp_path / "attempt" / "adapt-revision.json"
+    revision.parent.mkdir(exist_ok=True)
     revision.write_text(json.dumps({"tasks": [{**t, "name": names[t["name"]]} for t in tasks]}))
     got = spec_adapt.plan_adaptation(lore, SPEC, PARENT, [1])
     return spec_adapt.apply_adaptation(lore, got, revision, [world.run_root()], [1], log_dir=world.run_root())
@@ -4795,8 +4796,8 @@ def reword_the_first_criterion(body: str) -> str:
 
 def adapt_entry(world, lore, entry, run_dirs=None):
     got = spec_adapt.plan_adaptation(lore, SPEC, PARENT, [entry])
-    return spec_adapt.apply_adaptation(lore, got, None, run_dirs or [world.run_root()], [entry],
-                                       log_dir=world.run_root())
+    run_dirs = run_dirs or [world.run_root()]
+    return spec_adapt.apply_adaptation(lore, got, None, run_dirs, [entry], log_dir=run_dirs[0])
 
 
 def readapted_returns(world, action, plan):
@@ -4919,6 +4920,61 @@ def test_a_readapt_worker_that_fails_twice_parks_the_run_with_the_parent_and_chi
 
     assert (parked["action"], parked["reason"], parked["step"]) == ("park", "second-failure", "readapt")
     assert vault_state(lore) == before and children_by_title(lore) == {}
+
+
+CHANGED_AT_READAPT = [
+    ("narrowing", "dropped AC1 — the reviser chose to"),
+    ("give_backs", [{"entry": "F1", "reason": "the reviser handed it back"}]),
+    ("prior_art", [{"name": "Kestra", "what": "pause tasks", "fit": "confirms the shape"}]),
+    ("design_doc", "notes.md"),
+    ("design_doc_repo", "member"),
+]
+
+
+def put_readapt_report(world, reviser, plan) -> int:
+    attempt_dir(reviser).joinpath("plan.json").write_text(json.dumps(plan))
+    report = {"outcome": "readapted", "summary": "Did it.", "decision": None, "files": ["plan.json"],
+              "evidence": []}
+    return run_dir.main(
+        ["put", "--repo", str(world.repo), "--vault", str(world.vault), "--run", world.run,
+         "--branch", reviser["branch"], "--seq", str(reviser["seq"]), "--attempt", str(reviser["attempt"]),
+         "--kind", "report"],
+        stdin=io.BytesIO(json.dumps(report).encode()), env=world.env,
+    )
+
+
+@pytest.mark.parametrize("field, value", CHANGED_AT_READAPT, ids=[f for f, _ in CHANGED_AT_READAPT])
+def test_a_readapt_plan_that_changes_a_field_the_reviser_must_keep_is_refused_at_the_report_and_the_kept_plan_passes(
+    field, value, plan_world, lore, capsys
+):
+    plan = designed_awaiting_write(plan_world, lore)
+    amend_spec(lore, "drop the third thing", drop_the_third_criterion)
+    adapt_entry(plan_world, lore, 1)
+    reviser = plan_world.next().json
+    capsys.readouterr()
+
+    refused = put_readapt_report(plan_world, reviser, {**without_task(plan, "Third task"), field: value})
+
+    err = capsys.readouterr().err
+    assert refused != 0 and "reason-code: readapt-field-changed" in err and field in err
+    assert not (attempt_dir(reviser) / "report.json").exists()
+    assert put_readapt_report(plan_world, reviser, without_task(plan, "Third task")) == 0
+    assert (attempt_dir(reviser) / "report.json").exists()
+
+
+def test_a_readapt_plan_is_refused_at_the_report_when_the_runs_readapt_inputs_cannot_be_read(
+    plan_world, lore, capsys
+):
+    plan = designed_awaiting_write(plan_world, lore)
+    amend_spec(lore, "drop the third thing", drop_the_third_criterion)
+    adapt_entry(plan_world, lore, 1)
+    reviser = plan_world.next().json
+    (plan_world.run_root() / "readapt-inputs.json").write_text("not json")
+    capsys.readouterr()
+
+    refused = put_readapt_report(plan_world, reviser, without_task(plan, "Third task"))
+
+    assert refused != 0 and "reason-code: readapt-inputs-unreadable" in capsys.readouterr().err
 
 
 def test_a_readapt_plan_failing_the_plan_shape_check_is_refused_at_the_report_with_the_shape_checks_code(
@@ -5079,7 +5135,7 @@ def test_the_adapted_and_readapt_steps_are_routed_by_the_shipped_step_file():
     assert (readapt["agent"], readapt["outcomes"], readapt["files"]) == (
         "plan-reviser", {"readapted": "adapted"}, {"readapted": ["plan.json"]})
     assert [Path(p).name for p in readapt["procedure"]] == ["readapt.md", "slice.md"]
-    assert readapt["file_checks"] == {"plan.json": "plan_shape"}
+    assert readapt["file_checks"] == {"plan.json": "readapt_check"}
     assert set(plan_steps.OUTCOMES["adapted"]) == {"current", "readapt", "refused"}
 
 

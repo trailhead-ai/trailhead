@@ -44,8 +44,9 @@ and its tests. Never read a record or a vault file.
    reading the tree, `depends_on` by the other tasks' exact titles (no cycle, none on a later task)
    and `resolves`.
 5. **What you may not change.** The `narrowing` line, `give_backs`, `prior_art`, `design_doc` and
-   `design_doc_repo` stay exactly as `plan` holds them. When a removed criterion leaves no task, say
-   so in `reviewability`, and never add a task for a criterion the change did not add.
+   `design_doc_repo` stay exactly as `plan` holds them; a plan that changes one is refused at your
+   report and you are run again. When a removed criterion leaves no task, say so in `reviewability`,
+   and never add a task for a criterion the change did not add.
 6. **The spec.** Never change the spec. Plan on as if the criteria in `criteria.after` are the spec.
 
 ## Write

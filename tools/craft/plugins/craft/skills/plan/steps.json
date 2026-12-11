@@ -113,7 +113,7 @@
         ]
       },
       "file_checks": {
-        "plan.json": "plan_shape"
+        "plan.json": "readapt_check"
       }
     },
     {
