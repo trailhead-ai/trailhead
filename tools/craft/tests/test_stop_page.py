@@ -7,11 +7,13 @@ temporary camp state root.
 
 from __future__ import annotations
 
+import os
 import re
 from html.parser import HTMLParser
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_run_dir import SPEC, call, env, hermetic, open_run, repo, vault, ws  # noqa: F401
@@ -95,12 +97,12 @@ def test_publish_gives_a_different_slug_for_each_seq(publisher):
         (LINK + "\nLocal to this machine only.\n", LINK, ["Local to this machine only."]),
         ("http://127.0.0.1:7314/@hosta/grp/engine/slug/\nOpens on any host.\n",
          "http://127.0.0.1:7314/@hosta/grp/engine/slug/", ["Opens on any host."]),
-        (LINK + "\nWARNING: <b>bad</b> & \x1b[31mred\n", LINK, ["WARNING: &lt;b&gt;bad&lt;/b&gt; &amp; [31mred"]),
+        (LINK + "\nWARNING: <b>bad</b> & \x1b[31mred\n", LINK, ["WARNING: <b>bad</b> & [31mred"]),
         (LINK + "\n", LINK, []),
     ],
-    ids=["link-with-caveat", "link-with-identity", "extra-warning-escaped", "link-alone"],
+    ids=["link-with-caveat", "link-with-identity", "extra-warning-plain-text", "link-alone"],
 )
-def test_publish_returns_the_first_line_link_and_the_escaped_caveat_lines(publisher, stdout, link, caveats):
+def test_publish_returns_the_first_line_link_and_the_caveat_lines_as_plain_text(publisher, stdout, link, caveats):
     result = go(Runner(stdout), publisher)
     assert result == stop_page.Published(link, tuple(caveats))
 
@@ -369,3 +371,154 @@ def test_a_built_folder_holds_only_regular_files_and_the_real_publisher_accepts_
     assert isinstance(result, stop_page.Published), result
     site = workspace / "sites" / "20260101t000000z-abc123-slice-1" / "index.html"
     assert site.read_text(encoding="utf-8") == (folder / "index.html").read_text(encoding="utf-8")
+
+
+DETAIL_TASK = "UNIQUE-TASK-DELIVERS-SENTENCE"
+DETAIL_CALL = "UNIQUE-CALL-REASONING"
+FULL_MESSAGE = "Slice proposal\n\nthe whole long message\nwith a second line\n"
+TERMINAL = ["python3", "/the dir/render.py", "--print", "it's here"]
+
+
+def deliver_model():
+    return stop_page.PageModel(
+        title="Slice proposal",
+        decision=stop_page.Decision(items=("Approve the slice", "Pick the order"), choices=("go", "revise")),
+        sections=(
+            stop_page.TasksSection("Planned tasks", (stop_page.PlannedTask("Build it", DETAIL_TASK),)),
+            stop_page.CallsSection("Worker calls", (stop_page.WorkerCall("Chose X", DETAIL_CALL),)),
+        ),
+    )
+
+
+def fake_run(tmp_path, workspace=True, seq=3):
+    root = tmp_path / "ws" / ".camp" / "run"
+    return SimpleNamespace(
+        root=root, runid=RUNID,
+        state=SimpleNamespace(opened={"workspace": "grp-engine" if workspace else stop_page.NO_WORKSPACE},
+                              step="plan", seq=seq))
+
+
+def deliver(tmp_path, runner, publisher, *, workspace=True, seq=3, terminal=TERMINAL, temp_root=None, message=FULL_MESSAGE):
+    return stop_page.deliver(
+        deliver_model(), message, fake_run(tmp_path, workspace, seq), terminal,
+        runner=runner, publisher=publisher, temp_root=temp_root or tmp_path)
+
+
+class Spy(Runner):
+    """A runner that records the folder it was handed and what was in it at the time."""
+
+    def __call__(self, argv, **kw):
+        self.folder = Path(argv[2])
+        self.index = (self.folder / "index.html").read_text()
+        return super().__call__(argv, **kw)
+
+
+def test_a_published_stop_shows_the_decision_and_link_and_none_of_the_detail(tmp_path, publisher):
+    runner = Spy(LINK + "\nLocal to this machine only.\n")
+    result = deliver(tmp_path, runner, publisher)
+    assert LINK in result and "Local to this machine only." in result
+    for line in ("Slice proposal", "Approve the slice", "Pick the order", "go", "revise"):
+        assert line in result.splitlines()
+    assert DETAIL_TASK not in result and DETAIL_CALL not in result
+    assert DETAIL_TASK in runner.index and DETAIL_CALL in runner.index
+
+
+@pytest.mark.parametrize("outcome", [Runner(LINK + "\n"), Runner("", returncode=1)], ids=["published", "failed"])
+def test_the_temporary_folder_is_gone_whether_the_publish_succeeds_or_fails(tmp_path, publisher, outcome):
+    runner = Spy(outcome.result.stdout, returncode=outcome.result.returncode)
+    deliver(tmp_path, runner, publisher)
+    assert not runner.folder.exists()
+
+
+@pytest.mark.parametrize(
+    "stdout, caveats",
+    [
+        (LINK + "\n", []),
+        (LINK + "\nLocal to this machine only.\n", ["Local to this machine only."]),
+        (LINK + "\nLocal to this machine only.\nWARNING: probe <failed> & more\n",
+         ["Local to this machine only.", "WARNING: probe <failed> & more"]),
+    ],
+    ids=["no-caveat", "one-caveat", "caveat-and-probe-warning"],
+)
+def test_a_shown_link_is_followed_by_its_caveat_lines_whole_and_the_fallback_line(tmp_path, publisher, stdout, caveats):
+    lines = deliver(tmp_path, Runner(stdout), publisher).splitlines()
+    at = lines.index(LINK)
+    assert lines[at + 1:at + 1 + len(caveats)] == caveats
+    assert lines[at + 1 + len(caveats)] == stop_page.fallback_line(TERMINAL)
+    assert len(lines) == at + 2 + len(caveats)
+
+
+def test_the_fallback_line_quotes_the_command_so_each_argument_stays_one(tmp_path, publisher):
+    import shlex
+    line = deliver(tmp_path, Runner(LINK + "\n"), publisher).splitlines()[-1]
+    assert shlex.split(line.split(stop_page.FALLBACK_LEAD, 1)[1]) == TERMINAL
+
+
+def test_a_different_command_gives_a_different_fallback_line_with_the_same_wording(tmp_path, publisher):
+    other = ["cat", "/x"]
+    a = deliver(tmp_path, Runner(LINK + "\n"), publisher).splitlines()[-1]
+    b = deliver(tmp_path, Runner(LINK + "\n"), publisher, terminal=other).splitlines()[-1]
+    assert a != b
+    assert b == stop_page.FALLBACK_LEAD + "cat /x"
+    assert a.startswith(stop_page.FALLBACK_LEAD) and b.startswith(stop_page.FALLBACK_LEAD)
+
+
+FALLBACKS = [
+    ("publisher-missing", lambda p: dict(runner=Runner(LINK + "\n"), publisher=p / "absent.py")),
+    ("publish-failed", lambda p: dict(runner=Runner("", returncode=1), publisher=None)),
+    ("publish-timed-out", lambda p: dict(runner=Runner(raises=subprocess.TimeoutExpired("x", 1)), publisher=None)),
+    ("no-link", lambda p: dict(runner=Runner("nothing useful\n"), publisher=None)),
+]
+
+
+@pytest.mark.parametrize("code, make", FALLBACKS, ids=[c for c, _ in FALLBACKS])
+def test_an_unpublishable_stop_names_the_reason_then_gives_the_full_message_unchanged(tmp_path, publisher, code, make):
+    kw = make(tmp_path)
+    if kw["publisher"] is None:
+        kw["publisher"] = publisher
+    result = deliver(tmp_path, **kw)
+    first, _, rest = result.partition("\n")
+    assert code in first
+    assert rest == FULL_MESSAGE
+    assert stop_page.FALLBACK_LEAD not in result
+
+
+def test_a_run_outside_a_workspace_says_so_gives_the_full_message_and_starts_no_publisher(tmp_path, publisher):
+    runner = Runner(LINK + "\n")
+    result = deliver(tmp_path, runner, publisher, workspace=False)
+    first, _, rest = result.partition("\n")
+    assert "outside a workspace" in first
+    assert rest == FULL_MESSAGE
+    assert stop_page.FALLBACK_LEAD not in result
+    assert runner.calls == []
+
+
+def test_a_republish_of_the_same_stop_overwrites_and_returns_the_link_again(tmp_path, publisher):
+    runner = Runner(LINK + "\n")
+    first = deliver(tmp_path, runner, publisher, seq=5)
+    second = deliver(tmp_path, runner, publisher, seq=5)
+    assert first == second and LINK in second
+    assert runner.calls[0][0][3:] == runner.calls[1][0][3:]
+    assert "--overwrite" in runner.calls[1][0]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_a_folder_that_cannot_be_built_falls_back_to_publish_failed(tmp_path, publisher):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        runner = Runner(LINK + "\n")
+        result = deliver(tmp_path, runner, publisher, temp_root=locked)
+    finally:
+        locked.chmod(0o700)
+    first, _, rest = result.partition("\n")
+    assert "publish-failed" in first
+    assert rest == FULL_MESSAGE
+    assert runner.calls == []
+
+
+def test_link_and_caveat_text_in_the_result_carry_no_control_characters(tmp_path, publisher):
+    result = deliver(tmp_path, Runner(LINK + "\nWARN\x1b[31m red \u202eevil\x07\n"), publisher)
+    assert "WARN[31m red evil" in result.splitlines()
+    assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", result)

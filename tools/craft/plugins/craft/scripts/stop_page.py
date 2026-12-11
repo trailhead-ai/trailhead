@@ -11,7 +11,7 @@ message is built from) and typed detail sections. ``to_html`` writes it as a sel
 bidi characters are dropped, and an empty section is left out.
 
 ``publish`` returns ``Published`` (the link and the publisher's caveat lines,
-already HTML-escaped) or ``NotPublished`` carrying one fixed reason code:
+as plain text with control and bidi characters dropped) or ``NotPublished`` carrying one fixed reason code:
 ``publisher-missing``, ``publish-failed``, ``publish-timed-out`` or ``no-link``.
 The publisher's stdout is data: only a first line of the shape
 ``http://127.0.0.1:<port>/...`` is taken as the link, and its stderr never
@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import html
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,9 +66,14 @@ def _slug(runid: str, step: str, seq: int) -> str:
     return f"{runid}-{step}-{seq}".lower()
 
 
+def _plain(value) -> str:
+    """value as terminal-safe text: control and format characters (bidi included) dropped, nothing escaped."""
+    return "".join(ch for ch in str(value) if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf"))
+
+
 def _caveats(lines: list[str]) -> tuple[str, ...]:
-    cleaned = (_CONTROL_RE.sub("", line).strip() for line in lines)
-    return tuple(html.escape(line) for line in cleaned if line)
+    cleaned = (_plain(line).strip() for line in lines)
+    return tuple(line for line in cleaned if line)
 
 
 def publish(folder, runid: str, step: str, seq: int, workspace, publisher, *,
@@ -199,8 +206,7 @@ h1{font-size:1.6rem}h2{font-size:1.25rem;margin-top:2rem}
 
 def _text(value) -> str:
     """value as HTML-safe text: control and format characters (bidi included) dropped, markup escaped."""
-    kept = "".join(ch for ch in str(value) if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf"))
-    return html.escape(kept, quote=True)
+    return html.escape(_plain(value), quote=True)
 
 
 def _slug_class(value) -> str:
@@ -305,3 +311,50 @@ def to_html(model: PageModel, folder) -> Path:
     target = folder / "index.html"
     target.write_text(page, encoding="utf-8")
     return target
+
+
+FALLBACK_LEAD = "If the link does not open, print the full message in the terminal with: "
+
+
+def fallback_line(terminal_command) -> str:
+    """The one line shown under a link, naming the command that prints the full message in the terminal."""
+    command = terminal_command if isinstance(terminal_command, str) else shlex.join(map(str, terminal_command))
+    return FALLBACK_LEAD + command
+
+
+def _terminal_message(model: PageModel, published: Published, terminal_command) -> str:
+    decision = model.decision
+    lines = [_plain(model.title), *map(_plain, decision.items), *map(_plain, decision.choices),
+             published.link, *published.caveats, fallback_line(terminal_command)]
+    return "\n".join(lines) + "\n"
+
+
+def _publish_folder(model: PageModel, run, workspace, publisher, runner, timeout, env, temp_root):
+    try:
+        with tempfile.TemporaryDirectory(dir=temp_root, prefix="stop-page-") as folder:
+            to_html(model, folder)
+            return publish(folder, run.runid, run.state.step, run.state.seq, workspace, publisher,
+                           runner=runner, timeout=timeout, env=env)
+    except OSError:
+        return NotPublished("publish-failed")
+
+
+def deliver(model: PageModel, full_message: str, run, terminal_command, *, runner=subprocess.run,
+            publisher=None, temp_root=None, timeout: float = 60, env=None) -> str:
+    """The message a stop prints: the decision, the page link and the publisher's caveats when the page
+    published, else a first-line notice naming why (a fixed reason code, or that the run is outside a
+    workspace) followed by full_message unchanged.
+
+    The page is built in a private temporary directory removed on every path. A publish problem never
+    raises. terminal_command is the argv (or ready-quoted string) that prints full_message in the terminal;
+    publisher defaults to the craft plugin's sibling publish-site script.
+    """
+    workspace = workspace_of(run)
+    if workspace is None:
+        return f"No page published: this run is outside a workspace. The full message follows.\n{full_message}"
+    if publisher is None:
+        publisher = find_publisher()
+    result = _publish_folder(model, run, workspace, publisher, runner, timeout, env, temp_root)
+    if isinstance(result, NotPublished):
+        return f"No page published ({result.reason}). The full message follows.\n{full_message}"
+    return _terminal_message(model, result, terminal_command)
