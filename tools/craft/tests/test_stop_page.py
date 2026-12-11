@@ -123,8 +123,10 @@ def test_publish_returns_the_first_line_link_and_the_caveat_lines_as_plain_text(
         "http://example.com:7314/x/\n",
         "http://127.0.0.1.evil.com:7314/x/\n",
     ],
-    ids=["empty", "link-not-first", "non-local", "https", "control-chars", "c1-control", "bidi-override", "space", "no-port", "empty-port",
-         "non-local-with-port", "local-lookalike-host"],
+    ids=[
+        "empty", "link-not-first", "non-local", "https", "control-chars", "c1-control", "bidi-override", "space",
+        "no-port", "empty-port", "non-local-with-port", "local-lookalike-host",
+    ],
 )
 def test_publish_with_stdout_that_does_not_open_with_a_local_link_is_no_link(publisher, stdout):
     assert go(Runner(stdout), publisher) == stop_page.NotPublished("no-link")
@@ -310,7 +312,9 @@ def test_worker_text_appears_as_text_never_as_an_element_or_attribute(tmp_path):
         stop_page.TasksSection(HOSTILE, (stop_page.PlannedTask(HOSTILE, HOSTILE),)),
         stop_page.CallsSection(HOSTILE, (stop_page.WorkerCall(HOSTILE, HOSTILE),)),
         stop_page.CriticalSection(HOSTILE, (stop_page.Critical(HOSTILE, HOSTILE),)),
-        stop_page.QuestionsSection(HOSTILE, (stop_page.ParkedQuestion(HOSTILE, (stop_page.Option(HOSTILE, HOSTILE),)),)),
+        stop_page.QuestionsSection(
+            HOSTILE, (stop_page.ParkedQuestion(HOSTILE, (stop_page.Option(HOSTILE, HOSTILE),)),)
+        ),
         stop_page.NoteSection(HOSTILE, HOSTILE),
     ))
     tree = build(model, tmp_path)
@@ -400,7 +404,9 @@ def fake_run(tmp_path, workspace=True, seq=3):
                               step="plan", seq=seq))
 
 
-def deliver(tmp_path, runner, publisher, *, workspace=True, seq=3, terminal=TERMINAL, temp_root=None, message=FULL_MESSAGE):
+def deliver(
+    tmp_path, runner, publisher, *, workspace=True, seq=3, terminal=TERMINAL, temp_root=None, message=FULL_MESSAGE
+):
     return stop_page.deliver(
         deliver_model(), message, fake_run(tmp_path, workspace, seq), terminal,
         runner=runner, publisher=publisher, temp_root=temp_root or tmp_path)
@@ -554,5 +560,8 @@ def test_a_note_keeps_each_line_as_its_own_escaped_paragraph(tmp_path):
     model = stop_page.PageModel("T", DECISION, (
         stop_page.NoteSection("Try it", "first <b>line</b>\n\nsecond & line\n  third"),))
     tree = build(model, tmp_path)
-    paras = [e["text"] for e in tree.elements if e["tag"] == "p" and any("note" in a["attrs"].get("class", "") for a in e["ancestors"])]
+    paras = [
+        e["text"] for e in tree.elements
+        if e["tag"] == "p" and any("note" in a["attrs"].get("class", "") for a in e["ancestors"])
+    ]
     assert paras == ["first <b>line</b>", "second & line", "third"]

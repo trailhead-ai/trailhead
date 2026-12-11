@@ -108,7 +108,9 @@ def test_the_page_holds_each_task_call_critical_by_disposition_and_question_with
 
 
 @pytest.mark.parametrize("disposition, group", [
-    (None, "open"), ("accepted-as-risk: it is fine", "accepted-as-risk"), ("accepted-as-risk: accepted", "accepted-as-risk"),
+    (None, "open"),
+    ("accepted-as-risk: it is fine", "accepted-as-risk"),
+    ("accepted-as-risk: accepted", "accepted-as-risk"),
     ("disputed: the guard exists", "disputed"), ("fix requested: add the guard", "fix requested")])
 def test_a_critical_is_grouped_under_the_kind_of_disposition_it_holds(disposition, group):
     critical = {"id": "C3", "title": "A gap", "raised_by": ["Builder"], "disposition": disposition}
@@ -244,7 +246,8 @@ def test_the_decision_only_message_keeps_what_just_happened_but_not_the_confirma
 
 
 def test_the_decision_only_message_offers_the_choices_the_full_message_offers_for_the_same_facts(tmp_path):
-    for over in ({}, {"pending": True}, {"revision_pass": True}, {"criticals": [DISPOSED], "questions": [], "calls": []}):
+    overs = ({}, {"pending": True}, {"revision_pass": True}, {"criticals": [DISPOSED], "questions": [], "calls": []})
+    for over in overs:
         message = delivered(tmp_path, **over).splitlines()
         full = shown(**over)
         choices = section(full, pr.HEAD_CHOICES).splitlines()

@@ -203,7 +203,8 @@ h1{font-size:1.6rem}h2{font-size:1.25rem;margin-top:2rem}
 .decision{border:2px solid #1a4f8b;border-radius:6px;padding:.5rem 1rem;background:#eef4fb}
 .detail{border-top:1px solid #ccc}
 .item{margin:.5rem 0;padding:.25rem .5rem;border-left:3px solid #999}
-.badge{display:inline-block;border:1px solid #555;border-radius:4px;padding:0 .4rem;margin-right:.5rem;font-size:.85rem;font-weight:600}
+.badge{display:inline-block;border:1px solid #555;border-radius:4px;padding:0 .4rem;margin-right:.5rem;
+font-size:.85rem;font-weight:600}
 .disposition{margin:.5rem 0}
 .cost{color:#444}
 @media (prefers-color-scheme:dark){body{color:#eee;background:#161616}.decision{background:#14263a}.cost{color:#bbb}}

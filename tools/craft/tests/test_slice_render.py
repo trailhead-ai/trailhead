@@ -128,7 +128,9 @@ ONLY_AC1 = {"candidates": ["AC1"], "partial": [], "waiting": []}
     ],
     ids=["covered", "partly", "left", "left-partial-token", "waiting", "set-aside", "done"],
 )
-def test_every_criterion_of_the_spec_carries_the_status_the_proposal_and_tokens_give_it(over, tokens, criterion, status):
+def test_every_criterion_of_the_spec_carries_the_status_the_proposal_and_tokens_give_it(
+    over, tokens, criterion, status
+):
     assert criterion_statuses(page(proposal(**over), tokens))[criterion] == status
 
 
