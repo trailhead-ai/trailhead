@@ -53,7 +53,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -378,7 +377,7 @@ def _recommendation(run: steps.Run, runner, view: dict) -> dict:
     if judged.move is None:
         code, reason = judged.not_shown[0]
         return dict(move=None, unavailable=f"{plain(reason)[:MAX_REASON_CHARS]} ({code})", critical_lines={})
-    lines = {re.match(r"C[1-9][0-9]*", line, re.IGNORECASE).group(0).upper(): line for line in reversed(judged.criticals)}
+    lines = {plan_reply.parse(line).criticals[0].id: line for line in reversed(judged.criticals)}
     return dict(move=judged.move, unavailable="", critical_lines=lines)
 
 

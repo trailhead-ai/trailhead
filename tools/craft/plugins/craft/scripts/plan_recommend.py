@@ -88,7 +88,7 @@ KINDS = ("approve", "council", "revise", "answer", "override")
 REPLY_KINDS = ("revise", "answer", "override")
 MAX_LINE_BYTES = 1000
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
-_CRITICAL_LINE = re.compile(r"C[1-9][0-9]*\b[ \t]*:?[ \t]*([A-Za-z]+)", re.IGNORECASE)
+_CRITICAL_LINE = re.compile(r"(C[1-9][0-9]*)\b[ \t]*:?[ \t]*([A-Za-z]+)", re.IGNORECASE)
 
 
 def write_brief(runner, spec: str, run_dir) -> Path:
@@ -98,7 +98,7 @@ def write_brief(runner, spec: str, run_dir) -> Path:
     brief = _scrubbed({
         "parent": view["parent"], "title": view["title"], "value_claim": inputs["value_claim"],
         "covers": inputs["covers"], "criteria": inputs["criteria"], "view": view,
-        "open_criticals": [c["id"] for c in view["criticals"] if c["disposition"] is None],
+        "open_criticals": _open_criticals(view),
         "unanswered_questions": [q["id"] for q in view["questions"] if q["answer"] is None],
         "calls_made_alone": [d["id"] for d in view["calls"]]})
     brief["fingerprint"] = plan_view.fingerprint(view)
@@ -165,7 +165,7 @@ def shape_problem(recommendation) -> tuple[str, str] | None:
         if problem:
             return problem
         found = _CRITICAL_LINE.match(line)
-        if found is None or found.group(1).lower() not in plan_reply.VERBS:
+        if found is None or found.group(2).lower() not in plan_reply.VERBS:
             return "bad-critical-verb", f"a Critical line must read {plan_reply.CRITICAL_FORM}"
     return None
 
@@ -182,11 +182,11 @@ def judge(recommendation, view: dict, blockers: dict | None = None) -> Judged:
     if problem:
         return Judged(None, [], [problem])
     not_shown = []
-    refusal = _move_refusal(recommendation, view, blockers)
+    open_ids = set(_open_criticals(view))
+    refusal = _move_refusal(recommendation, view, blockers, open_ids)
     if refusal:
         not_shown.append(refusal)
     kept = []
-    open_ids = {c["id"] for c in view["criticals"] if c["disposition"] is None}
     for line in recommendation["criticals"]:
         dropped = _critical_refusal(line, open_ids)
         if dropped:
@@ -197,11 +197,16 @@ def judge(recommendation, view: dict, blockers: dict | None = None) -> Judged:
     return Judged(move, kept, not_shown)
 
 
-def _move_refusal(recommendation: dict, view: dict, blockers: dict | None) -> tuple[str, str] | None:
+def _open_criticals(view: dict) -> list[str]:
+    return [c["id"] for c in view["criticals"] if c["disposition"] is None]
+
+
+def _move_refusal(
+    recommendation: dict, view: dict, blockers: dict | None, open_criticals: set
+) -> tuple[str, str] | None:
     if recommendation["fingerprint"] != plan_view.fingerprint(view):
         return "stale", "the plan changed after the recommendation was made"
     kind = recommendation["kind"]
-    open_criticals = {c["id"] for c in view["criticals"] if c["disposition"] is None}
     if kind == "approve":
         held = blockers or {}
         if view["pending"] or held.get("pending"):
@@ -248,8 +253,8 @@ def _critical_refusal(line: str, open_ids: set) -> tuple[str, str] | None:
     parsed = plan_reply.parse(line).criticals
     if len(parsed) != 1:
         return unparsable
-    stated = re.match(r"C[1-9][0-9]*", line, re.IGNORECASE).group(0).upper()
-    if (parsed[0].id, parsed[0].verb) != (stated, found.group(1).lower()):
+    stated = found.group(1).upper()
+    if (parsed[0].id, parsed[0].verb) != (stated, found.group(2).lower()):
         return unparsable
     if stated not in open_ids:
         return "critical-not-open", f"{stated} is settled or not in the plan"
