@@ -1228,3 +1228,18 @@ def test_a_stop_after_the_adapted_criteria_and_before_the_parent_write_leaves_th
 
     assert "craft/adapted-entries" not in sidecar_of(lore, "task/the-slice")["labels"]
     assert sa.plan_write.read_adapted_criteria(run)["entries"] == [1]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["not json", "[]", '{"entries": [1]}', '{"entries": [1], "criteria": {"before": {"AC9": 3}, "after": {}}}'],
+    ids=["not-json", "not-an-object", "no-criteria", "word-not-a-string"],
+)
+def test_a_malformed_adapted_criteria_file_refuses_before_any_write_and_is_left_as_it_was(content, lore, tmp_path):
+    written_world(lore)
+    run = make_run(tmp_path, "run")
+    (run / "adapted-criteria.json").write_text(content)
+
+    refused_with("adapted-criteria-unreadable", lore, tmp_path, [keep("alpha")], run_dirs=[run])
+
+    assert (run / "adapted-criteria.json").read_text() == content

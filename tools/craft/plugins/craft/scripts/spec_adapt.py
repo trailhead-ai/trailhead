@@ -665,7 +665,8 @@ def _json_file(path: Path):
 def _read_runs(run_dirs, parent: str) -> list[_Run]:
     """The runs among `run_dirs` that have gathered their inputs for `parent`, each with whether its plan is
     written. A run with no readable plan-base.json for this parent is not one of them; a write-result.json that
-    exists and cannot be read refuses `run-result-unreadable`."""
+    exists and cannot be read refuses `run-result-unreadable`. A malformed adapted-criteria.json of a run that has
+    not written its plan refuses `adapted-criteria-unreadable` when apply writes it, which is its first write."""
     runs = []
     for raw in run_dirs:
         folder = Path(raw)
@@ -944,13 +945,12 @@ class _Apply:
             if run.written:
                 continue
             path = run.dir / ADAPTED_CRITERIA_FILE
-            held = _json_file(path) if path.exists() else None
-            held = held if isinstance(held, dict) else {}
-            before = {**criteria["before"], **(held.get("criteria") or {}).get("before", {})}
+            held = plan_write.read_adapted_criteria(run.dir) or {"entries": [], "criteria": {"before": {}, "after": {}}}
+            before = {**criteria["before"], **held["criteria"]["before"]}
             gone = set(criteria["before"]) - set(criteria["after"])
-            after = {**(held.get("criteria") or {}).get("after", {}), **criteria["after"]}
+            after = {**held["criteria"]["after"], **criteria["after"]}
             doc = {
-                "entries": sorted({*held.get("entries", []), *self.numbers}),
+                "entries": sorted({*held["entries"], *self.numbers}),
                 "criteria": {"before": before, "after": {k: v for k, v in after.items() if k not in gone}},
             }
             sp.write_json_atomically(str(path), _scrubbed(doc))
