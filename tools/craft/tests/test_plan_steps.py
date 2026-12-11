@@ -4648,6 +4648,9 @@ ADAPT_REVISED = {
 }
 
 
+LEFT_THE_SPEC = "its criterion left the spec"
+
+
 def adapt_the_run(world, lore, tmp_path, tasks):
     """The spec drops AC3 (the criterion the parent partly covers); the parent adapts to that amend with the
     worker's `tasks`, naming each by its title's record."""
@@ -4714,7 +4717,8 @@ def test_after_an_adapt_on_a_written_run_the_stored_plan_has_no_task_for_the_dro
 ):
     designed_and_written(plan_world, lore)
 
-    adapt_the_run(plan_world, lore, tmp_path, [{"name": "Write the result", "action": "drop"}])
+    dropped = {"name": "Write the result", "action": "drop", "explanation": LEFT_THE_SPEC}
+    adapt_the_run(plan_world, lore, tmp_path, [dropped])
 
     stored = json.loads((plan_world.run_root() / "adapted-plan.json").read_text())
     assert [t["title"] for t in stored["tasks"]] == ["Read the inputs"]
@@ -4738,7 +4742,7 @@ def test_a_written_plan_adapted_and_then_reshaped_by_a_reply_keeps_the_dropped_t
     finish_council(plan_world, council)
 
     adapt_the_run(plan_world, lore, tmp_path, [{"name": "Second task", "action": "revise", **ADAPT_REVISED},
-                                               {"name": "Third task", "action": "drop"}])
+                                               {"name": "Third task", "action": "drop", "explanation": LEFT_THE_SPEC}])
     reply(plan_world, tmp_path, "reply", "add a fourth task after the second\n")
     reviser = plan_world.next().json
     given = json.loads((Path(reviser["inputs"]["run_dir"]) / "revision-inputs.json").read_text())
@@ -4880,7 +4884,8 @@ def test_two_adapts_in_two_separate_rounds_each_revise_the_plan_the_last_round_l
 def test_an_adapt_after_the_write_step_has_run_hands_the_run_no_criteria_and_no_readapt(plan_world, lore, tmp_path):
     designed_and_written(plan_world, lore)
 
-    adapt_the_run(plan_world, lore, tmp_path, [{"name": "Write the result", "action": "drop"}])
+    dropped = {"name": "Write the result", "action": "drop", "explanation": LEFT_THE_SPEC}
+    adapt_the_run(plan_world, lore, tmp_path, [dropped])
 
     assert not (plan_world.run_root() / "adapted-criteria.json").exists()
     assert steps_run(plan_world).count("adapted") == 1 and "readapt" not in steps_run(plan_world)
