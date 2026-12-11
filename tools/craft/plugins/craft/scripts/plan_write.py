@@ -1118,7 +1118,9 @@ def _run(args, runner, git: Callable) -> Outcome:
         _check_doc_target(ctx, log)
     unrevised = _unrevised_entries(run_dir, _revised_entries(args))
     if unrevised:
-        refusal = Refusal(f"entries {unrevised} of the adapted criteria have not been revised for", "criteria-adapted", 1)
+        refusal = Refusal(
+            f"entries {unrevised} of the adapted criteria have not been revised for", "criteria-adapted", 1
+        )
         return Outcome("criteria-adapted", refused_lines(refusal))
     made = apply_writes(ctx, writes, log)
     return Outcome("written", [f"parent: {ctx.parent_id}"] + [f"write: {w.line()}" for w in made])

@@ -582,7 +582,10 @@ BAD_REVISIONS = [
     ({"tasks": [{"name": "alpha", "action": "keep", "extra": 1}]}, "revision-keys"),
     ({"tasks": [], "extra": 1}, "revision-keys"),
     ({"tasks": [{"name": "ghost", "action": "keep"}]}, "unknown-task"),
-    ({"tasks": [{"name": "alpha", "action": "keep"}, {"name": "outside", "action": "drop", "explanation": "why"}]}, "unknown-task"),
+    (
+        {"tasks": [{"name": "alpha", "action": "keep"}, {"name": "outside", "action": "drop", "explanation": "why"}]},
+        "unknown-task",
+    ),
 ]
 
 

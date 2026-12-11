@@ -46,10 +46,12 @@ credential-scrubbed) there: `spec`, `parent`, `entries` (number, removed, reword
 read refuses `unreadable-mark` (exit 1) and a parent whose coverage lines cannot be read `unreadable-parent`;
 nothing is planned or written.
 
-    spec_adapt.py apply --spec S --parent P --entries 3,5 [--revision FILE] [--run-dir DIR ...] --log-dir DIR [--vault V]
+    spec_adapt.py apply --spec S --parent P --entries 3,5 [--revision FILE] [--run-dir DIR ...] --log-dir DIR
+                        [--vault V]
 
-`apply` writes the adaptation (see `apply_adaptation`). `--log-dir` is required and names the folder the intent log lives
-in: a folder other than the one holding `--revision` and not below it (`log-dir-missing`, `log-dir-unsafe`).
+`apply` writes the adaptation (see `apply_adaptation`). `--log-dir` is required and names the folder the intent
+log lives in: a folder other than the one holding `--revision` and not below it (`log-dir-missing`,
+`log-dir-unsafe`).
 
 This module is also the library the plan and build rituals use: `read_adaptation`, `parse_adapted_entries`,
 `plan_adaptation`, `write_adapt_inputs` and `entries_text`.
