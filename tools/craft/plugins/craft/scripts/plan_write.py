@@ -77,8 +77,8 @@ The writes, in this order, each skipped when it has already landed:
 
 Narrowing. `narrowing` reads `dropped AC<n>[, AC<m> ...] — <reason>`, the one form plan_shape.parse_narrowing reads
 (check_file refuses any other at the design step, `bad-narrowing`). The dropped ids must be on the parent's
-`**Covers:**` or `**Partially covers:**` line, at
-least one id must stay, and the reduced lists are certified with covers_gate.py against the spec before anything is
+`**Covers:**` or `**Partially covers:**` line as the plan's inputs froze them less the ids the run's
+`adapted-criteria.json` says the spec lost since, at least one id must stay, and the reduced lists are certified with covers_gate.py against the spec before anything is
 written. The ids come off the lines they were on (a line left with no ids goes), and one line,
 `**Narrowed:** dropped AC<n>, … — <reason>`, is written after the coverage lines.
 
@@ -1004,6 +1004,13 @@ def read_adapted_criteria(run_dir: Path) -> dict | None:
     return {"entries": sorted(set(entries)), "criteria": {"before": criteria["before"], "after": criteria["after"]}}
 
 
+def _removed_by_adapt(run_dir: Path) -> set[str]:
+    """The criterion ids the run's adapt writes took off the spec, which the parent no longer covers: the ids of
+    `before` that `after` does not hold. The narrowing is checked against the covers the inputs froze less these."""
+    held = read_adapted_criteria(run_dir)
+    return set(held["criteria"]["before"]) - set(held["criteria"]["after"]) if held else set()
+
+
 def _stale(ctx: Ctx, log: IntentLog) -> list[str]:
     accepted = {ctx.base_revision, *log.revisions_after(ctx.parent_id), *read_adapted_revisions(log.path.parent)}
     return [] if ctx.parent().revision in accepted else ["the parent changed after the plan's inputs were gathered"]
@@ -1061,7 +1068,9 @@ def _run(args, runner, git: Callable) -> Outcome:
         raise Refusal("plan-base.json is not usable", "no-preparation", 1)
     parent = _read_parent(runner, name)
     spec = inputs["spec"]
-    narrowing = (_narrowing(plan["narrowing"], inputs["covers"], inputs["partial_covers"])
+    removed = _removed_by_adapt(run_dir)
+    narrowing = (_narrowing(plan["narrowing"], [c for c in inputs["covers"] if c not in removed],
+                            [c for c in inputs["partial_covers"] if c not in removed])
                  if plan["narrowing"] is not None else None)
     ctx = Ctx(
         runner, name, args.run, spec, repo, parent.vault, plan, plan_path, hashlib.sha256(raw).hexdigest()[:12], inputs,

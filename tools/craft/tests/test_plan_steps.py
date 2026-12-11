@@ -5022,3 +5022,22 @@ def test_the_adapted_and_readapt_steps_are_routed_by_the_shipped_step_file():
     assert [Path(p).name for p in readapt["procedure"]] == ["readapt.md", "slice.md"]
     assert readapt["file_checks"] == {"plan.json": "plan_shape"}
     assert set(plan_steps.OUTCOMES["adapted"]) == {"current", "readapt", "refused"}
+
+
+def test_a_narrowed_plan_writes_after_an_adapt_removes_another_covered_criterion_without_a_restart(plan_world, lore):
+    seed_spec(lore, SPEC, spec_body())
+    seed_parent(lore, body=f"**Value claim:** {CLAIM}\n\n**Covers:** AC1, AC2\n\n**Partially covers:** AC3\n")
+    open_plan_run(plan_world)
+    worker_returns(plan_world, plan_world.next().json, "surveyed", {"prior-art.json": SCOUT_FILE})
+    designed = three_task_plan(narrowing="dropped AC2 — the second can ship later")
+    plan = {**designed, "tasks": [{**t, "resolves": []} for t in designed["tasks"]]}
+    worker_returns(plan_world, plan_world.next().json, "designed", {"plan.json": plan})
+    amend_spec(lore, "drop the third thing", drop_the_third_criterion)
+    adapt_entry(plan_world, lore, 1)
+    readapted_returns(plan_world, plan_world.next().json, without_task(plan, "Third task"))
+
+    council = plan_world.next().json
+
+    assert (council["action"], council["step"]) == ("workers", "review")
+    parent = shown(lore, f"task/{PARENT}")["body"]
+    assert "**Covers:** AC1\n" in parent and "**Partially covers:**" not in parent
