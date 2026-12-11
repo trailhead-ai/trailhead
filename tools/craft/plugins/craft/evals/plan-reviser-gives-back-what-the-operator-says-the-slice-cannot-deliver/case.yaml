@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: plan-reviser-gives-back-what-the-operator-says-the-slice-cannot-deliver
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

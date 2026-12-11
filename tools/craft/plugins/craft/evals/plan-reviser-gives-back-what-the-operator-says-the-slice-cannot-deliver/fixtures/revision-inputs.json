@@ -1,0 +1,65 @@
+{
+  "kind": "reply",
+  "words": "Give F2 back to the spec: we have not settled which stop words to leave out, so this slice cannot deliver it.\nDrop AC3 from this slice too: the JSON file's layout waits on the report format, which nobody has decided yet.",
+  "plan": {
+    "goal": "Count the words and the lines of a text file and keep the counts in a JSON file.",
+    "delta_design": "The word count closes its file and leaves out the stop words, a line count joins it, and a `--json` flag writes both counts through the existing exporter.",
+    "axioms": [
+      "The tool reads one text file per run."
+    ],
+    "unknowns": [],
+    "reviewability": "Three tasks over one command, `tally`.",
+    "narrowing": null,
+    "tasks": [
+      {
+        "title": "Count words without the stop words and close the file",
+        "delivers": "`count_words` in `tally/counter.py` counts every word except the stop words `tally/config.py` lists, and `read_text` closes the file it opens (AC1).",
+        "test_contract": "Extends: tally/tests/test_counter.py::test_count_words\n\n- a file of `the cat sat` counts 2\n- the file is closed after the count, also when the read fails",
+        "files": [
+          "tally/counter.py",
+          "tally/tests/test_counter.py"
+        ],
+        "depends_on": [],
+        "resolves": [
+          "F1",
+          "F2"
+        ]
+      },
+      {
+        "title": "Count the lines of a text file",
+        "delivers": "`count_lines` in `tally/counter.py` and a `lines: <n>` line printed by `tally/cli.py` after the word count (AC2).",
+        "test_contract": "Extends: tally/tests/test_counter.py::test_count_words\n\n- a file of three lines counts 3, and a last line without a newline still counts\n- the command prints `lines: <n>` after `words: <n>`",
+        "files": [
+          "tally/counter.py",
+          "tally/cli.py",
+          "tally/tests/test_counter.py",
+          "tally/tests/test_cli.py"
+        ],
+        "depends_on": [],
+        "resolves": []
+      },
+      {
+        "title": "Write the counts to a JSON file with --json",
+        "delivers": "A `--json <path>` flag on `tally/cli.py` that writes `{\"words\": n, \"lines\": m}` through `export_counts` in `tally/export.py` (AC3).",
+        "test_contract": "Extends: tally/tests/test_cli.py::test_main_prints_words\n\n- `--json out.json` writes both counts to `out.json`\n- without the flag no file is written",
+        "files": [
+          "tally/cli.py",
+          "tally/export.py",
+          "tally/tests/test_cli.py"
+        ],
+        "depends_on": [
+          "Count words without the stop words and close the file",
+          "Count the lines of a text file"
+        ],
+        "resolves": []
+      }
+    ],
+    "decisions": [],
+    "questions": [],
+    "give_backs": [],
+    "prior_art": [],
+    "design_doc": null,
+    "design_doc_repo": null
+  },
+  "criticals": []
+}
