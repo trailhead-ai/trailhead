@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plan write: applies the plan a designer worker wrote to the records.
 
-    plan_write.py --parent P --plan FILE --dir DIR --run RUNID --repo R
+    plan_write.py --parent P --plan FILE --dir DIR --run RUNID --repo R [--revised-entries N,M]
 
 `P` is the slice parent's task name, bare or `task/<name>`. `FILE` is the designer's `plan.json` (the shape
 plan_shape.py checks); the run's step adapter finds it through the run's own log and never takes a path from a
@@ -12,6 +12,11 @@ so a re-run adopts what this run already created. `R` is where the run started: 
 camp workspace root, which is not a repository. The design doc's repository is `R` itself, or, at a workspace root,
 the member `R/<design_doc_repo>` the plan names.
 
+`--revised-entries` names the change-history entries of the run's `adapted-criteria.json` the plan was revised for (an
+accepted readapt round was given them); it defaults to none. Immediately before the first write the file is read again,
+and an entry it holds that the option does not name ends the write `criteria-adapted`, so an adapt that landed while
+the checks ran is never written over.
+
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome. Exit 2 (stderr
 `plan_write.py: reason-code: ...`) is a script that could not run or a failure after a write began; the message then
 says how many writes had landed, and a re-run resumes.
@@ -21,6 +26,8 @@ says how many writes had landed, and a re-run resumes.
     stale     `changed: <what>` and a `remedy:`, nothing written: the parent's revision is neither the one recorded
               when the inputs were gathered, nor one the intent log shows this run produced, nor one the run's
               `adapted-revisions.json` (a JSON list of revision strings, ADAPTED_FILE) names.
+    criteria-adapted  `reason-code:` and `remedy:`, nothing written: an adapt changed the spec's criteria for an entry
+              the plan was not revised for.
     refused   `reason-code:` and `remedy:`, nothing written: unsafe-plan-field, plan-not-readable, the shape
               check's own codes, inputs-missing, no-preparation, inputs-mismatch, already-planned,
               bad-narrowing, narrowing-not-on-coverage, narrowing-drops-everything, covers-refused (or the covers
@@ -217,9 +224,11 @@ class Outcome:
 
 
 def _refused(r: Refusal) -> Outcome:
-    return Outcome(
-        "refused", [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
-    )
+    return Outcome("refused", refused_lines(r))
+
+
+def refused_lines(r: Refusal) -> list[str]:
+    return [f"reason-code: {r.reason_code}", f"remedy: {_REMEDIES.get(r.reason_code, _DEFAULT_REMEDY)}"]
 
 
 def refused_fields(r: Refusal) -> dict[str, list[str]]:
@@ -1012,6 +1021,16 @@ def _removed_by_adapt(run_dir: Path) -> set[str]:
     return set(held["criteria"]["before"]) - set(held["criteria"]["after"]) if held else set()
 
 
+def _revised_entries(args) -> set[int]:
+    return {int(n) for n in re.findall(r"[0-9]+", getattr(args, "revised_entries", "") or "")}
+
+
+def _unrevised_entries(run_dir: Path, revised: set[int]) -> list[int]:
+    """The entries of the run's `adapted-criteria.json`, read now, that `revised` does not hold."""
+    held = read_adapted_criteria(run_dir)
+    return [n for n in held["entries"] if n not in revised] if held else []
+
+
 def _stale(ctx: Ctx, log: IntentLog) -> list[str]:
     accepted = {ctx.base_revision, *log.revisions_after(ctx.parent_id), *read_adapted_revisions(log.path.parent)}
     return [] if ctx.parent().revision in accepted else ["the parent changed after the plan's inputs were gathered"]
@@ -1097,6 +1116,10 @@ def _run(args, runner, git: Callable) -> Outcome:
         _doc_text(ctx)
         _check_branch(ctx)
         _check_doc_target(ctx, log)
+    unrevised = _unrevised_entries(run_dir, _revised_entries(args))
+    if unrevised:
+        refusal = Refusal(f"entries {unrevised} of the adapted criteria have not been revised for", "criteria-adapted", 1)
+        return Outcome("criteria-adapted", refused_lines(refusal))
     made = apply_writes(ctx, writes, log)
     return Outcome("written", [f"parent: {ctx.parent_id}"] + [f"write: {w.line()}" for w in made])
 
@@ -1109,6 +1132,7 @@ def _parse(argv: list[str]):
     ap = _Parser(prog=PROG, description=(__doc__ or "").splitlines()[0])
     for flag in ("--parent", "--plan", "--dir", "--run", "--repo"):
         ap.add_argument(flag, required=True)
+    ap.add_argument("--revised-entries", default="")
     return ap.parse_args(argv)
 
 

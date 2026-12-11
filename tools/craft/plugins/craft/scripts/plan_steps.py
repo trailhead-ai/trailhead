@@ -249,7 +249,8 @@ def _write(run: slice_steps.Run, repo: str, runner, step: str) -> str:
         return "criteria-adapted"
     adapted = run.root / spec_adapt.ADAPTED_PLAN_FILE
     plan = adapted if os.path.lexists(adapted) else _current_plan(run)
-    argv = ["--parent", run.spec, "--plan", str(plan), "--dir", str(run.root), "--run", run.runid, "--repo", repo]
+    argv = ["--parent", run.spec, "--plan", str(plan), "--dir", str(run.root), "--run", run.runid, "--repo", repo,
+            "--revised-entries", ",".join(str(n) for n in sorted(_revised_for(run)))]
     outcome, fields = slice_steps._run_script(plan_write.main, argv, OUTCOMES[step], runner, "plan_write.py")
     _store(run, step, outcome, fields)
     return outcome

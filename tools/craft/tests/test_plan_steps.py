@@ -4971,6 +4971,30 @@ def test_an_adapt_landing_as_the_write_starts_routes_back_through_adapted_and_re
     assert steps_run(plan_world) == ["prepare", "gather", "adapted", "write", "adapted", "adapted", "write", "council"]
 
 
+def test_an_adapt_landing_inside_the_write_after_its_own_check_refuses_before_the_first_write_and_routes_to_readapt(
+    plan_world, lore, monkeypatch
+):
+    plan = designed_awaiting_write(plan_world, lore)
+    amend_spec(lore, "drop the third thing", drop_the_third_criterion)
+    checked, root = plan_write._check_entries, plan_world.run_root()
+
+    def adapt_after_the_checks(ctx):
+        checked(ctx)
+        monkeypatch.setattr(plan_write, "_check_entries", checked)
+        adapt_entry(plan_world, lore, 1, [root])
+
+    monkeypatch.setattr(plan_write, "_check_entries", adapt_after_the_checks)
+
+    reviser = plan_world.next().json
+
+    assert (reviser["action"], reviser["step"]) == ("worker", "readapt")
+    assert children_by_title(lore) == {}
+    assert "plan-awaiting-approval" not in json.dumps(shown(lore, f"task/{PARENT}")["sidecar"])
+    readapted_returns(plan_world, reviser, without_task(plan, "Third task"))
+    assert plan_world.next().json["step"] == "review"
+    assert sorted(children_by_title(lore)) == ["First task", "Second task"]
+
+
 def test_a_write_forced_to_run_with_an_entry_not_revised_for_refuses_criteria_adapted_and_writes_nothing(
     plan_world, lore
 ):
