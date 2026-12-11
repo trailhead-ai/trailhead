@@ -65,6 +65,14 @@ find the run and is never passed on.
               resolves changed was rewritten and named in `edited`, and the mark cleared: back to the stop),
               stale, refused. Writes `apply-result.json`.
 
+    brief     runs plan_recommend.write_brief over the plan as the records hold it: writes the recommender's inputs file
+              (`recommend-inputs.json`). Outcomes: briefed, unavailable (any failure to build or write the brief, an
+              unreadable plan included; the run then goes straight to the stop, which says no recommendation is
+              available). It never refuses and never fails the step. The recommend step after
+              `briefed` parks the run `dispatch-refused` when the engine cannot dispatch the recommend worker (a
+              configuration fault). On `unavailable` the stored fields hold the failure's class name as `error`
+              (never its message, which may hold plan content).
+
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them. A step
 that gains an outcome or a script is added to OUTCOMES, and the shipped step file's routing test reads it.
 
@@ -95,6 +103,7 @@ import plan_council  # noqa: E402
 import plan_dispose  # noqa: E402
 import plan_mark  # noqa: E402
 import plan_prepare  # noqa: E402
+import plan_recommend  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
@@ -116,6 +125,7 @@ OUTCOMES = {
     "dispose": ("disposed", "revise", "refused", "stale"),
     "mark": ("marked", "refused"),
     "apply": ("reshaped", "unchanged", "stale", "refused"),
+    "brief": ("briefed", "unavailable"),
 }
 RESULT_FILES = {
     "prepare": "prepare-result.json",
@@ -129,6 +139,7 @@ RESULT_FILES = {
     "dispose": "dispose-result.json",
     "mark": "mark-result.json",
     "apply": "apply-result.json",
+    "brief": "brief-result.json",
 }
 DESIGN_STEP = "design"
 READAPT_STEP = "readapt"
@@ -376,6 +387,23 @@ def _revise(run: slice_steps.Run, repo: str, runner, step: str) -> str:
     return outcome
 
 
+def _brief(run: slice_steps.Run, runner, step: str) -> str:
+    """`briefed` when the recommender's brief was written, else `unavailable`: a failure of any kind to build it is
+    the outcome, so a brief that cannot be built does not park the run. A recommend worker the engine cannot
+    dispatch (`dispatch-refused`, a retired role) still parks it before the stop: that is a configuration fault."""
+    fields: dict = {}
+    try:
+        plan_recommend.write_brief(runner, run.spec, run.root)
+        outcome = "briefed"
+    except Exception as failed:
+        outcome, fields = "unavailable", {"error": [type(failed).__name__]}
+    try:
+        _store(run, step, outcome, fields)
+    except OSError:
+        pass
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -406,6 +434,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
                 outcome = _adapted(run, a.step)
             elif a.step in ("mark", "apply"):
                 outcome = _revise(run, a.repo, runner, a.step)
+            elif a.step == "brief":
+                outcome = _brief(run, runner, a.step)
             elif a.step in ("approve", "dispose"):
                 outcome = _decide(run, runner, a.step)
             elif a.step in ("council", "collect", "record"):

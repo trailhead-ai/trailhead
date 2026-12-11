@@ -7,8 +7,8 @@
       "script": "plan_steps.py",
       "outcomes": {
         "design": "prior-art",
-        "stop": "stop",
-        "pending": "stop",
+        "stop": "brief",
+        "pending": "brief",
         "refused": "end"
       }
     },
@@ -133,7 +133,7 @@
       "script": "plan_steps.py",
       "outcomes": {
         "inputs": "review",
-        "refused": "stop"
+        "refused": "brief"
       }
     },
     {
@@ -222,7 +222,7 @@
       "script": "plan_steps.py",
       "outcomes": {
         "collected": "synthesize",
-        "refused": "stop"
+        "refused": "brief"
       }
     },
     {
@@ -257,10 +257,43 @@
       "kind": "script",
       "script": "plan_steps.py",
       "outcomes": {
-        "recorded": "stop",
-        "stale": "stop",
-        "refused": "stop"
+        "recorded": "brief",
+        "stale": "brief",
+        "refused": "brief"
       }
+    },
+    {
+      "name": "brief",
+      "kind": "script",
+      "script": "plan_steps.py",
+      "outcomes": {
+        "briefed": "recommend",
+        "unavailable": "stop"
+      }
+    },
+    {
+      "name": "recommend",
+      "kind": "worker",
+      "agent": "plan-recommender",
+      "procedure": [
+        "skills/plan/steps/recommend.md"
+      ],
+      "tools": [
+        "Read",
+        "Write"
+      ],
+      "outcomes": {
+        "recommended": "stop"
+      },
+      "success": [
+        "recommended"
+      ],
+      "files": {
+        "recommended": [
+          "recommendation.json"
+        ]
+      },
+      "on_failure": "stop"
     },
     {
       "name": "stop",
@@ -279,7 +312,7 @@
       "script": "plan_steps.py",
       "outcomes": {
         "approved": "end",
-        "refused": "stop"
+        "refused": "brief"
       }
     },
     {
@@ -287,10 +320,10 @@
       "kind": "script",
       "script": "plan_steps.py",
       "outcomes": {
-        "disposed": "stop",
+        "disposed": "brief",
         "revise": "mark",
-        "refused": "stop",
-        "stale": "stop"
+        "refused": "brief",
+        "stale": "brief"
       }
     },
     {
@@ -299,7 +332,7 @@
       "script": "plan_steps.py",
       "outcomes": {
         "marked": "revise",
-        "refused": "stop"
+        "refused": "brief"
       }
     },
     {
@@ -339,9 +372,9 @@
       "script": "plan_steps.py",
       "outcomes": {
         "reshaped": "council",
-        "unchanged": "stop",
-        "stale": "stop",
-        "refused": "stop"
+        "unchanged": "brief",
+        "stale": "brief",
+        "refused": "brief"
       }
     },
     {

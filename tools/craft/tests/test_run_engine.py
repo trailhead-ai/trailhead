@@ -466,6 +466,90 @@ def test_a_second_failure_parks_with_its_reason_code_and_names_the_step():
     assert (action["action"], action["reason"], action["step"]) == ("park", "second-failure", "propose")
 
 
+def _propose_routing_failure_to(target):
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["on_failure"] = target
+    return doc
+
+
+def _propose_failed_attempts(reason, count, detail=None):
+    """The propose step entered once with `count` attempts, each ended in a failed verdict `reason`."""
+    hist = shape_worker_started("propose", "confirm", "DONE", "BLOCKED").started("propose", 1, 1, role="planner")
+    for attempt in range(1, count + 1):
+        if attempt > 1:
+            hist.retried("propose", 1, attempt)
+        hist.verdict("propose", 1, attempt, "failed", reason, detail=detail)
+    return hist
+
+
+REPORT_MISSING_FAILURES = ("report-missing", None)
+SHAPE_REFUSED_FAILURES = ("invalid-proposal", "proposal.json does not hold: bad key")
+FAILURES_THAT_END_RETRIES = [(REPORT_MISSING_FAILURES, 2), (SHAPE_REFUSED_FAILURES, 4)]
+FAILURE_IDS = ["report-missing", "shape-refused-file"]
+
+
+@pytest.mark.parametrize("failure, count", FAILURES_THAT_END_RETRIES, ids=FAILURE_IDS)
+def test_a_worker_step_with_on_failure_routes_to_the_named_step_when_its_retries_end(failure, count):
+    reason, detail = failure
+    hist = _propose_failed_attempts(reason, count, detail)
+
+    action = run_engine.next_action(hist.evs, load(_propose_routing_failure_to("build")))
+
+    assert (action["action"], action["step"], action["phase"], action["attempt"]) == ("worker", "build", "begin", 1)
+
+
+@pytest.mark.parametrize("failure, count", FAILURES_THAT_END_RETRIES, ids=FAILURE_IDS)
+def test_the_same_failures_on_a_step_without_on_failure_still_park_with_second_failure(failure, count):
+    reason, detail = failure
+    hist = _propose_failed_attempts(reason, count, detail)
+
+    action = run_engine.next_action(hist.evs, load(PROPOSE_CONFIRM_BUILD))
+
+    assert (action["action"], action["reason"], action["step"]) == ("park", "second-failure", "propose")
+
+
+@pytest.mark.parametrize("failure, count", [(REPORT_MISSING_FAILURES, 1), (SHAPE_REFUSED_FAILURES, 3)], ids=FAILURE_IDS)
+def test_a_step_with_on_failure_still_retries_while_its_retries_remain(failure, count):
+    reason, detail = failure
+    hist = _propose_failed_attempts(reason, count, detail)
+
+    action = run_engine.next_action(hist.evs, load(_propose_routing_failure_to("build")))
+
+    assert (action["action"], action["step"], action["phase"], action["attempt"]) == (
+        "worker", "propose", "retry", count + 1
+    )
+
+
+def test_a_visit_to_the_worker_after_its_on_failure_route_starts_again_at_attempt_one():
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["on_failure"] = "confirm"
+    hist = _propose_failed_attempts("report-missing", 2)
+    routed = run_engine.next_action(hist.evs, load(doc))
+    assert (routed["action"], routed["step"]) == ("ask", "confirm")
+    hist.add("step-entered", step="confirm", seq=2, branch="all")
+    hist.add("attempt-started", step="confirm", seq=2, branch="ask", attempt=1)
+    hist.add(
+        "operator-answer",
+        {"akind": "confirm", "outcome": "redirect", "answerpath": "answers/a.txt", "answersha": "0123456789abcdef"},
+        step="confirm",
+        seq=2,
+        branch="ask",
+    )
+    again = run_engine.next_action(hist.evs, load(doc))
+    assert (again["action"], again["step"], again["phase"], again["attempt"]) == ("worker", "propose", "begin", 1)
+    hist.add("step-entered", step="propose", seq=3, branch="all")
+    hist.add("attempt-started", step="propose", seq=3, branch="worker", attempt=1)
+    hist.started("propose", 3, 1, role="planner")
+    hist.verdict("propose", 3, 1, "failed", "report-missing")
+
+    after_one_failure = run_engine.next_action(hist.evs, load(doc))
+
+    assert (after_one_failure["action"], after_one_failure["step"], after_one_failure["phase"]) == (
+        "worker", "propose", "retry"
+    )
+    assert after_one_failure["attempt"] == 2
+
+
 def test_a_valid_report_routes_to_the_step_its_outcome_names():
     doc = load(PROPOSE_CONFIRM_BUILD)
     done = run_engine.next_action(shape_worker_returned_valid("propose", "confirm", "DONE", "BLOCKED").evs, doc)
@@ -1242,6 +1326,117 @@ def test_a_second_failure_blocks_the_runs_task_with_its_reason_and_the_output_na
     assert shown["sidecar"]["status"] == "blocked"
     assert shown["sidecar"]["annotations"]["craft/blocked-reason"] == "report-missing"
     assert world.next().json["reason"] == "second-failure"
+
+
+def _runs_task_and_on_failure_world(world, on_failure):
+    done = world.lore(
+        ["record", "create", "--kind", "task", "--title", "The run task", "--status", "in-progress"], "body\n"
+    )
+    assert done.returncode == 0, done.stderr
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    if on_failure:
+        doc["steps"][0]["on_failure"] = on_failure
+    world.use(doc).open()
+    world.next("--task", "the-run-task")
+    world.returned()
+    world.next()
+
+
+def test_a_second_failure_at_a_step_with_on_failure_routes_the_run_and_blocks_no_task(world):
+    _runs_task_and_on_failure_world(world, "build")
+    calls_before = list(world.lore.calls)
+
+    r = world.returned(worker_id="w2")
+
+    assert r.code == 0, r.err
+    out = r.json
+    assert out["verdict"] == "failed" and out["reason"] == "report-missing"
+    assert out["route"] == "build" and "blocked" not in out
+    assert "goes on to step build" in out["message"] and "Run next" in out["message"]
+    assert "failed its check 2 times" not in out["message"] and "Tell the operator" not in out["message"]
+    assert world.lore.calls == calls_before
+    shown = json.loads(world.lore(["record", "show", "--json", "task/the-run-task"]).stdout)
+    assert shown["sidecar"]["status"] == "in-progress"
+    nxt = world.next().json
+    assert (nxt["action"], nxt["step"]) == ("worker", "build")
+
+
+@pytest.mark.parametrize("lines, carried", [
+    ("2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+     "2026-12-06T10:01:00Z role=checker tool=Write rule=no-current-worker\n", "role=planner tool=Read rule=vault-read"),
+    ("2026-12-06T10:00:00Z role=checker tool=Write rule=no-current-worker\n"
+     "2026-12-06T10:01:00Z role=planner tool=Grep rule=plugin-read log-only\n", None)],
+    ids=["own-role-denial", "other-role-and-log-only"])
+def test_a_second_failure_that_routes_on_carries_the_roles_latest_blocking_denial(world, lines, carried):
+    _runs_task_and_on_failure_world(world, "build")
+    (world.run_root() / worker_guard.DENIALS_FILE).write_text(lines)
+
+    out = world.returned(worker_id="w2").json
+
+    stored = worker_guard.stored_failure_denial(world.run_root(), 1)
+    assert out.get("denial") == carried
+    assert (carried is None) == (stored is None) == ("guard" not in out["message"])
+    if carried:
+        assert f"latest denial in this run: {carried}." in out["message"]
+        assert stored == ("planner", "Read", "vault-read")
+
+
+def _on_failure_world_with_denial_before_entry(world):
+    done = world.lore(
+        ["record", "create", "--kind", "task", "--title", "The run task", "--status", "in-progress"], "body\n"
+    )
+    assert done.returncode == 0, done.stderr
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["on_failure"] = "build"
+    world.use(doc).open()
+    (world.run_root() / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+    )
+    world.next("--task", "the-run-task")
+    world.returned()
+    world.next()
+
+
+def test_a_failure_that_routes_on_names_no_denial_an_earlier_visit_of_the_role_left(world):
+    _on_failure_world_with_denial_before_entry(world)
+
+    out = world.returned(worker_id="w2").json
+
+    assert out["route"] == "build" and "denial" not in out
+    assert "guard" not in out["message"]
+    assert worker_guard.stored_failure_denial(world.run_root(), 1) is None
+
+
+@pytest.mark.parametrize("blocker", ["regular-file", "read-only-folder"])
+def test_a_failure_that_routes_on_still_prints_its_route_when_the_denial_cannot_be_stored(world, blocker):
+    _runs_task_and_on_failure_world(world, "build")
+    (world.run_root() / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+    )
+    folder = world.run_root() / worker_guard.FAILURE_DENIALS_FOLDER
+    if blocker == "regular-file":
+        folder.write_text("x")
+    else:
+        folder.mkdir(mode=0o500)
+
+    try:
+        r = world.returned(worker_id="w2")
+    finally:
+        if folder.is_dir():
+            folder.chmod(0o700)
+
+    assert r.code == 0, r.err
+    assert r.json["route"] == "build" and "denial" not in r.json
+    assert "goes on to step build" in r.json["message"] and "guard" not in r.json["message"]
+
+
+def test_a_second_failure_at_a_step_without_on_failure_still_blocks_the_task_and_says_to_stop(world):
+    _runs_task_and_on_failure_world(world, None)
+
+    out = world.returned(worker_id="w2").json
+
+    assert out["blocked"] == {"task": "the-run-task", "recorded": True} and "route" not in out
+    assert "failed its check 2 times" in out["message"] and "Tell the operator" in out["message"]
 
 
 def test_a_second_failure_with_no_task_says_no_record_changed(world):

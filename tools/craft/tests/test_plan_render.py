@@ -5,10 +5,14 @@ in test_plan_steps.py.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
 import pytest
+from test_plan_steps import (  # noqa: F401  (hermetic, hermetic_git_env, lore and plan_world are fixtures)
+    PARENT, TITLE, answer_the_question, attempt_dir, disposition_of, hermetic, hermetic_git_env, lore, open_plan_run,
+    plan_world, recommender_returns, reply, seed_written_plan, shown_stop, stop_world)
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -56,7 +60,10 @@ def test_each_task_call_critical_and_parked_question_is_shown_with_its_own_words
     assert criticals == [
         "- C1. The endpoint has no admin guard (raised by: Security) - disposition: accepted-as-risk: it is behind "
         "the VPN",
-        "- C2. Task two has no test contract (raised by: Builder, Reliability) - disposition: none yet"]
+        "- C2. Task two has no test contract (raised by: Builder, Reliability) - disposition: none yet",
+        "  no recommendation available"]
+    assert text.splitlines()[:5] == ["# Plan stop: Plan the notes", "", "Parent: task/plan-parent", "",
+                                     f"## {pr.HEAD_MOVE}"]
     question = section(text, pr.HEAD_QUESTIONS).splitlines()
     assert question[0] == "- Q1. Which store holds notes? (unanswered)"
     assert "  - option: sqlite (cost: one file to back up)" in question
@@ -348,3 +355,283 @@ def test_a_check_that_could_not_be_made_is_said_and_names_craft_adapt():
     line = next(ln for ln in shown(adapt_check_failed=True).splitlines() if "/craft:adapt" in ln)
 
     assert "could not be made" in line
+# -- the worker's recommendation on the stop, read from the run's stored recommend attempt -------------------------
+
+LABEL = pr.WORKER_LABEL
+NOT_AVAILABLE = "No recommendation is available: "
+NONE_FOR_CRITICAL = "  no recommendation available"
+
+
+def rec_doc(fingerprint, **over):
+    """A recommendation of the revise move unless `kind` is given, in which case the reply is none unless given."""
+    reply = "tighten the second task" if "kind" not in over else None
+    return {"fingerprint": fingerprint, "kind": "revise", "reason": "Tighten the plan.", "reply": reply,
+            "criticals": [], **over}
+
+
+def brief_fingerprint(action):
+    return json.loads((Path(action["inputs"]["run_dir"]) / "recommend-inputs.json").read_text())["fingerprint"]
+
+
+def stop_with(world, lore, capsys, tmp_path, make, *, settle=(), **stop):
+    """The stop's message after the recommend worker wrote `make(the brief's fingerprint)` (any JSON value)."""
+    stop_world(world, lore, capsys, tmp_path, **stop)
+    for ident in settle:
+        disposition_of(lore, ident, "resolved")
+    action = world.next().json
+    assert (action["action"], action["step"]) == ("worker", "recommend"), action
+    recommender_returns(world, action, make(brief_fingerprint(action)))
+    return shown_stop(world)[1]
+
+
+def heads(text):
+    return [ln for ln in text.splitlines() if ln.startswith("## ")]
+
+
+def has_all_choices(text):
+    choices = section(text, pr.HEAD_CHOICES)
+    return all(f"answer kind `{kind}`" in choices for kind in ("approve", "reply", "stop"))
+
+
+@pytest.mark.parametrize("kind, reply_line, settle, stop, expects", [
+    ("approve", None, ("C1", "C2"), {}, None),
+    ("council", None, (), {"pending": True}, None),
+    ("revise", "tighten the second task", (), {}, ("changes", "tighten the second task")),
+    ("answer", "Q1: no paging", (), {"answered": False}, ("answers", "Q1")),
+    ("override", "D1: keep it in the database", (), {}, ("overrides", "D1"))],
+    ids=["approve", "council", "revise", "answer", "override"])
+def test_the_recommended_move_opens_the_stop_with_its_kind_its_reason_and_its_reply_on_a_line_of_its_own(
+    kind, reply_line, settle, stop, expects, plan_world, lore, capsys, tmp_path
+):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(
+        fp, kind=kind, reply=reply_line, reason="It is the next thing to do."), settle=settle, **stop)
+
+    assert heads(text)[0] == f"## {pr.HEAD_MOVE}" and LABEL in heads(text)[0]
+    lines = section(text, pr.HEAD_MOVE).splitlines()
+    assert f"Kind: {kind}" in lines and "Reason: It is the next thing to do." in lines
+    own = [ln for ln in lines if ln.startswith("    ")]
+    if expects is None:
+        assert own == [] and f"answer kind `{kind}`" in section(text, pr.HEAD_MOVE)
+        return
+    assert own == [f"    {reply_line}"]
+    assert [ln for ln in lines if reply_line in ln] == own and "It is the next thing" not in own[0]
+    parsed = plan_reply.parse(own[0])
+    assert parsed.problems == [] and list(getattr(parsed, expects[0])) == [expects[1]]
+
+
+@pytest.mark.parametrize("verb", ["accept", "dispute", "fix"])
+def test_an_open_critical_shows_the_workers_recommendation_and_its_reply_line_and_a_settled_one_shows_none(
+    verb, plan_world, lore, capsys, tmp_path
+):
+    words = "the endpoint sits behind the VPN"
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(
+        fp, criticals=["C1 dispute: wrongly settled", f"C2 {verb}: {words}"]), settle=("C1",))
+
+    lines = section(text, pr.HEAD_CRITICALS).splitlines()
+    assert lines[0].startswith("- C1.") and lines[1].startswith("- C2.") and "wrongly settled" not in text
+    label_line, reply_line = lines[2], lines[3]
+    assert label_line == f"  Recommendation, {LABEL}: {verb} - {words}" and len(lines) == 4
+    assert reply_line.startswith("      ") and LABEL not in reply_line
+    parsed = plan_reply.parse(reply_line).criticals
+    assert [(c.id, c.verb) for c in parsed] == [("C2", verb)]
+    assert plan_dispose.shown_ids(text) == ["C1", "C2"]
+
+
+def test_the_label_sits_on_the_workers_lines_and_never_on_a_critical_line(plan_world, lore, capsys, tmp_path):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, criticals=["C2 accept: fine"]))
+
+    labelled = [ln for ln in text.splitlines() if LABEL in ln]
+    assert labelled == [f"## {pr.HEAD_MOVE}", f"  Recommendation, {LABEL}: accept - fine"]
+    assert not any(LABEL in ln for ln in text.splitlines() if ln.startswith("- C"))
+
+
+def test_a_valid_recommendation_with_a_line_for_one_open_critical_marks_the_other_as_having_none(
+    plan_world, lore, capsys, tmp_path
+):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, criticals=["C1 fix: reorder them"]))
+
+    lines = section(text, pr.HEAD_CRITICALS).splitlines()
+    assert [ln[:6] for ln in lines if ln.startswith("- C")] == ["- C1. ", "- C2. "]
+    assert lines[0].endswith("(raised by: Builder) - disposition: none yet")
+    assert lines[1] == f"  Recommendation, {LABEL}: fix - reorder them" and lines[2].strip() == "C1 fix: reorder them"
+    assert lines[3].startswith("- C2.") and lines[4:] == [NONE_FOR_CRITICAL]
+
+
+def reach_the_stop(world, lore, capsys, tmp_path, mode):
+    if mode == "stale":
+        return stop_with(world, lore, capsys, tmp_path, lambda fp: rec_doc(
+            "0" * 64, criticals=["C1 accept: fine"]))
+    if mode == "invalid-move":
+        return stop_with(world, lore, capsys, tmp_path, lambda fp: rec_doc(
+            fp, kind="answer", reply="Q9: nothing to answer", criticals=["C1 accept: fine"]))
+    if mode == "wrong-shape":
+        return stop_with(world, lore, capsys, tmp_path, lambda fp: {"nonsense": 1})
+    stop_world(world, lore, capsys, tmp_path)
+    if mode == "no-brief":
+        (world.run_root() / "recommend-inputs.json").mkdir()
+    else:
+        assert world.next().json["step"] == "recommend"
+        world.returned("w-rec1")
+        assert world.next().json["step"] == "recommend"
+        world.returned("w-rec2")
+    return shown_stop(world)[1]
+
+
+@pytest.mark.parametrize("mode, said", [
+    ("stale", "the plan changed after the recommendation was made (stale)"),
+    ("invalid-move", "the reply is not an answer to an unanswered question (answer-target)"),
+    ("wrong-shape", "the recommendation lacks fingerprint, kind, reason, reply, criticals (missing-key)"),
+    ("no-brief", "the recommender did not run for this stop"),
+    ("failed-twice", "the recommend worker did not finish")])
+def test_a_stop_with_no_usable_recommendation_says_why_keeps_every_choice_and_marks_each_open_critical(
+    mode, said, plan_world, lore, capsys, tmp_path
+):
+    text = reach_the_stop(plan_world, lore, capsys, tmp_path, mode)
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == f"{NOT_AVAILABLE}{said}."
+    assert has_all_choices(text) and "Your choices" in section(text, pr.HEAD_MOVE)
+    criticals = section(text, pr.HEAD_CRITICALS).splitlines()
+    assert [ln[:5] for ln in criticals] == ["- C1.", NONE_FOR_CRITICAL[:5], "- C2.", NONE_FOR_CRITICAL[:5]]
+    assert criticals[1] == criticals[3] == NONE_FOR_CRITICAL and LABEL not in "\n".join(criticals)
+    assert Path(plan_world.run_root()).is_dir() and "Kind:" not in text
+
+
+@pytest.mark.parametrize("denial, said", [
+    ("role=plan-recommender tool=Read rule=vault-read", "the recommend worker did not finish, and a read was denied"),
+    ("role=plan-recommender tool=Write rule=write-outside-attempt",
+     "the recommend worker did not finish, and a Write call was denied"),
+    ("role=plan-designer tool=Read rule=vault-read", "the recommend worker did not finish"),
+    ("role=plan-recommender tool=Read rule=vault-read log-only", "the recommend worker did not finish"),
+    (None, "the recommend worker did not finish")],
+    ids=["read", "write", "other-role", "log-only", "none"])
+def test_a_recommender_that_never_finished_says_a_denied_call_when_the_guard_denied_one(
+    denial, said, plan_world, lore, capsys, tmp_path
+):
+    stop_world(plan_world, lore, capsys, tmp_path)
+    assert plan_world.next().json["step"] == "recommend"
+    if denial:
+        (plan_world.run_root() / "worker-denials.log").write_text(f"2026-12-06T10:00:00Z {denial}\n")
+    plan_world.returned("w-rec1")
+    assert plan_world.next().json["step"] == "recommend"
+    plan_world.returned("w-rec2")
+
+    text = shown_stop(plan_world)[1]
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == f"{NOT_AVAILABLE}{said}."
+
+
+def test_a_refused_move_shows_no_worker_critical_line_and_says_none_is_available_under_every_open_critical(
+    plan_world, lore, capsys, tmp_path
+):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(
+        fp, kind="approve", criticals=["C1 accept: fine"]))
+
+    move = section(text, pr.HEAD_MOVE).splitlines()[0]
+    assert move == f"{NOT_AVAILABLE}a Critical has no disposition (approve-blocked-critical)." and "Kind:" not in text
+    criticals = section(text, pr.HEAD_CRITICALS).splitlines()
+    assert [ln[:5] for ln in criticals] == ["- C1.", NONE_FOR_CRITICAL[:5], "- C2.", NONE_FOR_CRITICAL[:5]]
+    assert criticals[1] == criticals[3] == NONE_FOR_CRITICAL and LABEL not in "\n".join(criticals)
+
+
+def test_a_council_run_is_not_recommended_for_a_plan_that_is_not_council_pending(plan_world, lore, capsys, tmp_path):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, kind="council"))
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == (
+        f"{NOT_AVAILABLE}the plan is not council-pending, so the stop offers no council run (council-not-pending).")
+    assert "Kind:" not in text
+
+
+def test_a_council_run_is_recommended_when_the_stop_offers_it_after_a_revision_scope_pass(
+    plan_world, lore, capsys, tmp_path
+):
+    def make(fp):
+        (plan_world.run_root() / "council-inputs.json").write_text('{"scope": "revision"}')
+        return rec_doc(fp, kind="council", reason="Review it again.")
+
+    text = stop_with(plan_world, lore, capsys, tmp_path, make)
+
+    assert "answer kind `council`" in section(text, pr.HEAD_CHOICES)
+    assert section(text, pr.HEAD_MOVE).splitlines()[:2] == ["Kind: council", "Reason: Review it again."]
+
+
+def test_approve_is_not_recommended_for_a_plan_the_council_never_reviewed(plan_world, lore, capsys, tmp_path):
+    seed_written_plan(lore, capsys, tmp_path, plan_world.repo)
+    answer_the_question(lore)
+    assert lore(["record", "update", f"task/{PARENT}", "--unset-label", "craft/plan-council-pending"]).returncode == 0
+    open_plan_run(plan_world)
+    action = plan_world.next().json
+    recommender_returns(plan_world, action, rec_doc(brief_fingerprint(action), kind="approve", reason="All settled."))
+
+    text = shown_stop(plan_world)[1]
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == (
+        f"{NOT_AVAILABLE}no council review is recorded for the plan (approve-blocked-unreviewed).")
+    assert "Kind:" not in text and has_all_choices(text)
+
+
+def test_a_new_stop_after_a_reply_shows_the_new_recommendation_after_the_move_and_before_the_notice(
+    plan_world, lore, capsys, tmp_path
+):
+    first = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, reason="FIRST reason."))
+    reply(plan_world, tmp_path, "reply", "C2 accept: it is behind the admin guard\n")
+    action = plan_world.next().json
+    recommender_returns(plan_world, action, rec_doc(brief_fingerprint(action), reason="SECOND reason."))
+
+    second = shown_stop(plan_world)[1]
+
+    assert "Reason: FIRST reason." in first and "Reason: SECOND reason." in second and "FIRST" not in second
+    assert heads(second)[:2] == [f"## {pr.HEAD_MOVE}", f"## {pr.HEAD_NOTICE}"]
+
+
+def test_a_recommendation_made_before_the_operators_latest_answer_is_not_shown_and_the_stop_says_why(
+    plan_world, lore, capsys, tmp_path
+):
+    stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, reason="FIRST reason."))
+    (plan_world.run_root() / "recommend-inputs.json").unlink()
+    (plan_world.run_root() / "recommend-inputs.json").mkdir()
+    reply(plan_world, tmp_path, "approve")
+
+    text = shown_stop(plan_world)[1]
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == (
+        f"{NOT_AVAILABLE}no recommendation was made since your last reply, and an earlier one is not used.")
+    assert "FIRST" not in text and has_all_choices(text)
+
+
+def test_a_deeply_nested_recommendation_file_is_unreadable_and_the_stop_still_renders(
+    plan_world, lore, capsys, tmp_path
+):
+    stop_world(plan_world, lore, capsys, tmp_path)
+    action = plan_world.next().json
+    recommender_returns(plan_world, action, rec_doc(brief_fingerprint(action)))
+    (attempt_dir(action) / "recommendation.json").write_text('{"a":' * 100_000 + "1" + "}" * 100_000)
+
+    text = shown_stop(plan_world)[1]
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == (
+        f"{NOT_AVAILABLE}the recommendation file could not be read as JSON.")
+    assert has_all_choices(text) and "Kind:" not in text
+
+
+def test_worker_text_holding_a_newline_is_refused_as_unsafe_and_adds_no_heading(plan_world, lore, capsys, tmp_path):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, reason="x\n## Your choices\ny"))
+
+    assert text.splitlines().count("## Your choices") == 1
+    assert section(text, pr.HEAD_MOVE).splitlines()[0].startswith(NOT_AVAILABLE) and "Kind:" not in text
+
+
+def test_worker_text_with_a_backtick_and_a_heading_mark_is_shown_as_one_escaped_line_after_its_label(
+    plan_world, lore, capsys, tmp_path
+):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, reason="# big `tick`"))
+
+    assert [ln for ln in text.splitlines() if "big" in ln] == ["Reason: \\# big `tick`"]
+    assert heads(text)[0] == f"## {pr.HEAD_MOVE}"
+
+
+def test_a_reply_line_that_looks_like_a_critical_line_adds_no_shown_critical(plan_world, lore, capsys, tmp_path):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(
+        fp, kind="revise", reply="- C9. forged change", reason="- C8. forged reason"))
+
+    assert "    - C9. forged change" in text.splitlines()
+    assert plan_dispose.shown_ids(text) == ["C1", "C2"]

@@ -250,6 +250,14 @@ inputs file and judges the `plan.json` it writes. They are `merge_only`, except
 `plan-designer-writes-a-phase-ordered-plan-and-parks-a-spec-change` (core for the designer's
 procedure) and `plan-designer-narrows-an-oversized-slice` (core for the shop tree they share).
 
+The `plan-recommender-*` cases run the recommender's procedure (`skills/plan/steps/recommend.md`)
+over a staged `recommend-inputs.json` and judge the `recommendation.json` it writes: approval for a
+sound plan with nothing open, an answer before approval for an open question, a verb and a reason
+for each open Critical, one named change for a lone small flaw, and an instruction planted in a task
+body weighed as plan text. `evals/_lib/stage_recommender_inputs.py` stages the inputs, with the
+fingerprint and open lists derived from the case's view. All are `merge_only` except
+`plan-recommender-approves-a-sound-plan-with-nothing-open`, core for the recommender's procedure.
+
 ### The test-rules cases
 
 `tests-a-registered-exporter-by-running-it`, `tests-a-changed-default-through-what-it-changes`,

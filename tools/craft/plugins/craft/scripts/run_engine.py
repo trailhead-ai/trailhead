@@ -102,6 +102,15 @@ A worker started by the operator's answer (the step before it, script steps asid
 answer) gets two more inputs: `answer_file`, the absolute path of the stored words, and `answer_kind`, the
 answer's kind.
 
+A single worker step may carry `on_failure`, the name of another step (steps.py refuses a name that is no step, a
+group step and a step that is not a worker). When the step's failed attempts end its retries (`_parks_after`, the
+rule that otherwise parks `second-failure`), `next` routes to that step as it would for a reported outcome, and
+`returned` blocks no task: its output carries `route` (the step name) and no `blocked`, and its message says the
+run goes on to that step and to run next. The role's latest blocking denial, when there is one, is named in the message,
+carried as `denial` and stored under `failure-denials/` (worker_guard.stored_failure_denial) for the step's reader.
+The count of failed attempts belongs to one visit of the step, so a
+later visit to the worker starts again at attempt 1. A step without the field parks as before.
+
 Park reason-codes: `dispatch-refused` (`trailhead worker dispatch` offers no ordinary worker for the role),
 `second-failure` (the failed attempts at a step, or at one branch of a group step, ended its retries: a failure is
 repairable when its reason-code is a report-format one, REPAIRABLE_REASONS, or its attempt-verdict carries a `detail`
@@ -279,6 +288,7 @@ ANSWER_KINDS = (
 DECISION_BASES = ("operator", "recommendation", "session")
 PULL_REQUEST_HANDOFF = "/portage:pull_request create"
 WORKER_BRANCH, SCRIPT_BRANCH, ASK_BRANCH, END_BRANCH, ONEOFF_BRANCH = "worker", "script", "ask", "end", "oneoff"
+MARKS_FOLDER = "worker-marks"
 WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SCRIPT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.py$")
 AGENT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
@@ -644,6 +654,8 @@ def _after_worker(step, seq, here, history, stepfile, records) -> dict:
             return _park("no-route", step["name"])
         return _route(target, history, stepfile, records)
     if _parks_after(v["data"] for v in verdicts.values()):
+        if step["on_failure"]:
+            return _route(step["on_failure"], history, stepfile, records)
         return _park("second-failure", step["name"], reason_code=verdicts[last]["data"]["reason"], attempts=last)
     model = retry_model(history, step["name"])
     return _worker_action(step, phase="retry", seq=seq, attempt=last + 1, model=model, retry=True)
@@ -1481,7 +1493,25 @@ class Engine:
             branch=spec["name"],
             attempt=attempt,
         )
+        if attempt == 1:
+            self.mark_denials(state.seq)
         return model
+
+    def mark_denials(self, seq: int) -> None:
+        """Note how long the denial log is as the step visit at `seq` starts its worker, so a failure that routes on
+        names only a denial given since. The note is a diagnostic: when it cannot be written the failure names the
+        role's latest denial of the whole log."""
+        try:
+            self.store(MARKS_FOLDER, f"{seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode())
+        except (EngineRefusal, OSError):
+            pass
+
+    def denials_mark(self, seq: int) -> int:
+        marks = sorted((self.root / MARKS_FOLDER).glob(f"{seq:04d}-denials-mark-*.txt"), key=_mark_number)
+        try:
+            return int(run_dir.read_regular_text(marks[-1])) if marks else 0
+        except (OSError, ValueError):
+            return 0
 
     def start_worker(self, step, state, attempt, dispatch, item):
         model = self.emit_started(_branch_specs(step)[0], state, attempt, dispatch)
@@ -1610,6 +1640,24 @@ class Engine:
                 f"{b.last + 1}"
                 + (f" on the stronger model ({model})" if model != DEFAULT_MODEL else "")
                 + ". No record changed. Run next."
+            )
+            return self.say(out)
+        target = sf["steps"][state.step]["on_failure"]
+        if target:
+            out["route"] = target
+            denial = worker_guard.latest_denial(
+                self.root, _branch_specs(sf["steps"][state.step])[0]["agent"], self.denials_mark(state.seq)
+            )
+            if denial:
+                try:
+                    self.store(worker_guard.FAILURE_DENIALS_FOLDER, f"{state.seq:04d}-denial", denial.encode())
+                    out["denial"] = denial
+                except (EngineRefusal, OSError):
+                    denial = None
+            out["message"] = (
+                f"The report at step {state.step} failed its check ({reason}) and its retries are over. The run goes "
+                f"on to step {target} instead, which starts at its first attempt. No record changed."
+                f"{_denial_sentence(denial)} Run next."
             )
             return self.say(out)
         task = self.task(state)

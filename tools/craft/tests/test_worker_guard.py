@@ -2179,3 +2179,32 @@ def test_a_stale_guard_rules_variable_does_not_let_a_run_worker_read_a_vault_rec
 
     assert done.returncode == 2, done.stderr
     assert "role=slice-proposer tool=Read rule=vault-read" in done.stderr
+
+
+class TestStoredFailureDenial:
+    LINE = b"role=planner tool=Read rule=vault-read"
+
+    def folder(self, tmp_path):
+        folder = tmp_path / worker_guard.FAILURE_DENIALS_FOLDER
+        folder.mkdir()
+        return folder
+
+    def test_a_stored_denial_reads_back_as_its_role_tool_and_rule(self, tmp_path):
+        (self.folder(tmp_path) / "0003-denial-1.txt").write_bytes(self.LINE)
+
+        assert worker_guard.stored_failure_denial(tmp_path, 3) == ("planner", "Read", "vault-read")
+
+    def test_a_denial_folder_that_is_a_symlink_reads_as_no_denial(self, tmp_path):
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "0003-denial-1.txt").write_bytes(self.LINE)
+        run = tmp_path / "run"
+        run.mkdir()
+        (run / worker_guard.FAILURE_DENIALS_FOLDER).symlink_to(elsewhere)
+
+        assert worker_guard.stored_failure_denial(run, 3) is None
+
+    def test_a_denial_file_over_the_size_cap_reads_as_no_denial(self, tmp_path):
+        (self.folder(tmp_path) / "0003-denial-1.txt").write_bytes(self.LINE + b" " * (1 << 20))
+
+        assert worker_guard.stored_failure_denial(tmp_path, 3) is None

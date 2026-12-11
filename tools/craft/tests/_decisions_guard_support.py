@@ -71,6 +71,7 @@ TABLE: dict[str, Entry] = {
     "plan_council.py": _lore(),
     "plan_mark.py": _lore(),
     "plan_render.py": _lore(),
+    "plan_view.py": _not("read through plan_write and exercised through plan_render's lore driver"),
     "plan_steps.py": _lore(),
     "plan_approve.py": _lore(),
     "plan_dispose.py": _lore(),
@@ -128,6 +129,8 @@ TABLE: dict[str, Entry] = {
     "adapt_steps.py": _not("runs the adapt step file's script steps; the spec reaches it as status, change history and entry numbers, and plan and apply go through spec_adapt, driven in the lore guard"),
     "handed_out.py": _not("reads and writes the handed-out label of a slice parent; reads no spec body"),
     "readapt_check.py": _not("checks a readapt worker's plan.json against the plan it was given; reads no spec body"),
+    "plan_recommend.py": _not("reads the plan view and plan-inputs.json, never a spec body, and checks a worker's file"
+                          ),
     "plan_reply.py": _not("parses the operator's reply text at the plan stop"),
     "plan_shape.py": _not("checks the shape of a designer worker's plan.json file"),
     "run_dir.py": _not("manages a run's directory and its event-log positions"),

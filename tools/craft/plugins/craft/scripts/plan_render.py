@@ -6,10 +6,18 @@
 The run engine runs it as the `render` script of the plan's ask step (the argv above, the vault being the vault
 root the run's events live in) and shows its whole stdout as the ask's message. `P` is the slice parent's task name
 and must be the one the run was opened for. Everything shown is read from the parent and its child tasks in the
-records, from the files the run's own steps stored and from the search count the worker guard writes
-(`worker_guard.search_count`); no worker writes any of it. Sections, in this order, each
-left out when it has nothing to show:
+records, from the files the run's own steps stored, from the search count the worker guard writes
+(`worker_guard.search_count`) and, for the recommended move and each Critical's recommendation, from the
+`recommendation.json` the recommend worker wrote (shown as the worker's opinion, only what plan_recommend.judge lets
+through). Sections, in this order, each left out when it has nothing to show (the first is always shown):
 
+    Recommended next move       first, headed as the worker's opinion: the kind and the worker's reason, then the
+                                reply line to send on a line of its own; or why no recommendation is available. It is
+                                read from the recommend step's stored attempt made since the operator's latest answer
+                                and judged against the plan as the records hold it now (plan_recommend.judge, given
+                                the approve step's own blockers, plan_approve.blockers). Under each open Critical in
+                                the Council Criticals section sits the worker's recommendation for it and its reply
+                                line, or "no recommendation available".
     What just happened          the step the run came from, when it failed or changed something (`render_notice`).
     Blocking approval           first: council-pending, each Critical with no disposition, each unanswered question.
     Planned tasks               each child task, numbered, with the one line of what it delivers.
@@ -24,7 +32,8 @@ left out when it has nothing to show:
     Your choices                the replies the stop takes (below).
 
 Worker text is made one safe line (slice_render.plain), so no field can add a line that begins `- C<n>. `: only a
-Critical's own line does, which is what plan_dispose.py's `shown_ids` reads.
+Critical's own line does, which is what plan_dispose.py's `shown_ids` reads. A worker's reply line is shown indented
+(it is never at the start of a line), and a Critical recommendation line begins `C<n>`, never `- C<n>. `.
 
 The replies, by answer kind (the engine routes each to its step):
 
@@ -48,6 +57,7 @@ Pure renderers (`render_stop`, `render_notice`) take what they show as arguments
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -60,18 +70,20 @@ import council_inputs  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
 import plan_approve  # noqa: E402
-import plan_council  # noqa: E402
+import plan_recommend  # noqa: E402
 import plan_reply  # noqa: E402
 import plan_steps  # noqa: E402
+import plan_view  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import worker_guard  # noqa: E402
 import slice_steps as steps  # noqa: E402
-import spec_parts as sp  # noqa: E402
 from slice_render import RenderError, plain  # noqa: E402
 
 PROG = "plan_render.py"
 STOP_STEPS = ("stop",)
+WORKER_LABEL = "the worker's opinion"
+HEAD_MOVE = f"Recommended next move ({WORKER_LABEL})"
 HEAD_NOTICE = "What just happened"
 HEAD_BLOCKERS = "Blocking approval"
 HEAD_TASKS = "Planned tasks"
@@ -82,6 +94,11 @@ HEAD_DOWNGRADES = "Lowered by the council"
 HEAD_QUESTIONS = "Parked questions"
 HEAD_NARROWING = "Narrowing"
 HEAD_CHOICES = "Your choices"
+RECOMMEND_STEP = "recommend"
+RECOMMENDATION_FILE = "recommendation.json"
+MAX_RECOMMENDATION_BYTES = 1_000_000
+MAX_REASON_CHARS = 300
+NO_RECOMMENDATION = "no recommendation available"
 NOTICE_STEPS = ("council", "collect", "record", "approve", "dispose", "mark", "apply")
 COUNCIL_STEPS = ("council", "collect", "record")
 
@@ -189,6 +206,10 @@ def _blockers(criticals: list[dict], questions: list[dict], pending: bool) -> li
     return lines
 
 
+def _offers_council(pending: bool, revision_pass: bool) -> bool:
+    return pending or revision_pass
+
+
 def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls: bool,
              revision_pass: bool) -> list[str]:
     out = ["- approve: hand the plan to execute (answer kind `approve`); refused while anything above blocks it",
@@ -202,7 +223,7 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
     out.append("  - any other line is a change to the plan, in your own words")
     if pending:
         out.append("- council: run the council review again (answer kind `council`)")
-    elif revision_pass:
+    elif _offers_council(pending, revision_pass):
         out.append("- council: run the full council review again (answer kind `council`)")
     out.append("- stop: end the run here and change nothing (answer kind `stop`)")
     return out
@@ -219,11 +240,38 @@ def _adapt_line(unadapted: list[str], check_failed: bool) -> str | None:
             f"Run /craft:adapt to adapt it; planning does not.")
 
 
+def _move_section(move: dict | None, unavailable: str) -> list[str]:
+    out = [f"## {HEAD_MOVE}", ""]
+    if move is None:
+        return out + [f"No recommendation is available: {plain(unavailable)}.",
+                      "Every choice is still listed under Your choices below.", ""]
+    out += [f"Kind: {move['kind']}", f"Reason: {plain(move['reason'])}"]
+    if move["reply"] is None:
+        out.append(f"To take it, choose answer kind `{move['kind']}` (no words).")
+    else:
+        out += ["To take it, choose answer kind `reply` and send exactly this one line:", "", f"    {move['reply']}"]
+    return out + [""]
+
+
+def _critical_recommendation(line: str | None) -> list[str]:
+    if line is None:
+        return [f"  {NO_RECOMMENDATION}"]
+    said = plan_reply.parse(line).criticals[0]
+    return [f"  Recommendation, {WORKER_LABEL}: {said.verb} - {plain(said.words) or 'no reason given'}",
+            f"      {line}"]
+
+
 def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
                 criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
-                notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False, unadapted: list[str] = (),
-                adapt_check_failed: bool = False) -> str:
+                notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False,
+                unadapted: list[str] = (), adapt_check_failed: bool = False,
+                move: dict | None = None, unavailable: str = "no recommendation was made",
+                critical_lines: dict | None = None) -> str:
+    """`move` is the judged move ({kind, reason, reply}) or None, `unavailable` the plain reason there is none, and
+    `critical_lines` {C<n>: the worker's recommendation line} for the Criticals whose line was kept."""
+    critical_lines = critical_lines or {}
     out = [f"# Plan stop: {plain(title)}", "", f"Parent: task/{parent}", ""]
+    out += _move_section(move, unavailable)
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
     adapt = _adapt_line(list(unadapted), adapt_check_failed)
@@ -243,8 +291,11 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
                   f"(reason: {plain(c['reasoning'])})" for c in calls), ""]
     out += [f"## {HEAD_CRITICALS}", ""]
     if criticals:
-        out += [f"- {c['id']}. {plain(c['title'])} (raised by: {', '.join(plain(r) for r in c['raised_by'])}) - "
-                f"disposition: {plain(c['disposition']) if c['disposition'] else 'none yet'}" for c in criticals]
+        for c in criticals:
+            out.append(f"- {c['id']}. {plain(c['title'])} (raised by: {', '.join(plain(r) for r in c['raised_by'])}) - "
+                       f"disposition: {plain(c['disposition']) if c['disposition'] else 'none yet'}")
+            if c["disposition"] is None:
+                out += _critical_recommendation(critical_lines.get(c["id"]))
     else:
         out.append("The council raised no Critical.")
     out.append("")
@@ -320,37 +371,65 @@ def _survey_ran_no_search(run: steps.Run) -> bool:
     return key is not None and worker_guard.search_count(run.root, key) == 0
 
 
-def _tasks(runner, vault: str, parent: str) -> list[dict]:
-    """The planned tasks: each child task that is not dropped."""
-    tasks = []
-    for child, status in sorted(found_work._children_of(runner, vault, parent)):
-        if status == "dropped":
-            continue
-        record = plan_write._read_in(runner, vault, child)
-        tasks.append({"name": child, "title": str(record.sidecar.get("title", child)),
-                      "delivers": sp._field(record.body, "Delivers") or "(no delivers line)"})
-    return tasks
+def _denied(run: steps.Run, seq: int) -> str:
+    """`, and a read was denied` (or the tool's call) when the engine stored a worker guard denial for the recommend
+    step entered at `seq`, else nothing."""
+    found = worker_guard.stored_failure_denial(run.root, seq)
+    if found is None:
+        return ""
+    return f", and {'a read' if found[1] == 'Read' else f'a {found[1]} call'} was denied"
+
+
+def _stored_recommendation(run: steps.Run) -> tuple[object, str | None]:
+    """(the recommendation the latest recommend step entry stored, None) or (None, why there is none). Only the
+    latest entry counts, and only when it came after the operator's latest answer; an earlier entry is never read."""
+    events = run.state.events
+    entered = [e["seq"] for e in events if steps._kind(e) == "step-entered" and e["step"] == RECOMMEND_STEP]
+    answered = [e["seq"] for e in events if steps._kind(e) == "operator-answer"]
+    if not entered:
+        return None, "the recommender did not run for this stop"
+    seq = max(entered)
+    if answered and seq < max(answered):
+        return None, "no recommendation was made since your last reply, and an earlier one is not used"
+    reports = [e for e in events if steps._kind(e) == "report-outcome" and e["seq"] == seq and e["branch"] == "worker"]
+    if not reports:
+        return None, "the recommend worker did not finish" + _denied(run, seq)
+    last = max(reports, key=lambda e: e["attempt"])
+    path = (run.root / run_dir.STEPS_DIR / f"{seq:04d}-{RECOMMEND_STEP}" / "worker" / f"attempt-{last['attempt']}"
+            / RECOMMENDATION_FILE)
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_RECOMMENDATION_BYTES:
+            raise OSError
+        return json.loads(path.read_bytes()), None
+    except (OSError, ValueError, RecursionError):
+        return None, "the recommendation file could not be read as JSON"
+
+
+def _approve_blockers(runner, spec: str) -> dict:
+    """What the approve step itself would refuse for, read from the parent record now."""
+    read = plan_write._read_parent(runner, spec)
+    return plan_approve.blockers(read.body, gather._labels(read.sidecar))
+
+
+def _recommendation(run: steps.Run, runner, view: dict) -> dict:
+    stored, why = _stored_recommendation(run)
+    if why is not None:
+        return dict(move=None, unavailable=why, critical_lines={})
+    offered = _offers_council(view["pending"], _revision_pass(run))
+    judged = plan_recommend.judge(stored, view, _approve_blockers(runner, run.spec), council_offered=offered)
+    if judged.move is None:
+        code, reason = judged.not_shown[0]
+        return dict(move=None, unavailable=f"{plain(reason)[:MAX_REASON_CHARS]} ({code})", critical_lines={})
+    lines = {plan_reply.parse(line).criticals[0].id: line for line in reversed(judged.criticals)}
+    return dict(move=judged.move, unavailable="", critical_lines=lines)
 
 
 def read_view(run: steps.Run, runner) -> dict:
-    read = plan_write._read_parent(runner, run.spec)
-    if not sp._section_text(read.body, plan_write.PLAN_HEADING):
-        raise RenderError("the parent holds no plan section")
-    calls, questions = plan_write.read_plan_calls(read.body)
-    answers = plan_approve.read_answers(read.body)
-    passes = plan_council.read_passes(read.body)
+    view = plan_view.read_plan(runner, run.spec)
     unadapted, check_failed = _unadapted(run)
-    return dict(
-        parent=run.spec, title=str(read.sidecar.get("title", run.spec)),
-        tasks=_tasks(runner, read.vault, run.spec), calls=calls,
-        questions=[{**q, "answer": answers.get(q["id"])} for q in questions],
-        criticals=plan_council.read_criticals(read.body),
-        downgrades=[d for kind in ("important", "minor") for d in passes[-1][kind] if d["downgrade_reason"]]
-        if passes else [],
-        narrowing=sp._field(read.body, "Narrowed"),
-        pending=plan_approve.PENDING_LABEL in gather._labels(read.sidecar), notice=_notice(run),
-        revision_pass=_revision_pass(run), survey_ran_no_search=_survey_ran_no_search(run),
-        unadapted=unadapted, adapt_check_failed=check_failed)
+    return dict(view, notice=_notice(run), revision_pass=_revision_pass(run),
+                survey_ran_no_search=_survey_ran_no_search(run), unadapted=unadapted, adapt_check_failed=check_failed,
+                **_recommendation(run, runner, view))
 
 
 def _parse(argv: list[str]):
