@@ -16,14 +16,15 @@ who initiated each, and, at the end, the edits that were made.
 
     survey    finds the spec's open slice parent and the entries it has not adapted to (spec_adapt's
               `not-adapted` list). Outcomes: entries (at least one: the ask comes next), nothing (no open slice
-              parent, or every entry already adapted: the run ends saying so), refused (the spec is not ready,
-              or more than one slice parent is open: the run adapts one). Writes `survey-result.json`.
+              parent, or every entry already adapted: the run ends saying so), refused (the spec is
+              neither ready nor planned, or more than one slice parent is open: the run adapts one). Writes
+              `survey-result.json`.
     prepare   reads the operator's answer, a `reply` of entry numbers (digits separated by commas or spaces, and
               nothing else), through the log and checked against the hash it recorded; plans the adaptation for
               exactly those entries and, when an unbuilt task is affected, writes the worker's inputs file
               (`adapt-inputs.json`). The plan is kept in `adapt-plan.json`. Outcomes: revise (a worker revises the
               unbuilt tasks), apply (nothing for a worker to do), refused.
-    apply     checks the spec is still ready and the entries still unadapted, then applies the plan with the
+    apply     checks the spec is still ready or planned and the entries still unadapted, then applies the plan with the
               worker's `adapt-revision.json` (found through the run's log, never a path a worker names), to the
               records as they stand now, and to every plan run open for the parent.
               Outcomes: applied, stale (a record changed since the plan: `stale-task`, `stale-parent`,
@@ -97,7 +98,7 @@ REMEDIES = {
 }
 REFUSED_REMEDY = {
     "nothing-left": "set the slice parent aside, or restore a criterion through /lore:correct, then adapt again",
-    "spec-not-ready": "the spec must be ready; adapt again once it is",
+    "spec-not-ready": "the spec must be ready or planned; adapt again once it is",
     "several-open-slices": "set the slice parents you are not adapting aside, then adapt again",
     "entry-not-offered": "name only entries the question lists",
     "bad-answer": "reply with entry numbers only, such as 2,3, or stop",
@@ -119,8 +120,8 @@ def survey_view(runner, spec: str, vault: str | None = None) -> Survey:
     """The spec's one open slice parent and the entries it has not adapted to, oldest first. Reads only; a
     spec that is not ready, or more than one open slice parent, is a `Refusal`."""
     read = sp.read_spec(runner, sp.bare_spec(spec), vault)
-    if read.sidecar.get("status") != "ready":
-        raise Refusal("the spec is not ready", "spec-not-ready", 1)
+    if read.sidecar.get("status") not in spec_adapt.ADAPTABLE_SPEC_STATUSES:
+        raise Refusal("the spec is neither ready nor planned", "spec-not-ready", 1)
     parents = sp.slice_parents(runner, read.vault, read.name, sp.OPEN_STATUS_QUERY, sp.OPEN_STATUSES)
     if not parents:
         return Survey(None, [])

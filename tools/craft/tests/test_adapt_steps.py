@@ -630,3 +630,14 @@ def test_a_revision_that_keeps_every_task_edits_only_the_parent(adapt_world, lor
     assert after["task/alpha"] == before["task/alpha"] and after["task/bravo"] == before["task/bravo"]
     assert after[f"task/{PARENT}"] != before[f"task/{PARENT}"]
     assert "Kept as they were: task/alpha, task/bravo" in end["report"]
+
+
+def test_the_survey_and_the_plan_read_a_planned_spec_like_a_ready_one(lore):
+    seed_unbuilt(lore)
+    set_status(lore, f"spec/{SPEC}", "planned")
+
+    view = adapt_steps.survey_view(lore, SPEC)
+    got = adapt_steps.spec_adapt.plan_adaptation(lore, SPEC, PARENT, [1])
+
+    assert (view.parent, [n for n, _ in view.offered]) == (PARENT, [1])
+    assert got.unbuilt == ["alpha", "bravo"]

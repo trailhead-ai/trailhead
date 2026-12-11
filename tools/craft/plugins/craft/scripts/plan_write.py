@@ -78,8 +78,9 @@ The writes, in this order, each skipped when it has already landed:
 Narrowing. `narrowing` reads `dropped AC<n>[, AC<m> ...] — <reason>`, the one form plan_shape.parse_narrowing reads
 (check_file refuses any other at the design step, `bad-narrowing`). The dropped ids must be on the parent's
 `**Covers:**` or `**Partially covers:**` line as the plan's inputs froze them less the ids the run's
-`adapted-criteria.json` says the spec lost since, at least one id must stay, and the reduced lists are certified with covers_gate.py against the spec before anything is
-written. The ids come off the lines they were on (a line left with no ids goes), and one line,
+`adapted-criteria.json` says the spec lost since, at least one id must stay, and the reduced lists are certified
+with covers_gate.py against the spec before anything is written. The ids come off the lines they were on (a
+line left with no ids goes), and one line,
 `**Narrowed:** dropped AC<n>, … — <reason>`, is written after the coverage lines.
 
 The `## Plan` section is single-line labelled blocks: `**Goal:**`, `**Delta design:**` and `**Reviewability:**` lines

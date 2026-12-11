@@ -807,7 +807,8 @@ def test_a_dropped_task_gets_status_dropped_and_a_reason_naming_the_amend_by_its
     record = json.loads(lore(["record", "show", "--json", "task/alpha"]).stdout)
     assert record["sidecar"]["status"] == "dropped"
     assert record["body"].endswith(
-        "\n\n## Dropped\n\nReason: the spec's change history entry 1 removed or reworded a criterion this task delivered\n"
+        "\n\n## Dropped\n\nReason: the spec's change history entry 1 removed or reworded a criterion this task "
+        "delivered\n"
     )
     assert WORKER_SENTINEL not in record["body"] and OPERATOR_SENTINEL not in record["body"]
     assert any(e.kind == "drop" and e.record == "task/alpha" for e in result.edits)

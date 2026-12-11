@@ -28,9 +28,10 @@ and `N+1`, the current body for the last entry), compared by criterion id. When 
 entry's own diff is read instead: its `-` and `+` criterion lines, one line each.
 
 Refusals (exit 1 for a violation of the contract, 2 when the read could not be made): `bad-entry` (2),
-`entry-not-found`, `already-adapted`, `spec-not-ready`, `not-a-slice-parent`, `adapted-entries-unreadable` (2),
-`malformed-change-history` (2), `lore-failed` / `lore-missing` / `lore-timeout` (2), `invalid-name` (2). A
-refusal prints `spec_adapt.py: reason: ...` and `spec_adapt.py: reason-code: ...` on stderr and prints no facts.
+`entry-not-found`, `already-adapted`, `spec-not-ready` (the spec is neither ready nor planned), `not-a-slice-parent`,
+`adapted-entries-unreadable` (2), `malformed-change-history` (2), `lore-failed` / `lore-missing` / `lore-timeout`
+(2), `invalid-name` (2). A refusal prints `spec_adapt.py: reason: ...` and `spec_adapt.py: reason-code: ...` on
+stderr and prints no facts.
 
     spec_adapt.py plan --spec S --parent P --entries 3,5 [--vault V] [--run-dir DIR]
 
@@ -91,6 +92,7 @@ REVISION_FILE = "adapt-revision.json"
 ADAPTED_PLAN_FILE = "adapted-plan.json"
 ADAPTED_CRITERIA_FILE = plan_write.ADAPTED_CRITERIA_FILE
 INTENT_FILE = "adapt-intent.jsonl"
+ADAPTABLE_SPEC_STATUSES = ("ready", "planned")
 UNBUILT_STATUSES = ("open", "ready")
 ACTIONS = ("keep", "revise", "drop")
 REVISION_FIELDS = ("delivers", "test_contract", "files")
@@ -269,8 +271,8 @@ def _read_adaptation(runner, spec: str, parent: str, numbers, vault: str | None)
     sw.check_names(parent_name)
     wanted = _checked_numbers(numbers)
     read = sp.read_spec(runner, spec_name, vault)
-    if read.sidecar.get("status") != "ready":
-        raise Refusal("the spec is not ready", "spec-not-ready", 1)
+    if read.sidecar.get("status") not in ADAPTABLE_SPEC_STATUSES:
+        raise Refusal("the spec is neither ready nor planned", "spec-not-ready", 1)
     parent_sidecar = _read_parent(runner, read, parent_name)
     adapted = _adapted_label(parent_sidecar)[1]
     baseline = parent_sidecar.get("created-at")
@@ -994,10 +996,11 @@ def apply_adaptation(
     change-history entry numbers the plan was made for. Every check runs before the first write, so a refusal
     writes nothing. The writes then run in this order, each against a fresh read and a fresh `--base` revision:
     the adapted criteria into each open plan run that has not written its plan (first, so a stop later leaves
-    that run refusing to write until it has revised for them), unbuilt task revisions and drops (a task's status and the parent's handed-out mark re-read immediately before
-    its write), the parent's Plan section when a run has written its plan, then the parent's covers lines,
-    observation lines and `craft/adapted-entries` label in one write. A refusal after a write names what landed.
-    Rerunning with the same plan resumes: what landed is not written again. Returns the `AdaptResult`."""
+    that run refusing to write until it has revised for them), unbuilt task revisions and drops (a task's status
+    and the parent's handed-out mark re-read immediately before its write), the parent's Plan section when a run
+    has written its plan, then the parent's covers lines, observation lines and `craft/adapted-entries` label in
+    one write. A refusal after a write names what landed. Rerunning with the same plan resumes: what landed is
+    not written again. Returns the `AdaptResult`."""
     numbers = _checked_numbers(entries)
     if not numbers:
         raise Refusal("an apply names at least one entry", "bad-entry", 2)
