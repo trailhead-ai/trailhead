@@ -30,8 +30,9 @@ find the run and is never passed on.
               is refused by plan_write.py, never read as the design plan), else the latest accepted readapt attempt's
               `plan.json`, else the latest accepted design attempt's (all found through the run's log, never a path a
               worker names). The first two cannot both apply: `adapted-plan.json` exists only once a write has run,
-              and a readapt only before. It refuses `criteria-adapted` (outcome `refused`, nothing written) while an
-              entry of `adapted-criteria.json` has not been revised for. Outcomes: written, stale, refused. Writes
+              and a readapt only before. It refuses `criteria-adapted` (outcome `criteria-adapted`, nothing written,
+              routed back to the adapted step) while an entry of `adapted-criteria.json` has not been revised for.
+              Outcomes: written, stale, refused, criteria-adapted. Writes
               `write-result.json`.
 
     council   runs council_inputs.py: writes the reviewers' inputs file (`council-inputs.json`). The scope is `revision`
@@ -107,7 +108,7 @@ OUTCOMES = {
     "prepare": ("design", "stop", "pending", "refused"),
     "gather": ("gathered", "refused"),
     "adapted": ("current", "readapt", "refused"),
-    "write": ("written", "stale", "refused"),
+    "write": ("written", "stale", "refused", "criteria-adapted"),
     "council": ("inputs", "refused"),
     "collect": ("collected", "refused"),
     "record": ("recorded", "stale", "refused"),
@@ -239,11 +240,13 @@ def _adapted(run: slice_steps.Run, step: str) -> str:
 def _write(run: slice_steps.Run, repo: str, runner, step: str) -> str:
     try:
         _, pending = _unrevised(run)
-        if pending:
-            raise Refusal(f"entries {pending} of the adapted criteria have not been revised for", "criteria-adapted", 1)
     except Refusal as r:
         _store(run, step, "refused", plan_write.refused_fields(r))
         return "refused"
+    if pending:
+        refusal = Refusal(f"entries {pending} of the adapted criteria have not been revised for", "criteria-adapted", 1)
+        _store(run, step, "criteria-adapted", plan_write.refused_fields(refusal))
+        return "criteria-adapted"
     adapted = run.root / spec_adapt.ADAPTED_PLAN_FILE
     plan = adapted if os.path.lexists(adapted) else _current_plan(run)
     argv = ["--parent", run.spec, "--plan", str(plan), "--dir", str(run.root), "--run", run.runid, "--repo", repo]

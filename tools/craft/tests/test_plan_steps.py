@@ -762,6 +762,8 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
         assert set(plan_steps.OUTCOMES[name]) <= set(step["outcomes"]), f"{name} prints an outcome it does not route"
     assert {"prepare", "gather", "write", "council", "collect", "record", "mark", "apply"} <= set(adapter_steps)
     assert loaded["write"]["outcomes"]["written"] == "council"
+    assert [loaded["write"]["outcomes"][o] for o in ("criteria-adapted", "stale", "refused")] == [
+        "adapted", "end", "end"]
     assert loaded["stop"]["outcomes"] == {"approve": "approve", "reply": "dispose", "council": "council",
                                           "stop": "end"}
     assert [loaded["dispose"]["outcomes"][o] for o in ("disposed", "revise", "refused", "stale")] == [
@@ -4947,7 +4949,7 @@ def test_a_write_forced_to_run_with_an_entry_not_revised_for_refuses_criteria_ad
 
     code, out = run_step(plan_world, lore, "write")
 
-    assert (code, out.splitlines()[0]) == (0, "write: refused")
+    assert (code, out.splitlines()[0]) == (0, "write: criteria-adapted")
     assert stored_fields(plan_world, "write")["reason-code"] == ["criteria-adapted"]
     assert vault_state(lore) == before and children_by_title(lore) == {}
 
@@ -4960,7 +4962,7 @@ def test_a_write_while_the_readapt_worker_has_not_reported_still_refuses_criteri
 
     code, out = run_step(plan_world, lore, "write")
 
-    assert (code, out.splitlines()[0]) == (0, "write: refused")
+    assert (code, out.splitlines()[0]) == (0, "write: criteria-adapted")
     assert stored_fields(plan_world, "write")["reason-code"] == ["criteria-adapted"]
     assert children_by_title(lore) == {}
 
