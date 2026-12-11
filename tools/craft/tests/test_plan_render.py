@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from test_plan_steps import (  # noqa: F401  (hermetic, hermetic_git_env, lore and plan_world are fixtures)
-    PARENT, TITLE, answer_the_question, disposition_of, hermetic, hermetic_git_env, lore, open_plan_run,
+    PARENT, TITLE, answer_the_question, attempt_dir, disposition_of, hermetic, hermetic_git_env, lore, open_plan_run,
     plan_world, recommender_returns, reply, seed_written_plan, shown_stop, stop_world)
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
@@ -526,6 +526,21 @@ def test_a_recommendation_made_before_the_operators_latest_answer_is_not_shown_a
     assert section(text, pr.HEAD_MOVE).splitlines()[0] == (
         f"{NOT_AVAILABLE}no recommendation was made since your last reply, and an earlier one is not used.")
     assert "FIRST" not in text and has_all_choices(text)
+
+
+def test_a_deeply_nested_recommendation_file_is_unreadable_and_the_stop_still_renders(
+    plan_world, lore, capsys, tmp_path
+):
+    stop_world(plan_world, lore, capsys, tmp_path)
+    action = plan_world.next().json
+    recommender_returns(plan_world, action, rec_doc(brief_fingerprint(action)))
+    (attempt_dir(action) / "recommendation.json").write_text('{"a":' * 100_000 + "1" + "}" * 100_000)
+
+    text = shown_stop(plan_world)[1]
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == (
+        f"{NOT_AVAILABLE}the recommendation file could not be read as JSON.")
+    assert has_all_choices(text) and "Kind:" not in text
 
 
 def test_worker_text_holding_a_newline_is_refused_as_unsafe_and_adds_no_heading(plan_world, lore, capsys, tmp_path):

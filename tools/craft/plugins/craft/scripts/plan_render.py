@@ -359,7 +359,7 @@ def _stored_recommendation(run: steps.Run) -> tuple[object, str | None]:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_RECOMMENDATION_BYTES:
             raise OSError
         return json.loads(path.read_bytes()), None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None, "the recommendation file could not be read as JSON"
 
 
