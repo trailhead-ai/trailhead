@@ -693,3 +693,23 @@ def test_the_stored_plan_the_worker_can_read_holds_no_credential_shaped_text_fro
     stored = (adapt_world.run_root() / adapt_steps.PLAN_FILE).read_text()
     assert secret not in stored
     assert json.loads(stored)["plan"]["unbuilt"] == ["alpha", "bravo"]
+
+
+@pytest.mark.parametrize(
+    "later", [{**PLAN_CRITERIA, "AC2": "Thing 2 now. *Verified by: automated assertion.*"}, without("AC2")],
+    ids=["reworded", "removed"],
+)
+def test_the_stored_plan_holds_no_credential_shaped_text_from_the_criteria_words(later, adapt_world, lore):
+    secret = "ghp_" + "a1B2c3D4" * 4 + "wxyz"
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "open")])
+    amend(lore, {**PLAN_CRITERIA, "AC2": f"Thing 2 uses key {secret}. *Verified by: automated assertion.*"})
+    amend(lore, later)
+    open_run(adapt_world)
+    to_the_question(adapt_world)
+    reply(adapt_world, "2")
+
+    assert adapt_world.next().json["step"] == "revise-tasks"
+
+    stored = (adapt_world.run_root() / adapt_steps.PLAN_FILE).read_text()
+    assert secret not in stored
+    assert "AC2" in json.loads(stored)["plan"]["criteria"]["before"]
