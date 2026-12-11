@@ -231,7 +231,8 @@ def _prepare(run: slice_steps.Run, runner, vault) -> str:
     if plan.needs_worker:
         spec_adapt.write_adapt_inputs(plan, run.root)
     entries = sorted(set(numbers))
-    sp.write_json_atomically(str(run.root / PLAN_FILE), {"entries": entries, "plan": dataclasses.asdict(plan)})
+    held = {**dataclasses.asdict(plan), "inputs": None}  # task bodies reach the worker only through adapt-inputs.json
+    sp.write_json_atomically(str(run.root / PLAN_FILE), {"entries": entries, "plan": held})
     outcome = "revise" if plan.needs_worker else "apply"
     _store(run, "prepare", outcome, {"parent": [plan.parent], "entries": [",".join(map(str, entries))]})
     return outcome

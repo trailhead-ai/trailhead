@@ -657,3 +657,19 @@ def test_an_intent_log_the_worker_left_in_its_attempt_folder_does_not_block_the_
 
     assert end["closed"] is True and "reason-code" not in end["message"]
     assert body_of(lore, "task/alpha") == REVISED_BODY
+
+
+def test_the_stored_plan_the_worker_can_read_holds_no_credential_shaped_text_from_a_task_body(adapt_world, lore):
+    secret = "ghp_" + "a1B2c3D4" * 4 + "wxyz"
+    seed_unbuilt(lore)
+    amend(lore, {**without("AC2"), "AC1": f"Thing 1 uses key {secret}. *Verified by: automated assertion.*"})
+    set_body(lore, "task/alpha", body_of(lore, "task/alpha") + f"\nkey {secret}\n")
+    open_run(adapt_world)
+    to_the_question(adapt_world)
+    reply(adapt_world, "1,2")
+
+    assert adapt_world.next().json["step"] == "revise-tasks"
+
+    stored = (adapt_world.run_root() / adapt_steps.PLAN_FILE).read_text()
+    assert secret not in stored
+    assert json.loads(stored)["plan"]["unbuilt"] == ["alpha", "bravo"]
