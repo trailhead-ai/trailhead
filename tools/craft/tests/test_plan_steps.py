@@ -45,6 +45,7 @@ import plan_prepare  # noqa: E402
 import plan_recommend  # noqa: E402
 import plan_render  # noqa: E402
 import plan_steps  # noqa: E402
+import plan_view  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
@@ -1030,6 +1031,7 @@ def test_an_agent_definition_granted_a_tool_beyond_its_steps_declared_tools_is_r
 WRITE_RUN = "20261207T120000Z-abc123"
 ENTRY_F2 = ENTRY.replace("F1.", "F2.").replace("A deferred cleanup", "A second cleanup")
 TWO_ENTRIES = ENTRY + "\n" + ENTRY_F2
+ENTRY_F3 = ENTRY.replace("F1.", "F3.").replace("A deferred cleanup", "A third cleanup")
 RUN_BLOCK = "## Unattended run\n\n**Format:** 1\n\n**Outcome:** stuck task/plan-the-first-thing parked=0\n"
 STATES = "## Enumerated states\n\n- the idle state\n- the busy state\n"
 TWO_CRITERIA_PARENT = f"**Value claim:** {CLAIM}\n\n**Covers:** AC1, AC2\n\n**Partially covers:** AC3\n"
@@ -3677,7 +3679,8 @@ PENDING = "craft/plan-council-pending"
 
 
 def claim(**over):
-    return {"answered": [], "overridden": [], "criticals": [], "spec_change": False, **over}
+    return {"answered": [], "overridden": [], "criticals": [], "spec_change": False, "given_back": [], "dropped": [],
+            **over}
 
 
 def revised_plan(*, call=None, tasks=None, **over):
@@ -4156,29 +4159,167 @@ def apply_revision(lore, capsys, out_dir, words_file, plan, revision, *, repo, k
     return rc, fields_of(out.out), out.err
 
 
+def tasks_resolving(**by_title):
+    """The three-task plan's tasks, each task named in `by_title` resolving the entries given for it."""
+    return [{**t, "resolves": by_title.get(t["title"].split()[0].lower(), [])} for t in three_task_plan()["tasks"]]
+
+
 def tasks_resolving_the_first_entry():
-    return [{**t, "resolves": ["F1"]} if t["title"] == "Second task" else t for t in three_task_plan()["tasks"]]
+    return tasks_resolving(second=["F1"])
 
 
-def marked_run_that_gave_an_entry_back(lore, capsys, tmp_path, target):
-    """A plan written over two folded entries, resolving F1 and giving F2 back, reviewed and marked for a revision."""
-    seed_spec(lore, SPEC, spec_body(followups=TWO_ENTRIES) + "\n## Maturity\n\n- trailhead: production\n")
-    seed_parent(lore, body=BODY + f"\n**Folds:** spec/{SPEC}#F1, spec/{SPEC}#F2\n")
+def marked_written_plan(lore, capsys, tmp_path, target, *, spec, parent_body, plan,
+                        words="tighten the second task\n"):
+    """A plan written over `parent_body`, reviewed with two open Criticals and marked for a revision on `words`."""
+    seed_spec(lore, SPEC, spec)
+    seed_parent(lore, body=parent_body)
     out_dir = prepared(lore, capsys, tmp_path)
-    plan = three_task_plan(tasks=tasks_resolving_the_first_entry(),
-                           give_backs=[{"entry": "F2", "reason": "its work would balloon the slice"}])
     rc, fields, err = apply_plan(lore, capsys, out_dir, plan, repo=target)
     assert (rc, fields["outcome"]) == (0, ["written"]), err
     per_branch, doc = two_criticals()
     record_pass(lore, capsys, out_dir, findings_files(tmp_path, per_branch), council_file(tmp_path, **doc))
     (out_dir / "answers").mkdir()
     words_file = out_dir / "answers" / "0010-reply-1.txt"
-    words_file.write_text("tighten the second task\n")
+    words_file.write_text(words)
     rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words_file), "--kind", "reply"],
                         runner=lore)
     out = capsys.readouterr()
     assert rc == 0 and fields_of(out.out)["outcome"] == ["marked"], out.err
     return out_dir, words_file
+
+
+TWO_FOLDED_SPEC = spec_body(followups=TWO_ENTRIES) + "\n## Maturity\n\n- trailhead: production\n"
+TWO_FOLDED_PARENT = BODY + f"\n**Folds:** spec/{SPEC}#F1, spec/{SPEC}#F2\n"
+GAVE_F2 = [{"entry": "F2", "reason": "its work would balloon the slice"}]
+
+
+def marked_run_that_gave_an_entry_back(lore, capsys, tmp_path, target):
+    """A plan written over two folded entries, resolving F1 and giving F2 back, reviewed and marked for a revision."""
+    return marked_written_plan(lore, capsys, tmp_path, target, spec=TWO_FOLDED_SPEC, parent_body=TWO_FOLDED_PARENT,
+                               plan=three_task_plan(tasks=tasks_resolving_the_first_entry(), give_backs=GAVE_F2))
+
+
+def marked_run_folding_two(lore, capsys, tmp_path, target):
+    """A plan written over two folded entries that resolves both, reviewed and marked for a revision."""
+    return marked_written_plan(lore, capsys, tmp_path, target, spec=TWO_FOLDED_SPEC, parent_body=TWO_FOLDED_PARENT,
+                               plan=three_task_plan(tasks=tasks_resolving(second=["F1"], third=["F2"])),
+                               words="give the second entry back: the vendor API is not ready\n")
+
+
+def test_a_revision_gives_back_an_entry_still_folded_reopening_it_and_sending_the_plan_to_the_council(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run_folding_two(lore, capsys, tmp_path, target)
+    plan = three_task_plan(tasks=tasks_resolving_the_first_entry(),
+                           give_backs=[{"entry": "F2", "reason": "the vendor API is not ready"}])
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(given_back=["F2"]), repo=target)
+
+    statuses = {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(spec_followups(lore))}
+    body = shown(lore, f"task/{PARENT}")["body"]
+    assert (rc, fields["outcome"]) == (0, ["reshaped"]), (fields, err)
+    assert statuses == {"F1": ("folded", f"task/{PARENT}"), "F2": ("open", None)}
+    assert f"**Folds:** spec/{SPEC}#F1\n" in body
+    assert PENDING in labels_of(lore)
+    assert plan_view.read_plan(lore, PARENT)["given_back"] == [
+        {"entry": "F2", "reason": "the vendor API is not ready"}]
+
+
+def test_entries_given_back_at_the_design_and_at_a_revision_are_all_listed_on_the_plan(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_written_plan(
+        lore, capsys, tmp_path, target, spec=spec_body(followups=TWO_ENTRIES + "\n" + ENTRY_F3)
+        + "\n## Maturity\n\n- trailhead: production\n",
+        parent_body=TWO_FOLDED_PARENT.replace(f"#F2\n", f"#F2, spec/{SPEC}#F3\n"),
+        plan=three_task_plan(tasks=tasks_resolving(second=["F1"], third=["F2"]),
+                             give_backs=[{"entry": "F3", "reason": "it belongs to the next slice"}]))
+    plan = three_task_plan(tasks=tasks_resolving_the_first_entry(),
+                           give_backs=[{"entry": "F2", "reason": "the vendor API is not ready"}])
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(given_back=["F2"]), repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["reshaped"]), (fields, err)
+    assert plan_view.read_plan(lore, PARENT)["given_back"] == [
+        {"entry": "F2", "reason": "the vendor API is not ready"},
+        {"entry": "F3", "reason": "it belongs to the next slice"}]
+
+
+@pytest.mark.parametrize("gives_back, claimed", [(True, []), (False, ["F2"])],
+                         ids=["unclaimed-give-back", "claimed-give-back-not-made"])
+def test_a_give_back_the_claim_does_not_match_is_refused_and_writes_nothing(
+    gives_back, claimed, lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run_folding_two(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+    plan = (three_task_plan(tasks=tasks_resolving_the_first_entry(), give_backs=GAVE_F2) if gives_back
+            else three_task_plan(tasks=tasks_resolving(second=["F1"], third=["F2"])))
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, plan, claim(given_back=claimed), repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["scope-claim-mismatch"]), err
+    assert vault_state(lore) == before
+
+
+NARROWED_AT_DESIGN = "dropped AC2 — the second can ship later"
+
+
+def marked_run_narrowed_at_design(lore, capsys, tmp_path, target):
+    """A plan over AC1, AC2 and partly AC3 whose design dropped AC2, reviewed and marked for a revision."""
+    return marked_written_plan(lore, capsys, tmp_path, target, spec=STAMPED, parent_body=TWO_CRITERIA_PARENT,
+                               plan=three_task_plan(narrowing=NARROWED_AT_DESIGN),
+                               words="the third criterion cannot be met in this slice\n")
+
+
+def test_a_revision_drops_a_criterion_from_a_plan_the_design_did_not_narrow(lore, capsys, tmp_path, target):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target, words="the third criterion waits on a vendor\n")
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words,
+                                     three_task_plan(narrowing="dropped AC3 — it waits on a vendor"),
+                                     claim(dropped=["AC3"]), repo=target)
+
+    body = shown(lore, f"task/{PARENT}")["body"]
+    assert (rc, fields["outcome"]) == (0, ["reshaped"]), (fields, err)
+    assert body.splitlines()[:5] == [f"**Value claim:** {CLAIM}", "", "**Covers:** AC1", "",
+                                     "**Narrowed:** dropped AC3 — it waits on a vendor"]
+    assert PENDING in labels_of(lore)
+
+
+def test_a_revision_drops_a_further_criterion_and_the_narrowed_line_names_every_criterion_dropped(
+    lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run_narrowed_at_design(lore, capsys, tmp_path, target)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words,
+                                     three_task_plan(narrowing="dropped AC2, AC3 — both wait on a vendor"),
+                                     claim(dropped=["AC3"]), repo=target)
+
+    body = shown(lore, f"task/{PARENT}")["body"]
+    assert (rc, fields["outcome"]) == (0, ["reshaped"]), (fields, err)
+    assert body.splitlines()[:5] == [f"**Value claim:** {CLAIM}", "", "**Covers:** AC1", "",
+                                     "**Narrowed:** dropped AC2, AC3 — both wait on a vendor"]
+    assert body.count("**Narrowed:**") == 1
+
+
+@pytest.mark.parametrize("narrowing, dropped, code", [
+    (None, [], "narrowing-changed"),
+    ("dropped AC3 — only the third waits", ["AC3"], "narrowing-changed"),
+    ("dropped AC2 — reworded reason", [], "narrowing-changed"),
+    ("dropped AC1, AC2, AC3 — nothing fits", ["AC1", "AC3"], "narrowing-drops-everything"),
+    ("dropped AC2, AC3 — both wait", [], "scope-claim-mismatch"),
+], ids=["restores-every-criterion", "restores-the-design-drop", "rewords-the-reason", "drops-everything",
+        "unclaimed-drop"])
+def test_a_revision_narrowing_that_restores_rewords_empties_or_is_unclaimed_is_refused_and_writes_nothing(
+    narrowing, dropped, code, lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run_narrowed_at_design(lore, capsys, tmp_path, target)
+    before = vault_state(lore)
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, three_task_plan(narrowing=narrowing),
+                                     claim(dropped=dropped), repo=target)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [code]), err
+    assert vault_state(lore) == before
 
 
 def test_a_revision_of_a_plan_that_gave_an_entry_back_applies_without_placing_that_entry_again(
@@ -4440,7 +4581,8 @@ REFUSALS_AT_APPLY = [
     ("critical-not-found", "x\n", three_task_plan, claim(criticals=["C9"])),
     ("question-changed", "x\n", a_reworded_question, claim()),
     ("decision-ids-changed", "x\n", an_added_decision, claim()),
-    ("narrowing-changed", "x\n", a_narrowed_plan, claim()),
+    ("scope-claim-mismatch", "x\n", a_narrowed_plan, claim()),
+    ("scope-claim-mismatch", "x\n", three_task_plan, claim(dropped=["AC3"])),
     ("out-of-scope-change", "x\n", a_plan_with_prior_art, claim()),
     ("spec-change-not-parked", "x\n", a_spec_change_not_parked, claim(spec_change=True)),
     ("no-extends-line", "x\n", a_task_with_no_extends_line, claim()),

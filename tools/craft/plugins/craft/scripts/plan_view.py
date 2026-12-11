@@ -4,10 +4,13 @@
     read_plan(runner, spec)   the parent, its title, each planned task (title, delivers, test contract, files and
                               depends-on), the calls the worker made alone, the parked questions with their answers,
                               the council's Criticals with their dispositions, the Criticals the latest pass lowered,
-                              the narrowing line and the council-pending mark. A parent with no plan section raises
+                              the narrowing line, the follow-up entries the plan gave back to the spec ({entry,
+                              reason}) and the council-pending mark. A parent with no plan section raises
                               slice_render.RenderError.
     fingerprint(view)         sha256 hex over the view as canonical JSON, so a recommendation can be tied to the exact
-                              plan state it weighed. It covers what `read_plan` returns and nothing a renderer adds.
+                              plan state it weighed. It covers what `read_plan` returns and nothing a renderer adds; `given_back`
+                              counts only when it lists an entry, so a view with none fingerprints as one without
+                              the key.
 
 It reads records and writes nothing. It imports neither plan_render nor plan_steps: they import it.
 """
@@ -77,11 +80,13 @@ def read_plan(runner, spec: str) -> dict:
         criticals=plan_council.read_criticals(read.body),
         downgrades=[d for kind in ("important", "minor") for d in passes[-1][kind] if d["downgrade_reason"]]
         if passes else [],
-        narrowing=sp._field(read.body, "Narrowed"),
+        narrowing=sp._field(read.body, "Narrowed"), given_back=plan_write.read_given_back(read.body),
         pending=plan_approve.PENDING_LABEL in gather._labels(read.sidecar))
 
 
 def fingerprint(view: dict) -> str:
     covered = {key: view[key] for key in ("parent", "title", "tasks", "calls", "questions", "criticals",
                                           "downgrades", "narrowing", "pending")}
+    if view.get("given_back"):
+        covered["given_back"] = view["given_back"]
     return hashlib.sha256(json.dumps(covered, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

@@ -99,6 +99,9 @@ line each, `**Known Unknowns:**` with one `- [ ] <unknown>` line each, and two b
     **Parked questions:**
     - Q<n>. <question> | option: <option> | cost: <cost> | option: <option> | cost: <cost> | recommendation: <text>
 
+and, when the plan gives entries back, `**Given back:**` with one `- F<n>. <reason>` line each (read_given_back reads
+it, and a revision adds its own give-backs to it).
+
 Each field is one line (white space collapsed, credential-scrubbed) in which every `|` is written as `/`, so splitting
 a line on ` | ` recovers its fields exactly. A block with no entries is left out.
 
@@ -166,6 +169,8 @@ _DECISION_RE = re.compile(r"decision/([A-Za-z0-9._/-]+)")
 _AC_RE = re.compile(r"AC[1-9][0-9]*")
 _FOLD_REF_RE = re.compile(r"^spec/([^#\s]+)#(F[1-9][0-9]*)$")
 _LABEL_LINE_RE = re.compile(r"^\*\*([^*\n:]+):\*\*[ \t]*(.*)$")
+GIVEN_BACK_LABEL = "Given back"
+_GIVEN_BACK_LINE_RE = re.compile(r"^- (F[1-9][0-9]*)\. (.*)$")
 _BLOCK_LINE_RE = re.compile(r"^- ([DQ][1-9][0-9]*)\. (.*)$")
 _STRUCTURE_RE = re.compile(r"^\s{0,3}(?:#{1,6}(?:[ \t]|$)|\*\*[^*\n]+:\*\*)")
 _REMEDIES = {
@@ -404,7 +409,18 @@ def _plan_content(plan: dict) -> str:
             f"- {q['id']}. {_call_text(q['question'])} | "
             + " | ".join(f"option: {_call_text(o['option'])} | cost: {_call_text(o['cost'])}" for o in q["options"])
             + f" | recommendation: {_call_text(q['recommendation'])}" for q in plan["questions"]))
+    if plan["give_backs"]:
+        backs = sorted(plan["give_backs"], key=lambda b: int(b["entry"][1:]))
+        parts.append(f"**{GIVEN_BACK_LABEL}:**\n" + "\n".join(
+            f"- {b['entry']}. {_clip_reason(b['reason'])}" for b in backs))
     return "\n\n".join(parts)
+
+
+def read_given_back(body: str) -> list[dict]:
+    """The `**Given back:**` block of the parent's `## Plan` section: each follow-up entry the plan handed back to
+    the spec, at the design or at a revision, as `{entry, reason}` in entry order."""
+    found = [_GIVEN_BACK_LINE_RE.match(line) for line in block_lines(body, GIVEN_BACK_LABEL)]
+    return [{"entry": m.group(1), "reason": m.group(2)} for m in found if m]
 
 
 def _flow_out() -> str:
@@ -522,26 +538,36 @@ def _narrowing(text: str, covers: list[str], partial: list[str]) -> Narrowing:
     return Narrowing(dropped, reason or "no reason given", kept, kept_partial)
 
 
-def render_parent_body(body: str, ctx: Ctx) -> str:
-    """`body` with the narrowing and the give-backs applied to the lines they change, and the plan sections after it."""
-    if ctx.narrowing is not None or ctx.given_back:
-        lines, masked = markdown_section.split_body(body)
-        if ctx.narrowing is not None:
-            n = ctx.narrowing
-            _set_field(lines, masked, "Covers", ", ".join(n.covers) or None)
-            _set_field(lines, masked, "Partially covers", ", ".join(n.partial) or None)
+def scope_lines(body: str, narrowing: Narrowing | None, given_back: dict[str, str], spec: str) -> str:
+    """`body` with a narrowing and give-backs applied to the lines they change: the coverage lines lose the dropped
+    ids, the `**Narrowed:**` line is written (in place when the parent already holds one) and the `**Folds:**` line
+    loses the entries given back."""
+    if narrowing is None and not given_back:
+        return body
+    lines, masked = markdown_section.split_body(body)
+    if narrowing is not None:
+        _set_field(lines, masked, "Covers", ", ".join(narrowing.covers) or None)
+        _set_field(lines, masked, "Partially covers", ", ".join(narrowing.partial) or None)
+        if _field_span(lines, masked, "Narrowed") is not None:
+            _set_field(lines, masked, "Narrowed", narrowing.line)
+        else:
             anchor = max((s[1] for s in (_field_span(lines, masked, k) for k in ("Covers", "Partially covers")) if s),
                          default=None)
             if anchor is None:
                 raise Refusal("the parent has no coverage line to narrow", "narrowing-not-on-coverage", 1)
-            lines[anchor:anchor] = ["", f"**Narrowed:** {n.line}"]
+            lines[anchor:anchor] = ["", f"**Narrowed:** {narrowing.line}"]
             masked[anchor:anchor] = [False, False]
-        if ctx.given_back:
-            refs = [r.strip() for r in (sp._field(body, "Folds") or "").split(",") if r.strip()]
-            kept = [r for r in refs if not ((m := _FOLD_REF_RE.match(r)) and m.group(1) == ctx.spec
-                                           and m.group(2) in ctx.given_back)]
-            _set_field(lines, masked, "Folds", ", ".join(kept) or None)
-        body = "\n".join(lines)
+    if given_back:
+        refs = [r.strip() for r in (sp._field(body, "Folds") or "").split(",") if r.strip()]
+        kept = [r for r in refs if not ((m := _FOLD_REF_RE.match(r)) and m.group(1) == spec
+                                       and m.group(2) in given_back)]
+        _set_field(lines, masked, "Folds", ", ".join(kept) or None)
+    return "\n".join(lines)
+
+
+def render_parent_body(body: str, ctx: Ctx) -> str:
+    """`body` with the narrowing and the give-backs applied to the lines they change, and the plan sections after it."""
+    body = scope_lines(body, ctx.narrowing, ctx.given_back, ctx.spec)
     sep = "" if body.endswith("\n\n") else "\n" if body.endswith("\n") else "\n\n"
     return f"{body}{sep}{PLAN_HEADING}\n\n{ctx.content}\n\n{_flow_out()}\n"
 
@@ -840,6 +866,16 @@ def _order(tasks: list[dict]) -> list[dict]:
     return ordered
 
 
+def reopen_writes(ctx: Ctx) -> list[Write]:
+    """One `reopen-entry` write per give-back of `ctx`: the entry goes back to open on the spec with its reason."""
+    return [Write(
+        f"{ctx.digest}:reopen-entry:{entry}", "reopen-entry", f"spec/{ctx.spec}",
+        lambda entry=entry, reason=reason: f"{entry} returns to open: {reason}",
+        lambda: [f"spec/{ctx.spec}"], lambda entry=entry, reason=reason: _apply_reopen(ctx, entry, reason),
+        pending=lambda entry=entry: not _entry_open(ctx, entry), landed=lambda entry=entry: _entry_open(ctx, entry),
+    ) for entry, reason in ctx.given_back.items()]
+
+
 def build_writes(ctx: Ctx) -> list[Write]:
     plan, key, parent = ctx.plan, ctx.digest, [ctx.parent_id]
     marked = lambda: ctx.labels().get(WRITING_LABEL) == ctx.run  # noqa: E731
@@ -870,13 +906,7 @@ def build_writes(ctx: Ctx) -> list[Write]:
                 landed=lambda title=title: title in ctx.children,
             )
         )
-    for entry, reason in ctx.given_back.items():
-        writes.append(Write(
-            f"{key}:reopen-entry:{entry}", "reopen-entry", f"spec/{ctx.spec}",
-            lambda entry=entry, reason=reason: f"{entry} returns to open: {reason}",
-            lambda: [f"spec/{ctx.spec}"], lambda entry=entry, reason=reason: _apply_reopen(ctx, entry, reason),
-            pending=lambda entry=entry: not _entry_open(ctx, entry), landed=lambda entry=entry: _entry_open(ctx, entry),
-        ))
+    writes += reopen_writes(ctx)
     titles = [_decision_title(ctx, c) for c in plan["prior_art"]]
     for candidate, title in zip(plan["prior_art"], titles):
         writes.append(Write(

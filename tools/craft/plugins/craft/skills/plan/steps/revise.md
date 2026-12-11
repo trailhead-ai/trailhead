@@ -60,12 +60,23 @@ and its tests. Never read a record or a vault file.
    found by reading the tree, `depends_on` by the other tasks' exact titles (no cycle, none on a
    later task) and `resolves`. Keep an existing task's `title` when the same task is meant: a
    changed title is a removed task and an added one.
-4. **What you may not change.** The `narrowing` line, `give_backs`, `prior_art`, `design_doc` and
-   `design_doc_repo` stay exactly as `plan` holds them. You may not add or remove a call made alone,
-   and you may not change or remove a parked question: add a new `Q<n>` (the next number) only to
-   park something the operator's words open. Reword a call's `choice` or `reasoning` only to follow
-   an override.
-5. **The spec.** When the words would change the spec's objectives, non-goals or acceptance
+4. **Giving back.** When the operator's words say the slice cannot deliver a folded follow-up entry
+   or an acceptance criterion, give it back to the spec, where a later slice can take it up. Give
+   back only what the words ask for, or what a change they ask for makes impossible to deliver:
+   - A follow-up entry: list it in `give_backs` as `{entry, reason}`, with the reason in a few plain
+     words, and take it off every task's `resolves`. Only an entry `plan-inputs.json` lists as
+     folded can be given back. `plan` holds `give_backs` empty: entries given back earlier are no
+     longer folded, so list only the ones this revision gives back.
+   - A criterion: write the `narrowing` line as `dropped AC<n>[, AC<m> ...] — <reason>`, naming
+     every criterion dropped so far (the ones `plan`'s `narrowing` already names, then the new ones)
+     and one reason that covers them. At least one criterion must stay on the slice. A criterion
+     already dropped cannot be restored here, and when you drop nothing new, leave `narrowing`
+     exactly as `plan` holds it.
+5. **What you may not change.** `prior_art`, `design_doc` and `design_doc_repo` stay exactly as
+   `plan` holds them. You may not add or remove a call made alone, and you may not change or remove
+   a parked question: add a new `Q<n>` (the next number) only to park something the operator's words
+   open. Reword a call's `choice` or `reasoning` only to follow an override.
+6. **The spec.** When the words would change the spec's objectives, non-goals or acceptance
    criteria, do not apply the change. Park it as a new question: it names `/lore:correct` as the way
    to change the spec, offers at least two options each with its cost, and recommends one. Plan on
    as if the spec stays as it is, and set `spec_change` to true.
@@ -89,7 +100,10 @@ names.
     `C<n> fix` line named and you made the change for, or an empty list. This is a claim only: the
     run records the operator's own disposition for a Critical.
   - `spec_change`: true when the words would change the spec and you parked a question instead, else
-    false. Each list holds an id at most once.
+    false.
+  - `given_back`: the ids `F<n>` of the entries your `give_backs` lists, or an empty list.
+  - `dropped`: the ids `AC<n>` your `narrowing` drops that `plan`'s narrowing did not, or an empty
+    list. Each list holds an id at most once.
 - The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with
   `files` listing `plan.json` and `revision.json`. `outcome` is `revised`. `summary` is one line of
   what the revision changed. `decision` is null and `evidence` is an empty list.
