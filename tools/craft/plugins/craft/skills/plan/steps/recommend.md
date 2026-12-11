@@ -47,11 +47,10 @@ Your dispatch carries these inputs (paths):
   - `fingerprint`: the `fingerprint` of the inputs file, copied character for character.
   - `kind`: one of `approve`, `council`, `revise`, `answer`, `override`.
   - `reason`: one line.
-  - `reply`: `null` for `approve` and `council`; for the other kinds exactly one line in the
-    plan stop's reply form.
-  - `criticals`: a list with one line per open Critical (empty when none is open).
-  Every string is one plain line with no line break or control character. Put no credential, token or
-  key in it.
-- The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with `files`
-  listing `recommendation.json`. `outcome` is `recommended`. `summary` is one line saying the move.
-  `decision` is null and `evidence` is an empty list.
+  - `reply`: `null` for `approve` and `council`; for the other kinds exactly one line in the plan
+    stop's reply form.
+  - `criticals`: a list with one line per open Critical (empty when none is open). Every string is
+    one plain line with no line break or control character. Put no credential, token or key in it.
+- The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with
+  `files` listing `recommendation.json`. `outcome` is `recommended`. `summary` is one line saying
+  the move. `decision` is null and `evidence` is an empty list.
