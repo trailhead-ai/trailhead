@@ -1293,3 +1293,40 @@ def test_an_edit_that_lands_just_after_the_adapts_own_parent_write_is_not_accept
 
     held = json.loads((run / "adapted-revisions.json").read_text()) if (run / "adapted-revisions.json").exists() else []
     assert edited and edited[0] not in held
+
+
+def edit_record(lore, record_id, suffix):
+    shown = json.loads(lore(["record", "show", "--json", record_id]).stdout)
+    done = lore(["record", "update", record_id, "--base", shown["revision"]], shown["body"] + suffix)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("record", "code"),
+    [("task/alpha", "stale-task"), ("task/the-slice", "stale-parent")],
+    ids=["unbuilt-task", "parent"],
+)
+def test_a_record_edited_between_the_plan_and_the_apply_is_stale_and_nothing_is_written(record, code, lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")])
+    got = plan_after_amend(lore)
+    edit_record(lore, record, "\nsomeone else\n")
+
+    refused_with(code, lore, tmp_path, [revise("alpha"), keep("bravo")], got)
+
+    assert "craft/adapted-entries" not in sidecar_of(lore, "task/the-slice")["labels"]
+    assert body_of(lore, record).endswith("\nsomeone else\n")
+
+
+def test_a_rerun_after_a_kill_still_resumes_when_only_the_adapts_own_writes_moved_the_records(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready"), ("bravo", "ready")])
+    got = plan_after_amend(lore)
+    tasks = [revise("alpha"), revise("bravo", delivers="Bravo changed.")]
+    lore.inject(lambda argv, stdin: argv[:3] == ["record", "update", "task/the-slice"] and "--label" in argv,
+                returncode=1, stderr="boom")
+    with pytest.raises(Refusal):
+        apply_to(lore, tmp_path, tasks, got)
+    lore._injections.clear()
+
+    apply_to(lore, tmp_path, tasks, got)
+
+    assert sidecar_of(lore, "task/the-slice")["labels"]["craft/adapted-entries"] == "1"

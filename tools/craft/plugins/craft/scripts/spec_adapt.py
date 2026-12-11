@@ -322,7 +322,9 @@ class AdaptPlan:
     `covers_edit` is None when no covered or partly covered id left the spec; it is never an id added. A slice
     whose every covered id left the spec has `nothing_left` set and its `covers_edit` lists empty: the plan does
     not empty a parent, and a caller refuses it. `unbuilt` is every child in status open or ready that the
-    parent's craft/handed-out mark does not name; `built` is every other child. `touched` is every covered or
+    parent's craft/handed-out mark does not name; `built` is every other child. `revisions` holds the revision of
+    the parent and of each unbuilt task as the plan read them: apply refuses `stale-parent` or `stale-task` when a
+    record has moved on since, other than by the adapt's own logged writes. `touched` is every covered or
     partly covered id an entry removed or reworded. `needs_worker` is set when the
     entries removed or reworded a covered id and an unbuilt task exists. `inputs` is the spec-adapter's inputs
     document (None unless `needs_worker`), written only by `write_adapt_inputs`.
@@ -340,6 +342,7 @@ class AdaptPlan:
     inputs: dict | None
     criteria: dict | None = None
     touched: list[str] = field(default_factory=list)
+    revisions: dict[str, str] = field(default_factory=dict)
 
     def as_json(self, inputs_file: str | None = None) -> dict:
         edit = self.covers_edit
@@ -397,7 +400,8 @@ def plan_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
     facts, read = _read_adaptation(runner, spec, parent, numbers, vault)
     name = facts["parent"]
     handed = set(handed_out.read_handed_out(runner, name))
-    coverage = parent_coverage.ParentCoverage(_stored(runner, read.vault, name).body)
+    stored_parent = _stored(runner, read.vault, name)
+    coverage = parent_coverage.ParentCoverage(stored_parent.body)
     held = [*coverage.covers, *coverage.partial]
     removed = {cid for entry in facts["entries"] for cid in entry["removed"]}
     reworded = {change["id"] for entry in facts["entries"] for change in entry["reworded"]}
@@ -445,6 +449,10 @@ def plan_adaptation(runner, spec: str, parent: str, numbers, vault: str | None =
         inputs=inputs,
         criteria=criteria,
         touched=sorted((removed | reworded) & set(held), key=_id_order),
+        revisions={
+            f"task/{name}": stored_parent.revision,
+            **{f"task/{n}": _read_task(runner, read.vault, n).revision for n in unbuilt},
+        },
     )
 
 
@@ -739,16 +747,16 @@ class _Apply:
         if revision_path is None and plan.needs_worker:
             raise Refusal("the plan calls for a worker, so a revision file is needed", "revision-missing", 1)
         self.revs = load_revision(revision_path) if revision_path is not None else []
-        self._judge_revs()
         self.runs = _read_runs(run_dirs, plan.parent)
         self.written = [r for r in self.runs if r.written]
-        self._judge_parent()
         digest = hashlib.sha256(
             json.dumps([plan.parent, numbers, [t.__dict__ for t in self.revs]], sort_keys=True).encode()
         ).hexdigest()[:12]
         log_dir = Path(revision_path).parent if revision_path is not None else (self.runs[0].dir if self.runs else None)
         self.digest = digest
         self.log = IntentLog(log_dir / INTENT_FILE) if log_dir is not None else None
+        self._judge_revs()
+        self._judge_parent()
 
     # --- the checks, before any write ---
 
@@ -778,9 +786,24 @@ class _Apply:
                 self.titles[rev.name] = str(sidecar.get("title", rev.name))
                 continue
             task = _fresh_unbuilt(self.runner, self.vault, plan.parent, rev.name)
+            self._check_unmoved(f"task/{rev.name}", task.revision, "stale-task")
             self.titles[rev.name] = str(task.sidecar.get("title", rev.name))
             if rev.action == "revise":
                 _revised_body(task, rev, plan.spec, rev.name)
+
+    def _accepted(self, record_id: str) -> set[str]:
+        """The revisions `record_id` may stand at when the adapt writes it: the one the plan read, and the ones the
+        adapt's own writes left (the run's intent log, and the parent revision of the latest parent write)."""
+        held = {self.plan.revisions[record_id]} if record_id in self.plan.revisions else set()
+        if self.log is not None:
+            held |= self.log.revisions_after(record_id)
+        if record_id == self.parent_id and self.parent_revision:
+            held.add(self.parent_revision)
+        return held
+
+    def _check_unmoved(self, record_id: str, revision: str, stale: str) -> None:
+        if record_id in self.plan.revisions and revision not in self._accepted(record_id):
+            raise Refusal(f"{record_id} changed after the adapt was planned", stale, 2)
 
     def _drop_landed(self, name: str) -> bool:
         return followup_dispose._drop_landed(self.runner, self.vault, name, self.note)
@@ -805,6 +828,7 @@ class _Apply:
         stored = _stored(self.runner, self.vault, self.plan.parent)
         cov = parent_coverage.ParentCoverage(stored.body)
         covers, partial, dropped = self._lists(cov)
+        self._check_unmoved(self.parent_id, stored.revision, "stale-parent")
         if dropped:
             self._certify(covers, partial)
         _adapted_label(stored.sidecar)  # an unreadable label refuses here, before any write
@@ -857,6 +881,7 @@ class _Apply:
         body = _revised_body(task, rev, self.plan.spec, rev.name)
         if body == task.body:
             return
+        self._check_unmoved(f"task/{rev.name}", task.revision, "stale-task")
         self._logged("revise", f"task/{rev.name}", lambda: self._task_write(rev.name, task, body, [], "update"))
         self.landed.append(f"task/{rev.name} revised")
         self.result.edits.append(
@@ -867,6 +892,7 @@ class _Apply:
         if self._drop_landed(rev.name):
             return
         task = _fresh_unbuilt(self.runner, self.vault, self.plan.parent, rev.name)
+        self._check_unmoved(f"task/{rev.name}", task.revision, "stale-task")
         diff = followup_dispose._appending_diff(task.raw, [f"## Dropped\n\n{self.note}\n"])
 
         def write() -> None:
@@ -907,6 +933,7 @@ class _Apply:
         stored = _stored(self.runner, self.vault, self.plan.parent)
         body = _extend_reviewability(stored.body, self.sentence)
         if body is not None and body != stored.body:
+            self._check_unmoved(self.parent_id, stored.revision, "stale-parent")
             self._logged("plan-section", self.parent_id, lambda: self._write_parent(stored, body, {}))
             self.landed.append(f"{self.parent_id} plan section")
             self.result.edits.append(Edit(
@@ -941,6 +968,7 @@ class _Apply:
             body = "\n".join(line for line in lines if line is not None)
         if body == stored.body and value == label:
             return
+        self._check_unmoved(self.parent_id, stored.revision, "stale-parent")
         labels = {ADAPTED_LABEL: value}
         self._logged(
             "covers", self.parent_id,
@@ -1000,7 +1028,9 @@ def apply_adaptation(
     """Apply the adaptation `plan` calls for. `revision_path` is the worker's revision file (None when the plan
     called for no worker); `run_dirs` the run directories of the plan runs open for the parent; `entries` the
     change-history entry numbers the plan was made for. Every check runs before the first write, so a refusal
-    writes nothing. The writes then run in this order, each against a fresh read and a fresh `--base` revision:
+    writes nothing, and that includes a record (the parent or an unbuilt task) that moved since the plan read it:
+    `stale-parent` or `stale-task`, unless the move is one of the adapt's own logged writes. The writes
+    then run in this order, each against a fresh read and a fresh `--base` revision:
     the adapted criteria into each open plan run that has not written its plan (first, so a stop later leaves
     that run refusing to write until it has revised for them), unbuilt task revisions and drops (a task's status
     and the parent's handed-out mark re-read immediately before its write), the parent's Plan section when a run
