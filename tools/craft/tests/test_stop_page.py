@@ -115,13 +115,15 @@ def test_publish_returns_the_first_line_link_and_the_caveat_lines_as_plain_text(
         "http://example.com/x/\n",
         "https://127.0.0.1:7314/x/\n",
         "http://127.0.0.1:7314/x/\x1b[31m\n",
+        "http://127.0.0.1:7314/x/\x9b31m\n",
+        "http://127.0.0.1:7314/x/\u202eevil\n",
         "http://127.0.0.1:7314/x y/\n",
         "http://127.0.0.1/x/\n",
         "http://127.0.0.1:/x/\n",
         "http://example.com:7314/x/\n",
         "http://127.0.0.1.evil.com:7314/x/\n",
     ],
-    ids=["empty", "link-not-first", "non-local", "https", "control-chars", "space", "no-port", "empty-port",
+    ids=["empty", "link-not-first", "non-local", "https", "control-chars", "c1-control", "bidi-override", "space", "no-port", "empty-port",
          "non-local-with-port", "local-lookalike-host"],
 )
 def test_publish_with_stdout_that_does_not_open_with_a_local_link_is_no_link(publisher, stdout):
@@ -522,3 +524,10 @@ def test_link_and_caveat_text_in_the_result_carry_no_control_characters(tmp_path
     result = deliver(tmp_path, Runner(LINK + "\nWARN\x1b[31m red \u202eevil\x07\n"), publisher)
     assert "WARN[31m red evil" in result.splitlines()
     assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", result)
+
+
+def test_the_fallback_line_is_one_line_with_no_control_or_bidi_characters(tmp_path, publisher):
+    line = stop_page.fallback_line(["cat", "/x\u202e\x1b[31m\x9b\nevil"])
+    assert "\n" not in line
+    assert not re.search("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", line)
+    assert line.startswith(stop_page.FALLBACK_LEAD) and "evil" in line

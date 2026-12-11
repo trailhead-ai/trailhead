@@ -33,7 +33,7 @@ from pathlib import Path
 PUBLISHER_RELATIVE = Path("outpost") / "skills" / "publish-site" / "publish_site.py"
 NO_WORKSPACE = "none"
 
-_LINK_RE = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}/[^\s\x00-\x1f\x7f]*")
+_LINK_RE = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}/[\x21-\x7e]*")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -319,7 +319,7 @@ FALLBACK_LEAD = "If the link does not open, print the full message in the termin
 def fallback_line(terminal_command) -> str:
     """The one line shown under a link, naming the command that prints the full message in the terminal."""
     command = terminal_command if isinstance(terminal_command, str) else shlex.join(map(str, terminal_command))
-    return FALLBACK_LEAD + command
+    return "".join(ch for ch in FALLBACK_LEAD + command if unicodedata.category(ch) not in ("Cc", "Cf"))
 
 
 def _terminal_message(model: PageModel, published: Published, terminal_command) -> str:
