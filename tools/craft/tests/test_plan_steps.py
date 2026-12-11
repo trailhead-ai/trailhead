@@ -4944,6 +4944,33 @@ def test_a_readapt_plan_failing_the_plan_shape_check_is_refused_at_the_report_wi
     assert not (attempt_dir(reviser) / "report.json").exists()
 
 
+def test_an_adapt_landing_as_the_write_starts_routes_back_through_adapted_and_readapt_to_a_successful_write(
+    plan_world, lore, monkeypatch
+):
+    plan = designed_awaiting_write(plan_world, lore)
+    amend_spec(lore, "drop the third thing", drop_the_third_criterion)
+    stub, script = plan_world.stub, plan_world.stub.script
+
+    def adapt_then_write(path, args):
+        if args[args.index("--step") + 1] == "write":
+            monkeypatch.setattr(stub, "script", script)
+            adapt_entry(plan_world, lore, 1)
+        return script(path, args)
+
+    monkeypatch.setattr(stub, "script", adapt_then_write)
+
+    reviser = plan_world.next().json
+
+    assert (reviser["action"], reviser["step"]) == ("worker", "readapt")
+    assert children_by_title(lore) == {}
+    readapted_returns(plan_world, reviser, without_task(plan, "Third task"))
+    council = plan_world.next().json
+
+    assert (council["action"], council["step"]) == ("workers", "review")
+    assert sorted(children_by_title(lore)) == ["First task", "Second task"]
+    assert steps_run(plan_world) == ["prepare", "gather", "adapted", "write", "adapted", "adapted", "write", "council"]
+
+
 def test_a_write_forced_to_run_with_an_entry_not_revised_for_refuses_criteria_adapted_and_writes_nothing(
     plan_world, lore
 ):
