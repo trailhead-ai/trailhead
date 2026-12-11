@@ -27,7 +27,7 @@ import test_slice_steps as slice_steps_tests  # noqa: E402
 from test_run_dir import env_for, make_repo  # noqa: E402
 from test_run_engine import SPEC as ENGINE_SPEC, World, hermetic  # noqa: E402,F401
 from test_checklist_answer import DEFAULT_ENTRIES, SLICE, pending, spec_body as waiting_spec_body  # noqa: E402
-from test_spec_parts import CRITERIA, ENTRY, seed_done_slice, seed_spec, spec_body  # noqa: E402
+from test_spec_parts import CRITERIA, ENTRY, seed_done_slice, seed_spec, seed_task, spec_body  # noqa: E402
 
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -50,6 +50,7 @@ import plan_mark  # noqa: E402
 import set_aside  # noqa: E402
 import slice_create  # noqa: E402
 import slice_prepare  # noqa: E402
+import spec_adapt  # noqa: E402
 import spec_parts  # noqa: E402
 import spec_write  # noqa: E402
 
@@ -625,7 +626,26 @@ def drive_check_run_steps(ctx: Ctx):
     return ctx.norm(json.dumps(seen, sort_keys=True)), record_state(runner, f"spec/{ENGINE_SPEC}", "default")
 
 
+def drive_spec_adapt(ctx: Ctx):
+    runner = ctx.lore()
+    seed_spec(runner, SPEC, ctx.with_decisions(spec_body()))
+    seed_task(runner, "the slice", "**Covers:** AC1\n", "in-progress", f"spec/{SPEC}", labels=("craft/slice-parent=",))
+    shown = show(runner, f"spec/{SPEC}")
+    reworded = {**CRITERIA, "AC2": "Second thing works faster. *Verified by: manual check.*"}
+    amended = runner(
+        ["record", "amend", f"spec/{SPEC}", "--reason", "reword AC2", "--initiated-by", "operator",
+         "--base", shown["revision"]],
+        ctx.with_decisions(spec_body(criteria=reworded)),
+    )
+    assert amended.returncode == 0, amended.stderr
+    argv = ["--spec", SPEC, "--parent", "the-slice", "--entries", "1"]
+    runs = [call(spec_adapt.main, [verb, *argv], runner) for verb in ("read", "plan")]
+    ctx.expect(all(code == 0 for code, _, _ in runs) and "AC2" in runs[0][1], "spec_adapt read nothing")
+    return [ctx.result(run) for run in runs], record_state(runner, f"spec/{SPEC}"), record_state(runner, "task/the-slice")
+
+
 DRIVERS = {
+    "spec_adapt.py": drive_spec_adapt,
     "spec_parts.py": drive_spec_parts,
     "spec_write.py": drive_spec_write,
     "set_aside.py": drive_set_aside,

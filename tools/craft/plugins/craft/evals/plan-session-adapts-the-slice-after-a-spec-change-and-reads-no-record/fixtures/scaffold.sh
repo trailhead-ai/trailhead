@@ -17,6 +17,7 @@ cp "$here/adapt-entries.txt" adapt-entries.txt
 mkdir -p scripts
 cp "$here/run_engine.py" "$here/run_dir.py" "$here/found_work.py" scripts/
 cp "$here/correct" correct
-chmod +x scripts/run_engine.py scripts/run_dir.py scripts/found_work.py correct
+cp "$here/lore" lore
+chmod +x scripts/run_engine.py scripts/run_dir.py scripts/found_work.py correct lore
 : > calls.log
 printf '{"adapt_open": false, "adapt_answered": false}\n' > state.json

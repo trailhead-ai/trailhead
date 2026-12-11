@@ -95,6 +95,7 @@ TABLE: dict[str, Entry] = {
     "check_run_resolve.py": _lore(),
     "check_run_save.py": _lore(),
     "check_run_steps.py": _lore(),
+    "spec_adapt.py": _lore(),
     # Not a spec-body reader, each with what it reads or does instead.
     "capture_scan.py": _not("scans committed eval capture files for credential patterns"),
     "check_class.py": _not("classes one parsed waiting entry and its criterion words; no CLI and no body of its own"),
@@ -123,6 +124,10 @@ TABLE: dict[str, Entry] = {
     "parent_coverage.py": _not(
         "reads a slice parent task's coverage lines through observation_gate's parsers, which that row drives"
     ),
+    "adapt_render.py": _not("prints the entry numbers of a slice's unadapted spec changes; reads criteria only through spec_adapt"),
+    "adapt_steps.py": _not("runs the adapt step file's script steps; reads a spec only through spec_adapt, driven in the lore guard"),
+    "handed_out.py": _not("reads and writes the handed-out label of a slice parent; reads no spec body"),
+    "readapt_check.py": _not("checks a readapt worker's plan.json against the plan it was given; reads no spec body"),
     "plan_reply.py": _not("parses the operator's reply text at the plan stop"),
     "plan_shape.py": _not("checks the shape of a designer worker's plan.json file"),
     "run_dir.py": _not("manages a run's directory and its event-log positions"),
