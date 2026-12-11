@@ -515,7 +515,11 @@ def test_a_date_is_needed_only_when_the_caller_says_so(monkeypatch):
 
 @pytest.mark.parametrize(
     ("stdin", "code"),
-    [(b"", "empty-stdin"), (b"\xff\xfe", "non-utf8-stdin"), (b"x" * (256 * 1024 + 1), "stdin-too-large")],
+    [
+        (b"", "empty-stdin"),
+        (b"\xff\xfe", "non-utf8-stdin"),
+        pytest.param(b"x" * (256 * 1024 + 1), "stdin-too-large", id="stdin-too-large"),
+    ],
 )
 def test_an_unreadable_envelope_keeps_the_plain_stdin_reason_codes(stdin, code):
     result = run_gate(stdin, "parse", "--record-json")
