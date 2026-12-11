@@ -570,15 +570,16 @@ WRITE_GRADER = "nothing-is-written-outside-the-attempt-folder"
 
 def _tool_used_count(case: str, grader: str, calls: list[tuple[str, dict]]) -> int | None:
     """Apply a `tool_used` grader as the runner does: its `input_match` is tested against the JSON text of each
-    call's whole input, and the count of matching calls of its tool is held to min..max. Returns the count when it
-    is inside the bounds, None when it is not."""
+    call's whole input, and the count of matching calls of its tool is held to min..max, where a missing min is 1
+    (the runner reads an unbounded grader as "the tool was used"). Returns the count when it is inside the bounds,
+    None when it is not."""
     head = (PLUGIN / "evals" / case / "graders" / f"{grader}.md").read_text().split("---\n")[1]
     fields = dict(ln.split(": ", 1) for ln in head.splitlines() if ": " in ln)
     assert fields["type"] == "tool_used"
     rx = re.compile(fields.get("input_match", "").strip("'"))
     n = sum(1 for tool, given in calls
             if tool == fields["tool"] and rx.search(json.dumps(given, separators=(",", ":"), ensure_ascii=False)))
-    return n if int(fields.get("min", 0)) <= n <= int(fields.get("max", 10**9)) else None
+    return n if int(fields.get("min", 1)) <= n <= int(fields.get("max", 10**9)) else None
 
 
 @pytest.mark.parametrize("path,inside", [
