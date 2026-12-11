@@ -4657,6 +4657,106 @@ def test_a_revision_the_council_runs_after_still_reads_as_a_revision_scope_throu
     assert reviewed["scope"] == "revision"
 
 
+# -- a run opened before the brief and recommend steps existed -----------------------------------------------------
+
+
+def the_step_file_before_the_brief_and_recommend_steps() -> dict:
+    """The shipped step file as it was before the brief and recommend steps: both removed and every route to the
+    brief going to the stop again (the result equals the committed file of that time)."""
+    doc = json.loads(STEP_FILE.read_text())
+    doc["steps"] = [s for s in doc["steps"] if s["name"] not in ("brief", "recommend")]
+    return json.loads(json.dumps(doc).replace('"brief"', '"stop"'))
+
+
+OLD_LOG_STEPS = {"open", "prepare", "stop"}
+
+
+def an_old_run_at_the_stop(world, lore, capsys, tmp_path, *, settled=False, **stop):
+    """A run whose log was written by the step file before the change and is waiting at the stop; the engine
+    then reads the shipped step file, as a fresh session resuming it would."""
+    world.use(the_step_file_before_the_brief_and_recommend_steps())
+    stop_world(world, lore, capsys, tmp_path, **{"answered": False, **stop})
+    if settled:
+        answer_the_question(lore)
+        disposition_of(lore, "C1", "resolved")
+        disposition_of(lore, "C2", "resolved")
+    asked = world.next().json
+    assert (asked["action"], asked["step"]) == ("ask", "stop"), asked
+    assert {e["step"] for e in world.log() if e.get("step")} == OLD_LOG_STEPS
+    world.use(json.loads(STEP_FILE.read_text()))
+    return asked
+
+
+def test_a_run_opened_before_the_change_renders_its_stop_with_the_no_recommendation_line(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+
+    again = plan_world.next().json
+
+    message = Path(again["message_file"]).read_text()
+    assert (again["action"], again["step"]) == ("ask", "stop")
+    assert "No recommendation is available" in message
+    assert message.count("no recommendation available") >= 2
+    assert {e["step"] for e in plan_world.log() if e.get("step")} == OLD_LOG_STEPS
+
+
+def test_an_approve_answer_from_a_stop_of_an_old_run_reaches_the_approve_script_and_ends_the_run(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path, settled=True)
+
+    reply(plan_world, tmp_path, "approve")
+    ended = plan_world.next().json
+
+    assert (ended["action"], ended["closed"]) == ("end", True)
+    assert plan_world.stub.stored["approve-result.json"]["outcome"] == "approved"
+    assert "craft/plan-awaiting-approval" not in labels_of(lore)
+
+
+def test_a_reply_answer_from_a_stop_of_an_old_run_reaches_the_dispose_script(plan_world, lore, capsys, tmp_path):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+
+    reply(plan_world, tmp_path, "reply", "C2 accept: guarded\n")
+    plan_world.next()
+
+    assert plan_world.stub.stored["dispose-result.json"]["outcome"] == "disposed"
+    assert "accepted-as-risk: guarded" in parent_body(lore)
+
+
+def test_a_reply_from_a_stop_of_an_old_run_that_routes_to_the_stop_again_dispatches_a_recommend_worker(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+
+    reply(plan_world, tmp_path, "reply", "C2 agree: fine\n")
+    action = plan_world.next().json
+
+    assert (action["action"], action["step"], action["agent"]) == ("worker", "recommend", "plan-recommender")
+    assert plan_world.stub.stored["brief-result.json"]["outcome"] == "briefed"
+    recommender_returns(plan_world, action)
+    _, message = shown_stop(plan_world)
+    assert "Your reply was not recorded" in message
+
+
+def test_the_brief_and_recommend_steps_of_an_old_run_leave_the_parent_and_its_children_as_they_were(
+    plan_world, lore, capsys, tmp_path
+):
+    an_old_run_at_the_stop(plan_world, lore, capsys, tmp_path)
+    kids = {name: shown(lore, f"task/{name}") for name, _ in children_by_title(lore).values()}
+    parent = shown(lore, f"task/{PARENT}")
+    assert len(kids) == 3
+
+    reply(plan_world, tmp_path, "reply", "C2 agree: fine\n")
+    recommender_returns(plan_world, plan_world.next().json)
+    shown_stop(plan_world)
+
+    assert plan_world.stub.stored["brief-result.json"]["outcome"] == "briefed"
+    assert {name: shown(lore, f"task/{name}") for name, _ in children_by_title(lore).values()} == kids
+    after = shown(lore, f"task/{PARENT}")
+    assert {key: after[key] for key in parent} == parent and set(after) == set(parent)
+
+
 def run_brief(world, lore, capsys):
     code = plan_steps.main(
         ["--repo", str(world.repo), "--run", world.run, "--step", "brief", "--spec", f"task/{PARENT}",
