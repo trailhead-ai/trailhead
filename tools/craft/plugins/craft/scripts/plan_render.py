@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plan render: the message the operator reads at the plan stop. It writes nothing.
 
-    plan_render.py --repo R --run RUNID --step stop --spec P [--vault V]
+    plan_render.py --repo R --run RUNID --step stop --spec P [--vault V] [--full]
 
 The run engine runs it as the `render` script of the plan's ask step (the argv above, the vault being the vault
 root the run's events live in) and shows its whole stdout as the ask's message. `P` is the slice parent's task name
@@ -33,6 +33,16 @@ through). Sections, in this order, each left out when it has nothing to show (th
                                 at a revision.
     Your choices                the replies the stop takes (below).
 
+The stop is also published as a page on the run's workspace (`stop_page.deliver`). The page opens with the
+decision (the recommended move, what blocks approval, each open Critical with the worker's recommendation, each
+unanswered question with its options and recommendation, the choices), then holds each planned task with what it
+delivers, the calls the worker made alone, the Criticals grouped by disposition, the findings the council lowered,
+every parked question with its options and costs, the narrowing and the prior-art note. The message printed is then
+only that decision, the page link and a line naming the command that prints the full message above; each open
+Critical keeps its `- C<n>. ` line and every answer kind keeps its reply line, so a reply is still checked against
+what was shown. When no page can be published the message is a notice followed by the full message. `--full`
+prints the full message and publishes nothing.
+
 Worker text is made one safe line (slice_render.plain), so no field can add a line that begins `- C<n>. `: only a
 Critical's own line does, which is what plan_dispose.py's `shown_ids` reads. A worker's reply line is shown indented
 (it is never at the start of a line), and a Critical recommendation line begins `C<n>`, never `- C<n>. `.
@@ -61,6 +71,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -80,6 +91,7 @@ import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import worker_guard  # noqa: E402
 import slice_steps as steps  # noqa: E402
+import stop_page  # noqa: E402
 from slice_render import RenderError, plain  # noqa: E402
 
 PROG = "plan_render.py"
@@ -102,6 +114,7 @@ RECOMMENDATION_FILE = "recommendation.json"
 MAX_RECOMMENDATION_BYTES = 1_000_000
 MAX_REASON_CHARS = 300
 NO_RECOMMENDATION = "no recommendation available"
+RECORDED_AGAINST = "Recorded against "
 NOTICE_STEPS = ("council", "collect", "record", "approve", "dispose", "mark", "apply")
 COUNCIL_STEPS = ("council", "collect", "record")
 
@@ -184,7 +197,7 @@ def render_notice(step: str, outcome: str, fields: dict, revised: dict | None = 
             reasons.append("the plan is not waiting for approval")
         return [f"Approval was refused: {'; '.join(plain(r) for r in reasons) or 'see the blockers below'}."]
     if step == "dispose" and outcome == "disposed":
-        return [f"Recorded against {c} ({t}): {d}" for c, t, d in zip(
+        return [f"{RECORDED_AGAINST}{c} ({t}): {d}" for c, t, d in zip(
             fields.get("critical", []), fields.get("title", []), fields.get("disposition", []))]
     if step == "dispose" and outcome == "refused":
         return ["Your reply was not recorded: nothing was written.", *(f"- {p}" for p in fields.get("problem", [])),
@@ -264,6 +277,18 @@ def _critical_recommendation(line: str | None) -> list[str]:
             f"      {line}"]
 
 
+def _critical_line(c: dict) -> str:
+    return (f"- {c['id']}. {plain(c['title'])} (raised by: {', '.join(plain(r) for r in c['raised_by'])}) - "
+            f"disposition: {plain(c['disposition']) if c['disposition'] else 'none yet'}")
+
+
+def _question_lines(q: dict) -> list[str]:
+    state = "unanswered" if q["answer"] is None else f"answered: {plain(q['answer'])}"
+    return [f"- {q['id']}. {plain(q['question'])} ({state})",
+            *(f"  - option: {plain(o['option'])} (cost: {plain(o['cost'])})" for o in q["options"]),
+            f"  - recommended: {plain(q['recommendation'])}"]
+
+
 def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
                 criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
                 notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False,
@@ -295,8 +320,7 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
     out += [f"## {HEAD_CRITICALS}", ""]
     if criticals:
         for c in criticals:
-            out.append(f"- {c['id']}. {plain(c['title'])} (raised by: {', '.join(plain(r) for r in c['raised_by'])}) - "
-                       f"disposition: {plain(c['disposition']) if c['disposition'] else 'none yet'}")
+            out.append(_critical_line(c))
             if c["disposition"] is None:
                 out += _critical_recommendation(critical_lines.get(c["id"]))
     else:
@@ -309,10 +333,7 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
     if questions:
         out += [f"## {HEAD_QUESTIONS}", ""]
         for q in questions:
-            state = "unanswered" if q["answer"] is None else f"answered: {plain(q['answer'])}"
-            out.append(f"- {q['id']}. {plain(q['question'])} ({state})")
-            out += [f"  - option: {plain(o['option'])} (cost: {plain(o['cost'])})" for o in q["options"]]
-            out.append(f"  - recommended: {plain(q['recommendation'])}")
+            out += _question_lines(q)
         out.append("")
     if narrowing:
         out += [f"## {HEAD_NARROWING}", "", plain(narrowing), ""]
@@ -322,6 +343,114 @@ def render_stop(*, parent: str, title: str, tasks: list[dict], calls: list[dict]
     open_critical = any(c["disposition"] is None for c in criticals)
     out += [f"## {HEAD_CHOICES}", "", *_choices(open_critical, pending, bool(questions), bool(calls), revision_pass)]
     return "\n".join(out) + "\n"
+
+
+# -- the page ------------------------------------------------------------------
+
+CRITICAL_GROUPS = ("open", "accepted-as-risk", "disputed", "fix requested")
+
+
+def _move_items(move: dict | None, unavailable: str) -> list[str]:
+    if move is None:
+        return [f"{HEAD_MOVE}: No recommendation is available: {plain(unavailable)}.",
+                "Every choice is still listed below."]
+    head = f"{HEAD_MOVE}: {move['kind']} - {plain(move['reason'])}"
+    if move["reply"] is None:
+        return [head, f"To take it, choose answer kind `{move['kind']}` (no words)."]
+    return [head, "To take it, choose answer kind `reply` and send exactly this one line:", f"    {move['reply']}"]
+
+
+def _group_of(disposition: str | None) -> str:
+    return plain(disposition).partition(":")[0].strip() if disposition else "open"
+
+
+def _recommended(line: str | None) -> str:
+    if line is None:
+        return NO_RECOMMENDATION
+    said = plan_reply.parse(line).criticals[0]
+    return f"recommendation, {WORKER_LABEL}: {said.verb} - {plain(said.words) or 'no reason given'}"
+
+
+def _critical_sections(criticals: list[dict], critical_lines: dict) -> list:
+    if not criticals:
+        return []
+    rows = []
+    for c in criticals:
+        text = f"{c['id']}. {plain(c['title'])} (raised by: {', '.join(plain(r) for r in c['raised_by'])})"
+        extra = _recommended(critical_lines.get(c["id"])) if c["disposition"] is None else plain(c["disposition"])
+        rows.append(stop_page.Critical(f"{text} - {extra}", _group_of(c["disposition"])))
+    rank = {g: n for n, g in enumerate(CRITICAL_GROUPS)}
+    rows.sort(key=lambda r: rank.get(r.disposition, len(rank)))
+    return [stop_page.CriticalSection(HEAD_CRITICALS, tuple(rows))]
+
+
+def _question_section(questions: list[dict]) -> list:
+    if not questions:
+        return []
+    return [stop_page.QuestionsSection(HEAD_QUESTIONS, tuple(
+        stop_page.ParkedQuestion(
+            f"{q['id']}. {plain(q['question'])} ({'unanswered' if q['answer'] is None else 'answered: ' + plain(q['answer'])})"
+            f" - recommended: {plain(q['recommendation'])}",
+            tuple(stop_page.Option(plain(o["option"]), plain(o["cost"])) for o in q["options"]))
+        for q in questions))]
+
+
+def page_model(*, parent: str, title: str, tasks: list[dict], calls: list[dict], questions: list[dict],
+               criticals: list[dict], downgrades: list[dict], narrowing: str | None, pending: bool,
+               notice: list[str], revision_pass: bool, survey_ran_no_search: bool = False,
+               unadapted: list[str] = (), adapt_check_failed: bool = False,
+               move: dict | None = None, unavailable: str = "no recommendation was made",
+               critical_lines: dict | None = None, given_back: list[dict] = ()) -> stop_page.PageModel:
+    """The stop as a page: the decision (the move, what blocks approval, each open Critical with the worker's
+    recommendation, each unanswered question with its options, the choices), then the detail. The decision holds only
+    what needs an answer; the open Critical lines keep the form the disposition writer reads."""
+    critical_lines = critical_lines or {}
+    items = [f"Parent: task/{parent}", *_move_items(move, unavailable)]
+    said = [plain(n) for n in notice if not n.startswith(RECORDED_AGAINST)]
+    if said:
+        items += [f"{HEAD_NOTICE}:", *said]
+    blocked = _blockers(criticals, questions, pending)
+    if blocked:
+        items += ["Approval is refused until these are settled:", *blocked]
+    open_criticals = [c for c in criticals if c["disposition"] is None]
+    if open_criticals:
+        items.append("Council Criticals still open:")
+        for c in open_criticals:
+            items += [_critical_line(c), *_critical_recommendation(critical_lines.get(c["id"]))]
+    unanswered = [q for q in questions if q["answer"] is None]
+    if unanswered:
+        items.append("Parked questions still unanswered:")
+        for q in unanswered:
+            items += _question_lines(q)
+    choices = _choices(bool(open_criticals), pending, bool(questions), bool(calls), revision_pass)
+    sections: list = []
+    if notice:
+        sections.append(stop_page.NoteSection(HEAD_NOTICE, " ".join(plain(n) for n in notice)))
+    adapt = _adapt_line(list(unadapted), adapt_check_failed)
+    if adapt:
+        sections.append(stop_page.NoteSection("Spec changes", adapt))
+    if tasks:
+        sections.append(stop_page.TasksSection(HEAD_TASKS, tuple(
+            stop_page.PlannedTask(plain(t["title"]), plain(t["delivers"])) for t in tasks)))
+    if survey_ran_no_search:
+        sections.append(stop_page.NoteSection(HEAD_SURVEY, NO_SEARCH_LINE))
+    if calls:
+        sections.append(stop_page.CallsSection(HEAD_CALLS, tuple(
+            stop_page.WorkerCall(f"{c['id']}. {plain(c['question'])} - the worker chose: {plain(c['choice'])}",
+                                 plain(c["reasoning"])) for c in calls)))
+    sections += _critical_sections(criticals, critical_lines)
+    if downgrades:
+        sections.append(stop_page.CriticalSection(HEAD_DOWNGRADES, tuple(stop_page.Critical(
+            f"{plain(d['title'])} (raised by: {', '.join(plain(r) for r in d['raised_by'])}) - lowered from "
+            f"Critical: {plain(d['downgrade_reason'])}", "lowered by the council") for d in downgrades)))
+    sections += _question_section(questions)
+    if narrowing:
+        sections.append(stop_page.NoteSection(HEAD_NARROWING, plain(narrowing)))
+    if given_back:
+        sections.append(stop_page.NoteSection(HEAD_GIVEN_BACK, " ".join(
+            f"{plain(g['entry'])}: {plain(g['reason'])}" for g in given_back)))
+    return stop_page.PageModel(f"Plan stop: {plain(title)}", stop_page.Decision(tuple(items), tuple(choices)),
+                               tuple(sections))
 
 
 # -- gathering ----------------------------------------------------------------
@@ -449,10 +578,19 @@ def _parse(argv: list[str]):
     ap.add_argument("--step", required=True, choices=STOP_STEPS)
     ap.add_argument("--spec", required=True)
     ap.add_argument("--vault")
+    ap.add_argument("--full", action="store_true")
     return ap.parse_args(argv)
 
 
-def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None) -> int:
+def _full_command(a) -> list[str]:
+    """The command that prints this stop's full message in the terminal: this script with the arguments it ran
+    with, and --full."""
+    return [sys.executable, str(Path(__file__).resolve()), "--repo", a.repo, "--run", a.run, "--step", a.step,
+            "--spec", a.spec, *(["--vault", a.vault] if a.vault else []), "--full"]
+
+
+def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None, publisher=None,
+         publish_runner=subprocess.run, temp_root=None) -> int:
     runner = runner or found_work.lore_runner
     env = os.environ if env is None else env
     try:
@@ -460,7 +598,11 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         run = steps.open_run(a.repo, a.run, a.vault, env=env, git=git, now=now, runner=runner, hostname=hostname)
         if run.spec != a.spec.removeprefix("task/"):
             raise RenderError("the run was opened for a different parent")
-        text = render_stop(**read_view(run, runner))
+        view = read_view(run, runner)
+        text = render_stop(**view)
+        if not a.full:
+            text = stop_page.deliver(page_model(**view), text, run, _full_command(a), runner=publish_runner,
+                                     publisher=publisher, temp_root=temp_root, env=env)
     except Exception as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: render-failed", file=sys.stderr)
