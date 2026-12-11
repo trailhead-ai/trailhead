@@ -340,7 +340,9 @@ NONE_FOR_CRITICAL = "  no recommendation available"
 
 
 def rec_doc(fingerprint, **over):
-    return {"fingerprint": fingerprint, "kind": "council", "reason": "Run the council again.", "reply": None,
+    """A recommendation of the revise move unless `kind` is given, in which case the reply is none unless given."""
+    reply = "tighten the second task" if "kind" not in over else None
+    return {"fingerprint": fingerprint, "kind": "revise", "reason": "Tighten the plan.", "reply": reply,
             "criticals": [], **over}
 
 
@@ -370,7 +372,7 @@ def has_all_choices(text):
 
 @pytest.mark.parametrize("kind, reply_line, settle, stop, expects", [
     ("approve", None, ("C1", "C2"), {}, None),
-    ("council", None, (), {}, None),
+    ("council", None, (), {"pending": True}, None),
     ("revise", "tighten the second task", (), {}, ("changes", "tighten the second task")),
     ("answer", "Q1: no paging", (), {"answered": False}, ("answers", "Q1")),
     ("override", "D1: keep it in the database", (), {}, ("overrides", "D1"))],
@@ -482,6 +484,14 @@ def test_a_refused_move_shows_no_worker_critical_line_and_says_none_is_available
     criticals = section(text, pr.HEAD_CRITICALS).splitlines()
     assert [ln[:5] for ln in criticals] == ["- C1.", NONE_FOR_CRITICAL[:5], "- C2.", NONE_FOR_CRITICAL[:5]]
     assert criticals[1] == criticals[3] == NONE_FOR_CRITICAL and LABEL not in "\n".join(criticals)
+
+
+def test_a_council_run_is_not_recommended_for_a_plan_that_is_not_council_pending(plan_world, lore, capsys, tmp_path):
+    text = stop_with(plan_world, lore, capsys, tmp_path, lambda fp: rec_doc(fp, kind="council"))
+
+    assert section(text, pr.HEAD_MOVE).splitlines()[0] == (
+        f"{NOT_AVAILABLE}the plan is not council-pending, so the stop offers no council run (council-not-pending).")
+    assert "Kind:" not in text
 
 
 def test_approve_is_not_recommended_for_a_plan_the_council_never_reviewed(plan_world, lore, capsys, tmp_path):

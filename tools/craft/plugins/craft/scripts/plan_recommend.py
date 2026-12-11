@@ -49,8 +49,9 @@ A recommendation that fails shape_problem shows nothing: move None, no Critical 
 Move refusals: stale (the fingerprint is not plan_view.fingerprint(view)), approve-blocked-pending,
 approve-blocked-unreviewed, approve-blocked-critical, approve-blocked-question (the first blocker that holds; those the
 view shows are derived from it, and a caller that holds the record body passes plan_approve.blockers(body, labels) as
-`blockers` so approve is never shown where the approve step would refuse, a plan with no council pass included), answer-target (the reply
-is not one answer to an unanswered question), override-target (not one override of a call the worker made), revise-reply
+`blockers` so approve is never shown where the approve step would refuse, a plan with no council pass included),
+council-not-pending (a council move for a plan that is not council-pending, the only state the stop offers a council
+run in), answer-target (the reply is not one answer to an unanswered question), override-target (not one override of a call the worker made), revise-reply
 (not a change, or a `fix` line for an open Critical, or the reply does not parse). Critical-line drops:
 critical-not-open (the Critical is settled or unknown), critical-line-unparsable (plan_reply does not read the line as
 one Critical line, or the id and verb it parses differ, case aside, from the ones the line states). The Critical lines are judged against the current view whether or not the move is shown,
@@ -207,8 +208,10 @@ def _move_refusal(
     if recommendation["fingerprint"] != plan_view.fingerprint(view):
         return "stale", "the plan changed after the recommendation was made"
     kind = recommendation["kind"]
+    held = blockers or {}
+    if kind == "council" and not (view["pending"] or held.get("pending")):
+        return "council-not-pending", "the plan is not council-pending, so the stop offers no council run"
     if kind == "approve":
-        held = blockers or {}
         if view["pending"] or held.get("pending"):
             return "approve-blocked-pending", "the council has not reviewed the plan yet"
         if held.get("unreviewed"):

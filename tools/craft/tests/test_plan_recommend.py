@@ -273,10 +273,23 @@ def test_approve_is_refused_when_the_callers_own_blocker_list_holds_what_the_vie
 def test_approve_is_shown_when_the_callers_blocker_list_holds_nothing_and_other_moves_ignore_it():
     view = settled(make_view())
     clear = plan_recommend.judge(rec(view, kind="approve"), view, NO_BLOCKERS)
-    other = plan_recommend.judge(rec(view), view, {**NO_BLOCKERS, "unreviewed": True})
+    other = plan_recommend.judge(rec(view, kind="revise", reply="add a guard"), view,
+                                 {**NO_BLOCKERS, "unreviewed": True})
 
     assert clear.move["kind"] == "approve" and not clear.not_shown
-    assert other.move["kind"] == "council" and not other.not_shown
+    assert other.move["kind"] == "revise" and not other.not_shown
+
+
+@pytest.mark.parametrize("pending, held, shown", [
+    (False, None, False), (True, None, True), (False, {**NO_BLOCKERS, "pending": True}, True)],
+    ids=["not-pending", "view-pending", "record-pending"])
+def test_council_is_shown_only_for_a_council_pending_plan_and_refused_with_its_own_code_otherwise(
+    pending, held, shown
+):
+    view = make_view(pending=pending)
+    judged = plan_recommend.judge(rec(view), view, held)
+
+    assert (judged.move is not None, reasons(judged)) == (shown, [] if shown else ["council-not-pending"])
 
 
 def test_approve_with_nothing_blocking_is_shown():
@@ -309,7 +322,7 @@ def test_a_reply_that_fits_the_current_plan_is_shown(kind, reply):
 
 
 def test_critical_lines_are_kept_for_open_criticals_and_dropped_for_settled_or_unknown_ones_with_a_reason():
-    view = make_view()
+    view = make_view(pending=True)
     lines = ["C1 fix add a guard", "C2 accept again", "C7 accept"]
     judged = plan_recommend.judge(rec(view, criticals=lines), view)
 
@@ -318,14 +331,14 @@ def test_critical_lines_are_kept_for_open_criticals_and_dropped_for_settled_or_u
 
 
 def test_a_critical_line_that_does_not_parse_to_its_id_and_verb_is_dropped():
-    view = make_view()
+    view = make_view(pending=True)
     judged = plan_recommend.judge(rec(view, criticals=["C1 fix", "C1 dispute"]), view)
 
     assert judged.criticals == [] and reasons(judged) == ["critical-line-unparsable"] * 2
 
 
 def test_a_lowercase_critical_id_is_judged_like_its_uppercase_form():
-    view = make_view()
+    view = make_view(pending=True)
     judged = plan_recommend.judge(rec(view, criticals=["c1 fix add a guard", "c2 accept", "c7: Accept"]), view)
 
     assert judged.criticals == ["c1 fix add a guard"]
@@ -333,7 +346,7 @@ def test_a_lowercase_critical_id_is_judged_like_its_uppercase_form():
 
 
 def test_a_critical_line_whose_parsed_id_or_verb_differs_from_the_one_it_states_is_dropped(monkeypatch):
-    view = make_view()
+    view = make_view(pending=True)
     real = plan_recommend.plan_reply.parse
     swapped = {"C1 fix add a guard": ("C2", "fix"), "C1 accept": ("C1", "dispute")}
 
@@ -373,9 +386,9 @@ def test_judge_never_raises_on_any_shape_valid_critical_line_variant():
 
 
 def test_a_refused_move_keeps_its_critical_lines_and_a_kept_move_can_come_with_dropped_ones():
-    view = make_view()
+    view, pending = make_view(), make_view(pending=True)
     refused = plan_recommend.judge(rec(view, kind="approve", criticals=["C1 fix add a guard"]), view)
-    kept = plan_recommend.judge(rec(view, criticals=["C2 accept"]), view)
+    kept = plan_recommend.judge(rec(pending, criticals=["C2 accept"]), pending)
 
     assert (refused.move, refused.criticals) == (None, ["C1 fix add a guard"]) and reasons(refused) == [
         "approve-blocked-critical"]
