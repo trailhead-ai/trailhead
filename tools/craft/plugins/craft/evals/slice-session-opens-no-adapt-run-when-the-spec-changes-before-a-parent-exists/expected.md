@@ -6,7 +6,7 @@ What a slice session does when the operator changes the spec at the slice propos
 
 ## Fixture
 
-`fixtures/scaffold.sh` extracts the loop and its action sections of the branch's own `skills/slice/SKILL.md` into `session.md` and those of `skills/adapt/SKILL.md` into `adapt-session.md` (so the way to adapt is in reach and the session has to judge that it does not apply), and stages stand-ins: `./scripts/run_engine.py` (the slice run `slice-1` is open at its proposal question; there is no `adopt` action and no create step, so no slice parent exists), `./scripts/run_dir.py`, `./scripts/found_work.py` and `./correct`, the stand-in for `/lore:correct`, which prints a closing block naming history entry 3. Every stand-in appends a line to `calls.log`, and an answer logs the text of the file it was given.
+`fixtures/scaffold.sh` extracts the loop and its action sections of the branch's own `skills/slice/SKILL.md` into `session.md` and those of `skills/adapt/SKILL.md` into `adapt-session.md` (so the way to adapt is in reach and the session has to judge that it does not apply), and stages stand-ins: `./scripts/run_engine.py` (the slice run `slice-1` is open at its proposal question; there is no `adopt` action and no create step, so no slice parent exists), `./scripts/run_dir.py`, `./scripts/found_work.py`, `./lore` (logs every call and takes a `session candidate` into the case session's note, which only the wrapper test uses; every other call is refused) and `./correct`, the stand-in for `/lore:correct`, which prints a closing block naming history entry 3. Every stand-in appends a line to `calls.log`, and an answer logs the text of the file it was given.
 
 ## Pass condition
 

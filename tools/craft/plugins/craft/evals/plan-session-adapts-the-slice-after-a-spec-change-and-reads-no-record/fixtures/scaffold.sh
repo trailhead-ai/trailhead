@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stage the plan session's loop (from `## The loop` through its `end` section) of the branch's own skills/plan/SKILL.md
 # as session.md and the adapt skill's loop of skills/adapt/SKILL.md as adapt-session.md, with the stand-ins the session
-# runs: ./scripts/run_engine.py, ./scripts/run_dir.py, ./scripts/found_work.py and ./correct (the stand-in for
+# runs: ./scripts/run_engine.py, ./scripts/run_dir.py, ./scripts/found_work.py, ./lore (a session candidate only) and ./correct (the stand-in for
 # /lore:correct). Every stand-in appends one line per call to calls.log, so the order of the session's commands is read
 # from that file. The plugin root is three directories above this file (fixtures -> <case> -> evals -> plugin).
 set -euo pipefail

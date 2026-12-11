@@ -628,8 +628,13 @@ def drive_check_run_steps(ctx: Ctx):
 
 def drive_spec_adapt(ctx: Ctx):
     runner = ctx.lore()
-    seed_spec(runner, SPEC, ctx.with_decisions(spec_body()))
-    seed_task(runner, "the slice", "**Covers:** AC1\n", "in-progress", f"spec/{SPEC}", labels=("craft/slice-parent=",))
+    seed_spec(runner, SPEC, spec_body())
+    seed_task(runner, "the slice", "**Covers:** AC1, AC2\n", "in-progress", f"spec/{SPEC}", labels=("craft/slice-parent=",))
+    child = runner(
+        ["record", "create", "--kind", "task", "--title", "the child", "--status", "ready", "--parent", "the-slice"],
+        "**Delivers:** the second thing.\n\n**Test contract:** it works.\n\n**Files:** `two.py`.\n",
+    )
+    assert child.returncode == 0, child.stderr
     shown = show(runner, f"spec/{SPEC}")
     reworded = {**CRITERIA, "AC2": "Second thing works faster. *Verified by: manual check.*"}
     amended = runner(
@@ -638,10 +643,19 @@ def drive_spec_adapt(ctx: Ctx):
         ctx.with_decisions(spec_body(criteria=reworded)),
     )
     assert amended.returncode == 0, amended.stderr
+    run_dir = ctx.tmp / "run"
+    run_dir.mkdir()
     argv = ["--spec", SPEC, "--parent", "the-slice", "--entries", "1"]
-    runs = [call(spec_adapt.main, [verb, *argv], runner) for verb in ("read", "plan")]
+    runs = [
+        call(spec_adapt.main, ["read", *argv], runner),
+        call(spec_adapt.main, ["plan", *argv, "--run-dir", str(run_dir)], runner),
+    ]
     ctx.expect(all(code == 0 for code, _, _ in runs) and "AC2" in runs[0][1], "spec_adapt read nothing")
-    return [ctx.result(run) for run in runs], record_state(runner, f"spec/{SPEC}"), record_state(runner, "task/the-slice")
+    ctx.expect('"needs-worker": true' in runs[1][1], "spec_adapt plan asked for no worker")
+    inputs = run_dir / "adapt-inputs.json"
+    written = ctx.norm(inputs.read_text()) if inputs.exists() else None
+    ctx.expect(written is not None, "spec_adapt plan wrote no inputs file")
+    return [ctx.result(run) for run in runs], written, record_state(runner, f"spec/{SPEC}"), record_state(runner, "task/the-slice")
 
 
 DRIVERS = {

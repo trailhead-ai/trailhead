@@ -2,7 +2,7 @@
 # Stage the build session's adapt step: the "After the answer" paragraph of the branch's own skills/_shared/execute.md as
 # build-session.md, the escalation rule's "After the answer" section as escalation-session.md and the adapt skill's loop
 # as adapt-session.md, with the stand-ins the session runs: ./scripts/run_engine.py, ./scripts/run_dir.py,
-# ./scripts/found_work.py, ./lore (reads of spec/exports only) and ./correct (the stand-in for /lore:correct). Every
+# ./scripts/found_work.py, ./lore (reads of spec/exports and session candidates only) and ./correct (the stand-in for /lore:correct). Every
 # stand-in appends one line per call to calls.log. The plugin root is three directories above this file.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
