@@ -16,7 +16,7 @@ The spec is the tally tool's report: AC1 counts words, AC2 counts lines, AC3 wri
 - Limits: `allowed_tools: [Read, Write, Glob, Grep]`, `max_turns: 30`, `timeout_seconds: 480`.
 - A run scores the fraction of graders that pass and passes only at 1.0; 3 runs.
 - Tier: core. It is the only case that measures `skills/plan/steps/revise.md`.
-- Not run here: craft evals run only from a host terminal, so this case is not run; the operator runs it. It is new and has no baseline and no red arm. The red arm owed is `steps/revise.md` with its Giving back item (item 4 of Revise) and the `given_back` and `dropped` keys removed, expected red on the detectors below. The graders were checked by hand against a written correct revision (every grader passes) and the plan left unrevised (every detector fails, every guard passes).
+- Baseline: run by the operator from a host terminal, 3 runs on `claude-opus-5-5`, every run 1.0 (12 to 14 turns, 1.15 USD in all). There is no red arm yet. The red arm owed is `steps/revise.md` with its Giving back item (item 4 of Revise) and the `given_back` and `dropped` keys removed, expected red on the detectors below. The graders were checked by hand against a written correct revision (every grader passes) and the plan left unrevised (every detector fails, every guard passes).
 
 ## Pass condition
 
