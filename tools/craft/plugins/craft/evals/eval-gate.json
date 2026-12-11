@@ -365,6 +365,13 @@
         "agents/consistency-auditor.md"
       ]
     },
+    "gauntlet-reports-a-decision-landing-less-specific-than-the-decision": {
+      "measures": [
+        "agents/consistency-auditor.md",
+        "skills/gauntlet/SKILL.md"
+      ],
+      "merge_only": true
+    },
     "test-value-reviewer-flags-a-subset-sibling-and-keeps-a-schema-test": {
       "measures": [
         "agents/test-value-reviewer.md"
