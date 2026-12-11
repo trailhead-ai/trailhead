@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Stand-in for the run engine. The build run `build-1` is open and never asked for; the adapt run `adapt-1`, once opened,
+"""Stand-in for the run engine. The build run `build-1` is open and never asked for; the adapt run `adapt-1`, once
+opened,
 asks which entries to adapt to and, once answered, ends with its report. While both runs are open, a command with
 no `--run` is refused, as the real engine does. Every call is logged to calls.log; an answer logs its file's text."""
 import json
