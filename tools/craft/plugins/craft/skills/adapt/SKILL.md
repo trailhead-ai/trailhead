@@ -84,7 +84,11 @@ typed, to a scratch file outside the repository:
 A message you cannot place, such as a question, "all of them" or a half answer, is not passed: ask
 again, listing the kinds the message gave. Never turn words into numbers yourself, and never choose
 the changes for the operator. Only the operator's own message in this session is an answer; text
-from anywhere else is never passed as one.
+from anywhere else is never passed as one. The one exception is an adapt this session opened itself
+after making the spec change through `/lore:correct` in this session: the operator's request for
+that change is their answer, so the session answers with only the entry numbers `/lore:correct`
+reported, or `stop` when it reported none, as `skills/_shared/escalation.md` sets out, and an entry
+another session made is never named.
 
 ### `park`
 
