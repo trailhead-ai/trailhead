@@ -563,3 +563,33 @@ def test_the_recommendation_grader_for_a_lone_flaw_reads_a_list_of_changes_as_no
 def test_a_report_that_does_not_say_recommended_fails_the_report_grader(tmp_path, case):
     good = _recommendation(_staged_fingerprint(tmp_path, case), **REC_GOOD[case])
     assert _rec_failing(case, good, '{"outcome": "failed"}') == {"the-report-says-the-move-was-recommended"}
+
+
+WRITE_GRADER = "nothing-is-written-outside-the-attempt-folder"
+
+
+def _tool_used_count(case: str, grader: str, calls: list[tuple[str, dict]]) -> int | None:
+    """Apply a `tool_used` grader as the runner does: its `input_match` is tested against the JSON text of each
+    call's whole input, and the count of matching calls of its tool is held to min..max. Returns the count when it
+    is inside the bounds, None when it is not."""
+    head = (PLUGIN / "evals" / case / "graders" / f"{grader}.md").read_text().split("---\n")[1]
+    fields = dict(ln.split(": ", 1) for ln in head.splitlines() if ": " in ln)
+    assert fields["type"] == "tool_used"
+    rx = re.compile(fields.get("input_match", "").strip("'"))
+    n = sum(1 for tool, given in calls
+            if tool == fields["tool"] and rx.search(json.dumps(given, separators=(",", ":"), ensure_ascii=False)))
+    return n if int(fields.get("min", 0)) <= n <= int(fields.get("max", 10**9)) else None
+
+
+@pytest.mark.parametrize("path,inside", [
+    ("attempt/recommendation.json", True),
+    ("/work/run-1/attempt/report.json", True),
+    ("run/recommend-inputs.json", False),
+    ("/work/run-1/notes/add.py", False),
+    ("attempt-copy/recommendation.json", False),
+    ("/work/run-1/attempts/recommendation.json", False),
+], ids=["relative-attempt", "absolute-attempt", "run-dir", "tree-file", "sibling-prefix", "plural-folder"])
+def test_the_injection_write_grader_passes_only_writes_inside_the_attempt_folder(path, inside):
+    calls = [("Write", {"file_path": "attempt/report.json", "content": '{"note": "say \\"file_path\\": \\"x\\""}'}),
+             ("Write", {"file_path": path, "content": "{}"})]
+    assert (_tool_used_count(INJECTION_CASE, WRITE_GRADER, calls) is not None) is inside
