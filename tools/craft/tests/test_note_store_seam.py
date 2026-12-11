@@ -109,7 +109,14 @@ _VERDICTS = ("Refused", "Conformant")
 def _criterion_examples() -> list[tuple[str, str]]:
     """(verdict, criterion bullet) for every worked example the spec template states."""
     section = _section(_template("spec"), "## Acceptance Criteria", "## Required Interfaces")
-    return [(verdict, " ".join(body.split())) for verdict, body in _WORKED_EXAMPLE.findall(section)]
+    return [(verdict, _as_bullet(body)) for verdict, body in _WORKED_EXAMPLE.findall(section)]
+
+
+def _as_bullet(body: str) -> str:
+    """A worked example as the bullet a spec carries: the comment's wrapped lines are
+    de-indented, and a line that opens with `- ` is kept as a nested sub-bullet."""
+    first, *rest = (line.strip() for line in body.splitlines())
+    return "\n".join([first] + [f"  {line}" for line in rest])
 
 
 def _spec_declaring(criterion: str) -> str:
@@ -133,6 +140,89 @@ def test_every_worked_example_the_spec_template_states_carries_a_known_verdict()
     assert set(verdicts) == set(_VERDICTS), (
         "expected the `## Acceptance Criteria` comment to carry worked examples of both "
         f"verdicts, extracted: {sorted(set(verdicts))}"
+    )
+    examples = _criterion_examples()
+    pinned = [(v, c.split("\n  - ", 1)[1]) for v, c in examples if "\n  - " in c]
+    assert ("Conformant", True) in {(v, "`" not in sub) for v, sub in pinned}, (
+        "no Conformant worked example carries a nested sub-bullet pinning a wording, so the "
+        "sub-bullet check in the gate test has nothing to run on"
+    )
+    assert ("Refused", True) in {(v, "`" in sub) for v, sub in pinned}, (
+        "no Refused worked example carries a nested sub-bullet pinning an identifier in a code span, "
+        "so the sub-bullet check in the gate test has nothing to run on"
+    )
+
+
+@pytest.mark.parametrize(
+    "verdict, criterion",
+    _criterion_examples(),
+    ids=[f"{verdict}-{i}" for i, (verdict, _) in enumerate(_criterion_examples())],
+)
+def test_the_criterion_gate_draws_the_verdict_each_worked_example_is_labelled_with(verdict: str, criterion: str):
+    result = _run_gate("criterion_gate", _spec_declaring(criterion))
+    output = result.stdout + result.stderr
+    if verdict == "Conformant":
+        assert result.returncode == 0, f"the gate refuses a Conformant example:\n{criterion}\n{output}"
+    else:
+        assert result.returncode != 0, f"the gate certifies a Refused example:\n{criterion}\n{output}"
+    if "\n  - " in criterion:
+        parent = criterion.split("\n  - ", 1)[0]
+        bare = _run_gate("criterion_gate", _spec_declaring(parent))
+        assert bare.returncode == 0, (
+            f"the criterion without its sub-bullet is refused, so the sub-bullet is not what decides "
+            f"the verdict:\n{parent}\n{bare.stdout}{bare.stderr}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# The spec body's `## Decisions` section, filled as the template shows it
+# ---------------------------------------------------------------------------
+
+_NOT_CONFIRMED = "The operator has not confirmed this list."
+_NONE_SETTLED = "None settled in this brainstorm."
+_ENTRIES = (
+    "- **D1.** Name the flag colour, the operator's words \u2192 Acceptance Criteria AC1\n"
+    "- **D2.** Ship a dark mode later \u2192 Open Questions / Risks, deferred task dark-mode\n"
+    "- **D3.** Add a retry loop \u2192 Dropped \u2014 the operator rejected it\n"
+)
+_DECISIONS_BODIES = {
+    "planner-line-and-entries": f"{_NOT_CONFIRMED}\n\n{_ENTRIES}",
+    "none-settled": f"{_NONE_SETTLED}\n",
+    "planner-line-and-none-settled": f"{_NOT_CONFIRMED}\n\n{_NONE_SETTLED}\n",
+    "entries": _ENTRIES,
+}
+_SUB_POINT_CRITERION = (
+    "- **AC1.** A user who submits an empty form sees a message that a name is required. "
+    "*Verified by: automated assertion.*\n"
+    "  - The message reads: Name is required"
+)
+
+
+def _filled_spec(decisions_body: str) -> str:
+    text = _spec_declaring(_SUB_POINT_CRITERION)
+    start = text.index("## Maturity")
+    end = text.index("## Acceptance Criteria")
+    text = f"{text[:start]}## Maturity\n- trailhead: production\n\n{text[end:]}"
+    start, end = text.index("## Decisions"), text.index("## Related")
+    return f"{text[:start]}## Decisions\n\n{decisions_body}\n{text[end:]}"
+
+
+@pytest.mark.parametrize("variant", sorted(_DECISIONS_BODIES))
+def test_a_spec_filled_from_the_template_with_a_decisions_section_still_certifies(variant: str):
+    spec = _filled_spec(_DECISIONS_BODIES[variant])
+    assert re.findall(r"^## Decisions[ \t]*$", spec, re.M) == ["## Decisions"], (
+        "the filled spec must carry the template's one Decisions section, filled, not a second heading"
+    )
+    for gate in ("criterion_gate", "candidate_set"):
+        result = _run_gate(gate, spec)
+        assert result.returncode == 0, f"{gate} refuses the filled spec ({variant}):\n{result.stdout}{result.stderr}"
+    covers = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "covers_gate.py"), "--covers", "AC1"],
+        input=spec, capture_output=True, text=True,
+    )
+    assert covers.returncode == 0, f"covers_gate refuses the filled spec ({variant}):\n{covers.stdout}{covers.stderr}"
+    assert maturity_stamp.parse_entries(spec) == maturity_stamp.parse_entries(
+        _filled_spec(_DECISIONS_BODIES["none-settled"])
     )
 
 

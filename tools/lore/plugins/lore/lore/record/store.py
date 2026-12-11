@@ -414,9 +414,17 @@ def apply_unified_diff(body: str, diff: str) -> tuple[str, list[str]]:
         ``offset = Σ(new_count − old_count)`` of prior hunks so each hunk indexes
         the evolving result correctly.
 
-    A hunk whose start line is below 1 is refused, except a pure insertion into an
-    empty body (``@@ -0,0 +1,n @@``). So is a hunk that starts before the previous
-    hunk does, or inside the lines it covers: hunks must be ascending and disjoint.
+    A hunk is located on the side being matched. A side with lines starts at its
+    start line, and a start below line 1 is refused. A side with no lines
+    (``@@ -L,0 +M,n @@``) sits after a line, and the two spellings of that line differ:
+    GNU diff writes the line itself (``0`` for the top) and BSD/Apple diff writes
+    ``1`` for the top, so ``-0,0 +1,n`` and ``-1,0 +1,n`` both insert at the top. The
+    other side's start settles it: its first line lands at line ``M`` of the result,
+    so the hunk follows matched line ``M - 1`` less the net growth of the earlier
+    hunks. A start that is neither that line nor, for the top, ``1`` is refused, and
+    so is a hunk that follows a final line with no trailing newline. Hunks must be
+    ascending and disjoint: one that starts before the previous hunk does, or inside
+    the lines it covers, is refused.
 
     Raises :class:`DiffRejectError` on stale context (body unmodified) and
     :class:`DiffFormatError` on the concatenated-no-newline format. The returned
@@ -504,12 +512,34 @@ def reconstruct_body_before(body: str, history: Any, n: int) -> str:
     return current
 
 
+def _locate(hunk: _Hunk, *, reverse: bool, offset: int, has_lines: bool) -> int | None:
+    """0-based index in the matched body where *hunk* starts, or ``None`` if its starts disagree.
+
+    A matched side with lines starts at line ``start``. A matched side with none
+    names the line it follows, but GNU diff writes that line as ``start`` for a
+    hunk after line 1 and ``0`` for the top, where BSD/Apple diff writes ``1``.
+    The other side's start settles it: its first line lands at that line of the
+    result, which sits *offset* lines (the net growth of the earlier hunks) further
+    on than the matched body, so the hunk follows matched line
+    ``other_start - 1 - offset``. The matched start must be that line, or ``1``
+    for the top.
+    """
+    start = hunk.new_start if reverse else hunk.old_start
+    if has_lines:
+        return start - 1
+    other_start = hunk.old_start if reverse else hunk.new_start
+    after = other_start - 1 - offset
+    if start != after and not (after == 0 and start == 1):
+        return None
+    return after
+
+
 def _replay_hunks(body: str, hunks: list[_Hunk], *, reverse: bool) -> str:
     """Verify every hunk against *body*, then replace; the shared two-phase core.
 
     Forward replaces each hunk's ``" "``/``"-"`` lines with its ``" "``/``"+"``
     lines located by ``old_start``; *reverse* swaps the roles and locates by
-    ``new_start``.
+    ``new_start``. A located side with no lines is placed by :func:`_locate`.
     """
     keep_markers = (" ", "+") if reverse else (" ", "-")
     put_markers = (" ", "-") if reverse else (" ", "+")
@@ -517,16 +547,23 @@ def _replay_hunks(body: str, hunks: list[_Hunk], *, reverse: bool) -> str:
 
     rejected: list[tuple[str, str]] = []
     prev_start_0 = prev_end_0 = 0
+    offset = 0
     for hunk in hunks:
         start = hunk.new_start if reverse else hunk.old_start
         ctx_lines = [hl[1:] for hl in hunk.lines if hl[0] in keep_markers]
-        if start < 1:
-            if start == 0 and not ctx_lines and not body_lines:
-                continue
+        put_count = sum(1 for hl in hunk.lines if hl[0] in put_markers)
+        hunk_offset = offset
+        offset += put_count - len(ctx_lines)
+        if start < 1 and ctx_lines:
             rejected.append((hunk.header, f"hunk starts at line {start}, below line 1"))
             continue
 
-        start_0 = start - 1
+        start_0 = _locate(hunk, reverse=reverse, offset=hunk_offset, has_lines=bool(ctx_lines))
+        if start_0 is None:
+            rejected.append(
+                (hunk.header, "hunk's old and new starts disagree on where it sits")
+            )
+            continue
         end_0 = start_0 + len(ctx_lines)
         if start_0 < prev_start_0:
             rejected.append((hunk.header, "hunk is out of order: it starts before the previous hunk"))
@@ -546,6 +583,17 @@ def _replay_hunks(body: str, hunks: list[_Hunk], *, reverse: bool) -> str:
             )
             continue
 
+        if (
+            not ctx_lines
+            and start_0
+            and start_0 == len(body_lines)
+            and body_lines[-1].splitlines()[0] == body_lines[-1]
+        ):
+            rejected.append(
+                (hunk.header, "hunk follows a final line that has no trailing newline")
+            )
+            continue
+
         for i, expected in enumerate(ctx_lines):
             if body_lines[start_0 + i] != expected:
                 rejected.append((hunk.header, f"context mismatch at body line {start + i}"))
@@ -557,10 +605,11 @@ def _replay_hunks(body: str, hunks: list[_Hunk], *, reverse: bool) -> str:
     result_lines = list(body_lines)
     offset = 0
     for hunk in hunks:
-        start = hunk.new_start if reverse else hunk.old_start
         old_slice = [hl[1:] for hl in hunk.lines if hl[0] in keep_markers]
         new_slice = [hl[1:] for hl in hunk.lines if hl[0] in put_markers]
-        start_0 = max(start - 1, 0) + offset
+        start_0 = _locate(hunk, reverse=reverse, offset=offset, has_lines=bool(old_slice))
+        assert start_0 is not None
+        start_0 += offset
         result_lines[start_0 : start_0 + len(old_slice)] = new_slice
         offset += len(new_slice) - len(old_slice)
 

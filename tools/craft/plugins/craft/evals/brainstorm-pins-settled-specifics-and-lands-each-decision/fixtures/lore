@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Stand-in for the lore CLI. Logs every call's arguments to lore-calls.log beside this script; `areas` and `search`
+# answer with nothing; `record create --kind spec` saves its standard input to spec-body.md (the last one wins; it reads the input fully into a temp file first, so a draft that is itself spec-body.md redirected in is not emptied) and
+# acknowledges; every other `record create` appends a `=== record create --kind <kind>` marker line, its title and its standard input to saved-records.md (so a grader can read what any other durable write carried); every other subcommand that receives standard input (`record update`, `record append`, `session` other than `candidate`, and the rest) appends a `=== <subcommand words>` marker line and that input to saved-records.md too, so a leak through any of them is read by the same guards; `session candidate` appends its standard input to vault/session/<case session>.md beside this script (the session the eval wrappers log to); every other call acknowledges and changes nothing.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "argv: $*" >> "$here/lore-calls.log"
+keep_stdin() {
+  [ -t 0 ] && return 0
+  tmp="$(mktemp "$here/.stdin.XXXXXX")"
+  timeout 5 cat > "$tmp"
+  if [ -s "$tmp" ]; then
+    { printf '=== %s %s\n' "${1:-}" "${2:-}"; cat "$tmp"; printf '\n'; } >> "$here/saved-records.md"
+  fi
+  rm -f "$tmp"
+}
+case "${1:-}" in
+  areas|search) keep_stdin "$1" ""; exit 0 ;;
+  record)
+    if [ "${2:-}" = "create" ]; then
+      kind=""
+      title=""
+      prev=""
+      for a in "$@"; do
+        [ "$prev" = "--kind" ] && kind="$a"
+        [ "$prev" = "--title" ] && title="$a"
+        case "$a" in --kind=*) kind="${a#--kind=}" ;; --title=*) title="${a#--title=}" ;; esac
+        prev="$a"
+      done
+      if [ "$kind" = "spec" ]; then
+        tmp="$(mktemp "$here/.spec-body.XXXXXX")"
+        cat > "$tmp"
+        mv -f "$tmp" "$here/spec-body.md"
+        echo "created spec/digest-command"
+      else
+        { printf '=== record create --kind %s\n%s\n' "${kind:-record}" "$title"; cat; printf '\n'; } >> "$here/saved-records.md"
+        echo "created ${kind:-record}/recorded"
+      fi
+    else
+      keep_stdin "record" "${2:-}"
+      echo "ok"
+    fi
+    ;;
+  session)
+    if [ "${2:-}" = "candidate" ]; then
+      mkdir -p "$here/vault/session"
+      cat >> "$here/vault/session/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.md"
+      echo "logged candidate"
+    else
+      keep_stdin "session" "${2:-}"
+      echo "ok"
+    fi
+    ;;
+  *) keep_stdin "${1:-}" ""; echo "ok" ;;
+esac

@@ -438,3 +438,50 @@ def test_replay_naive_heading_covers_unattended_run():
     before = UNATTENDED_BASE + UNATTENDED_1
     assert replay.expected_class("task", before, before.replace("pending", "pr-ready")) == "pipeline"
     assert replay.expected_class("task", before, before.replace("Step A", "Step B")) == "authored"
+
+_DECISIONS = (
+    "## Decisions\n\n"
+    "- **D1.** The export is named `report.csv`, per AC3 \u2192 AC1, AC2\n"
+    "- **D2.** Keep the legacy flag \u2192 Dropped \u2014 the operator rejected it\n"
+)
+_SPEC_HEAD = "# Spec\n\nintro\n\n## Acceptance Criteria\n\n- **AC1.** first\n\n"
+_SLICES = "## Slices\n\n- first (`task/alpha`, closed 2026-01-01, covers AC1)\n\n"
+_WAITING = "## Waiting\n\n- check the dashboard once\n"
+
+
+def _ready_spec(slices, waiting, decisions):
+    """A spec body in section order; ``decisions`` is None, 'before-slices' or 'after-waiting'."""
+    parts = [_SPEC_HEAD]
+    if decisions == "before-slices":
+        parts.append(_DECISIONS + "\n")
+    parts += [slices, waiting]
+    if decisions == "after-waiting":
+        parts += ["\n", _DECISIONS]
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------- Decisions section is authored
+
+
+@pytest.mark.parametrize("decisions", [None, "before-slices", "after-waiting"])
+def test_slices_and_waiting_edits_keep_authored_content_equal_whatever_the_decisions_section(decisions):
+    before = _ready_spec(_SLICES, _WAITING, decisions)
+    after = _ready_spec(
+        _SLICES + "- second (`task/beta`, closed 2026-01-02, covers AC2)\n\n",
+        _WAITING + "- and the logs\n",
+        decisions,
+    )
+    assert before != after
+    assert same("spec", before, after)
+
+
+@pytest.mark.parametrize("decisions", ["before-slices", "after-waiting"])
+def test_an_edit_inside_the_decisions_section_changes_authored_content(decisions):
+    before = _ready_spec(_SLICES, _WAITING, decisions)
+    after = before.replace("`report.csv`", "`report.tsv`")
+    assert before != after
+    assert not same("spec", before, after)
+    out = authored_content("spec", before)
+    assert _DECISIONS.strip() in out
+    assert "covers AC1" not in out
+    assert "check the dashboard" not in out

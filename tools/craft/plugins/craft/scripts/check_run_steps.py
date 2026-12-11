@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check-run steps: the one script every script step and every ask render of the checks step file names.
 
-    check_run_steps.py --repo R --run RUNID --step next|save|save-followup|finish|ask-batch|ask-followup
+    check_run_steps.py --repo R --run RUNID --step next|save|save-followup|undo|finish|ask-batch|ask-followup|ask-last
                        --spec S [--vault V]
 
 The run engine runs a script step as `python <script> --repo R --run RUNID --step STEPNAME --spec SPEC [--vault V]`
@@ -15,14 +15,25 @@ argv and shows its whole stdout. This adapter is both. `--vault` is the vault ro
                    take-back commands and, in the first batch, the opening line.
     save           reads the operator's batch reply from the answer file the engine stored, saves every passed,
                    close and failed-with-words answer (`check_run_save.save`), records every skip, writes the state
-                   file and then, when failed answers carry no words, asks for them once. Outcomes: next, followup,
-                   refused (the reply could not be read; the same checks are asked again), stopped, unreadable,
+                   file and then, when failed answers carry no words, asks for them once. A reply of undo, read only
+                   when the last batch saved something (or was just undone), runs `_undo` instead and saves nothing
+                   else. Outcomes: next, followup, undone (the last batch was put back to waiting), refused (the reply
+                   could not be read, or the undo was refused; the same checks are asked again), stopped, unreadable,
                    failed (the state file could not be written).
     ask-followup   render: the failed checks that need a description (`check_run_render.followup_text`).
     save-followup  reads the follow-up reply, saves each described failed answer and leaves a blank one unsaved and
                    not asked again. Outcomes: next, refused, stopped, unreadable, failed.
     finish         writes the end report (`check_run_render.end_report`) as `fields.report` of finish-result.json,
                    which the engine hands the session on its end action. Outcome: finished.
+
+`_undo` is the one routine that puts the last saved batch back to waiting. It re-reads lore's closed state
+(`check_run_save.undo_blockers`) and refuses the whole undo, writing nothing, when a criterion it would put back is
+closed now or lore cannot say. Otherwise: the put-back set is recorded in the progress file with the batch record
+kept (from then on the undo is committed and a run again does not re-read the closed state); each check gets its
+waiting line; the state file drops the put-back checks from the not-asked-again set; only then are the batch record and
+the undone checks dropped from the saved list. A failure a run again could fix (a lore write, the state file) is a
+failed step: the run parks with the step left to run again. The put-back checks are asked first in the next batch and
+the put-back set is cleared when the batch that asked them is saved.
 
 A stop at either ask step reaches `finish`, which says the run was stopped. A state file that cannot be read, or
 written, ends the run the same way with a report line naming why.
@@ -64,6 +75,7 @@ import check_run_save as save_mod  # noqa: E402
 import check_run_state  # noqa: E402
 import checklist_gather  # noqa: E402
 import events  # noqa: E402
+import followup_gather as gather  # noqa: E402
 import run_dir  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import words_file  # noqa: E402
@@ -72,8 +84,8 @@ from gate_plumbing import Refusal  # noqa: E402
 from slice_steps import StepFailed, open_run  # noqa: E402
 
 PROG = "check_run_steps.py"
-SCRIPT_STEPS = ("next", "save", "save-followup", "finish")
-RENDER_STEPS = ("ask-batch", "ask-followup")
+SCRIPT_STEPS = ("next", "save", "save-followup", "undo", "finish")
+RENDER_STEPS = ("ask-batch", "ask-followup", "ask-last")
 PROGRESS_FILE = "check-run-progress.json"
 CHANGED_CODES = ("criterion-changed", "check-changed", "how-changed")
 UNKNOWN = "unknown"
@@ -90,7 +102,35 @@ def _fresh_progress() -> dict:
         "saved": [], "skipped": [], "closed": [], "unsaved": [], "awaiting": [], "refused_as_changed": [],
         "closed_before": None, "closed_unknown": False, "carry": {"saved": "", "takeback": ""},
         "batch": {"items": [], "opening": "", "saved": "", "takeback": "", "notice": ""},
+        "last_batch": [], "put_back": [], "holding": False, "undone_for": None, "hold_notice": "",
+        "written": [],
     }
+
+
+UNDO_FIELDS = ("last_batch", "put_back", "holding", "undone_for", "hold_notice", "written")
+
+
+def _strings(entry, count: int) -> bool:
+    return isinstance(entry, list) and len(entry) == count and all(isinstance(x, str) for x in entry)
+
+
+def _well_shaped(doc: dict) -> bool:
+    """Whether the values later steps index into have the shape the steps wrote: a safe vault name, and
+    `[criterion, slice, answer]`, `[criterion, slice]` and `[criterion, slice, date, answer, words]` entries."""
+    vault = doc.get("vault")
+    if vault is not None and not (isinstance(vault, str) and gather._shape_ok(vault) and "/" not in vault):
+        return False
+    for field in ("saved", "last_batch"):
+        entries = doc.get(field, [])
+        if not isinstance(entries, list) or not all(
+            _strings(e, 3) and e[2] in save_mod.ANSWERS for e in entries
+        ):
+            return False
+    put_back, written = doc.get("put_back", []), doc.get("written", [])
+    return (
+        isinstance(put_back, list) and all(_strings(e, 2) for e in put_back)
+        and isinstance(written, list) and all(_strings(e, 5) for e in written)
+    )
 
 
 def _load_progress(run) -> dict:
@@ -101,9 +141,13 @@ def _load_progress(run) -> dict:
         doc = json.loads(run_dir.read_regular_text(path))
     except (OSError, ValueError):
         raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} is not JSON") from None
-    if not isinstance(doc, dict) or set(doc) != set(_fresh_progress()):
+    fresh = _fresh_progress()
+    old_keys = set(fresh) - set(UNDO_FIELDS)
+    if not isinstance(doc, dict) or not old_keys <= set(doc) <= set(fresh):
         raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} has the wrong shape")
-    return doc
+    if not _well_shaped(doc):
+        raise StepFailed("progress-unreadable", f"{PROGRESS_FILE} holds a value of the wrong shape")
+    return {**fresh, **doc}
 
 
 def _store_progress(run, prog: dict) -> None:
@@ -134,6 +178,13 @@ def _read_state(run, prog: dict):
 
 def _operator_answers(run) -> list:
     return [e for e in run.state.events if e["type"].split(".")[-2] == "operator-answer"]
+
+
+def _latest_answer_id(run) -> list:
+    """Which stored answer is the latest: its event sequence and attempt, which a later reply never repeats."""
+    answers = _operator_answers(run)
+    latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
+    return [latest["seq"], latest.get("attempt", 0)]
 
 
 def _latest_answer(run) -> tuple[str, str]:
@@ -183,10 +234,14 @@ def _next(run, runner) -> str:
     pending, set_aside = render.count_rows(rows)
     prog["pending_last"] = pending
     refused = {_key(r): r[2] for r in prog["refused_as_changed"]}
-    batch = check_run.next_batch(rows, state.skipped, state.not_to_ask_again, state.awaiting_description, refused)
+    put_back = {_key(k) for k in prog["put_back"]}
+    batch = check_run.next_batch(
+        rows, state.skipped, state.not_to_ask_again, state.awaiting_description, refused, put_back
+    )
+    prog["holding"] = batch.finished and bool(prog["last_batch"])
     if batch.finished:
         _store_progress(run, prog)
-        return "done"
+        return "hold" if prog["holding"] else "done"
     prog["batch"] = {
         "items": [
             {"key": list(check_run.check_key(i.row)), "shown": save_mod.shown_of(i.row)._asdict(),
@@ -226,6 +281,9 @@ def _apply_saves(run, runner, prog: dict, jobs: list) -> tuple[list, set, list, 
         if result.saved:
             if key not in done:
                 prog["saved"].append([key[0], key[1], answer])
+                if result.written is not None:
+                    prog["written"] = [w for w in prog["written"] if _key(w) != key]
+                    prog["written"].append([key[0], key[1], *result.written])
                 _store_progress(run, prog)
             prog["refused_as_changed"] = [r for r in prog["refused_as_changed"] if _key(r) != key]
             settled.add(key)
@@ -257,6 +315,13 @@ def _write_state(run, prog: dict, new_state, before_rename) -> bool:
     return True
 
 
+def _record_batch(prog: dict) -> None:
+    """The last batch record: the checks of the batch on show that are saved, with the answer saved for each."""
+    shown = {_key(i["key"]) for i in prog["batch"]["items"]}
+    prog["last_batch"] = [list(s) for s in prog["saved"] if _key(s) in shown]
+    prog["put_back"] = []
+
+
 def _carry(prog: dict, run, outcomes: list, closed_now: list, unknown: bool) -> None:
     prog["carry"]["saved"] = render.saved_line(outcomes)
     take = "\n".join(
@@ -278,7 +343,8 @@ def _save(run, runner, before_rename) -> str:
         return "unreadable"
     _, text = _latest_answer(run)
     items = prog["batch"]["items"]
-    read = reply.read_batch_reply(text, render.QUESTION_IDS[: len(items)])
+    can_undo = bool(prog["last_batch"] or prog["put_back"] or _undone_here(run, prog))
+    read = reply.read_batch_reply(text, render.QUESTION_IDS[: len(items)], allow_undo=can_undo)
     if isinstance(read, reply.Stopped):
         prog["stopped"] = True
         _store_progress(run, prog)
@@ -287,6 +353,8 @@ def _save(run, runner, before_rename) -> str:
         prog["batch"]["notice"] = _notice(read)
         _store_progress(run, prog)
         return "refused"
+    if isinstance(read, reply.Undo):
+        return _undo(run, runner, prog, state, before_rename)
     wait = reply.needing_description(read.answers)
     jobs, skips = [], set()
     for number, (item, answer) in enumerate(zip(items, read.answers), 1):
@@ -300,6 +368,7 @@ def _save(run, runner, before_rename) -> str:
     prog["skipped"] = sorted({*map(tuple, prog["skipped"]), *skips})
     prog["awaiting"] = [[n, items[n - 1]["key"]] for n in wait]
     _carry(prog, run, outcomes, closed_now, unknown)
+    _record_batch(prog)
     _store_progress(run, prog)
     new = check_run_state.RunState(
         state.skipped | skips, state.not_to_ask_again | settled, state.awaiting_description | awaiting
@@ -331,8 +400,15 @@ def _save_followup(run, runner, before_rename) -> str:
     blanks = {asked[n] for n in read.unsaved}
     prog["unsaved"] += [[n, list(asked[n])] for n in read.unsaved]
     prog["awaiting"] = []
-    _carry(prog, run, outcomes, closed_now, unknown)
+    on_show = {_key(i["key"]) for i in prog["batch"]["items"]}
+    now = {key for key in (_key(s) for s in prog["saved"]) if key in asked.values()}
+    earlier = [
+        (s[0], s[2], save_mod.SaveResult(True, None, f"saved: {s[0]} {s[2]}"))
+        for s in prog["saved"] if _key(s) in on_show and _key(s) not in now
+    ]
+    _carry(prog, run, [*earlier, *outcomes], closed_now, unknown)
     prog["batch"]["notice"] = ""
+    _record_batch(prog)
     _store_progress(run, prog)
     new = check_run_state.RunState(
         state.skipped, state.not_to_ask_again | settled | blanks, state.awaiting_description - set(asked.values())
@@ -340,6 +416,101 @@ def _save_followup(run, runner, before_rename) -> str:
     if not _write_state(run, prog, new, before_rename):
         return "failed"
     return "next"
+
+
+# -- undoing -------------------------------------------------------------------------------------------------
+
+
+def _notice_to(prog: dict, hold: bool, text: str) -> None:
+    if hold:
+        prog["hold_notice"] = text
+    else:
+        prog["batch"]["notice"] = text
+
+
+def _undone_here(run, prog: dict) -> bool:
+    """Whether the latest answer is the one whose undo has finished, so a run again reaches `undone`."""
+    return prog["undone_for"] is not None and prog["undone_for"] == _latest_answer_id(run)
+
+
+def _undo_checks(prog: dict) -> list:
+    return [(_key(s), s[2]) for s in prog["last_batch"]]
+
+
+def _undo_written(prog: dict) -> list:
+    """`_undo_checks` with the history line this run wrote for each check, where the progress file holds it."""
+    written = {_key(w): tuple(w[2:]) for w in prog["written"]}
+    return [(key, answer, *([written[key]] if key in written else [])) for key, answer in _undo_checks(prog)]
+
+
+def _undo_blockers(run, runner, prog: dict) -> tuple:
+    """Lore's answer, read now, to whether the last batch can be undone (`check_run_save.undo_blockers`)."""
+    return save_mod.undo_blockers(runner, prog["vault"], f"spec/{run.spec}", _undo_checks(prog))
+
+
+def _undo_availability(run, runner, prog: dict) -> str:
+    """The line a batch prompt shows about undo: empty when the last batch saved nothing."""
+    if not prog["last_batch"]:
+        return ""
+    return render.undo_availability(_undo_blockers(run, runner, prog))
+
+
+def _undo_step(run, runner, before_rename) -> str:
+    """The reply to the hold after the last batch: undo puts the last batch back, anything else but stop is refused."""
+    prog = _load_progress(run)
+    state = _read_state(run, prog)
+    if isinstance(state, check_run_state.Unreadable):
+        return "unreadable"
+    _, text = _latest_answer(run)
+    read = reply.read_batch_reply(text, (), allow_undo=True)
+    if isinstance(read, reply.Undo):
+        return _undo(run, runner, prog, state, before_rename, hold=True)
+    if isinstance(read, reply.Stopped):
+        return "stopped"
+    prog["hold_notice"] = render.HOLD_NOT_READ
+    _store_progress(run, prog)
+    return "refused"
+
+
+def _undo(run, runner, prog: dict, state, before_rename, hold: bool = False) -> str:
+    """Put the last saved batch back to waiting; the outcome is `undone` or `refused`. A failure a run again
+    could fix raises `StepFailed`, which parks the run with this step left to run again."""
+    if not prog["last_batch"]:
+        if _undone_here(run, prog):
+            return "undone"
+        _notice_to(prog, hold, render.NOTHING_TO_UNDO)
+        _store_progress(run, prog)
+        return "refused"
+    checks = _undo_checks(prog)
+    if not prog["put_back"]:
+        blockers = _undo_blockers(run, runner, prog)
+        if blockers:
+            _notice_to(prog, hold, render.undo_refusal(blockers))
+            _store_progress(run, prog)
+            return "refused"
+        prog["put_back"] = [list(key) for key, _ in checks]
+        _store_progress(run, prog)
+    results = save_mod.undo(
+        runner, prog["vault"], f"spec/{run.spec}", _undo_written(prog), refuse_closed=True
+    )
+    for result in results:
+        if result.rerun and not result.put_back:
+            raise StepFailed(result.code, f"{result.key[0]} could not be put back; run the step again")
+    put_back = {r.key for r in results if r.put_back}
+    new = state._replace(not_to_ask_again=state.not_to_ask_again - put_back)
+    try:
+        check_run_state.write_state(run.root, new, before_rename)
+    except check_run_state.StateWriteError:
+        raise StepFailed("write-failed", "the state file could not be written; run the step again") from None
+    prog["put_back"] = [list(key) for key in sorted(put_back, key=lambda k: (k[0], k[1] or ""))]
+    prog["saved"] = [s for s in prog["saved"] if _key(s) not in put_back]
+    prog["written"] = [w for w in prog["written"] if _key(w) not in put_back]
+    prog["last_batch"] = []
+    prog["undone_for"] = _latest_answer_id(run)
+    prog["carry"]["saved"] = render.undone_line(results)
+    prog["hold_notice"] = ""
+    _store_progress(run, prog)
+    return "undone"
 
 
 # -- finishing -----------------------------------------------------------------------------------------------
@@ -351,7 +522,7 @@ def _stop_answered(run) -> bool:
 
 def _finish(run, runner) -> list[str]:
     prog = _load_progress(run)
-    stopped = bool(prog["stopped"] or prog["problem"] or _stop_answered(run))
+    stopped = bool(prog["stopped"] or prog["problem"] or (_stop_answered(run) and not prog["holding"]))
     try:
         rows, _, _ = checklist_gather.gather_spec(runner, run.spec)
         pending_left = render.count_rows(rows)[0]
@@ -377,13 +548,17 @@ def _finish(run, runner) -> list[str]:
 # -- rendering -----------------------------------------------------------------------------------------------
 
 
-def _render(run, step: str) -> str:
+def _render(run, runner, step: str) -> str:
     prog = _load_progress(run)
     batch = prog["batch"]
     items = _batch_items(prog)
     if step == "ask-batch":
         saved = " ".join(t for t in (batch["notice"], batch["saved"]) if t)
-        return json.dumps(render.batch_questions(items, batch["opening"], saved, batch["takeback"]))
+        undo = _undo_availability(run, runner, prog)
+        return json.dumps(render.batch_questions(items, batch["opening"], saved, batch["takeback"], undo))
+    if step == "ask-last":
+        blockers = _undo_blockers(run, runner, prog)
+        return render.hold_text(prog["carry"]["saved"], prog["carry"]["takeback"], blockers, prog["hold_notice"])
     numbers = [n for n, _ in prog["awaiting"]]
     saved = "\n\n".join(t for t in (batch["notice"], prog["carry"]["saved"]) if t)
     return render.followup_text(items, numbers, saved) + "\n"
@@ -413,7 +588,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         if run.spec != a.spec.removeprefix("spec/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
         if a.step in RENDER_STEPS:
-            sys.stdout.write(_render(run, a.step))
+            sys.stdout.write(_render(run, runner, a.step))
             return 0
         if a.step == "next":
             outcome = _next(run, runner)
@@ -421,6 +596,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             outcome = _save(run, runner, before_rename)
         elif a.step == "save-followup":
             outcome = _save_followup(run, runner, before_rename)
+        elif a.step == "undo":
+            outcome = _undo_step(run, runner, before_rename)
         else:
             outcome = "finished"
             _store_result(run, a.step, outcome, {"report": _finish(run, runner)})

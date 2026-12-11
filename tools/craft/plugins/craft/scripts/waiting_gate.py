@@ -2,11 +2,14 @@
 """Waiting gate — certifies a proposed write to a spec's `## Waiting` section
 against the body it was composed from.
 
-Three paths share one set of checks. The command line and `certify` allow no status
+Four paths share one set of checks. The command line and `certify` allow no status
 transition and no change to an existing entry's `class`. `certify_answer` is the in-process
 path the check-list answer writer (`checklist_answer.py`) owns: it additionally accepts
 exactly one new dated `passed` or `failed` history line, or a `closed` one only when the caller
 opts in with `allow_closed`, appended to one existing waiting pending check, and refuses new entries.
+`certify_put_back` is the path the check run's undo owns: it accepts exactly one new dated
+`waiting` line, with the fixed words `PUT_BACK_WORDS`, appended to one existing pending check whose
+latest status is `passed`, `failed` or `closed`, and nothing else changing.
 `certify_class` is the path the class writer (`checklist_classify.py`) owns: it accepts
 exactly one existing waiting pending check gaining a `class` field or having it replaced, and
 nothing else changing.
@@ -63,7 +66,7 @@ Exit codes:
        status-transition, entry-changed, new-entry-not-waiting, new-entry-classed, field-too-long,
        credential-shaped-text, control-characters, masked-content, future-date,
        change-outside-waiting, section-not-at-end, the answer-path codes
-       (`ANSWER_REASON_CODES`), plus the parser's own codes
+       (`ANSWER_REASON_CODES`), the put-back-path codes (`PUT_BACK_REASON_CODES`), plus the parser's own codes
        (`waiting.REASON_CODES`).
     2  could not certify — empty-stdin, non-utf8-stdin, stdin-too-large,
        unterminated-masked-region, unreadable-prior, malformed-prior,
@@ -96,6 +99,8 @@ from observation_gate import _ends_inside_masked_region  # noqa: E402
 TODAY_ENV = "CRAFT_WAITING_GATE_TODAY"
 _ANSWER = "answer"
 _CLASS = "class"
+_PUT_BACK = "put-back"
+PUT_BACK_WORDS = "put back by an undo"
 MAX_LINE_CHARS = 1000
 _ENTRY_ID_RE = re.compile(r"^- \*\*(AC[1-9][0-9]{0,8})\.\*\*")
 _FIELD_NAME_RE = re.compile(r"^  - (check|how|changed behaviour|waits on):")
@@ -127,6 +132,26 @@ CLASS_MISSING = "class-missing"
 CLASS_ADDS_ENTRY = "class-adds-entry"
 MORE_THAN_ONE_CLASS = "more-than-one-class"
 CLASS_REASON_CODES = (CLASS_MISSING, CLASS_ADDS_ENTRY, MORE_THAN_ONE_CLASS, ENTRY_NOT_WAITING)
+PUT_BACK_MISSING = "put-back-missing"
+PUT_BACK_ADDS_ENTRY = "put-back-adds-entry"
+MORE_THAN_ONE_PUT_BACK = "more-than-one-put-back"
+PUT_BACK_NOT_PENDING_CHECK = "put-back-not-pending-check"
+PUT_BACK_ENTRY_WAITING = "put-back-entry-waiting"
+PUT_BACK_ENTRY_NOT_ANSWERED = "put-back-entry-not-answered"
+PUT_BACK_STATUS_INVALID = "put-back-status-invalid"
+PUT_BACK_NOT_DATED_TODAY = "put-back-not-dated-today"
+PUT_BACK_WORDS_INVALID = "put-back-words-invalid"
+PUT_BACK_REASON_CODES = (
+    PUT_BACK_MISSING,
+    PUT_BACK_ADDS_ENTRY,
+    MORE_THAN_ONE_PUT_BACK,
+    PUT_BACK_NOT_PENDING_CHECK,
+    PUT_BACK_ENTRY_WAITING,
+    PUT_BACK_ENTRY_NOT_ANSWERED,
+    PUT_BACK_STATUS_INVALID,
+    PUT_BACK_NOT_DATED_TODAY,
+    PUT_BACK_WORDS_INVALID,
+)
 ANSWER_REASON_CODES = (
     ANSWER_MISSING,
     ANSWER_ADDS_ENTRY,
@@ -172,7 +197,7 @@ def _check_existing(
             "history-rewritten",
             1,
         )
-    if mode != _ANSWER:
+    if mode not in (_ANSWER, _PUT_BACK):
         _check_status_transitions(old, new)
     fields = ("check", "how", "changed_behaviour", "waits_on")
     for field in fields if mode == _CLASS else (*fields, "class_word", "class_detail"):
@@ -301,6 +326,65 @@ def _check_answers(
             f"the answer to {label} has credential-shaped text in its history words — "
             "remove the secret and describe it instead",
             "credential-shaped-text",
+            1,
+        )
+
+
+def _check_put_backs(
+    puts: list[tuple[waiting.WaitingEntry, waiting.WaitingEntry]], today: date
+) -> None:
+    if not puts:
+        raise Refusal(
+            "the proposed body carries no put-back — append one dated 'waiting' line to one "
+            "answered pending check",
+            PUT_BACK_MISSING,
+            1,
+        )
+    if len(puts) > 1 or len(puts[0][1].history) - len(puts[0][0].history) > 1:
+        raise Refusal(
+            "the proposed body puts back more than one check or adds more than one line — "
+            "put back exactly one check with one line",
+            MORE_THAN_ONE_PUT_BACK,
+            1,
+        )
+    old, new = puts[0]
+    label = _label(old)
+    if old.kind != "pending check":
+        raise Refusal(
+            f"entry {label} is not a pending check — only a pending check is put back",
+            PUT_BACK_NOT_PENDING_CHECK,
+            1,
+        )
+    if old.status == "waiting":
+        raise Refusal(
+            f"entry {label} is already waiting — only a passed, failed or closed check is put back",
+            PUT_BACK_ENTRY_WAITING,
+            1,
+        )
+    if old.status not in ("passed", "failed", "closed"):
+        raise Refusal(
+            f"entry {label} has latest status '{old.status}' — only a passed, failed or closed "
+            "check is put back",
+            PUT_BACK_ENTRY_NOT_ANSWERED,
+            1,
+        )
+    when, status, words = new.history[-1]
+    if status != "waiting":
+        raise Refusal(
+            f"entry {label} was given a '{status}' line — a put-back is a 'waiting' line",
+            PUT_BACK_STATUS_INVALID,
+            1,
+        )
+    if when != today.isoformat():
+        raise Refusal(
+            f"the put-back of {label} is not dated today — date it {today.isoformat()}",
+            PUT_BACK_NOT_DATED_TODAY,
+            1,
+        )
+    if words != PUT_BACK_WORDS:
+        raise Refusal(
+            f"the put-back line on {label} must carry exactly '{PUT_BACK_WORDS}'",
+            PUT_BACK_WORDS_INVALID,
             1,
         )
 
@@ -496,6 +580,15 @@ def _certify(
                 1,
             )
         _check_answers(answers, today, allow_closed)
+    elif mode == _PUT_BACK:
+        if any(e.key not in prior_keys for e in entries):
+            raise Refusal(
+                "the proposed body adds an entry — the put-back path only puts back an "
+                "existing check",
+                PUT_BACK_ADDS_ENTRY,
+                1,
+            )
+        _check_put_backs(answers, today)
     else:
         today = _today()
         for entry in entries:
@@ -534,6 +627,16 @@ def certify_answer(prior_body: str, proposed: str, today: date, *, allow_closed:
     answer-specific refusals or any code `certify` raises. A `closed` line is refused
     (`closed-not-allowed`) unless the caller passes `allow_closed=True`; only the check run's save does."""
     _certify(prior_body, proposed, _ANSWER, today, allow_closed)
+
+
+def certify_put_back(prior_body: str, proposed: str, today: date) -> None:
+    """Certify `proposed` as one put-back written to `prior_body`: it differs from the prior only
+    by one new `waiting` history line, dated `today` (the caller computes it once) and carrying
+    exactly `PUT_BACK_WORDS`, appended to one existing pending check whose latest status is
+    `passed`, `failed` or `closed`. Returns None when every rule holds, raises
+    `gate_plumbing.Refusal` otherwise, with a code from `PUT_BACK_REASON_CODES` for the
+    put-back-specific refusals or any code `certify` raises. The check run's undo owns this path."""
+    _certify(prior_body, proposed, _PUT_BACK, today)
 
 
 def certify_class(prior_body: str, proposed: str) -> None:

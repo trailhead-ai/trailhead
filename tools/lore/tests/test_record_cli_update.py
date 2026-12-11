@@ -431,6 +431,24 @@ def test_update_diff_empty_line_as_blank_context_applies(tmp_path):
     assert _find_body(vault, record_id) == "para one\n\npara two\npara three\n"
 
 
+def test_update_diff_zero_context_insertion_lands_after_its_start_line(tmp_path):
+    """A ``diff -U0`` pure insertion keeps the stored body equal to the post-image."""
+    vault, state = _make_vault(tmp_path)
+    original = "para one\n\npara two\nend\n"
+    record_id = _create(vault, state, body=original)
+
+    diff = "--- a\n+++ b\n@@ -3,0 +4,2 @@\n+\n+para three\n"
+    r = _run(
+        ["record", "update", record_id, "--diff"],
+        vault=vault,
+        state_dir=state,
+        stdin_text=diff,
+    )
+
+    assert r.returncode == 0, r.stderr
+    assert _find_body(vault, record_id) == "para one\n\npara two\n\npara three\nend\n"
+
+
 # ===========================================================================
 # CLI: --diff stale hunk → atomic reject
 # ===========================================================================

@@ -293,6 +293,14 @@ for the concrete behavior:
 - **Done means what.** What's the observable difference between this working and not working? If you
   can't yet state a testable acceptance criterion for a requirement, keep grilling that requirement.
 
+**Keep each settled specific in the operator's terms.** When the operator settles an exact name,
+wording, value, file path, interface shape or identifier, keep it as they said it, as a candidate
+decision (step 3 carries the list forward). Never restate it at a higher level ("a command that
+summarises invoices" for `invoice-summary`): the criterion that needs the exact thing is only
+checkable against the exact thing. A detail the operator leaves to the builder ("whatever format is
+fine", "your call") is not settled: do not pin a value for it and do not list it as a decision; the
+criterion states the outcome only.
+
 **Then poke at the edges.** Surface the questions that *would shape the design if answered
 differently*. Cover at minimum, picking the dimensions with real ambiguity for *this* idea:
 
@@ -352,6 +360,13 @@ For each open question raised in step 2, route it:
 
 Non-obvious choices made during this step → capture via `lore record create --kind decision`.
 
+**Keep a running list of candidate decisions.** Every specific the operator settles in steps 2 to 4
+is one candidate decision, held in the operator's words (the exact name, wording, value, path,
+identifier or interface shape as spoken). Number them D1, D2, … in the order settled. A decision the
+operator rejects outright stays on the list, to land as `Dropped — <reason>`; a tentative remark the
+operator has not settled is not yet a decision (step 5 asks about it). A detail left to the builder
+never joins the list.
+
 ### 4. Iterate UI / UX (when applicable)
 
 If the idea has a user-facing surface, settle the direction in conversation before locking
@@ -377,6 +392,37 @@ you grilled too little. Do not proceed past this gate until:
 - Play it back to the user in your own words and get explicit confirmation. If the playback reveals
   a gap or a mismatch, that's not a formality failing — it's a signal to return to step 2 and keep
   grilling.
+- **Read every decided specific back word for word.** The understanding is played back in your own
+  words; the decided specifics are not. Quote each decision on step 3's list exactly as the operator
+  said it, numbered, so the operator confirms the wording itself rather than a paraphrase. The
+  playback is spoken in the session and is not written to any record (the session transcript still
+  holds it): it carries every value as the operator gave it, a secret or contact detail inside a
+  decided wording included. Tell the operator in the read-back which values will be withheld from
+  the saved record, so the list they confirm and the list that is saved differ knowingly.
+- **Withhold secrets and contact details from everything saved.** Every durable write this session
+  makes (the spec, a decision record, a session candidate, a deferred task, a record title or label
+  on the command line, and any brief dispatched to a subagent) replaces a credential, an access
+  token or other secret, and a personal contact detail (an email address, a phone number, a postal
+  address) with the fixed placeholder `[withheld]`, never the real value. The playback is the only
+  place the real value is spoken. A name the operator decided, such as a command name or an owner,
+  is a decision and is kept as they said it.
+- **A decision the operator adds or corrects is folded in, then the list is read back again.**
+  Update the list, then read the whole corrected list back word for word and wait for the yes again.
+  A corrected decision replaces its earlier wording: the superseded wording appears nowhere in the
+  spec, the Decisions list included. The spec is written from the list the operator last confirmed,
+  never from the first playback alone.
+- **Read back what will not land at a criterion, with its reason, and wait for the operator's yes.**
+  Before step 6a, list every decision that will land as `Dropped — <reason>` (one the operator
+  rejected, or a tentative remark you propose to drop) and every decision that will move to a
+  deferred task, each with the reason, in a reply of its own that waits for the operator's answer.
+  Create nothing until they say yes. A decision the operator moves to a deferred task here gets its
+  task through step 3's Defer (a `task` record with a revisit condition, under the title the
+  operator names), created after the operator's yes and before step 6a writes the spec. The deferred
+  task's body quotes the decisions it takes over word for word, under the withhold rule above. If
+  the operator refuses a proposed drop, the decision stays: it lands at its criterion or section,
+  never as `Dropped`, and stays out of every deferred task body. A decision moved to a deferred task
+  lands in the Decisions list as `→ ## Open Questions / Risks`, and that section names the deferred
+  task; `Dropped — <reason>` is kept for decisions the operator rejected.
 - Every open question is resolved, deferred (with a revisit condition), or accepted-as-risk. None
   are merely unasked.
 
@@ -402,9 +448,13 @@ So, when discovery spans more than one spec:
 1. **Pick the one to spec now** using the same value-floor heuristic the slice loop uses
    (`../_shared/slice.md`): the smallest piece that still delivers something to this work's
    consumer. Not the largest, and not the most architecturally interesting.
-2. **Capture the rest durably.** Reusing step 3's Defer mechanism, capture each piece you are not
-   speccing now as a deferred `task` record with a revisit condition —
-   `lore record create --kind task --status open` — and note them in the spec you do write, under
+2. **Read back each piece you move, then capture it durably.** Before any deferred task is created,
+   read the operator every piece you would move to a deferred task, with its reason, and wait for
+   their yes (the same read-back step 5 does for the decisions it moves). An operator who refuses a
+   move keeps that piece in this spec. After the yes, reusing step 3's Defer mechanism, capture each
+   piece you are not speccing now as a deferred `task` record with a revisit condition —
+   `lore record create --kind task --status open` — quoting the decisions it takes over word for
+   word (under the withhold rule), and note them in the spec you do write, under
    `Open Questions / Risks`. Spoken advice does not survive the session: without this, the next
    session or a teammate re-runs the whole grill to rediscover what you already found.
 
@@ -416,10 +466,44 @@ Render craft's spec body template (`${CLAUDE_PLUGIN_ROOT}/templates/spec.md`) an
 sections (`../_shared/note-storage.md` documents the underlying `lore record create` mechanics):
 **Problem** (situation / gap, why now) · **Objectives** (measurable, outcome-framed) · **Maturity**
 (below) · **Acceptance Criteria** (bulleted, testable) · **Required Interfaces** (each boundary the
-spec implies, and the criteria it must satisfy — not its shape) · **Non-Goals** (explicit scope
-bounds) · **Constraints** (technical / business / timing) · **UI Direction** (verbal, or `n/a`) ·
-**Open Questions / Risks** · **Related** (prior specs, decisions). Then open the file and fill in
-the body sections.
+spec implies, and the criteria it must satisfy — its shape too when the operator decided one; a
+boundary left undecided is named without a shape) · **Non-Goals** (explicit scope bounds) ·
+**Constraints** (technical / business / timing) · **UI Direction** (verbal, or `n/a`) · **Open
+Questions / Risks** · **Decisions** (below) · **Related** (prior specs, decisions). Then open the
+file and fill in the body sections.
+
+**Write `## Decisions` into every spec**, from the list the operator last confirmed at step 5: one
+entry per confirmed decision, `- **Dn.** <decision, in the operator's words> → <landing>`, with the
+literal arrow `→`. The landing names criterion numbers (`AC1, AC3`), sections written with their
+literal `## ` heading marker, or `Dropped — <reason>` with the literal em dash `—`. A section
+landing keeps the `## `: write `→ ## Required Interfaces`, never `→ Required Interfaces`. A decision
+moved to a deferred task lands as `→ ## Open Questions / Risks`, and that section, not the entry,
+names the deferred task. Two entries, one landing on a section and one on a criterion:
+
+```
+- **D3.** It saves its output to the summary file. → ## Required Interfaces
+- **D1.** The command is called invoice-summary. → AC1
+```
+
+When nothing was settled, write the section as the single sentence `None settled in this
+brainstorm.` and no entry. Place each specific where it belongs, and nowhere else:
+
+- a name or wording the user types or sees (a command name, a message) is a product-surface name: it
+  sits as a sub-bullet under the criterion it pins, word for word, written as plain text and not as
+  a code span, because the template's identifier bar refuses a code-spanned identifier there;
+- an internal name a user never sees (a file path, a function name, an internal flag) sits under
+  Required Interfaces or Constraints, never under a criterion;
+- an interface shape the operator decided sits under Required Interfaces; an interface left
+  undecided is named there with no shape;
+- a detail the operator left to the builder is pinned nowhere and has no entry;
+- a rejected decision lands as `Dropped — <reason>` in the Decisions list only, and its wording
+  appears in no other section.
+
+The withhold rule of step 5 holds for everything you copy word for word and for every other write
+this session makes: the sub-points, the Decisions entries, decision records, session candidates,
+deferred tasks, record titles on the command line, and any brief you dispatch carry `[withheld]`,
+never the real value. The saved spec marks each withheld value as `[withheld]`, and the builder gets
+the real value from the operator.
 
 **Fill `## Maturity` from step 1's own resolution** — one `- <camp member name>: <level>` line per
 repository this work touches, naming the level step 1 already resolved for it, whether declared or
@@ -547,6 +631,11 @@ Before declaring brainstorming done, verify the checklist:
 - [ ] Acceptance criteria are testable and bounded
 - [ ] Non-goals are explicit
 - [ ] Open questions are resolved, deferred, or accepted-as-risk (none unaddressed)
+- [ ] `## Decisions` is in the spec, written from the list the operator last confirmed: every entry
+  has the literal arrow and a landing (criterion numbers, `##` names, or `Dropped — <reason>`), or
+  the section is the none-settled sentence; every drop and move was read back with its reason and
+  the operator said yes before the spec was written; no secret or contact detail appears in the spec
+  or in any other record saved this session, `[withheld]` stands in its place
 - [ ] UI direction is locked (if applicable) — described verbally in the spec
 - [ ] The exit artifact is written and shared with the user (the `lore record create` path) — the
   one spec
