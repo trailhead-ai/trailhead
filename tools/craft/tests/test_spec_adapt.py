@@ -1262,6 +1262,43 @@ def test_a_refusal_after_the_adapted_criteria_landed_names_them_among_what_lande
     assert "landed: run/adapted-criteria.json criteria" in str(caught.value)
 
 
+class Killed(BaseException):
+    """The process dying: nothing in the adapt catches it."""
+
+
+def kill_before_done(monkeypatch, kind):
+    """The first intent-log `done` of a write of `kind` never happens: the process dies after the write landed."""
+    done = sa.IntentLog.done
+
+    def dying(self, key, write, records):
+        if write == kind:
+            monkeypatch.setattr(sa.IntentLog, "done", done)
+            raise Killed
+        done(self, key, write, records)
+
+    monkeypatch.setattr(sa.IntentLog, "done", dying)
+
+
+@pytest.mark.parametrize("kind", ["revise", "plan-section", "covers"])
+def test_a_rerun_after_a_kill_between_a_write_and_its_done_event_resumes_and_tells_the_plan_run(
+    kind, lore, tmp_path, monkeypatch
+):
+    written_world(lore)
+    run = make_run(tmp_path, "run", written=True)
+    got = plan(lore)
+    tasks = [revise("alpha"), keep("bravo")]
+    kill_before_done(monkeypatch, kind)
+
+    with pytest.raises(Killed):
+        apply_to(lore, tmp_path, tasks, got, run_dirs=[run])
+    result = apply_to(lore, tmp_path, tasks, got, run_dirs=[run])
+
+    assert sidecar_of(lore, "task/the-slice")["labels"]["craft/adapted-entries"] == "1"
+    assert revisions(lore, ["task/the-slice"])["task/the-slice"][0] in sa.plan_write.read_adapted_revisions(run)
+    assert body_of(lore, "task/alpha") == REVISED_BODY
+    assert [e.record for e in result.edits if e.kind == "revise"] == []
+
+
 @pytest.mark.parametrize(
     "content",
     ["not json", "[]", '{"entries": [1]}', '{"entries": [1], "criteria": {"before": {"AC9": 3}, "after": {}}}'],

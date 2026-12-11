@@ -738,6 +738,7 @@ class _Apply:
         self.result = AdaptResult(plan.parent, numbers)
         self.landed: list[str] = []
         self.parent_revision = ""
+        self.resumed: set[str] = set()
         self.note = followup_dispose._dropped_note(drop_reason(numbers))
         if plan.nothing_left:
             raise Refusal(
@@ -791,7 +792,13 @@ class _Apply:
                 self.titles[rev.name] = str(sidecar.get("title", rev.name))
                 continue
             task = _fresh_unbuilt(self.runner, self.vault, plan.parent, rev.name)
-            self._check_unmoved(f"task/{rev.name}", task.revision, "stale-task")
+            landed = (
+                rev.action == "revise"
+                and self._dangling("revise", f"task/{rev.name}")
+                and _revised_body(task, rev, plan.spec, rev.name) == task.body
+            )
+            if not landed:
+                self._check_unmoved(f"task/{rev.name}", task.revision, "stale-task")
             self.titles[rev.name] = str(task.sidecar.get("title", rev.name))
             if rev.action == "revise":
                 _revised_body(task, rev, plan.spec, rev.name)
@@ -800,11 +807,21 @@ class _Apply:
         """The revisions `record_id` may stand at when the adapt writes it: the one the plan read, and the ones the
         adapt's own writes left (the run's intent log, and the parent revision of the latest parent write)."""
         held = {self.plan.revisions[record_id]} if record_id in self.plan.revisions else set()
-        if self.log is not None:
-            held |= self.log.revisions_after(record_id)
-        if record_id == self.parent_id and self.parent_revision:
-            held.add(self.parent_revision)
+        return held | self._own_revisions(record_id)
+
+    def _own_revisions(self, record_id: str) -> set[str]:
+        """The revisions the adapt's own writes of `record_id` left: the ones its intent log finished, the one a
+        write that landed without its done event left (`resumed`), and the parent's latest write."""
+        held = self.log.revisions_after(record_id) if self.log is not None else set()
+        if record_id == self.parent_id:
+            held |= self.resumed | ({self.parent_revision} if self.parent_revision else set())
         return held
+
+    def _dangling(self, kind: str, record_id: str) -> bool:
+        """Whether this adapt began the write of `kind` to `record_id` and never logged it done: a process that
+        died after the write landed leaves exactly that."""
+        key = f"{self.digest}:{kind}:{record_id}"
+        return self.log is not None and any(e["key"] == key for e in self.log.dangling())
 
     def _check_unmoved(self, record_id: str, revision: str, stale: str) -> None:
         if record_id in self.plan.revisions and revision not in self._accepted(record_id):
@@ -833,15 +850,26 @@ class _Apply:
         stored = _stored(self.runner, self.vault, self.plan.parent)
         cov = parent_coverage.ParentCoverage(stored.body)
         covers, partial, dropped = self._lists(cov)
-        self._check_unmoved(self.parent_id, stored.revision, "stale-parent")
-        if dropped:
-            self._certify(covers, partial)
-        _adapted_label(stored.sidecar)  # an unreadable label refuses here, before any write
+        label, held = _adapted_label(stored.sidecar)  # an unreadable label refuses here, before any write
         self.sentence = adapt_sentence(
             self.numbers,
             [self.titles[r.name] for r in sorted(self.revs, key=lambda r: r.name) if r.action == "drop"],
             [self.titles[r.name] for r in sorted(self.revs, key=lambda r: r.name) if r.action == "revise"],
         )
+        covers_landed = not dropped and label is not None and self._dangling("covers", self.parent_id) and (
+            ",".join(str(n) for n in sorted({*held, *self.numbers})) == label
+        )
+        section_landed = (
+            bool(self.written)
+            and self._dangling("plan-section", self.parent_id)
+            and _extend_reviewability(stored.body, self.sentence) == stored.body
+        )
+        if covers_landed or section_landed:
+            self.resumed.add(stored.revision)
+        else:
+            self._check_unmoved(self.parent_id, stored.revision, "stale-parent")
+        if dropped:
+            self._certify(covers, partial)
         if self.written:
             plan_apply.read_current(self.runner, self.plan.parent)
             if _extend_reviewability(stored.body, self.sentence) is None:
@@ -972,6 +1000,9 @@ class _Apply:
             lines = cov.rewrite_lists(lines, covers, partial)
             body = "\n".join(line for line in lines if line is not None)
         if body == stored.body and value == label:
+            if stored.revision in self._own_revisions(self.parent_id):
+                self.parent_revision = stored.revision
+                self._note_revision()
             return
         self._check_unmoved(self.parent_id, stored.revision, "stale-parent")
         labels = {ADAPTED_LABEL: value}
