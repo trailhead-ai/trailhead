@@ -18,6 +18,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,10 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def sc(tmp_path):
-    return Scenario(tmp_path)
+    # A `--background` case leaves a detached run that can recreate `state/` under its tmp_path
+    # after pytest removes it, and the next case is then handed the same numbered folder. Each
+    # scenario gets its own fresh root so a stale `state/` cannot be there.
+    return Scenario(Path(tempfile.mkdtemp(prefix="sc-", dir=tmp_path)))
 
 
 def _group(sc):
