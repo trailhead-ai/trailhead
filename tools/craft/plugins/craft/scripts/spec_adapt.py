@@ -728,7 +728,9 @@ def _coverage_text(covers: list[str], partial: list[str], observations: list[str
 class _Apply:
     """One apply: everything read and checked up front, then the writes in order, each against a fresh read."""
 
-    def __init__(self, runner, plan: AdaptPlan, revision_path, run_dirs, numbers: list[int], vault: str | None):
+    def __init__(
+        self, runner, plan: AdaptPlan, revision_path, run_dirs, numbers: list[int], vault: str | None, log_dir=None
+    ):
         self.runner, self.plan, self.numbers = runner, plan, numbers
         spec = sp.read_spec(runner, plan.spec, vault)
         self.vault, self.spec_body = spec.vault, spec.body
@@ -752,7 +754,10 @@ class _Apply:
         digest = hashlib.sha256(
             json.dumps([plan.parent, numbers, [t.__dict__ for t in self.revs]], sort_keys=True).encode()
         ).hexdigest()[:12]
-        log_dir = Path(revision_path).parent if revision_path is not None else (self.runs[0].dir if self.runs else None)
+        if log_dir is None and revision_path is not None:
+            log_dir = Path(revision_path).parent
+        elif log_dir is None and self.runs:
+            log_dir = self.runs[0].dir
         self.digest = digest
         self.log = IntentLog(log_dir / INTENT_FILE) if log_dir is not None else None
         self._judge_revs()
@@ -1023,14 +1028,16 @@ class _Apply:
 
 
 def apply_adaptation(
-    runner, plan: AdaptPlan, revision_path, run_dirs, entries, vault: str | None = None
+    runner, plan: AdaptPlan, revision_path, run_dirs, entries, vault: str | None = None, log_dir=None
 ) -> AdaptResult:
     """Apply the adaptation `plan` calls for. `revision_path` is the worker's revision file (None when the plan
     called for no worker); `run_dirs` the run directories of the plan runs open for the parent; `entries` the
-    change-history entry numbers the plan was made for. Every check runs before the first write, so a refusal
-    writes nothing, and that includes a record (the parent or an unbuilt task) that moved since the plan read it:
-    `stale-parent` or `stale-task`, unless the move is one of the adapt's own logged writes. The writes
-    then run in this order, each against a fresh read and a fresh `--base` revision:
+    change-history entry numbers the plan was made for; `log_dir` the folder the intent log (`adapt-intent.jsonl`)
+    lives in, which a caller whose worker can write beside the revision file sets to a folder the worker cannot
+    (without it the log sits beside the revision file, else in the first open run). Every check runs before the
+    first write, so a refusal writes nothing, and that includes a record (the parent or an unbuilt task) that
+    moved since the plan read it: `stale-parent` or `stale-task`, unless the move is one of the adapt's own
+    logged writes. The writes then run in this order, each against a fresh read and a fresh `--base` revision:
     the adapted criteria into each open plan run that has not written its plan (first, so a stop later leaves
     that run refusing to write until it has revised for them), unbuilt task revisions and drops (a task's status
     and the parent's handed-out mark re-read immediately before its write), the parent's Plan section when a run
@@ -1040,7 +1047,7 @@ def apply_adaptation(
     numbers = _checked_numbers(entries)
     if not numbers:
         raise Refusal("an apply names at least one entry", "bad-entry", 2)
-    return _Apply(runner, plan, revision_path, run_dirs, numbers, vault).run()
+    return _Apply(runner, plan, revision_path, run_dirs, numbers, vault, log_dir).run()
 
 
 def apply_command(args, runner) -> int:

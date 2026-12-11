@@ -641,3 +641,19 @@ def test_the_survey_and_the_plan_read_a_planned_spec_like_a_ready_one(lore):
 
     assert (view.parent, [n for n, _ in view.offered]) == (PARENT, [1])
     assert got.unbuilt == ["alpha", "bravo"]
+
+
+def test_an_intent_log_the_worker_left_in_its_attempt_folder_does_not_block_the_apply(adapt_world, lore):
+    seed_unbuilt(lore)
+    open_run(adapt_world)
+    to_the_question(adapt_world)
+    reply(adapt_world, "1")
+    worker = adapt_world.next().json
+    junk = Path(worker["inputs"]["attempt_dir"]) / "adapt-intent.jsonl"
+    junk.write_text("not a log line\n")
+    return_revision(adapt_world, worker, [revise("alpha"), drop("bravo")])
+
+    end = adapt_world.next().json
+
+    assert end["closed"] is True and "reason-code" not in end["message"]
+    assert body_of(lore, "task/alpha") == REVISED_BODY

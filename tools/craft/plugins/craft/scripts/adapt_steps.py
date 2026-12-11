@@ -301,7 +301,7 @@ def _apply(run: slice_steps.Run, repo: str, runner, env, events_vault, git, now,
             raise StepFailed("no-revise-attempt", "the run holds no accepted revise-tasks attempt")
         revision = attempt[0] / spec_adapt.REVISION_FILE
     dirs = _plan_run_dirs(repo, plan.parent, runner, env, events_vault, git, now, hostname)
-    result = spec_adapt.apply_adaptation(runner, plan, revision, dirs, numbers)
+    result = spec_adapt.apply_adaptation(runner, plan, revision, dirs, numbers, log_dir=run.root)
     _store(run, "apply", "applied", {"report": _report(result, plan)})
     return "applied"
 
