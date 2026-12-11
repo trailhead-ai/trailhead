@@ -632,7 +632,9 @@ def drive_check_run_steps(ctx: Ctx):
 def drive_spec_adapt(ctx: Ctx):
     runner = ctx.lore()
     seed_spec(runner, SPEC, spec_body())
-    seed_task(runner, "the slice", "**Covers:** AC1, AC2\n", "in-progress", f"spec/{SPEC}", labels=("craft/slice-parent=",))
+    seed_task(
+        runner, "the slice", "**Covers:** AC1, AC2\n", "in-progress", f"spec/{SPEC}", labels=("craft/slice-parent=",)
+    )
     child = runner(
         ["record", "create", "--kind", "task", "--title", "the child", "--status", "ready", "--parent", "the-slice"],
         "**Delivers:** the second thing.\n\n**Test contract:** it works.\n\n**Files:** `two.py`.\n",
@@ -658,7 +660,8 @@ def drive_spec_adapt(ctx: Ctx):
     inputs = run_dir / "adapt-inputs.json"
     written = ctx.norm(inputs.read_text()) if inputs.exists() else None
     ctx.expect(written is not None, "spec_adapt plan wrote no inputs file")
-    return [ctx.result(run) for run in runs], written, record_state(runner, f"spec/{SPEC}"), record_state(runner, "task/the-slice")
+    spec_state = record_state(runner, f"spec/{SPEC}")
+    return [ctx.result(run) for run in runs], written, spec_state, record_state(runner, "task/the-slice")
 
 
 DRIVERS = {

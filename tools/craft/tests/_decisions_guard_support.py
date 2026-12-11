@@ -125,8 +125,15 @@ TABLE: dict[str, Entry] = {
     "parent_coverage.py": _not(
         "reads a slice parent task's coverage lines through observation_gate's parsers, which that row drives"
     ),
-    "adapt_render.py": _not("prints the entry numbers of a slice's unadapted spec changes; the spec's status and change history reach it, no criterion text and no body section"),
-    "adapt_steps.py": _not("runs the adapt step file's script steps; the spec reaches it as status, change history and entry numbers, and plan and apply go through spec_adapt, driven in the lore guard"),
+    "adapt_render.py": _not(
+        "prints the entry numbers of a slice's unadapted spec changes; "
+        "the spec's status and change history reach it, no criterion text and no body section"
+    ),
+    "adapt_steps.py": _not(
+        "runs the adapt step file's script steps; "
+        "the spec reaches it as status, change history and entry numbers, "
+        "and plan and apply go through spec_adapt, driven in the lore guard"
+    ),
     "handed_out.py": _not("reads and writes the handed-out label of a slice parent; reads no spec body"),
     "readapt_check.py": _not("checks a readapt worker's plan.json against the plan it was given; reads no spec body"),
     "plan_recommend.py": _not("reads the plan view and plan-inputs.json, never a spec body, and checks a worker's file"
