@@ -65,7 +65,7 @@ def find_publisher(scripts_dir: Path | None = None) -> Path | None:
 
 
 def _slug(runid: str, step: str, seq: int) -> str:
-    return f"{runid}-{step}-{seq}".lower()
+    return f"craft-{runid}-{step}-{seq}".lower()
 
 
 def _plain(value) -> str:

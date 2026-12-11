@@ -79,7 +79,7 @@ def test_publish_runs_the_publisher_with_the_folder_a_lowercase_slug_and_overwri
     runner = Runner(LINK + "\n")
     go(runner, publisher)
     argv, _ = runner.calls[0]
-    assert argv == [sys.executable, str(publisher), "/the/folder", "20260101t000000z-abc123-plan-3",
+    assert argv == [sys.executable, str(publisher), "/the/folder", "craft-20260101t000000z-abc123-plan-3",
                     "--workspace-path", "/the/ws", "--overwrite"]
     assert SLUG_RE.match(argv[3])
 
@@ -186,8 +186,8 @@ def test_the_real_publisher_publishes_a_folder_and_replaces_it_on_a_second_publi
 
     first = stop_page.publish(*args, env=env)
     assert isinstance(first, stop_page.Published), first
-    assert first.link == "http://127.0.0.1:7314/grp-engine/20260101t000000z-abc123-plan-3/"
-    site = workspace / "sites" / "20260101t000000z-abc123-plan-3" / "index.html"
+    assert first.link == "http://127.0.0.1:7314/grp-engine/craft-20260101t000000z-abc123-plan-3/"
+    site = workspace / "sites" / "craft-20260101t000000z-abc123-plan-3" / "index.html"
     assert site.read_text() == "<p>first</p>"
     assert first.caveats
 
@@ -371,7 +371,7 @@ def test_a_built_folder_holds_only_regular_files_and_the_real_publisher_accepts_
            "CAMP_CONFIG_DIR": str(config)}
     result = stop_page.publish(folder, RUNID, "slice", 1, workspace, PUBLISHER_SRC, env=env)
     assert isinstance(result, stop_page.Published), result
-    site = workspace / "sites" / "20260101t000000z-abc123-slice-1" / "index.html"
+    site = workspace / "sites" / "craft-20260101t000000z-abc123-slice-1" / "index.html"
     assert site.read_text(encoding="utf-8") == (folder / "index.html").read_text(encoding="utf-8")
 
 
