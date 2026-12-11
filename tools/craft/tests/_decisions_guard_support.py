@@ -144,6 +144,7 @@ TABLE: dict[str, Entry] = {
     "run_engine.py": _not("names a ritual's next action from the event log"),
     "ship_state.py": _not("reads the pull request state of a built slice's branch from git and gh; reads no spec body"),
     "slice_parents.py": _not("searches lore for a spec's newest slice parent task; reads no spec body"),
+    "stop_page.py": _not("builds and publishes a stop page from a page model it is handed; reads no spec record"),
     "steps.py": _not("loads and validates a ritual's step file"),
     "suite_queue.py": _not("queues full test-suite runs on a host"),
     "test_value.py": _not("reads changed test paths, commit bodies and reviewer replies for the test-value review"),
