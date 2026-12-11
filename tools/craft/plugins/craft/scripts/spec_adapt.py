@@ -727,6 +727,7 @@ class _Apply:
         self.parent_id = f"task/{plan.parent}"
         self.result = AdaptResult(plan.parent, numbers)
         self.landed: list[str] = []
+        self.parent_revision = ""
         self.note = followup_dispose._dropped_note(drop_reason(numbers))
         if plan.nothing_left:
             raise Refusal(
@@ -886,11 +887,16 @@ class _Apply:
             self.parent_id, stored.revision, extra, body,
             missing="parent-not-found", stale="stale-parent", failed="parent-write-failed", what="write",
         )
+        after = _stored(self.runner, self.vault, self.plan.parent)
+        if after.body != (stored.body if body is None else body):
+            raise Refusal(f"{self.parent_id} changed after the adapt wrote it", "stale-parent", 2)
+        self.parent_revision = after.revision
 
     def _note_revision(self) -> None:
-        """Append the parent's current revision to each gathered run's adapted-revisions.json, keeping every
-        entry another writer made."""
-        revision = _stored(self.runner, self.vault, self.plan.parent).revision
+        """Append the revision the adapt's own parent write produced (read once, straight after that write, and only
+        when the body held is the body written) to each gathered run's adapted-revisions.json, keeping every entry
+        another writer made."""
+        revision = self.parent_revision
         for run in self.runs:
             held = plan_write.read_adapted_revisions(run.dir)
             if revision not in held:

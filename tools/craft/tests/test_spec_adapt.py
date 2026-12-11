@@ -1261,3 +1261,35 @@ def test_a_malformed_adapted_criteria_file_refuses_before_any_write_and_is_left_
     refused_with("adapted-criteria-unreadable", lore, tmp_path, [keep("alpha")], run_dirs=[run])
 
     assert (run / "adapted-criteria.json").read_text() == content
+
+
+def edit_after_write(lore, record, edited):
+    """A runner that lets the first successful label write to `record` land, then has someone else edit the record
+    before the caller reads it again; `edited` collects the revision that edit produced."""
+
+    def runner(argv, stdin=None):
+        done = lore(argv, stdin)
+        if not edited and done.returncode == 0 and argv[:3] == ["record", "update", record] and "--label" in argv:
+            shown = json.loads(lore._run_real(["record", "show", "--json", record], None).stdout)
+            moved = shown["body"] + "\nsomeone else\n"
+            lore._run_real(["record", "update", record, "--base", shown["revision"]], moved)
+            edited.append(json.loads(lore._run_real(["record", "show", "--json", record], None).stdout)["revision"])
+        return done
+
+    return runner
+
+
+def test_an_edit_that_lands_just_after_the_adapts_own_parent_write_is_not_accepted_as_the_adapts_revision(
+    lore, tmp_path
+):
+    written_world(lore)
+    run = make_run(tmp_path, "run")
+    edited: list[str] = []
+    runner = edit_after_write(lore, "task/the-slice", edited)
+    got = sa.plan_adaptation(runner, "the-spec", "the-slice", [1])
+
+    with pytest.raises(Refusal):
+        sa.apply_adaptation(runner, got, revision_file(tmp_path, [keep("alpha")]), [run], [1])
+
+    held = json.loads((run / "adapted-revisions.json").read_text()) if (run / "adapted-revisions.json").exists() else []
+    assert edited and edited[0] not in held
