@@ -4792,7 +4792,8 @@ def test_a_brief_for_a_parent_with_no_plan_section_prints_unavailable_and_dispat
 
     next_action = plan_world.next().json
 
-    assert plan_world.stub.stored["brief-result.json"]["outcome"] == "unavailable"
+    stored = plan_world.stub.stored["brief-result.json"]
+    assert (stored["outcome"], stored["fields"]) == ("unavailable", {"error": ["RenderError"]})
     assert (next_action["action"], next_action["step"]) != ("worker", "recommend")
     assert next_action["step"] == "stop"
     code, out, err = run_brief(plan_world, lore, capsys)
@@ -4808,7 +4809,8 @@ def test_a_brief_that_cannot_be_built_leaves_the_run_at_the_stop_not_parked_and_
 
     asked = plan_world.next().json
 
-    assert plan_world.stub.stored["brief-result.json"]["outcome"] == "unavailable"
+    stored = plan_world.stub.stored["brief-result.json"]
+    assert (stored["outcome"], stored["fields"]) == ("unavailable", {"error": ["Refusal"]})
     assert (asked["action"], asked["step"]) == ("ask", "stop")
 
 

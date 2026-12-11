@@ -51,7 +51,8 @@ find the run and is never passed on.
     brief     runs plan_recommend.write_brief over the plan as the records hold it: writes the recommender's inputs file
               (`recommend-inputs.json`). Outcomes: briefed, unavailable (any failure to build or write the brief, an
               unreadable plan included; the run then goes straight to the stop, which says no recommendation is
-              available). It never refuses and never fails the step.
+              available). It never refuses and never fails the step. On `unavailable` the stored fields hold the
+              failure's class name as `error` (never its message, which may hold plan content).
 
 OUTCOMES names, per step, every outcome the adapter can print; the step file must route each of them. A step
 that gains an outcome or a script is added to OUTCOMES, and the shipped step file's routing test reads it.
@@ -287,13 +288,14 @@ def _revise(run: slice_steps.Run, repo: str, runner, step: str) -> str:
 def _brief(run: slice_steps.Run, runner, step: str) -> str:
     """`briefed` when the recommender's brief was written, else `unavailable`: a failure of any kind to build it is
     the outcome, so the run never parks for want of a recommendation."""
+    fields: dict = {}
     try:
         plan_recommend.write_brief(runner, run.spec, run.root)
         outcome = "briefed"
-    except Exception:
-        outcome = "unavailable"
+    except Exception as failed:
+        outcome, fields = "unavailable", {"error": [type(failed).__name__]}
     try:
-        _store(run, step, outcome, {})
+        _store(run, step, outcome, fields)
     except OSError:
         pass
     return outcome
