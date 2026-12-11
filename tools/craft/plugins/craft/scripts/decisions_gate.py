@@ -109,7 +109,7 @@ FOUND = "found"
 ABSENT = "absent"
 AMBIGUOUS = "ambiguous"
 
-DECISIONS_LIST_CUTOFF: datetime | None = None
+DECISIONS_LIST_CUTOFF: datetime | None = datetime(2026, 12, 10, 8, 15, 16, tzinfo=timezone.utc)
 """The instant this change shipped: a spec created before it with no `## Decisions` section is skipped, one
 created at or after it is owed a list. None is the placeholder; edit it at merge to a timezone-aware UTC instant."""
 

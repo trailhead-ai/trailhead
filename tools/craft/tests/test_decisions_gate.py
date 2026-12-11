@@ -722,6 +722,25 @@ def test_a_created_at_in_another_offset_is_compared_as_an_instant(monkeypatch, c
     assert check_lines(out)[0].startswith("decisions-check: skipped")
 
 
+@pytest.mark.parametrize(
+    ("created_at", "expected"),
+    [
+        ("2026-12-10T08:15:15Z", "decisions-check: skipped spec-predates-decision-list cutoff=2026-12-10"),
+        ("2026-12-10T08:15:16Z", "decision-finding: Critical - missing-list -"),
+    ],
+    ids=["second-before-brainstorm-shipped-the-list", "when-brainstorm-shipped-the-list"],
+)
+def test_the_shipped_gate_owes_a_list_from_when_brainstorm_began_writing_one(created_at, expected):
+    run = subprocess.run(
+        [sys.executable, str(GATE), "check", "--record-json"],
+        input=envelope(spec(None), created_at),
+        capture_output=True,
+        check=False,
+    )
+
+    assert (run.returncode, check_lines(run.stdout.decode())) == (0, [expected])
+
+
 def test_with_the_cutoff_at_its_placeholder_a_spec_with_no_list_is_refused_not_skipped(monkeypatch, capsys):
     monkeypatch.setattr(dg, "DECISIONS_LIST_CUTOFF", None)
 
