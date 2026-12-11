@@ -4663,7 +4663,7 @@ def adapt_the_run(world, lore, tmp_path, tasks):
     revision = tmp_path / "adapt-revision.json"
     revision.write_text(json.dumps({"tasks": [{**t, "name": names[t["name"]]} for t in tasks]}))
     got = spec_adapt.plan_adaptation(lore, SPEC, PARENT, [1])
-    return spec_adapt.apply_adaptation(lore, got, revision, [world.run_root()], [1])
+    return spec_adapt.apply_adaptation(lore, got, revision, [world.run_root()], [1], log_dir=world.run_root())
 
 
 def run_write_step(world, lore) -> tuple[int, str]:
@@ -4795,7 +4795,8 @@ def reword_the_first_criterion(body: str) -> str:
 
 def adapt_entry(world, lore, entry, run_dirs=None):
     got = spec_adapt.plan_adaptation(lore, SPEC, PARENT, [entry])
-    return spec_adapt.apply_adaptation(lore, got, None, run_dirs or [world.run_root()], [entry])
+    return spec_adapt.apply_adaptation(lore, got, None, run_dirs or [world.run_root()], [entry],
+                                       log_dir=world.run_root())
 
 
 def readapted_returns(world, action, plan):

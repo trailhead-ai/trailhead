@@ -46,6 +46,11 @@ credential-scrubbed) there: `spec`, `parent`, `entries` (number, removed, reword
 read refuses `unreadable-mark` (exit 1) and a parent whose coverage lines cannot be read `unreadable-parent`;
 nothing is planned or written.
 
+    spec_adapt.py apply --spec S --parent P --entries 3,5 [--revision FILE] [--run-dir DIR ...] --log-dir DIR [--vault V]
+
+`apply` writes the adaptation (see `apply_adaptation`). `--log-dir` is required and names the folder the intent log lives
+in: a folder other than the one holding `--revision` and not below it (`log-dir-missing`, `log-dir-unsafe`).
+
 This module is also the library the plan and build rituals use: `read_adaptation`, `parse_adapted_entries`,
 `plan_adaptation`, `write_adapt_inputs` and `entries_text`.
 """
@@ -725,6 +730,19 @@ def _coverage_text(covers: list[str], partial: list[str], observations: list[str
     return "\n".join([*lines, *observations])
 
 
+def _checked_log_dir(log_dir, revision_path) -> Path:
+    """The folder the intent log lives in: required, and never the revision file's folder or one below it, where the
+    worker that wrote the file can write too."""
+    if log_dir is None:
+        raise Refusal("an apply needs a folder for its intent log", "log-dir-missing", 1)
+    folder = Path(log_dir).resolve()
+    if revision_path is not None:
+        attempt = Path(revision_path).resolve().parent
+        if folder == attempt or attempt in folder.parents:
+            raise Refusal("the intent log may not live where the worker wrote the revision file", "log-dir-unsafe", 1)
+    return folder
+
+
 class _Apply:
     """One apply: everything read and checked up front, then the writes in order, each against a fresh read."""
 
@@ -756,12 +774,8 @@ class _Apply:
         digest = hashlib.sha256(
             json.dumps([plan.parent, numbers, [t.__dict__ for t in self.revs]], sort_keys=True).encode()
         ).hexdigest()[:12]
-        if log_dir is None and revision_path is not None:
-            log_dir = Path(revision_path).parent
-        elif log_dir is None and self.runs:
-            log_dir = self.runs[0].dir
         self.digest = digest
-        self.log = IntentLog(log_dir / INTENT_FILE) if log_dir is not None else None
+        self.log = IntentLog(_checked_log_dir(log_dir, revision_path) / INTENT_FILE)
         self._judge_revs()
         self._judge_parent()
 
@@ -1075,8 +1089,8 @@ def apply_adaptation(
     """Apply the adaptation `plan` calls for. `revision_path` is the worker's revision file (None when the plan
     called for no worker); `run_dirs` the run directories of the plan runs open for the parent; `entries` the
     change-history entry numbers the plan was made for; `log_dir` the folder the intent log (`adapt-intent.jsonl`)
-    lives in, which a caller whose worker can write beside the revision file sets to a folder the worker cannot
-    (without it the log sits beside the revision file, else in the first open run). Every check runs before the
+    lives in: required (`log-dir-missing`), and a folder the worker cannot write, so never the revision file's
+    folder or one below it (`log-dir-unsafe`). Every check runs before the
     first write, so a refusal writes nothing, and that includes a record (the parent or an unbuilt task) that
     moved since the plan read it: `stale-parent` or `stale-task`, unless the move is one of the adapt's own
     logged writes. The writes then run in this order, each against a fresh read and a fresh `--base` revision:
@@ -1095,7 +1109,9 @@ def apply_adaptation(
 def apply_command(args, runner) -> int:
     numbers = parse_entry_numbers(args.entries)
     got = plan_adaptation(runner, args.spec, args.parent, numbers, args.vault)
-    result = apply_adaptation(runner, got, args.revision, args.run_dir or [], numbers, args.vault)
+    result = apply_adaptation(
+        runner, got, args.revision, args.run_dir or [], numbers, args.vault, log_dir=args.log_dir
+    )
     print(json.dumps(result.as_json(), indent=2))
     return 0
 
@@ -1128,6 +1144,7 @@ def _parse(argv: list[str]):
     w = sub.add_parser("apply", parents=[common])
     w.add_argument("--revision")
     w.add_argument("--run-dir", action="append")
+    w.add_argument("--log-dir")
     return ap.parse_args(argv)
 
 

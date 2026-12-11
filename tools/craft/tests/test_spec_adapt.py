@@ -693,14 +693,24 @@ def keep(name="alpha"):
 
 
 def revision_file(tmp_path, tasks, name="adapt-revision.json"):
-    path = tmp_path / name
+    """The worker's revision file, in an attempt folder of its own (never the folder the intent log lives in)."""
+    path = tmp_path / "attempt" / name
+    path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps({"tasks": tasks}))
+    return path
+
+
+def log_dir_of(tmp_path):
+    path = tmp_path / "log"
+    path.mkdir(exist_ok=True)
     return path
 
 
 def apply_to(lore, tmp_path, tasks, plan_=None, run_dirs=(), entries=(1,)):
     plan_ = plan_ or plan(lore, entries)
-    return sa.apply_adaptation(lore, plan_, revision_file(tmp_path, tasks), list(run_dirs), list(entries))
+    return sa.apply_adaptation(
+        lore, plan_, revision_file(tmp_path, tasks), list(run_dirs), list(entries), log_dir=log_dir_of(tmp_path)
+    )
 
 
 def refused_with(code, lore, tmp_path, tasks, plan_=None, **kw):
@@ -948,7 +958,7 @@ def test_a_revision_file_of_the_wrong_shape_is_refused_and_writes_nothing(doc, l
     before = vault_revisions(lore)
 
     with pytest.raises(Refusal) as caught:
-        sa.apply_adaptation(lore, plan(lore), path, [], [1])
+        sa.apply_adaptation(lore, plan(lore), path, [], [1], log_dir=log_dir_of(tmp_path))
 
     assert caught.value.reason_code in ("revision-not-readable", "revision-keys", "bad-type", "bad-action")
     assert vault_revisions(lore) == before
@@ -959,6 +969,37 @@ def test_a_task_named_twice_in_the_revision_is_refused(lore, tmp_path):
     amend(lore, without("AC2"))
 
     refused_with("duplicate-task", lore, tmp_path, [revise("alpha"), drop("alpha")])
+
+
+def test_an_apply_with_no_log_dir_is_refused_and_writes_nothing(lore, tmp_path):
+    seed_plan(lore, children=[("alpha", "ready")])
+    got = plan_after_amend(lore)
+    before = vault_revisions(lore)
+
+    with pytest.raises(Refusal) as caught:
+        sa.apply_adaptation(lore, got, revision_file(tmp_path, [revise("alpha")]), [], [1])
+
+    assert caught.value.reason_code == "log-dir-missing"
+    assert vault_revisions(lore) == before
+
+
+@pytest.mark.parametrize("inside", ["", "nested"], ids=["the-folder-itself", "below-it"])
+def test_an_apply_whose_log_dir_is_the_revision_files_folder_or_below_it_is_refused_and_writes_nothing(
+    inside, lore, tmp_path
+):
+    seed_plan(lore, children=[("alpha", "ready")])
+    got = plan_after_amend(lore)
+    revision = revision_file(tmp_path, [revise("alpha")])
+    log = revision.parent / inside
+    log.mkdir(exist_ok=True)
+    before = vault_revisions(lore)
+
+    with pytest.raises(Refusal) as caught:
+        sa.apply_adaptation(lore, got, revision, [], [1], log_dir=log)
+
+    assert caught.value.reason_code == "log-dir-unsafe"
+    assert vault_revisions(lore) == before
+    assert not (log / sa.INTENT_FILE).exists()
 
 
 def test_a_kill_between_two_writes_resumes_on_rerun_with_nothing_twice(lore, tmp_path):
@@ -1217,7 +1258,8 @@ def test_the_apply_command_prints_every_edit_with_its_before_and_after(lore, tmp
     path = revision_file(tmp_path, [revise("alpha")])
 
     rc = sa.main(
-        ["apply", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--revision", str(path)],
+        ["apply", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--revision", str(path),
+         "--log-dir", str(log_dir_of(tmp_path))],
         runner=lore,
     )
 
@@ -1236,7 +1278,8 @@ def test_the_apply_command_refuses_with_the_reason_code_and_exit_one_and_writes_
     before = vault_revisions(lore)
 
     rc = sa.main(
-        ["apply", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--revision", str(path)],
+        ["apply", "--spec", "the-spec", "--parent", "the-slice", "--entries", "1", "--revision", str(path),
+         "--log-dir", str(log_dir_of(tmp_path))],
         runner=lore,
     )
 
@@ -1354,7 +1397,9 @@ def test_an_edit_that_lands_just_after_the_adapts_own_parent_write_is_not_accept
     got = sa.plan_adaptation(runner, "the-spec", "the-slice", [1])
 
     with pytest.raises(Refusal):
-        sa.apply_adaptation(runner, got, revision_file(tmp_path, [keep("alpha")]), [run], [1])
+        sa.apply_adaptation(
+            runner, got, revision_file(tmp_path, [keep("alpha")]), [run], [1], log_dir=log_dir_of(tmp_path)
+        )
 
     held = json.loads((run / "adapted-revisions.json").read_text()) if (run / "adapted-revisions.json").exists() else []
     assert edited and edited[0] not in held
