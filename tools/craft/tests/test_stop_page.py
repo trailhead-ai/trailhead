@@ -548,3 +548,11 @@ def test_exactly_the_maximum_caveats_and_length_are_kept_whole(publisher):
     lines = [f"{i}" + "z" * (stop_page.MAX_CAVEAT_CHARS - 1) for i in range(stop_page.MAX_CAVEATS)]
     result = go(Runner(LINK + "\n" + "\n".join(lines) + "\n"), publisher)
     assert result.caveats == tuple(lines)
+
+
+def test_a_note_keeps_each_line_as_its_own_escaped_paragraph(tmp_path):
+    model = stop_page.PageModel("T", DECISION, (
+        stop_page.NoteSection("Try it", "first <b>line</b>\n\nsecond & line\n  third"),))
+    tree = build(model, tmp_path)
+    paras = [e["text"] for e in tree.elements if e["tag"] == "p" and any("note" in a["attrs"].get("class", "") for a in e["ancestors"])]
+    assert paras == ["first <b>line</b>", "second & line", "third"]

@@ -269,7 +269,8 @@ def _questions(section: QuestionsSection) -> str:
 
 
 def _note(section: NoteSection) -> str:
-    return f'<div class="item note"><p>{_text(section.text)}</p></div>'
+    lines = (line.strip() for line in _text(section.text).splitlines())
+    return '<div class="item note">' + "".join(f"<p>{line}</p>" for line in lines if line) + "</div>"
 
 
 _SECTIONS = (
