@@ -711,6 +711,7 @@ def test_the_shipped_step_file_loads_and_routes_every_outcome_the_adapter_can_pr
     assert loaded["recommend"]["file_checks"] == {}
     for step in loaded.values():
         assert set(step["outcomes"].values()) <= set(loaded), f"{step['name']} routes to a step the file lacks"
+    assert [n for n, s in loaded.items() if "stop" in s["outcomes"].values()] == ["brief", "recommend"]
 
 
 FORMER_ENTRIES_TO_THE_STOP = [
@@ -723,12 +724,30 @@ FORMER_ENTRIES_TO_THE_STOP = [
 
 @pytest.mark.parametrize("step, outcome", FORMER_ENTRIES_TO_THE_STOP,
                          ids=[f"{s}-{o}" for s, o in FORMER_ENTRIES_TO_THE_STOP])
-def test_every_route_that_used_to_reach_the_stop_leads_to_the_brief_step(step, outcome):
-    loaded = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]
-
+def test_every_route_that_used_to_reach_the_stop_leads_the_engine_to_the_recommend_worker_first(
+    step, outcome, plan_world, lore, capsys, tmp_path
+):
     assert outcome in plan_steps.OUTCOMES[step]
-    assert loaded[step]["outcomes"][outcome] == "brief"
-    assert [n for n, s in loaded.items() if "stop" in s["outcomes"].values()] == ["brief", "recommend"]
+    stop_world(plan_world, lore, capsys, tmp_path)
+    shown_stop(plan_world)
+    doc = json.loads(STEP_FILE.read_text())
+    next(s for s in doc["steps"] if s["name"] == "stop")["outcomes"]["stop"] = step
+    plan_world.use(doc)
+    real = plan_world.stub.script
+
+    def forced(path, args):
+        if Path(path).name == "plan_steps.py" and args[args.index("--step") + 1] == step:
+            return subprocess.CompletedProcess([path], 0, json.dumps({"outcome": outcome}) + "\n", "")
+        return real(path, args)
+
+    plan_world.stub.script = forced
+    reply(plan_world, tmp_path, "stop")
+
+    action = plan_world.next().json
+
+    assert (action["action"], action["step"]) == ("worker", "recommend"), action
+    ran = [a[1][a[1].index("--step") + 1] for a in plan_world.stub.argvs if a[0] == "plan_steps.py"]
+    assert ran[-1] == "brief"
 
 
 # -- the design route on the engine: scout, gather, designer ----------------------------------------------------
