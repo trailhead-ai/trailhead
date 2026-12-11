@@ -1407,6 +1407,29 @@ def test_a_failure_that_routes_on_names_no_denial_an_earlier_visit_of_the_role_l
     assert worker_guard.stored_failure_denial(world.run_root(), 1) is None
 
 
+@pytest.mark.parametrize("blocker", ["regular-file", "read-only-folder"])
+def test_a_failure_that_routes_on_still_prints_its_route_when_the_denial_cannot_be_stored(world, blocker):
+    _runs_task_and_on_failure_world(world, "build")
+    (world.run_root() / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+    )
+    folder = world.run_root() / worker_guard.FAILURE_DENIALS_FOLDER
+    if blocker == "regular-file":
+        folder.write_text("x")
+    else:
+        folder.mkdir(mode=0o500)
+
+    try:
+        r = world.returned(worker_id="w2")
+    finally:
+        if folder.is_dir():
+            folder.chmod(0o700)
+
+    assert r.code == 0, r.err
+    assert r.json["route"] == "build" and "denial" not in r.json
+    assert "goes on to step build" in r.json["message"] and "guard" not in r.json["message"]
+
+
 def test_a_second_failure_at_a_step_without_on_failure_still_blocks_the_task_and_says_to_stop(world):
     _runs_task_and_on_failure_world(world, None)
 

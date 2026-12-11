@@ -1648,8 +1648,11 @@ class Engine:
                 self.root, _branch_specs(sf["steps"][state.step])[0]["agent"], self.denials_mark(state.seq)
             )
             if denial:
-                self.store(worker_guard.FAILURE_DENIALS_FOLDER, f"{state.seq:04d}-denial", denial.encode())
-                out["denial"] = denial
+                try:
+                    self.store(worker_guard.FAILURE_DENIALS_FOLDER, f"{state.seq:04d}-denial", denial.encode())
+                    out["denial"] = denial
+                except (EngineRefusal, OSError):
+                    denial = None
             out["message"] = (
                 f"The report at step {state.step} failed its check ({reason}) and its retries are over. The run goes "
                 f"on to step {target} instead, which starts at its first attempt. No record changed."
