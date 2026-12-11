@@ -531,3 +531,20 @@ def test_the_fallback_line_is_one_line_with_no_control_or_bidi_characters(tmp_pa
     assert "\n" not in line
     assert not re.search("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", line)
     assert line.startswith(stop_page.FALLBACK_LEAD) and "evil" in line
+
+
+def test_caveat_lines_are_capped_in_number_and_each_in_length_with_truncation_marked(publisher):
+    many = "".join(f"caveat {i}\n" for i in range(20))
+    result = go(Runner(LINK + "\n" + many + "x" * 5000 + "\n"), publisher)
+    assert len(result.caveats) == stop_page.MAX_CAVEATS
+    assert result.caveats[:2] == ("caveat 0", "caveat 1")
+    assert result.caveats[-1].endswith("not shown)")
+    long = go(Runner(LINK + "\n" + "y" * 5000 + "\n"), publisher).caveats[0]
+    assert len(long) == stop_page.MAX_CAVEAT_CHARS
+    assert long.endswith("\u2026") and long.startswith("yyy")
+
+
+def test_exactly_the_maximum_caveats_and_length_are_kept_whole(publisher):
+    lines = [f"{i}" + "z" * (stop_page.MAX_CAVEAT_CHARS - 1) for i in range(stop_page.MAX_CAVEATS)]
+    result = go(Runner(LINK + "\n" + "\n".join(lines) + "\n"), publisher)
+    assert result.caveats == tuple(lines)

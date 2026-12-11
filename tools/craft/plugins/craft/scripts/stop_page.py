@@ -34,6 +34,8 @@ PUBLISHER_RELATIVE = Path("outpost") / "skills" / "publish-site" / "publish_site
 NO_WORKSPACE = "none"
 
 _LINK_RE = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}/[\x21-\x7e]*")
+MAX_CAVEATS = 5
+MAX_CAVEAT_CHARS = 300
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
@@ -72,8 +74,12 @@ def _plain(value) -> str:
 
 
 def _caveats(lines: list[str]) -> tuple[str, ...]:
-    cleaned = (_plain(line).strip() for line in lines)
-    return tuple(line for line in cleaned if line)
+    cleaned = [line for line in (_plain(line).strip() for line in lines) if line]
+    if len(cleaned) > MAX_CAVEATS:
+        omitted = len(cleaned) - (MAX_CAVEATS - 1)
+        cleaned = [*cleaned[:MAX_CAVEATS - 1], f"\u2026 ({omitted} more lines not shown)"]
+    return tuple(line if len(line) <= MAX_CAVEAT_CHARS else line[:MAX_CAVEAT_CHARS - 1] + "\u2026"
+                 for line in cleaned)
 
 
 def publish(folder, runid: str, step: str, seq: int, workspace, publisher, *,
