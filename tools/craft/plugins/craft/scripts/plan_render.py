@@ -201,6 +201,10 @@ def _blockers(criticals: list[dict], questions: list[dict], pending: bool) -> li
     return lines
 
 
+def _offers_council(pending: bool, revision_pass: bool) -> bool:
+    return pending or revision_pass
+
+
 def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls: bool,
              revision_pass: bool) -> list[str]:
     out = ["- approve: hand the plan to execute (answer kind `approve`); refused while anything above blocks it",
@@ -214,7 +218,7 @@ def _choices(open_critical: bool, pending: bool, has_questions: bool, has_calls:
     out.append("  - any other line is a change to the plan, in your own words")
     if pending:
         out.append("- council: run the council review again (answer kind `council`)")
-    elif revision_pass:
+    elif _offers_council(pending, revision_pass):
         out.append("- council: run the full council review again (answer kind `council`)")
     out.append("- stop: end the run here and change nothing (answer kind `stop`)")
     return out
@@ -383,7 +387,8 @@ def _recommendation(run: steps.Run, runner, view: dict) -> dict:
     stored, why = _stored_recommendation(run)
     if why is not None:
         return dict(move=None, unavailable=why, critical_lines={})
-    judged = plan_recommend.judge(stored, view, _approve_blockers(runner, run.spec))
+    offered = _offers_council(view["pending"], _revision_pass(run))
+    judged = plan_recommend.judge(stored, view, _approve_blockers(runner, run.spec), council_offered=offered)
     if judged.move is None:
         code, reason = judged.not_shown[0]
         return dict(move=None, unavailable=f"{plain(reason)[:MAX_REASON_CHARS]} ({code})", critical_lines={})

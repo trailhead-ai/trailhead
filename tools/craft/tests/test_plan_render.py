@@ -518,6 +518,19 @@ def test_a_council_run_is_not_recommended_for_a_plan_that_is_not_council_pending
     assert "Kind:" not in text
 
 
+def test_a_council_run_is_recommended_when_the_stop_offers_it_after_a_revision_scope_pass(
+    plan_world, lore, capsys, tmp_path
+):
+    def make(fp):
+        (plan_world.run_root() / "council-inputs.json").write_text('{"scope": "revision"}')
+        return rec_doc(fp, kind="council", reason="Review it again.")
+
+    text = stop_with(plan_world, lore, capsys, tmp_path, make)
+
+    assert "answer kind `council`" in section(text, pr.HEAD_CHOICES)
+    assert section(text, pr.HEAD_MOVE).splitlines()[:2] == ["Kind: council", "Reason: Review it again."]
+
+
 def test_approve_is_not_recommended_for_a_plan_the_council_never_reviewed(plan_world, lore, capsys, tmp_path):
     seed_written_plan(lore, capsys, tmp_path, plan_world.repo)
     answer_the_question(lore)

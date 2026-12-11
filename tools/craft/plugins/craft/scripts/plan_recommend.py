@@ -37,7 +37,7 @@ Reason-codes: wrong-type, missing-key, extra-key, unknown-kind, reply-missing, r
 too-long, credential-like, bad-critical-verb. shape_problem never raises. The worker's report check asks only for a
 JSON object; the render-time judge applies shape_problem, so a malformed file never stops a run short of the stop.
 
-    judge(recommendation, view, blockers=None)   what may be shown for the stored recommendation against the current plan view
+    judge(recommendation, view, blockers=None, council_offered=None)   what may be shown for the stored recommendation against the current plan view
 
 `judge` is pure. It returns a `Judged` (frozen):
 
@@ -50,8 +50,8 @@ Move refusals: stale (the fingerprint is not plan_view.fingerprint(view)), appro
 approve-blocked-unreviewed, approve-blocked-critical, approve-blocked-question (the first blocker that holds; those the
 view shows are derived from it, and a caller that holds the record body passes plan_approve.blockers(body, labels) as
 `blockers` so approve is never shown where the approve step would refuse, a plan with no council pass included),
-council-not-pending (a council move for a plan that is not council-pending, the only state the stop offers a council
-run in), answer-target (the reply is not one answer to an unanswered question), override-target (not one override of a call the worker made), revise-reply
+council-not-pending (a council move where the stop offers no council run: `council_offered`, which the caller passes
+as the stop's own condition, or, when it passes none, a plan that is council-pending), answer-target (the reply is not one answer to an unanswered question), override-target (not one override of a call the worker made), revise-reply
 (not a change, or a `fix` line for an open Critical, or the reply does not parse). Critical-line drops:
 critical-not-open (the Critical is settled or unknown), critical-line-unparsable (plan_reply does not read the line as
 one Critical line, or the id and verb it parses differ, case aside, from the ones the line states). The Critical lines are judged against the current view whether or not the move is shown,
@@ -178,13 +178,15 @@ class Judged:
     not_shown: list = field(default_factory=list)
 
 
-def judge(recommendation, view: dict, blockers: dict | None = None) -> Judged:
+def judge(
+    recommendation, view: dict, blockers: dict | None = None, council_offered: bool | None = None
+) -> Judged:
     problem = shape_problem(recommendation)
     if problem:
         return Judged(None, [], [problem])
     not_shown = []
     open_ids = set(_open_criticals(view))
-    refusal = _move_refusal(recommendation, view, blockers, open_ids)
+    refusal = _move_refusal(recommendation, view, blockers, open_ids, council_offered)
     if refusal:
         not_shown.append(refusal)
     kept = []
@@ -203,13 +205,15 @@ def _open_criticals(view: dict) -> list[str]:
 
 
 def _move_refusal(
-    recommendation: dict, view: dict, blockers: dict | None, open_criticals: set
+    recommendation: dict, view: dict, blockers: dict | None, open_criticals: set, council_offered: bool | None = None
 ) -> tuple[str, str] | None:
     if recommendation["fingerprint"] != plan_view.fingerprint(view):
         return "stale", "the plan changed after the recommendation was made"
     kind = recommendation["kind"]
     held = blockers or {}
-    if kind == "council" and not (view["pending"] or held.get("pending")):
+    if council_offered is None:
+        council_offered = bool(view["pending"] or held.get("pending"))
+    if kind == "council" and not council_offered:
         return "council-not-pending", "the plan is not council-pending, so the stop offers no council run"
     if kind == "approve":
         if view["pending"] or held.get("pending"):

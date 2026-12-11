@@ -292,6 +292,14 @@ def test_council_is_shown_only_for_a_council_pending_plan_and_refused_with_its_o
     assert (judged.move is not None, reasons(judged)) == (shown, [] if shown else ["council-not-pending"])
 
 
+@pytest.mark.parametrize("offered, shown", [(True, True), (False, False)], ids=["offered", "not-offered"])
+def test_council_follows_whether_the_stop_offers_it_when_the_caller_says_so(offered, shown):
+    view = make_view(pending=False)
+    judged = plan_recommend.judge(rec(view), view, None, council_offered=offered)
+
+    assert (judged.move is not None, reasons(judged)) == (shown, [] if shown else ["council-not-pending"])
+
+
 def test_approve_with_nothing_blocking_is_shown():
     view = settled(make_view())
     judged = plan_recommend.judge(rec(view, kind="approve"), view)
