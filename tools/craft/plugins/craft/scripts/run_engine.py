@@ -287,6 +287,7 @@ ANSWER_KINDS = (
 DECISION_BASES = ("operator", "recommendation", "session")
 PULL_REQUEST_HANDOFF = "/portage:pull_request create"
 WORKER_BRANCH, SCRIPT_BRANCH, ASK_BRANCH, END_BRANCH, ONEOFF_BRANCH = "worker", "script", "ask", "end", "oneoff"
+MARKS_FOLDER = "worker-marks"
 WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SCRIPT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,60}\.py$")
 AGENT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
@@ -1491,7 +1492,25 @@ class Engine:
             branch=spec["name"],
             attempt=attempt,
         )
+        if attempt == 1:
+            self.mark_denials(state.seq)
         return model
+
+    def mark_denials(self, seq: int) -> None:
+        """Note how long the denial log is as the step visit at `seq` starts its worker, so a failure that routes on
+        names only a denial given since. The note is a diagnostic: when it cannot be written the failure names the
+        role's latest denial of the whole log."""
+        try:
+            self.store(MARKS_FOLDER, f"{seq:04d}-denials-mark", str(worker_guard.denials_size(self.root)).encode())
+        except (EngineRefusal, OSError):
+            pass
+
+    def denials_mark(self, seq: int) -> int:
+        marks = sorted((self.root / MARKS_FOLDER).glob(f"{seq:04d}-denials-mark-*.txt"), key=_mark_number)
+        try:
+            return int(run_dir.read_regular_text(marks[-1])) if marks else 0
+        except (OSError, ValueError):
+            return 0
 
     def start_worker(self, step, state, attempt, dispatch, item):
         model = self.emit_started(_branch_specs(step)[0], state, attempt, dispatch)
@@ -1625,7 +1644,9 @@ class Engine:
         target = sf["steps"][state.step]["on_failure"]
         if target:
             out["route"] = target
-            denial = worker_guard.latest_denial(self.root, _branch_specs(sf["steps"][state.step])[0]["agent"])
+            denial = worker_guard.latest_denial(
+                self.root, _branch_specs(sf["steps"][state.step])[0]["agent"], self.denials_mark(state.seq)
+            )
             if denial:
                 self.store(worker_guard.FAILURE_DENIALS_FOLDER, f"{state.seq:04d}-denial", denial.encode())
                 out["denial"] = denial

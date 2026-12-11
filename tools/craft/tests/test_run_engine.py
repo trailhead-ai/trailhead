@@ -1381,6 +1381,32 @@ def test_a_second_failure_that_routes_on_carries_the_roles_latest_blocking_denia
         assert stored == ("planner", "Read", "vault-read")
 
 
+def _on_failure_world_with_denial_before_entry(world):
+    done = world.lore(
+        ["record", "create", "--kind", "task", "--title", "The run task", "--status", "in-progress"], "body\n"
+    )
+    assert done.returncode == 0, done.stderr
+    doc = json.loads(json.dumps(PROPOSE_CONFIRM_BUILD))
+    doc["steps"][0]["on_failure"] = "build"
+    world.use(doc).open()
+    (world.run_root() / worker_guard.DENIALS_FILE).write_text(
+        "2026-12-06T10:00:00Z role=planner tool=Read rule=vault-read\n"
+    )
+    world.next("--task", "the-run-task")
+    world.returned()
+    world.next()
+
+
+def test_a_failure_that_routes_on_names_no_denial_an_earlier_visit_of_the_role_left(world):
+    _on_failure_world_with_denial_before_entry(world)
+
+    out = world.returned(worker_id="w2").json
+
+    assert out["route"] == "build" and "denial" not in out
+    assert "guard" not in out["message"]
+    assert worker_guard.stored_failure_denial(world.run_root(), 1) is None
+
+
 def test_a_second_failure_at_a_step_without_on_failure_still_blocks_the_task_and_says_to_stop(world):
     _runs_task_and_on_failure_world(world, None)
 
