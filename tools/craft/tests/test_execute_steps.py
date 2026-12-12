@@ -1728,7 +1728,7 @@ def test_a_simplify_that_changes_files_is_gated_again_before_the_next_phase(worl
 
     action = drive_end(engine)
 
-    assert engine.phases.seen == ["gate", "simplify", "gate", "simplify", "correctness"]
+    assert engine.phases.seen == ["gate", "simplify", "gate", "simplify", "correctness", "security"]
     assert (action["action"], action["step"]) == ("end", "flow-out")
     assert kept(engine, "round-check-result.json")["fields"]["gates"] == ["2"]
 
@@ -1757,7 +1757,7 @@ def test_a_simplify_commit_outside_the_footprint_is_reverted_and_the_run_goes_on
 
     action = drive_end(engine)
 
-    assert engine.phases.seen == ["gate", "simplify", "correctness"] and action["step"] == "flow-out"
+    assert engine.phases.seen == ["gate", "simplify", "correctness", "security"] and action["step"] == "flow-out"
     assert git(world.repo, "rev-parse", "HEAD") == before and not (world.repo / "elsewhere").exists()
     stored = kept(engine, "simplify-check-result.json")
     assert (stored["outcome"], stored["fields"]["guard"], stored["fields"]["paths"]) == (
@@ -1771,7 +1771,7 @@ def test_a_simplifier_that_blocked_leaves_nothing_to_regate_and_its_flag_is_kept
 
     action = drive_end(engine)
 
-    assert engine.phases.seen == ["gate", "simplify", "correctness"] and action["step"] == "flow-out"
+    assert engine.phases.seen == ["gate", "simplify", "correctness", "security"] and action["step"] == "flow-out"
     stored = kept(engine, "simplify-check-result.json")
     assert stored["outcome"] == "unchanged" and "merge the two loaders" in stored["fields"]["flagged"][0]
 
@@ -1877,7 +1877,8 @@ def test_accepted_resolutions_are_gated_once_more_and_ticked_with_the_reviewer_r
 
     drive_end(engine)
 
-    assert engine.phases.seen == ["gate", "simplify", "test-value-review", "resolve", "gate-cleanup", "correctness"]
+    assert engine.phases.seen == ["gate", "simplify", "test-value-review", "resolve", "gate-cleanup", "correctness",
+                                  "security"]
     assert "ran" in phase_lines(lore)["2.5"][1]
     text = body_of(lore, PLAN)
     assert "## Test-Value Findings" in text and "(run total)" in text
@@ -1925,22 +1926,43 @@ SECURITY_CASES = [
     ((("docs/readme.txt", "plain words\n"),), False),
     ((("src/store.py", "password = load_password()\n"),), True),
     ((("src/handler.py", "data = request.args.get('q')\n"),), True),
-    ((("src/arith.py", "total = 1 + 2\n"),), False),
+    ((("src/arith.py", "total = 1 + 2\n"),), True),
+    ((("tests/test_arith.py", "def test_it():\n    assert 1 + 2 == 3\n"),), False),
+    ((("tests/test_arith.py", "def test_it():\n    assert 1 + 2 == 3\n"), ("docs/guide.md", "Plain words.\n")), False),
+    ((("docs/guide.md", "Plain words.\n"), ("src/arith.py", "total = 1 + 2\n")), True),
+    ((("scripts/deploy.sh", "echo hi\n"),), True),
+    ((("tests/helpers.py", "VALUE = 1\n"),), False),
+    ((("pkg/widget_test.go", "package pkg\n"),), False),
 ]
 
 
 @pytest.mark.parametrize("work, fires", SECURITY_CASES, ids=["path-names-session", "added-line-names-token",
                                                             "plain-docs-change", "diff-handles-a-credential",
-                                                            "diff-reads-untrusted-input", "plain-code-change"])
-def test_the_security_review_runs_only_when_the_change_touches_what_the_phase_names(
+                                                            "diff-reads-untrusted-input", "plain-code-change",
+                                                            "test-file-only", "test-and-docs-only",
+                                                            "docs-beside-code", "script-change",
+                                                            "helper-in-a-tests-folder", "test-file-by-name"])
+def test_the_security_review_runs_unless_the_change_is_only_tests_or_documentation(
         world, lore, tmp_path, work, fires):
     engine = end_world(world, lore, tmp_path, work=work)
 
     drive_end(engine)
 
     assert ("security" in engine.phases.seen) is fires
-    assert kept(engine, "round-prepare-result.json")["fields"]["security"] == ["fired" if fires else "not-fired"]
+    fields = kept(engine, "round-prepare-result.json")["fields"]
+    assert fields["security"] == ["fired" if fires else "not-fired"]
+    assert bool(fields.get("reason")) is fires
     assert phase_lines(lore)["4"][0] is True
+
+
+def test_the_security_review_names_the_files_that_made_it_run_when_nothing_else_did(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=(("src/arith.py", "total = 1 + 2\n"),
+                                                    ("tests/test_arith.py", "x = 1\n")))
+
+    drive_end(engine)
+
+    reasons = kept(engine, "round-prepare-result.json")["fields"]["reason"]
+    assert any("src/arith.py" in r and "tests/test_arith.py" not in r for r in reasons)
 
 
 def test_a_security_surface_flag_from_a_task_review_fires_the_security_review_on_an_unrelated_change(
@@ -2021,7 +2043,7 @@ def test_a_finding_decided_folded_gets_one_fix_dispatch_then_a_gate_then_one_re_
     action = drive_end(engine)
 
     seen = engine.phases.seen
-    assert seen[seen.index("correctness"):] == ["correctness", "fix", "gate-fix", "recheck-correctness"]
+    assert seen[seen.index("correctness"):] == ["correctness", "security", "fix", "gate-fix", "recheck-correctness"]
     assert len(engine.briefs) == 1
     assert "Wrong value in feature" in engine.briefs[0] and "Missing guard in feature" in engine.briefs[0]
     assert (action["action"], action["step"]) == ("end", "flow-out")
@@ -2183,7 +2205,7 @@ def test_a_resumed_run_goes_back_to_the_first_unticked_phase_and_dispatches_no_t
 
     action = drive_end(second)
 
-    assert second.phases.seen == ["correctness"] and action["step"] == "flow-out"
+    assert second.phases.seen == ["correctness", "security"] and action["step"] == "flow-out"
     assert kept(second, "end-begin-result.json")["outcome"] == "correctness"
 
 

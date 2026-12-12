@@ -176,10 +176,13 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       the `craft/test-value` label; anything else is `rolled-back` (reset to the pre-resolution commit, same
                       tick in state rolled-back, the refusal codes in field `refused`).
     cleanup-prepare   `gate` when HEAD is not the gated HEAD (the test-value phase committed), else `clear`.
-    round-prepare     the security trigger (a path or an added line naming auth, crypto, secret, session, token or
-                      permission; an added line that handles a credential or untrusted input, the semantic read of
-                      Phase 4 trigger (c); or a Security-surface flag in the note), and the correctness brief, which
-                      names the spec the parent links; `security-prepare` then says `run` or `skip`.
+    round-prepare     the security trigger, fail-closed: the audit runs on every round unless the diff is provably
+                      out of scope, meaning every changed file is a test file or a document and nothing else fires
+                      (a path or an added line naming auth, crypto, secret, session, token or permission; an added
+                      line that handles a credential or untrusted input, the semantic read of Phase 4 trigger (c);
+                      or a Security-surface flag in the note). The reasons are listed in the field `reason`. It also
+                      writes the correctness brief, which names the spec the parent links; `security-prepare` then
+                      says `run` or `skip`.
     round-check       `settled` (SHIP, and CLEAR when the audit ran, or every finding decided without a fix) ticks
                       Phases 3 and 4 on their own lines and hands to flow-out. Otherwise each reviewer that reported
                       leaves one fenced `json` block of findings in its full report, each with the reviewer's
@@ -1455,6 +1458,9 @@ GATE_DONE = re.compile(r"head=([0-9a-f]{7,40}) clean=(true|false)")
 GATE_QUEUED = re.compile(r"queued=([0-9]{1,6})")
 SURFACE_LINE = re.compile(r"^\s*(?:[-*]\s*)?Security-surface:[ \t]*(.+?)[ \t]*$", re.IGNORECASE | re.MULTILINE)
 SURFACE_NOTE = re.compile(r"^- (Security-surface \([A-Za-z0-9._-]+\): .+)$", re.MULTILINE)
+DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
+TEST_DIRS = ("tests", "test", "__tests__")
+TEST_NAME = re.compile(r"^(?:test_.*|.*_test\.[A-Za-z0-9]+|.*\.(?:test|spec)\.[A-Za-z0-9]+|conftest\.py)$")
 SECURITY_WORDS = re.compile(r"auth|crypto|secret|session|token|permission", re.IGNORECASE)
 CREDENTIAL_WORDS = re.compile(r"password|passwd|passphrase|credential|api[_-]?key|private[_-]?key|bearer|\.pem\b",
                               re.IGNORECASE)
@@ -2028,12 +2034,23 @@ def _cleanup_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict
     return "gate", {"head": [head]}
 
 
+def _tests_or_docs(path: str) -> bool:
+    """Whether a changed file is a test file or a document, the only changes the security audit may skip."""
+    parts = Path(path).parts
+    return path.lower().endswith(DOC_SUFFIXES) or any(d in TEST_DIRS for d in parts[:-1]) \
+        or bool(TEST_NAME.match(parts[-1] if parts else ""))
+
+
 def _security_trigger(target: str, base: str, body: str) -> tuple[list[str], str | None]:
     names = _git(target, ["-c", "core.quotePath=false", "diff", "--name-only", f"{base}..HEAD"])
     added = _git(target, ["-c", "core.quotePath=false", "diff", "-U0", f"{base}..HEAD"])
     if names.returncode != 0 or added.returncode != 0:
         return [], "diff-failed"
     why = []
+    beyond = [p for p in names.stdout.splitlines() if not _tests_or_docs(p)]
+    if beyond:
+        why.append("the diff changes files that are not tests or documentation, so the audit runs (it is skipped only "
+                   "when the whole change is provably out of scope): " + ", ".join(beyond[:10]))
     paths = [p for p in names.stdout.splitlines() if SECURITY_WORDS.search(p)]
     if paths:
         why.append("paths: " + ", ".join(paths[:10]))
