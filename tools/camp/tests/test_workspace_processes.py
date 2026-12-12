@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from ._helpers import copy_executable
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_DIR = _REPO_ROOT / "tools" / "camp" / "plugins" / "camp"
 if str(_PLUGIN_DIR) not in sys.path:
@@ -64,7 +66,7 @@ def _named_sleep(tmp_path: Path, name: str) -> Path:
     bin_dir.mkdir(exist_ok=True)
     target = bin_dir / name
     if not target.exists():
-        shutil.copy2(shutil.which("sh"), target)
+        copy_executable(shutil.which("sh"), target)
     return target
 
 

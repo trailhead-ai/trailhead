@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from ._helpers import copy_executable
 from .test_camp_remove_cli import _camp, _manifest_path, _provision_removable_workspace
 from .test_stop_workspace_real_tmux import _REAL_TMUX, _sock_run, redirected_tmux_socket
 
@@ -78,7 +79,7 @@ def test_a_claude_running_in_the_real_session_blocks_camp_rm_and_force_kills_it(
     standin_dir = tmp_path / "standins"
     standin_dir.mkdir()
     claude = standin_dir / "claude"
-    shutil.copy2(shutil.which("sh"), claude)
+    copy_executable(shutil.which("sh"), claude)
     created = _sock_run(
         sock, "new-session", "-d", "-s", session, "-c", str(remove_env["ws_dir"]), f"{claude} -c 'read _'"
     )

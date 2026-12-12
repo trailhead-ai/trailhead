@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 
 import pytest
-from ._helpers import camp_state_env, init_git_repo, run_camp
+from ._helpers import camp_state_env, copy_executable, init_git_repo, run_camp
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_DIR = _REPO_ROOT / "tools" / "camp" / "plugins" / "camp"
@@ -1171,7 +1171,7 @@ def _copy_of(tool: str, name: str, tmp_path: Path) -> Path:
     bin_dir.mkdir(exist_ok=True)
     target = bin_dir / name
     if not target.exists():
-        shutil.copy2(shutil.which(tool), target)
+        copy_executable(shutil.which(tool), target)
     return target
 
 
