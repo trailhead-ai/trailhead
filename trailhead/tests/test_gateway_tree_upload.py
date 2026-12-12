@@ -741,7 +741,15 @@ class TestGitsMemoryIsBounded:
         assert set(tarfile.open(fileobj=out).getnames()) == EXPECTED
 
     def test_folders_nested_deeper_than_the_walk_allows_are_refused(self, repo, home):
-        (repo / Path(*["d"] * 600)).mkdir(parents=True)
+        # Build the chain one folder at a time from the previous descriptor: the full path is longer
+        # than macOS's PATH_MAX (1024), so no single path call could name the bottom.
+        fd = os.open(repo, os.O_RDONLY)
+        for _ in range(600):
+            os.mkdir("d", dir_fd=fd)
+            below = os.open("d", os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = below
+        os.close(fd)
         with pytest.raises(tree_upload.TreeError, match="nest deeper"):
             tar_of(repo, home)
 
