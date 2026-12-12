@@ -3919,6 +3919,36 @@ def test_the_current_plan_the_reviser_reads_carries_every_field_the_records_hold
     assert rc == 0 and given["plan"] == narrowed
 
 
+@pytest.mark.parametrize("shape", ["symlink", "oversized", "fifo"])
+def test_a_stored_reply_that_is_a_symlink_oversized_or_a_fifo_is_refused_and_nothing_is_written(
+    shape, lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    real = tmp_path / "elsewhere.txt"
+    real.write_text(words.read_text())
+    said = words.read_bytes()
+    words.unlink()
+    keep_open = None
+    if shape == "symlink":
+        words.symlink_to(real)
+    elif shape == "oversized":
+        words.write_bytes(b"x" * (plan_apply.MAX_WORDS_BYTES + 1))
+    else:
+        os.mkfifo(words)
+        keep_open = os.open(words, os.O_RDWR)
+        os.write(keep_open, said)
+    before, labels = vault_state(lore), labels_of(lore)
+
+    try:
+        rc, fields, err = apply_revision(lore, capsys, out_dir, words, three_task_plan(), claim(), repo=target)
+    finally:
+        if keep_open is not None:
+            os.close(keep_open)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["bad-reply"]), err
+    assert vault_state(lore) == before and labels_of(lore) == labels
+
+
 def test_a_revision_that_leaves_the_tasks_alone_keeps_the_council_mark_while_no_council_pass_is_recorded(
     lore, capsys, tmp_path, target
 ):

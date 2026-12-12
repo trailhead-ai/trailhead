@@ -107,7 +107,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -570,7 +572,13 @@ def _refused(r: Refusal) -> plan_write.Outcome:
 
 def _read_words(path: Path) -> str:
     try:
-        raw = path.read_bytes()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError
+            raw = os.read(fd, MAX_WORDS_BYTES + 1)
+        finally:
+            os.close(fd)
         if len(raw) > MAX_WORDS_BYTES:
             raise ValueError
         return raw.decode("utf-8")
