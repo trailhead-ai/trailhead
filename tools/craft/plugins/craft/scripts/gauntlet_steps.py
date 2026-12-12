@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Gauntlet steps: the one script every script step of the gauntlet step file names.
+
+    gauntlet_steps.py --repo R --run RUNID --step prepare --spec SPEC [--vault V]
+
+The run engine runs a script step as `python <script> --repo R --run RUNID --step STEPNAME --spec SPEC [--vault V]`
+and reads the `{"outcome": O}` JSON line that ends the script's stdout. A gauntlet run is keyed on the spec, which
+the engine hands over in the `--spec` slot, so `SPEC` is that spec's name (bare or `spec/<name>`) and must be the
+one the run was opened for. `--vault` is the vault root the run's events live in; it is used to find the run and
+is never passed on.
+
+    prepare   runs gauntlet_prepare.py's checks over the run directory: the spec must be a draft spec that passes
+              the criterion gate and the decisions check, and its inputs file (`gauntlet-inputs.json`) is written
+              for the reviewers. Outcomes: prepared, refused. A refusal's stored result holds `reason-code`,
+              `changed` (the gate's detail, when it gave one) and `remedy`, which the engine's end message shows.
+
+Each step's result is kept in the run directory as `<step>-result.json` (`{step, outcome, fields}`), every
+`key: value` line of the step's output grouped by key. OUTCOMES names, per step, every outcome the adapter can print;
+the step file must route each of them. An unreadable run, or a step run for another spec than the run's, is a
+failed step: stderr gets `gauntlet_steps.py: reason-code: <code>` and the exit is 2.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import found_work  # noqa: E402
+import gauntlet_prepare  # noqa: E402
+import run_dir  # noqa: E402
+import slice_steps  # noqa: E402
+import spec_parts as sp  # noqa: E402
+from slice_steps import StepFailed  # noqa: E402
+
+PROG = "gauntlet_steps.py"
+OUTCOMES = {
+    "prepare": ("prepared", "refused"),
+}
+_OUTCOME_OF = {"inputs": "prepared", "refused": "refused"}
+
+
+def _store(run: slice_steps.Run, step: str, outcome: str, fields: dict) -> None:
+    path = str(run.root / run_dir.result_file(step, run.state.opened["ritual"]))
+    sp.write_json_atomically(path, {"step": step, "outcome": outcome, "fields": fields})
+
+
+def _prepare(run: slice_steps.Run, repo: str, runner, vault) -> str:
+    args = argparse.Namespace(spec=run.spec, repo=repo, vault=None)
+    done = gauntlet_prepare.prepare(runner, args, run.root)
+    outcome = _OUTCOME_OF[done.name]
+    fields: dict[str, list[str]] = {}
+    for line in done.lines:
+        key, _, value = line.partition(": ")
+        fields.setdefault(key, []).append(value)
+    if outcome == "refused":
+        fields["changed"] = fields.pop("detail", [])
+    _store(run, "prepare", outcome, fields)
+    return outcome
+
+
+def _parse(argv: list[str]):
+    class _P(argparse.ArgumentParser):
+        def error(self, message):
+            raise StepFailed("usage", message)
+
+    ap = _P(prog=PROG, description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--step", required=True, choices=tuple(OUTCOMES))
+    ap.add_argument("--spec", required=True)
+    ap.add_argument("--vault")
+    return ap.parse_args(argv)
+
+
+def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None) -> int:
+    runner = runner or found_work.lore_runner
+    env = os.environ if env is None else env
+    try:
+        a = _parse(argv)
+        run = slice_steps.open_run(a.repo, a.run, a.vault, env=env, git=git, now=now, runner=runner,
+                                   hostname=hostname)
+        if run.spec != a.spec.removeprefix("spec/"):
+            raise StepFailed("spec-mismatch", "the run was opened for a different spec")
+        outcome = _prepare(run, a.repo, runner, a.vault)
+    except StepFailed as failed:
+        print(f"{PROG}: reason: {failed}", file=sys.stderr)
+        print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)
+        return 2
+    print(f"{a.step}: {outcome}")
+    print(json.dumps({"outcome": outcome}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -4074,7 +4074,7 @@ def test_a_run_held_by_another_host_is_refused_not_run_holder(world, tmp_path):
     assert "reason-code: not-run-holder" in world.capsys.readouterr().err
 
 
-@pytest.mark.parametrize("ritual", ["plan", "slice"])
+@pytest.mark.parametrize("ritual", ["plan", "slice", "gauntlet"])
 def test_the_steps_file_is_the_shipped_one_of_the_runs_ritual(world, ritual):
     _open_ritual(world, ritual, "aaaaaa")
 

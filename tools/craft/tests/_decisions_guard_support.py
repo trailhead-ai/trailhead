@@ -134,6 +134,13 @@ TABLE: dict[str, Entry] = {
         "the spec reaches it as status, change history and entry numbers, "
         "and plan and apply go through spec_adapt, driven in the lore guard"
     ),
+    "gauntlet_prepare.py": _not(
+        "reads the whole spec body, Decisions section included, into the reviewers' inputs file on purpose and runs "
+        "decisions_gate over it, so a changed section is meant to change what it writes"
+    ),
+    "gauntlet_steps.py": _not(
+        "runs the gauntlet step file's script steps; the spec reaches it through gauntlet_prepare, classed above"
+    ),
     "handed_out.py": _not("reads and writes the handed-out label of a slice parent; reads no spec body"),
     "readapt_check.py": _not("checks a readapt worker's plan.json against the plan it was given; reads no spec body"),
     "plan_recommend.py": _not("reads the plan view and plan-inputs.json, never a spec body, and checks a worker's file"

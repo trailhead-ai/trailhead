@@ -1,0 +1,22 @@
+{
+  "ritual": "gauntlet",
+  "steps": [
+    {
+      "name": "prepare",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "prepared": "unbuilt",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "refused",
+      "kind": "end"
+    },
+    {
+      "name": "unbuilt",
+      "kind": "end"
+    }
+  ]
+}
