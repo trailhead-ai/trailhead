@@ -867,6 +867,25 @@ def place_record(
     )
 
 
+def _exists_with_exact_case(root: str, path: Path) -> bool:
+    """True when every segment of *path* below *root* exists spelled exactly so.
+
+    A case-insensitive filesystem (macOS's default) answers ``exists()`` for a
+    differently-cased spelling, which would let an unknown kind such as ``Widget``
+    resolve to ``widget/``; a case-sensitive one refuses it. Checking each segment
+    against the directory listing gives both the same answer.
+    """
+    here = Path(root)
+    for part in path.relative_to(here).parts:
+        try:
+            if part not in os.listdir(here):
+                return False
+        except OSError:
+            return False
+        here = here / part
+    return True
+
+
 def locate_record(
     record_id: RecordId,
     vault_root: str | None = None,
@@ -880,7 +899,7 @@ def locate_record(
     """
     root = vault_root if vault_root is not None else _active_vault_root()
     kind, name, body_path, sidecar_path = _confine_record_id(record_id, root)
-    if not body_path.exists() and not sidecar_path.exists():
+    if not _exists_with_exact_case(root, body_path) and not _exists_with_exact_case(root, sidecar_path):
         raise RecordNotFoundError(f"record not found: {record_id}")
     return RecordLocation(
         vault_root=root,
