@@ -183,7 +183,7 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       or a Security-surface flag in the note). The reasons are listed in the field `reason`. It also
                       writes the correctness brief, which names the spec the parent links; `security-prepare` then
                       says `run` or `skip`.
-    round-check       `settled` (SHIP, and CLEAR when the audit ran, or every finding decided without a fix) ticks
+    round-check       `settled` (SHIP, and CLEAR when the audit ran) ticks
                       Phases 3 and 4 on their own lines and hands to flow-out. Otherwise each reviewer that reported
                       leaves one fenced `json` block of findings in its full report, each with the reviewer's
                       recommended `decision` (folded by default; deferred, separate, brainstorm, dropped) and an optional
@@ -192,8 +192,10 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       `found_work.py decide --session build` (a document on stdin; a security finding by location only
                       and held; a deferred, separate or brainstorm item carries `check: {"unchecked": "empty-reply"}`,
                       because a script step cannot start the followup-checker and the run has no checker worker: the item
-                      is written unchecked and says so in the log). A finding with a trigger is not decided and sends
-                      the round to an ask once the routine decisions are made. Findings decided `folded` write
+                      is written unchecked and says so in the log). A finding with a trigger, a security or critical or
+                      important one the reviewer recommends anything but fixing, and every finding when none is to be
+                      fixed (the reviewer withheld its pass and recommends no fix) is not decided and sends the round
+                      to an ask once the routine decisions are made. Findings decided `folded` write
                       `execute-brief.md` and return `fix`. round-accept ticks the two lines after the operator accepted.
     fix-check         after the `fix` worker (execute-executor, one dispatch for every folded finding): a clean tree and
                       at least one commit past the pre-fix SHA, else `findings`; `gate` writes the gate brief.
@@ -2231,6 +2233,16 @@ def _title_of(f: dict) -> str:
     return "a security finding" if f["security"] else f["title"]
 
 
+def _standing(findings: list[dict]) -> list[dict]:
+    """The findings that are for the operator rather than for a routine decision: one with a trigger; a security or
+    critical or important one the reviewer recommends anything but fixing; and, when no finding is to be fixed at
+    all, every one (a reviewer that withheld its pass and recommends no fix is not settled by its own say-so)."""
+    if not any(f["decision"] == "folded" for f in findings):
+        return list(findings)
+    return [f for f in findings if f.get("trigger") or (f["decision"] != "folded" and (
+        f["security"] or str(f.get("severity", "")).lower() in SEVERE))]
+
+
 def _round_check(runner, run: slice_steps.Run, name: str, rechecked: bool = False) -> tuple[str, dict]:
     st = _state(run)
     reported = st["reported"] if rechecked else {"correctness": True, "security": bool(st.get("security_fired"))}
@@ -2251,20 +2263,16 @@ def _round_check(runner, run: slice_steps.Run, name: str, rechecked: bool = Fals
     if spec is None or any(group is None for group in found):
         return _asked(folder, verdict, audit)
     findings = [f for group in found for f in group]
-    folded, counts = [], {}
-    for f in (f for f in findings if not f.get("trigger")):
+    standing = _standing(findings)
+    folded = []
+    for f in (f for f in findings if f not in standing):
         code, why = _decide(runner, _decision_document(name, spec, f))
         if code != 0:
             return _asked(folder, verdict, audit, **{"decide-failed": [f"{_title_of(f)}: exit {code} {why}".strip()]})
-        counts[f["decision"]] = counts.get(f["decision"], 0) + 1
         if f["decision"] == "folded":
             folded.append(f)
-    standing = [f for f in findings if f.get("trigger")]
     if standing:
         return _asked(folder, verdict, audit, **{"needs-operator": [_title_of(f) for f in standing]})
-    if not folded:
-        return _round_settle(runner, run, name, "findings decided: " + ", ".join(
-            f"{n} {kind}" for kind, n in counts.items()))
     head = _head(_target(run))
     _save(run, pre_fix=head, reported=owed)
     _fix_brief(run, name, head, folded)

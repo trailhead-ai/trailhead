@@ -2097,17 +2097,59 @@ def test_a_finding_decided_folded_gets_one_fix_dispatch_then_a_gate_then_one_re_
     assert kept(engine, "recheck-check-result.json")["outcome"] == "settled"
 
 
-def test_a_finding_decided_deferred_writes_the_spec_follow_up_entry_and_dispatches_no_fix(world, lore, tmp_path):
+def test_a_finding_decided_deferred_writes_the_spec_follow_up_entry_while_a_folded_finding_gets_its_fix(
+        world, lore, tmp_path):
     engine = finding_world(world, lore, tmp_path)
-    reviewed(engine, "correctness", "FIX_FIRST", finding(decision="deferred", reason="it would balloon the slice"))
+    reviewed(engine, "correctness", "FIX_FIRST", finding(id="c2", title="Missing guard in feature"),
+             finding(decision="deferred", reason="it would balloon the slice"))
 
     action = drive_end(engine)
 
-    assert "fix" not in engine.phases.seen and "recheck-correctness" not in engine.phases.seen
-    follow_ups = spec_text(lore).split("## Follow-ups", 1)[1]
-    assert "Wrong value in feature" in follow_ups
+    seen = engine.phases.seen
+    assert seen[seen.index("correctness"):] == ["correctness", "security", "fix", "gate-fix", "recheck-correctness"]
+    assert "Wrong value in feature" in spec_text(lore).split("## Follow-ups", 1)[1]
+    assert "Wrong value in feature" not in engine.briefs[0] and "Missing guard in feature" in engine.briefs[0]
     assert (action["action"], action["step"]) == ("end", "flow-out")
     assert phase_lines(lore)["3"][0] and phase_lines(lore)["4"][0]
+
+
+@pytest.mark.parametrize("verdict", ["FIX_FIRST", "BLOCK"])
+@pytest.mark.parametrize("decision", ["deferred", "separate", "dropped"])
+def test_a_verdict_that_withholds_the_pass_while_the_reviewer_recommends_every_finding_away_asks_the_operator(
+        world, lore, tmp_path, verdict, decision):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", verdict, finding(decision=decision, reason="not for this slice"))
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "round-ask")
+    assert kept(engine, "round-check-result.json")["fields"]["needs-operator"] == ["Wrong value in feature"]
+    assert "fix" not in engine.phases.seen and "Wrong value in feature" not in spec_text(lore)
+    assert not phase_lines(lore)["3"][0] and not phase_lines(lore)["4"][0]
+
+
+@pytest.mark.parametrize("reviewer, outcome, flagged", [
+    ("security", "FINDINGS", {"id": "s1", "title": "Path traversal at load", "security": True,
+                              "where": ["src/session_store.py:1"]}),
+    ("correctness", "FIX_FIRST", {"id": "c2", "title": "Data loss on retry", "severity": "important",
+                                  "where": ["src/session_store.py:2"]}),
+], ids=["security-flagged", "important-severity"])
+@pytest.mark.parametrize("decision", ["deferred", "dropped"])
+def test_a_security_or_important_finding_recommended_away_asks_even_beside_a_finding_that_gets_a_fix(
+        world, lore, tmp_path, reviewer, outcome, flagged, decision):
+    engine = finding_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"),))
+    reviewed(engine, "correctness", "FIX_FIRST", finding(),
+             *([finding(**flagged, decision=decision)] if reviewer == "correctness" else []))
+    if reviewer == "security":
+        reviewed(engine, "security", outcome, finding(**flagged, decision=decision))
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "round-ask")
+    shown = "a security finding" if flagged.get("security") else flagged["title"]
+    assert kept(engine, "round-check-result.json")["fields"]["needs-operator"] == [shown]
+    assert "fix" not in engine.phases.seen and flagged["title"] not in spec_text(lore)
+    assert not phase_lines(lore)["3"][0]
 
 
 def test_a_finding_that_stands_after_the_one_re_review_asks_and_ticks_neither_phase(world, lore, tmp_path):
