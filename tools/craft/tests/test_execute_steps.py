@@ -2639,6 +2639,16 @@ def test_the_flow_out_worker_step_loads_through_the_step_file_loader_with_the_fo
     assert sorted(step["tools"]) == sorted(steps.agent_tools(AGENTS / "execute-flow-out.md"))
 
 
+def test_the_test_value_review_step_loads_with_write_so_the_reviewer_can_write_its_report_file():
+    import steps
+
+    step = shipped()["test-value-review"]
+
+    assert "Write" in step["tools"]
+    assert "Write" in execute_steps.WORKER_STEPS["test-value-review"]["tools"]
+    assert "Write" in steps.agent_tools(AGENTS / "execute-test-value-reviewer.md")
+
+
 def test_a_run_with_a_flow_out_file_and_no_checklist_or_observation_seeded_reaches_the_close_unshipped(
         world, lore, tmp_path):
     seed_area(lore)

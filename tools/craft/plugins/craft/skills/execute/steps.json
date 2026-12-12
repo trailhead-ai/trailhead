@@ -331,7 +331,8 @@
       "tools": [
         "Read",
         "Grep",
-        "Glob"
+        "Glob",
+        "Write"
       ],
       "outcomes": {
         "REVIEWED": "tv-findings",

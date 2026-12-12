@@ -344,7 +344,7 @@ WORKER_STEPS = {
     "gate-cleanup": TEST_RUNNER,
     "simplify": _role("execute-simplifier", "agents/simplifier.md", BUILD_TOOLS, ("DONE", "DONE_WITH_CONCERNS")),
     "test-value-review": _role("execute-test-value-reviewer", "agents/test-value-reviewer.md",
-                               ["Read", "Grep", "Glob"], ("REVIEWED",)),
+                               FLOW_TOOLS, ("REVIEWED",)),
     "resolve": EXECUTOR,
     "correctness": CODE_REVIEWER,
     "security": SECURITY_AUDITOR,

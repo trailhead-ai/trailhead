@@ -1,7 +1,7 @@
 ---
 name: execute-test-value-reviewer
 description: |
-  The test-value review of an execute run's end phases: judges the tests the whole change added or altered by the shared test-value-reviewer brief and hands back its findings through the run engine's report file. Started by the execute run's test-value review step, with its brief written into the run directory. Holds Read, Grep and Glob; it has no shell, cannot start another agent or use the web. Runs on Sonnet.
+  The test-value review of an execute run's end phases: judges the tests the whole change added or altered by the shared test-value-reviewer brief and hands back its findings through the run engine's report file. Started by the execute run's test-value review step, with its brief written into the run directory. Holds Read, Grep, Glob and Write (its Write reaches only its attempt folder); it has no shell, cannot start another agent or use the web. Runs on Sonnet.
 
   Inputs: the run directory, the attempt folder and the report path.
 
@@ -12,7 +12,7 @@ description: |
   - Correctness, design or style review (use the code review step)
 model: sonnet
 effort: high
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, Write
 ---
 
 You are the execute run's test-value reviewer. Read `test-value-reviewer.md` now. Then follow it for
