@@ -2046,37 +2046,36 @@ def test_resolutions_that_are_not_certified_are_rolled_back_to_the_pre_resolutio
 
 
 SECURITY_CASES = [
-    ((("src/session_store.py", "x = 1\n"),), True),
-    ((("src/store.py", "password_token = 1\n"),), True),
-    ((("docs/readme.txt", "plain words\n"),), False),
-    ((("src/store.py", "password = load_password()\n"),), True),
-    ((("src/handler.py", "data = request.args.get('q')\n"),), True),
-    ((("src/arith.py", "total = 1 + 2\n"),), True),
-    ((("tests/test_arith.py", "def test_it():\n    assert 1 + 2 == 3\n"),), False),
-    ((("tests/test_arith.py", "def test_it():\n    assert 1 + 2 == 3\n"), ("docs/guide.md", "Plain words.\n")), False),
-    ((("docs/guide.md", "Plain words.\n"), ("src/arith.py", "total = 1 + 2\n")), True),
-    ((("scripts/deploy.sh", "echo hi\n"),), True),
-    ((("tests/helpers.py", "VALUE = 1\n"),), False),
-    ((("pkg/widget_test.go", "package pkg\n"),), False),
+    (("src/session_store.py", "x = 1\n"),),
+    (("src/store.py", "password_token = 1\n"),),
+    (("docs/readme.txt", "plain words\n"),),
+    (("src/store.py", "password = load_password()\n"),),
+    (("src/handler.py", "data = request.args.get('q')\n"),),
+    (("src/arith.py", "total = 1 + 2\n"),),
+    (("tests/test_arith.py", "def test_it():\n    assert 1 + 2 == 3\n"),),
+    (("tests/test_arith.py", "def test_it():\n    assert 1 + 2 == 3\n"), ("docs/guide.md", "Plain words.\n")),
+    (("docs/guide.md", "Plain words.\n"), ("src/arith.py", "total = 1 + 2\n")),
+    (("scripts/deploy.sh", "echo hi\n"),),
+    (("tests/helpers.py", "VALUE = 1\n"),),
+    (("pkg/widget_test.go", "package pkg\n"),),
 ]
 
 
-@pytest.mark.parametrize("work, fires", SECURITY_CASES, ids=["path-names-session", "added-line-names-token",
-                                                            "plain-docs-change", "diff-handles-a-credential",
-                                                            "diff-reads-untrusted-input", "plain-code-change",
-                                                            "test-file-only", "test-and-docs-only",
-                                                            "docs-beside-code", "script-change",
-                                                            "helper-in-a-tests-folder", "test-file-by-name"])
-def test_the_security_review_runs_unless_the_change_is_only_tests_or_documentation(
-        world, lore, tmp_path, work, fires):
+@pytest.mark.parametrize("work", SECURITY_CASES, ids=["path-names-session", "added-line-names-token",
+                                                      "plain-docs-change", "diff-handles-a-credential",
+                                                      "diff-reads-untrusted-input", "plain-code-change",
+                                                      "test-file-only", "test-and-docs-only",
+                                                      "docs-beside-code", "script-change",
+                                                      "helper-in-a-tests-folder", "test-file-by-name"])
+def test_the_security_review_runs_on_every_round_whatever_the_change_holds_and_writes_why(
+        world, lore, tmp_path, work):
     engine = end_world(world, lore, tmp_path, work=work)
 
     drive_end(engine)
 
-    assert ("security" in engine.phases.seen) is fires
+    assert "security" in engine.phases.seen
     fields = kept(engine, "round-prepare-result.json")["fields"]
-    assert fields["security"] == ["fired" if fires else "not-fired"]
-    assert bool(fields.get("reason")) is fires
+    assert fields["security"] == ["fired"] and fields["reason"]
     assert phase_lines(lore)["4"][0] is True
 
 
@@ -2090,7 +2089,7 @@ def test_the_security_review_names_the_files_that_made_it_run_when_nothing_else_
     assert any("src/arith.py" in r and "tests/test_arith.py" not in r for r in reasons)
 
 
-def test_a_security_surface_flag_from_a_task_review_fires_the_security_review_on_an_unrelated_change(
+def test_a_security_surface_flag_from_a_task_review_is_named_among_the_reasons_the_security_review_runs(
         world, lore, tmp_path):
     engine = end_world(world, lore, tmp_path, work=(("docs/readme.txt", "plain words\n"),))
     note = "\n## End Phases\n\n- Security-surface (build-the-thing-kid-1): src/x.py:3 — new check\n"
@@ -2099,7 +2098,7 @@ def test_a_security_surface_flag_from_a_task_review_fires_the_security_review_on
     drive_end(engine)
 
     assert "security" in engine.phases.seen
-    assert "Security-surface flag" in kept(engine, "round-prepare-result.json")["fields"]["reason"][0]
+    assert any("Security-surface flag" in r for r in kept(engine, "round-prepare-result.json")["fields"]["reason"])
 
 
 def test_a_correctness_or_security_finding_asks_the_operator_and_ticks_neither_phase(world, lore, tmp_path):
@@ -2235,7 +2234,7 @@ def test_a_security_or_important_finding_recommended_away_asks_even_beside_a_fin
     assert not phase_lines(lore)["3"][0]
 
 
-def test_a_fix_that_changes_code_the_first_round_left_unaudited_gets_the_security_audit_in_the_re_review(
+def test_a_documentation_only_change_is_audited_in_the_first_round_and_again_in_the_re_review(
         world, lore, tmp_path):
     engine = finding_world(world, lore, tmp_path, work=(("docs/readme.txt", "plain words\n"),))
     reviewed(engine, "correctness", "FIX_FIRST", finding(where=["docs/readme.txt:1"]))
@@ -2243,14 +2242,14 @@ def test_a_fix_that_changes_code_the_first_round_left_unaudited_gets_the_securit
     action = drive_end(engine)
 
     seen = engine.phases.seen
-    assert "security" not in seen[:seen.index("fix")]
+    assert "security" in seen[:seen.index("fix")]
     assert seen[seen.index("fix"):] == ["fix", "gate-fix", "recheck-correctness", "recheck-security"]
     assert "src/feature.py" in kept(engine, "security-brief.md")
     assert (action["action"], action["step"]) == ("end", "flow-out")
     assert phase_lines(lore)["4"][0]
 
 
-def test_a_fix_that_changes_only_documentation_after_a_clear_audit_dispatches_no_second_audit(
+def test_a_fix_that_changes_only_documentation_after_a_clear_audit_still_gets_the_re_review_audit(
         world, lore, tmp_path):
     engine = finding_world(world, lore, tmp_path)
     engine.phases.effects["fix"] = lambda repo, action: commit_file(repo, "docs/readme.txt", "better words\n")
@@ -2259,7 +2258,7 @@ def test_a_fix_that_changes_only_documentation_after_a_clear_audit_dispatches_no
     drive_end(engine)
 
     assert "security" in engine.phases.seen
-    assert "recheck-security" not in engine.phases.seen and "recheck-correctness" in engine.phases.seen
+    assert "recheck-security" in engine.phases.seen and "recheck-correctness" in engine.phases.seen
 
 
 def test_a_finding_that_stands_after_the_one_re_review_asks_and_ticks_neither_phase(world, lore, tmp_path):

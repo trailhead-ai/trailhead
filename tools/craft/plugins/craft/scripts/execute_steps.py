@@ -176,11 +176,11 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       the `craft/test-value` label; anything else is `rolled-back` (reset to the pre-resolution commit, same
                       tick in state rolled-back, the refusal codes in field `refused`).
     cleanup-prepare   `gate` when HEAD is not the gated HEAD (the test-value phase committed), else `clear`.
-    round-prepare     the security trigger, fail-closed: the audit runs on every round unless the diff is provably
-                      out of scope, meaning every changed file is a test file or a document and nothing else fires
-                      (a path or an added line naming auth, crypto, secret, session, token or permission; an added
-                      line that handles a credential or untrusted input, the semantic read of Phase 4 trigger (c);
-                      or a Security-surface flag in the note). The reasons are listed in the field `reason`. It also
+    round-prepare     the security trigger, fail-closed: the audit runs on every round, whatever the diff holds, and
+                      the reasons are listed in the field `reason`: the changed files that are not tests or documents
+                      (or the fact that there are none), a path or an added line naming auth, crypto, secret, session,
+                      token or permission, an added line that handles a credential or untrusted input (the semantic
+                      read of Phase 4 trigger (c)) and a Security-surface flag in the note. It also
                       writes the correctness brief, which names the spec the parent links; `security-prepare` then
                       says `run` or `skip`.
     round-check       `settled` (SHIP, and CLEAR when the audit ran) ticks
@@ -2058,7 +2058,7 @@ def _cleanup_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict
 
 
 def _tests_or_docs(path: str) -> bool:
-    """Whether a changed file is a test file or a document, the only changes the security audit may skip."""
+    """Whether a changed file is a test file or a document, which the audit's reason names apart from other files."""
     parts = Path(path).parts
     return path.lower().endswith(DOC_SUFFIXES) or any(d in TEST_DIRS for d in parts[:-1]) \
         or bool(TEST_NAME.match(parts[-1] if parts else ""))
@@ -2072,8 +2072,9 @@ def _security_trigger(target: str, base: str, body: str) -> tuple[list[str], str
     why = []
     beyond = [p for p in names.stdout.splitlines() if not _tests_or_docs(p)]
     if beyond:
-        why.append("the diff changes files that are not tests or documentation, so the audit runs (it is skipped only "
-                   "when the whole change is provably out of scope): " + ", ".join(beyond[:10]))
+        why.append("the diff changes files that are not tests or documentation: " + ", ".join(beyond[:10]))
+    else:
+        why.append("the audit runs on every round; this diff changes only tests or documentation")
     paths = [p for p in names.stdout.splitlines() if SECURITY_WORDS.search(p)]
     if paths:
         why.append("paths: " + ", ".join(paths[:10]))
