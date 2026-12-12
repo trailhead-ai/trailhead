@@ -3466,7 +3466,7 @@ MALFORMED_QUESTIONS = [
     ("carriage-return-in-message", json.dumps(_doc_with(message="a\rb")), "questions-message-control"),
     ("nul-in-message", json.dumps(_doc_with(message="a\u0000b")), "questions-message-control"),
     ("bidi-override-in-message", json.dumps(_doc_with(message="a\u202eb")), "questions-message-control"),
-    ("deeply-nested-document", "[" * 100000 + "]" * 100000, "questions-not-json"),
+    ("deeply-nested-document", "[" * 1_000_000 + "]" * 1_000_000, "questions-not-json"),
     ("lone-surrogate-in-message", json.dumps(_doc_with(message="a\ud800b")), "text-unencodable"),
     ("lone-surrogate-in-question", json.dumps(_questions_doc(_question(question="a\udfffb"))), "text-unencodable"),
     ("lone-surrogate-in-option", json.dumps(_questions_doc(_question(options=["a", "b\ud800"]))), "text-unencodable"),
@@ -5371,7 +5371,7 @@ def test_a_report_nested_too_deeply_to_parse_after_the_dry_run_check_is_previewe
 ):
     action = _cut_off(world, "valid")
     report = Path(action["inputs"]["report_file"])
-    _after_the_check(monkeypatch, lambda: report.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8"))
+    _after_the_check(monkeypatch, lambda: report.write_text("[" * 1_000_000 + "]" * 1_000_000, encoding="utf-8"))
 
     preview = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")
 
@@ -5380,7 +5380,7 @@ def test_a_report_nested_too_deeply_to_parse_after_the_dry_run_check_is_previewe
 
 def test_a_report_nested_too_deeply_to_parse_after_its_verdict_is_previewed_as_failed_report_changed(world):
     action = _cut_off_after_the_verdict(world)
-    Path(action["inputs"]["report_file"]).write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    Path(action["inputs"]["report_file"]).write_text("[" * 1_000_000 + "]" * 1_000_000, encoding="utf-8")
 
     preview = _resume_standing(world, PROPOSE_CONFIRM_BUILD, "slice")
 

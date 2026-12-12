@@ -315,7 +315,7 @@ def test_reader_reports_a_line_that_parses_but_breaks_the_format(tmp_path):
 def test_reader_reports_a_line_nested_too_deeply_to_parse_and_keeps_the_events_after_it(tmp_path):
     f = tmp_path / "events" / "h" / "a.jsonl"
     f.parent.mkdir(parents=True)
-    f.write_text("[" * 100000 + "]" * 100000 + "\n" + events.serialize(_build("run-opened")) + "\n")
+    f.write_text("[" * 1_000_000 + "]" * 1_000_000 + "\n" + events.serialize(_build("run-opened")) + "\n")
 
     got, skips = events.read_events(tmp_path)
 
