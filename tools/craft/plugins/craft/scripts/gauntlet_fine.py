@@ -66,8 +66,9 @@ import gauntlet_classes as gc  # noqa: E402
 import gauntlet_judge  # noqa: E402
 import markdown_section  # noqa: E402
 import spec_parts as sp  # noqa: E402
+import spec_write as sw  # noqa: E402
 import stop_page  # noqa: E402
-from gate_plumbing import safe_keeping_paths  # noqa: E402
+from gate_plumbing import Refusal, safe_keeping_paths  # noqa: E402
 from slice_render import plain  # noqa: E402
 
 INPUTS_FILE = "fine-inputs.json"
@@ -80,6 +81,9 @@ SECURITY_LENS = gauntlet_judge.SECURITY_LENS
 DIRECTION_SECTIONS = ("problem", "objectives", "non-goals", "non goals", "nongoals", "decisions")
 OWNED_SECTIONS = ("waiting", "human-only approvals", "gauntlet")
 HEAD_NOTICE = "What just happened"
+HEAD_PREDECESSOR = "The spec this review retires"
+SUPERSEDES_LABEL = "craft/supersedes"
+_SPEC_ID = re.compile(r"spec/[A-Za-z0-9._-]+")
 MAX_TEXT = 1000
 MAX_LONG = 4000
 _EDIT_KEYS = {"before", "after", "findings"}
@@ -302,6 +306,23 @@ def prepare(run_root, read, judge_folder) -> tuple[str, dict]:
     return "prepared", {"inputs": [str(path)]}
 
 
+def _predecessor(runner, vault, spec: str) -> dict | None:
+    """The spec a `craft/supersedes` label on `spec` names, as {id, title, status}: what accepting would retire, shown
+    at the fine stop. None when there is no label, or it does not name another spec (accept refuses such a label)."""
+    try:
+        sidecar, _, _, _ = sw.read_record(runner, vault, f"spec/{spec}", "spec-not-found")
+    except Refusal:
+        return None
+    label = (sidecar.get("labels") or {}).get(SUPERSEDES_LABEL)
+    if not isinstance(label, str) or not _SPEC_ID.fullmatch(label) or label == f"spec/{spec}":
+        return None
+    try:
+        held, _, _, _ = sw.read_record(runner, vault, label, "predecessor-not-found", personal_only=False)
+    except Refusal:
+        return {"id": label, "title": None, "status": None}
+    return {"id": label, "title": held.get("title"), "status": held.get("status")}
+
+
 def _answer_words(change: dict, settlement: dict) -> str:
     kind = settlement["settlement"]
     if kind == "recommend":
@@ -465,7 +486,8 @@ def sift(run_root, folder, *, runner, vault) -> tuple[str, dict]:
     path = run_root / SET_FILE
     sp.write_json_atomically(str(path), {"spec": inputs["spec"], "title": inputs["title"],
                                          "revision": inputs["revision"],
-                                         "gist": checked["gist"], "edits": edits, "classes": classes})
+                                         "gist": checked["gist"], "edits": edits, "classes": classes,
+                                         "supersedes": _predecessor(runner, vault, inputs["spec"])})
     return "fine", {"fine-set": [str(path)], "edits": [str(len(edits))], "classes": [str(len(classes))]}
 
 
@@ -509,11 +531,23 @@ def _choices() -> list[str]:
             "- stop: end the run here and change nothing (answer kind `stop`)"]
 
 
-def render_stop(*, title, spec, gist, edits, classes, notice=(), **_ignored) -> str:
+def _predecessor_lines(supersedes) -> list[str]:
+    if not supersedes:
+        return []
+    if supersedes.get("title") is None:
+        shown = f"- {plain(supersedes['id'])}: could not be read, so its title and status are unknown"
+    else:
+        shown = f"- {plain(supersedes['id'])}: {plain(supersedes['title'])} (status: {plain(supersedes['status'])})"
+    return [shown, "  Accepting this review retires it in favour of this spec."]
+
+
+def render_stop(*, title, spec, gist, edits, classes, notice=(), supersedes=None, **_ignored) -> str:
     out = [f"# Spec review stop: {plain(title)}", "", f"Spec: spec/{plain(spec)}", ""]
     if notice:
         out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
     out += ["## The fine pass", "", _count_line(gist, edits), ""]
+    if supersedes:
+        out += [f"## {HEAD_PREDECESSOR}", "", *_predecessor_lines(supersedes), ""]
     if edits:
         out += ["The page lists every edit before and after.", ""]
     if classes:
@@ -522,9 +556,10 @@ def render_stop(*, title, spec, gist, edits, classes, notice=(), **_ignored) -> 
     return "\n".join(out)
 
 
-def page_model(*, title, spec, gist, edits, classes, notice=(), **_ignored) -> stop_page.PageModel:
+def page_model(*, title, spec, gist, edits, classes, notice=(), supersedes=None, **_ignored) -> stop_page.PageModel:
     items = [f"Spec: spec/{plain(spec)}", *([f"{HEAD_NOTICE}:", *(plain(n) for n in notice)] if notice else []),
-             _count_line(gist, edits), *(_class_lines(classes) if classes else [])]
+             _count_line(gist, edits), *(_class_lines(classes) if classes else []),
+             *([f"{HEAD_PREDECESSOR}:", *_predecessor_lines(supersedes)] if supersedes else [])]
     shown = tuple(stop_page.DesignEdit(plain(e["before"], lines=True), plain(e["after"], lines=True)) for e in edits)
     return stop_page.PageModel(f"Spec review stop: {plain(title)}", stop_page.Decision(tuple(items), tuple(_choices())),
                                (stop_page.EditsSection("Edits to the spec, before and after", shown),))

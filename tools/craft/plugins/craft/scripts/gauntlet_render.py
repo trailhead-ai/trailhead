@@ -342,7 +342,8 @@ def fine_view(run: steps.Run) -> dict:
     stored = steps.read_json(run.root / gauntlet_fine.SET_FILE, "fine-set-missing")
     try:
         return dict(title=stored["title"], spec=run.spec, gist=stored["gist"], edits=stored["edits"],
-                    classes=stored["classes"], notice=_accept_notice(run))
+                    classes=stored["classes"], notice=_accept_notice(run),
+                    supersedes=stored.get("supersedes"))
     except KeyError:
         raise steps.StepFailed("fine-set-unreadable", "fine-set.json does not hold the fine pass") from None
 

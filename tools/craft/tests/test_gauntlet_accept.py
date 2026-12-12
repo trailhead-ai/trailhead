@@ -655,3 +655,60 @@ def test_an_outside_edit_after_the_fine_stop_was_shown_makes_accept_stale_and_wr
     assert fields["lines"][0] == "Nothing was written to the spec."
     assert spec_body(lore) == changed and status_of(lore) == "draft"
     assert len(calls(lore, "record", "update")) == before
+
+
+# -- (12) the spec a supersedes label retires is shown at the fine stop and nothing else is retired -----------------------
+
+
+def test_the_fine_stop_shows_the_spec_a_supersedes_label_will_retire_with_its_title_and_status(gauntlet_world, lore):
+    make_old_spec(lore)
+    make_spec_with_label(lore, "spec/old-spec")
+
+    action, _ = to_stop(gauntlet_world, draft=drafted(classes=ASIDES))
+
+    assert "- spec/old-spec: old-spec (status: ready)" in message_of(action)
+
+
+def test_a_fine_stop_for_a_spec_with_no_supersedes_label_shows_no_predecessor(gauntlet_world, lore):
+    seeded(lore)
+
+    action, _ = to_stop(gauntlet_world, draft=drafted(classes=ASIDES))
+
+    assert "retire" not in message_of(action).lower()
+
+
+def test_a_supersedes_label_that_names_a_spec_other_than_the_one_the_stop_showed_retires_nothing(gauntlet_world, lore):
+    make_old_spec(lore)
+    make_old_spec(lore, "other-spec")
+    make_spec_with_label(lore, "spec/other-spec")
+    root = at_stop_labeled(gauntlet_world, lore)
+    replace_fine_set(root, supersedes={"id": "spec/old-spec", "title": "old-spec", "status": "ready"})
+
+    outcome, fields = accept(root, lore)
+
+    assert (outcome, fields["reason-code"]) == ("stale", ["supersedes-not-shown"])
+    assert status_of(lore) == "draft" and status_of(lore, "other-spec") == "ready"
+    assert calls(lore, "record", "supersede") == []
+
+
+def test_a_supersedes_label_naming_the_spec_itself_is_refused_and_retires_nothing(gauntlet_world, lore):
+    make_spec_with_label(lore, f"spec/{SPEC}")
+    root = at_stop_labeled(gauntlet_world, lore)
+
+    outcome, fields = accept(root, lore)
+
+    assert (outcome, fields["reason-code"]) == ("refused", ["supersedes-label-invalid"])
+    assert status_of(lore) == "draft" and calls(lore, "record", "supersede") == []
+
+
+def test_every_lore_call_that_retires_the_predecessor_names_the_vault_explicitly(gauntlet_world, lore):
+    make_old_spec(lore)
+    make_spec_with_label(lore, "spec/old-spec")
+    root = at_stop_labeled(gauntlet_world, lore)
+    seen = len(lore.calls)
+
+    outcome, fields = accept(root, lore)
+
+    assert outcome == "accepted", fields
+    retiring = [a for a, _ in lore.calls[seen:] if "spec/old-spec" in a]
+    assert retiring and all(a[a.index("--vault") + 1] == VAULT for a in retiring), retiring

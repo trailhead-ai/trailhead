@@ -87,6 +87,8 @@ REMEDIES = {
     "ready-gate-refused": "clear what the lines below name, then accept again",
     "supersedes-label-invalid": "the spec's craft/supersedes label must name a spec; correct the label, "
     "then accept again",
+    "supersedes-not-shown": "the spec the label retires is not the one the fine stop showed; stop here and start "
+                            "the review again over the spec as it reads now",
     "write-blocked": "settle the edits that would leave a decision pointing at nothing, then accept again",
 }
 CLEARS = {
@@ -180,10 +182,18 @@ class _Accept:
         label = (sidecar.get("labels") or {}).get(LABEL)
         if label is None:
             return None
-        if not isinstance(label, str) or not _LABEL_VALUE.fullmatch(label):
+        if not isinstance(label, str) or not _LABEL_VALUE.fullmatch(label) or label == self.spec_id:
             raise _Stop("refused", "supersedes-label-invalid", [NOTHING_WRITTEN,
                                                                 f"The spec's {LABEL} label does not name a spec."])
         return label
+
+    def shown_label(self) -> str | None:
+        return (self.fine.get("supersedes") or {}).get("id")
+
+    def require_shown(self, label: str | None) -> None:
+        if label != self.shown_label():
+            raise _Stop("stale", "supersedes-not-shown", [NOTHING_WRITTEN, "The spec this review would retire is not "
+                                                          "the one the fine stop showed."])
 
     def edited(self, body: str) -> str:
         text = body
@@ -313,7 +323,7 @@ class _Accept:
         if not self.ledger.has_landed(FLIP):
             if sidecar.get("status") != "draft":
                 raise StepFailed("spec-not-draft", f"{self.spec_id} is not a draft, so it cannot be accepted")
-            self.label_of(sidecar)
+            self.require_shown(self.label_of(sidecar))
             self.write_all(body, revision)
         return self.retire()
 
@@ -428,6 +438,10 @@ class _Accept:
         except _Stop:
             label = None
             report.append(f"The spec's {LABEL} label does not name a spec, so no predecessor was retired.")
+        if label is not None and label != self.shown_label():
+            report.append(f"The spec's {LABEL} label names {_clean(label)}, which the fine stop did not show, so no "
+                          "predecessor was retired.")
+            label = None
         if label is not None and not self.ledger.has_landed(RETIRE):
             if self.retire_predecessor(label):
                 self.ledger.landed(RETIRE, self.read()[2], label)
@@ -442,14 +456,15 @@ class _Accept:
         return "accepted", {"revision": [self.read()[2]], "report": report}
 
     def retire_predecessor(self, label: str) -> bool:
-        shown = self.runner(["record", "show", "--json", label])
+        shown = self.runner(["record", "show", "--json", "--vault", self.vault, label])
         if shown.returncode != 0:
             return False
         try:
             held = json.loads(shown.stdout)["sidecar"]["status"]
         except (ValueError, KeyError, TypeError):
             return False
-        if held != "superseded" and self.runner(["record", "supersede", label, "--by", self.spec_id]).returncode != 0:
+        if held != "superseded" and self.runner(
+                ["record", "supersede", label, "--by", self.spec_id, "--vault", self.vault]).returncode != 0:
             return False
         done = self.runner(["record", "update", self.spec_id, "--vault", self.vault, "--unset-label", LABEL])
         return done.returncode == 0
