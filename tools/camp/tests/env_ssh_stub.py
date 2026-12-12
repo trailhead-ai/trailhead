@@ -246,6 +246,16 @@ def _forward(args: list[str]) -> None:
             threading.Thread(target=_relay, args=(client, listeners[sock]), daemon=True).start()
 
 
+def interpreter_keeping_argv0() -> str:
+    """The program to re-execute so that it keeps the argv[0] it is given.
+
+    On a macOS framework Python, `python3` is a launcher that starts the real program under its own
+    path, so `ps` would show that path where the stub must show `ssh`; run the real program directly.
+    """
+    app = Path(sys.base_prefix) / "Resources" / "Python.app" / "Contents" / "MacOS" / "Python"
+    return str(app) if sys.platform == "darwin" and app.exists() else sys.executable
+
+
 def main() -> None:
     args = sys.argv[1:]
     if "-N" not in args:
@@ -254,7 +264,7 @@ def main() -> None:
         os.environ[MARK] = "1"
         os.environ[INTERPRETER] = sys.executable
         os.environ[SCRIPT] = str(Path(__file__).resolve())
-        os.execv(sys.executable, ["ssh", "-c", CODE_WORD, *args])
+        os.execv(interpreter_keeping_argv0(), ["ssh", "-c", CODE_WORD, *args])
     _forward(args)
 
 
@@ -618,7 +628,7 @@ class AttachRig:
                 "-L", f"127.0.0.1:{standard}:127.0.0.1:{published}",
                 "--", self.destination(host),
             ],
-            executable=sys.executable,
+            executable=interpreter_keeping_argv0(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

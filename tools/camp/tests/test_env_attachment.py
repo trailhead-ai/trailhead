@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from .env_ssh_stub import AttachRig, port_is_free, quiet_ports, wait_for
+from .env_ssh_stub import AttachRig, interpreter_keeping_argv0, port_is_free, quiet_ports, wait_for
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_DIR = _REPO_ROOT / "tools" / "camp" / "plugins" / "camp"
@@ -359,7 +359,7 @@ class _Child:
             ["ssh", "-c", "__import__('runpy').run_path(__import__('os').environ['CHILD_SCRIPT'])",
              "-N", "-o", f"Tag={tag}",
              "-L", f"127.0.0.1:{self.port}:127.0.0.1:{self.port + 1}", "--", "dest"],
-            executable=sys.executable, env=env, stdout=subprocess.PIPE, text=True,
+            executable=interpreter_keeping_argv0(), env=env, stdout=subprocess.PIPE, text=True,
         )
         assert self.proc.stdout.readline().strip() == "ready"
         self.reaper = threading.Thread(target=self.proc.wait, daemon=True)

@@ -42,7 +42,16 @@ from pathlib import Path
 
 import pytest
 
-from .env_ssh_stub import AttachRig, ask, attached_rig, local_rig, port_is_free, quiet_ports, wait_for
+from .env_ssh_stub import (
+    AttachRig,
+    ask,
+    attached_rig,
+    interpreter_keeping_argv0,
+    local_rig,
+    port_is_free,
+    quiet_ports,
+    wait_for,
+)
 
 _PLUGIN_DIR = Path(__file__).resolve().parents[1] / "plugins" / "camp"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -367,7 +376,7 @@ def start_lookalike(rig: AttachRig, procs: list, kind: str) -> subprocess.Popen:
     else:
         argv = ["ssh", "-c", sleeper, "-o", f"Tag={rig.ns}:abc123def456:perseus/levr/x", "-L", forward]
     proc = subprocess.Popen(
-        argv, executable=sys.executable, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        argv, executable=interpreter_keeping_argv0(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     procs.append(proc)
