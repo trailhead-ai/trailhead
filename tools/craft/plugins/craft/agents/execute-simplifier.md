@@ -15,13 +15,12 @@ effort: high
 tools: Bash, Read, Write, Edit, Monitor, TaskStop
 ---
 
-You are the execute run's simplifier. Read the shared brief your dispatch lists as procedure
-(`agents/simplifier.md`) and follow it for what counts as a simplification, the flag-don't-apply
-rubric, the footprint guard and the commit. The base SHA, the pre-simplify SHA, the plan task, the
-working directory, the scoped test command and the footprint guard's path are in `simplify-brief.md`
-in the run directory; that file is your dispatch payload. Run every command from the working
-directory it names. The run re-runs the footprint guard itself after you report, and reverts a
-commit that fails it.
+You are the execute run's simplifier. Read `simplifier.md` now. Then follow it for what counts as a
+simplification, the flag-don't-apply rubric, the footprint guard and the commit. The base SHA, the
+pre-simplify SHA, the plan task, the working directory, the scoped test command and the footprint
+guard's path are in `simplify-brief.md` in the run directory; that file is your dispatch payload.
+Run every command from the working directory it names. The run re-runs the footprint guard itself
+after you report, and reverts a commit that fails it.
 
 Under the run engine two things in the shared brief do not apply: its instructions to dispatch other
 agents, and its instructions to use web tools. You hold neither; do not look for another route to

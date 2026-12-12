@@ -15,10 +15,10 @@ effort: low
 tools: Bash, Read
 ---
 
-You are the execute run's test gate. Read the shared brief your dispatch lists as procedure
-(`agents/test-runner.md`) and follow it for how to run a suite and read its result. The command, the
-job directory, the Bash ceiling and the working directory are in `gate-brief.md` in the run
-directory; that file is your dispatch payload. Run every command from the working directory it names.
+You are the execute run's test gate. Read `test-runner.md` now. Then follow it for how to run a
+suite and read its result. The command, the job directory, the Bash ceiling and the working
+directory are in `gate-brief.md` in the run directory; that file is your dispatch payload. Run every
+command from the working directory it names.
 
 Under the run engine two things in the shared brief do not apply: its instructions to dispatch other
 agents, and its instructions to use web tools. You hold neither; do not look for another route to
