@@ -2916,6 +2916,7 @@ def _index_time(text, path, repeats=3):
     [("#[test ", "a.rs"), ("func (", "a.go"), ("#[test]#[x]", "a.rs"), ("it.each(", "a.js")],
     ids=["rust-attribute-never-closed", "go-receiver-never-closed", "rust-attribute-chain", "each-table-never-closed"],
 )
+@pytest.mark.benchmark
 def test_test_name_patterns_scale_linearly_in_the_size_of_a_file_that_never_completes_a_match(unit, path):
     n = 1500
     small = max(_index_time(unit * n, path), 0.003)

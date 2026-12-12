@@ -713,6 +713,7 @@ def _best_time(pattern, text, repeats=3):
     ],
 )
 @pytest.mark.parametrize("which", ["arrow", "key-like", "flag"])
+@pytest.mark.benchmark
 def test_the_key_like_arrow_and_flag_patterns_scale_linearly_in_the_input_length(which, unit, tail):
     pattern = {
         "arrow": criterion_gate._CREDENTIAL_PATTERNS[0],
