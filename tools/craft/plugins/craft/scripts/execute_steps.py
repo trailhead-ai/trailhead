@@ -3175,8 +3175,8 @@ def _secret_scan(target: str, branch: str) -> tuple[list[str], bool]:
     has = _git(target, ["rev-parse", "--verify", "--quiet", upstream]).returncode == 0
     flags = ["-p", "-m", "--text", "--no-textconv", "--no-ext-diff", "--no-color"]
     span = [f"origin/{branch}..HEAD"] if has else ["HEAD", "--not", "--remotes=origin"]
-    done = _git(target, ["log", *span, *flags, "--format="])
-    messages = _git(target, ["log", *span, "--no-color", "--format=%x1e%h%x1f%B"])
+    done = _git(target, ["log", *span, *flags, "--format=", "--"])
+    messages = _git(target, ["log", *span, "--no-color", "--format=%x1e%h%x1f%B", "--"])
     if done.returncode != 0 or messages.returncode != 0:
         return [], True
     files: list[str] = []

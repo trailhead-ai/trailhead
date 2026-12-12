@@ -3411,6 +3411,13 @@ def test_a_file_the_attributes_mark_as_having_no_diff_is_still_scanned(tmp_path,
     assert execute_steps._secret_scan(str(repo), "feature") == (["blob.dat"], False)
 
 
+def test_a_tracked_file_named_head_does_not_stop_the_scan_from_reading_the_history(tmp_path, hermetic_git_env):
+    repo = scan_repo(tmp_path, hermetic_git_env, {"HEAD": "plain\n", "src/b.txt": KEY_SHAPES[
+        "assignment of a quoted literal"]})
+
+    assert execute_steps._secret_scan(str(repo), "feature") == (["src/b.txt"], False)
+
+
 def test_a_credential_that_only_a_merge_commit_introduces_is_scanned(tmp_path, hermetic_git_env):
     repo = scan_repo(tmp_path, hermetic_git_env, {"f.txt": "base\n"})
     git(repo, "switch", "-q", "-c", "side")
