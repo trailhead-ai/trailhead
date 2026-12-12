@@ -231,6 +231,17 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       `/portage:pull_request create` hand-off; nothing is pushed here. A parent already `done` returns the
                       stored result and writes nothing.
 
+    block             the stop path of a worker that could not finish the task: sets the parent `blocked` (the plan parent, or
+                      the standalone task itself) when the operator ends the run at the `need-help` ask. A parent already
+                      done, dropped or superseded is `refused` (`record-not-blockable`), and a failed write
+                      `record-write-failed`; both end the run, which a refusal never leaves worse than it found it.
+
+    An ask step of the step file names this script as its `render` and the script is run with `--step` set to the ask's
+    own name (ASKS below): its whole stdout is the operator's message. The message is the ask's lead sentence, then the
+    fields the step that sent the run there left in the run directory (a refusal's `reason-code` and `remedy`, the
+    executor's `concerns`, the `members` to choose from), then the answers the ask accepts, read from the step file.
+    An ask step prints no `{"outcome": ...}` line and stores no result.
+
 REASON_CODES names every reason-code a refusal can carry; the step file routes the outcome, and a stop says the
 reason. A script that could not run, or a run opened for another parent, is a failed step: stderr gets
 `execute_steps.py: reason-code: <code>` and the exit is 2.
@@ -308,6 +319,7 @@ OUTCOMES = {
     "flow-discharge": ("written", "discharge", "refused"),
     "flow-out": ("recorded", "refused"),
     "close": ("unshipped", "refused"),
+    "block": ("blocked", "refused"),
 }
 PASS_BUDGET = 30
 PICK_ITEM_LIMIT = 100
@@ -386,6 +398,7 @@ REASON_CODES = {
                    "area-unresolved", "flow-write-failed", "flow-out-items-open"),
     "flow-discharge": ("answer-incomplete", "discharge-failed", "pending-check-failed", "flow-write-failed"),
     "flow-out": ("end-phases-unfinished", "phase-write-failed"),
+    "block": ("record-not-blockable", "record-write-failed"),
     "close": ("secret-scan", "secret-scan-failed", "not-closable", "end-phases-unfinished", "children-unfinished", "flow-out-unticked", "state-coverage",
               "design-doc-label", "observation-gate", "followups-unsettled", "close-write-failed"),
 }
@@ -457,7 +470,7 @@ def _parse(argv: list[str]):
     ap = _P(prog=PROG, description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--run", required=True)
-    ap.add_argument("--step", required=True, choices=tuple(OUTCOMES))
+    ap.add_argument("--step", required=True, choices=(*OUTCOMES, *ASKS))
     ap.add_argument("--spec", required=True)
     ap.add_argument("--vault")
     ap.add_argument("--base")
@@ -3097,6 +3110,87 @@ END_STEPS = {
 }
 
 
+SELF_STEP_FILE = _SCRIPT_DIR.parent / "skills" / "execute" / "steps.json"
+ASKS = {
+    "target": ("The workspace names no design doc and holds several repositories, so the run does not know which one to "
+               "build in. Answer free with the name of one of the members below.", ("claim",)),
+    "need-help": ("A worker could not finish the task: a prover report that invalidated an unknown, or a build worker "
+                  "that needs context or is blocked. Answer redirect, once the cause is fixed, to mark the task again "
+                  "and run it again. Answer stop to end the run: the parent is then written blocked.", ()),
+    "build-parked": ("The build worker failed twice, so the run is parked. The task stays ready and marked. To get back "
+                     "into the build, run execute again on the same parent: it resumes at this task and redoes no task "
+                     "that is done. Answer stop to end this run.", ()),
+    "absorb-concerns": ("The executor finished the task with concerns, shown below, and the task is done. Read them, "
+                        "then answer confirm to go on to the next task, or stop to end the run.", ("absorb",)),
+    "settle-concerns": ("The executor finished the task with concerns, shown below, and the task is done. Read them, "
+                        "then answer confirm to go on to the next task, or stop to end the run.", ("settle",)),
+    "review-ask": ("The per-task review found drift or was blocked; its report is the last worker report. Answer "
+                   "confirm to accept the task as built and settle it, redirect to mark the task and build it again, or "
+                   "stop to end the run.", ()),
+    "gate-ask": ("A test gate did not pass: the runner reported FAIL or ERROR, or the gate certified another head or a "
+                 "dirty tree. The phase stays unticked. Fix the cause, then answer redirect to start the end phases "
+                 "again at the first unticked phase, or stop to end the run.", ("gate-check", "cleanup-check",
+                                                                              "fix-gate-check")),
+    "simplify-ask": ("The simplify phase could not finish: the simplifier needs context, or it changed the tree for "
+                     "the most passes the run allows. Answer confirm to go on to the test-value phase with the tree as "
+                     "it stands, or stop to end the run.", ("simplify-prepare",)),
+    "round-ask": ("The correctness or security review needs your decision: a finding is for you (one with a trigger "
+                  "is never decided by the run), a reviewer needed context, or a fix did not land. Answer confirm to "
+                  "accept the round as it stands: Phases 3 and 4 are ticked, and with a trigger finding standing "
+                  "that ticks them without building the fix. Answer redirect, once you have acted, to start the end "
+                  "phases again, or stop to end the run.", ("round-check", "fix-check", "recheck-check")),
+    "flow-ask": ("The flow-out step could not record what the build found; the reason is below. Fix what it names, "
+                 "then answer redirect to write the flow-out brief again, or stop to end the run.",
+                 ("flow-brief", "flow-write", "flow-discharge", "flow-out")),
+    "discharge-ask": ("A criterion marked manual-check needs your attestation before the run can close. Answer free, "
+                      "one line per criterion: `ACn: yes <words>`, `ACn: not yet` or `ACn: failed <what>`. Answer "
+                      "stop to end the run with the parent still open.", ("flow-write", "flow-discharge")),
+    "close-ask": ("The close gates refused, so the parent is not done and nothing was written; the reason and its "
+                  "remedy are below. Do what the remedy says, then answer redirect to run the close again, or stop to "
+                  "end the run.", ("close",)),
+}
+SHOWN = 400
+
+
+def _render_ask(run: slice_steps.Run, name: str) -> str:
+    lead, sources = ASKS[name]
+    lines = [f"# Decision needed at step {name}", "", lead, ""]
+    found = []
+    for source in sources:
+        try:
+            found.append(((run.root / RESULT_FILES[source]).stat().st_mtime_ns, source))
+        except OSError:
+            continue
+    if found:
+        source = max(found)[1]
+        stored = _stored(run, source)
+        lines.append(f"What the {source} step left:")
+        for key, values in stored.items():
+            for value in values if isinstance(values, list) else [values]:
+                lines.append(f"- {key}: {gap_task.scrubbed(str(value), SHOWN)}")
+        lines.append("")
+    try:
+        outcomes = json.loads(SELF_STEP_FILE.read_text(encoding="utf-8"))
+        accepted = next(s for s in outcomes["steps"] if s["name"] == name)["outcomes"]
+    except (OSError, ValueError, StopIteration, KeyError):
+        raise StepFailed("step-file-unreadable", "the execute step file could not be read for the ask") from None
+    lines.append("Answers this ask accepts: " + ", ".join(accepted) + ".")
+    lines.append("Write the operator's words to a file, then run run_engine.py answer --kind <answer> --file <file>.")
+    return "\n".join(lines) + "\n"
+
+
+def _block(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    read = _read(runner, name)
+    if read.sidecar.get("status") in TERMINAL:
+        return "refused", {"reason-code": ["record-not-blockable"],
+                           "remedy": [f"task/{name} is already finished, so it was not written blocked"]}
+    done = runner(["record", "update", f"task/{name}", "--vault", read.vault, "--status", "blocked"])
+    if done.returncode != 0:
+        return "refused", {"reason-code": ["record-write-failed"],
+                           "remedy": [f"lore could not set task/{name} blocked; set it by hand"]}
+    return "blocked", {"parent": [f"task/{name}"]}
+
+
 def _clock(now):
     return now or (lambda: datetime.now(timezone.utc))
 
@@ -3132,6 +3226,11 @@ def main(argv: list[str], *, runner=None, env=None, git=None, now=None, hostname
             outcome, fields = _preflight(runner, run, name, a.repo, env, camp, a.base)
         elif a.step == "claim":
             outcome, fields = _claim(runner, run, name, a.repo, env, camp, a.base)
+        elif a.step in ASKS:
+            print(_render_ask(run, a.step), end="")
+            return 0
+        elif a.step == "block":
+            outcome, fields = _block(runner, run, name)
         elif a.step in LOOP_STEPS:
             outcome, fields = LOOP_STEPS[a.step](runner, run, name, budget or PASS_BUDGET, now)
         elif a.step in FLOW_STEPS:

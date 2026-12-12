@@ -31,3 +31,10 @@ gives (write it with a shell redirect), as `{outcome, summary, decision, files, 
 input is missing. `summary` carries the findings, and a `Security-surface:` line when the diff
 touches auth, input validation, crypto, secrets or session handling. A report with no file is a
 failed attempt.
+
+Put the whole review in the full report file your dispatch names, and end it with one fenced `json` block
+`{"findings": [{"id", "title", "what", "where": ["path:line"], "found", "security": false, "decision", "reason",
+"trigger"}]}`, one entry per finding and an empty list for none. `decision` is your recommended disposition
+(`folded`, `deferred`, `separate`, `brainstorm` or `dropped`); set `trigger` only when the brief's findings format
+says the escalation rule covers the finding. The run reads that block, so a report that leaves it out reports no
+findings.

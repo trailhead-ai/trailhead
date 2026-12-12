@@ -30,3 +30,10 @@ gives (write it with a shell redirect), as `{outcome, summary, decision, files, 
 `outcome` to `CLEAR` when you would merge the diff as it stands, `FINDINGS` when any finding needs
 the caller's decision, or `NEEDS_CONTEXT` when an input is missing. `summary` carries the findings by
 severity and the risk read. A report with no file is a failed attempt.
+
+Put the whole audit in the full report file your dispatch names, and end it with one fenced `json` block
+`{"findings": [{"id", "title", "what", "where": ["path:line"], "found", "security": true, "decision", "reason",
+"trigger"}]}`, one entry per finding and an empty list for none, `where` a `path:line` location and no exploit detail.
+`decision` is your recommended disposition (`folded`, `deferred`, `separate`, `brainstorm` or `dropped`); set `trigger`
+only when the brief's findings format says the escalation rule covers the finding. The run reads that block, so a
+report that leaves it out reports no findings.

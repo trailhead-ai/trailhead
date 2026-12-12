@@ -34,6 +34,24 @@ import test_value  # noqa: E402
 
 PLAN = "build-the-thing"
 BODY = "**Value claim:** you can build the thing.\n"
+STEP_FILE = SCRIPTS.parent / "skills" / "execute" / "steps.json"
+
+
+def from_shipped(names, redirect=None, ends=("stopped",)):
+    """The shipped step file's own steps named in `names`, in file order, as a doc an engine test can run: the render
+    scripts and the on_failure routes are left off, a route to a step outside `names` goes where `redirect` says
+    (else to `stopped`), and `ends` are added as end steps."""
+    raw = json.loads(STEP_FILE.read_text())["steps"]
+    assert set(names) <= {s["name"] for s in raw}, sorted(set(names) - {s["name"] for s in raw})
+    moved = redirect or {}
+    steps = []
+    for step in raw:
+        if step["name"] not in names:
+            continue
+        step = {k: v for k, v in step.items() if k not in ("render", "on_failure")}
+        step["outcomes"] = {o: moved.get(t, t if t in names else "stopped") for o, t in step["outcomes"].items()}
+        steps.append(step)
+    return [*steps, *({"name": end, "kind": "end"} for end in ends)]
 
 
 @pytest.fixture
@@ -1160,37 +1178,13 @@ def test_an_answer_given_to_an_earlier_ask_is_not_read_again_when_the_next_ask_i
 
 # -- the task loop: pick, mark, prove, build, absorb and review, run through the engine with stub workers ----------
 
-WORKER_ROUTES = {
-    "prove": {"VALIDATED": "feed", "INVALIDATED": "need-help", "NEEDS_CONTEXT": "need-help", "BLOCKED": "need-help"},
-    "build": {"DONE": "absorb", "DONE_WITH_CONCERNS": "absorb", "NEEDS_CONTEXT": "need-help", "BLOCKED": "need-help"},
-    "review": {"PASS": "settle", "DRIFT": "review-ask", "BLOCKED": "review-ask"},
-}
+LOOP_STEPS_NAMES = ("pick", "mark", "prove", "feed", "build", "absorb", "review", "settle", "need-help", "review-ask")
+LOOP_ENDS = {"end-begin": "done", "run-execute-again": "paused", "absorb-concerns": "pick",
+             "settle-concerns": "pick"}
 
 
 def loop_doc():
-    def script(name, outcomes, **more):
-        return {"name": name, "kind": "script", "script": "execute_steps.py", "outcomes": outcomes, **more}
-
-    def worker(name):
-        shape = execute_steps.WORKER_STEPS[name]
-        return {"name": name, "kind": "worker", "agent": shape["agent"], "procedure": shape["procedure"],
-                "tools": shape["tools"], "outcomes": WORKER_ROUTES[name], "success": list(shape["success"])}
-
-    return {"ritual": "execute", "steps": [
-        script("pick", {"item": "mark", "none": "done", "more": "paused"}, item_limit=execute_steps.PICK_ITEM_LIMIT),
-        script("mark", {"marked": "build", "marked-unknown": "prove", "refused": "stopped"}),
-        worker("prove"),
-        script("feed", {"fed": "build", "refused": "stopped"}),
-        worker("build"),
-        script("absorb", {"absorbed": "pick", "concerns": "pick", "review": "review", "refused": "stopped"}),
-        worker("review"),
-        script("settle", {"absorbed": "pick", "concerns": "pick", "refused": "stopped"}),
-        {"name": "need-help", "kind": "ask", "outcomes": {"redirect": "mark", "stop": "stopped"}},
-        {"name": "review-ask", "kind": "ask", "outcomes": {"confirm": "settle", "redirect": "mark", "stop": "stopped"}},
-        {"name": "done", "kind": "end"},
-        {"name": "paused", "kind": "end"},
-        {"name": "stopped", "kind": "end"},
-    ]}
+    return {"ritual": "execute", "steps": from_shipped(LOOP_STEPS_NAMES, LOOP_ENDS, ("done", "paused", "stopped"))}
 
 
 def kid(i):
@@ -1492,78 +1486,16 @@ def test_every_worker_step_the_loop_declares_loads_through_the_step_file_loader_
 
 # -- the end phases: gate, simplify, test value, correctness and security, run through the engine with stub workers --
 
-END_ROUTES = {
-    "gate": {"PASS": "gate-check", "FAIL": "gate-ask", "ERROR": "gate-ask"},
-    "simplify": {"DONE": "simplify-check", "DONE_WITH_CONCERNS": "simplify-check", "BLOCKED": "simplify-check",
-                 "NEEDS_CONTEXT": "simplify-ask"},
-    "test-value-review": {"REVIEWED": "tv-findings", "NEEDS_CONTEXT": "tv-findings"},
-    "resolve": {"DONE": "tv-resolutions", "DONE_WITH_CONCERNS": "tv-resolutions", "NEEDS_CONTEXT": "tv-resolutions",
-                "BLOCKED": "tv-resolutions"},
-    "gate-cleanup": {"PASS": "cleanup-check", "FAIL": "gate-ask", "ERROR": "gate-ask"},
-    "correctness": {"SHIP": "security-prepare", "FIX_FIRST": "security-prepare", "BLOCK": "security-prepare",
-                    "NEEDS_CONTEXT": "round-ask"},
-    "security": {"CLEAR": "round-check", "FINDINGS": "round-check", "NEEDS_CONTEXT": "round-ask"},
-    "fix": {"DONE": "fix-check", "DONE_WITH_CONCERNS": "fix-check", "NEEDS_CONTEXT": "round-ask",
-            "BLOCKED": "round-ask"},
-    "gate-fix": {"PASS": "fix-gate-check", "FAIL": "gate-ask", "ERROR": "gate-ask"},
-    "recheck-correctness": {"SHIP": "recheck-security-prepare", "FIX_FIRST": "recheck-security-prepare",
-                            "BLOCK": "recheck-security-prepare", "NEEDS_CONTEXT": "round-ask"},
-    "recheck-security": {"CLEAR": "recheck-check", "FINDINGS": "recheck-check", "NEEDS_CONTEXT": "round-ask"},
-}
+END_WORKERS = ("gate", "simplify", "test-value-review", "resolve", "gate-cleanup", "correctness", "security", "fix",
+               "gate-fix", "recheck-correctness", "recheck-security")
+END_ASKS = ("gate-ask", "simplify-ask", "round-ask")
+END_ROUTES = {s["name"]: s["outcomes"] for s in json.loads(STEP_FILE.read_text())["steps"] if s["name"] in END_WORKERS}
 FIX_ROUND = ("fix", "gate-fix", "recheck-correctness", "recheck-security")
 
 
 def end_steps():
-    def script(name, outcomes):
-        return {"name": name, "kind": "script", "script": "execute_steps.py", "outcomes": outcomes}
-
-    def worker(name):
-        shape = execute_steps.WORKER_STEPS[name]
-        return {"name": name, "kind": "worker", "agent": shape["agent"], "procedure": shape["procedure"],
-                "tools": shape["tools"], "outcomes": END_ROUTES[name], "success": list(shape["success"])}
-
-    return [
-        script("end-begin", {"gate": "gate", "simplify": "simplify-prepare", "test-value": "tv-prepare",
-                             "correctness": "round-prepare", "flow-out": "flow-out", "refused": "stopped"}),
-        worker("gate"),
-        script("gate-check", {"green": "simplify-prepare", "stale": "gate-ask"}),
-        script("simplify-prepare", {"ready": "simplify", "skipped": "tv-prepare", "overflow": "simplify-ask",
-                                    "refused": "stopped"}),
-        worker("simplify"),
-        script("simplify-check", {"changed": "gate", "unchanged": "tv-prepare", "reverted": "tv-prepare",
-                                  "refused": "stopped"}),
-        script("tv-prepare", {"review": "test-value-review", "settled": "cleanup-prepare", "refused": "stopped"}),
-        worker("test-value-review"),
-        script("tv-findings", {"resolve": "resolve", "settled": "cleanup-prepare", "refused": "stopped"}),
-        worker("resolve"),
-        script("tv-resolutions", {"accepted": "cleanup-prepare", "rolled-back": "cleanup-prepare",
-                                  "refused": "stopped"}),
-        script("cleanup-prepare", {"gate": "gate-cleanup", "clear": "round-prepare", "refused": "stopped"}),
-        worker("gate-cleanup"),
-        script("cleanup-check", {"green": "round-prepare", "stale": "gate-ask"}),
-        script("round-prepare", {"review": "correctness", "refused": "stopped"}),
-        worker("correctness"),
-        script("security-prepare", {"run": "security", "skip": "round-check", "refused": "stopped"}),
-        worker("security"),
-        script("round-check", {"settled": "flow-out", "fix": "fix", "findings": "round-ask", "refused": "stopped"}),
-        worker("fix"),
-        script("fix-check", {"gate": "gate-fix", "findings": "round-ask", "refused": "stopped"}),
-        worker("gate-fix"),
-        script("fix-gate-check", {"green": "recheck-prepare", "stale": "gate-ask"}),
-        script("recheck-prepare", {"correctness": "recheck-correctness", "security": "recheck-security",
-                                   "refused": "stopped"}),
-        worker("recheck-correctness"),
-        script("recheck-security-prepare", {"run": "recheck-security", "skip": "recheck-check", "refused": "stopped"}),
-        worker("recheck-security"),
-        script("recheck-check", {"settled": "flow-out", "findings": "round-ask", "refused": "stopped"}),
-        script("round-accept", {"settled": "flow-out", "refused": "stopped"}),
-        {"name": "gate-ask", "kind": "ask", "outcomes": {"redirect": "end-begin", "stop": "stopped"}},
-        {"name": "simplify-ask", "kind": "ask", "outcomes": {"confirm": "tv-prepare", "stop": "stopped"}},
-        {"name": "round-ask", "kind": "ask", "outcomes": {"confirm": "round-accept", "redirect": "end-begin",
-                                                          "stop": "stopped"}},
-        {"name": "flow-out", "kind": "end"},
-        {"name": "stopped", "kind": "end"},
-    ]
+    return from_shipped((*execute_steps.END_STEPS, *END_WORKERS, *END_ASKS), {"flow-brief": "flow-out"},
+                        ("flow-out", "stopped"))
 
 
 def end_doc():
@@ -1714,7 +1646,8 @@ def test_a_failing_gate_stops_before_simplify_and_leaves_phase_one_unticked(
     action = drive_end(engine)
 
     assert (action["action"], action["step"]) == ("ask", "gate-ask")
-    assert engine.phases.seen == ["gate"] and "simplify-prepare" not in entered(engine)
+    assert engine.phases.seen == ["gate"]
+    assert not {"gate-check", "simplify-prepare"} & set(entered(engine))
     assert phase_lines(lore)["1"][0] is False
 
 
@@ -2632,7 +2565,6 @@ def test_an_entry_folded_into_the_parent_after_flow_out_settled_ends_the_run_nam
 # -- flow-out on the engine: a worker's file, the script that writes it, the discharge ask and the secret scan ------
 
 FLOW_TOOLS = ["Read", "Grep", "Glob", "Write"]
-FLOW_ROUTES = {"DONE": "flow-write", "NEEDS_CONTEXT": "flow-ask", "BLOCKED": "flow-ask"}
 FLOW_OPEN = ("\n## Flow-out\n\n- [ ] Touched area/subsystem profiles updated with what changed\n"
              "- [ ] Prover-validated assumptions captured as session candidates (durable at flush)\n"
              "- [ ] New decisions / lessons / follow-ups surfaced during the build recorded\n")
@@ -2640,32 +2572,16 @@ SECRET = "sk_live_" + "a1b2c3d4e5f6"
 OBSERVED_AC1 = {"criterion": "AC1", "method": "automated-assertion", "evidence": "tests/test_x.py::test_one"}
 
 
-def flow_steps(after="ended", pause=False):
-    def script(name, outcomes):
-        return {"name": name, "kind": "script", "script": "execute_steps.py", "outcomes": outcomes}
+FLOW_NAMES = ("flow-brief", "flow-out-record", "flow-write", "discharge-ask", "flow-discharge", "flow-out", "close")
 
-    steps = []
-    for step in end_steps():
-        if step["name"] == "flow-out":
-            continue
-        if "outcomes" in step:
-            step = {**step, "outcomes": {k: "flow-brief" if v == "flow-out" else v for k, v in step["outcomes"].items()}}
-        steps.append(step)
-    steps += [
-        script("flow-brief", {"ready": "flow-out-record", "settled": "flow-out", "refused": "stopped"}),
-        {"name": "flow-out-record", "kind": "worker", "agent": "execute-flow-out",
-         "procedure": ["agents/execute-flow-out.md"], "tools": FLOW_TOOLS, "outcomes": FLOW_ROUTES,
-         "success": ["DONE"]},
-        script("flow-write", {"written": "flow-out", "discharge": "discharge-ask", "refused": "stopped"}),
-        {"name": "discharge-ask", "kind": "ask", "outcomes": {"free": "flow-discharge", "stop": "stopped"}},
-        script("flow-discharge", {"written": "flow-out", "discharge": "discharge-ask", "refused": "stopped"}),
-        {"name": "flow-ask", "kind": "ask", "outcomes": {"redirect": "flow-brief", "stop": "stopped"}},
-        script("flow-out", {"recorded": "pause" if pause else "close", "refused": "stopped"}),
-        script("close", {"unshipped": after, "refused": "stopped"}),
-        {"name": after, "kind": "end"} if after == "ended"
-        else {"name": after, "kind": "ask", "outcomes": {"stop": "stopped"}},
-    ]
+
+def flow_steps(after="ended", pause=False):
+    names = (*execute_steps.END_STEPS, *END_WORKERS, *END_ASKS, *FLOW_NAMES)
+    steps = from_shipped(names, {"flow-ask": "stopped", "close-ask": "stopped", "done": after}, ("stopped",))
+    steps.append({"name": after, "kind": "end"} if after == "ended"
+                 else {"name": after, "kind": "ask", "outcomes": {"stop": "stopped"}})
     if pause:
+        next(s for s in steps if s["name"] == "flow-out")["outcomes"]["recorded"] = "pause"
         steps.append({"name": "pause", "kind": "ask", "outcomes": {"confirm": "close", "stop": "stopped"}})
     return steps
 
@@ -3016,3 +2932,229 @@ def test_a_kept_selection_lessons_write_refuses_is_retried_once_without_it(world
 
     assert kept_lessons(lore) == []
     assert "test-value-written 1" in body_of(lore, PLAN)
+
+
+# -- the shipped step file: every adapter outcome routed, every worker named by its own execute-* agent -------------
+
+def shipped():
+    import steps
+
+    assert STEP_FILE.is_file(), "skills/execute/steps.json is not shipped"
+    return steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=set())["steps"]
+
+
+def adapter_outcomes():
+    return [(step, outcome) for step, outcomes in execute_steps.OUTCOMES.items() for outcome in outcomes]
+
+
+def test_the_shipped_execute_step_file_names_one_script_step_for_each_step_the_adapter_runs():
+    loaded = shipped()
+
+    adapter = {n for n, s in loaded.items() if s["kind"] == "script"}
+
+    assert adapter == set(execute_steps.OUTCOMES)
+    assert {s["script"] for s in loaded.values() if s["kind"] == "script"} == {"execute_steps.py"}
+
+
+@pytest.mark.parametrize("step, outcome", adapter_outcomes(), ids=[f"{s}-{o}" for s, o in adapter_outcomes()])
+def test_every_outcome_the_adapter_can_print_has_a_route_in_the_shipped_step_file(step, outcome):
+    assert outcome in shipped()[step]["outcomes"], f"{step} prints {outcome} and the step file does not route it"
+
+
+def test_every_step_of_the_shipped_file_is_reachable_from_entry_and_every_path_ends_at_an_end_step():
+    loaded = shipped()
+    edges = {n: set(s["outcomes"].values()) | ({s["on_failure"]} if s["on_failure"] else set())
+             for n, s in loaded.items()}
+    ends = {n for n, s in loaded.items() if s["kind"] == "end"}
+    seen, todo = {"entry"}, ["entry"]
+    while todo:
+        for nxt in edges[todo.pop()]:
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    reaching, grew = set(ends), True
+    while grew:
+        grew = False
+        for name, targets in edges.items():
+            if name not in reaching and targets & reaching:
+                reaching.add(name)
+                grew = True
+
+    assert seen == set(loaded), sorted(set(loaded) - seen)
+    assert reaching == set(loaded), sorted(set(loaded) - reaching)
+    assert ends and not [n for n in ends if loaded[n]["outcomes"]]
+
+
+def test_every_worker_step_of_the_adapter_loads_with_its_own_agent_procedure_tools_and_no_inputs():
+    import steps
+
+    loaded = shipped()
+
+    assert {n for n, s in loaded.items() if s["kind"] == "worker"} == set(execute_steps.WORKER_STEPS)
+    for name, shape in execute_steps.WORKER_STEPS.items():
+        step = loaded[name]
+        assert (step["agent"], step["procedure"], step["tools"], step["inputs"], step["success"]) == (
+            shape["agent"], shape["procedure"], list(shape["tools"]), None, list(shape["success"])), name
+        assert sorted(step["tools"]) == sorted(steps.agent_tools(AGENTS / f"{shape['agent']}.md")), name
+
+
+def test_no_worker_step_of_any_shipped_step_file_names_a_shared_agent_that_a_ritual_outside_the_engine_dispatches():
+    docs = {p.parent.name: json.loads(p.read_text()) for p in sorted(STEP_FILE.parent.parent.glob("*/steps.json"))}
+    assert "execute" in docs and len(docs) >= 4
+
+    def named(doc):
+        out = set()
+        for step in doc["steps"]:
+            out |= {step["agent"]} if step.get("agent") else set()
+            out |= {b["agent"] for b in step.get("branches", [])}
+        return out
+
+    engine_agents = set().union(*(named(d) for ritual, d in docs.items() if ritual != "execute"))
+    shared = {p.stem for p in AGENTS.glob("*.md")} - engine_agents - {p.stem for p in AGENTS.glob("execute-*.md")}
+    assert {"executor", "drift-gate", "test-runner", "code-reviewer"} <= shared
+
+    for ritual, doc in docs.items():
+        assert named(doc) & shared == set(), ritual
+    assert named(docs["execute"]) == {p.stem for p in AGENTS.glob("execute-*.md")}
+
+
+OBLIGED_ROUTES = [
+    ("entry", "ready", "preflight"), ("preflight", "clear", "claim"),
+    ("claim", "needs-target", "target"), ("target", "free", "claim"),
+    ("claim", "claimed", "pick"), ("pick", "item", "mark"), ("pick", "none", "end-begin"),
+    ("pick", "more", "run-execute-again"), ("mark", "marked-unknown", "prove"), ("prove", "VALIDATED", "feed"),
+    ("prove", "INVALIDATED", "need-help"), ("need-help", "stop", "block"), ("need-help", "redirect", "mark"),
+    ("build", "DONE", "absorb"), ("build", "NEEDS_CONTEXT", "need-help"),
+    ("absorb", "concerns", "absorb-concerns"), ("settle", "concerns", "settle-concerns"),
+    ("absorb-concerns", "confirm", "pick"), ("settle-concerns", "confirm", "pick"),
+    ("absorb", "review", "review"), ("review", "PASS", "settle"), ("review", "DRIFT", "review-ask"),
+    ("review", "BLOCKED", "review-ask"), ("review-ask", "confirm", "settle"), ("review-ask", "redirect", "mark"),
+    ("gate", "PASS", "gate-check"), ("gate", "FAIL", "gate-ask"), ("gate", "ERROR", "gate-ask"),
+    ("gate-ask", "redirect", "end-begin"), ("simplify", "NEEDS_CONTEXT", "simplify-ask"),
+    ("simplify-prepare", "overflow", "simplify-ask"), ("correctness", "NEEDS_CONTEXT", "round-ask"),
+    ("security", "NEEDS_CONTEXT", "round-ask"), ("round-check", "fix", "fix"),
+    ("round-check", "findings", "round-ask"), ("round-ask", "confirm", "round-accept"),
+    ("fix-check", "gate", "gate-fix"), ("fix-gate-check", "green", "recheck-prepare"),
+    ("recheck-prepare", "security", "recheck-security"), ("recheck-check", "settled", "flow-brief"),
+    ("recheck-check", "findings", "round-ask"), ("end-begin", "flow-out", "flow-brief"),
+    ("round-check", "settled", "flow-brief"), ("round-accept", "settled", "flow-brief"),
+    ("flow-brief", "ready", "flow-out-record"), ("flow-brief", "settled", "flow-out"),
+    ("flow-out-record", "DONE", "flow-write"), ("flow-out-record", "NEEDS_CONTEXT", "flow-ask"),
+    ("flow-out-record", "BLOCKED", "flow-ask"), ("flow-write", "written", "flow-out"),
+    ("flow-write", "discharge", "discharge-ask"), ("discharge-ask", "free", "flow-discharge"),
+    ("flow-discharge", "written", "flow-out"), ("flow-out", "recorded", "close"), ("flow-out", "refused", "flow-ask"),
+    ("flow-write", "refused", "flow-ask"), ("flow-brief", "refused", "flow-ask"),
+    ("flow-discharge", "refused", "flow-ask"), ("flow-ask", "redirect", "flow-brief"),
+    ("close", "unshipped", "done"), ("close", "refused", "close-ask"), ("close-ask", "redirect", "close"),
+    ("block", "blocked", "stopped"),
+]
+
+
+@pytest.mark.parametrize("step, outcome, target", OBLIGED_ROUTES, ids=[f"{s}-{o}" for s, o, _ in OBLIGED_ROUTES])
+def test_the_shipped_step_file_routes_each_outcome_the_build_handed_over_to_its_step(step, outcome, target):
+    assert shipped()[step]["outcomes"][outcome] == target
+
+
+def test_the_shipped_step_file_gives_pick_the_item_limit_the_adapter_budget_stays_below_and_build_a_parking_ask():
+    loaded = shipped()
+
+    assert loaded["pick"]["item_limit"] == execute_steps.PICK_ITEM_LIMIT > execute_steps.PASS_BUDGET
+    assert loaded["build"]["on_failure"] == "build-parked"
+    assert loaded["target"]["outcomes"] == {"free": "claim", "stop": "stopped"}
+    assert loaded["gate"]["success"] == ["PASS"] and "FAIL" not in loaded["gate"]["success"]
+    assert all(s["render"] == "execute_steps.py" for s in loaded.values() if s["kind"] == "ask")
+
+
+# -- the stop path and the asks' messages -----------------------------------------------------------------------
+
+def run_step(world, step, runner=None):
+    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", step, "--spec", PLAN,
+                               "--vault", str(world.vault)], runner=runner or world.lore, env=world.env)
+    out = world.capsys.readouterr()
+    return code, out.out, out.err
+
+
+def record_status(lore, name):
+    return json.loads(lore(["record", "show", "--json", name]).stdout)["sidecar"]["status"]
+
+
+def test_the_block_step_writes_the_parent_blocked_and_leaves_the_built_task_as_it_was(world, lore, tmp_path):
+    loop_world(world, lore, tmp_path)
+
+    code, out, err = run_step(world, "block")
+
+    assert code == 0, err
+    assert json.loads(out.splitlines()[-1]) == {"outcome": "blocked"}
+    assert (record_status(lore, f"task/{PLAN}"), record_status(lore, f"task/{kid(1)}")) == ("blocked", "ready")
+
+
+def test_the_block_step_refuses_a_parent_that_is_already_done_and_writes_nothing(world, lore, tmp_path):
+    loop_world(world, lore, tmp_path)
+    for done in (kid(1), kid(2), PLAN):
+        assert lore(["record", "update", f"task/{done}", "--status", "done"]).returncode == 0
+
+    code, out, err = run_step(world, "block")
+
+    assert code == 0, err
+    assert json.loads(out.splitlines()[-1]) == {"outcome": "refused"}
+    assert "reason-code: record-not-blockable" in out and "remedy: " in out
+    assert record_status(lore, f"task/{PLAN}") == "done"
+
+
+ASK_NAMES = [s["name"] for s in json.loads(STEP_FILE.read_text())["steps"] if s["kind"] == "ask"]
+
+
+@pytest.mark.parametrize("name", ASK_NAMES)
+def test_every_ask_step_renders_a_message_that_lists_the_answers_it_accepts_and_prints_no_outcome(
+        world, lore, tmp_path, name):
+    loop_world(world, lore, tmp_path)
+
+    code, out, err = run_step(world, name)
+
+    assert code == 0, err
+    assert '{"outcome"' not in out
+    answers = [ln for ln in out.splitlines() if ln.startswith("Answers this ask accepts: ")]
+    assert answers == ["Answers this ask accepts: " + ", ".join(shipped()[name]["outcomes"]) + "."]
+
+
+def test_the_target_ask_names_the_members_the_operator_can_choose_from(world, lore, tmp_path):
+    root, engine = asking_world(world, lore, tmp_path)
+    assert engine.next().json["step"] == "target"
+
+    code, out, err = run_step(world, "target")
+
+    assert code == 0, err
+    assert "app" in out and "site" in out
+
+
+def test_the_concerns_ask_shows_the_executor_concerns_and_the_close_ask_the_reason_and_remedy(world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path)
+    root = engine.run_root()
+    (root / "absorb-result.json").write_text(json.dumps(
+        {"step": "absorb", "outcome": "concerns", "fields": {"concerns": ["The helper duplicates parse_head."]}}))
+    (root / "close-result.json").write_text(json.dumps(
+        {"step": "close", "outcome": "refused", "fields": {"reason-code": ["secret-scan"],
+                                                           "remedy": ["remove the secret from a.py"]}}))
+
+    concerns = run_step(world, "absorb-concerns")[1]
+    closing = run_step(world, "close-ask")[1]
+
+    assert "The helper duplicates parse_head." in concerns
+    assert "secret-scan" in closing and "remove the secret from a.py" in closing
+
+
+def test_the_round_ask_says_that_confirming_with_a_trigger_finding_standing_ticks_the_phases_without_the_fix(
+        world, lore, tmp_path):
+    loop_world(world, lore, tmp_path)
+
+    out = run_step(world, "round-ask")[1]
+
+    assert "trigger finding" in out and "without building the fix" in out
+
+
+def test_the_build_parked_ask_says_to_run_execute_again_on_the_same_parent(world, lore, tmp_path):
+    loop_world(world, lore, tmp_path)
+
+    out = run_step(world, "build-parked")[1]
+
+    assert "run execute again on the same parent" in out
