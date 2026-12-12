@@ -69,6 +69,17 @@ def shown(**over):
     return gr.render_stop(**facts(**over))
 
 
+def test_a_credential_in_a_design_changes_reasoning_never_reaches_the_stop_message_or_its_page(tmp_path):
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    leaky = held(1, reasoning=f"the key {token} reaches a log", edits=[{"before": f"old {token}", "after": "new"}])
+
+    message = shown(changes=[leaky])
+    text = build(gr.page_model(**facts(changes=[leaky])), tmp_path).elements[0]["text"]
+
+    assert token not in message and "the key [redacted] reaches a log" in message
+    assert token not in text and "the key [redacted] reaches a log" in text and "old [redacted]" in text
+
+
 def page(**over):
     return gr.page_model(**facts(**over))
 

@@ -57,6 +57,7 @@ import run_dir  # noqa: E402
 import slice_steps as steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import stop_page  # noqa: E402
+from criterion_gate import scrub_credential_shaped  # noqa: E402
 from slice_render import RenderError, full_command, plain  # noqa: E402
 
 PROG = "gauntlet_render.py"
@@ -218,7 +219,7 @@ def _entry(change: dict) -> list[str]:
                 for o in change["options"]]
     out += [f"   Recommendation: {plain(change['recommendation'])}", f"   Reason: {plain(change['reason'])}"]
     if change.get("reasoning"):
-        out.append(f"   Full reasoning: {plain(change['reasoning'])}")
+        out.append(f"   Full reasoning: {plain(scrub_credential_shaped(change['reasoning']))}")
     out.append("   Needs you: yes - " + ("pick an option, or say your own" if decides
                                          else "keep what the spec settles, or change it"))
     edits = len(change.get("edits") or [])
@@ -308,7 +309,7 @@ def page_model(*, title, spec, changes, failed, notice) -> stop_page.PageModel:
             plain(c.get("quote") or ""),
             tuple(stop_page.DesignOption(plain(o["text"]), plain(o["cost"]), bool(o.get("recommended")))
                   for o in c.get("options") or []),
-            plain(c["recommendation"]), plain(c["reason"]), plain(c.get("reasoning") or "", lines=True),
+            plain(c["recommendation"]), plain(c["reason"]), plain(scrub_credential_shaped(c.get("reasoning") or ""), lines=True),
             tuple(stop_page.DesignFinding(plain(b["lens"]), plain(b["severity"]), plain(b["text"]))
                   for b in c.get("behind") or []),
             tuple(stop_page.DesignEdit(plain(e["before"], lines=True), plain(e["after"], lines=True))

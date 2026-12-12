@@ -9,7 +9,7 @@ The page itself is a ``PageModel``: a title, a ``Decision`` (items and choices, 
 message is built from) and typed detail sections. ``DesignChangeSection`` (one spec-review design change: options or the
 settled quote, the reasoning, the findings behind it, its edits before and after) is one more section kind. ``to_html``
 writes it as a self-contained ``index.html`` with the decision ahead of every detail section; every string is escaped,
-control and bidi characters are dropped, and an empty section is left out.
+credential-shaped text is redacted, control and bidi characters are dropped, and an empty section is left out.
 
 ``publish`` returns ``Published`` (the link and the publisher's caveat lines,
 as plain text with control and bidi characters dropped) or ``NotPublished`` carrying one fixed reason code:
@@ -30,6 +30,12 @@ import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+from criterion_gate import scrub_credential_shaped  # noqa: E402
 
 PUBLISHER_RELATIVE = Path("outpost") / "skills" / "publish-site" / "publish_site.py"
 NO_WORKSPACE = "none"
@@ -263,7 +269,7 @@ font-size:.85rem;font-weight:600}
 
 def _text(value) -> str:
     """value as HTML-safe text: control and format characters (bidi included) dropped, markup escaped."""
-    return html.escape(_plain(value), quote=True)
+    return html.escape(scrub_credential_shaped(_plain(value)), quote=True)
 
 
 def _slug_class(value) -> str:

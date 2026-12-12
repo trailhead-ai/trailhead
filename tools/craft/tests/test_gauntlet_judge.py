@@ -349,6 +349,13 @@ def test_an_edit_inside_a_section_a_script_owns_is_refused(tmp_path, section):
     assert found is not None and found[0] == "edit-in-owned-section"
 
 
+def test_a_reasoning_holding_a_credential_is_refused_as_unsafe_text(tmp_path):
+    found = check(tmp_path, edited(lambda d: d["design_changes"][1].update(
+        reasoning=f"A secret reaches a log, so the key {TOKEN} is exposed and anyone with log access can read it.")))
+
+    assert found is not None and found[0] == "unsafe-text"
+
+
 # -- the file itself --------------------------------------------------------------------------------------------
 
 

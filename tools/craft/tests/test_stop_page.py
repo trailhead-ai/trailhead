@@ -346,6 +346,20 @@ def test_worker_text_appears_as_text_never_as_an_element_or_attribute(tmp_path):
     assert "evil" in body and "end" in body
 
 
+TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+
+
+def test_a_credential_in_a_design_changes_reasoning_edits_and_findings_never_reaches_the_page(tmp_path):
+    leaky = design_change(
+        reasoning=f"the key {TOKEN} leaks", edits=(stop_page.DesignEdit(f"old {TOKEN}", f"new {TOKEN}"),),
+        findings=(stop_page.DesignFinding("security lens", "Critical", f"a log holds {TOKEN}"),))
+
+    tree = build(stop_page.PageModel("Review", DECISION, (leaky,)), tmp_path)
+
+    text = tree.elements[0]["text"]
+    assert TOKEN not in text and text.count("[redacted]") == 4
+
+
 def test_the_page_is_self_contained(tmp_path):
     tree = build(full_model(), tmp_path)
     assert not [e for e in tree.elements if "src" in e["attrs"]]

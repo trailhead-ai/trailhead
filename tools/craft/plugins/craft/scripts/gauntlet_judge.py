@@ -138,14 +138,15 @@ def _read_json(path: Path, code: str) -> dict:
     return doc
 
 
-def _text(value, where: str, code: str = "bad-type", limit: int = MAX_TEXT, plain: bool = True) -> str:
+def _text(value, where: str, code: str = "bad-type", limit: int = MAX_TEXT, plain: bool = True,
+          credentials: bool = True) -> str:
     if not isinstance(value, str) or not value.strip():
         raise _Bad(code, f"{where} must be a non-empty string")
     if len(value) > limit:
         raise _Bad("bad-type", f"{where} is over {limit} characters")
     if any((ord(c) < 32 and (plain or c not in "\n\t")) or ord(c) == 127 for c in value):
         raise _Bad("unsafe-text", f"{where} must hold no control character{' and be one line' if plain else ''}")
-    if plain and safe_keeping_paths(value) != value:
+    if credentials and safe_keeping_paths(value) != value:
         raise _Bad("unsafe-text", f"{where} must hold no credential-like text")
     return value
 
@@ -265,7 +266,7 @@ def _edits(raw, body: str) -> None:
         for side in ("before", "after"):
             if not isinstance(edit[side], str):
                 raise _Bad("bad-type", f"an edit's {side} must be a string")
-            _text(edit[side] or "-", f"an edit's {side}", limit=MAX_LONG, plain=False)
+            _text(edit[side] or "-", f"an edit's {side}", limit=MAX_LONG, plain=False, credentials=False)
         count = body.count(edit["before"]) if edit["before"] else 0
         if count == 0:
             raise _Bad("edit-not-found", "an edit's before text is not in the spec")
