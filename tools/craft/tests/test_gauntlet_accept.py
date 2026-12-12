@@ -235,6 +235,12 @@ def test_a_valid_supersedes_label_retires_the_predecessor_after_the_flip_and_is_
              for a in lore_writes_after_flip(lore)]
     assert order == ["supersede", "unset"]
 
+    seen = len(lore.calls)
+    again, fields = accept(root, lore)
+    assert again == "accepted"
+    assert not any("was not retired" in line for line in fields["report"]), fields["report"]
+    assert [a for a, _ in lore.calls[seen:] if a[:2] == ["record", "supersede"] or "--unset-label" in a] == []
+
 
 def at_stop_labeled(world, lore):
     to_stop(world, draft=drafted(classes=ASIDES))
@@ -499,6 +505,35 @@ def test_a_crash_between_a_write_and_its_record_is_resumed_without_repeating_any
     after_done = writes(lore)
     assert accept(root, lore, "approve AC2")[0] == "accepted"
     assert writes(lore) == after_done, "a run again after completion writes nothing"
+
+
+def test_a_criterion_reworded_after_the_fine_edits_landed_is_not_approved_when_the_step_is_run_again(
+    tmp_path, capsys, monkeypatch
+):
+    world, lore = build_world(tmp_path / "reworded", capsys)
+    root = scenario(world, lore)
+    real, seen = gauntlet_ledger.Ledger.landed, []
+
+    def landed(self, write, revision, body):
+        seen.append(write)
+        real(self, write, revision, body)
+        if write == "fine-edits":
+            raise RuntimeError("the process died after the fine edits and before the next write")
+
+    monkeypatch.setattr(gauntlet_ledger.Ledger, "landed", landed)
+    with pytest.raises(RuntimeError):
+        accept(root, lore, "approve AC2")
+    monkeypatch.undo()
+    reworded = spec_body(lore).replace("The banner is easy to read at a glance.", "The banner reads at a glance.")
+    assert reworded != spec_body(lore)
+    assert lore(["record", "update", f"spec/{SPEC}"], reworded).returncode == 0
+
+    outcome, fields = accept(root, lore, "approve AC2")
+
+    assert outcome == "refused", fields
+    assert "approved \u2014" not in spec_body(lore)
+    assert status_of(lore) == "draft"
+    assert any("AC2: [ready-human-only-unapproved]" in line for line in fields["lines"]), fields["lines"]
 
 
 def nth_spec_update(n):
