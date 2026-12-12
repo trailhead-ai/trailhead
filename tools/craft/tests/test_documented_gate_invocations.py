@@ -137,3 +137,74 @@ def test_every_ready_mode_reason_code_the_gate_emits_is_named_in_the_gauntlet(co
     assert f"`{code}`" in _gauntlet_prose(), (
         f"criterion_gate emits `{code}` in ready mode but the gauntlet does not name it"
     )
+
+
+_INLINE_CALL = re.compile(r"`\$\{CLAUDE_PLUGIN_ROOT\}/scripts/([a-z_]+\.py)([^`]*)`")
+_RITUAL_VALUE = re.compile(r"(?<!\S)--ritual\s+([a-z][a-z0-9-]*)")
+
+
+_DECIDE_ONLY_LOOPS = ("execute", "plan", "slice")
+
+
+def _engine_skills() -> list[str]:
+    """The skills that run a decide-only loop over the run engine: each opens its own run
+    and ships the steps.json beside its SKILL.md."""
+    return [name for name in _DECIDE_ONLY_LOOPS if (_PLUGIN / "skills" / name / "steps.json").is_file()]
+
+
+def _loop_commands(skill: str) -> list[tuple[str, str]]:
+    """(script, argument tail) for every engine command the skill's own file spells out inline."""
+    text = (_PLUGIN / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+    text = " ".join(text.replace("\\\n", " ").split())
+    return [(script, " ".join(args.split())) for script, args in _INLINE_CALL.findall(text)]
+
+
+def _step_kinds(skill: str) -> set[str]:
+    import json
+
+    steps = json.loads((_PLUGIN / "skills" / skill / "steps.json").read_text(encoding="utf-8"))["steps"]
+    return {step["kind"] for step in steps}
+
+
+def _verb_options(script: str, args: str) -> set[str]:
+    """The options the script's subcommand registers, read from that subcommand's own help.
+
+    run_dir.py answers a bare `--help` with a usage refusal, so the verb's help is read and its
+    exit status is not judged; a verb the parser does not know prints no options at all."""
+    words = args.split()
+    return set(_OPTION.findall(_help(script, *words[:1]).stdout)) if words else set()
+
+
+@pytest.mark.parametrize("skill", _engine_skills())
+def test_an_engine_skill_documents_every_loop_command_its_steps_need_and_the_engine_accepts_each(skill: str):
+    """A decide-only skill that omits the command for a step kind it ships leaves the session
+    unable to answer or finish that step; one that spells a flag the parser dropped fails at
+    its first run. The needed set is derived from the kinds in the skill's own steps.json."""
+    commands = _loop_commands(skill)
+    verbs = {(script, args.split()[0]) for script, args in commands if args.split()}
+    needed = {("run_dir.py", "open"), ("run_engine.py", "next")}
+    kinds = _step_kinds(skill)
+    if "worker" in kinds:
+        needed.add(("run_engine.py", "returned"))
+    if "ask" in kinds:
+        needed.add(("run_engine.py", "answer"))
+    missing = sorted(needed - verbs)
+    assert not missing, f"skills/{skill}/SKILL.md documents no invocation of {missing}"
+    for script, args in commands:
+        registered = _verb_options(script, args)
+        assert registered, f"{script} {args}: its help text names no option"
+        unknown = sorted(set(_FLAG.findall(args)) - registered)
+        assert not unknown, f"skills/{skill}/SKILL.md runs `{script} {args}`, but its parser does not register {unknown}"
+
+
+@pytest.mark.parametrize("skill", _engine_skills())
+def test_an_engine_skill_opens_its_run_for_the_ritual_its_steps_file_names(skill: str):
+    import json
+
+    ritual = json.loads((_PLUGIN / "skills" / skill / "steps.json").read_text(encoding="utf-8"))["ritual"]
+    opened = [args for script, args in _loop_commands(skill) if script == "run_dir.py" and args.startswith("open")]
+    assert opened, f"skills/{skill}/SKILL.md documents no `run_dir.py open`"
+    named = [m.group(1) for args in opened if (m := _RITUAL_VALUE.search(args))]
+    assert ritual in named, (
+        f"skills/{skill}/SKILL.md never opens a run for its own ritual {ritual!r}: {opened}"
+    )
