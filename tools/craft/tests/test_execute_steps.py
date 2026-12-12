@@ -1356,6 +1356,24 @@ def test_a_done_with_concerns_report_reaches_absorb_with_its_concerns_and_the_ta
     assert status_of(lore, kid(1)) == "done" and end["step"] == "done"
 
 
+def test_a_plan_with_a_done_child_and_a_blocked_child_stops_naming_the_open_task_and_starts_no_end_phase(
+        world, lore, tmp_path):
+    plan(lore, kids=("done", "blocked"))
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    assert world.claim()[1].last == {"outcome": "claimed"}
+    engine = engine_for(world, lore, tmp_path)
+
+    end, seen = drive(engine, world.repo)
+
+    assert (end["action"], end["step"]) == ("end", "stopped")
+    assert seen == []
+    stored = kept(engine, "pick-result.json")
+    assert stored["outcome"] == "unfinished" and stored["fields"]["left"] == [kid(2)]
+    assert kid(2) in stored["fields"]["remedy"][0]
+    assert "end-begin-result.json" not in engine.stub.files
+
+
 @pytest.mark.parametrize("tasks, left", [(2, 0), (3, 0), (4, 1)], ids=["fewer", "equal", "one-over"])
 def test_a_plan_larger_than_the_pass_budget_ends_the_run_with_more_and_a_second_run_finishes_it(
         world, lore, tmp_path, tasks, left):
@@ -3043,7 +3061,7 @@ def test_no_worker_step_of_any_shipped_step_file_names_a_shared_agent_that_a_rit
 OBLIGED_ROUTES = [
     ("entry", "ready", "preflight"), ("preflight", "clear", "claim"),
     ("claim", "needs-target", "target"), ("target", "free", "claim"),
-    ("claim", "claimed", "pick"), ("pick", "item", "mark"), ("pick", "none", "end-begin"),
+    ("claim", "claimed", "pick"), ("pick", "item", "mark"), ("pick", "none", "end-begin"), ("pick", "unfinished", "stopped"),
     ("pick", "more", "run-execute-again"), ("mark", "marked-unknown", "prove"), ("prove", "VALIDATED", "feed"),
     ("prove", "INVALIDATED", "need-help"), ("need-help", "stop", "block"), ("need-help", "redirect", "mark"),
     ("build", "DONE", "absorb"), ("build", "NEEDS_CONTEXT", "need-help"),

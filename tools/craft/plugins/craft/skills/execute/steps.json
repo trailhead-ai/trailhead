@@ -48,6 +48,7 @@
       "outcomes": {
         "item": "mark",
         "none": "end-begin",
+        "unfinished": "stopped",
         "more": "run-execute-again"
       },
       "item_limit": 100

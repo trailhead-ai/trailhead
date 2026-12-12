@@ -101,7 +101,10 @@ directory is a git work tree: a run is found through `--repo`, and the records t
     pick        the next runnable leaf of the plan (the task graph's `(runnable)` marker: `ready` with every
                 `depends-on` task done), so tasks come in dependency order; a standalone run's one task. Outcomes:
                   item    the JSON line carries `item`; field `item`.
-                  none    nothing runnable; field `left` names any task still open (blocked behind others).
+                  none    nothing runnable and no task open: the end phases follow.
+                  unfinished  nothing runnable but a task is still open (blocked, or waiting on one that is):
+                          fields `left` (the open tasks) and `remedy` naming them; the run stops without starting
+                          an end phase.
                   more    PASS_BUDGET picks were already made in this run (the log's `item` outcomes of this step)
                           and a task is still runnable: fields `left` (the open tasks) and `remedy` (run execute
                           again on the same parent, which resumes and redoes no done task). PASS_BUDGET is below
@@ -291,7 +294,7 @@ OUTCOMES = {
     "entry": ("refused", "ready", "resume", "standalone"),
     "preflight": ("refused", "clear"),
     "claim": ("refused", "claimed", "resumed", "needs-target"),
-    "pick": ("item", "none", "more"),
+    "pick": ("item", "none", "unfinished", "more"),
     "mark": ("marked", "marked-unknown", "refused"),
     "feed": ("fed", "refused"),
     "absorb": ("absorbed", "concerns", "review", "refused"),
@@ -1060,6 +1063,10 @@ def _pick(runner, run: slice_steps.Run, name: str, budget: int) -> tuple[str, di
         runnable = [] if root[2] in (*TERMINAL, "blocked") else [name]
         left = list(runnable)
     fields = {"left": left} if left else {}
+    if not runnable and left:
+        return "unfinished", {**fields, "remedy": [
+            f"`{name}` still has open tasks nothing can build now: {', '.join(left)}; settle them (unblock, finish "
+            f"or drop each), then run `/craft:execute {name}` again: the end phases start only when none is open"]}
     if not runnable:
         return "none", fields
     if _picks(run) >= budget:
