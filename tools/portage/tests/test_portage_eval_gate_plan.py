@@ -27,11 +27,11 @@ from portage.eval_gate.loads import LoadError
 RUNNER = {"model": "sonnet", "allow_tools": ["Read"], "max_cost_usd": 2.0}
 
 
-def _git(repo: Path, *args: str) -> str:
+def _git(repo: Path, *args: str, input: str | None = None) -> str:
     out = subprocess.run(
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
          "-c", "commit.gpgsign=false", *args],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, input=input,
     )
     return out.stdout.strip()
 
@@ -2333,10 +2333,17 @@ class TestNonUtf8Path:
         _corpus(repo, "p", M)
         _commit(repo)
         _branch(repo)
-        bad = os.fsencode(repo) + b"/p/skills/bad\xff.md"
-        with open(bad, "wb") as f:
-            f.write(b"x\n")
-        _commit(repo)
+        # Put the path in the index directly: macOS refuses to create a file named with bytes that are
+        # not UTF-8, and the subject is a committed path, not a file in the working tree.
+        blob = _git(repo, "hash-object", "-w", "--stdin", input="x\n")
+        subprocess.run(
+            ["git", "-C", str(repo), "update-index", "--add", "--cacheinfo",
+             b"100644," + blob.encode() + b",p/skills/bad\xff.md"],
+            check=True, capture_output=True)
+        _git(repo, "commit", "-m", "c")
+        # The working tree cannot hold the file on every platform; do not let its absence read as a dirty tree.
+        subprocess.run(["git", "-C", str(repo), "update-index", "--skip-worktree", b"p/skills/bad\xff.md"],
+                       check=True, capture_output=True)
         return repo
 
     def test_plan_refuses_a_committed_path_that_is_not_utf8_with_a_clean_exit(self, hostile, capsys):
